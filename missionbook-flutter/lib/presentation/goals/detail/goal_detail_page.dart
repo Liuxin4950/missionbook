@@ -180,7 +180,10 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                   );
                 }
                 return const Center(
-                  child: AppEmptyState(title: '未找到这个目标，请返回列表刷新'),
+                  child: AppEmptyState(
+                    title: '未找到这个目标，请返回列表刷新',
+                    asset: 'assets/illustrations/goal-detail-empty.png',
+                  ),
                 );
               }
               // 有最近成功内容时先继续显示，刷新完成后原位替换。

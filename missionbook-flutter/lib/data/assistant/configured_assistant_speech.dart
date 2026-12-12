@@ -69,8 +69,8 @@ class ConfiguredAssistantSpeech
       return const VoicePreflight.failed(
         mode: AssistantVoiceMode.offline,
         failure: AssistantVoiceFailure(
-          'offlineModelMissing',
-          AssistantVoiceMessages.offlineModelMissing,
+          'offlineUnsupported',
+          AssistantVoiceMessages.offlineUnsupported,
         ),
       );
     }
@@ -138,7 +138,7 @@ class ConfiguredAssistantSpeech
       credential = null;
     }
     final key = credential?.trim() ?? '';
-    if (key.isEmpty) {
+    if (key.isEmpty && !route.allowsAnonymousCredential) {
       return const VoicePreflight.failed(
         mode: AssistantVoiceMode.remote,
         failure: AssistantVoiceFailure(
@@ -222,11 +222,18 @@ class ConfiguredAssistantSpeech
     if (generation != _generation) return '';
     Future<String> recognize() async {
       if (saved.speech.useTranscription) {
-        final key = await settings.resolveCredential(
+        saved.speech.validate();
+        final key = (await settings.resolveCredential(
           'MISSIONBOOK_TRANSCRIPTION_API_KEY',
-        );
+        ))?.trim();
         if (generation != _generation) return '';
-        final client = http.Client();
+        if ((key == null || key.isEmpty) &&
+            !saved.speech.allowsAnonymousCredential) {
+          throw const FormatException(
+            AssistantVoiceMessages.remoteConfigMissing,
+          );
+        }
+        final client = _clientFactory();
         _externalClient = client;
         try {
           return await transcribeAudio(
@@ -286,12 +293,27 @@ class ConfiguredAssistantSpeech
     final saved = await settings.load();
     if (generation != _generation) return false;
     if (saved.speech.useTranscription) {
-      saved.speech.validate();
-      final key = await settings.resolveCredential(
+      try {
+        saved.speech.validate();
+      } on ArgumentError catch (error) {
+        if (generation == _generation) {
+          onError(
+            error.message?.toString() ??
+                AssistantVoiceMessages.remoteConfigInvalid,
+          );
+        }
+        return false;
+      }
+      final key = (await settings.resolveCredential(
         'MISSIONBOOK_TRANSCRIPTION_API_KEY',
-      );
+      ))?.trim();
       if (generation != _generation) return false;
-      final client = http.Client();
+      if ((key == null || key.isEmpty) &&
+          !saved.speech.allowsAnonymousCredential) {
+        onError(AssistantVoiceMessages.remoteConfigMissing);
+        return false;
+      }
+      final client = _clientFactory();
       _current = RecordedAssistantSpeech(
         transcribe: (pcm) =>
             transcribeAudio(client, saved.speech, key, pcmToWav(pcm)),
@@ -695,10 +717,10 @@ Future<String> transcribeAudio(
   Uint8List wav,
 ) async {
   settings.validate();
-  final request = http.MultipartRequest('POST', Uri.parse(settings.endpoint))
+  final request = http.MultipartRequest('POST', Uri.parse(settings.endpoint.trim()))
     ..followRedirects = false
     ..fields.addAll({
-      'model': settings.model,
+      'model': settings.model.trim(),
       'language': 'zh',
       'response_format': 'json',
     })

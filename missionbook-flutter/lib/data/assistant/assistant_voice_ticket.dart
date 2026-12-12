@@ -14,6 +14,7 @@ enum AssistantVoiceMode {
 
 /// 契约冻结的中文可展示原因；原生直接显示，不自行拼接地址或凭据。
 abstract final class AssistantVoiceMessages {
+  static const offlineUnsupported = '当前平台不支持离线语音，请改用录音转写服务或文字';
   static const offlineModelMissing = '离线语音模型未安装，请先在语音设置中下载';
   static const offlineModelInvalid = '离线语音模型已损坏，请重新下载';
   static const offlineModelInitFailed = '离线语音模型未能加载，请重试或改用文字';

@@ -69,11 +69,13 @@ flutter:
     - assets/illustrations/journey-garden-v2.png
     - assets/illustrations/goal-waymarker.png
     - assets/illustrations/goal-flag.png
+    - assets/illustrations/goal-detail-empty.png
     - assets/illustrations/day-plan.png
     - assets/illustrations/flexible-plan.png
     - assets/illustrations/assistant-notebook.png
     - assets/illustrations/memory-notebook.png
     - assets/illustrations/history-pages.png
+    - assets/illustrations/chat-history-empty.png
     - assets/illustrations/paper-leaf-background.png
     - assets/models/sensevoice/LICENSE
     - assets/models/sensevoice/test_zh.wav

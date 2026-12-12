@@ -9,6 +9,10 @@ import 'package:path_provider/path_provider.dart';
 
 import 'speech_model_store_base.dart';
 
+/// 当前原生平台是否启用离线语音（Android 与 Windows 均打包了 sherpa_onnx 原生库）。
+bool get offlineSpeechSupportedOnCurrentPlatform =>
+    Platform.isAndroid || Platform.isWindows;
+
 SpeechModelStore createSpeechModelStore() => IoSpeechModelStore(
   installBundled: Platform.isAndroid ? _installBundled : null,
 );
@@ -40,7 +44,7 @@ class IoSpeechModelStore implements SpeechModelStore {
     bool? supported,
   }) : _directory = directory ?? _defaultDirectory,
        _clientFactory = clientFactory ?? http.Client.new,
-       supported = supported ?? Platform.isAndroid;
+       supported = supported ?? offlineSpeechSupportedOnCurrentPlatform;
 
   final Future<Directory> Function() _directory;
   final http.Client Function() _clientFactory;
@@ -103,7 +107,7 @@ class IoSpeechModelStore implements SpeechModelStore {
     required void Function(int received, int total) onProgress,
   }) {
     if (!supported) {
-      return Future.error(UnsupportedError('当前仅 Android 支持离线语音。'));
+      return Future.error(UnsupportedError('当前平台不支持离线语音。'));
     }
     return _download ??= _downloadFiles(onProgress).whenComplete(() {
       _download = null;

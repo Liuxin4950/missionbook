@@ -16,7 +16,7 @@ import '../shared/assistant_turn_content.dart';
 import '../shared/assistant_voice_status.dart';
 import '../shared/assistant_avatar.dart';
 import 'assistant_scope.dart';
-import '../settings/assistant_settings_page.dart';
+import '../settings/assistant_speech_settings_page.dart';
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../widgets/detail_pane.dart';
@@ -889,21 +889,29 @@ class AssistantLauncherState extends State<AssistantLauncher>
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
+                        key: const Key('assistant-launcher-voice-settings'),
                         onPressed: () async {
+                          final createVoiceTest = _scope?.createVoiceTest;
                           await _closeBubble();
                           if (!mounted) return;
                           await openDetailPane<void>(
                             context,
-                            label: '助手设置',
-                            builder: (_) =>
-                                AssistantSettingsPage(controller: controller),
+                            label: '语音输入',
+                            builder: (_) => AssistantSpeechSettingsPage(
+                              controller: controller,
+                              createVoiceTest: createVoiceTest,
+                            ),
                           );
                         },
-                        icon: const Icon(
-                          Icons.settings_voice_outlined,
+                        icon: Icon(
+                          voice.error!.contains('下载')
+                              ? Icons.download_outlined
+                              : Icons.settings_voice_outlined,
                           size: AppMetrics.iconSm,
                         ),
-                        label: const Text('语音设置'),
+                        label: Text(
+                          voice.error!.contains('下载') ? '去下载模型' : '语音设置',
+                        ),
                       ),
                     ),
                   ],

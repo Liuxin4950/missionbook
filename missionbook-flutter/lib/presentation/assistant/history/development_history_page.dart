@@ -85,6 +85,7 @@ class _DevelopmentHistoryPageState extends State<DevelopmentHistoryPage> {
       return Center(
         child: AppEmptyState(
           title: _search.text.trim().isEmpty ? '还没有开发会话' : '没有匹配的会话',
+          asset: 'assets/illustrations/chat-history-empty.png',
         ),
       );
     }

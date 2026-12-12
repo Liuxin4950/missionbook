@@ -81,6 +81,20 @@ void main() {
 
   ClientFunctionCounter counter() => ClientFunctionCounter();
 
+  test('平台不支持离线语音时返回 offlineUnsupported，不误报缺模型', () async {
+    final backend = FakeLocalSpeechBackend(supported: false);
+    final preflight = await configured(backend).preflight();
+    expect(preflight.ready, isFalse);
+    expect(preflight.mode, AssistantVoiceMode.offline);
+    expect(preflight.failure?.code, 'offlineUnsupported');
+    expect(
+      preflight.failure?.message,
+      AssistantVoiceMessages.offlineUnsupported,
+    );
+    expect(backend.hasModelCalls, 0);
+    expect(backend.prepareCalls, 0);
+  });
+
   test('离线缺模型返回 offlineModelMissing，不准备、不识别、不联网', () async {
     final backend = FakeLocalSpeechBackend(hasModelResult: false);
     final clients = counter();
@@ -252,6 +266,61 @@ void main() {
     settings.transcriptionCredential = null;
     final missingKey = await configured(FakeLocalSpeechBackend()).preflight();
     expect(missingKey.failure?.code, 'remoteConfigMissing');
+  });
+
+  test('本机回环转写服务允许免认证空 Key，请求不携带 Authorization 头', () async {
+    const localRoute = AssistantSpeechSettings(
+      useTranscription: true,
+      endpoint: 'http://localhost:8000/v1/audio/transcriptions',
+      model: 'whisper-local',
+    );
+    settings.speech = localRoute;
+    settings.transcriptionCredential = null;
+    final requests = <http.Request>[];
+    final speech = configured(
+      FakeLocalSpeechBackend(),
+      clientFactory: () => MockClient((request) async {
+        requests.add(request);
+        expect(request.headers.containsKey('Authorization'), isFalse);
+        return http.Response(
+          jsonEncode({'text': '本机免认证转写'}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    final preflight = await speech.preflight();
+    expect(preflight.ready, isTrue);
+    expect(preflight.mode, AssistantVoiceMode.remote);
+    expect(await preflight.prepared!.transcribe(pcm), '本机免认证转写');
+    expect(requests, hasLength(1));
+  });
+
+  test('start 路径远程配置非法或公网缺 Key 时通过 onError 返回真实原因，不抛异常', () async {
+    settings.speech = const AssistantSpeechSettings(
+      useTranscription: true,
+      endpoint: 'http://speech.example.invalid/v1',
+      model: 'speech-test',
+    );
+    String? invalidError;
+    final invalidStarted = await configured(FakeLocalSpeechBackend()).start(
+      onText: (_) {},
+      onDone: () {},
+      onError: (message) => invalidError = message,
+    );
+    expect(invalidStarted, isFalse);
+    expect(invalidError, contains('HTTPS'));
+
+    settings.speech = remoteSettings;
+    settings.transcriptionCredential = null;
+    String? missingKeyError;
+    final missingKeyStarted = await configured(FakeLocalSpeechBackend()).start(
+      onText: (_) {},
+      onDone: () {},
+      onError: (message) => missingKeyError = message,
+    );
+    expect(missingKeyStarted, isFalse);
+    expect(missingKeyError, AssistantVoiceMessages.remoteConfigMissing);
   });
 
   test('非法 endpoint 返回 remoteConfigInvalid', () async {

@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/data/speech/speech_model_store.dart';
+import 'package:mission_book/presentation/assistant/settings/assistant_speech_test_page.dart';
 import 'package:mission_book/presentation/assistant/settings/offline_speech_model_section.dart';
 
 void main() {
@@ -52,7 +54,41 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('offline-model-download')), findsNothing);
+    expect(find.text('当前平台不支持离线语音。'), findsOneWidget);
   });
+
+  testWidgets('试用语音页在识别失败时展示具体错误原因', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AssistantSpeechTestPage(
+          createVoice: () => AssistantVoiceController(_FailingSpeech()),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('speech-test-record')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('speech-test-error')), findsOneWidget);
+    expect(find.text('录音转写服务未配置，请先完成语音设置'), findsOneWidget);
+  });
+}
+
+class _FailingSpeech implements AssistantSpeech {
+  @override
+  Future<bool> start({
+    required void Function(String) onText,
+    required VoidCallback onDone,
+    VoidCallback? onProcessing,
+    required void Function(String) onError,
+  }) async {
+    onError('录音转写服务未配置，请先完成语音设置');
+    return false;
+  }
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> cancel() async {}
 }
 
 const _paths = SpeechModelPaths(

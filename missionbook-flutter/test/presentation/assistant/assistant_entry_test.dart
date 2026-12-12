@@ -605,7 +605,9 @@ void main() {
     await tester.tap(door);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('assistant-sidebar-new')), findsOneWidget);
-    expect(find.byKey(const Key('assistant-mode-switch')), findsOneWidget);
+    final modeSwitch = find.byKey(const Key('assistant-mode-switch'));
+    expect(modeSwitch, findsOneWidget);
+    expect(tester.getSize(modeSwitch).height, AppMetrics.touchTargetMin);
     // 会话侧栏按右栏正文实际宽度决定显示，输入区只占侧栏外的剩余宽度。
     expect(
       tester.getSize(find.byType(AssistantPage)).width,
@@ -621,6 +623,13 @@ void main() {
       const Key('assistant-sidebar-search-input'),
     );
     expect(sidebarSearch, findsOneWidget);
+    final modeSwitchRect = tester.getRect(modeSwitch);
+    final sidebarSearchRect = tester.getRect(sidebarSearch);
+    expect(modeSwitchRect.left, sidebarSearchRect.left);
+    expect(
+      modeSwitchRect.right,
+      tester.getRect(find.byKey(const Key('assistant-sidebar-new'))).right,
+    );
     expect(
       tester.getCenter(sidebarSearch).dy,
       closeTo(

@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'local_speech_backend_base.dart';
@@ -16,9 +15,8 @@ class _IoLocalSpeechBackend implements LocalSpeechBackend {
   Future<bool>? _prepare;
   String? _lastError;
 
-  // Windows 端当前 sherpa_onnx 预编译包的 ONNX Runtime 版本不匹配，先只在 Android 启用。
   @override
-  bool get supported => Platform.isAndroid;
+  bool get supported => _store.supported;
 
   @override
   String? get lastError => _lastError;

@@ -92,7 +92,7 @@ class _AppServices {
       unifiedReader: unifiedReader,
       web: _web,
       usage: _usage,
-      sessionStore: DriftSessionStore(_database),
+      sessionStore: DriftSessionStore(_database, reclaimStaleOnStart: !kIsWeb),
       settingsStore: const SecureAssistantSettingsStore(),
       missions: _missionService,
       goals: _goalService,

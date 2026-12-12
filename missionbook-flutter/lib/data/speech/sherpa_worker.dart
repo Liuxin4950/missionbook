@@ -3,7 +3,19 @@ part of 'sherpa_speech_engine.dart';
 void _engineMain(SendPort main) {
   final receive = ReceivePort();
   // 每个 isolate 有独立的 FFI 绑定；必须在 worker 内初始化。
-  sherpa.initBindings();
+  // Windows 11 系统目录自带旧版 System32\onnxruntime.dll (1.17.1)，
+  // 加载 sherpa-onnx-c-api.dll 前必须优先绑定应用同目录打包的 onnxruntime.dll，
+  // 防止系统旧版劫持导致 ORT API 版本不匹配。
+  if (Platform.isWindows) {
+    final appDir = File(Platform.resolvedExecutable).parent.path;
+    final bundledOrt = File('$appDir${Platform.pathSeparator}onnxruntime.dll');
+    if (bundledOrt.existsSync()) {
+      DynamicLibrary.open(bundledOrt.path);
+    }
+    sherpa.initBindings(appDir);
+  } else {
+    sherpa.initBindings();
+  }
   main.send(receive.sendPort);
 
   sherpa.OfflineRecognizer? recognizer;

@@ -45,6 +45,7 @@ import '../settings/assistant_model_picker.dart';
 import '../shared/assistant_turn_content.dart';
 import '../shared/assistant_thinking.dart';
 import '../settings/assistant_settings_page.dart';
+import '../settings/assistant_speech_settings_page.dart';
 import '../settings/development_mode_settings_page.dart';
 import '../workbench/development_workbench_page.dart';
 import 'development_mode_view.dart';
@@ -703,7 +704,10 @@ class _AssistantPageState extends State<AssistantPage> {
                 ),
               ),
               const SizedBox(height: AppMetrics.spaceXs),
-              SizedBox(height: 40, child: _buildModePill()),
+              SizedBox(
+                height: AppMetrics.touchTargetMin,
+                child: _buildModePill(),
+              ),
               const SizedBox(height: AppMetrics.spaceMd),
               if (_developmentModeSelected)
                 Expanded(child: _buildDevelopmentSidebarContent())
@@ -748,7 +752,7 @@ class _AssistantPageState extends State<AssistantPage> {
     return Align(
       alignment: AlignmentDirectional.center,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: 100 + scaler.scale(76)),
+        constraints: const BoxConstraints(minWidth: double.infinity),
         child: LayoutBuilder(
           builder: (context, box) {
             final showIcons = box.maxWidth >= 62 + 2 * scaler.scale(32);
@@ -767,7 +771,7 @@ class _AssistantPageState extends State<AssistantPage> {
                     highlightForeground: selected
                         ? colors.onSurface
                         : hoveredLabel,
-                    textStyle: theme.textTheme.labelLarge?.copyWith(
+                    textStyle: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     ),
                     hitPadding: const EdgeInsets.symmetric(
@@ -784,7 +788,7 @@ class _AssistantPageState extends State<AssistantPage> {
                               development
                                   ? Icons.code_rounded
                                   : Icons.event_note_rounded,
-                              size: 16,
+                              size: AppMetrics.iconMd,
                             ),
                             const SizedBox(width: AppMetrics.spaceXs),
                           ],
@@ -1602,6 +1606,20 @@ class _AssistantPageState extends State<AssistantPage> {
       context,
       label: 'AI 模型',
       builder: (_) => AssistantModelSettingsPage(controller: widget.controller),
+    );
+  }
+
+  Future<void> _openSpeechSettings() async {
+    await _cancelVoiceInput();
+    if (!mounted) return;
+    setState(() => _voiceInputError = null);
+    await openDetailPane<void>(
+      context,
+      label: '语音输入',
+      builder: (_) => AssistantSpeechSettingsPage(
+        controller: widget.controller,
+        createVoiceTest: AssistantScope.maybeOf(context)?.createVoiceTest,
+      ),
     );
   }
 

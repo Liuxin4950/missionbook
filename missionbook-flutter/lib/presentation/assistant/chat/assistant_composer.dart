@@ -221,9 +221,37 @@ class _AssistantComposer {
                 if (_page._voiceInputError != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-                    child: Text(
-                      _page._voiceInputError!,
-                      style: TextStyle(color: context.appColors.error),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: AppMetrics.spaceSm,
+                      runSpacing: AppMetrics.spaceXs,
+                      children: [
+                        Text(
+                          _page._voiceInputError!,
+                          style: TextStyle(color: context.appColors.error),
+                        ),
+                        TextButton.icon(
+                          key: const Key('assistant-voice-open-settings'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppMetrics.spaceSm,
+                            ),
+                          ),
+                          onPressed: _page._openSpeechSettings,
+                          icon: Icon(
+                            _page._voiceInputError!.contains('下载')
+                                ? Icons.download_outlined
+                                : Icons.settings_voice_outlined,
+                            size: AppMetrics.iconSm,
+                          ),
+                          label: Text(
+                            _page._voiceInputError!.contains('下载')
+                                ? '去下载模型'
+                                : '语音设置',
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 if (_page._recordingVoice)

@@ -97,7 +97,7 @@ class _OfflineSpeechModelSectionState extends State<OfflineSpeechModelSection> {
   @override
   Widget build(BuildContext context) {
     if (!_store.supported) {
-      return const Text('离线语音仅 Android 可用。');
+      return const Text('当前平台不支持离线语音。');
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

@@ -28,6 +28,7 @@ import 'presentation/theme/ui_scale_settings_scope.dart';
 import 'core/layout/ui_scale_scope.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 import 'application/missions/planned_mission_scheduler.dart';
 import 'data/notifications/planned_alarm_bridge.dart';
 import 'data/notifications/today_widget_bridge.dart';
@@ -172,10 +173,14 @@ class _AppHostState extends State<App> {
   _AppRuntime? _runtime;
   Object? _startupError;
   final LaunchNotice _notice = LaunchNotice();
+  AppLifecycleListener? _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    if (widget._runtime == null) {
+      _lifecycle = AppLifecycleListener(onExitRequested: _handleExitRequested);
+    }
     if (widget._runtime != null ||
         kIsWeb ||
         defaultTargetPlatform != TargetPlatform.windows) {
@@ -185,6 +190,19 @@ class _AppHostState extends State<App> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_startDesktopWorkspace());
     });
+  }
+
+  /// 桌面端正常退出前等待工作区释放会话写租约与数据库，避免短时间重开触发租约冲突。
+  Future<AppExitResponse> _handleExitRequested() async {
+    final runtime = _runtime;
+    if (runtime != null) {
+      try {
+        await runtime.closeWorkspace().timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // 退出超时不阻塞进程关闭；单实例宿主重启时仍会回收遗留租约。
+      }
+    }
+    return AppExitResponse.exit;
   }
 
   Future<void> _startDesktopWorkspace() async {
@@ -294,6 +312,7 @@ class _AppHostState extends State<App> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     final runtime = _runtime;
     if (widget._runtime == null && runtime != null) {
       unawaited(runtime.closeWorkspace());

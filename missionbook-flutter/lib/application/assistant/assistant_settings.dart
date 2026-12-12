@@ -211,17 +211,25 @@ class AssistantSpeechSettings {
   final String endpoint;
   final String model;
 
+  static bool isLoopbackHost(String host) =>
+      const {'localhost', '127.0.0.1', '::1'}.contains(host.toLowerCase());
+
+  /// 本机回环服务（localhost / 127.0.0.1 / ::1）允许免认证；公网服务需独立 API Key。
+  bool get allowsAnonymousCredential {
+    final uri = Uri.tryParse(endpoint.trim());
+    return uri != null && isLoopbackHost(uri.host);
+  }
+
   void validate() {
     if (!useTranscription) return;
-    final uri = Uri.tryParse(endpoint);
+    final uri = Uri.tryParse(endpoint.trim());
     if (uri == null ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
         uri.hasQuery ||
         uri.hasFragment ||
         (uri.scheme != 'https' &&
-            !(uri.scheme == 'http' &&
-                ['localhost', '127.0.0.1', '::1'].contains(uri.host)))) {
+            !(uri.scheme == 'http' && isLoopbackHost(uri.host)))) {
       throw ArgumentError('转写地址需为完整 HTTPS 地址（本机服务允许 HTTP），不能包含账号、查询参数或片段');
     }
     if (model.trim().isEmpty) throw ArgumentError('请填写转写模型名称');

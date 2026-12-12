@@ -138,6 +138,7 @@ class _AssistantHistoryPageState extends State<AssistantHistoryPage> {
       return Center(
         child: AppEmptyState(
           title: query.trim().isEmpty ? '还没有保存的会话' : '没有匹配的会话',
+          asset: 'assets/illustrations/chat-history-empty.png',
         ),
       );
     }

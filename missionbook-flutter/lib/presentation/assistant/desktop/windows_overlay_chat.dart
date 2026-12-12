@@ -488,6 +488,20 @@ class _WindowsOverlayChat extends StatelessWidget {
           Wrap(
             alignment: WrapAlignment.end,
             children: [
+              if (voice['error'] is String)
+                TextButton(
+                  onPressed: () async {
+                    await host
+                        ._workspace('voiceCancel')
+                        .catchError((Object _) => null);
+                    await host._openMain();
+                  },
+                  child: Text(
+                    (voice['error'] as String).contains('下载')
+                        ? '去下载模型'
+                        : '去配置语音',
+                  ),
+                ),
               TextButton(
                 onPressed: () => host
                     ._workspace('voiceCancel')

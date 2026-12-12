@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/colors.dart';
 import '../../widgets/app_section_card.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/page_surface.dart';
@@ -82,6 +83,15 @@ class _AssistantSpeechTestPageState extends State<AssistantSpeechTestPage>
                             ? _voice.cancel
                             : null,
                       ),
+                      if (_voice.error != null) ...[
+                        const SizedBox(height: AppMetrics.spaceSm),
+                        Text(
+                          _voice.error!,
+                          key: const Key('speech-test-error'),
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: context.appColors.error),
+                        ),
+                      ],
                       const SizedBox(height: AppMetrics.spaceLg),
                       if (_voice.text.isNotEmpty) ...[
                         SelectableText(

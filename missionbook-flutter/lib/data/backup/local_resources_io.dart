@@ -159,7 +159,7 @@ class IoLocalResourceStore implements LocalResourceStore {
     final model = files.entries
         .where((entry) => entry.key.startsWith(speechEntryPrefix))
         .toList();
-    if (model.isEmpty) return;
+    if (model.isEmpty || !_speech.supported) return;
     final target = Directory('${(await _directory()).path}/speech/sensevoice');
     await target.create(recursive: true);
     for (final entry in model) {
