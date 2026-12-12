@@ -45,6 +45,7 @@ class _AssistantModelChoicePickerState
       if (!matches) continue;
       groups.putIfAbsent(choice.provider.providerId, () => []).add(choice);
     }
+    final groupList = groups.values.toList(growable: false);
     return _ModelPickerDialog(
       title: widget.title,
       searchLabel: '搜索服务或模型',
@@ -58,21 +59,25 @@ class _AssistantModelChoicePickerState
               onTap: () => Navigator.of(context).pop(''),
             ),
           ),
-        if (groups.isEmpty)
+        if (groupList.isEmpty)
           _emptyModels(widget.choices.isEmpty ? '暂无可用模型' : '没有匹配的模型'),
-        for (final group in groups.values) ...[
+        for (var i = 0; i < groupList.length; i++) ...[
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppMetrics.spaceLg,
-                AppMetrics.spaceLg,
-                AppMetrics.spaceLg,
-                AppMetrics.spaceXs,
+              padding: EdgeInsets.fromLTRB(
+                AppMetrics.spaceMd,
+                i == 0 &&
+                        (widget.followDefaultLabel == null ||
+                            normalized.isNotEmpty)
+                    ? 0
+                    : AppMetrics.spaceMd,
+                AppMetrics.spaceMd,
+                6,
               ),
               child: Semantics(
                 header: true,
                 child: Text(
-                  group.first.provider.displayName,
+                  groupList[i].first.provider.displayName,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: context.appColors.textSecondary,
                   ),
@@ -81,9 +86,9 @@ class _AssistantModelChoicePickerState
             ),
           ),
           SliverList.builder(
-            itemCount: group.length,
+            itemCount: groupList[i].length,
             itemBuilder: (context, index) {
-              final choice = group[index];
+              final choice = groupList[i][index];
               return _ModelChoiceRow(
                 title: choice.model.label,
                 subtitle: choice.model.label == choice.model.modelId
@@ -161,15 +166,20 @@ class _ModelPickerDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.all(AppMetrics.spaceLg),
+    insetPadding: const EdgeInsets.all(AppMetrics.spaceXl),
     backgroundColor: context.appColors.card,
     clipBehavior: Clip.antiAlias,
-    constraints: const BoxConstraints(maxWidth: 560, maxHeight: 560),
+    constraints: const BoxConstraints(maxWidth: 460, maxHeight: 520),
     child: CustomScrollView(
       shrinkWrap: true,
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.all(AppMetrics.spaceLg),
+          padding: const EdgeInsets.fromLTRB(
+            AppMetrics.spaceXl,
+            AppMetrics.spaceXl,
+            AppMetrics.spaceXl,
+            AppMetrics.spaceLg,
+          ),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -184,23 +194,31 @@ class _ModelPickerDialog extends StatelessWidget {
                     ),
                     IconButton(
                       tooltip: '取消',
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
                       constraints: const BoxConstraints.tightFor(
-                        width: AppMetrics.touchTargetMin,
-                        height: AppMetrics.touchTargetMin,
+                        width: 36,
+                        height: 36,
                       ),
                       onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close_rounded),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: AppMetrics.iconMd,
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: AppMetrics.spaceSm),
+                const SizedBox(height: AppMetrics.spaceMd),
                 AppSearchField(hintText: searchLabel, onChanged: onSearch),
               ],
             ),
           ),
         ),
-        ...slivers,
-        const SliverToBoxAdapter(child: SizedBox(height: AppMetrics.spaceSm)),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceXl),
+          sliver: SliverMainAxisGroup(slivers: slivers),
+        ),
+        const SliverToBoxAdapter(child: SizedBox(height: AppMetrics.spaceLg)),
       ],
     ),
   );
@@ -221,10 +239,15 @@ class _ModelChoiceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
+    padding: const EdgeInsets.only(bottom: 2),
     child: AppInteractiveSurface(
       selected: selected,
       onTap: onTap,
+      borderRadius: 10,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceMd,
+        vertical: 10,
+      ),
       semanticsLabel: title,
       child: Row(
         children: [
@@ -233,22 +256,28 @@ class _ModelChoiceRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                if (subtitle != null)
+                if (subtitle != null) ...[
+                  const SizedBox(height: 2),
                   Text(
                     subtitle!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.appColors.textSecondary,
+                    ),
                   ),
+                ],
               ],
             ),
           ),
-          if (selected)
+          if (selected) ...[
+            const SizedBox(width: AppMetrics.spaceSm),
             Icon(
               Icons.check_rounded,
               size: AppMetrics.iconSm,
               color: context.appColors.primary,
             ),
+          ],
         ],
       ),
     ),

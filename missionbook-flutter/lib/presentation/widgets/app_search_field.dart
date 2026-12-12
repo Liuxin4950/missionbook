@@ -42,18 +42,35 @@ class AppSearchField extends StatelessWidget {
       onSubmitted: onSubmitted,
       decoration: InputDecoration(
         isDense: true,
+        filled: true,
+        fillColor: context.appColors.surfaceMuted,
         hintText: hintText,
         hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: context.appColors.textSecondary,
         ),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceSm,
-          vertical: AppMetrics.spaceSm,
+          horizontal: AppMetrics.spaceMd,
+          vertical: 10,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+          borderSide: BorderSide(
+            color: colors.primary,
+            width: AppMetrics.strokeFocus,
+          ),
         ),
         prefixIcon: const Icon(Icons.search_rounded, size: AppMetrics.iconSm),
         prefixIconConstraints: const BoxConstraints(
-          minWidth: AppMetrics.searchFieldHeight,
-          minHeight: AppMetrics.searchFieldHeight,
+          minWidth: 40,
+          minHeight: 40,
         ),
         suffixIcon:
             trailingAction ??
@@ -70,8 +87,8 @@ class AppSearchField extends StatelessWidget {
                     ),
                   )),
         suffixIconConstraints: const BoxConstraints(
-          minWidth: AppMetrics.searchFieldHeight,
-          minHeight: AppMetrics.searchFieldHeight,
+          minWidth: 40,
+          minHeight: 40,
         ),
       ),
     );

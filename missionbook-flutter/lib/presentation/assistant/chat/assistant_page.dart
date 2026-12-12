@@ -41,7 +41,6 @@ import '../shared/assistant_session_list.dart';
 import '../shared/assistant_markdown.dart';
 import '../entry/assistant_scope.dart';
 import '../settings/assistant_model_settings_page.dart';
-import '../settings/assistant_model_picker.dart';
 import '../shared/assistant_turn_content.dart';
 import '../shared/assistant_thinking.dart';
 import '../settings/assistant_settings_page.dart';
@@ -664,9 +663,10 @@ class _AssistantPageState extends State<AssistantPage> {
       : _headerActions(showNew);
 
   Widget _buildSidebar(AssistantController controller) {
+    final appColors = context.appColors;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: context.appColors.surfaceMuted,
+        color: appColors.card,
         border: Border(
           right: BorderSide(
             color: Theme.of(context).colorScheme.outlineVariant,
@@ -680,7 +680,7 @@ class _AssistantPageState extends State<AssistantPage> {
           padding: const EdgeInsets.fromLTRB(
             AppMetrics.spaceMd,
             12,
-            AppMetrics.spaceSm,
+            AppMetrics.spaceMd,
             AppMetrics.spaceXl,
           ),
           child: Column(
@@ -696,8 +696,16 @@ class _AssistantPageState extends State<AssistantPage> {
                       key: const Key('assistant-sidebar-collapse'),
                       tooltip: '收起会话侧栏',
                       onPressed: () => setState(() => _sidebarCollapsed = true),
+                      style: IconButton.styleFrom(
+                        fixedSize: const Size.square(40),
+                        padding: EdgeInsets.zero,
+                        shape: const CircleBorder(),
+                        backgroundColor: appColors.surfaceMuted,
+                        foregroundColor: appColors.textSecondary,
+                      ),
                       icon: const Icon(
                         Icons.keyboard_double_arrow_left_rounded,
+                        size: AppMetrics.iconMd,
                       ),
                     ),
                   ],
@@ -736,14 +744,12 @@ class _AssistantPageState extends State<AssistantPage> {
   Widget _buildModePill() {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final appColors = context.appColors;
     final scaler = MediaQuery.textScalerOf(context);
     const inset = AppMetrics.spaceXs;
     const verticalInset = AppMetrics.spaceSm;
-    final track = colors.surfaceContainerLow;
-    final selection = Color.alphaBlend(
-      colors.primary.withValues(alpha: .24),
-      track,
-    );
+    final track = appColors.surfaceMuted;
+    final selection = appColors.primarySoft;
     final hoveredLabel = Color.alphaBlend(
       colors.onSurface.withValues(alpha: .4),
       colors.onSurfaceVariant,
@@ -766,10 +772,10 @@ class _AssistantPageState extends State<AssistantPage> {
                   child: AppPillButton(
                     onPressed: () => _selectMode(development),
                     foreground: selected
-                        ? colors.onSurface
+                        ? appColors.primary
                         : colors.onSurfaceVariant,
                     highlightForeground: selected
-                        ? colors.onSurface
+                        ? appColors.primary
                         : hoveredLabel,
                     textStyle: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
@@ -815,9 +821,7 @@ class _AssistantPageState extends State<AssistantPage> {
                   child: DecoratedBox(
                     decoration: ShapeDecoration(
                       color: track,
-                      shape: StadiumBorder(
-                        side: BorderSide(color: colors.outlineVariant),
-                      ),
+                      shape: const StadiumBorder(),
                     ),
                   ),
                 ),
@@ -1082,32 +1086,26 @@ class _AssistantPageState extends State<AssistantPage> {
     return scaled.clamp(240.0, 400.0).toDouble();
   }
 
-  /// 空白页明确选择新会话默认模型，已有会话只切换当前模型。
-  Future<void> _switchModel() async {
-    final controller = widget.controller;
-    final sessionId = controller.currentSessionId;
-    final catalog = controller.providerCatalog;
-    final choices = <({ProviderConfig provider, ProviderModel model})>[
+  List<ChatModelOption> _selectableModelOptions() {
+    final catalog = widget.controller.providerCatalog;
+    return [
       for (final model in catalog.models)
         if (catalog.isSelectable(model.profileId))
           if (catalog.providerForProfile(model.profileId) case final provider?)
-            (provider: provider, model: model),
+            (
+              profileId: model.profileId,
+              label: model.label,
+              subtitle: model.label == model.modelId ? null : model.modelId,
+              groupName: provider.displayName,
+            ),
     ];
-    if (choices.isEmpty) {
-      await _openModelSettings();
-      return;
-    }
-    final selected = await showDialog<String>(
-      context: context,
-      animationStyle: AppMotion.overlayStyle(context),
-      builder: (_) => AssistantModelChoicePicker(
-        title: sessionId == null ? '新会话默认模型' : '当前会话模型',
-        choices: choices,
-        selectedProfileId: controller.modelProfileId,
-      ),
-    );
+  }
+
+  /// 空白页明确选择新会话默认模型，已有会话只切换当前模型。
+  Future<void> _selectPlanningModel(String selected) async {
+    final controller = widget.controller;
+    final sessionId = controller.currentSessionId;
     if (!mounted ||
-        selected == null ||
         _developmentModeSelected ||
         sessionId != controller.currentSessionId ||
         controller.isBusy) {
@@ -1131,6 +1129,10 @@ class _AssistantPageState extends State<AssistantPage> {
         );
       }
     }
+  }
+
+  Future<void> _switchModel() async {
+    await _openModelSettings();
   }
 
   Widget _replyBubble(

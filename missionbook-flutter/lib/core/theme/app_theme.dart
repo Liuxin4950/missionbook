@@ -138,22 +138,24 @@ abstract final class AppTheme {
           vertical: AppMetrics.spaceSm,
         ),
       ),
-      // 原生 AlertDialog 也使用确认框的卡片面、24圆角和统一标题层级。
+      // 全局对话框统一使用 20dp 圆角、细描边与 460dp 最大宽度，收紧默认 M3 弧度。
       dialogTheme: DialogThemeData(
         backgroundColor: palette.card,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
+        constraints: const BoxConstraints(maxWidth: 460),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
+          borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
+          side: BorderSide(color: palette.hairline),
         ),
-        insetPadding: const EdgeInsets.all(AppMetrics.spaceXxl),
+        insetPadding: const EdgeInsets.all(AppMetrics.spaceXl),
         titleTextStyle: textTheme.titleLarge,
         contentTextStyle: textTheme.bodyMedium,
         actionsPadding: const EdgeInsets.fromLTRB(
-          AppMetrics.spaceXxl,
+          AppMetrics.spaceXl,
           0,
-          AppMetrics.spaceXxl,
-          AppMetrics.spaceXxl,
+          AppMetrics.spaceXl,
+          AppMetrics.spaceXl,
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(

@@ -33,13 +33,14 @@ class _ExecutionPauseDialogState extends State<ExecutionPauseDialog> {
     backgroundColor: context.appColors.card,
     surfaceTintColor: Colors.transparent,
     elevation: 0,
-    insetPadding: const EdgeInsets.all(AppMetrics.spaceXxl),
+    insetPadding: const EdgeInsets.all(AppMetrics.spaceXl),
     constraints: const BoxConstraints(maxWidth: 360),
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
+      borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
+      side: BorderSide(color: context.appColors.hairline),
     ),
     child: SingleChildScrollView(
-      padding: const EdgeInsets.all(AppMetrics.spaceXxl),
+      padding: const EdgeInsets.all(AppMetrics.spaceXl),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

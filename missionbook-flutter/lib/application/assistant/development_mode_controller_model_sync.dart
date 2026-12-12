@@ -59,78 +59,99 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
     _syncingModels = true;
     _notify();
     try {
-      final grouped = <ProviderConfig, List<ProviderModel>>{};
-      for (final model in config.models) {
-        final provider = config.providerOf(model);
-        if (provider == null || provider.archived || model.archived) continue;
-        (grouped[provider] ??= []).add(model);
-      }
-      if (grouped.isEmpty) {
-        // 用户在助手设置里删除了全部模型：同步清除 DSH 中由 MissionBook
-        // 创建的 provider 与凭据，避免旧模型继续可用。
-        await _removeSharedProviders(client);
-        _modelWarning = '助手还没有可用的共享模型，请先在助手设置中配置模型与 Key';
-        _modelsDirty = true;
-        return false;
-      }
+      final cachedCatalog = _hostModels;
+      final fastTarget = requested ?? _targetModel(config);
+      final useCachedProviders =
+          _providersSynced &&
+          !_modelsDirty &&
+          cachedCatalog != null &&
+          fastTarget != null &&
+          findDevelopmentModel(cachedCatalog, fastTarget) != null;
 
-      final initial = await client.providerSettings();
-      if (initial == null) {
-        _modelWarning = '本机 DSH 没有提供模型服务适配器';
-        _modelsDirty = true;
-        return false;
-      }
-      var settings = initial;
-      var revision = settings.revision;
-      final activeRoutes = <String>{};
+      late final ModelCatalog catalog;
       final missingCredentials = <String>{};
 
-      for (final entry in grouped.entries) {
-        final provider = entry.key;
-        final profile = buildDevelopmentProviderProfile(provider, entry.value);
-        activeRoutes.add(profile.route);
-        final existing = settings.byRoute(profile.route);
-        if (existing == null || !_providerMatches(existing, profile)) {
-          settings = await client.saveProvider(
-            profile,
+      if (useCachedProviders) {
+        catalog = cachedCatalog;
+      } else {
+        final grouped = <ProviderConfig, List<ProviderModel>>{};
+        for (final model in config.models) {
+          final provider = config.providerOf(model);
+          if (provider == null || provider.archived || model.archived) continue;
+          (grouped[provider] ??= []).add(model);
+        }
+        if (grouped.isEmpty) {
+          // 用户在助手设置里删除了全部模型：同步清除 DSH 中由 MissionBook
+          // 创建的 provider 与凭据，避免旧模型继续可用。
+          await _removeSharedProviders(client);
+          _modelWarning = '助手还没有可用的共享模型，请先在助手设置中配置模型与 Key';
+          _modelsDirty = true;
+          _providersSynced = false;
+          return false;
+        }
+
+        final initial = await client.providerSettings();
+        if (initial == null) {
+          _modelWarning = '本机 DSH 没有提供模型服务适配器';
+          _modelsDirty = true;
+          _providersSynced = false;
+          return false;
+        }
+        var settings = initial;
+        var revision = settings.revision;
+        final activeRoutes = <String>{};
+
+        for (final entry in grouped.entries) {
+          final provider = entry.key;
+          final profile = buildDevelopmentProviderProfile(
+            provider,
+            entry.value,
+          );
+          activeRoutes.add(profile.route);
+          final existing = settings.byRoute(profile.route);
+          if (existing == null || !_providerMatches(existing, profile)) {
+            settings = await client.saveProvider(
+              profile,
+              expectedRevision: revision,
+            );
+            revision = settings.revision;
+          }
+          final ref = developmentCredentialRef(provider);
+          if (provider.requiresCredential) {
+            final key = (await _resolveCredential(provider))?.trim();
+            if (key == null || key.isEmpty) {
+              missingCredentials.add(provider.providerId);
+              await _clearCredentialIfConfigured(client, ref);
+            } else if (_lastResolvedKeys[ref] != key) {
+              await client.setProviderKey(key, ref: ref);
+              _lastResolvedKeys[ref] = key;
+            }
+          } else {
+            await _clearCredentialIfConfigured(client, ref);
+          }
+        }
+
+        for (final profile in settings.profiles) {
+          if (!profile.route.startsWith('mb-') ||
+              activeRoutes.contains(profile.route)) {
+            continue;
+          }
+          settings = await client.removeProvider(
+            profile.route,
             expectedRevision: revision,
           );
           revision = settings.revision;
+          await _clearCredentialIfConfigured(
+            client,
+            deriveProviderKeyRef(profile.route),
+          );
         }
-        final ref = developmentCredentialRef(provider);
-        if (provider.requiresCredential) {
-          final key = (await _resolveCredential(provider))?.trim();
-          if (key == null || key.isEmpty) {
-            missingCredentials.add(provider.providerId);
-            await _clearCredentialIfConfigured(client, ref);
-          } else if (_lastResolvedKeys[ref] != key) {
-            await client.setProviderKey(key, ref: ref);
-            _lastResolvedKeys[ref] = key;
-          }
-        } else {
-          await _clearCredentialIfConfigured(client, ref);
-        }
+
+        catalog = await client.listModels();
+        if (!current()) return false;
+        _hostModels = catalog;
       }
 
-      for (final profile in settings.profiles) {
-        if (!profile.route.startsWith('mb-') ||
-            activeRoutes.contains(profile.route)) {
-          continue;
-        }
-        settings = await client.removeProvider(
-          profile.route,
-          expectedRevision: revision,
-        );
-        revision = settings.revision;
-        await _clearCredentialIfConfigured(
-          client,
-          deriveProviderKeyRef(profile.route),
-        );
-      }
-
-      final catalog = await client.listModels();
-      if (!current()) return false;
-      _hostModels = catalog;
       final target = requested ?? _targetModel(config);
       final targetInfo = target == null
           ? null
@@ -142,8 +163,10 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
             ? '当前模型的服务缺少 Key，请先在助手设置中补全'
             : '当前模型在开发环境中不可用，请检查助手模型设置';
         _modelsDirty = true;
+        _providersSynced = false;
         return false;
       }
+      _providersSynced = missingCredentials.isEmpty;
 
       if (sessionIdAtStart != null) {
         final provider = config.providerOf(target);
@@ -203,6 +226,7 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
       if (!current()) return false;
       _modelWarning = describeError(error);
       _modelsDirty = true;
+      _providersSynced = false;
       return false;
     } finally {
       _syncingModels = false;

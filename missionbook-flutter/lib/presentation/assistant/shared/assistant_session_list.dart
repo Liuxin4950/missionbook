@@ -34,16 +34,20 @@ class AssistantSessionToolbar extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(width: AppMetrics.spaceXs),
+      const SizedBox(width: AppMetrics.spaceSm),
       IconButton(
         key: const Key('assistant-sidebar-new'),
         tooltip: '开启新会话',
         onPressed: onNew,
-        // 触控槽仍是 48dp，只缩小可见图标，侧栏在平板上不再显得笨重。
         style: IconButton.styleFrom(
-          minimumSize: const Size.square(AppMetrics.touchTargetMin),
+          fixedSize: const Size.square(40),
           iconSize: AppMetrics.iconSm,
           padding: EdgeInsets.zero,
+          shape: const CircleBorder(),
+          backgroundColor: context.appColors.surfaceMuted,
+          disabledBackgroundColor: context.appColors.surfaceMuted.withValues(
+            alpha: .5,
+          ),
           foregroundColor: context.appColors.textSecondary,
         ),
         icon: const Icon(Icons.add_rounded),
@@ -89,6 +93,7 @@ class AssistantSessionGroup {
     required this.id,
     required this.label,
     required this.entries,
+    this.tooltip,
     this.icon = Icons.folder_outlined,
     this.onNew,
   });
@@ -96,6 +101,7 @@ class AssistantSessionGroup {
   final String id;
   final String label;
   final List<AssistantSessionEntry> entries;
+  final String? tooltip;
   final IconData icon;
   final VoidCallback? onNew;
 }
@@ -159,7 +165,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
 
   Widget _groupHeader(BuildContext context, AssistantSessionGroup group) {
     final collapsed = !widget.searching && _collapsed.contains(group.id);
-    return AppInteractiveSurface(
+    final header = AppInteractiveSurface(
       key: ValueKey('${widget.itemKeyPrefix}-group-${group.id}'),
       onTap: () => setState(() {
         if (collapsed) {
@@ -170,11 +176,11 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
       }),
       semanticsLabel: '${group.label}，${group.entries.length} 个会话',
       padding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceXs,
-        vertical: AppMetrics.spaceXs,
+        horizontal: AppMetrics.spaceMd,
+        vertical: 6,
       ),
       minHeight: _groupHeaderHeight,
-      borderRadius: AppMetrics.radiusSm,
+      borderRadius: 10,
       child: Row(
         children: [
           Icon(
@@ -182,7 +188,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
             size: AppMetrics.iconSm,
             color: context.appColors.textSecondary,
           ),
-          const SizedBox(width: AppMetrics.spaceXs),
+          const SizedBox(width: AppMetrics.spaceSm),
           Expanded(
             child: Text(
               group.label,
@@ -207,8 +213,8 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
               icon: const Icon(Icons.add_rounded, size: AppMetrics.iconSm),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(
-                minWidth: AppMetrics.searchFieldHeight,
-                minHeight: AppMetrics.searchFieldHeight,
+                minWidth: 28,
+                minHeight: 28,
               ),
               onPressed: group.onNew,
             ),
@@ -222,6 +228,12 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
         ],
       ),
     );
+    return Padding(
+      padding: const EdgeInsets.only(top: AppMetrics.spaceXs, bottom: 2),
+      child: group.tooltip == null
+          ? header
+          : Tooltip(message: group.tooltip!, child: header),
+    );
   }
 
   Widget _sessionTile(BuildContext context, AssistantSessionEntry entry) {
@@ -231,86 +243,94 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
         (entry.onRename != null ||
             entry.onMove != null ||
             entry.onDelete != null);
-    return AppInteractiveSurface(
-      key: ValueKey('${widget.itemKeyPrefix}-${entry.id}'),
-      selected: entry.selected,
-      enabled: entry.enabled,
-      onTap: entry.onTap,
-      semanticsLabel: entry.title,
-      selectedColor: context.appColors.card,
-      // 条目整体缩进一级，目录与目录下的会话在视觉上才分得出层级。
-      padding: const EdgeInsets.only(
-        left: AppMetrics.spaceMd,
-        right: AppMetrics.spaceXs,
-        top: AppMetrics.spaceXs,
-        bottom: AppMetrics.spaceXs,
-      ),
-      minHeight: _sessionTileHeight,
-      borderRadius: AppMetrics.radiusSm,
-      child: Row(
-        children: [
-          Icon(
-            entry.icon,
-            size: AppMetrics.iconSm,
-            color: entry.selected ? colors.primary : colors.onSurfaceVariant,
-          ),
-          const SizedBox(width: AppMetrics.spaceXs),
-          Expanded(
-            child: Text(
-              entry.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: entry.selected
-                    ? context.appColors.primary
-                    : context.appColors.textPrimary,
-                fontWeight: entry.selected ? FontWeight.w600 : FontWeight.w400,
-              ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: AppInteractiveSurface(
+        key: ValueKey('${widget.itemKeyPrefix}-${entry.id}'),
+        selected: entry.selected,
+        enabled: entry.enabled,
+        onTap: entry.onTap,
+        semanticsLabel: entry.title,
+        // 与分组头保持同一套左右内边距基准，右侧操作图标与折叠箭头竖向对齐。
+        padding: EdgeInsets.only(
+          left: AppMetrics.spaceMd,
+          right: hasMenu ? 7 : AppMetrics.spaceMd,
+          top: 8,
+          bottom: 8,
+        ),
+        minHeight: _sessionTileHeight,
+        borderRadius: 10,
+        child: Row(
+          children: [
+            Icon(
+              entry.icon,
+              size: AppMetrics.iconSm,
+              color: entry.selected ? colors.primary : colors.onSurfaceVariant,
             ),
-          ),
-          if (entry.running) ...[
-            const SizedBox(width: AppMetrics.spaceXs),
-            Icon(Icons.circle, size: 8, color: context.appColors.primary),
-          ],
-          const SizedBox(width: AppMetrics.spaceSm),
-          if (!hasMenu)
-            Flexible(
+            const SizedBox(width: AppMetrics.spaceSm),
+            Expanded(
               child: Text(
-                entry.timeLabel,
+                entry.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: entry.selected
+                      ? context.appColors.primary
+                      : context.appColors.textPrimary,
+                  fontWeight: entry.selected ? FontWeight.w600 : FontWeight.w400,
+                ),
               ),
             ),
-          if (hasMenu)
-            PopupMenuButton<String>(
-              key: ValueKey('${widget.itemKeyPrefix}-menu-${entry.id}'),
-              tooltip: '会话操作',
-              padding: EdgeInsets.zero,
-              iconSize: AppMetrics.iconSm,
-              enabled: entry.enabled,
-              onSelected: (value) {
-                if (value == 'move') entry.onMove?.call();
-                if (value == 'rename') entry.onRename?.call();
-                if (value == 'delete') entry.onDelete?.call();
-              },
-              itemBuilder: (_) => [
-                if (entry.onMove != null)
-                  const PopupMenuItem(value: 'move', child: Text('移动到文件夹')),
-                if (entry.onRename != null)
-                  const PopupMenuItem(value: 'rename', child: Text('重命名')),
-                if (entry.onDelete != null)
-                  const PopupMenuItem(value: 'delete', child: Text('删除')),
-              ],
-            ),
-        ],
+            if (entry.running) ...[
+              const SizedBox(width: AppMetrics.spaceXs),
+              Icon(Icons.circle, size: 8, color: context.appColors.primary),
+            ],
+            const SizedBox(width: AppMetrics.spaceSm),
+            if (!hasMenu)
+              Flexible(
+                child: Text(
+                  entry.timeLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            if (hasMenu)
+              PopupMenuButton<String>(
+                key: ValueKey('${widget.itemKeyPrefix}-menu-${entry.id}'),
+                tooltip: '会话操作',
+                padding: EdgeInsets.zero,
+                iconSize: AppMetrics.iconSm,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size.square(28),
+                  fixedSize: const Size.square(28),
+                  padding: EdgeInsets.zero,
+                ),
+                enabled: entry.enabled,
+                onSelected: (value) {
+                  if (value == 'move') entry.onMove?.call();
+                  if (value == 'rename') entry.onRename?.call();
+                  if (value == 'delete') entry.onDelete?.call();
+                },
+                itemBuilder: (_) => [
+                  if (entry.onMove != null)
+                    const PopupMenuItem(value: 'move', child: Text('移动到文件夹')),
+                  if (entry.onRename != null)
+                    const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                  if (entry.onDelete != null)
+                    const PopupMenuItem(value: 'delete', child: Text('删除')),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
-const double _groupHeaderHeight = AppMetrics.touchTargetMin;
-const double _sessionTileHeight = AppMetrics.touchTargetMin;
+const double _groupHeaderHeight = 34.0;
+const double _sessionTileHeight = 40.0;
 
 Future<void> moveAssistantConversation(
   BuildContext context,

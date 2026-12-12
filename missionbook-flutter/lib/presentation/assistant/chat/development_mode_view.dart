@@ -602,9 +602,7 @@ class DevelopmentSidebar extends StatelessWidget {
   Widget _searchRow(BuildContext context) => AssistantSessionToolbar(
     search: search,
     searchKey: const Key('development-sidebar-search-input'),
-    onNew: controller.connected && !controller.isRunning && !controller.sending
-        ? onNewSession
-        : null,
+    onNew: controller.canChangeModel ? onNewSession : null,
   );
 
   Widget _sessionList(BuildContext context, String query) {
@@ -623,6 +621,7 @@ class DevelopmentSidebar extends StatelessWidget {
           AssistantSessionGroup(
             id: group.key,
             label: _groupLabel(group.key),
+            tooltip: group.key == '未选择目录' ? null : group.key,
             entries: [
               for (final session in group.value)
                 AssistantSessionEntry(
@@ -643,9 +642,12 @@ class DevelopmentSidebar extends StatelessWidget {
     );
   }
 
-  /// 目录层级只显示最后一段，完整路径由会话项与无障碍标签保留。
+  /// 目录层级只显示最后一段（兼容 Windows 与 POSIX 路径分隔符），完整路径由 Tooltip 保留。
   String _groupLabel(String path) {
-    final segments = path.split('/').where((item) => item.isNotEmpty).toList();
+    final segments = path
+        .split(RegExp(r'[/\\]'))
+        .where((item) => item.isNotEmpty)
+        .toList();
     return segments.isEmpty ? path : segments.last;
   }
 
@@ -715,6 +717,9 @@ class DevelopmentComposer extends StatelessWidget {
     required this.onOpenSettings,
     required this.onPickWorkspace,
     this.onPickModel,
+    this.modelOptions = const [],
+    this.selectedProfileId,
+    this.onSelectModel,
     this.reasoningEfforts = const [],
     this.reasoningEffort,
     this.onSelectReasoningEffort,
@@ -728,8 +733,11 @@ class DevelopmentComposer extends StatelessWidget {
   final VoidCallback onOpenSettings;
   final VoidCallback onPickWorkspace;
 
-  /// 打开共享模型目录；未提供时模型只读显示。
+  /// 无可用模型列表时的兜底入口；未提供时模型只读显示。
   final VoidCallback? onPickModel;
+  final List<ChatModelOption> modelOptions;
+  final String? selectedProfileId;
+  final ValueChanged<String>? onSelectModel;
 
   /// 当前模型提供的思考档位；少于两个时不显示选择器。
   final List<ReasoningEffort> reasoningEfforts;
@@ -851,6 +859,11 @@ class DevelopmentComposer extends StatelessWidget {
                                 modelName: controller.modelDisplayName,
                                 efforts: reasoningEfforts,
                                 current: reasoningEffort,
+                                modelOptions: modelOptions,
+                                selectedProfileId: selectedProfileId,
+                                onSelectModel: controller.canChangeModel
+                                    ? onSelectModel
+                                    : null,
                                 onPickModel: controller.canChangeModel
                                     ? onPickModel
                                     : null,

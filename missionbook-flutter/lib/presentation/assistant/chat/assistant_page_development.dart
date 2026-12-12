@@ -22,7 +22,10 @@ extension _AssistantPageDevelopment on _AssistantPageState {
           onStop: () => unawaited(_development.stop()),
           onOpenSettings: _openSettings,
           onPickWorkspace: () => unawaited(_pickDevelopmentWorkspace()),
-          onPickModel: _switchDevelopmentModel,
+          modelOptions: _selectableModelOptions(),
+          selectedProfileId: _development.selectedProfileId,
+          onSelectModel: (id) => unawaited(_selectDevelopmentModel(id)),
+          onPickModel: _openModelSettings,
           reasoningEfforts: _developmentReasoningEfforts(),
           reasoningEffort: _developmentReasoningEffort(),
           onSelectReasoningEffort: _selectDevelopmentReasoningEffort,
@@ -34,6 +37,8 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     final connected = _development.connected;
     // 环境未连接或本轮进行中时，不可用的动作直接隐藏，不占位显示为灰色。
     final idle = connected && !_development.isRunning && !_development.sending;
+    final opening = _development.openingSession;
+    final canStartNew = _development.canChangeModel;
     if (connected && compact) {
       return [
         PopupMenuButton<VoidCallback>(
@@ -43,8 +48,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
           itemBuilder: (_) => [
             if (idle && showNew)
               PopupMenuItem(
+                enabled: canStartNew,
                 value: _newDevelopmentSession,
-                child: const Text('新会话'),
+                child: Text(opening ? '正在新建会话…' : '新会话'),
               ),
             PopupMenuItem(
               value: _openDevelopmentHistory,
@@ -63,9 +69,15 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       if (idle && showNew)
         IconButton(
           key: const Key('assistant-new-session'),
-          tooltip: '新会话',
-          onPressed: _newDevelopmentSession,
-          icon: const Icon(Icons.add_comment_outlined),
+          tooltip: opening ? '正在新建会话…' : '新会话',
+          onPressed: canStartNew ? _newDevelopmentSession : null,
+          icon: opening
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.add_comment_outlined),
         ),
       if (connected)
         IconButton(
@@ -193,6 +205,16 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       await _development.activate(config: _developmentModelConfig());
       return;
     }
+    if (_development.isCurrentSessionBlank) {
+      _inputFocus.requestFocus();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(content: Text('当前已经是新会话')));
+      }
+      return;
+    }
+    if (!_development.canChangeModel) return;
     _development.saveDraft(_input.text);
     final before = _development.currentSessionId;
     try {
@@ -292,27 +314,10 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     if (mounted) _scrollDevelopmentToBottom();
   }
 
-  Future<void> _switchDevelopmentModel() async {
+  Future<void> _selectDevelopmentModel(String selected) async {
     if (!_development.canChangeModel) return;
     final sessionId = _development.currentSessionId;
-    final catalog = widget.controller.providerCatalog;
-    final choices = <({ProviderConfig provider, ProviderModel model})>[
-      for (final model in catalog.models)
-        if (catalog.isSelectable(model.profileId))
-          if (catalog.providerForProfile(model.profileId) case final provider?)
-            (provider: provider, model: model),
-    ];
-    final selected = await showDialog<String>(
-      context: context,
-      animationStyle: AppMotion.overlayStyle(context),
-      builder: (_) => AssistantModelChoicePicker(
-        title: '开发会话模型',
-        choices: choices,
-        selectedProfileId: _development.selectedProfileId,
-      ),
-    );
     if (!mounted ||
-        selected == null ||
         !_developmentModeSelected ||
         sessionId != _development.currentSessionId) {
       return;

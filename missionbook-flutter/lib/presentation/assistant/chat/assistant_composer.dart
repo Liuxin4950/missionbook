@@ -324,6 +324,11 @@ class _AssistantComposer {
         onSelect: enabled
             ? (effort) => _selectReasoning(controller, effort)
             : null,
+        modelOptions: _page._selectableModelOptions(),
+        selectedProfileId: controller.modelProfileId,
+        onSelectModel: enabled
+            ? (id) => unawaited(_page._selectPlanningModel(id))
+            : null,
         onPickModel: enabled ? _page._switchModel : null,
       ),
       send: ChatSendButton(

@@ -3,8 +3,18 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_interactive_surface.dart';
 import '../../widgets/app_pill_button.dart';
+import '../../widgets/app_search_field.dart';
 import '../shared/assistant_reasoning_display.dart';
+
+/// 模型浮层列表的轻量选项，按服务名分组展示。
+typedef ChatModelOption = ({
+  String profileId,
+  String label,
+  String? subtitle,
+  String groupName,
+});
 
 /// 两种对话模式共用工具行。模型栏占据剩余空间，发送始终靠右。
 class ChatComposerTools extends StatelessWidget {
@@ -85,7 +95,7 @@ class ChatComposerTools extends StatelessWidget {
   );
 }
 
-/// 模型与思考共用一个入口。滑动仅预览，松手后提交一次。
+/// 模型与思考共用一个锚定浮层入口。滑动仅预览，松手后提交一次；模型直接在浮层列表切换。
 class ChatModelControl extends StatefulWidget {
   const ChatModelControl({
     super.key,
@@ -93,14 +103,22 @@ class ChatModelControl extends StatefulWidget {
     required this.efforts,
     required this.current,
     required this.onSelect,
-    required this.onPickModel,
+    this.onPickModel,
+    this.modelOptions = const [],
+    this.selectedProfileId,
+    this.onSelectModel,
   });
 
   final String modelName;
   final List<ReasoningEffort> efforts;
   final ReasoningEffort? current;
   final ValueChanged<ReasoningEffort>? onSelect;
+
+  /// 无可用模型列表时的兜底入口（例如跳转模型设置）。
   final VoidCallback? onPickModel;
+  final List<ChatModelOption> modelOptions;
+  final String? selectedProfileId;
+  final ValueChanged<String>? onSelectModel;
 
   @override
   State<ChatModelControl> createState() => _ChatModelControlState();
@@ -109,6 +127,7 @@ class ChatModelControl extends StatefulWidget {
 class _ChatModelControlState extends State<ChatModelControl> {
   final _menu = MenuController();
   ReasoningEffort? _preview;
+  String _query = '';
 
   @override
   Widget build(BuildContext context) {
@@ -116,93 +135,93 @@ class _ChatModelControlState extends State<ChatModelControl> {
     final selected = choices.contains(widget.current) ? widget.current : null;
     final level = choices.contains(_preview) ? _preview : selected;
     final adjustable = choices.length > 1;
-    final enabled =
-        widget.onPickModel != null || (adjustable && widget.onSelect != null);
+    final hasModelList =
+        widget.modelOptions.isNotEmpty && widget.onSelectModel != null;
+    final canOpenPopover =
+        hasModelList || (adjustable && widget.onSelect != null);
+    final enabled = canOpenPopover || widget.onPickModel != null;
     final caption = [
       widget.modelName,
       if (adjustable)
         selected == null ? '默认' : assistantReasoningLabel(selected),
     ].join(' · ');
     final colors = Theme.of(context).colorScheme;
+    final appColors = context.appColors;
     final text = Theme.of(context).textTheme;
+    final showSearch = widget.modelOptions.length > 6;
+    final normalized = _query.toLowerCase();
+    final groupedModels = <String, List<ChatModelOption>>{};
+    if (hasModelList) {
+      for (final option in widget.modelOptions) {
+        if (normalized.isNotEmpty) {
+          final hit =
+              option.label.toLowerCase().contains(normalized) ||
+              (option.subtitle?.toLowerCase().contains(normalized) ?? false) ||
+              option.groupName.toLowerCase().contains(normalized);
+          if (!hit) continue;
+        }
+        groupedModels.putIfAbsent(option.groupName, () => []).add(option);
+      }
+    }
+    final groups = groupedModels.entries.toList(growable: false);
+
     return MenuAnchor(
       controller: _menu,
       consumeOutsideTap: true,
       onClose: () {
-        if (mounted && _preview != null) setState(() => _preview = null);
+        if (mounted && (_preview != null || _query.isNotEmpty)) {
+          setState(() {
+            _preview = null;
+            _query = '';
+          });
+        }
       },
       style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(appColors.card),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(4),
+        shadowColor: WidgetStatePropertyAll(appColors.shadow),
         padding: const WidgetStatePropertyAll(
           EdgeInsets.symmetric(
             horizontal: AppMetrics.spaceMd,
-            vertical: AppMetrics.spaceXs,
+            vertical: AppMetrics.spaceMd,
           ),
         ),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-            side: BorderSide(color: context.appColors.hairline),
+            side: BorderSide(color: appColors.hairline),
           ),
         ),
       ),
       menuChildren: [
         SizedBox(
-          width: 224,
+          width: hasModelList ? 280 : 224,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Text(
-                    '思考强度',
-                    style: text.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+              if (adjustable) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppMetrics.spaceXs,
                   ),
-                  const SizedBox(width: AppMetrics.spaceSm),
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton(
-                        onPressed: widget.onPickModel == null
-                            ? null
-                            : () {
-                                _menu.close();
-                                widget.onPickModel!();
-                              },
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          foregroundColor: colors.onSurfaceVariant,
-                          textStyle: text.labelSmall,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                widget.modelName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (widget.onPickModel != null)
-                              const Icon(Icons.expand_more, size: 14),
-                          ],
+                  child: Row(
+                    children: [
+                      Text(
+                        '思考强度',
+                        style: text.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
                         ),
                       ),
-                    ),
+                      const Spacer(),
+                      Text(
+                        level == null ? '默认' : assistantReasoningLabel(level),
+                        style: text.labelLarge,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: AppMetrics.spaceSm),
-                  Text(
-                    level == null ? '默认' : assistantReasoningLabel(level),
-                    style: text.labelLarge,
-                  ),
-                ],
-              ),
-              if (adjustable)
+                ),
                 Semantics(
                   label: '思考程度',
                   child: SliderTheme(
@@ -252,6 +271,124 @@ class _ChatModelControlState extends State<ChatModelControl> {
                     ),
                   ),
                 ),
+              ],
+              if (adjustable && hasModelList)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+                  child: Divider(height: 1),
+                ),
+              if (hasModelList) ...[
+                if (showSearch) ...[
+                  AppSearchField(
+                    hintText: '搜索模型',
+                    onChanged: (value) => setState(() => _query = value.trim()),
+                  ),
+                  const SizedBox(height: AppMetrics.spaceSm),
+                ],
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: groups.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: AppMetrics.spaceLg,
+                          ),
+                          child: Text(
+                            '没有匹配的模型',
+                            textAlign: TextAlign.center,
+                            style: text.bodySmall?.copyWith(
+                              color: appColors.textSecondary,
+                            ),
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          primary: false,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < groups.length; i++) ...[
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    10,
+                                    i == 0 ? 2 : 10,
+                                    10,
+                                    4,
+                                  ),
+                                  child: Text(
+                                    groups[i].key,
+                                    style: text.bodySmall?.copyWith(
+                                      color: appColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                for (final option in groups[i].value)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 2),
+                                    child: AppInteractiveSurface(
+                                      selected:
+                                          option.profileId ==
+                                          widget.selectedProfileId,
+                                      borderRadius: 10,
+                                      minHeight: 40,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                      semanticsLabel: option.label,
+                                      onTap: () {
+                                        _menu.close();
+                                        widget.onSelectModel!(option.profileId);
+                                      },
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  option.label,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: text.bodyMedium,
+                                                ),
+                                                if (option.subtitle != null)
+                                                  Text(
+                                                    option.subtitle!,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: text.bodySmall
+                                                        ?.copyWith(
+                                                          color: appColors
+                                                              .textSecondary,
+                                                        ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (option.profileId ==
+                                              widget.selectedProfileId) ...[
+                                            const SizedBox(
+                                              width: AppMetrics.spaceSm,
+                                            ),
+                                            Icon(
+                                              Icons.check_rounded,
+                                              size: AppMetrics.iconSm,
+                                              color: appColors.primary,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ],
+                          ),
+                        ),
+                ),
+              ],
             ],
           ),
         ),
@@ -273,7 +410,7 @@ class _ChatModelControlState extends State<ChatModelControl> {
               child: AppPillButton(
                 onPressed: !enabled
                     ? null
-                    : !adjustable
+                    : !canOpenPopover
                     ? widget.onPickModel
                     : () {
                         if (menu.isOpen) {

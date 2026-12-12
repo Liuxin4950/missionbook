@@ -660,12 +660,12 @@ void main() {
     expect(control, findsOneWidget);
     await tester.tap(control);
     await tester.pumpAndSettle();
-    expect(find.byType(AssistantModelChoicePicker), findsOneWidget);
-    expect(find.text('新会话默认模型'), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
     expect(find.byType(Slider), findsNothing);
-    await tester.tap(find.byTooltip('取消'));
+    expect(find.text('DeepSeek Flash (Messages)'), findsOneWidget);
+    await tester.tapAt(const Offset(12, 12));
     await tester.pumpAndSettle();
-    expect(find.byType(AssistantModelChoicePicker), findsNothing);
+    expect(find.text('DeepSeek Flash (Messages)'), findsNothing);
   });
 
   assistantTest('空白会话选择模型只改新会话默认值，不创建会话', (tester) async {
@@ -676,9 +676,7 @@ void main() {
 
     await tester.tap(find.byTooltip('模型与思考程度'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('DeepSeek Flash'));
-    await tester.pumpAndSettle();
-    expect(find.text('新会话默认模型'), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
     await tester.tap(find.text('DeepSeek Flash (Messages)'));
     await pumpUntil(tester, () => store.profileId == 'deepseek');
     await tester.pumpAndSettle();
@@ -704,9 +702,7 @@ void main() {
 
     await tester.tap(find.byTooltip('模型与思考程度'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('DeepSeek Flash'));
-    await tester.pumpAndSettle();
-    expect(find.text('当前会话模型'), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
     await tester.tap(find.text('DeepSeek Flash (Messages)'));
     await pumpUntil(tester, () => assistant.modelProfileId == 'deepseek');
     await tester.pumpAndSettle();

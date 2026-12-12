@@ -1921,6 +1921,87 @@ void main() {
     expect(find.text('运行方式'), findsNothing);
     expect(find.text('本机 DSH 运行环境'), findsNothing);
   });
+
+  test('新建开发会话复用已同步的模型目录，不重复读取凭据且立即更新空态', () async {
+    final config = _sharedConfig();
+    final carrier = _CountingModelCarrier(config);
+    final client = _FakeClient(carrier: carrier);
+    client.sessionSummaries.add(
+      SessionSummary(
+        sessionId: 'used',
+        updatedAt: DateTime.utc(2026),
+        running: false,
+        blank: false,
+        agentAvailable: true,
+      ),
+    );
+    client.snapshots['used'] = const ModelSelection(
+      provider: 'mb-fixture',
+      model: 'shared-api',
+      reasoningEffort: 'low',
+    );
+    var credentialReads = 0;
+    final runtime = _FakeRuntime()
+      ..statusValue = const DevelopmentRuntimeStatus(installed: true);
+    final controller = DevelopmentModeController(
+      runtime: runtime,
+      settingsStore: _FakeSettingsStore(),
+      resolveCredential: (_) async {
+        credentialReads++;
+        return 'fictional-local-fixture';
+      },
+      connectClient: (_) async => client,
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+
+    await controller.activate(config: config);
+    expect(controller.currentSessionId, 'used');
+    expect(controller.isCurrentSessionBlank, isFalse);
+    expect(carrier.settingsDescribeCalls, 1);
+    expect(carrier.modelCatalogCalls, 1);
+    expect(credentialReads, 1);
+
+    final gate = carrier.selectionGate = Completer<void>();
+    final creating = controller.startNewSession();
+    await _flushMicrotasks();
+    expect(controller.openingSession, isTrue);
+    expect(controller.canChangeModel, isFalse);
+    gate.complete();
+    await creating;
+
+    expect(controller.openingSession, isFalse);
+    expect(controller.canChangeModel, isTrue);
+    expect(controller.currentSessionId, 's1');
+    expect(controller.isCurrentSessionBlank, isTrue);
+    expect(carrier.settingsDescribeCalls, 1);
+    expect(carrier.modelCatalogCalls, 1);
+    expect(credentialReads, 1);
+    expect(carrier.selections.last['sessionId'], 's1');
+
+    // 当前已是空白会话时再次调用不会重复创建会话或触发额外模型选择。
+    final selectionCountBefore = carrier.selections.length;
+    await controller.startNewSession();
+    expect(controller.currentSessionId, 's1');
+    expect(carrier.selections.length, selectionCountBefore);
+  });
+}
+
+class _CountingModelCarrier extends _ModelCarrier {
+  _CountingModelCarrier(super.config);
+  int settingsDescribeCalls = 0;
+  int modelCatalogCalls = 0;
+
+  @override
+  Future<RpcResult> call(
+    String endpoint,
+    Map<String, Object?> args, {
+    Duration? timeout,
+  }) {
+    if (endpoint == 'settings/describe') settingsDescribeCalls++;
+    if (endpoint == 'session/modelCatalog') modelCatalogCalls++;
+    return super.call(endpoint, args, timeout: timeout);
+  }
 }
 
 class _FakeWindowsRuntime extends _FakeRuntime {

@@ -2748,14 +2748,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 单档位不提供滑杆，点按入口直接进入共享模型目录。
+    // 单档位不提供滑杆，点按入口直接展开锚定模型列表，不弹全局对话框。
     final control = find.byTooltip('选择模型');
     expect(control, findsOneWidget);
     await tester.tap(control);
     await tester.pumpAndSettle();
-    expect(find.byType(AssistantModelChoicePicker), findsOneWidget);
-    expect(find.text('新会话默认模型'), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
     expect(find.byType(Slider), findsNothing);
+    expect(find.text('DeepSeek Flash (Messages)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

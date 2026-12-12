@@ -141,6 +141,7 @@ class DevelopmentModeController extends ChangeNotifier {
   Future<void>? _rootProbeOperation;
   bool _syncingModels = false;
   bool _modelsDirty = true;
+  bool _providersSynced = false;
   bool _refreshingSessions = false;
   bool _workspaceBaselineReady = false;
   bool _runtimeStartedByController = false;
@@ -284,6 +285,8 @@ class DevelopmentModeController extends ChangeNotifier {
   List<Workspace> get workspaces => _workspaces;
   List<SessionSummary> get sessions => _sessions;
   String? get currentSessionId => _currentSessionId;
+  bool get openingSession => _openingSession;
+  bool get isCurrentSessionBlank => currentSession?.blank == true;
   ChatTranscript get transcript => _transcript;
   List<ApprovalRequest> get pendingApprovals =>
       _transcript.pendingApprovals.values.toList(growable: false);
@@ -439,6 +442,7 @@ class DevelopmentModeController extends ChangeNotifier {
     _modelConfig = config;
     _modelSyncGeneration++;
     _modelsDirty = true;
+    _providersSynced = false;
     _notify();
   }
 
@@ -1122,12 +1126,34 @@ class DevelopmentModeController extends ChangeNotifier {
     final created = await client.createSession(
       workspaceId: workspace.workspaceId,
     );
+    if (!identical(client, _client) || _disposed) return;
     final pendingDraft = _drafts.remove(_newDraftKey);
     if (pendingDraft != null) _drafts[created.sessionId] = pendingDraft;
-    await _applySavedPermission(client, created.sessionId);
+    _upsertSessionSummary(
+      SessionSummary(
+        sessionId: created.sessionId,
+        cwd: workspace.path,
+        updatedAt: DateTime.now().toUtc(),
+        running: false,
+        blank: true,
+        agentAvailable: true,
+      ),
+    );
+    await Future.wait([
+      _applySavedPermission(client, created.sessionId),
+      _subscribeToSession(created.sessionId, restoreSelection: false),
+    ]);
     if (!identical(client, _client) || _disposed) return;
-    await _subscribeToSession(created.sessionId, restoreSelection: false);
-    await refreshSessions();
+    unawaited(refreshSessions());
+  }
+
+  void _upsertSessionSummary(SessionSummary session) {
+    final next = [
+      session,
+      for (final item in _sessions)
+        if (item.sessionId != session.sessionId) item,
+    ];
+    _sessions = List.unmodifiable(next);
   }
 
   Future<Workspace?> _ensurePreferredWorkspace() async {
@@ -1335,7 +1361,6 @@ class DevelopmentModeController extends ChangeNotifier {
     final generation = ++_sessionGeneration;
     _transcript = ChatTranscript();
     _activeModelSelection = null;
-    _hostModels = null;
     _sandboxUnavailable = false;
     _sessionSequence = -1;
     _sandboxNoticeAfterSequence = -1;
@@ -1378,7 +1403,6 @@ class DevelopmentModeController extends ChangeNotifier {
     _settings = _settings.copyWith(lastSessionId: sessionId);
     unawaited(_saveSettingsQuiet());
     if (resubscribe && snapshotArrived) _error = null;
-    _modelsDirty = true;
     await _syncModels();
     if (generation != _sessionGeneration || _disposed) return;
     // 技能跟随会话目录；工作台已经打开过时按新会话重新读取。
@@ -1746,6 +1770,7 @@ class DevelopmentModeController extends ChangeNotifier {
     _activeModelSelection = null;
     _hostModels = null;
     _modelsDirty = true;
+    _providersSynced = false;
     if (client != null) {
       try {
         await client.close();
