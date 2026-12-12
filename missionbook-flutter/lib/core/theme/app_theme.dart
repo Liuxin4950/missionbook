@@ -286,6 +286,19 @@ abstract final class AppTheme {
         indicatorColor: palette.primarySoft, // 导航是位置提示，低于主操作的强调级别
         elevation: 0, // 移除阴影
       ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: palette.inverseSurface,
+          borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+        ),
+        textStyle: textTheme.labelSmall?.copyWith(
+          color: palette.onInverseSurface,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.spaceSm,
+          vertical: AppMetrics.spaceXs,
+        ),
+      ),
       dividerTheme: DividerThemeData(
         // 分隔线主题
         color: palette.hairline, // 分隔线颜色

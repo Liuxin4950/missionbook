@@ -323,13 +323,14 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => SafeArea(
+    bottom: false,
     child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
           maxWidth: AppLayout.dashboardMaxWidth,
         ),
         child: ListView(
-          padding: AppLayout.pagePadding(context),
+          padding: AppLayout.scrollablePagePadding(context),
           children: [
             AppPageHeader(
               title: '我的',

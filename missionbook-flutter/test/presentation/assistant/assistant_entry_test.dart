@@ -425,7 +425,7 @@ void main() {
         height: 956,
         shell: true,
       );
-      await tester.tap(find.byTooltip('我的'));
+      await tester.tap(find.byKey(const ValueKey('navigation-item-3')));
       await tester.pumpAndSettle();
       await capture(tester, 'me-page-${width.toInt()}');
       await tester.tap(find.byKey(const Key('me-settings')));
@@ -481,7 +481,7 @@ void main() {
       height: 956,
       shell: true,
     );
-    await tester.tap(find.byTooltip('我的'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-3')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('me-settings')));
     await tester.pumpAndSettle();
@@ -532,7 +532,7 @@ void main() {
       settingsStore: store,
     );
     expect(assistant.initialized, isFalse);
-    await tester.tap(find.byTooltip('我的'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-3')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('me-settings')));
     await tester.pumpAndSettle();
@@ -571,7 +571,10 @@ void main() {
     expect(tester.getCenter(brand).dx, closeTo(railCenter, 1));
     final icon = tester.getRect(find.byKey(const Key('navigation-icon-0')));
     final label = tester.getRect(
-      find.descendant(of: find.byTooltip('今天'), matching: find.text('今天')),
+      find.descendant(
+        of: find.byKey(const ValueKey('navigation-item-0')),
+        matching: find.text('今天'),
+      ),
     );
     expect(icon.expandToInclude(label).center.dx, closeTo(railCenter, 1));
     // 展开态圆形助手入口与侧栏中线对齐，不跟随导航图标贴左。

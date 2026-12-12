@@ -99,12 +99,14 @@ class AssistantLauncher extends StatefulWidget {
     this.nodeId,
     this.planningMode,
     this.navigationRailWidth,
+    this.size = 56,
   });
   final String? missionId;
   final String? goalId;
   final String? nodeId;
   final AssistantPlanningMode? planningMode;
   final double? navigationRailWidth;
+  final double size;
 
   @override
   State<AssistantLauncher> createState() => AssistantLauncherState();
@@ -309,7 +311,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
   Rect _anchor() {
     final box = _target.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.attached || !box.hasSize) {
-      return Offset.zero & const Size(56, 56);
+      return Offset.zero & Size(widget.size, widget.size);
     }
     return box.localToGlobal(Offset.zero) & box.size;
   }
@@ -591,11 +593,11 @@ class AssistantLauncherState extends State<AssistantLauncher>
             },
             child: Tooltip(
               triggerMode: TooltipTriggerMode.manual,
-              message: '长按选择快捷操作',
+              message: '打开助手',
               child: SizedBox(
                 key: const Key('assistant-launcher'),
-                width: 56,
-                height: 56,
+                width: widget.size,
+                height: widget.size,
                 child: ValueListenableBuilder<List<ProactiveInboxItem>>(
                   valueListenable: controller.proactiveInboxListenable,
                   builder: (context, items, child) {

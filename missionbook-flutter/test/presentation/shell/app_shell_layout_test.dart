@@ -1,18 +1,52 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/native.dart';
 import 'package:mission_book/presentation/shell/app_shell.dart';
+import 'package:mission_book/presentation/widgets/app_interactive_surface.dart';
+import 'package:mission_book/application/assistant/assistant_controller.dart';
+import 'package:mission_book/application/assistant/assistant_speech.dart';
+import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/settings/motion_settings.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
+import 'package:mission_book/core/theme/colors.dart';
+import 'package:mission_book/data/assistant/drift_session_store.dart';
+import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
+import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/presentation/today/today_page.dart';
 import 'package:mission_book/presentation/motion/motion_settings_scope.dart';
+import '../../support/assistant_fakes.dart';
 import '../../support/me_fakes.dart';
+
+Finder navItem(String label) => switch (label) {
+  '今天' => find.byKey(const ValueKey('navigation-item-0')),
+  '目标' => find.byKey(const ValueKey('navigation-item-1')),
+  '历史' => find.byKey(const ValueKey('navigation-item-2')),
+  '我的' => find.byKey(const ValueKey('navigation-item-3')),
+  _ => throw ArgumentError.value(label, 'label'),
+};
+
+class _NoopSpeech implements AssistantSpeech {
+  @override
+  Future<void> cancel() async {}
+
+  @override
+  Future<bool> start({
+    required void Function(String) onText,
+    required VoidCallback onDone,
+    VoidCallback? onProcessing,
+    required void Function(String) onError,
+  }) async => false;
+
+  @override
+  Future<void> stop() async {}
+}
 
 void main() {
   late AppDatabase database;
@@ -70,7 +104,7 @@ void main() {
       await open(tester, width: width, motion: motion);
       final surface = find.byKey(const Key('navigation-selection-surface'));
       final initial = tester.getCenter(surface);
-      await tester.tap(find.byTooltip('我的'));
+      await tester.tap(navItem('我的'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       final during = tester.getCenter(surface);
@@ -85,13 +119,13 @@ void main() {
         ),
       );
       for (final label in ['目标', '历史', '今天']) {
-        await tester.tap(find.byTooltip(label));
+        await tester.tap(navItem(label));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 20));
       }
       await motion.select(MotionPreference.reduced);
       await tester.pump();
-      final destination = tester.getCenter(find.byTooltip('今天'));
+      final destination = tester.getCenter(navItem('今天'));
       expect(tester.getCenter(surface).dx, closeTo(destination.dx, .1));
       expect(tester.getCenter(surface).dy, closeTo(destination.dy, .1));
       expect(tester.takeException(), isNull);
@@ -103,7 +137,17 @@ void main() {
     await open(tester, width: 390);
     expect(find.byKey(const Key('nav-capsule')), findsOneWidget);
     expect(find.byKey(const Key('nav-side-rail')), findsNothing);
-    expect(find.byTooltip('今天'), findsOneWidget);
+    expect(navItem('今天'), findsOneWidget);
+    for (final label in ['今天', '目标', '历史', '我的']) {
+      expect(
+        find.descendant(of: navItem(label), matching: find.byType(Tooltip)),
+        findsNothing,
+      );
+      expect(
+        find.ancestor(of: navItem(label), matching: find.byType(Tooltip)),
+        findsNothing,
+      );
+    }
     final surface = tester.widget<DecoratedBox>(
       find.byKey(const Key('navigation-selection-surface')),
     );
@@ -112,9 +156,10 @@ void main() {
     final rect = tester.getRect(
       find.byKey(const Key('navigation-selection-surface')),
     );
-    expect(rect.width, closeTo(48, .1));
-    expect(rect.height, closeTo(48, .1));
+    final tabSize = tester.getSize(navItem('今天'));
     expect(rect.width, closeTo(rect.height, .1));
+    expect(rect.width, greaterThanOrEqualTo(48));
+    expect(rect.width, closeTo(tabSize.shortestSide, .1));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -126,7 +171,7 @@ void main() {
       expect(find.byKey(const Key('nav-side-rail')), findsOneWidget);
       expect(find.byKey(const Key('nav-capsule')), findsNothing);
       for (final label in ['今天', '目标', '历史', '我的']) {
-        // 侧栏项沿用胶囊的语义外壳：标签 + 按钮 + Tooltip。
+        // 侧栏项沿用胶囊的语义外壳：标签 + 按钮，不重复显示 Tooltip。
         expect(
           find.byWidgetPredicate(
             (widget) =>
@@ -136,7 +181,14 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(find.byTooltip(label), findsOneWidget);
+        expect(
+          find.descendant(of: navItem(label), matching: find.byType(Tooltip)),
+          findsNothing,
+        );
+        expect(
+          find.ancestor(of: navItem(label), matching: find.byType(Tooltip)),
+          findsNothing,
+        );
       }
       expect(find.byType(TodayPage, skipOffstage: false), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -150,16 +202,16 @@ void main() {
     await open(tester, width: 1280);
     expect(find.byKey(const Key('nav-side-rail')), findsOneWidget);
     expect(find.byKey(const Key('nav-capsule')), findsNothing);
-    expect(find.byTooltip('目标'), findsOneWidget);
+    expect(navItem('目标'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
   Rect railItemRect(WidgetTester tester, String label) =>
-      tester.getRect(find.byTooltip(label));
+      tester.getRect(navItem(label));
 
   Finder railLabel(String label) =>
-      find.descendant(of: find.byTooltip(label), matching: find.text(label));
+      find.descendant(of: navItem(label), matching: find.text(label));
 
   testWidgets('768 紧凑侧栏的图标与文字对准侧栏中线，选中面贴合真实项', (tester) async {
     await open(tester, width: 768);
@@ -188,7 +240,7 @@ void main() {
       tester.getRect(find.byKey(const Key('navigation-selection-surface'))),
       railItemRect(tester, '今天'),
     );
-    await tester.tap(find.byTooltip('历史'));
+    await tester.tap(navItem('历史'));
     await tester.pumpAndSettle();
     expect(
       tester.getRect(find.byKey(const Key('navigation-selection-surface'))),
@@ -230,7 +282,7 @@ void main() {
     }
     // 选中加粗不把整组推偏。
     final before = tester.getRect(railLabel('我的')).center.dx;
-    await tester.tap(find.byTooltip('我的'));
+    await tester.tap(navItem('我的'));
     await tester.pumpAndSettle();
     expect(tester.getRect(railLabel('我的')).center.dx, closeTo(before, 0.6));
     expect(
@@ -305,7 +357,7 @@ void main() {
     final rail = find.byKey(const Key('navigation-rail-width'));
     expect(tester.getSize(rail).width, 88);
     expect(find.byKey(const Key('today-dashboard-columns')), findsOneWidget);
-    await tester.tap(find.byTooltip('我的'));
+    await tester.tap(navItem('我的'));
     await tester.pumpAndSettle();
     final profile = find.byKey(const Key('profile-card'));
     final overview = find.byKey(const Key('activity-overview'));
@@ -327,6 +379,132 @@ void main() {
     expect(tester.getSize(rail).width, 176);
     expect(find.byKey(const Key('me-settings')), findsOneWidget);
     expect(find.byKey(const ValueKey('page-heading-我的')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('胶囊导航悬停为圆形不与选中态叠层，extendBody开启，主题Tooltip对齐AppColors', (
+    tester,
+  ) async {
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
+    addTearDown(
+      () => FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.automatic,
+    );
+    await open(tester, width: 390);
+    final scaffold = tester.widget<Scaffold>(
+      find.byKey(const Key('nav-capsule')),
+    );
+    expect(scaffold.extendBody, isTrue);
+
+    final todaySurface = tester.widget<AppInteractiveSurface>(navItem('今天'));
+    final goalSurface = tester.widget<AppInteractiveSurface>(navItem('目标'));
+    expect(todaySurface.shape, const CircleBorder());
+    expect(todaySurface.showHoverWhenSelected, isFalse);
+    expect(goalSurface.shape, const CircleBorder());
+    expect(goalSurface.showHoverWhenSelected, isFalse);
+
+    Material materialOf(String label) => tester.widget<Material>(
+      find
+          .descendant(of: navItem(label), matching: find.byType(Material))
+          .first,
+    );
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+
+    // 悬停已选中的“今天”时，不叠加 surfaceMuted 底色，仅保留底层圆形选中指示。
+    await mouse.moveTo(tester.getCenter(navItem('今天')));
+    await tester.pumpAndSettle();
+    expect(materialOf('今天').color, Colors.transparent);
+    expect(
+      materialOf('今天').shape,
+      const CircleBorder(side: BorderSide(color: Colors.transparent)),
+    );
+
+    // 悬停未选中的“目标”时，显示圆形 surfaceMuted 底色。
+    await mouse.moveTo(tester.getCenter(navItem('目标')));
+    await tester.pumpAndSettle();
+    expect(materialOf('目标').color, AppColors.light.surfaceMuted);
+    expect(
+      materialOf('目标').shape,
+      const CircleBorder(side: BorderSide(color: Colors.transparent)),
+    );
+
+    // 验证浅色与深色 TooltipTheme 对齐 inverseSurface / onInverseSurface。
+    final lightBox = AppTheme.light.tooltipTheme.decoration! as BoxDecoration;
+    expect(lightBox.color, AppColors.light.inverseSurface);
+    expect(
+      AppTheme.light.tooltipTheme.textStyle?.color,
+      AppColors.light.onInverseSurface,
+    );
+    final darkBox = AppTheme.dark.tooltipTheme.decoration! as BoxDecoration;
+    expect(darkBox.color, AppColors.dark.inverseSurface);
+    expect(
+      AppTheme.dark.tooltipTheme.textStyle?.color,
+      AppColors.dark.onInverseSurface,
+    );
+
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('胶囊导航中央助手头像缩小为50dp并保留打开助手轻提示', (tester) async {
+    final assistant = AssistantController(
+      unifiedReader: DriftUnifiedReader(database),
+      sessionStore: DriftSessionStore(database),
+      settingsStore: MemoryAssistantSettingsStore(),
+      missions: missions,
+      goals: goals,
+      modelOverrides: {'deepseek-chat': ScriptedModel([])},
+    );
+    await assistant.initialize();
+    final voice = AssistantVoiceController(_NoopSpeech());
+    final development = DevelopmentModeController(supported: false);
+    addTearDown(() async {
+      development.dispose();
+      voice.dispose();
+      await assistant.close();
+      assistant.dispose();
+    });
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [Locale('zh', 'CN')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: AssistantScope(
+          controller: assistant,
+          development: development,
+          voice: voice,
+          missions: missions,
+          goals: goals,
+          child: AppShell(
+            missionService: missions,
+            goalService: goals,
+            backupService: TestBackup(),
+            device: TestAppDevice(),
+            assistant: assistant,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final launcherSize = tester.getSize(
+      find.byKey(const Key('assistant-launcher')),
+    );
+    expect(launcherSize.width, 50);
+    expect(launcherSize.height, 50);
+    expect(find.byTooltip('打开助手'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

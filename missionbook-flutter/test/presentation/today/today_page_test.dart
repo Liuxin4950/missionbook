@@ -385,7 +385,7 @@ void main() {
     expect(find.byType(MissionDetailPage), findsOneWidget);
     expect(find.text('真实阅读任务'), findsOneWidget);
     expect(find.text('20 分'), findsOneWidget);
-    expect(find.byTooltip('今天'), findsNothing); // 子页不复制底部导航。
+    expect(find.byKey(const ValueKey('navigation-item-0')), findsNothing); // 子页不复制底部导航。
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('真实阅读任务'), findsOneWidget);
@@ -397,7 +397,7 @@ void main() {
 
     await tester.tap(find.text('目标'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('今天'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-0')));
     await tester.pumpAndSettle();
     expect(find.text('真实阅读任务'), findsOneWidget);
     // 通过真实详情、业务入口及数据库取消；返回后复用原有日期刷新。

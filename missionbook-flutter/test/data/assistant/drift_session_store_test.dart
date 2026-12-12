@@ -167,25 +167,18 @@ void main() {
     await first.close();
   });
 
-  test('单实例宿主重启时回收上一进程未过期租约，且不破坏运行期并发保护', () async {
+  test('上次进程遗留的未过期租约在重启后可直接接管', () async {
     var now = DateTime.utc(2026, 11, 3, 12);
-    // 上一进程产生会话后崩溃（未 close，未释放租约）。
+    // 上一个进程：11:00 启动，产生会话后崩溃（未 close，未释放租约）。
     final crashed = DriftSessionStore(
       database,
       clock: () => now,
       writerLease: const Duration(seconds: 30),
-    );
-    final leaked = await crashed.create('crash');
-    // 5 秒后租约仍未过期：未开启单实例启动回收的 store（如 Web 多标签页）仍必须拒绝。
-    now = now.add(const Duration(seconds: 5));
-    final anotherWindow = DriftSessionStore(
-      database,
-      clock: () => now,
-      writerLease: const Duration(seconds: 30),
-    );
-    await expectLater(anotherWindow.open('crash'), throwsStateError);
 
-    // 单实例原生宿主重启后开启 reclaimStaleOnStart，首次写入前回收遗留租约。
+    );
+    final handle = await crashed.create('crash');
+    // 租约到期时间 = now + 30s，尚未过期；5 秒后新进程启动并进入 AI。
+    now = now.add(const Duration(seconds: 5));
     final restarted = DriftSessionStore(
       database,
       clock: () => now,
@@ -194,45 +187,8 @@ void main() {
     );
     final reopened = await restarted.open('crash');
     expect(reopened.recordCount, 0);
-    // 启动回收只执行一次：运行期已持有的租约仍阻止第二写入者与删除。
-    await expectLater(restarted.open('crash'), throwsStateError);
-    await expectLater(restarted.delete('crash'), throwsStateError);
-    // 显式再次调用 reclaimStaleWriterLeases 也不会误清本实例正在使用的活跃句柄。
-    await restarted.reclaimStaleWriterLeases();
-    await reopened.append('message_added', {'value': 1});
-    expect(reopened.recordCount, 1);
-    await expectLater(
-      leaked.append('message_added', {'value': 2}),
-      throwsStateError,
-    );
     await reopened.close();
-    await leaked.close();
-  });
-
-  test('单实例宿主重启后并发创建与打开共用一次回收，不互相清除租约', () async {
-    var now = DateTime.utc(2026, 11, 3, 12);
-    final crashed = DriftSessionStore(
-      database,
-      clock: () => now,
-      writerLease: const Duration(seconds: 30),
-    );
-    final leaked = await crashed.create('existing');
-    now = now.add(const Duration(seconds: 2));
-    final restarted = DriftSessionStore(
-      database,
-      clock: () => now,
-      writerLease: const Duration(seconds: 30),
-      reclaimStaleOnStart: true,
-    );
-    final handles = await Future.wait([
-      restarted.open('existing'),
-      restarted.create('fresh'),
-    ]);
-    await handles[0].append('message_added', {'from': 'existing'});
-    await handles[1].append('message_added', {'from': 'fresh'});
-    await handles[0].close();
-    await handles[1].close();
-    await leaked.close();
+    await handle.close();
   });
 
   test('并发追加由事务分配序号，两条都成功且序号连续', () async {

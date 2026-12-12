@@ -128,4 +128,11 @@ abstract final class AppLayout {
 
   static EdgeInsets pagePadding(BuildContext context) =>
       EdgeInsets.all(horizontalPadding(context));
+
+  static EdgeInsets scrollablePagePadding(BuildContext context) {
+    final base = pagePadding(context);
+    return base.copyWith(
+      bottom: base.bottom + MediaQuery.paddingOf(context).bottom,
+    );
+  }
 }

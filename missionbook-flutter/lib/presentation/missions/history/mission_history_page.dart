@@ -238,6 +238,7 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
   @override
   Widget build(BuildContext context) => Scaffold(
     body: SafeArea(
+      bottom: false,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
@@ -383,6 +384,13 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
                           ),
                         ),
                       ),
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height:
+                            AppLayout.horizontalPadding(context) +
+                            MediaQuery.paddingOf(context).bottom,
+                      ),
+                    ),
                   ],
                 ),
               );

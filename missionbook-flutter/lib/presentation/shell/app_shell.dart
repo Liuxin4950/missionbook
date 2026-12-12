@@ -590,6 +590,7 @@ class _AppShellState extends State<AppShell> {
           final shell = compact
               ? Scaffold(
                   key: const Key('nav-capsule'),
+                  extendBody: true,
                   body: pageBodyPaused,
                   // 右栏全屏接管时底部导航跟着下场：子页不复制底部导航。
                   bottomNavigationBar: _detailPane.hasContent && paneFullScreen
@@ -753,7 +754,7 @@ class _AppShellState extends State<AppShell> {
   }
 
   // 平板保留紧凑侧栏，足够宽时才把图标与文字并排。
-  // 语义与底部胶囊完全一致（标签/按钮/选中态/Tooltip），读屏行为不分平台。
+  // 语义与底部胶囊完全一致（标签/按钮/选中态），读屏行为不分平台。
   static const _railDestinations =
       <({String label, IconData icon, IconData selected})>[
         (label: '今天', icon: Icons.home_outlined, selected: Icons.home_rounded),
@@ -947,11 +948,12 @@ class _AppShellState extends State<AppShell> {
                 padding: const EdgeInsets.all(AppMetrics.spaceXs),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final rightPaneWidth = widget.assistant == null
+                    const launcherSize = 50.0;
+                    final assistantSlotWidth = widget.assistant == null
                         ? 0.0
-                        : 56 + AppMetrics.spaceXs * 2;
+                        : launcherSize + AppMetrics.spaceSm * 2;
                     final itemWidth =
-                        (constraints.maxWidth - rightPaneWidth) / 4;
+                        (constraints.maxWidth - assistantSlotWidth) / 4;
                     return Stack(
                       children: [
                         AnimatedPositionedDirectional(
@@ -965,13 +967,13 @@ class _AppShellState extends State<AppShell> {
                           curve: AppMotion.curve,
                           start:
                               itemWidth * _selectedIndex +
-                              (_selectedIndex >= 2 ? rightPaneWidth : 0),
+                              (_selectedIndex >= 2 ? assistantSlotWidth : 0),
                           top: 0,
                           bottom: 0,
                           width: itemWidth,
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: AppMetrics.spaceMd,
+                              vertical: AppMetrics.spaceXs,
                             ),
                             child: _navigationSelection(),
                           ),
@@ -995,9 +997,12 @@ class _AppShellState extends State<AppShell> {
                             if (widget.assistant != null)
                               Padding(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: AppMetrics.spaceXs,
+                                  horizontal: AppMetrics.spaceSm,
                                 ),
-                                child: AssistantLauncher(key: _assistantEntry),
+                                child: AssistantLauncher(
+                                  key: _assistantEntry,
+                                  size: launcherSize,
+                                ),
                               ),
                             _navigationItem(
                               2,
@@ -1028,8 +1033,8 @@ class _AppShellState extends State<AppShell> {
   }
 
   Widget _navigationSelection() => Center(
-    child: SizedBox.square(
-      dimension: AppMetrics.touchTargetMin,
+    child: AspectRatio(
+      aspectRatio: 1,
       child: DecoratedBox(
         key: const Key('navigation-selection-surface'),
         decoration: ShapeDecoration(
@@ -1151,42 +1156,42 @@ class _AppShellState extends State<AppShell> {
           );
     if (!inCapsule) {
       return Semantics(
+        key: ValueKey('navigation-item-$index'),
         label: label,
         selected: selected,
         button: true,
         onTap: selectPage,
         excludeSemantics: true,
-        child: Tooltip(
-          message: label,
-          child: AppPillButton(
-            onPressed: selectPage,
-            child: Container(
-              constraints: const BoxConstraints(
-                minHeight: AppMetrics.touchTargetMin,
-              ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceMd,
-                vertical: AppMetrics.spaceSm,
-              ),
-              child: content,
+        child: AppPillButton(
+          onPressed: selectPage,
+          child: Container(
+            constraints: const BoxConstraints(
+              minHeight: AppMetrics.touchTargetMin,
             ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceMd,
+              vertical: AppMetrics.spaceSm,
+            ),
+            child: content,
           ),
         ),
       );
     }
-    final button = Tooltip(
-      message: label,
+    final button = Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceXs),
       child: AppInteractiveSurface(
+        key: ValueKey('navigation-item-$index'),
         semanticsLabel: label,
         selected: selected,
         // 选中底色由下方移动指示层绘制；交互表面只负责悬停和聚焦反馈。
         selectedColor: Colors.transparent,
         baseColor: Colors.transparent,
         onTap: selectPage,
-        borderRadius: AppMetrics.radiusMd,
+        shape: const CircleBorder(),
+        showHoverWhenSelected: false,
         padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: AppMetrics.spaceSm,
+          horizontal: AppMetrics.spaceSm,
+          vertical: AppMetrics.spaceXs,
         ),
         child: content,
       ),

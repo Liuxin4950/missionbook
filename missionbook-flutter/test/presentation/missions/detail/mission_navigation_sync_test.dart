@@ -187,7 +187,7 @@ void main() {
     expect(find.byType(MissionDetailPage, skipOffstage: false), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('历史'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-2')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('同步任务'));
     await tester.pumpAndSettle();
@@ -241,7 +241,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('目标'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
     await tester.pumpAndSettle();
     await tap(tester, 'active-mission');
     expect(find.byType(MissionExecutionPage), findsOneWidget);
@@ -253,7 +253,7 @@ void main() {
   testWidgets('已取消可从历史找回；再次尝试保存新身份，原记录保持取消', (tester) async {
     await service.cancel(missionId: missionId);
     await open(tester);
-    await tester.tap(find.byTooltip('历史'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-2')));
     await tester.pumpAndSettle();
     await tap(tester, 'history-cancelled');
     await tester.tap(find.text('同步任务'));

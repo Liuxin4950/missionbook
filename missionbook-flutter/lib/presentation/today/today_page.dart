@@ -505,6 +505,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
       onHorizontalDragCancel: () => _daySwipe = 0,
       onHorizontalDragEnd: _endDaySwipe,
       child: SafeArea(
+        bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(
@@ -517,7 +518,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                   key: const Key('today-list'),
                   // 即使列表为空或很短，也允许向下拖动，触发上面的 onRefresh。
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: AppLayout.pagePadding(context),
+                  padding: AppLayout.scrollablePagePadding(context),
                   children: [
                     // 页面顶部：日期文字已经准备好，区域内部只绑定回调、排版。
                     if (!widget.fullSchedule)

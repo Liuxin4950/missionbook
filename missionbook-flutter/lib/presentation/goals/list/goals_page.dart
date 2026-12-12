@@ -213,6 +213,7 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => Scaffold(
     body: SafeArea(
+      bottom: false,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
@@ -247,7 +248,7 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                   physics: const AlwaysScrollableScrollPhysics(),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: AppLayout.pagePadding(context),
+                  padding: AppLayout.scrollablePagePadding(context),
                   children: [
                     AppPageHeader(
                       title: '目标',

@@ -19,6 +19,8 @@ class AppInteractiveSurface extends StatefulWidget {
     ),
     this.minHeight = AppMetrics.touchTargetMin,
     this.borderRadius = AppMetrics.radiusMd,
+    this.shape,
+    this.showHoverWhenSelected = true,
     this.semanticsLabel,
   });
 
@@ -34,6 +36,8 @@ class AppInteractiveSurface extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final double minHeight;
   final double borderRadius;
+  final OutlinedBorder? shape;
+  final bool showHoverWhenSelected;
   final String? semanticsLabel;
 
   @override
@@ -56,7 +60,10 @@ class _AppInteractiveSurfaceState extends State<AppInteractiveSurface> {
 
   @override
   Widget build(BuildContext context) {
-    final highlighted = widget.enabled && (_hovered || _focused);
+    final highlighted =
+        widget.enabled &&
+        (_focused ||
+            (_hovered && (widget.showHoverWhenSelected || !widget.selected)));
     final background = highlighted
         ? context.appColors.surfaceMuted
         : widget.selected
@@ -65,6 +72,14 @@ class _AppInteractiveSurfaceState extends State<AppInteractiveSurface> {
     final border = _focused && widget.enabled
         ? context.appColors.primary
         : Colors.transparent;
+    final baseShape =
+        widget.shape ??
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(widget.borderRadius),
+        );
+    final effectiveShape = baseShape.copyWith(
+      side: BorderSide(color: border),
+    );
 
     return Semantics(
       label: widget.semanticsLabel,
@@ -77,16 +92,11 @@ class _AppInteractiveSurfaceState extends State<AppInteractiveSurface> {
         onShowFocusHighlight: _setFocused,
         child: Material(
           color: background,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(widget.borderRadius),
-            side: BorderSide(color: border),
-          ),
+          shape: effectiveShape,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: widget.enabled ? widget.onTap : null,
-            customBorder: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(widget.borderRadius),
-            ),
+            customBorder: baseShape,
             overlayColor: const WidgetStatePropertyAll(Colors.transparent),
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: widget.minHeight),

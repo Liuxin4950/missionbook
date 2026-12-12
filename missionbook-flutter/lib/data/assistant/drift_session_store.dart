@@ -39,10 +39,8 @@ class DriftSessionStore implements AssistantConversationStore {
   final Duration _writerLease;
 
   /// 仅在真正的单实例宿主工作区开启：进程启动、首次写入前回收上一进程遗留的租约。
-  /// 多标签页（Web）、临时句柄或测试实例保持关闭，避免误清其他活跃窗口的租约。
+  /// 临时句柄、只读装配或测试实例保持关闭，避免误清正在使用的租约。
   final bool _reclaimStaleOnStart;
-  final _activeTokens = <String>{};
-  bool _startupReclaimed = false;
   Future<void>? _startupReclaim;
 
 
@@ -106,45 +104,26 @@ class DriftSessionStore implements AssistantConversationStore {
   int get _nowMilliseconds => _clock().toUtc().millisecondsSinceEpoch;
   int get _leaseUntil => _nowMilliseconds + _writerLease.inMilliseconds;
 
-  /// 回收库中非本实例持有的会话写租约，用于单实例宿主启动时清除上一进程的遗留。
+  /// 回收库中所有会话写租约，用于宿主进程启动时清除上一进程的遗留。
   ///
-  /// 正常退出由宿主等待 [SessionHandle.close] 释放租约；进程被强杀或崩溃时不会执行
-  /// close，库里会残留一个租约周期的未过期租约。本方法在事务内仅清理不属于本实例
-  /// 活跃句柄（[_activeTokens]）的租约，不会误清当前进程正在使用的写句柄。
+  /// 写租约的正常释放依赖句柄的 [SessionHandle.close]；进程被终止或崩溃时不会执行
+  /// close，租约时间戳会在库中残留一个租约周期。调用方必须保证当前进程此刻不持有
+  /// 任何租约（即尚未 create/open 任何会话），否则会清掉正在使用的写租约。
+  /// 因此本方法只供启动/恢复流程使用，运行期不要调用。
   Future<void> reclaimStaleWriterLeases() async {
-    await _database.transaction(() async {
-      final update = _database.update(_database.assistantSessions);
-      update.where(
-        (table) => _activeTokens.isEmpty
-            ? table.writerToken.isNotNull() | table.writerLeaseUntil.isNotNull()
-            : (table.writerToken.isNotNull() |
-                      table.writerLeaseUntil.isNotNull()) &
-                  (table.writerToken.isNull() |
-                      table.writerToken.isNotIn(_activeTokens)),
-      );
-      await update.write(
-        const AssistantSessionsCompanion(
-          writerToken: Value(null),
-          writerLeaseUntil: Value(null),
-        ),
-      );
-    });
+    await _database.update(_database.assistantSessions).write(
+      const AssistantSessionsCompanion(
+        writerToken: Value(null),
+        writerLeaseUntil: Value(null),
+      ),
+    );
   }
 
-  /// 首次写入前执行一次启动回收；并发写操作共用同一次回收。
-  /// 仅在成功完成后标记已完成，避免短暂 I/O 失败永久锁死后续写入。
+  /// 首次写入前执行一次启动回收；由 [DriftSessionStore] 构造参数决定是否启用。
+  /// 只执行一次并缓存结果，确保运行期持有的租约不会被后续写入清除。
   Future<void> _prepareForWrite() {
-    if (!_reclaimStaleOnStart || _startupReclaimed) return Future<void>.value();
-    final existing = _startupReclaim;
-    if (existing != null) return existing;
-    late final Future<void> task;
-    task = reclaimStaleWriterLeases()
-        .then((_) => _startupReclaimed = true)
-        .whenComplete(() {
-          if (identical(_startupReclaim, task)) _startupReclaim = null;
-        });
-    _startupReclaim = task;
-    return task;
+    if (!_reclaimStaleOnStart) return Future<void>.value();
+    return _startupReclaim ??= reclaimStaleWriterLeases();
   }
 
   @override
@@ -195,7 +174,6 @@ class DriftSessionStore implements AssistantConversationStore {
         await _insertRecord(id, record);
       }
     });
-    _activeTokens.add(token);
     return _DriftSessionHandle._writer(
       _database,
       id,
@@ -203,7 +181,6 @@ class DriftSessionStore implements AssistantConversationStore {
       token,
       _clock,
       _writerLease,
-      onClosed: () => _activeTokens.remove(token),
     );
   }
 
@@ -239,7 +216,6 @@ class DriftSessionStore implements AssistantConversationStore {
       );
     });
     if (changed != 1) throw StateError('会话仍由另一个窗口或进程使用：$id');
-    _activeTokens.add(token);
     return _DriftSessionHandle._writer(
       _database,
       id,
@@ -247,7 +223,6 @@ class DriftSessionStore implements AssistantConversationStore {
       token,
       _clock,
       _writerLease,
-      onClosed: () => _activeTokens.remove(token),
     );
   }
 
@@ -421,8 +396,7 @@ final class _DriftSessionHandle implements SessionHandle {
     : readOnly = true,
       _writerToken = null,
       _clock = null,
-      _writerLease = null,
-      _onClosed = null;
+      _writerLease = null;
 
   _DriftSessionHandle._writer(
     this._database,
@@ -430,10 +404,8 @@ final class _DriftSessionHandle implements SessionHandle {
     this._recordCount,
     this._writerToken,
     this._clock,
-    this._writerLease, {
-    void Function()? onClosed,
-  }) : readOnly = false,
-       _onClosed = onClosed {
+    this._writerLease,
+  ) : readOnly = false {
     _leaseTimer = Timer.periodic(
       Duration(milliseconds: _writerLease!.inMilliseconds ~/ 3),
       (_) => unawaited(_renewLease()),
@@ -448,7 +420,6 @@ final class _DriftSessionHandle implements SessionHandle {
   final String? _writerToken;
   final DateTime Function()? _clock;
   final Duration? _writerLease;
-  final void Function()? _onClosed;
   int _recordCount;
   bool _closed = false;
   Timer? _leaseTimer;
@@ -590,7 +561,6 @@ final class _DriftSessionHandle implements SessionHandle {
     if (_closed) return;
     _closed = true;
     _leaseTimer?.cancel();
-    _onClosed?.call();
     if (readOnly) return;
     final update = _database.update(_database.assistantSessions);
     update.where(

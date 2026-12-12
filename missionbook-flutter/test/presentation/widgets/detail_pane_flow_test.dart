@@ -146,7 +146,7 @@ void main() {
 
   testWidgets('目标创建与导入互切，并保护未保存的创建草稿', (tester) async {
     await open(tester, width: 1280);
-    await tester.tap(find.byTooltip('目标'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('创建目标').first);
     await tester.pumpAndSettle();
@@ -179,7 +179,7 @@ void main() {
   testWidgets('我的最近行动可连续互切，右栏整条返回链替换且连点不叠页', (tester) async {
     final secondId = await finishRecentMissions();
     await open(tester, width: 1280);
-    await tester.tap(find.byTooltip('我的'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-3')));
     await tester.pumpAndSettle();
     await tapKey(tester, 'profile-record-$missionId');
     final controller = tester
@@ -250,7 +250,7 @@ void main() {
     await goals.create(firstGoal);
     await goals.create(secondGoal);
     await open(tester, width: 1280);
-    await tester.tap(find.byTooltip('我的'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-3')));
     await tester.pumpAndSettle();
     final controller = tester
         .widget<DetailPaneHost>(find.byType(DetailPaneHost))
@@ -290,7 +290,7 @@ void main() {
     final goal = goals.prepareCreation(title: '有草稿的目标');
     await goals.create(goal);
     await open(tester, width: 1280);
-    await tester.tap(find.byTooltip('我的'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-3')));
     await tester.pumpAndSettle();
     await tapKey(tester, 'profile-goal-${goal.id}');
     await tapKey(tester, 'goal-status-menu');
@@ -327,7 +327,7 @@ void main() {
     await tapKey(tester, 'mission-$missionId');
     // 真正进入嵌套右栏：左侧列表和导航同时保留，不能回退成全屏push。
     expect(find.byType(MissionDetailPage), findsOneWidget);
-    expect(find.byTooltip('今天'), findsOneWidget);
+    expect(find.byKey(const ValueKey('navigation-item-0')), findsOneWidget);
     final host = tester.widget<DetailPaneHost>(find.byType(DetailPaneHost));
     expect(host.controller.hasContent, isTrue);
     expect(host.controller.entries.single.label, '任务详情');
@@ -347,7 +347,7 @@ void main() {
     expect(find.text('验收任务改'), findsWidgets);
     await tapBack(tester);
     // 返回链走空后外壳恢复，导航回归。
-    expect(find.byTooltip('今天'), findsOneWidget);
+    expect(find.byKey(const ValueKey('navigation-item-0')), findsOneWidget);
     final saved = (await missions.findDetail(missionId: missionId))!;
     expect(saved.mission.title, '验收任务改');
     expect(tester.takeException(), isNull);
@@ -408,9 +408,9 @@ void main() {
     await open(tester, width: 390);
     await tapKey(tester, 'mission-$missionId');
     expect(find.byType(MissionDetailPage), findsOneWidget);
-    expect(find.byTooltip('今天'), findsNothing);
+    expect(find.byKey(const ValueKey('navigation-item-0')), findsNothing);
     await tapBack(tester);
-    expect(find.byTooltip('今天'), findsOneWidget);
+    expect(find.byKey(const ValueKey('navigation-item-0')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -495,7 +495,7 @@ void main() {
   testWidgets('宽屏点击主导航会关闭旧面板，目标立即出现在可见工作区', (tester) async {
     await open(tester, width: 1280);
     await tapKey(tester, 'mission-$missionId');
-    await tester.tap(find.byTooltip('目标'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
     await tester.pumpAndSettle();
     expect(find.byType(GoalsPage), findsOneWidget);
     expect(find.byType(MissionDetailPage), findsNothing);
@@ -514,13 +514,13 @@ void main() {
     await tapKey(tester, 'mission-$missionId');
     await tapKey(tester, 'edit-mission');
     await tester.enterText(find.byKey(const Key('mission-title')), '导航草稿');
-    await tester.tap(find.byTooltip('目标'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('继续填写'));
     await tester.pumpAndSettle();
     expect(find.text('导航草稿'), findsOneWidget);
     expect(find.byType(GoalsPage), findsNothing);
-    await tester.tap(find.byTooltip('目标'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('放弃修改'));
     await tester.pumpAndSettle();
@@ -622,7 +622,7 @@ void main() {
     await tapKey(tester, 'execution-end');
     await tapKey(tester, 'report-not-completed');
     await tester.enterText(find.byKey(const Key('report-reason')), '报告草稿');
-    await tester.tap(find.byTooltip('目标'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
     await tester.pumpAndSettle();
     expect(find.text('放弃本次报告？'), findsOneWidget);
     await tester.tap(find.text('继续填写'));
@@ -777,7 +777,7 @@ void main() {
     expect(controller.isPaneFullScreen, isTrue);
     expect(find.byKey(const Key('pane-split-door')), findsNothing);
     expect(controller.isPaneFullScreen, isTrue);
-    expect(find.byTooltip('今天'), findsNothing);
+    expect(find.byKey(const ValueKey('navigation-item-0')), findsNothing);
     expect(tester.widget(find.byKey(const Key('fake-chat'))), same(chat));
     controller.restorePaneSplit();
     await tester.pumpAndSettle();
@@ -846,11 +846,11 @@ void main() {
     final controller = await openFakeChat(tester);
     expect(find.byKey(const Key('fake-chat')), findsOneWidget);
     expect(find.byKey(const Key('pane-split-door')), findsNothing);
-    expect(find.byTooltip('今天'), findsNothing);
+    expect(find.byKey(const ValueKey('navigation-item-0')), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(controller.entries, isEmpty);
-    expect(find.byTooltip('今天'), findsOneWidget);
+    expect(find.byKey(const ValueKey('navigation-item-0')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

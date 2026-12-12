@@ -290,7 +290,7 @@ void main() {
         expect(flexible.left, greaterThan(schedule.right));
       }
       await _capture(tester, 'today-${width.toInt()}');
-      await tester.tap(find.byTooltip('目标'));
+      await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
       await tester.pumpAndSettle();
       for (final status in ['paused', 'achieved', 'active']) {
         final tab = find.byKey(Key('goal-filter-$status'));
@@ -314,7 +314,7 @@ void main() {
         }
       }
       await _capture(tester, 'goals-${width.toInt()}');
-      await tester.tap(find.byTooltip('我的'));
+      await tester.tap(find.byKey(const ValueKey('navigation-item-3')));
       await tester.pumpAndSettle();
       await _capture(tester, 'profile-${width.toInt()}');
       await tester.tap(find.byKey(const Key('me-settings')));
@@ -340,7 +340,7 @@ void main() {
     ]) {
       await open(tester, Size(width, 900), scale: scale);
       await _capture(tester, 'today-empty-${width.toInt()}');
-      await tester.tap(find.byTooltip('目标'));
+      await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('goal-create')), findsOneWidget);
       await _capture(tester, 'goals-empty-${width.toInt()}');
@@ -362,7 +362,7 @@ void main() {
       expect(find.byKey(const Key('goal-title-input')), findsOneWidget);
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('历史'));
+      await tester.tap(find.byKey(const ValueKey('navigation-item-2')));
       await tester.pumpAndSettle();
       expect(find.text('整理课堂笔记'), findsOneWidget);
       expect(find.text('整理运行结果'), findsOneWidget);
@@ -371,7 +371,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }
     await open(tester, const Size(1280, 900));
-    await tester.tap(find.byTooltip('目标'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('goal-more-filters')));
     await tester.pumpAndSettle();
@@ -392,7 +392,7 @@ void main() {
       (1920.0, 1.0),
     ]) {
       await open(tester, Size(width, 900), scale: scale);
-      await tester.tap(find.byTooltip('目标'));
+      await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
       await tester.pumpAndSettle();
       for (final (status, title) in [
         ('paused', '没有已搁置的目标'),
@@ -449,7 +449,7 @@ void main() {
       await goals.setGoalStatus(goal, GoalStatus.dropped);
     }
     await open(tester, const Size(1280, 900));
-    await tester.tap(find.byTooltip('目标'));
+    await tester.tap(find.byKey(const ValueKey('navigation-item-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('goal-more-filters')));
     await tester.pumpAndSettle();
