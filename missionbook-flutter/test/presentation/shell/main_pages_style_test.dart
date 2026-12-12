@@ -75,8 +75,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       Offset? first;
-      for (final title in ['今天', '目标', '历史', '我的']) {
-        await tester.tap(find.byTooltip(title));
+      for (final (index, title) in ['今天', '目标', '历史', '我的'].indexed) {
+        await tester.tap(find.byKey(ValueKey('navigation-item-$index')));
         await tester.pumpAndSettle();
         final header = find.byType(AppPageHeader);
         final point = tester.getTopLeft(header);
