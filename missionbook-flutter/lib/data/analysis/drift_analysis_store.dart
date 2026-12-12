@@ -142,6 +142,8 @@ class DriftAnalysisStore implements AnalysisStore {
                 (f) => {
                   'trigger': f.trigger,
                   'occurredAt': f.occurredAt.toIso8601String(),
+                  'category': f.userReasonCategory,
+                  'text': f.userReasonText,
                 },
               )
               .toList(),

@@ -52,6 +52,9 @@ abstract class ProactiveInboxStore {
 
   Future<int> expireForGoal(String goalId, {required int now});
 
+  /// 后台决策无需打扰时将单条待办静默过期，不计入用户忽略次数。
+  Future<void> expireById(String id, {required int now}) async {}
+
   /// 上次异常退出遗留的生成中记录恢复为 pending；返回受影响行数。
   Future<int> recoverGenerating({required int now});
 

@@ -1,4 +1,3 @@
-import '../../widgets/app_dropdown_form_field.dart';
 import 'package:mission_book/presentation/missions/execution/execution_widgets.dart';
 import 'dart:async';
 import '../../assistant/entry/assistant_launcher.dart';
@@ -505,22 +504,7 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
   Future<void> _openProactive(
     ProactiveInboxItem item, {
     String? quickReply,
-  }) async {
-    final controller = AssistantScope.maybeOf(context)?.controller;
-    if (controller == null) return;
-    final result = await controller.openProactiveInbox(
-      item.id,
-      quickReply: quickReply,
-    );
-    if (!mounted) return;
-    if (result.status == ProactiveOpenStatus.opened) {
-      await showAssistantConversation(context);
-    } else if (result.message != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(result.message!)));
-    }
-  }
+  }) => openProactiveInboxUi(context, item.id, quickReply: quickReply);
 
   Widget _buildWorkspace(BuildContext context, BoxConstraints viewport) {
     // 高屏只增加少量呼吸空间；小窗或键盘展开时收回，避免标题、圆环和控制区被拉散。
@@ -777,17 +761,29 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
           ),
           if (_result == UserReportedResult.notCompleted) ...[
             const SizedBox(height: AppMetrics.spaceLg),
-            AppDropdownFormField<String>(
-              initialValue: _reasonCategory,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: '原因类别（可不选）'),
-              items: [
+            Text(
+              '常见原因（轻触即选，AI 可直接顺延或拆小后续任务）',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: AppMetrics.spaceSm),
+            Wrap(
+              spacing: AppMetrics.spaceSm,
+              runSpacing: AppMetrics.spaceSm,
+              children: [
                 for (final entry in failureReasonLabels.entries)
-                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+                  ChoiceChip(
+                    key: Key('report-reason-${entry.key}'),
+                    label: Text(entry.value),
+                    selected: _reasonCategory == entry.key,
+                    onSelected: _action.locked
+                        ? null
+                        : (selected) => setState(
+                            () => _reasonCategory = selected ? entry.key : null,
+                          ),
+                  ),
               ],
-              onChanged: _action.locked
-                  ? null
-                  : (value) => setState(() => _reasonCategory = value),
             ),
             const SizedBox(height: AppMetrics.spaceLg),
             TextField(

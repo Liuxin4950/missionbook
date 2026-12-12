@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -67,6 +68,9 @@ class _FakeInboxStore implements ProactiveInboxStore {
 
   @override
   Future<void> upsert(ProactiveInboxDraft draft, {required int now}) async {}
+
+  @override
+  Future<void> expireById(String id, {required int now}) async {}
 
   @override
   Future<void> publishReady(
@@ -254,5 +258,118 @@ void main() {
     await notifier.start();
 
     expect(port.shown, isEmpty);
+  });
+
+  test('ProactiveNotification 编解码保留快捷回复、应用开关与自动应用状态', () {
+    const notice = ProactiveNotification(
+      inboxId: 'inbox-payload',
+      kind: ProactiveNotificationKind.plan,
+      title: '新排期建议',
+      body: '已为明天补齐练习任务',
+      notificationId: 0x50000001,
+      missionId: 'm1',
+      goalId: 'g1',
+      quickReplies: ['太好了', '换到周末', '稍后调整', '第四项被截断'],
+      canApplyPlan: true,
+      autoApplied: true,
+    );
+
+    final decoded = ProactiveNotification.fromPayload(notice.toPayload());
+    expect(decoded, isNotNull);
+    expect(decoded!.inboxId, 'inbox-payload');
+    expect(decoded.kind, ProactiveNotificationKind.plan);
+    expect(decoded.missionId, 'm1');
+    expect(decoded.goalId, 'g1');
+    expect(decoded.quickReplies, ['太好了', '换到周末', '稍后调整']);
+    expect(decoded.canApplyPlan, isTrue);
+    expect(decoded.autoApplied, isTrue);
+  });
+
+  test('ProactiveNotifier 区分待确认排期建议与完全权限已自动调整通知', () async {
+    final pendingPlan = ProactiveInboxItem(
+      id: 'inbox-pending',
+      kind: ProactiveInboxKind.plan,
+      missionId: 'm1',
+      goalId: 'g1',
+      analysisVersion: 1,
+      dedupeKey: 'k-pending',
+      status: ProactiveInboxStatus.ready,
+      question: '可以跳过被覆盖的任务吗？',
+      quickRepliesJson: jsonEncode(['可以', '再看看']),
+      draftPlanJson: jsonEncode({
+        'title': '新排期',
+        'items': [
+          {
+            'itemId': 'i1',
+            'kind': 'CREATE',
+            'title': '后续练习',
+            'scheduledDate': '2026-12-12',
+            'plannedMinutes': 30,
+          },
+        ],
+      }),
+      error: null,
+      attempts: 0,
+      availableAt: 0,
+      createdAt: 0,
+      updatedAt: 0,
+      expiresAt: null,
+      consumedAt: null,
+    );
+    final autoAppliedItem = ProactiveInboxItem(
+      id: 'inbox-auto',
+      kind: ProactiveInboxKind.plan,
+      missionId: 'm2',
+      goalId: 'g1',
+      analysisVersion: 1,
+      dedupeKey: 'k-auto',
+      status: ProactiveInboxStatus.ready,
+      question: '已自动调整后续排期：提前了复习任务',
+      quickRepliesJson: jsonEncode(['撤销本次调整']),
+      draftPlanJson: jsonEncode({
+        'autoApplied': true,
+        'planId': 'plan-1',
+        'createdIds': ['m3'],
+      }),
+      error: null,
+      attempts: 0,
+      availableAt: 0,
+      createdAt: 0,
+      updatedAt: 0,
+      expiresAt: null,
+      consumedAt: null,
+    );
+
+    var clock = DateTime(2026, 12, 11, 12);
+    final store = _FakeInboxStore()..items.add(pendingPlan);
+    final port = _FakePort();
+    final notifier = ProactiveNotifier(
+      inbox: store,
+      policy: _policy(store, now: () => clock),
+      port: port,
+      appForeground: () => false,
+    );
+    addTearDown(notifier.dispose);
+
+    await notifier.start();
+
+    expect(port.shown, hasLength(1));
+    final first = port.shown[0];
+    expect(first.title, '新排期建议');
+    expect(first.canApplyPlan, isTrue);
+    expect(first.autoApplied, isFalse);
+    expect(first.quickReplies, ['可以', '再看看']);
+
+    clock = clock.add(const Duration(minutes: 31));
+    store.items.add(autoAppliedItem);
+    store.emitChange();
+    await _settle();
+
+    expect(port.shown, hasLength(2));
+    final second = port.shown[1];
+    expect(second.title, '已自动调整排期');
+    expect(second.canApplyPlan, isFalse);
+    expect(second.autoApplied, isTrue);
+    expect(second.quickReplies, ['撤销本次调整']);
   });
 }

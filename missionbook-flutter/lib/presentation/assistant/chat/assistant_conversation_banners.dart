@@ -156,6 +156,17 @@ class _ProactiveInboxBanner extends StatelessWidget {
     }
   }
 
+  Future<void> _apply(BuildContext context, ProactiveInboxItem item) async {
+    final result = await controller.applyProactivePlanInPlace(item.id);
+    if (!context.mounted) return;
+    final message = result.message;
+    if (message != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<List<ProactiveInboxItem>>(
@@ -175,6 +186,7 @@ class _ProactiveInboxBanner extends StatelessWidget {
             onOpen: (item) => unawaited(_open(context, item)),
             onQuickReply: (item, reply) =>
                 unawaited(_open(context, item, quickReply: reply)),
+            onApply: (item) => unawaited(_apply(context, item)),
             onDismiss: (id) => unawaited(controller.dismissProactiveInbox(id)),
           ),
         );

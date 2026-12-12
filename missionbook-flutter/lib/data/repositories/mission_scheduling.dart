@@ -11,7 +11,7 @@ class _MissionScheduling {
     final replacedIds = plan.items.map((item) => item.missionId).toList();
     final placeholders = List.filled(replacedIds.length, '?').join(',');
     final fixed = plan.items
-        .where((item) => item.schedule.fixedStartAt != null)
+        .where((item) => !item.isSkip && item.schedule.fixedStartAt != null)
         .toList();
     if (fixed.isEmpty) return scheduleProposalConflicts(plan, occupied);
     // 占用窗口与 fixedTimeSlotEnd 同口径：已保存的 EXTEND 会顺延结束时刻，
@@ -123,12 +123,24 @@ class _MissionScheduling {
         }
         for (final item in plan.items) {
           final creation = item.creation;
-          if (creation != null) {
+          if (item.isSkip) {
+            await _repository.cancel(item.original!.mission.id);
+          } else if (creation != null) {
             // 复用创建和编辑的业务校验；嵌套事务处于本次外层事务中。
             await _repository.create(
               mission: creation.mission,
               initialSchedule: creation.schedule,
               executionPlan: creation.plan,
+            );
+          } else if (item.isUpdate) {
+            final original = item.original!;
+            await _repository.edit(
+              original: original,
+              title: item.updatedTitle ?? original.mission.title,
+              objective:
+                  item.updatedObjective ?? original.executionPlan.objective,
+              schedule: item.schedule,
+              content: item.updatedContent,
             );
           } else {
             final original = item.original!;
@@ -150,7 +162,7 @@ class _MissionScheduling {
             for (final item in plan.items)
               {
                 'itemId': item.id,
-                'kind': item.isCreation ? 'CREATE' : 'RESCHEDULE',
+                'kind': item.kind.name.toUpperCase(),
                 'missionId': item.missionId,
                 'title': item.title,
                 'scheduledDate': item.schedule.scheduledDate,
@@ -158,6 +170,7 @@ class _MissionScheduling {
                 'fixedStartAt': item.schedule.fixedStartAt
                     ?.toUtc()
                     .toIso8601String(),
+                if (item.skipReason != null) 'reason': item.skipReason,
               },
           ],
           'references': [

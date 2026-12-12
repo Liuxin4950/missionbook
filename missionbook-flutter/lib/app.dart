@@ -27,6 +27,7 @@ import 'presentation/theme/theme_settings_scope.dart';
 import 'presentation/theme/ui_scale_settings_scope.dart';
 import 'core/layout/ui_scale_scope.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 import 'application/missions/planned_mission_scheduler.dart';
@@ -40,6 +41,8 @@ import 'package:flutter/services.dart';
 import 'application/missions/mission_service.dart';
 import 'application/assistant/proactive_orchestrator.dart';
 import 'application/assistant/proactive_planner.dart';
+import 'application/assistant/user_planning_profile.dart';
+import 'application/memory/memory_context.dart';
 import 'data/assistant/drift_proactive_inbox_store.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/theme/app_theme.dart';
@@ -385,7 +388,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   PlannedAlarmBridge? _plannedBridge; // 计划任务桥接，负责协调系统唤醒与任务执行。
   AndroidNotificationDispatcher? _androidDispatcher; // Android 通知分发器，负责发送通知。
   final _pendingNotificationResponses = <NotificationResponse>[]; // 待处理的通知响应队列。
-  final _pendingProactiveInboxIds = <String>[]; // 启动未完成时暂存的主动待办点击。
+  final _pendingProactiveInboxIds =
+      <({String inboxId, String? actionId, List<String> quickReplies})>[]; // 启动未完成时暂存的主动待办点击。
   ProactiveNotifier? _proactiveNotifier; // 主动助手系统通知；复用提醒插件的直发能力。
   EvidenceDeadlineScheduler? _evidenceDeadlines; // 前台材料截止维护，独立拥有订阅与定时器。
 
@@ -830,7 +834,16 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       if (_pendingProactiveInboxIds.length >= 64) {
         _pendingProactiveInboxIds.removeAt(0);
       }
-      _pendingProactiveInboxIds.add(proactive.inboxId);
+      final actionId =
+          response.notificationResponseType ==
+              NotificationResponseType.selectedNotificationAction
+          ? response.actionId
+          : null;
+      _pendingProactiveInboxIds.add((
+        inboxId: proactive.inboxId,
+        actionId: actionId,
+        quickReplies: proactive.quickReplies,
+      ));
       _flushPendingProactiveInbox();
       return;
     }
@@ -857,10 +870,14 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
 
   void _flushPendingProactiveInbox() {
     if (_pendingProactiveInboxIds.isEmpty) return;
-    final pending = List<String>.of(_pendingProactiveInboxIds);
+    final pending = List.of(_pendingProactiveInboxIds);
     _pendingProactiveInboxIds.clear();
-    for (final inboxId in pending) {
-      widget.services.requestProactiveInbox(inboxId);
+    for (final item in pending) {
+      widget.services.requestProactiveInbox(
+        item.inboxId,
+        actionId: item.actionId,
+        quickReplies: item.quickReplies,
+      );
     }
   }
 

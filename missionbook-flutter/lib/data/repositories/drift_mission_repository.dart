@@ -356,8 +356,14 @@ String _planFingerprint(ScheduleProposal plan) {
       {
         'itemId': item.id,
         'missionId': item.missionId,
-        'kind': item.isCreation ? 'CREATE' : 'RESCHEDULE',
+        'kind': item.kind.name.toUpperCase(),
         'title': item.title,
+        if (item.isUpdate) ...{
+          'updatedObjective': item.updatedObjective,
+          'updatedSteps': item.updatedContent?.steps,
+          'updatedNotes': item.updatedContent?.notes,
+        },
+        if (item.isSkip) 'skipReason': item.skipReason,
         'date': item.schedule.scheduledDate,
         'timeZone': item.schedule.timeZone,
         'timePolicy': item.schedule.timePolicy.name,

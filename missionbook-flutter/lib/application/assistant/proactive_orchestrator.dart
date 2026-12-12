@@ -28,6 +28,11 @@ class ProactiveOrchestrator {
     required GoalService goals,
     required ProactivePlanner planner,
     required bool Function() mainBusy,
+    Future<Map<String, Object?>?> Function(
+      ProactiveInboxItem item,
+      String draftPlanJson,
+    )?
+    tryAutoApply,
     DateTime Function()? clock,
     Duration consumeInterval = const Duration(seconds: 2),
     Duration maintenanceInterval = const Duration(minutes: 5),
@@ -36,6 +41,7 @@ class ProactiveOrchestrator {
        _goals = goals,
        _planner = planner,
        _mainBusy = mainBusy,
+       _tryAutoApply = tryAutoApply,
        _clock = clock ?? DateTime.now,
        _consumeInterval = consumeInterval,
        _maintenanceInterval = maintenanceInterval;
@@ -61,6 +67,11 @@ class ProactiveOrchestrator {
   final GoalService _goals;
   final ProactivePlanner _planner;
   final bool Function() _mainBusy;
+  final Future<Map<String, Object?>?> Function(
+    ProactiveInboxItem item,
+    String draftPlanJson,
+  )?
+  _tryAutoApply;
   final DateTime Function() _clock;
   final Duration _consumeInterval;
   final Duration _maintenanceInterval;
@@ -270,11 +281,28 @@ class ProactiveOrchestrator {
     var now = _now();
     try {
       final result = await _planner.generate(item);
+      if (result.isNoAction) {
+        await _store.expireById(item.id, now: now);
+        return;
+      }
+      var question = result.question;
+      var quickReplies = result.quickReplies;
+      var draftPlanJson = result.draftPlanJson;
+      if (result.decision == ProactiveDecision.directPlan &&
+          draftPlanJson != null &&
+          _tryAutoApply != null) {
+        final receipt = await _tryAutoApply(item, draftPlanJson);
+        if (receipt != null) {
+          question = '已自动调整后续排期：$question';
+          quickReplies = const ['撤销本次调整'];
+          draftPlanJson = jsonEncode(receipt);
+        }
+      }
       await _store.completeGeneration(
         item.id,
-        question: result.question,
-        quickRepliesJson: _encodeQuickReplies(result.quickReplies),
-        draftPlanJson: result.draftPlanJson,
+        question: question,
+        quickRepliesJson: _encodeQuickReplies(quickReplies),
+        draftPlanJson: draftPlanJson,
         now: now,
       );
     } on AnalysisInterrupted {

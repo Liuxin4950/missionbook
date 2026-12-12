@@ -64,6 +64,7 @@ class AssistantTools {
     DateTime Function()? clock,
     String timeZone = defaultScheduleTimeZone,
     AssistantPlanningScope? planningScope,
+    AssistantPlanningScope? Function()? resolvePlanningScope,
     this.onGoalOutlineCreated,
   }) : _memory = memory,
        _userStatement = userStatement ?? (() => ''),
@@ -72,6 +73,7 @@ class AssistantTools {
        _goals = goals,
        _resolveCall = resolveCall,
        _planningScope = planningScope,
+       _resolvePlanningScope = resolvePlanningScope,
        _clock = clock ?? DateTime.now,
        _location = tz.getLocation(timeZone) {
     _plans = AssistantScheduleService(
@@ -105,6 +107,7 @@ class AssistantTools {
   final DateTime Function() _clock;
   final tz.Location _location;
   final AssistantPlanningScope? _planningScope;
+  final AssistantPlanningScope? Function()? _resolvePlanningScope;
   final void Function(String goalId)? onGoalOutlineCreated;
   late final List<AgentTool> _tools;
   late final Map<String, AgentTool> _toolsByName;

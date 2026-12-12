@@ -169,6 +169,7 @@ Future<void> openProactiveInboxUi(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
   }
+  if (quickReply?.trim() == '撤销本次调整') return;
   if (result.status == ProactiveOpenStatus.opened) {
     await showAssistantConversation(context);
   }

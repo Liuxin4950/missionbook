@@ -97,11 +97,20 @@ class _AssistantToolQueries {
         ),
       );
   Future<ToolOutput> _planningReview(Map<String, Object?> input, _) async {
+    final scope = _tools._resolvePlanningScope?.call() ?? _tools._planningScope;
+    final goalId = input['goalId'] as String;
+    final matchesScope = scope != null && scope.goalId == goalId;
     final result = await _tools._unifiedReader.planningReview(
-      goalId: input['goalId'] as String,
-      nodeId: input['nodeId'] as String?,
-      windowStartDate: input['windowStartDate'] as String?,
-      windowEndDate: input['windowEndDate'] as String?,
+      goalId: goalId,
+      nodeId:
+          (input['nodeId'] as String?) ??
+          (matchesScope ? scope.nodeId : null),
+      windowStartDate:
+          (input['windowStartDate'] as String?) ??
+          (matchesScope ? scope.windowStartDate : null),
+      windowEndDate:
+          (input['windowEndDate'] as String?) ??
+          (matchesScope ? scope.windowEndDate : null),
       offset: input['offset'] as int? ?? 0,
       limit: input['limit'] as int? ?? 10,
     );

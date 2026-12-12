@@ -327,6 +327,17 @@ class DriftProactiveInboxStore implements ProactiveInboxStore {
   }
 
   @override
+  Future<void> expireById(String id, {required int now}) => _transition(
+    id,
+    now: now,
+    to: ProactiveInboxStatus.expired,
+    allowedFrom: const {
+      ProactiveInboxStatus.pending,
+      ProactiveInboxStatus.generating,
+    },
+  );
+
+  @override
   Future<int> recoverGenerating({required int now}) async {
     final affected = await db.customUpdate(
       'UPDATE $proactiveInboxTableName '

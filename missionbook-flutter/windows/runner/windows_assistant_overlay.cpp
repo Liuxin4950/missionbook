@@ -48,8 +48,8 @@ constexpr int kChatPanelMaxWidthDp = 368;
 constexpr int kChatPanelMaxHeightDp = 478;
 constexpr int kChatPanelMinWidthDp = 280;
 constexpr int kChatPanelMinHeightDp = 230;
-constexpr int kNoticeMaxWidthDp = 276;
-constexpr int kNoticeMaxHeightDp = 112;
+constexpr int kNoticeMaxWidthDp = 304;
+constexpr int kNoticeMaxHeightDp = 196;
 constexpr int kDockHandleWidthDp = 4;
 constexpr int kDockHandleHeightDp = 42;
 constexpr int kImageBadgeWidthDp = 36;
@@ -326,6 +326,17 @@ class WindowsAssistantOverlay::Host {
       InvalidateUsage();
     } else if (method == "state" && args) {
       RenderState(*args);
+    } else if (method == "proactiveNotice" && args) {
+      const auto* gen = Field(args, "generation");
+      if (gen && *gen == generation_) {
+        if (Flag(args, "clear")) {
+          ClearNotice();
+        } else if (enabled_ && !capturing_) {
+          notice_active_ = true;
+          Publish("notice", *args);
+          Layout();
+        }
+      }
     } else if (method == "error" && args) {
       Publish("error", *args);
     } else if (method == "currentUse") {
@@ -445,7 +456,10 @@ class WindowsAssistantOverlay::Host {
       Invoke(name.c_str(), *fields,
           [this, reply, name](const Value* value) {
             if (name == "openNotice" || name == "dismissNotice" ||
-                name == "returnToTask" || name == "helpStuck") ClearNotice();
+                name == "returnToTask" || name == "helpStuck" ||
+                name == "applyProactivePlan" || name == "undoProactivePlan" ||
+                name == "replyProactive" || name == "openProactive" ||
+                name == "dismissProactive") ClearNotice();
             if (value) reply->Success(*value);
             else reply->Success();
           },
@@ -464,7 +478,9 @@ class WindowsAssistantOverlay::Host {
         name == "reject" || name == "checkOutcome" || name == "newSession" ||
         name == "voiceStart" || name == "voiceFinish" || name == "voiceCancel" ||
         name == "openNotice" || name == "dismissNotice" || name == "returnToTask" ||
-        name == "helpStuck";
+        name == "helpStuck" || name == "applyProactivePlan" ||
+        name == "undoProactivePlan" || name == "replyProactive" ||
+        name == "openProactive" || name == "dismissProactive";
   }
 
   void Mode(const std::string& next, bool focus = false) {

@@ -888,6 +888,7 @@ class MissionService {
 
   void _validatePlan(ScheduleProposal plan) {
     for (final item in plan.items) {
+      if (item.isSkip) continue;
       validateMissionScheduleForWrite(
         item.schedule,
         unchangedExistingDurationMinutes:

@@ -169,6 +169,9 @@ class AssistantOverlayService : Service() {
         AssistantWorkspaceHost.onAttachmentState = { state ->
             updateAttachmentIndicator(state["count"] as? Int ?: 0)
         }
+        AssistantWorkspaceHost.onProactiveNotice = { notice ->
+            mainHandler.post { handleProactiveNotice(notice) }
+        }
         AssistantWorkspaceHost.onError = { (menu as? AssistantOverlayPanel)?.showError(it) }
         AssistantWorkspaceHost.onUnavailable = {
             takingCapture = false
@@ -927,6 +930,24 @@ class AssistantOverlayService : Service() {
      * 主动通知的独立展示路径：有聊天窗口就叠加在原面板上；没有时建立专用提醒面，
      * 不再借用截图恢复打开矩形工具首页。回复/稍后/本次不再/回到任务仍由面板提供。
      */
+    private fun handleProactiveNotice(notice: Map<*, *>) {
+        if (notice["clear"] == true) {
+            if (latestNotice?.get("inboxId") != null) {
+                latestNotice = null
+                val open = menu as? AssistantOverlayPanel
+                open?.clearNotice()
+                if (open != null && open.showingNoticeOnly && !open.inConversation) {
+                    removeMenu()
+                }
+            }
+            return
+        }
+        if (latestNotice?.get("inboxId") != null) {
+            latestNotice = null
+        }
+        showNotice(notice)
+    }
+
     private fun presentNotice(notice: Map<*, *>): Boolean {
         val open = menu as? AssistantOverlayPanel
         if (open != null) {
@@ -1024,10 +1045,12 @@ class AssistantOverlayService : Service() {
         bubble?.takeIf { it.isLaidOut && it.width == ball.width && it.height == ball.height }
             ?.getLocationOnScreen(location)
         val (x, y) = location
+        val preferredWidthDp = if (panel.inConversation) 328 else if (panel.showingNoticeOnly) 304 else 220
+        val minWidthDp = if (panel.inConversation) 256 else if (panel.showingNoticeOnly) 220 else 172
         val slot = OverlayPanelPlacement.choose(
             OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
             OverlayPanelPlacement.Box(x, y, x + ball.width, y + ball.height),
-            dp(if (panel.inConversation) 328 else 220), dp(if (panel.inConversation) 256 else 172), dp(10),
+            dp(preferredWidthDp), dp(minWidthDp), dp(10),
         ) ?: return false
         panel.limitHeight(minOf(slot.height, dp(if (panel.inConversation) 384 else 316)))
         panel.measure(View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
@@ -1084,6 +1107,7 @@ class AssistantOverlayService : Service() {
             AssistantWorkspaceHost.onReady = null
             AssistantWorkspaceHost.onState = null
             AssistantWorkspaceHost.onAttachmentState = null
+            AssistantWorkspaceHost.onProactiveNotice = null
             AssistantWorkspaceHost.onUnavailable = null
             AssistantWorkspaceHost.onError = null
         }

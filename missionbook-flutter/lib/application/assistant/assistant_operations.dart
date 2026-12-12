@@ -143,8 +143,9 @@ class _AssistantOperations {
         for (final field in ['kind', 'missionId', 'goalId', 'goalNodeId']) {
           if (value[field] != old[field]) return '不能在编辑时更换任务或归属';
         }
-        if (old['kind'] == 'RESCHEDULE' && value['title'] != old['title']) {
-          return '批量改期保留原任务名称，请使用任务编辑修改名称';
+        if ((old['kind'] == 'RESCHEDULE' || old['kind'] == 'SKIP') &&
+            value['title'] != old['title']) {
+          return '批量改期或跳过保留原任务名称，请使用任务编辑或 UPDATE 修改名称';
         }
       }
     }

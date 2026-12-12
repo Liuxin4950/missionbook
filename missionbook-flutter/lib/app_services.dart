@@ -119,6 +119,13 @@ class _AppServices {
         }
       },
     );
+    final planningProfile = UserPlanningProfileBuilder(
+      missions: _missionService,
+      memory: MemoryContextAssembler(
+        memory: _memory,
+        missions: _missionService,
+      ),
+    );
     // 主动编排只读业务事实，生成结果进入持久化队列；主会话忙时自动让路。
     _proactiveOrchestrator = ProactiveOrchestrator(
       store: proactiveInboxStore,
@@ -129,7 +136,10 @@ class _AppServices {
         goals: _goalService,
         unifiedReader: unifiedReader,
         model: _assistant.analyze,
+        planningProfile: (goalId, topic) =>
+            planningProfile.build(goalId: goalId, topic: topic),
       ),
+      tryAutoApply: _assistant.tryAutoApplyProactivePlan,
       mainBusy: () =>
           _assistant.isRunning || _assistant.needsOutcomeResolution,
     );
@@ -192,13 +202,25 @@ class _AppServices {
 
   void setAppForeground(bool value) => _appForeground = value;
 
-  void requestProactiveInbox(String inboxId) {
+  void requestProactiveInbox(
+    String inboxId, {
+    String? actionId,
+    List<String> quickReplies = const [],
+  }) {
     final id = inboxId.trim();
     if (id.isEmpty) return;
+    final cleanAction = actionId?.trim() ?? '';
+    final payload = cleanAction.isEmpty
+        ? id
+        : jsonEncode({
+            'inboxId': id,
+            'actionId': cleanAction,
+            if (quickReplies.isNotEmpty) 'quickReplies': quickReplies,
+          });
     if (_proactiveOpen.hasListener) {
-      _proactiveOpen.add(id);
-    } else if (!_pendingProactiveInboxIds.contains(id)) {
-      _pendingProactiveInboxIds.add(id);
+      _proactiveOpen.add(payload);
+    } else if (!_pendingProactiveInboxIds.contains(payload)) {
+      _pendingProactiveInboxIds.add(payload);
     }
   }
 

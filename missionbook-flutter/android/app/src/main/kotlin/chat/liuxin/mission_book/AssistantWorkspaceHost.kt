@@ -33,6 +33,7 @@ internal object AssistantWorkspaceHost {
     var onReady: (() -> Unit)? = null
     var onUnavailable: (() -> Unit)? = null
     var onError: ((String) -> Unit)? = null
+    var onProactiveNotice: ((Map<*, *>) -> Unit)? = null
 
     fun acquire(context: Context, owner: Any): FlutterEngine {
         val app = context.applicationContext
@@ -67,6 +68,11 @@ internal object AssistantWorkspaceHost {
                         if (it["generation"] == generation) {
                             latestAttachmentState = it
                             onAttachmentState?.invoke(it)
+                        }
+                    }
+                    "proactiveNotice" -> (call.arguments as? Map<*, *>)?.let {
+                        if (it["generation"] == generation) {
+                            onProactiveNotice?.invoke(it)
                         }
                     }
                     "error" -> if (!closing) (call.arguments as? String)?.let { onError?.invoke(it) }

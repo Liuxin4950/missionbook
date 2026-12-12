@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -114,11 +115,29 @@ class ProactiveNotifier {
       ProactiveInboxKind.recover => ProactiveNotificationKind.recover,
       ProactiveInboxKind.plan => ProactiveNotificationKind.plan,
     };
-    final title = switch (kind) {
-      ProactiveNotificationKind.review => '回顾建议',
-      ProactiveNotificationKind.recover => '主动助手',
-      ProactiveNotificationKind.plan => '计划建议',
-    };
+    var autoApplied = false;
+    var canApply = false;
+    final rawDraft = item.draftPlanJson?.trim() ?? '';
+    if (rawDraft.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawDraft);
+        if (decoded is Map) {
+          autoApplied = decoded['autoApplied'] == true;
+          canApply = !autoApplied;
+        }
+      } catch (_) {
+        // 草案格式异常时退回普通打开查看。
+      }
+    }
+    final title = autoApplied
+        ? '已自动调整排期'
+        : canApply
+        ? '新排期建议'
+        : switch (kind) {
+            ProactiveNotificationKind.review => '回顾建议',
+            ProactiveNotificationKind.recover => '主动助手',
+            ProactiveNotificationKind.plan => '计划建议',
+          };
     final question = item.question?.trim() ?? '';
     return ProactiveNotification(
       inboxId: item.id,
@@ -128,6 +147,9 @@ class ProactiveNotifier {
       notificationId: ProactiveNotification.notificationIdFor(item.id),
       missionId: item.missionId.isEmpty ? null : item.missionId,
       goalId: item.goalId,
+      quickReplies: item.quickReplies,
+      canApplyPlan: canApply,
+      autoApplied: autoApplied,
     );
   }
 }

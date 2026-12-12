@@ -13,6 +13,7 @@ import '../../application/assistant/assistant_speech.dart';
 import '../../application/assistant/assistant_supervision.dart';
 import '../../application/settings/observation_status.dart';
 import '../../application/errors/user_error_message.dart';
+import '../../domain/entities/proactive_inbox.dart';
 import 'assistant_voice_ticket.dart';
 import 'configured_assistant_speech.dart';
 
@@ -61,6 +62,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   int _snapshotRevision = 0;
   String? _lastAttachmentDraftKey;
   int _lastAttachmentCount = -1;
+  String? _lastProactiveNoticeId;
   bool _sending = false;
 
   bool get _current => identical(_active, this);
@@ -71,6 +73,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     channel.setMethodCallHandler(_handle);
     assistant.addListener(_changed);
     assistant.liveActivity.addListener(_changed);
+    assistant.proactiveInboxListenable.addListener(_proactiveChanged);
     desktopVoice?.addListener(_changed);
     if (desktopVoice == null) {
       assistant.draftChanges.addListener(_draftChanged);
@@ -92,8 +95,10 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     _draftPush?.cancel();
     if (!_current) return;
     _active = null;
+    _lastProactiveNoticeId = null;
     assistant.removeListener(_changed);
     assistant.liveActivity.removeListener(_changed);
+    assistant.proactiveInboxListenable.removeListener(_proactiveChanged);
     desktopVoice?.removeListener(_changed);
     if (desktopVoice == null) {
       assistant.draftChanges.removeListener(_draftChanged);
@@ -135,6 +140,75 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   Future<void> _announceReady() async {
     await _notifyHost('ready');
     _publishAttachmentState(force: true);
+    _proactiveChanged(force: true);
+  }
+
+  void _proactiveChanged({bool force = false}) {
+    if (!_current) return;
+    final ready = assistant.proactiveInboxItems
+        .where((item) => item.status == ProactiveInboxStatus.ready)
+        .firstOrNull;
+    if (ready == null) {
+      if (_lastProactiveNoticeId != null) {
+        _lastProactiveNoticeId = null;
+        unawaited(
+          _notifyHost('proactiveNotice', {
+            'generation': generation,
+            'clear': true,
+          }),
+        );
+      }
+      return;
+    }
+    if (!force && ready.id == _lastProactiveNoticeId) return;
+    _lastProactiveNoticeId = ready.id;
+    final rawDraft = ready.draftPlanJson?.trim() ?? '';
+    var autoApplied = false;
+    var canApply = false;
+    var preview = '';
+    if (rawDraft.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawDraft);
+        if (decoded is Map) {
+          autoApplied = decoded['autoApplied'] == true;
+          canApply = !autoApplied;
+          if (canApply && decoded['items'] is List) {
+            final lines = <String>[];
+            for (final raw in (decoded['items'] as List).take(3)) {
+              if (raw is! Map) continue;
+              final kind = raw['kind'] as String? ?? 'CREATE';
+              final title = raw['title'] as String? ?? '任务';
+              final date = raw['scheduledDate'] as String? ?? '';
+              if (kind == 'SKIP') {
+                lines.add('• [跳过] $title');
+              } else {
+                final mins = raw['plannedMinutes'];
+                final suffix = mins is int ? ' ${mins}m' : '';
+                lines.add('• ${date.isEmpty ? '' : '$date '}$title$suffix');
+              }
+            }
+            preview = lines.join('\n');
+          }
+        }
+      } catch (_) {
+        // 草案异常时降级为普通查看入口。
+      }
+    }
+    final question = ready.question?.trim() ?? '';
+    unawaited(
+      _notifyHost('proactiveNotice', {
+        'generation': generation,
+        'inboxId': ready.id,
+        'kind': ready.kind.name,
+        'sessionId': 'proactive:${ready.id}',
+        'missionId': ready.missionId,
+        'message': question.isEmpty ? '助手有新的排期建议' : question,
+        'quickReplies': ready.quickReplies,
+        'preview': preview,
+        'canApply': canApply,
+        'autoApplied': autoApplied,
+      }),
+    );
   }
 
   void _changed() {
@@ -290,6 +364,41 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           await assistant.openConversation(id);
           if (!_current) return null;
           return _snapshot();
+        case 'applyProactivePlan':
+          final inboxId = args['inboxId'] as String;
+          final result = await assistant.applyProactivePlanInPlace(inboxId);
+          if (result.status != ProactiveOpenStatus.opened) {
+            throw StateError(result.message ?? '无法应用新排期');
+          }
+          return {'ok': true, 'message': result.message};
+        case 'undoProactivePlan':
+          final inboxId = args['inboxId'] as String;
+          final msg = await assistant.undoProactiveAutoApply(inboxId);
+          return {'ok': true, 'message': msg};
+        case 'replyProactive':
+          final inboxId = args['inboxId'] as String;
+          final reply = args['reply'] as String;
+          final result = await assistant.openProactiveInbox(
+            inboxId,
+            quickReply: reply,
+          );
+          if (result.status != ProactiveOpenStatus.opened) {
+            throw StateError(result.message ?? '快捷回复未发送');
+          }
+          if (!_current) return null;
+          return _snapshot();
+        case 'openProactive':
+          final inboxId = args['inboxId'] as String;
+          final result = await assistant.openProactiveInbox(inboxId);
+          if (result.status != ProactiveOpenStatus.opened) {
+            throw StateError(result.message ?? '无法打开主动建议');
+          }
+          if (!_current) return null;
+          return _snapshot();
+        case 'dismissProactive':
+          final inboxId = args['inboxId'] as String;
+          await assistant.dismissProactiveInbox(inboxId);
+          return null;
         case 'watch':
           final revision = ++_watchRevision;
           await assistant.initialize();

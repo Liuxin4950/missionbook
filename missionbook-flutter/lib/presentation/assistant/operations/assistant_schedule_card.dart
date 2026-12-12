@@ -77,7 +77,11 @@ class AssistantScheduleCard extends StatelessWidget {
     final items = AssistantScheduleService.rows(operation.input);
     final totalMinutes = items.fold<int>(
       0,
-      (sum, item) => sum + (int.tryParse('${item['plannedMinutes']}') ?? 0),
+      (sum, item) =>
+          sum +
+          (item['kind'] == 'SKIP'
+              ? 0
+              : (int.tryParse('${item['plannedMinutes']}') ?? 0)),
     );
     final failed = operation.status == AssistantOperationStatus.failed;
     final success = operation.status == AssistantOperationStatus.succeeded;
@@ -326,7 +330,16 @@ class AssistantScheduleCard extends StatelessWidget {
     Map<String, Map<String, dynamic>> saved,
   ) {
     final id = '${item['itemId'] ?? index}';
-    final isNew = item['kind'] == 'CREATE';
+    final kind = item['kind'] as String? ?? 'CREATE';
+    final isNew = kind == 'CREATE';
+    final isSkip = kind == 'SKIP';
+    final isUpdate = kind == 'UPDATE';
+    final kindLabel = switch (kind) {
+      'CREATE' => '新建',
+      'UPDATE' => '调整',
+      'SKIP' => '跳过',
+      _ => '改期',
+    };
     final messages = operation.planConflicts.where(
       (conflict) => conflict.itemId == id,
     );
@@ -341,11 +354,16 @@ class AssistantScheduleCard extends StatelessWidget {
     final objective = item['objective'] is String
         ? item['objective'] as String
         : null;
+    final skipReason = item['reason'] is String
+        ? (item['reason'] as String).trim()
+        : null;
     final time = Text(
-      _timeLabel(item),
-      style: Theme.of(
-        context,
-      ).textTheme.bodyMedium?.copyWith(color: context.appColors.primary),
+      isSkip ? '将取消原任务（不占当日时长）' : _timeLabel(item),
+      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: isSkip
+            ? context.appColors.textSecondary
+            : context.appColors.primary,
+      ),
     );
     final location = isNew
         ? item['location'] as String?
@@ -355,8 +373,20 @@ class AssistantScheduleCard extends StatelessWidget {
       children: [
         Text(
           '${item['title'] ?? before?.mission.title ?? '任务'}',
-          style: Theme.of(context).textTheme.titleSmall,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            decoration: isSkip ? TextDecoration.lineThrough : null,
+            color: isSkip ? context.appColors.textSecondary : null,
+          ),
         ),
+        if (isSkip && skipReason != null && skipReason.isNotEmpty) ...[
+          const SizedBox(height: AppMetrics.spaceXs),
+          Text(
+            '原因：$skipReason',
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: context.appColors.textSecondary),
+          ),
+        ],
         if (location != null && location.trim().isNotEmpty) ...[
           const SizedBox(height: AppMetrics.spaceXs),
           MissionLocationLabel(
@@ -364,7 +394,7 @@ class AssistantScheduleCard extends StatelessWidget {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
-        if (objective != null && objective != item['title']) ...[
+        if (!isSkip && objective != null && objective != item['title']) ...[
           const SizedBox(height: AppMetrics.spaceXs),
           Text(objective, style: Theme.of(context).textTheme.bodySmall),
         ],
@@ -391,30 +421,35 @@ class AssistantScheduleCard extends StatelessWidget {
             runSpacing: AppMetrics.spaceXs,
             children: [
               Text(
-                '${item['scheduledDate']}',
+                '${item['scheduledDate'] ?? before?.schedule.scheduledDate ?? ''}',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    isNew ? '新建' : '改期',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelSmall?.copyWith(color: context.appColors.primary),
+                    kindLabel,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: isSkip
+                          ? context.appColors.textSecondary
+                          : isUpdate
+                          ? context.appColors.warning
+                          : context.appColors.primary,
+                    ),
                   ),
                   if (_waiting) ...[
                     const SizedBox(width: AppMetrics.spaceXs),
-                    IconButton(
-                      key: ValueKey('edit-plan-$id'),
-                      tooltip: '修改第 ${index + 1} 项安排',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(
-                        Icons.edit_outlined,
-                        size: AppMetrics.iconSm,
+                    if (!isSkip)
+                      IconButton(
+                        key: ValueKey('edit-plan-$id'),
+                        tooltip: '修改第 ${index + 1} 项安排',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.edit_outlined,
+                          size: AppMetrics.iconSm,
+                        ),
+                        onPressed: editable ? () => _edit(context, item) : null,
                       ),
-                      onPressed: editable ? () => _edit(context, item) : null,
-                    ),
                     IconButton(
                       key: ValueKey('remove-plan-$id'),
                       tooltip:
@@ -557,7 +592,11 @@ class AssistantScheduleCard extends StatelessWidget {
   }
 
   static String _planningBasisLabel(Map<String, Object?> basis) {
-    final mode = basis['mode'] == 'initial' ? '首轮 7 天' : '下一段 7 天';
+    final mode = switch (basis['mode']) {
+      'initial' => '首轮 7 天',
+      'adaptive' => '动态重排 1–2 周',
+      _ => '下一段 7 天',
+    };
     final review = (basis['reviewMissionIds'] as List?)?.length ?? 0;
     final missing = (basis['missingAnalysisIds'] as List?)?.length ?? 0;
     final stale = (basis['staleMissionIds'] as List?)?.length ?? 0;
@@ -631,17 +670,19 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
       'plannedMinutes': int.parse(_minutes.text),
       'timePolicy': _fixed ? 'FIXED' : 'FLEXIBLE',
     };
-    if (widget.row['kind'] == 'CREATE') {
+    if (widget.row['kind'] == 'CREATE' || widget.row['kind'] == 'UPDATE') {
       input['title'] = _title.text.trim();
+      if (_objective.text.trim().isNotEmpty) {
+        input['objective'] = _objective.text.trim();
+      } else if (widget.row['kind'] == 'CREATE') {
+        input.remove('objective');
+      }
+    }
+    if (widget.row['kind'] == 'CREATE') {
       if (_location.text.trim().isEmpty) {
         input.remove('location');
       } else {
         input['location'] = _location.text;
-      }
-      if (_objective.text.trim().isNotEmpty) {
-        input['objective'] = _objective.text.trim();
-      } else {
-        input.remove('objective');
       }
     }
     if (_fixed) {
@@ -678,11 +719,15 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
               const SizedBox(height: AppMetrics.spaceLg),
               TextFormField(
                 controller: _title,
-                enabled: !_saving && widget.row['kind'] == 'CREATE',
+                enabled:
+                    !_saving &&
+                    (widget.row['kind'] == 'CREATE' ||
+                        widget.row['kind'] == 'UPDATE'),
                 decoration: const InputDecoration(labelText: '任务名称'),
                 validator: (value) => value!.trim().isEmpty ? '请填写名称' : null,
               ),
-              if (widget.row['kind'] == 'CREATE') ...[
+              if (widget.row['kind'] == 'CREATE' ||
+                  widget.row['kind'] == 'UPDATE') ...[
                 const SizedBox(height: AppMetrics.spaceMd),
                 TextFormField(
                   controller: _objective,
@@ -691,6 +736,8 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
                   maxLines: 3,
                   decoration: const InputDecoration(labelText: '具体目标（可选）'),
                 ),
+              ],
+              if (widget.row['kind'] == 'CREATE') ...[
                 const SizedBox(height: AppMetrics.spaceMd),
                 TextFormField(
                   key: const Key('plan-item-location'),

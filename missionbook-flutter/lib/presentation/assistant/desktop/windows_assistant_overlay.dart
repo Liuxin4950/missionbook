@@ -486,6 +486,56 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     if (missionId.isNotEmpty) await _openMain(missionId: missionId);
   }
 
+  Future<void> _applyProactive() => _perform(() async {
+    final inboxId = _text(_notice, 'inboxId');
+    if (inboxId.isEmpty) return;
+    await _workspace('applyProactivePlan', {'inboxId': inboxId});
+    if (mounted) setState(() => _notice = {});
+  });
+
+  Future<void> _undoProactive() => _perform(() async {
+    final inboxId = _text(_notice, 'inboxId');
+    if (inboxId.isEmpty) return;
+    await _workspace('undoProactivePlan', {'inboxId': inboxId});
+    if (mounted) setState(() => _notice = {});
+  });
+
+  Future<void> _replyProactive(String reply) => _perform(() async {
+    final inboxId = _text(_notice, 'inboxId');
+    if (inboxId.isEmpty) return;
+    await _saveDraft();
+    if (!mounted) return;
+    _acceptState(
+      _fields(
+        await _workspace('replyProactive', {
+          'inboxId': inboxId,
+          'reply': reply,
+        }),
+      ),
+    );
+    setState(() => _notice = {});
+    await _mode('chat', focus: true);
+  });
+
+  Future<void> _openProactive() => _perform(() async {
+    final inboxId = _text(_notice, 'inboxId');
+    if (inboxId.isEmpty) return;
+    await _saveDraft();
+    if (!mounted) return;
+    _acceptState(
+      _fields(await _workspace('openProactive', {'inboxId': inboxId})),
+    );
+    setState(() => _notice = {});
+    await _mode('chat', focus: true);
+  });
+
+  Future<void> _dismissProactive() => _perform(() async {
+    final inboxId = _text(_notice, 'inboxId');
+    if (inboxId.isEmpty) return;
+    await _workspace('dismissProactive', {'inboxId': inboxId});
+    if (mounted) setState(() => _notice = {});
+  });
+
   Widget _part(String id) => switch (id) {
     'ball' => _ball(),
     'badge' => _badge(),
@@ -709,59 +759,151 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     },
   );
 
-  Widget _noticeCard() => Material(
-    color: context.appColors.card,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceMd,
-        vertical: AppMetrics.spaceXs,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              child: Text(
-                _text(_notice, 'message'),
-                style: AppTypography.itemTitle.copyWith(
-                  color: context.appColors.textPrimary,
+  Widget _noticeCard() {
+    final inboxId = _text(_notice, 'inboxId');
+    if (inboxId.isNotEmpty) return _proactiveNoticeCard();
+    return Material(
+      color: context.appColors.card,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.spaceMd,
+          vertical: AppMetrics.spaceXs,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: Text(
+                  _text(_notice, 'message'),
+                  style: AppTypography.itemTitle.copyWith(
+                    color: context.appColors.textPrimary,
+                  ),
                 ),
               ),
             ),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: _working
-                    ? null
-                    : () => _action('dismissNotice', {'later': true}),
-                child: const Text('5 分钟后再提醒'),
-              ),
-              TextButton(
-                onPressed: _working ? null : _openNotice,
-                child: const Text('回复'),
-              ),
-            ],
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              if (_text(_notice, 'missionId').isNotEmpty)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
                 TextButton(
-                  onPressed: _working ? null : _returnToTask,
-                  child: const Text('回到任务'),
+                  onPressed: _working
+                      ? null
+                      : () => _action('dismissNotice', {'later': true}),
+                  child: const Text('5 分钟后再提醒'),
                 ),
-              TextButton(
-                onPressed: _working ? null : _helpStuck,
-                child: const Text('我卡住了'),
-              ),
-            ],
-          ),
-        ],
+                TextButton(
+                  onPressed: _working ? null : _openNotice,
+                  child: const Text('回复'),
+                ),
+              ],
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (_text(_notice, 'missionId').isNotEmpty)
+                  TextButton(
+                    onPressed: _working ? null : _returnToTask,
+                    child: const Text('回到任务'),
+                  ),
+                TextButton(
+                  onPressed: _working ? null : _helpStuck,
+                  child: const Text('我卡住了'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _proactiveNoticeCard() {
+    final preview = _text(_notice, 'preview');
+    final canApply = _notice['canApply'] == true;
+    final autoApplied = _notice['autoApplied'] == true;
+    final replies = [
+      if (_notice['quickReplies'] is List)
+        for (final value in _notice['quickReplies'] as List)
+          if (value is String && value.trim().isNotEmpty) value.trim(),
+    ];
+    return Material(
+      color: context.appColors.card,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.spaceMd,
+          vertical: AppMetrics.spaceXs,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _text(_notice, 'message'),
+                      style: AppTypography.itemTitle.copyWith(
+                        color: context.appColors.textPrimary,
+                      ),
+                    ),
+                    if (preview.isNotEmpty) ...[
+                      const SizedBox(height: AppMetrics.spaceXs),
+                      Text(
+                        preview,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: context.appColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                    if (replies.isNotEmpty && !autoApplied) ...[
+                      const SizedBox(height: AppMetrics.spaceXs),
+                      Wrap(
+                        spacing: AppMetrics.spaceXs,
+                        runSpacing: AppMetrics.spaceXs,
+                        children: [
+                          for (final reply in replies.take(3))
+                            ActionChip(
+                              label: Text(reply),
+                              onPressed: _working
+                                  ? null
+                                  : () => _replyProactive(reply),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (canApply)
+                  FilledButton.tonal(
+                    onPressed: _working ? null : _applyProactive,
+                    child: const Text('一键应用'),
+                  ),
+                if (autoApplied)
+                  TextButton(
+                    onPressed: _working ? null : _undoProactive,
+                    child: const Text('撤销调整'),
+                  ),
+                TextButton(
+                  onPressed: _working ? null : _openProactive,
+                  child: Text(canApply ? '微调' : '查看'),
+                ),
+                TextButton(
+                  onPressed: _working ? null : _dismissProactive,
+                  child: const Text('忽略'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

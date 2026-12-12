@@ -449,8 +449,15 @@ internal class AssistantOverlayPanel(
         hint.background = if (error == null) null else shape(AssistantNativeTheme.errorSoft, AssistantNativeTheme.radiusSm)
     }
 
+    fun clearNotice() {
+        activeNoticeId = null
+        noticeArea.visibility = GONE
+        noticeArea.removeAllViews()
+    }
+
     fun notice(value: Map<*, *>, clear: () -> Unit) {
         val id = value["sessionId"] as? String ?: return
+        val inboxId = value["inboxId"] as? String
         val task = value["missionId"] as? String
         val message = value["message"] as? String ?: return
         activeNoticeId = id
@@ -460,10 +467,65 @@ internal class AssistantOverlayPanel(
             noticeArea.removeAllViews()
             clear()
         }
+        noticeArea.removeAllViews()
+        if (inboxId != null) {
+            val preview = (value["preview"] as? String)?.trim().orEmpty()
+            val canApply = value["canApply"] == true
+            val autoApplied = value["autoApplied"] == true
+            val quickReplies = (value["quickReplies"] as? List<*>)
+                ?.filterIsInstance<String>()
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.take(3)
+                ?: emptyList()
+            val body = if (preview.isEmpty()) message else "$message\n$preview"
+            noticeArea.addView(textView(body, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
+                background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusMd)
+            }, LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) })
+            if (quickReplies.isNotEmpty() && !autoApplied) {
+                quickReplies.forEach { reply ->
+                    noticeArea.addView(
+                        textView(reply, AssistantNativeTheme.textMetadata, AssistantNativeTheme.primary).apply {
+                            minHeight = dp(40)
+                            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                            isClickable = true
+                            isFocusable = true
+                            background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
+                            setOnClickListener {
+                                AssistantWorkspaceHost.call("replyProactive", mapOf("inboxId" to inboxId, "reply" to reply), ::showError) { snapshot ->
+                                    gone(); accept(snapshot); openComposer(true)
+                                }
+                            }
+                        },
+                        LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) },
+                    )
+                }
+            }
+            val row = mutableListOf<Pair<String, () -> Unit>>()
+            if (canApply) {
+                row.add("一键应用" to {
+                    AssistantWorkspaceHost.call("applyProactivePlan", mapOf("inboxId" to inboxId), ::showError) { gone() }
+                })
+            } else if (autoApplied) {
+                row.add("撤销调整" to {
+                    AssistantWorkspaceHost.call("undoProactivePlan", mapOf("inboxId" to inboxId), ::showError) { gone() }
+                })
+            }
+            row.add((if (canApply) "微调" else "查看") to {
+                AssistantWorkspaceHost.call("openProactive", mapOf("inboxId" to inboxId), ::showError) { snapshot ->
+                    gone(); accept(snapshot); openComposer(true)
+                }
+            })
+            row.add("忽略" to {
+                AssistantWorkspaceHost.call("dismissProactive", mapOf("inboxId" to inboxId), ::showError) { gone() }
+            })
+            noticeArea.addView(actions(*row.toTypedArray()))
+            noticeArea.visibility = VISIBLE
+            return
+        }
         fun dismiss(later: Boolean) {
             AssistantWorkspaceHost.call("dismissNotice", mapOf("later" to later), ::showError) { gone() }
         }
-        noticeArea.removeAllViews()
         noticeArea.addView(textView(message, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
             background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusMd)
         }, LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) })

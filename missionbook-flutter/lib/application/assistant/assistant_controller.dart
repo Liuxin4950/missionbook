@@ -19,7 +19,11 @@ import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
 import '../../domain/entities/schedule_proposal.dart';
 import 'assistant_conversation_store.dart';
+import '../../domain/entities/execution_plan.dart';
+import '../../domain/entities/mission.dart';
 import '../../domain/entities/mission_detail.dart';
+import '../../domain/entities/mission_maintenance.dart';
+import '../../domain/entities/mission_ownership.dart';
 import '../../domain/entities/mission_schedule_revision.dart';
 import '../../domain/entities/scheduled_mission.dart';
 
@@ -238,6 +242,7 @@ class AssistantController extends ChangeNotifier {
             )
           : const [],
       clock: _clock,
+      resolvePlanningScope: () => _planningScope,
       onGoalOutlineCreated: (goalId) {
         _planningScope = AssistantPlanningScope.forGoal(
           goalId: goalId,
@@ -307,6 +312,7 @@ class AssistantController extends ChangeNotifier {
   String? get unavailableReference => _unavailableReference;
   String? _errorMessage;
   String? _lastUserInput;
+  String? _pendingProactiveDraft;
   static const _idleActivity = SessionActivity(
     isRunning: false,
     text: '',
@@ -735,17 +741,20 @@ class AssistantController extends ChangeNotifier {
     return _sessions.openNodeReference(nodeId);
   }
 
-  /// 目标规划入口：打开真实目标/节点引用后设置 7 天窗口；打开失败不残留范围。
+  /// 目标规划入口：打开真实目标/节点引用后设置 7–14 天窗口；打开失败不残留范围。
   Future<void> beginGoalPlanning(
     String goalId, {
     AssistantPlanningMode mode = AssistantPlanningMode.rolling,
     String? nodeId,
     String? windowStartDate,
+    int? windowDays,
   }) async {
     _planningScope = null;
     final goal = await _goals.findById(goalId);
     if (goal == null) throw StateError('目标不存在或已删除');
     await _sessions.openGoalReference(goalId);
+    final days =
+        windowDays ?? (mode == AssistantPlanningMode.adaptive ? 14 : 7);
     if (mode == AssistantPlanningMode.rolling) {
       final start = windowStartDate ?? await _nextPlanStart(goalId);
       _planningScope = AssistantPlanningScope.forWindow(
@@ -754,6 +763,16 @@ class AssistantController extends ChangeNotifier {
         mode: mode,
         startDate: start,
         timeZone: planningTimeZone,
+        days: days,
+      );
+    } else if (windowStartDate != null) {
+      _planningScope = AssistantPlanningScope.forWindow(
+        goalId: goalId,
+        nodeId: nodeId,
+        mode: mode,
+        startDate: windowStartDate,
+        timeZone: planningTimeZone,
+        days: days,
       );
     } else {
       _planningScope = AssistantPlanningScope.forGoal(
@@ -762,6 +781,7 @@ class AssistantController extends ChangeNotifier {
         mode: mode,
         now: _clock(),
         timeZone: planningTimeZone,
+        days: days,
       );
     }
     if (!_closed) _notifyListeners();
@@ -812,12 +832,27 @@ class AssistantController extends ChangeNotifier {
 
   int _nowMs() => _clock().millisecondsSinceEpoch;
 
+  bool _isAutoAppliedReceipt(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map && decoded['autoApplied'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<AssistantReference?> _proactiveReference(
     ProactiveInboxItem item,
   ) async {
-    if (item.kind == ProactiveInboxKind.plan) {
-      final goalId = item.goalId;
-      if (goalId == null || goalId.trim().isEmpty) return null;
+    final hasDraft = item.draftPlanJson?.trim().isNotEmpty ?? false;
+    final useGoal =
+        item.goalId != null &&
+        item.goalId!.trim().isNotEmpty &&
+        (item.kind == ProactiveInboxKind.plan ||
+            (item.kind == ProactiveInboxKind.recover && hasDraft));
+    if (useGoal) {
+      final goalId = item.goalId!.trim();
       final goal = await _goals.findById(goalId);
       if (goal == null) return null;
       return AssistantReference(
@@ -842,10 +877,10 @@ class AssistantController extends ChangeNotifier {
     AssistantReference reference,
     ProactiveInboxItem item,
   ) {
-    if (item.kind == ProactiveInboxKind.plan) {
+    if (reference.type == AssistantReferenceType.goal) {
       return beginGoalPlanning(
         reference.id,
-        mode: AssistantPlanningMode.rolling,
+        mode: AssistantPlanningMode.adaptive,
       );
     }
     return openMissionReference(reference.id);
@@ -884,6 +919,21 @@ class AssistantController extends ChangeNotifier {
         ProactiveOpenStatus.blocked,
         message: '请先结束当前轮次，再查看主动建议',
       );
+    }
+    final isAutoReceipt = _isAutoAppliedReceipt(item.draftPlanJson);
+    if (quickReply != null &&
+        quickReply.trim() == '撤销本次调整' &&
+        isAutoReceipt) {
+      final undoMsg = await undoProactiveAutoApply(id);
+      final ref = await _proactiveReference(item);
+      if (ref != null) {
+        try {
+          await _openProactiveReference(ref, item);
+        } catch (error) {
+          debugPrint('主动待办引用已失效：$error');
+        }
+      }
+      return ProactiveOpenResult(ProactiveOpenStatus.opened, message: undoMsg);
     }
     final reference = await _proactiveReference(item);
     if (item.isTerminal) {
@@ -950,6 +1000,11 @@ class AssistantController extends ChangeNotifier {
           message: '快捷回复为空',
         );
       }
+      final rawDraft = item.draftPlanJson?.trim() ?? '';
+      if (rawDraft.isNotEmpty && !isAutoReceipt) {
+        _pendingProactiveDraft =
+            '上一轮后台生成的主动排期草案（仅供参考，须以最新事实和用户本次回复为准）：$rawDraft';
+      }
       try {
         final result = await sendMessage(UserMessage(text: reply));
         if (result == null) {
@@ -963,13 +1018,17 @@ class AssistantController extends ChangeNotifier {
           ProactiveOpenStatus.degraded,
           message: userErrorMessage(error, fallback: '快捷回复未发送'),
         );
+      } finally {
+        _pendingProactiveDraft = null;
       }
       await store.consume(id, now: _nowMs());
       await _refreshProactiveInbox();
       return const ProactiveOpenResult(ProactiveOpenStatus.opened);
     }
-    if (item.kind == ProactiveInboxKind.plan &&
-        (item.draftPlanJson?.trim().isNotEmpty ?? false)) {
+    if ((item.kind == ProactiveInboxKind.plan ||
+            item.kind == ProactiveInboxKind.recover) &&
+        (item.draftPlanJson?.trim().isNotEmpty ?? false) &&
+        !isAutoReceipt) {
       final failure = await _restoreProactivePlan(item);
       if (failure != null) {
         debugPrint('主动计划还原失败：$failure');
@@ -1005,7 +1064,6 @@ class AssistantController extends ChangeNotifier {
     if (store == null) return;
     try {
       await store.retryFailed(id, now: _nowMs());
-
     } on ProactiveInboxInvalidTransition {
       // 非失败条目不能重试。
     } on StateError {
@@ -1014,78 +1072,88 @@ class AssistantController extends ChangeNotifier {
     await _refreshProactiveInbox();
   }
 
-  /// 用真实事实重新 prepare 草案并生成可编辑确认卡；不直接执行。
-  Future<String?> _restoreProactivePlan(ProactiveInboxItem item) async {
+  Future<PreparedToolCall> _prepareProactiveDraft(
+    ProactiveInboxItem item, {
+    String? rawDraftJson,
+    String? sessionId,
+  }) async {
     final goalId = item.goalId?.trim() ?? '';
-    if (goalId.isEmpty) return '目标已删除，无法还原草案';
-    final raw = item.draftPlanJson?.trim() ?? '';
-    if (raw.isEmpty) return null;
+    if (goalId.isEmpty) throw StateError('目标已删除，无法还原草案');
+    final raw = (rawDraftJson ?? item.draftPlanJson)?.trim() ?? '';
+    if (raw.isEmpty) throw StateError('草案内容为空');
     final Object? decoded;
     try {
       decoded = jsonDecode(raw);
     } catch (_) {
-      return '草案格式无效';
+      throw StateError('草案格式无效');
     }
-    if (decoded is! Map) return '草案格式无效';
+    if (decoded is! Map) throw StateError('草案格式无效');
+    final start = _today();
+    final end = AssistantPlanningScope.addDays(start, 13, planningTimeZone);
+    final review = await _unifiedReader.planningReview(
+      goalId: goalId,
+      windowStartDate: start,
+      windowEndDate: end,
+      limit: 20,
+    );
+    final window = review['window'] is Map
+        ? Map<String, Object?>.from(review['window'] as Map)
+        : const <String, Object?>{};
+    final winStart = window['startDate'] as String?;
+    final winEnd = window['endDate'] as String?;
+    final timeZone = window['timeZone'] as String?;
+    if (winStart == null || winEnd == null || timeZone == null) {
+      throw StateError('无法读取规划窗口');
+    }
+    final recentEnded = review['recentEnded'] is Map
+        ? (review['recentEnded'] as Map)['items']
+        : null;
+    final reviewIds = <String>[];
+    final versions = <String, int>{};
+    if (recentEnded is List) {
+      for (final entry in recentEnded) {
+        if (entry is! Map) continue;
+        final missionId = entry['missionId'];
+        if (missionId is! String || missionId.isEmpty) continue;
+        reviewIds.add(missionId);
+        final analysis = entry['analysis'];
+        final version = analysis is Map ? analysis['source_version'] : null;
+        if (entry['basisUsable'] == true && version is int) {
+          versions[missionId] = version;
+        }
+      }
+    }
+    final input = Map<String, Object?>.from(decoded)
+      ..remove('intent')
+      ..remove('executionBasis')
+      ..remove('basis');
+    input['intent'] = 'PLAN';
+    input['basis'] = {
+      'goalId': goalId,
+      'reviewMissionIds': reviewIds,
+      'analysisVersions': versions,
+    };
+    final scope = AssistantPlanningScope(
+      goalId: goalId,
+      mode: AssistantPlanningMode.adaptive,
+      windowStartDate: winStart,
+      windowEndDate: winEnd,
+      timeZone: timeZone,
+    );
+    return _tools.prepare(
+      'planMissions',
+      input,
+      sessionId: sessionId,
+      planningScope: scope,
+    );
+  }
+
+  /// 用真实事实重新 prepare 草案并生成可编辑确认卡；不直接执行。
+  Future<String?> _restoreProactivePlan(ProactiveInboxItem item) async {
     final sessionId = currentSessionId;
     if (sessionId == null) return '会话尚未打开，无法还原草案';
     try {
-      final review = await _unifiedReader.planningReview(
-        goalId: goalId,
-        windowStartDate: _today(),
-        limit: 20,
-      );
-      final window = review['window'] is Map
-          ? Map<String, Object?>.from(review['window'] as Map)
-          : const <String, Object?>{};
-      final start = window['startDate'] as String?;
-      final end = window['endDate'] as String?;
-      final timeZone = window['timeZone'] as String?;
-      if (start == null || end == null || timeZone == null) {
-        return '无法读取规划窗口';
-      }
-      final recentEnded = review['recentEnded'] is Map
-          ? (review['recentEnded'] as Map)['items']
-          : null;
-      final reviewIds = <String>[];
-      final versions = <String, int>{};
-      if (recentEnded is List) {
-        for (final entry in recentEnded) {
-          if (entry is! Map) continue;
-          final missionId = entry['missionId'];
-          if (missionId is! String || missionId.isEmpty) continue;
-          // 结束任务都作为规划依据的审查对象；评价未就绪时只缺版本，不阻断规划。
-          reviewIds.add(missionId);
-          final analysis = entry['analysis'];
-          final version = analysis is Map ? analysis['source_version'] : null;
-          if (entry['basisUsable'] == true && version is int) {
-            versions[missionId] = version;
-          }
-        }
-      }
-      final input = Map<String, Object?>.from(decoded)
-        ..remove('intent')
-        ..remove('executionBasis')
-        ..remove('basis');
-      input['intent'] = 'PLAN';
-      input['basis'] = {
-        'goalId': goalId,
-        'reviewMissionIds': reviewIds,
-        'analysisVersions': versions,
-      };
-      final scope = AssistantPlanningScope(
-        goalId: goalId,
-        mode: AssistantPlanningMode.rolling,
-        windowStartDate: start,
-        windowEndDate: end,
-        timeZone: timeZone,
-      );
-      final prepared = await _tools.prepare(
-        'planMissions',
-        input,
-        sessionId: sessionId,
-        planningScope: scope,
-      );
+      final prepared = await _prepareProactiveDraft(item, sessionId: sessionId);
       final callId = 'proactive-${const Uuid().v4()}';
       final operation = AssistantOperation(
         callId: callId,
@@ -1117,6 +1185,394 @@ class AssistantController extends ChangeNotifier {
     } on StateError catch (error) {
       return error.message;
     }
+  }
+
+  /// 在悬浮球/通知/卡片原地一键应用待确认排期草案，无需切入聊天页。
+  Future<ProactiveOpenResult> applyProactivePlanInPlace(String inboxId) async {
+    final store = _proactiveInboxStore;
+    if (store == null) {
+      return const ProactiveOpenResult(ProactiveOpenStatus.missing);
+    }
+    await initialize();
+    final item = await store.findById(inboxId);
+    if (item == null) {
+      return const ProactiveOpenResult(ProactiveOpenStatus.missing);
+    }
+    if (item.isTerminal) {
+      return const ProactiveOpenResult(ProactiveOpenStatus.opened);
+    }
+    if (isRunning || needsOutcomeResolution) {
+      return const ProactiveOpenResult(
+        ProactiveOpenStatus.blocked,
+        message: '请先结束当前轮次，再应用排期',
+      );
+    }
+    if (_isAutoAppliedReceipt(item.draftPlanJson)) {
+      await store.consume(inboxId, now: _nowMs());
+      await _refreshProactiveInbox();
+      return const ProactiveOpenResult(
+        ProactiveOpenStatus.opened,
+        message: '该排期已自动应用',
+      );
+    }
+    final reference = await _proactiveReference(item);
+    if (reference == null) {
+      await _expireProactive(item);
+      return const ProactiveOpenResult(
+        ProactiveOpenStatus.degraded,
+        message: '关联任务或目标已删除',
+      );
+    }
+    final callId = 'proactive-apply-${const Uuid().v4()}';
+    try {
+      final sessionId = await _sessions.ensureReferenceConversation(reference);
+      final prepared = await _prepareProactiveDraft(item, sessionId: sessionId);
+      final conflicts =
+          prepared.snapshot['planConflicts'] as List<ScheduleConflict>? ??
+          const [];
+      if (conflicts.isNotEmpty) {
+        return const ProactiveOpenResult(
+          ProactiveOpenStatus.degraded,
+          message: '存在时间冲突，请打开助手确认并调整',
+        );
+      }
+      _preparedCalls[callId] = prepared;
+      final output = await _tools.applyPreparedPlan(
+        callId,
+        prepared.input,
+        sessionId: sessionId,
+      );
+      if (output.isError) {
+        return ProactiveOpenResult(
+          ProactiveOpenStatus.degraded,
+          message: output.text,
+        );
+      }
+      final decodedOutput = jsonDecode(output.text);
+      if (decodedOutput is Map && decodedOutput['status'] == 'blocked') {
+        return const ProactiveOpenResult(
+          ProactiveOpenStatus.degraded,
+          message: '存在时间冲突，请打开助手确认并调整',
+        );
+      }
+      final summaryText = (item.question?.trim().isNotEmpty ?? false)
+          ? '${item.question!.trim()}\n（已一键应用新排期）'
+          : '已应用主动排期调整。';
+      await _sessions.appendProactiveExecutionToSession(
+        sessionId,
+        AssistantMessage(
+          content: [
+            TextBlock(text: summaryText),
+            ToolCallBlock(
+              id: callId,
+              name: 'planMissions',
+              input: prepared.input,
+            ),
+          ],
+          provider: 'mission_book',
+          model: 'proactive',
+        ),
+        ToolResultMessage(
+          toolCallId: callId,
+          toolName: 'planMissions',
+          text: output.text,
+          isError: false,
+        ),
+      );
+      await store.consume(inboxId, now: _nowMs());
+      await _refreshProactiveInbox();
+      return const ProactiveOpenResult(
+        ProactiveOpenStatus.opened,
+        message: '已应用新排期',
+      );
+    } on ToolRejected catch (error) {
+      return ProactiveOpenResult(
+        ProactiveOpenStatus.degraded,
+        message: error.message,
+      );
+    } on ArgumentError catch (error) {
+      return ProactiveOpenResult(
+        ProactiveOpenStatus.degraded,
+        message: '${error.message ?? '草案参数无效'}',
+      );
+    } on StateError catch (error) {
+      return ProactiveOpenResult(
+        ProactiveOpenStatus.degraded,
+        message: error.message,
+      );
+    } finally {
+      _preparedCalls.remove(callId);
+    }
+  }
+
+  /// 完全权限模式下对高置信度、零冲突的草案自动落库，并返回可撤销回执。
+  Future<Map<String, Object?>?> tryAutoApplyProactivePlan(
+    ProactiveInboxItem item,
+    String draftPlanJson,
+  ) async {
+    await initialize();
+    if (permissionMode != AssistantPermissionMode.full) return null;
+    final goalId = item.goalId?.trim() ?? '';
+    if (goalId.isEmpty) return null;
+    final goal = await _goals.findById(goalId);
+    if (goal == null) return null;
+    final callId = 'proactive-auto-${const Uuid().v4()}';
+    try {
+      final reference = AssistantReference(
+        type: AssistantReferenceType.goal,
+        id: goalId,
+        title: goal.title,
+      );
+      final sessionId = await _sessions.ensureReferenceConversation(reference);
+      final prepared = await _prepareProactiveDraft(
+        item,
+        rawDraftJson: draftPlanJson,
+        sessionId: sessionId,
+      );
+      final conflicts =
+          prepared.snapshot['planConflicts'] as List<ScheduleConflict>? ??
+          const [];
+      if (conflicts.isNotEmpty) return null;
+      final originals =
+          prepared.snapshot['planOriginals'] as Map<String, MissionDetail>? ??
+          const {};
+      final rows = AssistantScheduleService.rows(prepared.input);
+      final editedBefore = <Map<String, Object?>>[];
+      final skippedBefore = <Map<String, Object?>>[];
+      for (final row in rows) {
+        final itemId = row['itemId'] as String?;
+        final kind = row['kind'] as String?;
+        final original = itemId == null ? null : originals[itemId];
+        if (original == null) continue;
+        if (kind == 'RESCHEDULE' || kind == 'UPDATE') {
+          editedBefore.add({
+            'missionId': original.mission.id,
+            'title': original.mission.title,
+            'objective': original.executionPlan.objective,
+            'steps': original.executionPlan.steps,
+            'notes': original.executionPlan.notes,
+            'scheduledDate': original.schedule.scheduledDate,
+            'plannedMinutes': original.schedule.plannedDurationMinutes,
+            'timePolicy': original.schedule.timePolicy.name,
+            'fixedStartAt': original.schedule.fixedStartAt
+                ?.toUtc()
+                .toIso8601String(),
+          });
+        } else if (kind == 'SKIP') {
+          skippedBefore.add({
+            'missionId': original.mission.id,
+            'title': original.mission.title,
+            'objective': original.executionPlan.objective,
+            'steps': original.executionPlan.steps,
+            'notes': original.executionPlan.notes,
+            'scheduledDate': original.schedule.scheduledDate,
+            'timeZone': original.schedule.timeZone,
+            'plannedMinutes': original.schedule.plannedDurationMinutes,
+            'timePolicy': original.schedule.timePolicy.name,
+            'fixedStartAt': original.schedule.fixedStartAt
+                ?.toUtc()
+                .toIso8601String(),
+            'goalId': original.mission.goalId,
+            'goalNodeId': original.mission.goalNodeId,
+            'description': original.mission.description,
+            'location': original.mission.location,
+            'why': original.mission.why,
+            'verificationPolicy': original.mission.verificationPolicy.name,
+            'verificationCriteria': original.executionPlan.verificationCriteria,
+            'evidenceDeadlineAt': original.schedule.evidenceDeadlineAt
+                ?.toUtc()
+                .toIso8601String(),
+          });
+        }
+      }
+      _preparedCalls[callId] = prepared;
+      final output = await _tools.applyPreparedPlan(
+        callId,
+        prepared.input,
+        sessionId: sessionId,
+      );
+      if (output.isError) return null;
+      final decoded = jsonDecode(output.text);
+      if (decoded is! Map ||
+          (decoded['status'] != 'success' && decoded['ok'] != true)) {
+        return null;
+      }
+      final createdIds = <String>[
+        if (decoded['items'] is List)
+          for (final entry in decoded['items'] as List)
+            if (entry is Map &&
+                entry['kind'] == 'CREATE' &&
+                entry['missionId'] is String)
+              entry['missionId'] as String,
+      ];
+      await _sessions.appendProactiveExecutionToSession(
+        sessionId,
+        AssistantMessage(
+          content: [
+            TextBlock(
+              text: '完全权限下已自动应用排期调整（可随时撤销）。',
+            ),
+            ToolCallBlock(
+              id: callId,
+              name: 'planMissions',
+              input: prepared.input,
+            ),
+          ],
+          provider: 'mission_book',
+          model: 'proactive',
+        ),
+        ToolResultMessage(
+          toolCallId: callId,
+          toolName: 'planMissions',
+          text: output.text,
+          isError: false,
+        ),
+      );
+      return {
+        'autoApplied': true,
+        'planId': decoded['operationId'] ?? decoded['planId'],
+        'createdIds': createdIds,
+        'editedBefore': editedBefore,
+        'skippedBefore': skippedBefore,
+      };
+    } catch (error) {
+      debugPrint('完全权限自动应用失败，已回退确认卡：$error');
+      return null;
+    } finally {
+      _preparedCalls.remove(callId);
+    }
+  }
+
+  /// 撤销完全权限自动应用的排期变更；已开始或已结束的任务保持原样。
+  Future<String> undoProactiveAutoApply(String inboxId) async {
+    final store = _proactiveInboxStore;
+    if (store == null) return '未找到待办存储';
+    await initialize();
+    final item = await store.findById(inboxId);
+    if (item == null) return '未找到该条调整记录';
+    final raw = item.draftPlanJson?.trim() ?? '';
+    if (!_isAutoAppliedReceipt(raw)) return '该条目不支持自动撤销';
+    final receipt = Map<String, Object?>.from(jsonDecode(raw) as Map);
+    var partial = false;
+    final createdIds = [
+      if (receipt['createdIds'] is List)
+        for (final id in receipt['createdIds'] as List)
+          if (id is String) id,
+    ];
+    final deleteIds = <String>[];
+    for (final id in createdIds) {
+      final detail = await _missions.findDetail(missionId: id);
+      if (detail == null) continue;
+      if (detail.events.isEmpty && detail.mission.cancelledAt == null) {
+        deleteIds.add(id);
+      } else {
+        partial = true;
+      }
+    }
+    if (deleteIds.isNotEmpty) {
+      final proposal = await _missions.prepareMaintenance(
+        action: MissionMaintenanceAction.delete,
+        ids: deleteIds,
+      );
+      await _missions.applyMaintenance(proposal);
+    }
+    if (receipt['editedBefore'] is List) {
+      for (final rawEntry in receipt['editedBefore'] as List) {
+        if (rawEntry is! Map) continue;
+        final id = rawEntry['missionId'] as String?;
+        if (id == null) continue;
+        final detail = await _missions.findDetail(missionId: id);
+        if (detail == null ||
+            detail.events.isNotEmpty ||
+            detail.mission.cancelledAt != null) {
+          partial = true;
+          continue;
+        }
+        final policyName = rawEntry['timePolicy'] as String?;
+        final policy = TimePolicy.values.firstWhere(
+          (v) => v.name == policyName,
+          orElse: () => TimePolicy.flexible,
+        );
+        final fixedStr = rawEntry['fixedStartAt'] as String?;
+        await _missions.edit(
+          original: detail,
+          title: rawEntry['title'] as String? ?? detail.mission.title,
+          objective:
+              rawEntry['objective'] as String? ?? detail.executionPlan.objective,
+          scheduledDate:
+              rawEntry['scheduledDate'] as String? ??
+              detail.schedule.scheduledDate,
+          plannedDurationMinutes:
+              rawEntry['plannedMinutes'] as int? ??
+              detail.schedule.plannedDurationMinutes,
+          timePolicy: policy,
+          fixedStartAt: fixedStr == null ? null : DateTime.tryParse(fixedStr),
+          content: ExecutionPlanContent(
+            steps:
+                (rawEntry['steps'] as List?)?.cast<String>() ??
+                detail.executionPlan.steps,
+            notes: rawEntry['notes'] as String?,
+          ),
+        );
+      }
+    }
+    if (receipt['skippedBefore'] is List) {
+      for (final rawEntry in receipt['skippedBefore'] as List) {
+        if (rawEntry is! Map) continue;
+        final id = rawEntry['missionId'] as String?;
+        if (id != null) {
+          final detail = await _missions.findDetail(missionId: id);
+          if (detail != null && detail.mission.cancelledAt == null) {
+            partial = true;
+            continue;
+          }
+        }
+        final policyName = rawEntry['timePolicy'] as String?;
+        final policy = TimePolicy.values.firstWhere(
+          (v) => v.name == policyName,
+          orElse: () => TimePolicy.flexible,
+        );
+        final verifyName = rawEntry['verificationPolicy'] as String?;
+        final verificationPolicy = VerificationPolicy.values.firstWhere(
+          (v) => v.name == verifyName,
+          orElse: () => VerificationPolicy.selfReport,
+        );
+        final fixedStr = rawEntry['fixedStartAt'] as String?;
+        final deadlineStr = rawEntry['evidenceDeadlineAt'] as String?;
+        await _missions.create(
+          title: rawEntry['title'] as String? ?? '已恢复任务',
+          scheduledDate: rawEntry['scheduledDate'] as String? ?? _today(),
+          timeZone: rawEntry['timeZone'] as String? ?? planningTimeZone,
+          plannedDurationMinutes: rawEntry['plannedMinutes'] as int? ?? 30,
+          timePolicy: policy,
+          fixedStartAt: fixedStr == null ? null : DateTime.tryParse(fixedStr),
+          objective: rawEntry['objective'] as String?,
+          steps: (rawEntry['steps'] as List?)?.cast<String>(),
+          notes: rawEntry['notes'] as String?,
+          verificationPolicy: verificationPolicy,
+          verificationCriteria: rawEntry['verificationCriteria'] as String?,
+          evidenceDeadlineAt: deadlineStr == null
+              ? null
+              : DateTime.tryParse(deadlineStr),
+          ownership: MissionOwnership(
+            goalId: rawEntry['goalId'] as String?,
+            goalNodeId: rawEntry['goalNodeId'] as String?,
+          ),
+          description: rawEntry['description'] as String?,
+          location: rawEntry['location'] as String?,
+          why: rawEntry['why'] as String?,
+        );
+      }
+    }
+    if (!item.isTerminal) {
+      try {
+        await store.consume(inboxId, now: _nowMs());
+      } on ProactiveInboxInvalidTransition {
+        // 已被消费。
+      }
+    }
+    await _refreshProactiveInbox();
+    return partial ? '已撤销未开始项，已开始的任务保留原样' : '已撤销本次自动排期调整';
   }
 
   Future<void> openGlobalConversation() async {

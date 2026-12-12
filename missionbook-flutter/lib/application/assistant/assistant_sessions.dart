@@ -333,6 +333,12 @@ class _AssistantSessions {
             ? '本轮在悬浮助手中。对新增日程或改期使用 planMissions，即使只有一项；写入须展示可确认的提案。确认前不要说已保存。新任务未指定固定时段时优先 FLEXIBLE，不追问起止；已有任务改期保留原时间策略。先利用已知信息规划，仅询问真正影响决策的关键事实。'
             : null,
       );
+      final proactiveDraft = _controller._pendingProactiveDraft;
+      _controller._pendingProactiveDraft = null;
+      await session.replaceContext(
+        source: 'proactive_draft',
+        text: proactiveDraft,
+      );
       await _provideReferencedPlan(session);
       await _refreshMemoryContext(
         session,
@@ -589,6 +595,29 @@ class _AssistantSessions {
     final session = await runtime.openSession(sessionId);
     try {
       await session.appendToolResult(message);
+    } finally {
+      await session.close();
+    }
+  }
+
+  /// 在同一个会话句柄内原子写入宿主工具调用与结果，避免重开触发中断恢复。
+  Future<void> appendProactiveExecutionToSession(
+    String sessionId,
+    AssistantMessage callMessage,
+    ToolResultMessage resultMessage,
+  ) async {
+    final active = _controller._session;
+    if (active != null && active.id == sessionId) {
+      await active.appendAssistantNotice(callMessage);
+      await active.appendToolResult(resultMessage);
+      _refreshSnapshot();
+      return;
+    }
+    final runtime = _controller._runtime ?? (throw StateError('助手尚未初始化'));
+    final session = await runtime.openSession(sessionId);
+    try {
+      await session.appendAssistantNotice(callMessage);
+      await session.appendToolResult(resultMessage);
     } finally {
       await session.close();
     }
@@ -955,10 +984,13 @@ class _AssistantSessions {
       tz.getLocation(defaultScheduleTimeZone),
     );
     final reference = _controller._reference;
+    final scope = _controller._planningScope;
     return [
       '宿主当前时间：${now.toIso8601String()}；默认排期时区：$defaultScheduleTimeZone。',
       if (reference != null)
         '用户显式引用${reference.label}：编号 ${reference.id}，名称 ${reference.title}，所属目标 ${reference.goalId ?? '无额外引用'}，节点 ${reference.nodeId ?? (reference.type == AssistantReferenceType.node ? reference.id : '无额外引用')}，页面路径 ${reference.path ?? reference.label}。需要最新内容时用对应工具读取。',
+      if (scope != null)
+        '当前目标规划窗口（${scope.mode.name}）：目标 ${scope.goalId}${scope.nodeId == null ? '' : '，节点 ${scope.nodeId}'}，允许排期日期 ${scope.windowStartDate} 至 ${scope.windowEndDate}（时区 ${scope.timeZone}）。调用 planMissions 前须先调用 getPlanningReview 并填写 basis。',
       if (_controller._unavailableReference != null)
         _controller._unavailableReference!,
       '只把这条上下文当作入口信息，不把它当作已完成操作或全部业务事实。',

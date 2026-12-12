@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import '../../application/assistant/assistant_controller.dart';
 import '../../application/assistant/assistant_record_handoff.dart';
@@ -135,8 +136,60 @@ class _AppShellState extends State<AppShell> {
   }
 
   /// 系统通知点击统一从外壳进入，避免各入口各自复制打开与提示逻辑。
-  Future<void> _openProactiveInbox(String inboxId) async {
-    if (!mounted || widget.assistant == null) return;
+  Future<void> _openProactiveInbox(String raw) async {
+    final assistant = widget.assistant;
+    if (!mounted || assistant == null) return;
+    var inboxId = raw;
+    var actionId = '';
+    var quickReplies = const <String>[];
+    if (raw.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          inboxId = decoded['inboxId'] as String? ?? raw;
+          actionId = decoded['actionId'] as String? ?? '';
+          if (decoded['quickReplies'] is List) {
+            quickReplies = [
+              for (final r in decoded['quickReplies'] as List)
+                if (r is String) r,
+            ];
+          }
+        }
+      } catch (_) {
+        // 回退普通 inboxId。
+      }
+    }
+    if (actionId == 'proactive_apply') {
+      final result = await assistant.applyProactivePlanInPlace(inboxId);
+      if (mounted && result.message != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(result.message!)));
+      }
+      return;
+    }
+    if (actionId == 'proactive_undo') {
+      final msg = await assistant.undoProactiveAutoApply(inboxId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
+      return;
+    }
+    if (actionId == 'proactive_dismiss') {
+      await assistant.dismissProactiveInbox(inboxId);
+      return;
+    }
+    if (actionId.startsWith('proactive_reply_')) {
+      final index = int.tryParse(actionId.substring('proactive_reply_'.length));
+      if (index != null && index >= 0 && index < quickReplies.length) {
+        await openProactiveInboxUi(
+          context,
+          inboxId,
+          quickReply: quickReplies[index],
+        );
+        return;
+      }
+    }
     await openProactiveInboxUi(context, inboxId);
   }
 

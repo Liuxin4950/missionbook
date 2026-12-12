@@ -76,6 +76,9 @@ class _FakeInboxStore implements ProactiveInboxStore {
   Future<void> upsert(ProactiveInboxDraft draft, {required int now}) async {}
 
   @override
+  Future<void> expireById(String id, {required int now}) async {}
+
+  @override
   Future<void> publishReady(
     ProactiveInboxDraft draft, {
     required String question,

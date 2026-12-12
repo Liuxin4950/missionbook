@@ -48,6 +48,7 @@ import '../settings/assistant_speech_settings_page.dart';
 import '../settings/development_mode_settings_page.dart';
 import '../workbench/development_workbench_page.dart';
 import 'development_mode_view.dart';
+import 'development_web_pill.dart';
 import 'development_web_surface.dart';
 import '../shared/assistant_voice_status.dart';
 import '../shared/assistant_output_scroll.dart';
@@ -476,49 +477,87 @@ class _AssistantPageState extends State<AssistantPage> {
                     Expanded(
                       child: Column(
                         children: [
-                          if (widget.showBack)
-                            _buildTopBar(
-                              wide: wide,
-                              compactActions: box.maxWidth < 520,
-                            )
-                          else
-                            Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                AppLayout.horizontalPadding(context),
-                                webActive
-                                    ? AppMetrics.spaceSm
-                                    : AppLayout.horizontalPadding(context),
-                                AppLayout.horizontalPadding(context),
-                                webActive ? AppMetrics.spaceXs : 0,
-                              ),
-                              child: LayoutBuilder(
-                                builder: (context, headerBox) => AppPageHeader(
-                                  title: webActive
-                                      ? '完整 DSH'
-                                      : _developmentModeSelected
-                                      ? '开发'
-                                      : controller.persona.name,
-                                  subtitle: webActive
-                                      ? null
-                                      : _pageSubtitle(controller),
-                                  action: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (!wide && !webActive)
-                                        _buildSidebarDrawerButton(),
-                                      if (!wide || _sidebarCollapsed)
-                                        _buildCompactModeMenu(),
-                                      ..._activeHeaderActions(
-                                        showNew: !wide || _sidebarCollapsed,
-                                        compact: headerBox.maxWidth < 520,
+                          // 完整 DSH 不再占据整条顶栏，操作收进顶部居中的
+                          // 悬浮折叠药丸，网页区域铺满全部可用高度。
+                          if (!webActive)
+                            if (widget.showBack)
+                              _buildTopBar(
+                                wide: wide,
+                                compactActions: box.maxWidth < 520,
+                              )
+                            else
+                              Padding(
+                                padding: EdgeInsets.fromLTRB(
+                                  AppLayout.horizontalPadding(context),
+                                  AppLayout.horizontalPadding(context),
+                                  AppLayout.horizontalPadding(context),
+                                  0,
+                                ),
+                                child: LayoutBuilder(
+                                  builder: (context, headerBox) =>
+                                      AppPageHeader(
+                                        title: _developmentModeSelected
+                                            ? '开发'
+                                            : controller.persona.name,
+                                        subtitle: _pageSubtitle(controller),
+                                        action: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (!wide)
+                                              _buildSidebarDrawerButton(),
+                                            if (!wide || _sidebarCollapsed)
+                                              _buildCompactModeMenu(),
+                                            ..._activeHeaderActions(
+                                              showNew:
+                                                  !wide || _sidebarCollapsed,
+                                              compact: headerBox.maxWidth < 520,
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ],
-                                  ),
                                 ),
                               ),
-                            ),
                           Expanded(
-                            child: _buildConversationSlot(controller),
+                            // 始终保留 SafeArea + Stack 结构，避免 webActive 切换时
+                            // 改变元素树层级而卸载 _buildConversationSlot 内的 IndexedStack，
+                            // 从而真正保活完整 DSH WebView；同时在隐藏顶栏时避开状态栏。
+                            child: SafeArea(
+                              top: webActive,
+                              left: false,
+                              right: false,
+                              bottom: false,
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: _buildConversationSlot(controller),
+                                  ),
+                                  if (webActive)
+                                    Positioned(
+                                      top: AppMetrics.spaceSm,
+                                      left: AppMetrics.spaceSm,
+                                      right: AppMetrics.spaceSm,
+                                      child: Center(
+                                        child: DevelopmentWebPill(
+                                          onBack: widget.showBack
+                                              ? _handleBack
+                                              : null,
+                                          onSwitchToNative: () =>
+                                              _setDevelopmentViewMode(
+                                                DevelopmentViewMode.native,
+                                              ),
+                                          onReload:
+                                              _developmentWebController.reload,
+                                          onOpenExternal: () => unawaited(
+                                            _openDevelopmentExternalBrowser(),
+                                          ),
+                                          onOpenSettings: _openSettings,
+                                          modeMenu: _buildCompactModeMenu(),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -534,24 +573,22 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   /// 顶栏只占正文列；侧栏因此从屏幕顶部贯通到底部，不再出现色块接缝。
+  /// 完整 DSH 视图不经过顶栏，由悬浮药丸提供操作入口。
   Widget _buildTopBar({required bool wide, required bool compactActions}) {
-    final webActive = _developmentWebViewActive;
     return AppTopBar(
-      title: webActive
-          ? '完整 DSH'
-          : _developmentModeSelected
+      title: _developmentModeSelected
           ? (_development.currentSessionTitle ?? '开发')
           : widget.controller.currentSessionId == null
           ? widget.controller.persona.name
           : widget.controller.sessionTitle,
-      // 宽屏显示左侧栏时把返回放在侧栏左上角；窄屏或完整 DSH 视图留在顶栏。
+      // 宽屏显示左侧栏时把返回放在侧栏左上角；窄屏留在顶栏。
       showBackButton: !wide,
       // 顶栏返回与系统返回同义：手动折叠时先恢复两栏，再考虑离开。
       onBack: _handleBack,
       maxContentWidth: _pageMaxWidth(context),
       actions: [
-        if (!wide && !webActive) _buildSidebarDrawerButton(),
-        // 常驻侧栏已经包含模式切换；完整 DSH 视图收起侧栏后通过顶栏保留切换入口。
+        if (!wide) _buildSidebarDrawerButton(),
+        // 常驻侧栏已经包含模式切换；收起侧栏后通过顶栏保留切换入口。
         if (!wide || _sidebarCollapsed) _buildCompactModeMenu(),
         ..._activeHeaderActions(
           showNew: !wide || _sidebarCollapsed,
@@ -777,7 +814,9 @@ class _AssistantPageState extends State<AssistantPage> {
         SizedBox(height: AppMetrics.touchTargetMin, child: _buildModePill()),
         const SizedBox(height: AppMetrics.spaceMd),
         if (_developmentModeSelected)
-          Expanded(child: _buildDevelopmentSidebarContent(closeDrawer: inDrawer))
+          Expanded(
+            child: _buildDevelopmentSidebarContent(closeDrawer: inDrawer),
+          )
         else ...[
           AssistantSessionToolbar(
             search: _sidebarSearch,
@@ -1701,18 +1740,11 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
-  /// 顶栏返回：完整 DSH 视图下优先网页后退；否则先还原分栏再退出。
+  /// 顶栏/药丸返回：先还原分栏再退出。
+  /// 完整 DSH 下不再优先网页后退：DSH 是单页应用，WebView 的 goBack
+  /// 可能只回退内部 history 而界面毫无变化，导致返回被静默吞掉；
+  /// 网页内部导航由 DSH 官方界面自身处理，返回键始终退出当前页。
   void _handleBack() {
-    if (_developmentWebViewActive) {
-      unawaited(_handleBackWithWebView());
-      return;
-    }
-    _performNativeBack();
-  }
-
-  Future<void> _handleBackWithWebView() async {
-    final wentBack = await _developmentWebController.goBack();
-    if (!mounted || wentBack) return;
     _performNativeBack();
   }
 

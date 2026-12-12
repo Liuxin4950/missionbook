@@ -1,22 +1,40 @@
 import 'dart:convert';
 
+import '../../domain/entities/execution_event.dart';
 import '../../domain/entities/proactive_inbox.dart';
 import '../../domain/rules/execution_time_rules.dart';
 import '../goals/goal_service.dart';
 import '../missions/mission_service.dart';
+import 'assistant_planning_scope.dart';
 import 'unified_reader.dart';
 
-/// 主动建议的生成结果；只有 `plan` 允许带草案 JSON。
+/// 主动编排决策等级：
+/// - none：进度正常且未来排期充足，静默过期、零打扰
+/// - directPlan：高置信度直接输出 1–2 周排期调整草案（无需多余追问）
+/// - microQuestion：仅当缺失关键分支信息时抛出 1 个聚焦短问句
+enum ProactiveDecision { none, directPlan, microQuestion }
+
+/// 主动建议的生成结果；`plan` 与带目标的 `recover` 可附带草案 JSON。
 class ProactiveGenerationResult {
   const ProactiveGenerationResult({
     required this.question,
     required this.quickReplies,
     this.draftPlanJson,
+    this.decision = ProactiveDecision.microQuestion,
   });
+
+  const ProactiveGenerationResult.noAction()
+    : question = '',
+      quickReplies = const [],
+      draftPlanJson = null,
+      decision = ProactiveDecision.none;
 
   final String question;
   final List<String> quickReplies;
   final String? draftPlanJson;
+  final ProactiveDecision decision;
+
+  bool get isNoAction => decision == ProactiveDecision.none;
 }
 
 /// 模型输出不符合严格 JSON 契约时的可读失败；Orchestrator 据此写 failed。
@@ -38,12 +56,15 @@ class ProactivePlanner {
     required Future<String> Function(String prompt, {bool json}) model,
     DateTime Function()? clock,
     Future<String?> Function(String? goalId)? memoryContext,
+    Future<Map<String, Object?>?> Function(String? goalId, String? topic)?
+    planningProfile,
   }) : _missions = missions,
        _goals = goals,
        _unifiedReader = unifiedReader,
        _model = model,
        _clock = clock ?? DateTime.now,
-       _memoryContext = memoryContext;
+       _memoryContext = memoryContext,
+       _planningProfile = planningProfile;
 
   static const _maxQuestionLength = 500;
   static const _maxQuickReplies = 3;
@@ -51,7 +72,8 @@ class ProactivePlanner {
   static const _maxDraftPlanBytes = 16384;
   static const _maxDraftTitleLength = 120;
   static const _maxDraftItems = 100;
-  static const _allowedKeys = {'question', 'quickReplies', 'draftPlan'};
+  static const _maxReasonLength = 300;
+  static const _allowedKeys = {'decision', 'question', 'quickReplies', 'draftPlan'};
   static final _datePattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
   final MissionService _missions;
@@ -60,6 +82,8 @@ class ProactivePlanner {
   final Future<String> Function(String prompt, {bool json}) _model;
   final DateTime Function() _clock;
   final Future<String?> Function(String? goalId)? _memoryContext;
+  final Future<Map<String, Object?>?> Function(String? goalId, String? topic)?
+  _planningProfile;
 
   Future<ProactiveGenerationResult> generate(ProactiveInboxItem item) async {
     final detail = await _missions.findDetail(missionId: item.missionId);
@@ -72,8 +96,18 @@ class ProactivePlanner {
       _clock().toUtc(),
       schedule: detail.schedule,
     );
+    final endEvent = detail.events
+        .where((event) => event.type == ExecutionEventType.end)
+        .lastOrNull;
+    final today = _today();
+    final horizonEnd = AssistantPlanningScope.addDays(
+      today,
+      13,
+      detail.schedule.timeZone,
+    );
     final facts = <String, Object?>{
-      'today': _today(),
+      'today': today,
+      'horizonEnd': horizonEnd,
       'kind': item.kind.name,
       'mission': mission,
       'phase': detail.phase.name,
@@ -82,9 +116,9 @@ class ProactivePlanner {
       'plannedDurationMinutes': detail.schedule.plannedDurationMinutes,
       'actualFocusMinutes': times.focus.inMinutes,
       'pausedMinutes': times.paused.inMinutes,
-      'completedAt': detail.completionReport?.occurredAt.toIso8601String(),
-      'completionReport': detail.completionReport?.userReportedResult?.name,
-      'completionReportReason': detail.completionReport?.reason,
+      'completedAt': endEvent?.occurredAt.toIso8601String(),
+      'completionReport': endEvent?.userReportedResult?.name,
+      'completionReportReason': endEvent?.reason,
       'failureCount': detail.failures.length,
       'failures': [
         for (final failure in detail.failures.take(10))
@@ -97,76 +131,116 @@ class ProactivePlanner {
       'evidenceDeadlineAt': detail.schedule.evidenceDeadlineAt
           ?.toIso8601String(),
     };
-    if (item.kind == ProactiveInboxKind.recover) {
+    if (_planningProfile != null) {
+      final profile = await _planningProfile(item.goalId, detail.mission.title);
+      if (profile != null && profile.isNotEmpty) {
+        facts['userProfile'] = profile;
+      }
+    } else if (item.kind == ProactiveInboxKind.recover) {
       final memory = await _memoryContext?.call(item.goalId);
       if (memory != null && memory.trim().isNotEmpty) {
         facts['memory'] = memory;
       }
     }
-    if (item.kind == ProactiveInboxKind.plan) {
+    final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
+    if (item.kind == ProactiveInboxKind.plan ||
+        (item.kind == ProactiveInboxKind.recover && hasGoal)) {
       final goalId = item.goalId;
       if (goalId == null) {
         throw const ProactiveGenerationException('缺少关联目标，无法规划下一步');
       }
       final goal = await _goals.findById(goalId);
       if (goal == null) {
-        throw const ProactiveGenerationException('关联目标已删除，无法生成主动建议');
+        if (item.kind == ProactiveInboxKind.plan) {
+          throw const ProactiveGenerationException('关联目标已删除，无法生成主动建议');
+        }
+      } else {
+        facts['goal'] = {
+          'id': goal.id,
+          'title': goal.title,
+          'description': goal.description,
+          'why': goal.why,
+        };
+        facts['planningReview'] = await _unifiedReader.planningReview(
+          goalId: goalId,
+          windowStartDate: today,
+          windowEndDate: horizonEnd,
+          limit: 20,
+        );
       }
-      facts['goal'] = {
-        'id': goal.id,
-        'title': goal.title,
-        'description': goal.description,
-        'why': goal.why,
-      };
-      facts['planningReview'] = await _unifiedReader.planningReview(
-        goalId: goalId,
-        limit: 20,
-      );
     }
-    final raw = await _model(_prompt(item.kind, facts), json: true);
-    return _parse(item.kind, raw);
+    final raw = await _model(_prompt(item, facts), json: true);
+    return _parse(item, raw);
   }
 
-  String _prompt(ProactiveInboxKind kind, Map<String, Object?> facts) {
+  String _prompt(ProactiveInboxItem item, Map<String, Object?> facts) {
+    final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
     final header =
-        '你是任务助手。只依据下面提供的只读事实生成主动建议，不要调用任何工具，'
-        '不要编造不存在的事实。\n事实（JSON）：${jsonEncode(facts)}\n'
+        '你是 MissionBook 自主任务规划器。核心原则：AI 主动替用户规划实现目标，最小化提问，'
+        '充分利用自身领域知识库、userProfile（历史日均专注容量/耗时偏差/五层记忆）、'
+        '已提交材料与未来 1–2 周排期事实进行判断。不要调用工具，不要编造事实。\n'
+        '事实（JSON）：${jsonEncode(facts)}\n'
         '只输出一个 JSON 对象，不要输出 Markdown 或额外说明。';
-    return switch (kind) {
+    const draftSpec =
+        'draftPlan 格式：{"title":"调整说明","items":[{'
+        '"itemId":"唯一编号",'
+        '"kind":"CREATE|RESCHEDULE|UPDATE|SKIP",'
+        '"missionId":"RESCHEDULE/UPDATE/SKIP 时必填",'
+        '"title":"CREATE 必填 / UPDATE 可选",'
+        '"scheduledDate":"YYYY-MM-DD（CREATE/RESCHEDULE/UPDATE 必填；日期在 today 至 horizonEnd 内）",'
+        '"plannedMinutes":30,'
+        '"objective":"可选具体目标",'
+        '"steps":["可选步骤"],'
+        '"goalNodeId":"可选所属节点ID",'
+        '"reason":"仅 SKIP 可选：如已被本次提交内容覆盖"'
+        '}]}；CREATE 必须填正整数 plannedMinutes（结合 durationBiasRatio 估算）；items 1–$_maxDraftItems 项。';
+
+    return switch (item.kind) {
       ProactiveInboxKind.review =>
-        '$header\n场景：任务已经结束且用户报告完成。\n输出要求：\n'
-            '1. 键只能是 question、quickReplies，禁止 draftPlan。\n'
-            '2. question 先用一句话复盘本次执行，再提出 1 个下一步确认问句；'
-            '非空且不超过 $_maxQuestionLength 字。\n'
-            '3. quickReplies 为 1–$_maxQuickReplies 个可直接回复的选项，'
-            '每项不超过 $_maxQuickReplyLength 字。',
-      ProactiveInboxKind.recover =>
+        '$header\n场景：独立任务已结束且用户报告完成。\n输出要求：\n'
+            '1. 键只能是 decision、question、quickReplies，禁止 draftPlan。\n'
+            '2. 若执行正常且无需额外追问，输出 {"decision":"none","question":"","quickReplies":[]}。\n'
+            '3. 仅当确实有复盘或下一步建议价值时，decision 设为 "micro_question"，'
+            'question 用一句话复盘并提出 1 个确认问句（不超过 $_maxQuestionLength 字），'
+            'quickReplies 为 1–$_maxQuickReplies 个选项（每项不超过 $_maxQuickReplyLength 字）。',
+      ProactiveInboxKind.recover when !hasGoal =>
         '$header\n场景：任务未完成或有失败记录，需要先诊断卡点。事实中的 '
             'actualFocusMinutes/pausedMinutes/plannedDurationMinutes 是实际专注、'
             '暂停与计划时长；failures 是失败原因；evidenceCount/evidenceDeadlineAt '
-            '是材料数量与截止；memory 是相关只读记忆。\n输出要求：\n'
-            '1. 键只能是 question、quickReplies，禁止 draftPlan。\n'
+            '是材料数量与截止；userProfile/memory 是相关只读记忆与历史习惯。\n输出要求：\n'
+            '1. 键只能是 decision、question、quickReplies，禁止 draftPlan。\n'
             '2. question 只提出 1 个具体卡点短问句，可引用事实中的时长/失败原因；'
             '非空且不超过 $_maxQuestionLength 字。\n'
             '3. quickReplies 为 2–3 个具体、可执行的恢复动作，'
             '每项不超过 $_maxQuickReplyLength 字。\n'
             '4. 禁止泛泛安慰，禁止直接排新周计划。',
+      ProactiveInboxKind.recover =>
+        '$header\n场景：目标下的任务未完成或遇到卡点（已附带 failures 与未来 1–2 周 planningReview）。\n输出要求：\n'
+            '1. 键只能是 decision、question、quickReplies、draftPlan。\n'
+            '2. 优先少提问、直接给出可执行排期：\n'
+            '   - 若已有明确失败原因（如时间不够、临时有事、太难），decision 设为 "direct_plan"，'
+            'question 用一句话说明调整方案（不反问用户），quickReplies 可为空数组 []，'
+            '并直接给出 draftPlan（例如：用 CREATE 安排拆分后的下一步或重做任务，并用 RESCHEDULE/UPDATE 顺延受影响的后几天任务）。\n'
+            '   - 仅当完全缺少原因且无法判断是拆小难度还是延后时间时，decision 设为 "micro_question"，'
+            'question 只问 1 个最关键的选择题，quickReplies 为 2–3 个具体、可执行的恢复动作。\n'
+            '3. 禁止泛泛安慰。\n'
+            '4. $draftSpec',
       ProactiveInboxKind.plan =>
-        '$header\n场景：目标下的任务已经完成，需要复盘并规划下一段 7 天。\n输出要求：\n'
-            '1. 键只能是 question、quickReplies、draftPlan。\n'
-            '2. question 是 1 个复盘确认问句；非空且不超过 '
-            '$_maxQuestionLength 字。\n'
-            '3. quickReplies 为 1–$_maxQuickReplies 个选项，'
-            '每项不超过 $_maxQuickReplyLength 字。\n'
-            '4. draftPlan 可选，形如 {"title":"下一段计划","items":['
-            '{"itemId":"唯一编号","kind":"CREATE|RESCHEDULE",'
-            '"scheduledDate":"YYYY-MM-DD","title":"任务标题",'
-            '"missionId":"仅 RESCHEDULE 必填"}]}；'
-            'items 为 1–$_maxDraftItems 项，日期使用事实中的 today 往后 7 天。',
+        '$header\n场景：目标下的任务已完成，请结合 recentEnded[].evidencePreview、目标大纲 nodes、'
+            'future 未来排期步骤与 userProfile 实时评估并编排未来 1–2 周任务。\n输出要求：\n'
+            '1. 键只能是 decision、question、quickReplies、draftPlan。\n'
+            '2. 置信度门控与少提问原则：\n'
+            '   - 若刚完成的任务按计划推进、未超前覆盖未来任务且 future 中仍有至少 3 天以上已排任务无需调整：'
+            '输出 {"decision":"none","question":"","quickReplies":[]}（零打扰）。\n'
+            '   - 若提交内容已明显覆盖或掌握了 future 中某些未开始任务，或因进度变化/剩余排期不足需要续排下 1–2 周：'
+            'decision 设为 "direct_plan"，直接生成 draftPlan（覆盖的旧任务用 SKIP，可提前或整合的任务用 RESCHEDULE/UPDATE，缺口用 CREATE 补齐近期 7–14 天），'
+            'question 用一句话简洁说明你做了什么调整（不超过 $_maxQuestionLength 字），quickReplies 可为空数组 []。\n'
+            '   - 仅当遇到重大分叉（必须由用户决定方向）时，才将 decision 设为 "micro_question"，给 1 个短问句和 1–$_maxQuickReplies 个选项。\n'
+            '3. $draftSpec',
     };
   }
 
-  ProactiveGenerationResult _parse(ProactiveInboxKind kind, String raw) {
+  ProactiveGenerationResult _parse(ProactiveInboxItem item, String raw) {
     final Object? decoded;
     try {
       decoded = jsonDecode(raw);
@@ -179,6 +253,47 @@ class ProactivePlanner {
     if (!decoded.keys.every(_allowedKeys.contains)) {
       throw const ProactiveGenerationException('AI 返回内容包含不允许的字段');
     }
+
+    final rawDecision = decoded['decision'];
+    ProactiveDecision? explicitDecision;
+    if (rawDecision != null) {
+      explicitDecision = switch (rawDecision) {
+        'none' => ProactiveDecision.none,
+        'direct_plan' => ProactiveDecision.directPlan,
+        'micro_question' => ProactiveDecision.microQuestion,
+        _ => throw const ProactiveGenerationException('AI 返回的 decision 不合法'),
+      };
+    }
+
+    final rawDraft = decoded['draftPlan'];
+    final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
+    final draftAllowed =
+        item.kind == ProactiveInboxKind.plan ||
+        (item.kind == ProactiveInboxKind.recover && hasGoal);
+
+    if (explicitDecision == ProactiveDecision.none) {
+      if (rawDraft != null) {
+        throw const ProactiveGenerationException('decision=none 时不允许附带计划草案');
+      }
+      return const ProactiveGenerationResult.noAction();
+    }
+
+    String? draftPlanJson;
+    if (rawDraft != null) {
+      if (!draftAllowed) {
+        throw const ProactiveGenerationException('该场景不允许附带计划草案');
+      }
+      if (rawDraft is! Map) {
+        throw const ProactiveGenerationException('AI 返回的计划草案不是 JSON 对象');
+      }
+      final normalized = Map<String, Object?>.from(rawDraft);
+      _validateAndNormalizeDraft(normalized);
+      draftPlanJson = jsonEncode(normalized);
+      if (utf8.encode(draftPlanJson).length > _maxDraftPlanBytes) {
+        throw const ProactiveGenerationException('AI 返回的计划草案过大');
+      }
+    }
+
     final rawQuestion = decoded['question'];
     if (rawQuestion is! String) {
       throw const ProactiveGenerationException('AI 返回内容缺少 question');
@@ -190,8 +305,12 @@ class ProactivePlanner {
     if (question.length > _maxQuestionLength) {
       throw const ProactiveGenerationException('AI 返回的问句过长');
     }
+
     final rawReplies = decoded['quickReplies'];
-    if (rawReplies is! List || rawReplies.isEmpty) {
+    if (rawReplies is! List) {
+      throw const ProactiveGenerationException('AI 返回的快捷回复为空');
+    }
+    if (rawReplies.isEmpty && draftPlanJson == null) {
       throw const ProactiveGenerationException('AI 返回的快捷回复为空');
     }
     if (rawReplies.length > _maxQuickReplies) {
@@ -204,29 +323,22 @@ class ProactivePlanner {
         else
           throw const ProactiveGenerationException('AI 返回的快捷回复不合法'),
     ];
-    final rawDraft = decoded['draftPlan'];
-    String? draftPlanJson;
-    if (rawDraft != null) {
-      if (kind != ProactiveInboxKind.plan) {
-        throw const ProactiveGenerationException('该场景不允许附带计划草案');
-      }
-      if (rawDraft is! Map) {
-        throw const ProactiveGenerationException('AI 返回的计划草案不是 JSON 对象');
-      }
-      _validateDraft(rawDraft);
-      draftPlanJson = jsonEncode(rawDraft);
-      if (utf8.encode(draftPlanJson).length > _maxDraftPlanBytes) {
-        throw const ProactiveGenerationException('AI 返回的计划草案过大');
-      }
-    }
+
+    final decision =
+        explicitDecision ??
+        (draftPlanJson != null && quickReplies.isEmpty
+            ? ProactiveDecision.directPlan
+            : ProactiveDecision.microQuestion);
+
     return ProactiveGenerationResult(
       question: question,
       quickReplies: List.unmodifiable(quickReplies),
       draftPlanJson: draftPlanJson,
+      decision: decision,
     );
   }
 
-  void _validateDraft(Map<dynamic, dynamic> draft) {
+  void _validateAndNormalizeDraft(Map<String, Object?> draft) {
     final title = draft['title'];
     if (title is! String || title.trim().isEmpty) {
       throw const ProactiveGenerationException('计划草案缺少标题');
@@ -234,37 +346,79 @@ class ProactivePlanner {
     if (title.trim().length > _maxDraftTitleLength) {
       throw const ProactiveGenerationException('计划草案标题过长');
     }
-    final items = draft['items'];
-    if (items is! List || items.isEmpty || items.length > _maxDraftItems) {
+    final rawItems = draft['items'];
+    if (rawItems is! List ||
+        rawItems.isEmpty ||
+        rawItems.length > _maxDraftItems) {
       throw const ProactiveGenerationException('计划草案条目数量不合法');
     }
-    for (final raw in items) {
+    final normalizedItems = <Map<String, Object?>>[];
+    for (final raw in rawItems) {
       if (raw is! Map) {
         throw const ProactiveGenerationException('计划草案条目不是 JSON 对象');
       }
-      final itemId = raw['itemId'];
+      final item = Map<String, Object?>.from(raw);
+      final itemId = item['itemId'];
       if (itemId is! String || itemId.trim().isEmpty) {
         throw const ProactiveGenerationException('计划草案条目缺少 itemId');
       }
-      final kind = raw['kind'];
-      if (kind != 'CREATE' && kind != 'RESCHEDULE') {
+      final kind = item['kind'];
+      if (kind != 'CREATE' &&
+          kind != 'RESCHEDULE' &&
+          kind != 'UPDATE' &&
+          kind != 'SKIP') {
         throw const ProactiveGenerationException('计划草案条目的 kind 不合法');
       }
-      final scheduledDate = raw['scheduledDate'];
-      if (scheduledDate is! String || !_datePattern.hasMatch(scheduledDate)) {
-        throw const ProactiveGenerationException(
-          '计划草案条目的 scheduledDate 必须是 YYYY-MM-DD',
-        );
-      }
-      if (kind == 'RESCHEDULE') {
-        final missionId = raw['missionId'];
-        if (missionId is! String || missionId.trim().isEmpty) {
+      final scheduledDate = item['scheduledDate'];
+      if (kind == 'SKIP') {
+        if (scheduledDate != null &&
+            (scheduledDate is! String ||
+                !_datePattern.hasMatch(scheduledDate))) {
           throw const ProactiveGenerationException(
-            '计划草案的 RESCHEDULE 条目缺少 missionId',
+            '计划草案条目的 scheduledDate 必须是 YYYY-MM-DD',
+          );
+        }
+      } else {
+        if (scheduledDate is! String ||
+            !_datePattern.hasMatch(scheduledDate)) {
+          throw const ProactiveGenerationException(
+            '计划草案条目的 scheduledDate 必须是 YYYY-MM-DD',
           );
         }
       }
+      if (kind == 'CREATE') {
+        final rawMinutes = item['plannedMinutes'];
+        if (rawMinutes == null) {
+          // 兼容旧模型或遗漏时长输出，保证后续 prepare 必能还原确认卡。
+          item['plannedMinutes'] = 30;
+        } else if (rawMinutes is! int || rawMinutes < 1 || rawMinutes > 1440) {
+          throw const ProactiveGenerationException(
+            '计划草案 CREATE 条目的 plannedMinutes 必须是 1–1440 的整数',
+          );
+        }
+      } else {
+        final missionId = item['missionId'];
+        if (missionId is! String || missionId.trim().isEmpty) {
+          throw ProactiveGenerationException(
+            '计划草案的 $kind 条目缺少 missionId',
+          );
+        }
+        final rawMinutes = item['plannedMinutes'];
+        if (rawMinutes != null &&
+            (rawMinutes is! int || rawMinutes < 1 || rawMinutes > 1440)) {
+          throw const ProactiveGenerationException(
+            '计划草案条目的 plannedMinutes 必须是 1–1440 的整数',
+          );
+        }
+      }
+      final reason = item['reason'];
+      if (reason != null &&
+          (reason is! String || reason.length > _maxReasonLength)) {
+        throw const ProactiveGenerationException('计划草案条目的 reason 不合法');
+      }
+      normalizedItems.add(item);
     }
+    draft['items'] = normalizedItems;
   }
 
   String _today() => _clock().toIso8601String().substring(0, 10);

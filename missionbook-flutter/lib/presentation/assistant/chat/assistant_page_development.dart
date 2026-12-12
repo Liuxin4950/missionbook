@@ -42,7 +42,8 @@ extension _AssistantPageDevelopment on _AssistantPageState {
               key: const Key('development-web-surface'),
               launchUrl: _developmentWebMountedUrl!,
               controller: _developmentWebController,
-              onOpenExternal: () => unawaited(_openDevelopmentExternalBrowser()),
+              onOpenExternal: () =>
+                  unawaited(_openDevelopmentExternalBrowser()),
               onSwitchToNative: () =>
                   _setDevelopmentViewMode(DevelopmentViewMode.native),
             ),
@@ -99,75 +100,20 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       mode: url_launcher.LaunchMode.externalApplication,
     );
     if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('无法调起系统浏览器打开完整 DSH')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法调起系统浏览器打开完整 DSH')));
     }
   }
 
   List<Widget> _developmentHeaderActions(bool showNew, bool compact) {
     final connected = _development.connected;
     final webReady = _development.webReady;
-    final webActive = _developmentWebViewActive;
     // 环境未连接或本轮进行中时，不可用的动作直接隐藏，不占位显示为灰色。
+    // 完整 DSH 视图的操作入口已移至悬浮药丸（DevelopmentWebPill）。
     final idle = connected && !_development.isRunning && !_development.sending;
     final opening = _development.openingSession;
     final canStartNew = _development.canChangeModel;
-
-    if (webActive) {
-      if (compact) {
-        return [
-          IconButton(
-            key: const Key('development-view-mode-toggle'),
-            tooltip: '切回精简视图',
-            onPressed: () => _setDevelopmentViewMode(DevelopmentViewMode.native),
-            icon: const Icon(Icons.view_compact_alt_outlined),
-          ),
-          PopupMenuButton<VoidCallback>(
-            tooltip: '更多操作',
-            icon: const Icon(Icons.more_horiz_rounded),
-            onSelected: (action) => action(),
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: _developmentWebController.reload,
-                child: const Text('刷新完整 DSH'),
-              ),
-              PopupMenuItem(
-                value: () => unawaited(_openDevelopmentExternalBrowser()),
-                child: const Text('在外部浏览器打开'),
-              ),
-              PopupMenuItem(value: _openSettings, child: const Text('开发模式设置')),
-            ],
-          ),
-        ];
-      }
-      return [
-        TextButton.icon(
-          key: const Key('development-view-mode-toggle'),
-          onPressed: () => _setDevelopmentViewMode(DevelopmentViewMode.native),
-          icon: const Icon(Icons.view_compact_alt_outlined, size: 18),
-          label: const Text('精简视图'),
-        ),
-        IconButton(
-          key: const Key('development-web-reload'),
-          tooltip: '刷新完整 DSH',
-          onPressed: _developmentWebController.reload,
-          icon: const Icon(Icons.refresh_rounded),
-        ),
-        IconButton(
-          key: const Key('development-web-open-external'),
-          tooltip: '在外部浏览器打开',
-          onPressed: () => unawaited(_openDevelopmentExternalBrowser()),
-          icon: const Icon(Icons.open_in_new_rounded),
-        ),
-        IconButton(
-          key: const Key('assistant-settings'),
-          tooltip: '开发模式设置',
-          onPressed: _openSettings,
-          icon: const Icon(Icons.tune_outlined),
-        ),
-      ];
-    }
 
     if ((connected || webReady) && compact) {
       return [
@@ -199,11 +145,12 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     }
     return [
       if (webReady)
-        TextButton.icon(
+        // 纯图标与相邻操作保持一致，「完整 DSH」文案由 tooltip 提供。
+        IconButton(
           key: const Key('development-view-mode-toggle'),
+          tooltip: '切换到完整 DSH',
           onPressed: () => _setDevelopmentViewMode(DevelopmentViewMode.web),
-          icon: const Icon(Icons.web_asset_rounded, size: 18),
-          label: const Text('完整 DSH'),
+          icon: const Icon(Icons.web_asset_rounded),
         ),
       if (idle && showNew)
         IconButton(

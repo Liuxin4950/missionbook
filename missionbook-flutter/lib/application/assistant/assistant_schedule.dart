@@ -5,6 +5,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
 import '../../domain/entities/execution_event.dart';
+import '../../domain/entities/execution_plan.dart';
 import '../../domain/entities/mission_detail.dart';
 import '../../domain/entities/schedule_proposal.dart';
 import '../../domain/entities/mission_ownership.dart';
@@ -73,7 +74,7 @@ class AssistantScheduleService {
         'items': {
           'type': 'object',
           'additionalProperties': false,
-          'required': ['itemId', 'kind', 'scheduledDate'],
+          'required': ['itemId', 'kind'],
           'properties': {
             'itemId': {
               'type': 'string',
@@ -81,20 +82,25 @@ class AssistantScheduleService {
             },
             'kind': {
               'type': 'string',
-              'enum': ['CREATE', 'RESCHEDULE'],
+              'enum': ['CREATE', 'RESCHEDULE', 'UPDATE', 'SKIP'],
+              'description':
+                  'CREATE 新建；RESCHEDULE 纯改期；UPDATE 调整未开始任务的名称/目标/步骤/排期；SKIP 跳过或取消已被超前完成覆盖的未开始任务',
             },
             'missionId': {
               'type': 'string',
-              'description': 'RESCHEDULE 必填，必须先查询真实任务',
+              'description': 'RESCHEDULE / UPDATE / SKIP 必填，必须先查询真实任务',
             },
-            'title': {'type': 'string', 'description': 'CREATE 必填任务名称'},
-            'scheduledDate': {'type': 'string', 'description': 'YYYY-MM-DD'},
+            'title': {'type': 'string', 'description': 'CREATE 必填任务名称；UPDATE 可选修改'},
+            'scheduledDate': {
+              'type': 'string',
+              'description': 'YYYY-MM-DD；CREATE / RESCHEDULE / UPDATE 必填，SKIP 可省略',
+            },
             'plannedMinutes': {
               'type': 'integer',
               'minimum': 1,
               'maximum': maxPlannedDurationMinutes,
               'description':
-                  'CREATE 必填；RESCHEDULE 省略保留当前值，提供新值时必须为 1–$maxPlannedDurationMinutes',
+                  'CREATE 必填；RESCHEDULE / UPDATE 省略保留当前值，提供新值时必须为 1–$maxPlannedDurationMinutes',
             },
             'timePolicy': {
               'type': 'string',
@@ -110,6 +116,11 @@ class AssistantScheduleService {
               'items': {'type': 'string'},
             },
             'notes': {'type': 'string'},
+            'reason': {
+              'type': 'string',
+              'maxLength': 300,
+              'description': '仅 SKIP 可选：跳过或取消的原因说明（如已由刚完成任务覆盖）',
+            },
             'description': {'type': 'string'},
             'location': {
               'type': 'string',
@@ -185,22 +196,43 @@ class AssistantScheduleService {
       if (!RegExp(r'^[a-zA-Z0-9_-]{1,64}$').hasMatch(id) || !ids.add(id)) {
         return '条目编号“$id”无效或重复，使用 1–64 位字母、数字、短横线或下划线';
       }
-      try {
-        validateScheduledDate(item['scheduledDate'] as String);
-      } on ArgumentError {
-        return at('日期“${item['scheduledDate']}”无效');
+      final kind = item['kind'];
+      if (kind != 'CREATE' &&
+          kind != 'RESCHEDULE' &&
+          kind != 'UPDATE' &&
+          kind != 'SKIP') {
+        return at('不支持的计划类型“$kind”');
       }
-      if (scope != null) {
-        final date = item['scheduledDate'] as String;
-        final error = planningDateError(date, scope);
-        if (error != null) return at(error);
+      final rawDate = item['scheduledDate'];
+      if (kind == 'SKIP') {
+        if (rawDate != null) {
+          try {
+            validateScheduledDate(rawDate as String);
+          } on ArgumentError {
+            return at('日期“$rawDate”无效');
+          }
+        }
+      } else {
+        if (rawDate is! String || rawDate.trim().isEmpty) {
+          return at('需要填写排期日期 YYYY-MM-DD');
+        }
+        try {
+          validateScheduledDate(rawDate);
+        } on ArgumentError {
+          return at('日期“$rawDate”无效');
+        }
+        if (scope != null) {
+          final error = planningDateError(rawDate, scope);
+          if (error != null) return at(error);
+        }
       }
-      if (item['kind'] == 'CREATE') {
+      if (kind == 'CREATE') {
         if ((item['title'] as String? ?? '').trim().isEmpty ||
             item['plannedMinutes'] == null) {
           return at('新任务需要名称和计划分钟数');
         }
         if (item['missionId'] != null) return at('新任务不能指定已有任务编号');
+        if (item.containsKey('reason')) return at('新任务不能填写跳过原因');
         if (scope != null) {
           final owner = item['goalId'] as String?;
           if (owner != null && owner.isNotEmpty && owner != scope.goalId) {
@@ -218,7 +250,7 @@ class AssistantScheduleService {
         if (missionId == null ||
             missionId.trim().isEmpty ||
             !missions.add(missionId)) {
-          return at('改期需要真实任务编号，同一任务不能重复出现');
+          return at('需要真实任务编号，同一任务不能重复出现');
         }
         if (scope != null) {
           final original = originals[id];
@@ -233,18 +265,59 @@ class AssistantScheduleService {
             return at('任务不属于当前规划节点');
           }
         }
-        for (final field in [
-          'objective',
-          'steps',
-          'notes',
-          'description',
-          'location',
-          'why',
-          'goalId',
-          'goalNodeId',
-        ]) {
-          if (item.containsKey(field)) {
-            return at('批量改期只修改日期、时长和时间方式，请另用任务编辑修改内容');
+        if (kind == 'RESCHEDULE') {
+          for (final field in [
+            'objective',
+            'steps',
+            'notes',
+            'reason',
+            'description',
+            'location',
+            'why',
+            'goalId',
+            'goalNodeId',
+          ]) {
+            if (item.containsKey(field)) {
+              return at('批量改期只修改日期、时长和时间方式，请另用任务编辑或 UPDATE 修改内容');
+            }
+          }
+        } else if (kind == 'UPDATE') {
+          if (item['title'] is String &&
+              (item['title'] as String).trim().isEmpty) {
+            return at('任务名称不能为空');
+          }
+          for (final field in [
+            'reason',
+            'description',
+            'location',
+            'why',
+            'goalId',
+            'goalNodeId',
+          ]) {
+            if (item.containsKey(field)) {
+              return at('任务内容调整不支持修改 $field');
+            }
+          }
+        } else {
+          // SKIP
+          for (final field in [
+            'objective',
+            'steps',
+            'notes',
+            'description',
+            'location',
+            'why',
+            'goalId',
+            'goalNodeId',
+            'fixedStartLocal',
+          ]) {
+            if (item.containsKey(field)) {
+              return at('跳过任务不支持同时修改 $field');
+            }
+          }
+          final reason = item['reason'];
+          if (reason != null && (reason is! String || reason.length > 300)) {
+            return at('跳过原因最多 300 字');
           }
         }
       }
@@ -338,14 +411,15 @@ class AssistantScheduleService {
     final originals = <String, MissionDetail>{};
     final requestedIds = [
       for (final item in items)
-        if (item['kind'] == 'RESCHEDULE') item['missionId'] as String,
+        if (item['kind'] != 'CREATE') item['missionId'] as String,
     ];
     final details = requestedIds.isEmpty
         ? <MissionDetail>[]
         : await _missions.findDetailsByIds(requestedIds);
     final byId = {for (final detail in details) detail.mission.id: detail};
     for (final item in items) {
-      if (item['kind'] == 'RESCHEDULE') {
+      final kind = item['kind'];
+      if (kind != 'CREATE') {
         final detail = byId[item['missionId']];
         if (detail == null) {
           throw ArgumentError(
@@ -354,11 +428,25 @@ class AssistantScheduleService {
         }
         if (detail.events.isNotEmpty || detail.mission.cancelledAt != null) {
           throw ArgumentError(
-            '条目“${item['itemId']}”（${detail.mission.title}）已经开始或取消，不能改期',
+            '条目“${item['itemId']}”（${detail.mission.title}）已经开始或取消，不能改期或跳过',
           );
         }
         originals[item['itemId'] as String] = detail;
-        item['title'] = detail.mission.title;
+        if (kind == 'SKIP') {
+          item['title'] = detail.mission.title;
+          item['scheduledDate'] ??= detail.schedule.scheduledDate;
+          item['plannedMinutes'] ??= detail.schedule.plannedDurationMinutes;
+          item['timePolicy'] ??= detail.schedule.fixedStartAt == null
+              ? 'FLEXIBLE'
+              : 'FIXED';
+          continue;
+        }
+        if (kind == 'UPDATE') {
+          item['title'] ??= detail.mission.title;
+          item['objective'] ??= detail.executionPlan.objective;
+        } else {
+          item['title'] = detail.mission.title;
+        }
         item['plannedMinutes'] ??= detail.schedule.plannedDurationMinutes;
         final originalStart = detail.schedule.fixedStartAt;
         item['timePolicy'] ??= originalStart == null ? 'FLEXIBLE' : 'FIXED';
@@ -446,6 +534,17 @@ class AssistantScheduleService {
   ) {
     final id = item['itemId'] as String;
     final original = originals[id];
+    if (item['kind'] == 'SKIP') {
+      if (original == null || original.mission.id != item['missionId']) {
+        throw ArgumentError('条目“$id”与原任务不一致，请重新提出');
+      }
+      final reason = (item['reason'] as String?)?.trim();
+      return ScheduleProposalItem.skip(
+        id: id,
+        before: original,
+        skipReason: reason == null || reason.isEmpty ? null : reason,
+      );
+    }
     final zone = original?.schedule.timeZone ?? _location.name;
     final policy = item['timePolicy'] == 'FIXED'
         ? TimePolicy.fixed
@@ -502,24 +601,47 @@ class AssistantScheduleService {
     if (original == null || original.mission.id != item['missionId']) {
       throw ArgumentError('条目“$id”与原任务不一致，请重新提出');
     }
+    final schedule = MissionScheduleRevision(
+      id: const Uuid().v5(Namespace.url.value, '$operationId:$id:schedule'),
+      missionId: original.mission.id,
+      revisionNumber: original.schedule.revisionNumber + 1,
+      scheduledDate: date,
+      timeZone: zone,
+      timePolicy: policy,
+      fixedStartAt: start,
+      plannedDurationMinutes:
+          item['plannedMinutes'] as int? ??
+          original.schedule.plannedDurationMinutes,
+      evidenceDeadlineAt: original.schedule.evidenceDeadlineAt,
+      changedAt: _clock().toUtc(),
+      changeReason: item['kind'] == 'UPDATE' ? '助手整份计划调整' : '助手整份计划改期',
+    );
+    if (item['kind'] == 'UPDATE') {
+      final hasSteps = item.containsKey('steps');
+      final hasNotes = item.containsKey('notes');
+      final content = (hasSteps || hasNotes)
+          ? ExecutionPlanContent(
+              steps: hasSteps
+                  ? (item['steps'] as List?)?.cast<String>() ?? const []
+                  : original.executionPlan.steps,
+              notes: hasNotes
+                  ? item['notes'] as String?
+                  : original.executionPlan.notes,
+            )
+          : null;
+      return ScheduleProposalItem.update(
+        id: id,
+        before: original,
+        schedule: schedule,
+        updatedTitle: (item['title'] as String?)?.trim(),
+        updatedObjective: (item['objective'] as String?)?.trim(),
+        updatedContent: content,
+      );
+    }
     return ScheduleProposalItem.reschedule(
       id: id,
       before: original,
-      schedule: MissionScheduleRevision(
-        id: const Uuid().v5(Namespace.url.value, '$operationId:$id:schedule'),
-        missionId: original.mission.id,
-        revisionNumber: original.schedule.revisionNumber + 1,
-        scheduledDate: date,
-        timeZone: zone,
-        timePolicy: policy,
-        fixedStartAt: start,
-        plannedDurationMinutes:
-            item['plannedMinutes'] as int? ??
-            original.schedule.plannedDurationMinutes,
-        evidenceDeadlineAt: original.schedule.evidenceDeadlineAt,
-        changedAt: _clock().toUtc(),
-        changeReason: '助手整份计划改期',
-      ),
+      schedule: schedule,
     );
   }
 

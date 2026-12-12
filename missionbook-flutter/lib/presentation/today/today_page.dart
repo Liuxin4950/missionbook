@@ -380,27 +380,17 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     if (mounted) await _loadMissions();
   }
 
-  Future<void> _openProactiveHint(ProactiveInboxItem item) async {
-    final controller = AssistantScope.of(context).controller;
-    final result = await controller.openProactiveInbox(item.id);
-    if (!mounted) return;
-    final message = result.message;
-    if (message != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-    }
-  }
+  Future<void> _openProactiveHint(ProactiveInboxItem item) =>
+      openProactiveInboxUi(context, item.id);
 
   Future<void> _quickReplyProactive(
     ProactiveInboxItem item,
     String reply,
-  ) async {
+  ) => openProactiveInboxUi(context, item.id, quickReply: reply);
+
+  Future<void> _applyProactiveHint(ProactiveInboxItem item) async {
     final controller = AssistantScope.of(context).controller;
-    final result = await controller.openProactiveInbox(
-      item.id,
-      quickReply: reply,
-    );
+    final result = await controller.applyProactivePlanInPlace(item.id);
     if (!mounted) return;
     final message = result.message;
     if (message != null) {
@@ -542,6 +532,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                         onOpen: (item) => unawaited(_openProactiveHint(item)),
                         onQuickReply: (item, reply) =>
                             unawaited(_quickReplyProactive(item, reply)),
+                        onApply: (item) => unawaited(_applyProactiveHint(item)),
                       ),
                     SizedBox(
                       height: 2,
@@ -1030,10 +1021,12 @@ class _TodayProactiveHints extends StatelessWidget {
   const _TodayProactiveHints({
     required this.onOpen,
     required this.onQuickReply,
+    required this.onApply,
   });
 
   final void Function(ProactiveInboxItem item) onOpen;
   final void Function(ProactiveInboxItem item, String reply) onQuickReply;
+  final void Function(ProactiveInboxItem item) onApply;
 
   @override
   Widget build(BuildContext context) {
@@ -1054,6 +1047,7 @@ class _TodayProactiveHints extends StatelessWidget {
             items: visible,
             onOpen: onOpen,
             onQuickReply: onQuickReply,
+            onApply: onApply,
             onDismiss: (id) => unawaited(controller.dismissProactiveInbox(id)),
           ),
         );

@@ -35,6 +35,7 @@ List<ScheduleConflict> scheduleProposalConflicts(
   final unique = {for (final slot in occupied) slot.missionId: slot};
   for (var index = 0; index < plan.items.length; index++) {
     final item = plan.items[index];
+    if (item.isSkip) continue;
     final schedule = item.schedule;
     final start = schedule.fixedStartAt;
     if (schedule.timePolicy != TimePolicy.fixed || start == null) continue;
@@ -56,6 +57,7 @@ List<ScheduleConflict> scheduleProposalConflicts(
       }
     }
     for (final other in plan.items.take(index)) {
+      if (other.isSkip) continue;
       final otherStart = other.schedule.fixedStartAt;
       if (otherStart == null ||
           !scheduleWindowsOverlap(

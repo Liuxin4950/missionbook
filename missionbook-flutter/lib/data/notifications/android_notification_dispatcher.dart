@@ -194,23 +194,69 @@ class AndroidProactiveNotificationPort implements ProactiveNotificationPort {
 
   final FlutterLocalNotificationsPlugin _plugin;
 
-  static const _details = NotificationDetails(
-    android: AndroidNotificationDetails(
-      'proactive_assistant',
-      '主动助手',
-      channelDescription: '主动助手建议与提醒，低优先级且可清除',
-      icon: 'ic_stat_mission',
-      importance: Importance.low,
-      priority: Priority.low,
-      playSound: false,
-      enableVibration: false,
-      silent: true,
-      onlyAlertOnce: true,
-      autoCancel: true,
-      channelShowBadge: true,
-      color: Color(BrandColors.forestGreenArgb),
-    ),
-  );
+  NotificationDetails _detailsFor(ProactiveNotification notice) {
+    final actions = <AndroidNotificationAction>[];
+    if (notice.canApplyPlan) {
+      actions.add(
+        const AndroidNotificationAction(
+          'proactive_apply',
+          '一键应用',
+          showsUserInterface: true,
+          cancelNotification: true,
+        ),
+      );
+      actions.add(
+        const AndroidNotificationAction(
+          'proactive_dismiss',
+          '忽略',
+          showsUserInterface: false,
+          cancelNotification: true,
+        ),
+      );
+    } else if (notice.autoApplied) {
+      actions.add(
+        const AndroidNotificationAction(
+          'proactive_undo',
+          '撤销调整',
+          showsUserInterface: true,
+          cancelNotification: true,
+        ),
+      );
+    } else if (notice.quickReplies.isNotEmpty) {
+      for (var i = 0; i < notice.quickReplies.length && i < 3; i++) {
+        actions.add(
+          AndroidNotificationAction(
+            'proactive_reply_$i',
+            notice.quickReplies[i],
+            showsUserInterface: true,
+            cancelNotification: true,
+          ),
+        );
+      }
+    }
+    return NotificationDetails(
+      android: AndroidNotificationDetails(
+        'proactive_assistant',
+        '主动助手',
+        channelDescription: '主动助手建议与提醒，低优先级且可清除',
+        icon: 'ic_stat_mission',
+        importance: Importance.low,
+        priority: Priority.low,
+        playSound: false,
+        enableVibration: false,
+        silent: true,
+        onlyAlertOnce: true,
+        autoCancel: true,
+        channelShowBadge: true,
+        color: const Color(BrandColors.forestGreenArgb),
+        styleInformation: BigTextStyleInformation(
+          notice.body,
+          contentTitle: notice.title,
+        ),
+        actions: actions,
+      ),
+    );
+  }
 
   @override
   bool get supported => true;
@@ -220,7 +266,7 @@ class AndroidProactiveNotificationPort implements ProactiveNotificationPort {
     id: notice.notificationId,
     title: notice.title,
     body: notice.body,
-    notificationDetails: _details,
+    notificationDetails: _detailsFor(notice),
     payload: notice.toPayload(),
   );
 

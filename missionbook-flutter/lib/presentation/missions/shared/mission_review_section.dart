@@ -71,16 +71,19 @@ class _ProactiveMissionStatus extends StatelessWidget {
 
   final String missionId;
 
-  Future<void> _open(BuildContext context, String id, {String? quickReply}) async {
+  Future<void> _open(
+    BuildContext context,
+    String id, {
+    String? quickReply,
+  }) => openProactiveInboxUi(context, id, quickReply: quickReply);
+
+  Future<void> _apply(BuildContext context, String id) async {
     final controller = AssistantScope.of(context).controller;
-    final result = await controller.openProactiveInbox(id, quickReply: quickReply);
-    if (!context.mounted) return;
-    final message = result.message;
-    if (message != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-    }
+    final result = await controller.applyProactivePlanInPlace(id);
+    if (!context.mounted || result.message == null) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(result.message!)));
   }
 
   @override
@@ -123,26 +126,79 @@ class _ProactiveMissionStatus extends StatelessWidget {
                   )
                 else if (item.status == ProactiveInboxStatus.ready ||
                     item.status == ProactiveInboxStatus.seen)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          item.question?.trim().isNotEmpty ?? false
-                              ? item.question!
-                              : AssistantProactiveHintPanel.fallbackText(
-                                  item.kind,
-                                ),
-                          style: bodyStyle?.copyWith(
-                            color: context.appColors.textSecondary,
+                  Builder(
+                    builder: (context) {
+                      final canApply =
+                          AssistantProactiveHintPanel.hasPendingDraft(item);
+                      final hasDraft =
+                          item.draftPlanJson?.trim().isNotEmpty ?? false;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            item.question?.trim().isNotEmpty ?? false
+                                ? item.question!
+                                : AssistantProactiveHintPanel.fallbackText(
+                                    item.kind,
+                                  ),
+                            style: bodyStyle?.copyWith(
+                              color: context.appColors.textSecondary,
+                            ),
                           ),
-                        ),
-                      ),
-                      TextButton(
-                        key: Key('mission-proactive-open-${item.id}'),
-                        onPressed: () => unawaited(_open(context, item.id)),
-                        child: const Text('查看'),
-                      ),
-                    ],
+                          if (item.quickReplies.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                top: AppMetrics.spaceXs,
+                              ),
+                              child: Wrap(
+                                spacing: AppMetrics.spaceSm,
+                                runSpacing: AppMetrics.spaceXs,
+                                children: [
+                                  for (final reply in item.quickReplies)
+                                    ActionChip(
+                                      key: Key(
+                                        'mission-proactive-reply-${item.id}-$reply',
+                                      ),
+                                      label: Text(reply),
+                                      onPressed: () => unawaited(
+                                        _open(
+                                          context,
+                                          item.id,
+                                          quickReply: reply,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: AppMetrics.spaceXs,
+                            runSpacing: AppMetrics.spaceXs,
+                            children: [
+                              if (canApply)
+                                FilledButton.tonal(
+                                  key: Key('mission-proactive-apply-${item.id}'),
+                                  onPressed: () =>
+                                      unawaited(_apply(context, item.id)),
+                                  child: const Text('一键应用'),
+                                ),
+                              TextButton(
+                                key: Key('mission-proactive-open-${item.id}'),
+                                onPressed: () =>
+                                    unawaited(_open(context, item.id)),
+                                child: Text(
+                                  canApply
+                                      ? '微调'
+                                      : (hasDraft ? '查看新排期' : '查看'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
                   ),
             ],
           ),

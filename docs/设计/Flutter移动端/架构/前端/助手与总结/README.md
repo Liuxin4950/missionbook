@@ -27,7 +27,8 @@
 | [assistant_provider_catalog.dart](../../../../lib/application/assistant/assistant_provider_catalog.dart) | 服务、模型、选择的稳定身份、校验与旧配置迁移 |
 | [assistant_model_catalog.dart](../../../../lib/application/assistant/assistant_model_catalog.dart) | 模型列表地址归一化、鉴权请求与错误分类 |
 | [assistant_operations.dart](../../../../lib/application/assistant/assistant_operations.dart) | 写操作确认、未知结果恢复与安排预览 |
-| [assistant_schedule.dart](../../../../lib/application/assistant/assistant_schedule.dart) | PLAN/EXECUTE 计划输入、默认策略、原任务快照与排期转换 |
+| [assistant_schedule.dart](../../../../lib/application/assistant/assistant_schedule.dart) | PLAN/EXECUTE 计划输入、1–2 周弹性窗口（initial/adaptive/rolling）、`CREATE/RESCHEDULE/UPDATE/SKIP` 原任务快照与排期转换 |
+| [user_planning_profile.dart](../../../../lib/application/assistant/user_planning_profile.dart) | 近 14 天完成率、专注容量、耗时偏差比、失败原因聚合与五层记忆只读上下文组装 |
 | [assistant_model_gateway.dart](../../../../lib/application/assistant/assistant_model_gateway.dart) | 模型调用、连接测试及总结请求 |
 | [assistant_tools.dart](../../../../lib/application/assistant/assistant_tools.dart) | 工具外观；catalog / preparation / queries / execution 分担职责 |
 | [assistant_tool_result.dart](../../../../lib/application/assistant/assistant_tool_result.dart) | 模型结果边界统一时刻与查询时间上下文，不更改持久化事实 |
@@ -283,7 +284,9 @@ Android、Windows 和 Web 的聊天选择器支持批量选择。每条消息最
 
 主提示词独立由 assistant_prompt.dart 组合：愿望可触发主动分析与规划，先利用已有信息，自主拆解与估时，只问影响决策的关键问题；计划用 PLAN/EXECUTE 区分待决定提案与已委托执行，宿主保留原权限并控制提案确认，详见[主动规划与表达策略](主动规划与表达策略.md)。事实、用户声明、材料、模型评价与掌握分别处理。恢复历史时沿用当前提示词及用户角色设置，不改写历史消息。
 
-规划模式默认先创建目标与阶段节点，首轮只安排未来 7 个日历日的任务，其余远期节点保持轮廓、不排任务。目标规划入口（新大纲成功后的首轮、目标详情的「根据最近评价调整下一周」）由宿主附加固定目标与含首尾 7 个日历日窗口，应用层在提案准备、编辑后检查和提交复核时校验日期、任务归属与 `basis` 评价版本；普通助手入口没有窗口，用户明确要求跨周时继续可用。后续先读取最近已结束任务的评价，有评价时据此滚动安排下一段 7 天，无评价时明确说明并依据目标、用户要求和当前任务事实提出提案，不编造评价。评价与真实执行事实冲突时以真实任务、事件与日程为准。`createGoalOutline` 与 `planMissions` 的工具描述只解释默认值与恢复方式，不是范围事实来源。已实现且自动化验证：窗口/归属/依据校验、普通入口跨周、只读评价读取与确定性 `planOperationId`；设备或真实模型待验：真实模型在窗口内选择任务与依据评价调整；已实现并自动化验证（脚本模型）：评价完成后后台自动生成待确认提案、不写任务。此处不改 35 个既有工具的名称与 schema（仅新增只读 `getPlanningReview` 并为 `planMissions` 增加可选 `basis`），幂等回执与提案冻结不变，也不新增数据库表、不改 schemaVersion 或 analysis 队列/触发器语义。
+规划模式在建立目标与阶段节点后只编排近期 1–2 周（首轮默认未来 7 个日历日，实时调整使用 14 天 `adaptive` 窗口，续排使用 `rolling` 窗口），其余远期节点保持轮廓。`planMissions` 支持 `CREATE`、`RESCHEDULE`、`UPDATE`（就地调整未开始任务名称/目标/步骤/排期）与 `SKIP`（跳过或取消已被超前完成覆盖的未开始任务并释放固定时段）。应用层在提案准备、编辑后检查和提交复核时校验日期、任务归属与 `basis` 评价版本；普通助手入口没有窗口，用户明确要求跨周时继续可用。实时重排结合最近已结束任务的评价与提交内容、未来排期及 `UserPlanningProfileBuilder` 提供的近 14 天客观执行画像（完成率、日均专注时长、耗时偏差比 `durationBiasRatio`、高频失败原因）和五层记忆上下文做判断，不编造评价，冲突时以真实任务、事件与日程为准。`createGoalOutline` 与 `planMissions` 的工具描述只解释默认值与恢复方式，不是范围事实来源。
+
+任务结束后的主动编排采用置信度门控与多端轻量闭环：`ProactivePlanner` 结合 `UserPlanningProfileBuilder` 与未来 14 天 `planningReview` 输出 `decision`（`none` / `direct_plan` / `micro_question`）。进度正常且未来排期充足时返回 `none` 并由 `ProactiveOrchestrator` 调用 `expireById` 静默过期；高置信度、零冲突的 `direct_plan` 在完全权限（`AssistantPermissionMode.full`）下由 `tryAutoApplyProactivePlan` 自动落库并通过 `appendProactiveExecutionToSession` 原子写入会话，向用户推送带「撤销本次调整」（`undoProactiveAutoApply`）的通知与回执；非完全权限则展示就地「一键应用」（`applyProactivePlanInPlace`）或快捷回复卡片，并在选择快捷回复时继续携带 `proactive_draft` 上下文。轻量触达通道包括：任务执行结束未完成原因 1 键 `ChoiceChip`、`TodayPage` 与 `MissionReviewSection` 就地应用卡片、Windows/Android 跨应用悬浮窗 `proactiveNotice` 动作气泡，以及 Android 系统通知快捷按钮（`proactive_apply` / `proactive_undo` / `proactive_dismiss` / `proactive_reply_i`）。
 
 `createGoalOutline` 的成功回执在既有 `ok`、`operation`、`goalId`、`title`、`nodeCount`、`references` 之外新增只读字段 `nextStep`，固定为 `AssistantGoalOutline.nextStep`：首轮只使用 `planMissions` 安排未来 7 个日历日的任务，其余节点保持轮廓；后续有任务评价时据此滚动安排，暂无评价时应说明并依据目标和当前任务事实提出计划。该字段只补回执语义，不参与导入校验，导入失败仍走原 `outline_rejected` 与恢复流程。
 
@@ -468,7 +471,7 @@ Android、Windows 和 Web 的聊天选择器支持批量选择。每条消息最
 显式打开会话、任务或记录 → MainActivity → AppShell 按身份交付
 ~~~
 
-悬浮写入不继承应用内的免确认模式；新增/调整排期使用 planMissions，同一提案版本明确确认后才提交。主动判断不带写工具，提醒不替换运行会话或抢走草稿。用户主动选「回复」时，才进入这条提醒对应的普通会话。今天、执行/详情、目标节点和复盘按钮复用同一数据与会话入口。任务完成及材料仍走原事务。详见[实施任务书](../../../设计/Agent能力升级/个人助手实施任务书.md)。
+悬浮写入通常保持确认边界；主动编排在完全权限（`full`）下仅对零冲突高置信 `direct_plan` 自动落库并提供「撤销本次调整」回执（`undoProactiveAutoApply`），其余权限下均提供就地「一键应用」（确认后提交）或仅发送快捷回复进入会话调整，不直接绕过确认。主动判断不带写工具，提醒不替换运行会话或抢走草稿。今天、执行/详情、目标节点、悬浮窗动作气泡与通知按钮复用同一主动队列与控制器入口。任务完成及材料仍走原事务。详见[实施任务书](../../../设计/Agent能力升级/个人助手实施任务书.md)。
 
 ## 任务地点
 

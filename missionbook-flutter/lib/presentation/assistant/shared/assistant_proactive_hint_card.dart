@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_metrics.dart';
@@ -12,6 +14,7 @@ class AssistantProactiveHintPanel extends StatelessWidget {
     required this.onOpen,
     required this.onQuickReply,
     required this.onDismiss,
+    this.onApply,
     this.maxItems = 2,
   });
 
@@ -19,6 +22,7 @@ class AssistantProactiveHintPanel extends StatelessWidget {
   final void Function(ProactiveInboxItem item) onOpen;
   final void Function(ProactiveInboxItem item, String reply) onQuickReply;
   final void Function(String id) onDismiss;
+  final void Function(ProactiveInboxItem item)? onApply;
   final int maxItems;
 
   static String fallbackText(ProactiveInboxKind kind) => switch (kind) {
@@ -61,6 +65,17 @@ class AssistantProactiveHintPanel extends StatelessWidget {
     );
   }
 
+  static bool hasPendingDraft(ProactiveInboxItem item) {
+    final raw = item.draftPlanJson?.trim() ?? '';
+    if (raw.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map && decoded['autoApplied'] != true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Widget _buildItem(
     BuildContext context,
     ProactiveInboxItem item,
@@ -68,6 +83,7 @@ class AssistantProactiveHintPanel extends StatelessWidget {
   ) {
     final question = item.question?.trim() ?? '';
     final replies = item.quickReplies;
+    final canApply = onApply != null && hasPendingDraft(item);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -91,13 +107,22 @@ class AssistantProactiveHintPanel extends StatelessWidget {
               ],
             ),
           ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+        Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppMetrics.spaceXs,
+          runSpacing: AppMetrics.spaceXs,
           children: [
+            if (canApply)
+              FilledButton.tonal(
+                key: Key('proactive-apply-${item.id}'),
+                onPressed: () => onApply!(item),
+                child: const Text('一键应用'),
+              ),
             TextButton(
               key: Key('proactive-open-${item.id}'),
               onPressed: () => onOpen(item),
-              child: const Text('查看'),
+              child: Text(canApply ? '微调' : '查看'),
             ),
             TextButton(
               key: Key('proactive-dismiss-${item.id}'),

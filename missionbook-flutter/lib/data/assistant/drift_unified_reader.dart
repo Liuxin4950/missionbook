@@ -497,9 +497,12 @@ class DriftUnifiedReader implements UnifiedReader {
       return {'state': 'not_found', 'goalId': goalId};
     }
     final goal = Map<String, Object?>.from(goalPage['goal'] as Map);
-    final nodes = goalPage['nodes'] is Map
-        ? (goalPage['nodes'] as Map)['items'] as List? ?? const <Object?>[]
-        : const <Object?>[];
+    final nodeRows = await recordRepository.rows(
+      'SELECT id,title,parent_node_id,description FROM goal_nodes '
+      'WHERE goal_id=? AND archived_at IS NULL '
+      'ORDER BY parent_node_id,order_index,id LIMIT 100',
+      [goalId],
+    );
     final candidates = await recordRepository.rows(
       'SELECT id FROM missions WHERE goal_id=?'
       '${nodeId == null ? '' : ' AND goal_node_id=?'} ORDER BY id',
@@ -511,12 +514,13 @@ class DriftUnifiedReader implements UnifiedReader {
         if (row['id'] is String) row['id'] as String,
     ];
     final details = await DriftMissionRepository(db).findDetailsByIds(ids);
+    final byId = {for (final detail in details) detail.mission.id: detail};
     final start = windowStartDate ?? _today();
     final end = windowEndDate ?? _windowEnd(start);
-    String boundedText(String? value) =>
-        value == null || value.length <= 500
+    String boundedText(String? value, [int limit = 500]) =>
+        value == null || value.length <= limit
         ? value ?? ''
-        : value.substring(0, 500);
+        : value.substring(0, limit);
     final recenEnded = <Map<String, Object?>>[];
     final future = <Map<String, Object?>>[];
     final counts = <String, int>{
@@ -559,9 +563,19 @@ class DriftUnifiedReader implements UnifiedReader {
           future.add({
             'missionId': id,
             'title': detail.mission.title,
+            'goalNodeId': detail.mission.goalNodeId,
             'phase': detail.phase.name,
             'scheduledDate': detail.schedule.scheduledDate,
             'timeZone': detail.schedule.timeZone,
+            'plannedMinutes': detail.schedule.plannedDurationMinutes,
+            'timePolicy': detail.schedule.timePolicy.name,
+            if (detail.schedule.fixedStartAt case final fixedStart?)
+              'fixedStartAt': fixedStart.toIso8601String(),
+            'objective': boundedText(detail.executionPlan.objective, 200),
+            'steps': [
+              for (final step in detail.executionPlan.steps.take(4))
+                boundedText(step, 100),
+            ],
             'scheduleRevisionId': detail.schedule.id,
             'adjustable':
                 detail.phase == MissionPhase.notStarted &&
@@ -617,6 +631,23 @@ class DriftUnifiedReader implements UnifiedReader {
       (a, b) => (b['endedAt'] as String).compareTo(a['endedAt'] as String),
     );
     final page = recenEnded.skip(offset).take(limit).toList();
+    if (offset == 0) {
+      for (final item in page.take(3)) {
+        final detail = byId[item['missionId']];
+        if (detail == null || detail.effectiveEvidence.isEmpty) continue;
+        item['evidencePreview'] = [
+          for (final evidence in detail.effectiveEvidence.take(3))
+            {
+              'type': evidence.type.name,
+              if (evidence.content != null &&
+                  evidence.content!.trim().isNotEmpty)
+                'text': boundedText(evidence.content!.trim(), 400),
+              if (evidence.attachmentFileName != null)
+                'file': evidence.attachmentFileName,
+            },
+        ];
+      }
+    }
     final nextOffset = offset + page.length < recenEnded.length
         ? offset + page.length
         : null;
@@ -627,12 +658,17 @@ class DriftUnifiedReader implements UnifiedReader {
         'status': goal['status'],
       },
       'nodes': [
-        for (final node in nodes)
+        for (final node in nodeRows)
           {
-            'id': (node as Map)['id'],
+            'id': node['id'],
             'title': node['title'],
-            'parentNodeId': node['parentNodeId'],
-            'archivedAt': node['archivedAt'],
+            'parentNodeId': node['parent_node_id'],
+            if (node['description'] is String &&
+                (node['description'] as String).trim().isNotEmpty)
+              'description': boundedText(
+                (node['description'] as String).trim(),
+                300,
+              ),
           },
       ],
       'window': {
