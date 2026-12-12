@@ -278,6 +278,7 @@ class WindowsAssistantOverlay::Host {
     Trace("EnsureWindow url_launcher registered");
     child_ = controller_->view()->GetNativeWindow();
     SetParent(child_, window_);
+    InstallFlutterViewUiaGuard(child_);
     MoveWindow(child_, 0, 0, size, size, TRUE);
     client_ = std::make_unique<Channel>(controller_->engine()->messenger(),
         "mission_book/windows_overlay", &flutter::StandardMethodCodec::GetInstance());
@@ -948,6 +949,9 @@ class WindowsAssistantOverlay::Host {
         window_ = nullptr;
         child_ = nullptr;
         break;
+    }
+    if (ShouldSuppressUnrequestedUia(message, lparam)) {
+      return 0;
     }
     if (controller_) {
       auto handled = controller_->HandleTopLevelWindowProc(hwnd, message, wparam, lparam);

@@ -34,20 +34,15 @@ class AssistantSessionToolbar extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(width: AppMetrics.spaceSm),
+      const SizedBox(width: AppMetrics.spaceXs),
       IconButton(
         key: const Key('assistant-sidebar-new'),
         tooltip: '开启新会话',
         onPressed: onNew,
         style: IconButton.styleFrom(
-          fixedSize: const Size.square(40),
+          fixedSize: const Size.square(AppMetrics.searchFieldHeight),
           iconSize: AppMetrics.iconSm,
           padding: EdgeInsets.zero,
-          shape: const CircleBorder(),
-          backgroundColor: context.appColors.surfaceMuted,
-          disabledBackgroundColor: context.appColors.surfaceMuted.withValues(
-            alpha: .5,
-          ),
           foregroundColor: context.appColors.textSecondary,
         ),
         icon: const Icon(Icons.add_rounded),
@@ -175,12 +170,9 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
         }
       }),
       semanticsLabel: '${group.label}，${group.entries.length} 个会话',
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceMd,
-        vertical: 6,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       minHeight: _groupHeaderHeight,
-      borderRadius: 10,
+      borderRadius: AppMetrics.radiusSm,
       child: Row(
         children: [
           Icon(
@@ -251,20 +243,21 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
         enabled: entry.enabled,
         onTap: entry.onTap,
         semanticsLabel: entry.title,
-        // 与分组头保持同一套左右内边距基准，右侧操作图标与折叠箭头竖向对齐。
+        selectedColor: context.appColors.primarySoft.withValues(alpha: .65),
+        // 紧凑列表行：与分组头保持同一套左右内边距基准，激活态克制不占面积。
         padding: EdgeInsets.only(
-          left: AppMetrics.spaceMd,
-          right: hasMenu ? 7 : AppMetrics.spaceMd,
-          top: 8,
-          bottom: 8,
+          left: 10,
+          right: hasMenu ? 6 : 10,
+          top: 4,
+          bottom: 4,
         ),
         minHeight: _sessionTileHeight,
-        borderRadius: 10,
+        borderRadius: AppMetrics.radiusSm,
         child: Row(
           children: [
             Icon(
               entry.icon,
-              size: AppMetrics.iconSm,
+              size: 16,
               color: entry.selected ? colors.primary : colors.onSurfaceVariant,
             ),
             const SizedBox(width: AppMetrics.spaceSm),
@@ -277,7 +270,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                   color: entry.selected
                       ? context.appColors.primary
                       : context.appColors.textPrimary,
-                  fontWeight: entry.selected ? FontWeight.w600 : FontWeight.w400,
+                  fontWeight: entry.selected ? FontWeight.w500 : FontWeight.w400,
                 ),
               ),
             ),
@@ -303,8 +296,8 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                 iconSize: AppMetrics.iconSm,
                 style: IconButton.styleFrom(
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  minimumSize: const Size.square(28),
-                  fixedSize: const Size.square(28),
+                  minimumSize: const Size.square(26),
+                  fixedSize: const Size.square(26),
                   padding: EdgeInsets.zero,
                 ),
                 enabled: entry.enabled,
@@ -329,8 +322,8 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
   }
 }
 
-const double _groupHeaderHeight = 34.0;
-const double _sessionTileHeight = 40.0;
+const double _groupHeaderHeight = 30.0;
+const double _sessionTileHeight = 34.0;
 
 Future<void> moveAssistantConversation(
   BuildContext context,
@@ -462,9 +455,17 @@ class _AssistantRenameDialogState extends State<_AssistantRenameDialog> {
         onPressed: () => Navigator.pop(context),
         child: const Text('取消'),
       ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, _controller.text.trim()),
-        child: const Text('保存'),
+      ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _controller,
+        builder: (context, value, _) {
+          final next = value.text.trim();
+          final enabled =
+              next.isNotEmpty && next != widget.initialTitle.trim();
+          return FilledButton(
+            onPressed: enabled ? () => Navigator.pop(context, next) : null,
+            child: const Text('保存'),
+          );
+        },
       ),
     ],
   );

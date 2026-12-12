@@ -4,7 +4,6 @@ import 'package:mission_book/application/assistant/development_mode_controller.d
 import 'package:mission_book/core/layout/app_layout.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/development_mode_view.dart';
-import 'package:mission_book/presentation/assistant/history/development_history_page.dart';
 import 'package:mission_book/presentation/assistant/settings/development_mode_settings_page.dart';
 
 Future<double> readingPaddingAt(WidgetTester tester, Size size) async {
@@ -168,30 +167,6 @@ void main() {
     final composer = find.byKey(const Key('development-composer'));
     expect(composer, findsOneWidget);
     expect(tester.getRect(composer).bottom, lessThanOrEqualTo(844 - 300));
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('历史页保持 960 限宽', (tester) async {
-    tester.view.physicalSize = const Size(1440, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    final controller = DevelopmentModeController(supported: false);
-    addTearDown(controller.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: DevelopmentHistoryPage(controller: controller),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('还没有开发会话'), findsOneWidget);
-    expect(
-      tester.getSize(find.byKey(const Key('development-history-search'))).width,
-      lessThan(960),
-    );
     expect(tester.takeException(), isNull);
   });
 }

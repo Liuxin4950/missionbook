@@ -26,7 +26,6 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
-import 'package:mission_book/presentation/assistant/settings/assistant_model_picker.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_reasoning_display.dart';
 
 import '../../support/assistant_fakes.dart';
@@ -676,6 +675,9 @@ void main() {
 
     await tester.tap(find.byTooltip('模型与思考程度'));
     await tester.pumpAndSettle();
+    expect(find.text('DeepSeek Flash (Messages)'), findsNothing);
+    await tester.tap(find.text('DeepSeek Flash'));
+    await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
     await tester.tap(find.text('DeepSeek Flash (Messages)'));
     await pumpUntil(tester, () => store.profileId == 'deepseek');
@@ -702,6 +704,9 @@ void main() {
 
     await tester.tap(find.byTooltip('模型与思考程度'));
     await tester.pumpAndSettle();
+    expect(find.text('DeepSeek Flash (Messages)'), findsNothing);
+    await tester.tap(find.text('DeepSeek Flash'));
+    await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
     await tester.tap(find.text('DeepSeek Flash (Messages)'));
     await pumpUntil(tester, () => assistant.modelProfileId == 'deepseek');
@@ -709,5 +714,124 @@ void main() {
 
     expect(assistant.currentSessionId, sessionId);
     expect(store.profileId, defaultBefore);
+  });
+
+  assistantTest('模型列表在上方独立浮层反复展开收起不崩溃，下方滑杆卡片尺寸与位置不变', (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final store = MemoryAssistantSettingsStore();
+      await mount(tester, ScriptedModel([]), settingsStore: store);
+
+      final trigger = find.byTooltip('模型与思考程度');
+      // 反复快速开关外层触发器，验证无动画残态或状态崩溃。
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(trigger);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      // 奇数次为打开；此时已开关 4 次（关闭），再点一次打开。
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+
+      final reasoningCard = find.byKey(const Key('chat-reasoning-card'));
+      final listCard = find.byKey(const Key('chat-model-list-card'));
+      expect(reasoningCard, findsOneWidget);
+      expect(listCard, findsNothing);
+      final closedRect = tester.getRect(reasoningCard);
+
+      // 连续反复展开/收起上方模型列表，下方思考强度卡片尺寸与位置纹丝不动。
+      final toggleModelButton = find.descendant(
+        of: reasoningCard,
+        matching: find.text('DeepSeek Flash'),
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.tap(toggleModelButton);
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.pumpAndSettle();
+        if (i.isEven) {
+          expect(listCard, findsOneWidget);
+          final listRect = tester.getRect(listCard);
+          final reasoningRect = tester.getRect(reasoningCard);
+          expect(reasoningRect, closedRect);
+          expect(listRect.bottom, lessThan(reasoningRect.top));
+          expect(listRect.left, closeTo(reasoningRect.left, 0.5));
+          expect(listRect.right, closeTo(reasoningRect.right, 0.5));
+          expect(listRect.width, closeTo(reasoningRect.width, 0.5));
+        } else {
+          expect(listCard, findsNothing);
+          expect(tester.getRect(reasoningCard), closedRect);
+        }
+      }
+
+      // 再次展开并测试内联搜索与点选。
+      await tester.tap(toggleModelButton);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, '搜索模型...'),
+        'Messages',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('DeepSeek Flash (Messages)'), findsOneWidget);
+      await tester.tap(find.text('DeepSeek Flash (Messages)'));
+      await pumpUntil(tester, () => store.profileId == 'deepseek');
+      await tester.pumpAndSettle();
+      expect(listCard, findsNothing);
+      expect(reasoningCard, findsNothing);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  assistantTest('模型浮层在手机竖屏、极窄屏与软键盘弹出时左右齐平且不越界', (tester) async {
+    final store = MemoryAssistantSettingsStore();
+    await mount(tester, ScriptedModel([]), settingsStore: store);
+    addTearDown(tester.view.resetPadding);
+
+    final reasoningCard = find.byKey(const Key('chat-reasoning-card'));
+    final listCard = find.byKey(const Key('chat-model-list-card'));
+    final toggleModelButton = find.descendant(
+      of: reasoningCard,
+      matching: find.text('DeepSeek Flash'),
+    );
+
+    for (final scenario in [
+      (size: const Size(390, 844), keyboard: 0.0, topPadding: 44.0),
+      (size: const Size(390, 844), keyboard: 300.0, topPadding: 44.0),
+      (size: const Size(320, 568), keyboard: 0.0, topPadding: 20.0),
+    ]) {
+      tester.view.physicalSize = scenario.size;
+      tester.view.padding = FakeViewPadding(
+        top: scenario.topPadding,
+        bottom: 16,
+      );
+      tester.view.viewInsets = FakeViewPadding(bottom: scenario.keyboard);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('模型与思考程度'));
+      await tester.pumpAndSettle();
+      await tester.tap(toggleModelButton);
+      await tester.pumpAndSettle();
+
+      final listRect = tester.getRect(listCard);
+      final reasoningRect = tester.getRect(reasoningCard);
+      expect(listRect.left, closeTo(reasoningRect.left, 0.5));
+      expect(listRect.right, closeTo(reasoningRect.right, 0.5));
+      expect(listRect.width, closeTo(reasoningRect.width, 0.5));
+      expect(listRect.bottom, lessThan(reasoningRect.top));
+      expect(listRect.left, greaterThanOrEqualTo(0));
+      expect(listRect.right, lessThanOrEqualTo(scenario.size.width));
+      expect(listRect.top, greaterThanOrEqualTo(scenario.topPadding));
+      expect(
+        reasoningRect.bottom,
+        lessThanOrEqualTo(scenario.size.height - scenario.keyboard),
+      );
+      expect(tester.takeException(), isNull);
+
+      // 点击触发器收起弹层，为下一组视口尺寸做准备。
+      await tester.tap(find.byTooltip('模型与思考程度'));
+      await tester.pumpAndSettle();
+      expect(reasoningCard, findsNothing);
+    }
   });
 }

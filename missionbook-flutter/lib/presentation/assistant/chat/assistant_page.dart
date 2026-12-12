@@ -6,10 +6,12 @@ import 'package:agent_core/agent_core.dart';
 import 'package:dsh_client/dsh_client.dart' show SessionSummary;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart' as url_launcher;
 import '../../../application/assistant/assistant_controller.dart';
 
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_model_sync.dart';
+import '../../../application/assistant/development_runtime.dart';
 import '../../../application/assistant/assistant_attachment.dart';
 import '../../../application/assistant/assistant_image.dart';
 import '../../attachments/photo_capture_panel.dart';
@@ -33,8 +35,6 @@ import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 import '../../widgets/page_surface.dart';
 import '../../missions/shared/mission_phase_display.dart';
-import '../history/assistant_history_page.dart';
-import '../history/development_history_page.dart';
 import '../../../application/assistant/assistant_conversation_store.dart';
 import '../shared/assistant_conversation_label.dart';
 import '../shared/assistant_session_list.dart';
@@ -48,6 +48,7 @@ import '../settings/assistant_speech_settings_page.dart';
 import '../settings/development_mode_settings_page.dart';
 import '../workbench/development_workbench_page.dart';
 import 'development_mode_view.dart';
+import 'development_web_surface.dart';
 import '../shared/assistant_voice_status.dart';
 import '../shared/assistant_output_scroll.dart';
 import '../shared/assistant_proactive_hint_card.dart';
@@ -106,6 +107,9 @@ class _AssistantPageState extends State<AssistantPage> {
   bool _sidebarCollapsed = false;
   late final DevelopmentModeController _development = widget.development;
   final _developmentScroll = ScrollController();
+  final _developmentWebController = DevelopmentWebSurfaceController();
+  bool _developmentWebSurfaceMounted = false;
+  String? _developmentWebMountedUrl;
   String? _developmentDraftSession;
   String _lastDevelopmentStructure = '';
   bool _developmentFollowOutput = true;
@@ -411,6 +415,7 @@ class _AssistantPageState extends State<AssistantPage> {
     }
     _development.removeListener(_developmentChanged);
     _developmentScroll.removeListener(_developmentScrollChanged);
+    _developmentWebController.dispose();
     // 控制器属于应用组合根：页面关闭只保存草稿，不停止聊天页共享的 DSH。
     _developmentScroll.dispose();
     if (_recordingVoice && _voiceDraftBefore != null) {
@@ -431,8 +436,8 @@ class _AssistantPageState extends State<AssistantPage> {
     return Scaffold(
       key: _scaffoldKey,
       drawerEnableOpenDragGesture: false,
-      // 开发会话在窄屏用同一份侧栏做模态抽屉；常驻侧栏由宽度和高度共同决定。
-      drawer: _developmentModeSelected ? _buildDevelopmentDrawer() : null,
+      // 窄屏/手机端通过同一份侧栏抽屉呼出会话列表与模式切换。
+      drawer: _buildSidebarDrawer(controller),
       body: SafeArea(
         top: false,
         child: Center(
@@ -443,7 +448,10 @@ class _AssistantPageState extends State<AssistantPage> {
             // 只在结构性变化（本页 setState）时重建；会话区单独订阅。
             child: LayoutBuilder(
               builder: (context, box) {
-                final wide = _developmentModeSelected
+                final webActive = _developmentWebViewActive;
+                final wide = webActive
+                    ? false
+                    : _developmentModeSelected
                     ? _developmentSidebarFits(box.maxWidth)
                     : _useSidebar(box.maxWidth);
                 final sidebarVisible = wide && !_sidebarCollapsed;
@@ -477,21 +485,27 @@ class _AssistantPageState extends State<AssistantPage> {
                             Padding(
                               padding: EdgeInsets.fromLTRB(
                                 AppLayout.horizontalPadding(context),
+                                webActive
+                                    ? AppMetrics.spaceSm
+                                    : AppLayout.horizontalPadding(context),
                                 AppLayout.horizontalPadding(context),
-                                AppLayout.horizontalPadding(context),
-                                0,
+                                webActive ? AppMetrics.spaceXs : 0,
                               ),
                               child: LayoutBuilder(
                                 builder: (context, headerBox) => AppPageHeader(
-                                  title: _developmentModeSelected
+                                  title: webActive
+                                      ? '完整 DSH'
+                                      : _developmentModeSelected
                                       ? '开发'
                                       : controller.persona.name,
-                                  subtitle: _pageSubtitle(controller),
+                                  subtitle: webActive
+                                      ? null
+                                      : _pageSubtitle(controller),
                                   action: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      if (_developmentModeSelected && !wide)
-                                        _buildDevelopmentSidebarButton(),
+                                      if (!wide && !webActive)
+                                        _buildSidebarDrawerButton(),
                                       if (!wide || _sidebarCollapsed)
                                         _buildCompactModeMenu(),
                                       ..._activeHeaderActions(
@@ -504,9 +518,7 @@ class _AssistantPageState extends State<AssistantPage> {
                               ),
                             ),
                           Expanded(
-                            child: _developmentModeSelected
-                                ? _buildDevelopmentConversation()
-                                : _buildPlanningConversation(controller),
+                            child: _buildConversationSlot(controller),
                           ),
                         ],
                       ),
@@ -522,29 +534,32 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   /// 顶栏只占正文列；侧栏因此从屏幕顶部贯通到底部，不再出现色块接缝。
-  Widget _buildTopBar({required bool wide, required bool compactActions}) =>
-      AppTopBar(
-        title: _developmentModeSelected
-            ? (_development.currentSessionTitle ?? '开发')
-            : widget.controller.currentSessionId == null
-            ? widget.controller.persona.name
-            : widget.controller.sessionTitle,
-        // 宽屏显示左侧栏时把返回放在侧栏左上角；窄屏无侧栏时留在顶栏。
-        showBackButton: !wide,
-        // 顶栏返回与系统返回同义：手动折叠时先恢复两栏，再考虑离开。
-        onBack: _handleBack,
-        maxContentWidth: _pageMaxWidth(context),
-        actions: [
-          if (_developmentModeSelected && (!wide || _sidebarCollapsed))
-            _buildDevelopmentSidebarButton(),
-          // 常驻侧栏已经包含模式切换。
-          if (!wide || _sidebarCollapsed) _buildCompactModeMenu(),
-          ..._activeHeaderActions(
-            showNew: !wide || _sidebarCollapsed,
-            compact: compactActions,
-          ),
-        ],
-      );
+  Widget _buildTopBar({required bool wide, required bool compactActions}) {
+    final webActive = _developmentWebViewActive;
+    return AppTopBar(
+      title: webActive
+          ? '完整 DSH'
+          : _developmentModeSelected
+          ? (_development.currentSessionTitle ?? '开发')
+          : widget.controller.currentSessionId == null
+          ? widget.controller.persona.name
+          : widget.controller.sessionTitle,
+      // 宽屏显示左侧栏时把返回放在侧栏左上角；窄屏或完整 DSH 视图留在顶栏。
+      showBackButton: !wide,
+      // 顶栏返回与系统返回同义：手动折叠时先恢复两栏，再考虑离开。
+      onBack: _handleBack,
+      maxContentWidth: _pageMaxWidth(context),
+      actions: [
+        if (!wide && !webActive) _buildSidebarDrawerButton(),
+        // 常驻侧栏已经包含模式切换；完整 DSH 视图收起侧栏后通过顶栏保留切换入口。
+        if (!wide || _sidebarCollapsed) _buildCompactModeMenu(),
+        ..._activeHeaderActions(
+          showNew: !wide || _sidebarCollapsed,
+          compact: compactActions,
+        ),
+      ],
+    );
+  }
 
   Widget _pageSubtitle(AssistantController controller) {
     final text = _developmentModeSelected
@@ -683,62 +698,128 @@ class _AssistantPageState extends State<AssistantPage> {
             AppMetrics.spaceMd,
             AppMetrics.spaceXl,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: AppMetrics.touchTargetMin,
-                child: Row(
-                  children: [
-                    if (widget.showBack) AppBackButton(onPressed: _handleBack),
-                    const Spacer(),
-                    IconButton(
-                      key: const Key('assistant-sidebar-collapse'),
-                      tooltip: '收起会话侧栏',
-                      onPressed: () => setState(() => _sidebarCollapsed = true),
-                      style: IconButton.styleFrom(
-                        fixedSize: const Size.square(40),
-                        padding: EdgeInsets.zero,
-                        shape: const CircleBorder(),
-                        backgroundColor: appColors.surfaceMuted,
-                        foregroundColor: appColors.textSecondary,
-                      ),
-                      icon: const Icon(
-                        Icons.keyboard_double_arrow_left_rounded,
-                        size: AppMetrics.iconMd,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: AppMetrics.spaceXs),
-              SizedBox(
-                height: AppMetrics.touchTargetMin,
-                child: _buildModePill(),
-              ),
-              const SizedBox(height: AppMetrics.spaceMd),
-              if (_developmentModeSelected)
-                Expanded(child: _buildDevelopmentSidebarContent())
-              else ...[
-                AssistantSessionToolbar(
-                  search: _sidebarSearch,
-                  searchKey: const Key('assistant-sidebar-search-input'),
-                  onNew: controller.isBusy ? null : _newSession,
-                ),
-                const SizedBox(height: AppMetrics.spaceSm),
-                Expanded(
-                  child: ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _sidebarSearch,
-                    builder: (context, value, _) =>
-                        _sidebarConversations(controller, value.text),
-                  ),
-                ),
-              ],
-            ],
-          ),
+          child: _buildSidebarBody(controller, inDrawer: false),
         ),
       ),
     );
+  }
+
+  Widget _buildSidebarDrawer(AssistantController controller) {
+    final appColors = context.appColors;
+    final width = (MediaQuery.sizeOf(context).width * .84).clamp(272.0, 340.0);
+    return Drawer(
+      key: const Key('assistant-sidebar-drawer'),
+      width: width,
+      backgroundColor: appColors.card,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppMetrics.spaceMd,
+            12,
+            AppMetrics.spaceMd,
+            AppMetrics.spaceXl,
+          ),
+          child: _buildSidebarBody(controller, inDrawer: true),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSidebarBody(
+    AssistantController controller, {
+    required bool inDrawer,
+  }) {
+    final appColors = context.appColors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 40,
+          child: Row(
+            children: [
+              if (!inDrawer && widget.showBack)
+                _buildSidebarBackButton(appColors),
+              if (inDrawer)
+                Padding(
+                  padding: const EdgeInsets.only(left: AppMetrics.spaceXs),
+                  child: Text(
+                    '会话',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              const Spacer(),
+              IconButton(
+                key: Key(
+                  inDrawer
+                      ? 'assistant-sidebar-drawer-close'
+                      : 'assistant-sidebar-collapse',
+                ),
+                tooltip: '收起会话侧栏',
+                onPressed: inDrawer
+                    ? _closeSidebarDrawer
+                    : () => setState(() => _sidebarCollapsed = true),
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(36),
+                  padding: EdgeInsets.zero,
+                  foregroundColor: appColors.textSecondary,
+                ),
+                icon: const Icon(
+                  Icons.keyboard_double_arrow_left_rounded,
+                  size: AppMetrics.iconMd,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppMetrics.spaceXs),
+        SizedBox(height: AppMetrics.touchTargetMin, child: _buildModePill()),
+        const SizedBox(height: AppMetrics.spaceMd),
+        if (_developmentModeSelected)
+          Expanded(child: _buildDevelopmentSidebarContent(closeDrawer: inDrawer))
+        else ...[
+          AssistantSessionToolbar(
+            search: _sidebarSearch,
+            searchKey: const Key('assistant-sidebar-search-input'),
+            onNew: controller.isBusy
+                ? null
+                : () {
+                    if (inDrawer) _closeSidebarDrawer();
+                    unawaited(_newSession());
+                  },
+          ),
+          const SizedBox(height: AppMetrics.spaceSm),
+          Expanded(
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _sidebarSearch,
+              builder: (context, value, _) => _sidebarConversations(
+                controller,
+                value.text,
+                closeDrawer: inDrawer,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSidebarDrawerButton() => IconButton(
+    key: const Key('assistant-sidebar-open'),
+    tooltip: '会话侧栏',
+    onPressed: _openSidebarDrawer,
+    icon: const Icon(Icons.menu_open_rounded),
+  );
+
+  void _openSidebarDrawer() {
+    _inputFocus.unfocus();
+    _scaffoldKey.currentState?.openDrawer();
+  }
+
+  void _closeSidebarDrawer() {
+    final scaffold = _scaffoldKey.currentState;
+    if (scaffold != null && scaffold.isDrawerOpen) scaffold.closeDrawer();
   }
 
   Widget _buildModePill() {
@@ -747,9 +828,9 @@ class _AssistantPageState extends State<AssistantPage> {
     final appColors = context.appColors;
     final scaler = MediaQuery.textScalerOf(context);
     const inset = AppMetrics.spaceXs;
-    const verticalInset = AppMetrics.spaceSm;
+    const verticalInset = 7.0;
     final track = appColors.surfaceMuted;
-    final selection = appColors.primarySoft;
+    final selection = appColors.card;
     final hoveredLabel = Color.alphaBlend(
       colors.onSurface.withValues(alpha: .4),
       colors.onSurfaceVariant,
@@ -842,7 +923,16 @@ class _AssistantPageState extends State<AssistantPage> {
                         child: DecoratedBox(
                           decoration: ShapeDecoration(
                             color: selection,
-                            shape: const StadiumBorder(),
+                            shape: StadiumBorder(
+                              side: BorderSide(color: appColors.hairline),
+                            ),
+                            shadows: [
+                              BoxShadow(
+                                color: appColors.shadow.withValues(alpha: .08),
+                                blurRadius: 4,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
                           ),
                           child: const SizedBox.expand(),
                         ),
@@ -934,7 +1024,11 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
-  Widget _sidebarConversations(AssistantController controller, String query) {
+  Widget _sidebarConversations(
+    AssistantController controller,
+    String query, {
+    bool closeDrawer = false,
+  }) {
     final conversations = controller.conversations
         .where((item) => assistantConversationMatches(item, query))
         .toList();
@@ -953,7 +1047,10 @@ class _AssistantPageState extends State<AssistantPage> {
             label: group.key ?? '未分组会话',
             onNew: group.key == null || controller.isBusy
                 ? null
-                : () => _newSession(folderName: group.key),
+                : () {
+                    if (closeDrawer) _closeSidebarDrawer();
+                    unawaited(_newSession(folderName: group.key));
+                  },
             entries: [
               for (final item in group.value)
                 AssistantSessionEntry(
@@ -964,7 +1061,10 @@ class _AssistantPageState extends State<AssistantPage> {
                   enabled: !controller.isBusy,
                   onTap: controller.isBusy
                       ? null
-                      : () => _selectConversation(item.id),
+                      : () {
+                          if (closeDrawer) _closeSidebarDrawer();
+                          unawaited(_selectConversation(item.id));
+                        },
                   onMove: () =>
                       moveAssistantConversation(context, controller, item),
                   onRename: () => _renameConversation(item),
@@ -1042,42 +1142,72 @@ class _AssistantPageState extends State<AssistantPage> {
     return width >= AppLayout.assistantSidebarBreakpoint * textScale;
   }
 
-  Widget _buildCollapsedSidebar() => DecoratedBox(
-    key: const Key('assistant-sidebar-collapsed'),
-    decoration: BoxDecoration(
-      color: context.appColors.surfaceMuted,
-      border: Border(
-        right: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-      ),
+  Widget _buildSidebarBackButton(AppColors appColors) => IconButton(
+    tooltip: '返回',
+    onPressed: _handleBack,
+    style: IconButton.styleFrom(
+      fixedSize: const Size.square(36),
+      padding: EdgeInsets.zero,
+      foregroundColor: appColors.textSecondary,
     ),
-    child: SafeArea(
-      top: true,
-      bottom: false,
-      child: Column(
-        children: [
-          if (widget.showBack) AppBackButton(onPressed: _handleBack),
-          IconButton(
-            key: const Key('assistant-sidebar-expand'),
-            tooltip: '展开会话侧栏',
-            onPressed: () => setState(() => _sidebarCollapsed = false),
-            icon: const Icon(Icons.keyboard_double_arrow_right_rounded),
-          ),
-          const Divider(height: AppMetrics.spaceMd),
-          Icon(
-            _developmentModeSelected
-                ? Icons.code_rounded
-                : Icons.route_outlined,
-            size: AppMetrics.iconMd,
-            color: context.appColors.primary,
-          ),
-        ],
-      ),
-    ),
+    icon: const Icon(Icons.arrow_back_rounded, size: AppMetrics.iconMd),
   );
 
+  Widget _buildCollapsedSidebar() {
+    final appColors = context.appColors;
+    return DecoratedBox(
+      key: const Key('assistant-sidebar-collapsed'),
+      decoration: BoxDecoration(
+        color: appColors.card,
+        border: Border(
+          right: BorderSide(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: true,
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+          child: Column(
+            children: [
+              if (widget.showBack) _buildSidebarBackButton(appColors),
+              const SizedBox(height: AppMetrics.spaceXs),
+              IconButton(
+                key: const Key('assistant-sidebar-expand'),
+                tooltip: '展开会话侧栏',
+                onPressed: () => setState(() => _sidebarCollapsed = false),
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(36),
+                  padding: EdgeInsets.zero,
+                  foregroundColor: appColors.textSecondary,
+                ),
+                icon: const Icon(
+                  Icons.keyboard_double_arrow_right_rounded,
+                  size: AppMetrics.iconMd,
+                ),
+              ),
+              const Divider(height: AppMetrics.spaceLg),
+              Icon(
+                _developmentModeSelected
+                    ? Icons.code_rounded
+                    : Icons.route_outlined,
+                size: AppMetrics.iconMd,
+                color: appColors.primary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 整窗呈现时与其他页面一样铺满工作区；并排右栏保留助手阅读限宽。
-  double _pageMaxWidth(BuildContext context) =>
-      pageContentMaxWidth(context, _contentWidth);
+  /// 完整 DSH 官方界面自带侧栏与工作区，始终占满可用宽度。
+  double _pageMaxWidth(BuildContext context) => _developmentWebViewActive
+      ? double.infinity
+      : pageContentMaxWidth(context, _contentWidth);
 
   /// 会话侧栏按页面宽度自适应；比例缩放最小/最大宽，但保留可用范围。
   double _sidebarWidth(double availableWidth) {
@@ -1305,12 +1435,6 @@ class _AssistantPageState extends State<AssistantPage> {
           onPressed: widget.controller.isBusy ? null : _newSession,
           icon: const Icon(Icons.add_comment_outlined),
         ),
-      IconButton(
-        key: const Key('assistant-history'),
-        tooltip: '会话历史',
-        onPressed: widget.controller.isBusy ? null : _openHistory,
-        icon: const Icon(Icons.history_outlined),
-      ),
       IconButton(
         key: const Key('assistant-settings'),
         tooltip: '助手设置',
@@ -1577,8 +1701,22 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
-  /// 顶栏返回：当前宽度能分栏且当前页在全屏时优先还原分栏。
+  /// 顶栏返回：完整 DSH 视图下优先网页后退；否则先还原分栏再退出。
   void _handleBack() {
+    if (_developmentWebViewActive) {
+      unawaited(_handleBackWithWebView());
+      return;
+    }
+    _performNativeBack();
+  }
+
+  Future<void> _handleBackWithWebView() async {
+    final wentBack = await _developmentWebController.goBack();
+    if (!mounted || wentBack) return;
+    _performNativeBack();
+  }
+
+  void _performNativeBack() {
     final pane = DetailPaneScope.maybeOf(context);
     if (pane != null &&
         pane.isPaneFullScreen &&
@@ -1589,16 +1727,6 @@ class _AssistantPageState extends State<AssistantPage> {
       return;
     }
     Navigator.of(context).maybePop();
-  }
-
-  Future<void> _openHistory() async {
-    await _cancelVoiceInput();
-    if (!mounted) return;
-    await openDetailPane<void>(
-      context,
-      label: '会话历史',
-      builder: (_) => AssistantHistoryPage(controller: widget.controller),
-    );
   }
 
   Future<void> _openModelSettings() async {

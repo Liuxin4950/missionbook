@@ -109,6 +109,7 @@ class _DevelopmentModeSettingsPageState
                       if (_controller.supportsBackendSelection)
                         _section(context, '运行方式', _runtimeCard(context)),
                       _section(context, '本机环境', _environmentCard(context)),
+                      _section(context, '界面与模型同步', _modelAndViewCard(context)),
                       _section(context, '开发工作台', _workbenchCard(context)),
                       _section(context, '环境版本', _versionCard(context)),
                       _section(context, '开发权限', _permissionCard(context)),
@@ -617,12 +618,79 @@ title: '插件与技能工作台',
     );
   }
 
+  Widget _modelAndViewCard(BuildContext context) {
+    final syncEnabled = _controller.syncModelsToDsh;
+    final viewMode = _controller.viewMode;
+    return AppSectionCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppSettingsRow(
+            key: const Key('development-sync-models-row'),
+            icon: Icons.sync_rounded,
+            title: '自动同步助手模型到 DSH',
+            subtitle: syncEnabled
+                ? '开启时自动把助手设置中的模型与 Key 写入 DSH（以 mb- 路由隔离）。'
+                : '已关闭，不再向 DSH 写入模型或 Key，由 DSH 自身「设置 → 模型」管理。',
+            trailing: Switch.adaptive(
+              key: const Key('development-sync-models-switch'),
+              value: syncEnabled,
+              onChanged: (value) =>
+                  unawaited(_controller.setSyncModelsToDsh(value)),
+            ),
+            onTap: () =>
+                unawaited(_controller.setSyncModelsToDsh(!syncEnabled)),
+          ),
+          const Divider(height: 1),
+          AppSettingsRow(
+            key: const Key('development-view-mode-native'),
+            icon: Icons.view_compact_alt_outlined,
+            title: DevelopmentViewMode.native.label,
+            subtitle: DevelopmentViewMode.native.description,
+            trailing: viewMode == DevelopmentViewMode.native
+                ? Icon(
+                    Icons.check_circle_rounded,
+                    color: context.appColors.primary,
+                  )
+                : null,
+            onTap: viewMode == DevelopmentViewMode.native
+                ? null
+                : () => unawaited(
+                    _controller.setViewMode(DevelopmentViewMode.native),
+                  ),
+          ),
+          const Divider(height: 1),
+          AppSettingsRow(
+            key: const Key('development-view-mode-web'),
+            icon: Icons.web_asset_rounded,
+            title: DevelopmentViewMode.web.label,
+            subtitle: _controller.supportsEmbeddedWebView
+                ? DevelopmentViewMode.web.description
+                : '${DevelopmentViewMode.web.description}（当前平台将通过系统浏览器打开）',
+            trailing: viewMode == DevelopmentViewMode.web
+                ? Icon(
+                    Icons.check_circle_rounded,
+                    color: context.appColors.primary,
+                  )
+                : null,
+            onTap: viewMode == DevelopmentViewMode.web
+                ? null
+                : () => unawaited(
+                    _controller.setViewMode(DevelopmentViewMode.web),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _notesCard(BuildContext context) => AppSectionCard(
     padding: const EdgeInsets.all(AppMetrics.spaceMd),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('模型与 Key 继续在助手设置中配置，不会在聊天里显示 Key。'),
+        const Text('开启「自动同步助手模型到 DSH」时，助手设置中的模型与 Key 会同步给 DSH 且不会在聊天中明文显示；关闭后可在完整 DSH 中独立管理。'),
         const SizedBox(height: AppMetrics.spaceSm),
         Text(
           _controller.isWindowsNative

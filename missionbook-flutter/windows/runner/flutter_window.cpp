@@ -88,6 +88,7 @@ bool FlutterWindow::OnCreate() {
     }
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  InstallFlutterViewUiaGuard(flutter_controller_->view()->GetNativeWindow());
   system_tray_ = std::make_unique<WindowsSystemTray>(
       GetHandle(), kMissionBookActivateMessage);
 
@@ -122,6 +123,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.
+  if (ShouldSuppressUnrequestedUia(message, lparam)) {
+    return 0;
+  }
   if (flutter_controller_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,

@@ -55,7 +55,35 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+# Ensure NuGet CLI is available for flutter_inappwebview_windows (WebView2).
+find_program(NUGET nuget)
+if(NOT NUGET)
+  set(_MISSIONBOOK_NUGET "${CMAKE_BINARY_DIR}/tools/nuget.exe")
+  if(NOT EXISTS "${_MISSIONBOOK_NUGET}")
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/tools")
+    message(STATUS "Downloading NuGet CLI for Windows WebView2 build...")
+    file(DOWNLOAD
+      "https://dist.nuget.org/win-x86-commandline/latest/nuget.exe"
+      "${_MISSIONBOOK_NUGET}"
+      TLS_VERIFY ON
+      STATUS _NUGET_DOWNLOAD_STATUS)
+    list(GET _NUGET_DOWNLOAD_STATUS 0 _NUGET_STATUS_CODE)
+    if(NOT _NUGET_STATUS_CODE EQUAL 0)
+      file(REMOVE "${_MISSIONBOOK_NUGET}")
+      message(FATAL_ERROR "Failed to download nuget.exe: ${_NUGET_DOWNLOAD_STATUS}")
+    endif()
+  endif()
+  set(NUGET "${_MISSIONBOOK_NUGET}" CACHE FILEPATH "Path to NuGet CLI" FORCE)
+endif()
 include(flutter/generated_plugins.cmake)
+
+# Visual Studio 2026 (MSVC 14.51+) deprecates <experimental/coroutine> used by
+# flutter_inappwebview_windows 0.6.0's WIL headers; silence STL1011 for that target.
+if(TARGET flutter_inappwebview_windows_plugin)
+  target_compile_definitions(flutter_inappwebview_windows_plugin PRIVATE
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+  )
+endif()
 
 
 # === Installation ===

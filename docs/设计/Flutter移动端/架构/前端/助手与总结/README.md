@@ -117,6 +117,16 @@
 - 「使用技能」把 `/名称 ` 填入当前开发输入框，不自动发送；「新建项目技能」只把 `.dsh/skills/<名称>/SKILL.md` 的结构化模板填入输入框，由 Agent 在审批下创建。App 不修改 DSH 安装目录、插件源码或技能文件。
 - 工作台独立读取 Bundle、Loader 插件和当前会话技能，某项端点失败只影响对应列表。技能预览同时检查 `stat`、`readBytes` 和当前技能清单；切换会话后丢弃迟到的正文。聊天入口将调用前缀补到原开发草稿前，设置入口可复制前缀。
 
+### 双视图承载与模型同步开关
+
+- 开发模式提供两种视图模式（`DevelopmentViewMode { native, web }`），偏好写入开发安全存储：
+  - `native`（精简视图）：现有 Flutter 原生开发会话与工作台，适合手机竖屏与轻量交互。
+  - `web`（完整 DSH）：直接通过原生 WebView 容器（Windows 端使用 `flutter_inappwebview_windows` / Edge WebView2，数据目录隔离在 `development_runtime/webview2_data`）加载本机 `dsh web` 返回的带令牌回环地址 `webLaunchUrl`，100% 承接官方 `+` 菜单、`/` 插件注册指令、智能体团队协作、插件市场、右侧文件/终端/预览等完整生态，不因 DSH 升级（如 `0.3.x`）而受限于 `dsh_client` 端点映射。
+- 顶栏保留返回与模式切换入口，并提供「完整 DSH / 精简视图」一键切换（切入完整 DSH 后自动收起 MissionBook 左侧会话栏避免双侧栏嵌套，并用 `IndexedStack` 保活已挂载的 WebView 实例）；同时提供「刷新」与「在外部浏览器打开」快捷动作。同源回环导航留在内嵌视图，外链转系统浏览器。
+- 承载实现：Windows 用 Edge WebView2（`flutter_inappwebview_windows`）；Android 用自有原生 `android.webkit.WebView` PlatformView（[DevelopmentWebView.kt](../../../../android/app/src/main/kotlin/chat/liuxin/mission_book/DevelopmentWebView.kt)，视图类型 `mission_book/development_web_view`），文件上传走 `onShowFileChooser → MainActivity.openWebFileChooser`，`blob:`/`data:`/同源下载落 cache 后经系统「另存为」保存；返回键优先 `goBack`。WebView 在 `dsh web` 运行期间用 `IndexedStack` 保活，快速切换视图不重建实例；视图偏好落盘合并为只写最新快照。
+- Windows 稳定性：Flutter 3.47.7 引擎在外部 UI Automation 探测（`WM_GETOBJECT` → `accHitTest` → `FlutterPlatformNodeDelegateWindows::HitTestSync`）与快速界面切换并发时会空指针崩溃（崩溃转储已定位）。runner 的 `ShouldSuppressUnrequestedUia`（[utils.cpp](../../../../windows/runner/utils.cpp)）在系统未开启屏幕阅读器时拦截该类探测，主窗口、悬浮球窗口及 FLUTTERVIEW 子窗口均已接入；开启屏幕阅读器时放行。
+- `DevelopmentModeSettings.syncModelsToDsh`（默认开启）可在开发模式设置页开关：开启时沿用 `mb-` 路由自动同步助手共享模型与凭据；关闭后停止向 DSH 写入模型与 Key，完全交由 DSH 自身「设置 → 模型」管理。
+
 ### 验证范围
 
 - `flutter analyze` 无问题；助手应用层与表现层 450 项测试通过；dsh_client 相关 4 个测试文件 34 通过、1 跳过；Kotlin 单元测试通过（chroot planner 14、RootProbe 8、安装事务）。

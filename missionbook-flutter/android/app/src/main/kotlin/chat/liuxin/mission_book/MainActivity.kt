@@ -11,6 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -36,6 +39,8 @@ class MainActivity : FlutterActivity() {
 
     private var pendingBackupResult: MethodChannel.Result? = null
     private var pendingBackupFile: File? = null
+    private var pendingWebDownloadFile: File? = null
+    private var pendingWebFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingFileResult: MethodChannel.Result? = null
     private var pendingFileLimit = MAX_ATTACHMENT_BYTES
     private var pendingOverlayResult: MethodChannel.Result? = null
@@ -356,9 +361,13 @@ class MainActivity : FlutterActivity() {
             FILE_SELECTOR_CHANNEL,
         )
         fileSelectorChannel?.setMethodCallHandler(::handleFileSelectorCall)
+        DevelopmentWebViewHost.register(flutterEngine, this)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        pendingWebFileCallback?.onReceiveValue(null)
+        pendingWebFileCallback = null
+        DevelopmentWebViewHost.detach(this)
         deviceChannel?.setMethodCallHandler(null)
         deviceChannel = null
         AssistantWorkspaceHost.restoreDeviceChannel()
@@ -519,6 +528,61 @@ class MainActivity : FlutterActivity() {
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
     }
 
+    internal fun openWebFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        params: WebChromeClient.FileChooserParams?,
+    ) {
+        // Android WebView 要求每次 onShowFileChooser 都必须最终回调 onReceiveValue，
+        // 否则后续点击上传文件按钮会静默失效。
+        pendingWebFileCallback?.onReceiveValue(null)
+        pendingWebFileCallback = callback
+        val multiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val acceptTypes = params?.acceptTypes
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?: emptyList()
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+            type = if (acceptTypes.size == 1 && acceptTypes.first().contains('/')) {
+                acceptTypes.first()
+            } else {
+                "*/*"
+            }
+            val mimeFilters = acceptTypes.filter { it.contains('/') }
+            if (mimeFilters.size > 1) {
+                putExtra(Intent.EXTRA_MIME_TYPES, mimeFilters.toTypedArray())
+            }
+        }
+        try {
+            startActivityForResult(intent, WEB_FILE_CHOOSER_REQUEST_CODE)
+        } catch (_: Exception) {
+            pendingWebFileCallback = null
+            callback.onReceiveValue(null)
+        }
+    }
+
+    internal fun saveWebDownload(
+        sourceFile: File,
+        displayName: String,
+        mimeType: String,
+    ) {
+        pendingWebDownloadFile?.delete()
+        pendingWebDownloadFile = sourceFile
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, displayName)
+        }
+        try {
+            startActivityForResult(intent, SAVE_WEB_DOWNLOAD_REQUEST_CODE)
+        } catch (_: Exception) {
+            pendingWebDownloadFile = null
+            sourceFile.delete()
+        }
+    }
+
     private fun handleFileSelectorCall(call: MethodCall, result: MethodChannel.Result) {
         if (call.method != "openFile") {
             result.notImplemented()
@@ -553,6 +617,44 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == WEB_FILE_CHOOSER_REQUEST_CODE) {
+            val callback = pendingWebFileCallback ?: return
+            pendingWebFileCallback = null
+            if (resultCode != Activity.RESULT_OK) {
+                callback.onReceiveValue(null)
+                return
+            }
+            val uris = data?.clipData?.let { clip ->
+                (0 until clip.itemCount).map { clip.getItemAt(it).uri }
+            } ?: listOfNotNull(data?.data)
+            callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+            return
+        }
+        if (requestCode == SAVE_WEB_DOWNLOAD_REQUEST_CODE) {
+            val source = pendingWebDownloadFile
+            pendingWebDownloadFile = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null || source == null) {
+                source?.delete()
+                return
+            }
+            val uri = data.data!!
+            fileCopyExecutor.execute {
+                val savedName = runCatching {
+                    source.inputStream().use { input ->
+                        requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    queryDisplayName(uri) ?: "文件"
+                }.getOrNull()
+                source.delete()
+                runOnUiThread {
+                    val toast = if (savedName != null) "已保存：$savedName" else "保存失败"
+                    Toast.makeText(this, toast, Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
         if (requestCode == OVERLAY_PERMISSION_REQUEST_CODE) {
             val result = pendingOverlayResult ?: return
             pendingOverlayResult = null
@@ -727,6 +829,10 @@ class MainActivity : FlutterActivity() {
         File(cacheDir, "mission_book_file_selector")
 
     override fun onDestroy() {
+        pendingWebFileCallback?.onReceiveValue(null)
+        pendingWebFileCallback = null
+        pendingWebDownloadFile?.delete()
+        pendingWebDownloadFile = null
         // Activity 销毁后不再有 Flutter 引擎接收结果；中断排队任务并释放线程。
         developmentRuntimeExecutor.shutdownNow()
         fileCopyExecutor.shutdown()
@@ -759,6 +865,8 @@ class MainActivity : FlutterActivity() {
         const val OPEN_FILE_REQUEST_CODE = 43021
         const val SAVE_BACKUP_REQUEST_CODE = 43022
         const val OVERLAY_PERMISSION_REQUEST_CODE = 43023
+        const val WEB_FILE_CHOOSER_REQUEST_CODE = 43024
+        const val SAVE_WEB_DOWNLOAD_REQUEST_CODE = 43025
         const val ASSISTANT_OVERLAY_CHANNEL = "mission_book/assistant_overlay"
         const val EXTRA_OPEN_ASSISTANT = "assistant_overlay_open"
         private const val EXTRA_ASSISTANT_MISSION = "assistant_mission_id"

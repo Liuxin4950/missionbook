@@ -1,5 +1,6 @@
 #include "utils.h"
 
+#include <commctrl.h>
 #include <flutter_windows.h>
 #include <io.h>
 #include <stdio.h>
@@ -7,6 +8,50 @@
 
 #include <iostream>
 #include <string>
+
+namespace {
+constexpr UINT_PTR kFlutterViewUiaGuardSubclassId = 0x4D425549;  // 'MBUI'
+constexpr LONG kUiaRootObjectId = -25;
+
+LRESULT CALLBACK FlutterViewUiaGuardProc(HWND hwnd,
+                                         UINT message,
+                                         WPARAM wparam,
+                                         LPARAM lparam,
+                                         UINT_PTR subclass_id,
+                                         DWORD_PTR /* ref_data */) {
+  if (ShouldSuppressUnrequestedUia(message, lparam)) {
+    return 0;
+  }
+  if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(hwnd, FlutterViewUiaGuardProc, subclass_id);
+  }
+  return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+}  // namespace
+
+bool ShouldSuppressUnrequestedUia(UINT message, LPARAM lparam) {
+  if (message != WM_GETOBJECT) {
+    return false;
+  }
+  const LONG object_id = static_cast<LONG>(lparam);
+  if (object_id != static_cast<LONG>(OBJID_CLIENT) &&
+      object_id != kUiaRootObjectId) {
+    return false;
+  }
+  BOOL screen_reader = FALSE;
+  if (!SystemParametersInfoW(SPI_GETSCREENREADER, 0, &screen_reader, 0)) {
+    return true;
+  }
+  return !screen_reader;
+}
+
+void InstallFlutterViewUiaGuard(HWND flutter_view_hwnd) {
+  if (!flutter_view_hwnd || !IsWindow(flutter_view_hwnd)) {
+    return;
+  }
+  SetWindowSubclass(flutter_view_hwnd, FlutterViewUiaGuardProc,
+                    kFlutterViewUiaGuardSubclassId, 0);
+}
 
 void AppendDebugLog(const std::string& message) {
   wchar_t directory[MAX_PATH]{};

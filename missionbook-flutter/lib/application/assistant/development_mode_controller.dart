@@ -112,6 +112,7 @@ class DevelopmentModeController extends ChangeNotifier {
   int _workbenchGeneration = 0;
 
   String? _currentSessionId;
+  String? _launchUrl;
   Workspace? _preferredWorkspace;
   DevelopmentModelConfig? _modelConfig;
   ModelSelection? _activeModelSelection;
@@ -172,6 +173,28 @@ class DevelopmentModeController extends ChangeNotifier {
       _runtime.hostKind == DevelopmentRuntimeHostKind.windowsNative;
 
   bool get supportsBackendSelection => _runtime.supportsBackendSelection;
+
+  /// 当前平台是否支持应用内嵌完整 DSH WebView（支持 Windows WebView2 与 Android 原生 WebView）。
+  bool get supportsEmbeddedWebView =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.windows);
+
+  /// 是否自动把 MissionBook 助手配置的模型与 Key 同步到 DSH。
+  bool get syncModelsToDsh => _settings.syncModelsToDsh;
+
+  /// 开发模式当前选择的视图形态（精简原生视图 / 完整 DSH 官方界面）。
+  DevelopmentViewMode get viewMode => _settings.viewMode;
+
+  /// 本机 `dsh web` 的已认证回环入口（仅内存持有，不落盘、不写入诊断日志）。
+  String? get webLaunchUrl {
+    final candidate = (_launchUrl ?? _runtimeStatus.launchUrl)?.trim();
+    if (candidate == null || candidate.isEmpty) return null;
+    return candidate;
+  }
+
+  /// 本机 DSH Web 界面已可打开：进程已运行且拿到了带令牌的回环地址。
+  bool get webReady => runtimeRunning && webLaunchUrl != null;
 
   bool get loading => _loading;
   bool get activating => _activating;
@@ -351,7 +374,14 @@ class DevelopmentModeController extends ChangeNotifier {
   ProviderModel? get _selectedModel =>
       _modelConfig == null ? null : _targetModel(_modelConfig!);
 
-  String get modelDisplayName => _selectedModel?.label ?? '未选择模型';
+  String get modelDisplayName {
+    if (!_settings.syncModelsToDsh) {
+      final hostModel = _activeModelSelection?.model.trim();
+      if (hostModel != null && hostModel.isNotEmpty) return hostModel;
+      return '由 DSH 管理';
+    }
+    return _selectedModel?.label ?? '未选择模型';
+  }
   String? get selectedProfileId => _selectedModel?.profileId;
 
   bool get canChangeModel =>
@@ -755,7 +785,8 @@ class DevelopmentModeController extends ChangeNotifier {
     _error = null;
     _notify();
     try {
-      await _runtime.start(backend: _settings.backend);
+      final launchUrl = await _runtime.start(backend: _settings.backend);
+      _launchUrl = launchUrl;
       _runtimeStartedByController = true;
       await _refreshStatusQuiet();
     } catch (error) {
@@ -787,10 +818,12 @@ class DevelopmentModeController extends ChangeNotifier {
       launchUrl = await _runtime.start(backend: _settings.backend);
       _runtimeStartedByController = true;
       if (generation != _connectionGeneration || _disposed) return;
+      _launchUrl = launchUrl;
       _runtimeStatus = _runtimeStatus.copyWith(
         backend: _settings.backend,
         installed: true,
         running: true,
+        launchUrl: launchUrl,
       );
     } catch (error) {
       if (generation != _connectionGeneration || _disposed) return;
@@ -1596,6 +1629,34 @@ class DevelopmentModeController extends ChangeNotifier {
     _notify();
   }
 
+  /// 开关「自动同步助手模型到 DSH」。
+  /// 关闭后停止写入 `mb-*` provider/凭据，由 DSH 自身独立管理模型与 Key；
+  /// 重新开启且已连接时立即触发一次模型同步。
+  Future<void> setSyncModelsToDsh(bool enabled) async {
+    if (_disposed || _settings.syncModelsToDsh == enabled) return;
+    _settings = _settings.copyWith(syncModelsToDsh: enabled);
+    if (!enabled) {
+      _modelWarning = null;
+      _modelsDirty = false;
+    } else {
+      _modelsDirty = true;
+      _providersSynced = false;
+    }
+    _notify();
+    await _saveSettingsQuiet();
+    if (enabled && _client != null && !_disposed) {
+      await _syncModels();
+    }
+  }
+
+  /// 切换开发模式展示视图（精简原生视图 / 完整 DSH 官方界面）并记住本机偏好。
+  Future<void> setViewMode(DevelopmentViewMode mode) async {
+    if (_disposed || _settings.viewMode == mode) return;
+    _settings = _settings.copyWith(viewMode: mode);
+    _notify();
+    await _saveSettingsQuiet();
+  }
+
   Future<void> selectModel(String profileId) => _changeModel(profileId);
 
   Future<void> selectReasoningEffort(String effort) async {
@@ -1607,6 +1668,9 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> _changeModel(String profileId, {String? effort}) async {
+    if (!_settings.syncModelsToDsh) {
+      throw StateError('已关闭自动同步模型到 DSH，请在完整 DSH 界面中切换模型，或在开发模式设置中开启同步');
+    }
     if (!canChangeModel) throw StateError('请等待开发会话空闲后再切换模型或思考档位');
     final model = _modelConfig?.modelOfProfile(profileId);
     if (model == null) throw StateError('模型不在当前共享配置中');
@@ -1675,6 +1739,7 @@ class DevelopmentModeController extends ChangeNotifier {
       // 再尝试一次，避免孤儿进程失去清理入口。
       if (stopped || !_runtimeStatus.running) {
         _runtimeStartedByController = false;
+        _launchUrl = null;
       }
     } else {
       await _refreshStatusQuiet();
@@ -1723,12 +1788,18 @@ class DevelopmentModeController extends ChangeNotifier {
       }
       final hadClient = _client != null;
       if (!status.running) {
+        _launchUrl = null;
         if (hadClient) await _closeClientOnly();
         await _connect();
-      } else if (!hadClient) {
-        await _connect();
-      } else if (_modelsDirty) {
-        await _syncModels();
+      } else {
+        if (status.launchUrl != null && status.launchUrl!.trim().isNotEmpty) {
+          _launchUrl = status.launchUrl;
+        }
+        if (!hadClient) {
+          await _connect();
+        } else if (_modelsDirty) {
+          await _syncModels();
+        }
       }
     } catch (error) {
       _error = describeError(error);
@@ -1784,12 +1855,20 @@ class DevelopmentModeController extends ChangeNotifier {
     if (!supported) return;
     try {
       _runtimeStatus = await _runtime.status(backend: _settings.backend);
+      if (!_runtimeStatus.running) {
+        _launchUrl = null;
+      } else if (_runtimeStatus.launchUrl != null &&
+          _runtimeStatus.launchUrl!.trim().isNotEmpty) {
+        _launchUrl = _runtimeStatus.launchUrl;
+      }
       _statusLoaded = true;
     } catch (_) {
       // 保留上次已知状态。
     }
     _notify();
   }
+
+  int _settingsSaveGeneration = 0;
 
   Future<void> _enqueueSettingsWrite(Future<void> Function() write) {
     final result = _settingsWrites.then((_) => write());
@@ -1798,8 +1877,13 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> _saveSettingsQuiet() async {
+    final generation = ++_settingsSaveGeneration;
     try {
-      await _enqueueSettingsWrite(() => _settingsStore.save(_settings));
+      await _enqueueSettingsWrite(() async {
+        // 连续快速点击时跳过已经被后续操作覆盖的旧快照，只写入最新设置。
+        if (_disposed || generation != _settingsSaveGeneration) return;
+        await _settingsStore.save(_settings);
+      });
     } catch (_) {
       // 偏好保存失败不影响当前会话，下一次保存会重试。
     }

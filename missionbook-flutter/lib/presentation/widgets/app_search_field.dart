@@ -49,19 +49,19 @@ class AppSearchField extends StatelessWidget {
           color: context.appColors.textSecondary,
         ),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: 10,
+          horizontal: AppMetrics.spaceSm,
+          vertical: 6,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+          borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+          borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+          borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide(
             color: colors.primary,
             width: AppMetrics.strokeFocus,
@@ -69,8 +69,8 @@ class AppSearchField extends StatelessWidget {
         ),
         prefixIcon: const Icon(Icons.search_rounded, size: AppMetrics.iconSm),
         prefixIconConstraints: const BoxConstraints(
-          minWidth: 40,
-          minHeight: 40,
+          minWidth: AppMetrics.searchFieldHeight,
+          minHeight: AppMetrics.searchFieldHeight,
         ),
         suffixIcon:
             trailingAction ??
@@ -87,8 +87,8 @@ class AppSearchField extends StatelessWidget {
                     ),
                   )),
         suffixIconConstraints: const BoxConstraints(
-          minWidth: 40,
-          minHeight: 40,
+          minWidth: AppMetrics.searchFieldHeight,
+          minHeight: AppMetrics.searchFieldHeight,
         ),
       ),
     );

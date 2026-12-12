@@ -591,7 +591,8 @@ void main() {
     expect(splitPaneWidth, lessThanOrEqualTo(AppLayout.assistantPaneMaxWidth));
     expect(splitPaneWidth, lessThan(1578 - 176 - AppLayout.splitDoorWidth));
     expect(find.byKey(const Key('assistant-sidebar-new')), findsNothing);
-    expect(find.byKey(const Key('assistant-history')), findsOneWidget);
+    expect(find.byKey(const Key('assistant-history')), findsNothing);
+    expect(find.byKey(const Key('assistant-sidebar-open')), findsOneWidget);
     expect(find.byKey(const Key('assistant-settings')), findsOneWidget);
     expect(find.text('助手设置与数据导出'), findsNothing);
 
@@ -608,6 +609,8 @@ void main() {
     await tester.tap(door);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('assistant-sidebar-new')), findsOneWidget);
+    expect(find.byKey(const Key('assistant-history')), findsNothing);
+    expect(find.byKey(const Key('assistant-sidebar-open')), findsNothing);
     final modeSwitch = find.byKey(const Key('assistant-mode-switch'));
     expect(modeSwitch, findsOneWidget);
     expect(tester.getSize(modeSwitch).height, AppMetrics.touchTargetMin);
@@ -678,7 +681,8 @@ void main() {
             find.byKey(const Key('assistant-mode-switch')).evaluate().length,
         1,
       );
-      expect(find.byKey(const Key('assistant-history')), findsOneWidget);
+      expect(find.byKey(const Key('assistant-history')), findsNothing);
+      expect(find.byKey(const Key('assistant-sidebar-open')), findsOneWidget);
       expect(find.byKey(const Key('assistant-settings')), findsOneWidget);
       expect(find.text('缩放保留的输入'), findsOneWidget);
       expect(tester.getSize(composer).width, width);
@@ -3612,7 +3616,7 @@ void main() {
     expect(assistant.conversations, hasLength(1));
   });
 
-  assistantTest('会话记录支持搜索、重命名状态与返回原会话，窄屏大字适配', (tester) async {
+  assistantTest('手机端呼出侧栏抽屉支持搜索、重命名状态与切换会话，窄屏大字适配', (tester) async {
     await mount(
       tester,
       ScriptedModel([(_) => textResponse('阅读建议'), (_) => textResponse('学习建议')]),
@@ -3636,48 +3640,69 @@ void main() {
     final second = assistant.currentSessionId!;
     await tester.runAsync(() => assistant.renameConversation(second, '本周学习安排'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('assistant-history')));
+
+    expect(find.byKey(const Key('assistant-history')), findsNothing);
+    await tester.tap(find.byKey(const Key('assistant-sidebar-open')));
     await tester.pumpAndSettle();
-    expect(find.text('调整阅读计划'), findsOneWidget);
-    expect(find.text('本周学习安排'), findsOneWidget);
-    await capture(tester, '11-phone-conversation-history');
-    await tester.enterText(
-      find.byKey(const Key('assistant-history-search')),
-      '阅读',
+    final drawer = find.byKey(const Key('assistant-sidebar-drawer'));
+    expect(drawer, findsOneWidget);
+    expect(
+      find.descendant(of: drawer, matching: find.text('调整阅读计划')),
+      findsOneWidget,
     );
-    await tester.pumpAndSettle();
-    expect(find.text('调整阅读计划'), findsOneWidget);
-    expect(find.text('本周学习安排'), findsNothing);
-    await tester.tap(find.byTooltip('会话操作 调整阅读计划'));
+    expect(
+      find.descendant(of: drawer, matching: find.text('本周学习安排')),
+      findsOneWidget,
+    );
+    await capture(tester, '11-phone-conversation-sidebar-drawer');
+
+    // 在抽屉里重命名当前会话，验证空标题/未改名时禁用保存。
+    await tester.tap(find.byKey(ValueKey('assistant-sidebar-menu-$second')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('重命名'));
     await tester.pumpAndSettle();
     FilledButton save() =>
         tester.widget<FilledButton>(find.widgetWithText(FilledButton, '保存'));
     expect(save().onPressed, isNull);
-    final rename = find.byWidgetPredicate(
-      (widget) => widget is TextField && widget.decoration?.labelText == '会话名称',
-    );
+    final rename = find.byKey(const Key('assistant-rename-input'));
     await tester.enterText(rename, '  ');
     await tester.pump();
     expect(save().onPressed, isNull);
-    await tester.enterText(rename, '阅读调整');
+    await tester.enterText(rename, '学习安排调整');
     await tester.pump();
     expect(save().onPressed, isNotNull);
     await tester.tap(find.text('保存'));
     await pumpUntil(
       tester,
-      () => assistant.conversations.any((item) => item.title == '阅读调整'),
+      () => assistant.conversations.any((item) => item.title == '学习安排调整'),
     );
     await tester.pumpAndSettle();
     expect(assistant.currentSessionId, second);
+
+    // 抽屉内搜索并切换回另一段会话，窄屏 2x 大字无溢出，点击后自动收起抽屉。
+    await tester.enterText(
+      find.byKey(const Key('assistant-sidebar-search-input')),
+      '阅读',
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: drawer, matching: find.text('调整阅读计划')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: drawer, matching: find.text('学习安排调整')),
+      findsNothing,
+    );
     currentTextScale = 2;
     tester.view.physicalSize = const Size(320, 640);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('阅读调整'));
+    await tester.tap(
+      find.descendant(of: drawer, matching: find.text('调整阅读计划')),
+    );
     await pumpUntil(tester, () => assistant.currentSessionId == first);
     await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
     expect(find.byType(AssistantPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

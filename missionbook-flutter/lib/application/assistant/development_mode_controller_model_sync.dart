@@ -45,6 +45,11 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
         configGeneration == _modelSyncGeneration &&
         sessionIdAtStart == _currentSessionId;
     if (client == null) return false;
+    if (!_settings.syncModelsToDsh && requested == null && effort == null) {
+      _modelWarning = null;
+      _modelsDirty = false;
+      return true;
+    }
     if (_awaitingRestoredModel) {
       _modelWarning = '正在等待 DSH 恢复会话模型';
       _modelsDirty = true;

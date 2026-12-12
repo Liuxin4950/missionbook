@@ -69,6 +69,33 @@ class DevelopmentRootStatus {
       );
 }
 
+/// 开发模式的界面承载方式：保留移动端友好的原生精简视图，同时允许切换到完整的 DSH 官方界面。
+enum DevelopmentViewMode {
+  native(
+    wireName: 'native',
+    label: '精简视图',
+    description: 'MissionBook 原生界面，适配手机竖屏与基础开发交互。',
+  ),
+  web(
+    wireName: 'web',
+    label: '完整 DSH',
+    description: '内嵌 DeepSeek Harness 官方完整界面，保留全部插件、团队智能体与指令生态。',
+  );
+
+  const DevelopmentViewMode({
+    required this.wireName,
+    required this.label,
+    required this.description,
+  });
+
+  final String wireName;
+  final String label;
+  final String description;
+
+  static DevelopmentViewMode parse(String? value) =>
+      value?.trim().toLowerCase() == web.wireName ? web : native;
+}
+
 /// 开发模式的本机运行环境配置；凭据不写在这里。
 class DevelopmentModeSettings {
   const DevelopmentModeSettings({
@@ -77,6 +104,8 @@ class DevelopmentModeSettings {
     this.backend = DevelopmentBackend.proot,
     this.modelProfileId,
     this.reasoningEffort,
+    this.syncModelsToDsh = true,
+    this.viewMode = DevelopmentViewMode.native,
   });
 
   final String permissionPreset;
@@ -91,16 +120,27 @@ class DevelopmentModeSettings {
   /// 开发模式自己选中的思考档位；为空时跟随该模型的默认档位。
   final String? reasoningEffort;
 
+  /// 是否自动把 MissionBook 助手配置的模型与 Key 同步到本机 DSH。
+  /// 关闭后由 DSH 自身独立管理模型与凭据，MissionBook 不再写入 `mb-*` 路由。
+  final bool syncModelsToDsh;
+
+  /// 开发模式当前偏好的展示视图（精简原生视图 / 完整 DSH 官方界面）。
+  final DevelopmentViewMode viewMode;
+
   DevelopmentModeSettings copyWith({
     String? permissionPreset,
     String? lastSessionId,
     DevelopmentBackend? backend,
+    bool? syncModelsToDsh,
+    DevelopmentViewMode? viewMode,
   }) => DevelopmentModeSettings(
     permissionPreset: permissionPreset ?? this.permissionPreset,
     lastSessionId: lastSessionId ?? this.lastSessionId,
     backend: backend ?? this.backend,
     modelProfileId: modelProfileId,
     reasoningEffort: reasoningEffort,
+    syncModelsToDsh: syncModelsToDsh ?? this.syncModelsToDsh,
+    viewMode: viewMode ?? this.viewMode,
   );
 
   DevelopmentModeSettings withModel(String profileId, String? effort) =>
@@ -110,6 +150,8 @@ class DevelopmentModeSettings {
         backend: backend,
         modelProfileId: profileId,
         reasoningEffort: effort,
+        syncModelsToDsh: syncModelsToDsh,
+        viewMode: viewMode,
       );
 }
 
@@ -127,6 +169,8 @@ class DevelopmentModeSettingsStore {
   static const _backendKey = 'assistant_development_backend';
   static const _modelProfileKey = 'assistant_development_model_profile';
   static const _reasoningEffortKey = 'assistant_development_reasoning_effort';
+  static const _syncModelsKey = 'assistant_development_sync_models';
+  static const _viewModeKey = 'assistant_development_view_mode';
 
   final FlutterSecureStorage _storage;
 
@@ -137,6 +181,8 @@ class DevelopmentModeSettingsStore {
     final selection = raw == null
         ? null
         : jsonDecode(raw) as Map<String, dynamic>;
+    final syncRaw = await _storage.read(key: _syncModelsKey);
+    final viewModeRaw = await _storage.read(key: _viewModeKey);
     return DevelopmentModeSettings(
       permissionPreset: await _storage.read(key: _permissionPresetKey) ?? '',
       lastSessionId: await _storage.read(key: _lastSessionKey),
@@ -147,6 +193,8 @@ class DevelopmentModeSettingsStore {
       reasoningEffort: selection == null
           ? await _storage.read(key: _reasoningEffortKey)
           : selection['effort'] as String?,
+      syncModelsToDsh: syncRaw?.trim().toLowerCase() != 'false',
+      viewMode: DevelopmentViewMode.parse(viewModeRaw),
     );
   }
 
@@ -170,6 +218,21 @@ class DevelopmentModeSettingsStore {
       await _storage.delete(key: _backendKey);
     } else {
       await _storage.write(key: _backendKey, value: settings.backend.wireName);
+    }
+    // 自动同步默认为 true；仅在关闭时持久化 false，兼容旧版本配置。
+    if (settings.syncModelsToDsh) {
+      await _storage.delete(key: _syncModelsKey);
+    } else {
+      await _storage.write(key: _syncModelsKey, value: 'false');
+    }
+    // 视图模式默认为 native；仅在切换为 web 时持久化。
+    if (settings.viewMode == DevelopmentViewMode.native) {
+      await _storage.delete(key: _viewModeKey);
+    } else {
+      await _storage.write(
+        key: _viewModeKey,
+        value: settings.viewMode.wireName,
+      );
     }
     // 模型和档位属于同一次选择；一次写入避免中断后读到跨模型的组合。
     await _storage.write(
