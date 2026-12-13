@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:mission_book/data/notifications/usage_widget_bridge.dart';
+import 'package:mission_book/data/notifications/android_widget_bridges.dart';
 import 'package:mission_book/data/settings/usage_widget_appearance.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
 

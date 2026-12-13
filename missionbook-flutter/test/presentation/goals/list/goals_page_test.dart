@@ -7,7 +7,7 @@ import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
-import 'package:mission_book/domain/entities/goal.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/presentation/goals/list/goals_page.dart';
 
 // 模拟提交前失败、提交后响应丢失，以及慢请求；仍执行真实数据库保存。

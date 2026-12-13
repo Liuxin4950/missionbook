@@ -6,11 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/notifications/app_notification_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
-import 'package:mission_book/application/notifications/notification_dispatcher.dart';
+import 'package:mission_book/application/notifications/notification_ports.dart';
 import 'package:mission_book/data/notifications/reminder_store.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/notifications/reminder_request.dart';
 
 /// 记录全部分发动作，测试按幂等键断言“调度不重复、补发只一次”。

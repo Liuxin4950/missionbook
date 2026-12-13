@@ -97,45 +97,79 @@ DevelopmentSkillSource skillSourceOf(String? path, String workspacePath) {
 List<DevelopmentSkillGroup> groupSkills(
   List<DevelopmentSkillRecord> skills, {
   String query = '',
-}) {
-  final normalized = query.trim().toLowerCase();
-  bool matches(DevelopmentSkillRecord record) {
-    if (normalized.isEmpty) return true;
-    final info = record.info;
-    return [
-      info.name,
-      info.description,
-      info.whenToUse ?? '',
-      info.path ?? '',
-      record.source.label,
-    ].join(' ').toLowerCase().contains(normalized);
+}) => DevelopmentSkillIndex(skills).groups(query: query);
+
+/// 技能分组索引：构造时预排序并缓存全量分组，搜索按需构造小写检索文本。
+class DevelopmentSkillIndex {
+  DevelopmentSkillIndex(List<DevelopmentSkillRecord> skills) {
+    final sorted = <_IndexedSkill>[
+      for (final record in skills) _IndexedSkill(record),
+    ]..sort((left, right) {
+      final bySource = left.record.source.index.compareTo(
+        right.record.source.index,
+      );
+      if (bySource != 0) return bySource;
+      final byName = left.nameLower.compareTo(right.nameLower);
+      if (byName != 0) return byName;
+      return left.path.compareTo(right.path);
+    });
+    _entries = sorted;
+    _allGroups = _group(_entries);
   }
 
-  final sorted =
-      [
-        for (final record in skills)
-          if (matches(record)) record,
-      ]..sort((left, right) {
-        final bySource = left.source.index.compareTo(right.source.index);
-        if (bySource != 0) return bySource;
-        final byName = left.info.name.toLowerCase().compareTo(
-          right.info.name.toLowerCase(),
-        );
-        if (byName != 0) return byName;
-        return (left.info.path ?? '').compareTo(right.info.path ?? '');
-      });
+  late final List<_IndexedSkill> _entries;
+  late final List<DevelopmentSkillGroup> _allGroups;
 
-  final groups = <DevelopmentSkillGroup>[];
-  for (final source in DevelopmentSkillSource.values) {
-    final items = [
-      for (final record in sorted)
-        if (record.source == source) record,
-    ];
-    if (items.isNotEmpty) {
-      groups.add(DevelopmentSkillGroup(source: source, skills: items));
+  List<DevelopmentSkillGroup> groups({String query = ''}) {
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) return _allGroups;
+    return _group(
+      _entries.where((entry) => entry.searchText.contains(normalized)),
+    );
+  }
+
+  /// entries 已按来源排序，顺序切段即可，避免多次扫描。
+  static List<DevelopmentSkillGroup> _group(Iterable<_IndexedSkill> entries) {
+    final groups = <DevelopmentSkillGroup>[];
+    DevelopmentSkillSource? currentSource;
+    List<DevelopmentSkillRecord>? current;
+    for (final entry in entries) {
+      if (entry.record.source != currentSource) {
+        if (current != null) {
+          groups.add(
+            DevelopmentSkillGroup(source: currentSource!, skills: current),
+          );
+        }
+        currentSource = entry.record.source;
+        current = <DevelopmentSkillRecord>[];
+      }
+      current!.add(entry.record);
     }
+    if (current != null && current.isNotEmpty) {
+      groups.add(DevelopmentSkillGroup(source: currentSource!, skills: current));
+    }
+    return groups;
   }
-  return groups;
+}
+
+class _IndexedSkill {
+  _IndexedSkill(this.record)
+    : nameLower = record.info.name.toLowerCase(),
+      path = record.info.path ?? '';
+
+  final DevelopmentSkillRecord record;
+  final String nameLower;
+  final String path;
+
+  String? _searchText;
+
+  String get searchText => _searchText ??= _buildSearchText([
+    record.info.name,
+    record.info.description,
+    record.info.whenToUse,
+    record.info.path,
+    record.source.label,
+  ]);
 }
 
 /// bundle 是否属于 DSH 官方：显式标记，或包名位于 `@deepseek-ai/` 作用域。
@@ -158,56 +192,96 @@ String? pluginEntrySummary(PluginEntry entry, [String locale = 'zh']) =>
 bool pluginEntryMatchesSearch(PluginEntry entry, String query) {
   final normalized = query.trim().toLowerCase();
   if (normalized.isEmpty) return true;
-  return [
-    pluginEntryDisplayTitle(entry),
+  final title = pluginEntryDisplayTitle(entry);
+  final summary = pluginEntrySummary(entry);
+  if (!normalized.contains(' ')) {
+    return title.toLowerCase().contains(normalized) ||
+        entry.moduleName.toLowerCase().contains(normalized) ||
+        entry.entryId.toLowerCase().contains(normalized) ||
+        (summary != null && summary.toLowerCase().contains(normalized));
+  }
+  return _buildSearchText([
+    title,
     entry.moduleName,
     entry.entryId,
-    pluginEntrySummary(entry) ?? '',
-  ].join(' ').toLowerCase().contains(normalized);
+    summary,
+  ]).contains(normalized);
 }
 
 /// 按 DSH 官方/第三方分组并按标题稳定排序，同时支持搜索。
 List<DevelopmentBundleGroup> groupBundles(
   List<PluginBundle> bundles, {
   String query = '',
-}) {
-  final normalized = query.trim().toLowerCase();
-  bool matches(PluginBundle bundle) {
-    if (normalized.isEmpty) return true;
-    return [
-      pluginBundleDisplayTitle(bundle),
-      bundle.name,
-      bundle.version ?? '',
-      bundle.summary() ?? '',
-    ].join(' ').toLowerCase().contains(normalized);
+}) => DevelopmentBundleIndex(bundles).groups(query: query);
+
+/// bundle 分组索引：构造时预排序并缓存全量分组，搜索按需构造小写检索文本。
+class DevelopmentBundleIndex {
+  DevelopmentBundleIndex(List<PluginBundle> bundles) {
+    final sorted = <_IndexedBundle>[
+      for (final bundle in bundles) _IndexedBundle(bundle),
+    ]..sort((left, right) {
+      final byTitle = left.titleLower.compareTo(right.titleLower);
+      if (byTitle != 0) return byTitle;
+      return left.bundle.name.compareTo(right.bundle.name);
+    });
+    _entries = sorted;
+    _allGroups = _group(_entries);
   }
 
-  final sorted =
-      [
-        for (final bundle in bundles)
-          if (matches(bundle)) bundle,
-      ]..sort((left, right) {
-        final byTitle = pluginBundleDisplayTitle(left).toLowerCase().compareTo(
-          pluginBundleDisplayTitle(right).toLowerCase(),
-        );
-        if (byTitle != 0) return byTitle;
-        return left.name.compareTo(right.name);
-      });
+  late final List<_IndexedBundle> _entries;
+  late final List<DevelopmentBundleGroup> _allGroups;
 
-  final official = [
-    for (final bundle in sorted)
-      if (isOfficialPluginBundle(bundle)) bundle,
-  ];
-  final thirdParty = [
-    for (final bundle in sorted)
-      if (!isOfficialPluginBundle(bundle)) bundle,
-  ];
-  return [
-    if (official.isNotEmpty)
-      DevelopmentBundleGroup(official: true, bundles: official),
-    if (thirdParty.isNotEmpty)
-      DevelopmentBundleGroup(official: false, bundles: thirdParty),
-  ];
+  List<DevelopmentBundleGroup> groups({String query = ''}) {
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) return _allGroups;
+    return _group(
+      _entries.where((entry) => entry.searchText.contains(normalized)),
+    );
+  }
+
+  static List<DevelopmentBundleGroup> _group(Iterable<_IndexedBundle> entries) {
+    final official = <PluginBundle>[];
+    final thirdParty = <PluginBundle>[];
+    for (final entry in entries) {
+      (entry.official ? official : thirdParty).add(entry.bundle);
+    }
+    return [
+      if (official.isNotEmpty)
+        DevelopmentBundleGroup(official: true, bundles: official),
+      if (thirdParty.isNotEmpty)
+        DevelopmentBundleGroup(official: false, bundles: thirdParty),
+    ];
+  }
+}
+
+class _IndexedBundle {
+  _IndexedBundle(this.bundle)
+    : titleLower = pluginBundleDisplayTitle(bundle).toLowerCase(),
+      official = isOfficialPluginBundle(bundle);
+
+  final PluginBundle bundle;
+  final String titleLower;
+  final bool official;
+
+  String? _searchText;
+
+  String get searchText => _searchText ??= _buildSearchText([
+    pluginBundleDisplayTitle(bundle),
+    bundle.name,
+    bundle.version,
+    bundle.summary(),
+  ]);
+}
+
+String _buildSearchText(List<String?> parts) {
+  final buffer = StringBuffer();
+  for (var i = 0; i < parts.length; i++) {
+    final part = parts[i];
+    if (part == null || part.isEmpty) continue;
+    if (buffer.isNotEmpty) buffer.write(' ');
+    buffer.write(part);
+  }
+  return buffer.toString().toLowerCase();
 }
 
 /// 在用户主目录创建相对的 `.dsh/skills` 会得到用户级技能。

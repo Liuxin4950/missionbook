@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import '../notifications/usage_widget_bridge.dart';
+import '../notifications/android_widget_bridges.dart';
 import 'today_widget_appearance.dart'
     show
         TodayWidgetSizeClass,

@@ -3,8 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-import '../../domain/entities/goal.dart';
-import '../../domain/entities/goal_package_import.dart';
+import '../../domain/entities/goal_entities.dart';
 import '../../domain/repositories/goal_package_repository.dart';
 import '../../domain/rules/goal_package_rules.dart';
 import '../local/app_database.dart';

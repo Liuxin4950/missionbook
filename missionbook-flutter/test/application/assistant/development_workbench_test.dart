@@ -408,6 +408,62 @@ void main() {
       });
     }
 
+    test('DevelopmentSkillIndex 与 DevelopmentBundleIndex 重复查询结果稳定一致', () {
+      final skills = [
+        const DevelopmentSkillRecord(
+          info: SkillInfo(
+            name: 'zebra',
+            description: 'check style',
+            path: '/root/ws/.dsh/skills/zebra/SKILL.md',
+          ),
+          source: DevelopmentSkillSource.project,
+        ),
+        const DevelopmentSkillRecord(
+          info: SkillInfo(
+            name: 'alpha',
+            description: 'deploy helper',
+            path: '/root/.dsh/skills/alpha/SKILL.md',
+          ),
+          source: DevelopmentSkillSource.user,
+        ),
+      ];
+      final skillIndex = DevelopmentSkillIndex(skills);
+      expect(skillIndex.groups().length, 2);
+      expect(skillIndex.groups(query: 'deploy').single.skills.single.info.name, 'alpha');
+      expect(skillIndex.groups(query: '  '), same(skillIndex.groups()));
+
+      const bundles = [
+        PluginBundle(
+          name: '@deepseek-ai/team',
+          official: true,
+          enabled: true,
+          meta: PluginDisplayMeta(title: LocalizedText({'zh': '团队'})),
+        ),
+        PluginBundle(
+          name: 'community-helper',
+          official: false,
+          enabled: true,
+        ),
+      ];
+      final bundleIndex = DevelopmentBundleIndex(bundles);
+      expect(bundleIndex.groups().length, 2);
+      expect(bundleIndex.groups(query: '团队').single.bundles.single.name, '@deepseek-ai/team');
+      expect(bundleIndex.groups(query: ''), same(bundleIndex.groups()));
+
+      const entry = PluginEntry(
+        entryId: 'entry-1',
+        moduleName: 'custom-mod',
+        enabled: true,
+        meta: PluginDisplayMeta(
+          title: LocalizedText({'zh': '调试工具'}),
+          description: LocalizedText({'zh': '检查日志'}),
+        ),
+      );
+      expect(pluginEntryMatchesSearch(entry, 'custom'), isTrue);
+      expect(pluginEntryMatchesSearch(entry, '调试工具 custom-mod'), isTrue);
+      expect(pluginEntryMatchesSearch(entry, '不存在'), isFalse);
+    });
+
     test('没有会话时即使支持技能也不读取技能列表', () async {
       final carrier = _CountingCarrier();
       final loader = DshDevelopmentWorkbenchLoader(

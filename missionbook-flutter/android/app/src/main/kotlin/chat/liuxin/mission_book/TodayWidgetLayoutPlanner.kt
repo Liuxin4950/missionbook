@@ -528,13 +528,16 @@ internal object TodayWidgetLayoutPlanner {
             return emptyPlan(request, TodayWidgetLayout.SMALL, planMetrics)
         }
         val titleLines = if (featuredSpace >= dp(64f, density)) 2 else 1
+        val smallBudgetDp = (request.widthPx / density - appearance.horizontalPaddingDp * 2f - 12f)
+            .coerceAtLeast(48f)
         val row = featuredRow(
             request = request,
             item = featured,
-            timeMode = TodayWidgetAppearance.TIME_START,
+            timeMode = appearance.timeMode,
             titleMaxLines = titleLines,
             currentLabel = null,
             withLocation = featuredSpace >= dp(76f, density),
+            timeBudgetDp = smallBudgetDp,
         )
         val remaining = (request.total - 1).coerceAtLeast(0)
         return WidgetPlan(
@@ -576,6 +579,8 @@ internal object TodayWidgetLayoutPlanner {
             return emptyPlan(request, TodayWidgetLayout.MEDIUM_PHONE, planMetrics)
         }
         val timeMode = request.appearance.timeMode
+        val colWidthDp = ((request.widthPx / density - appearance.horizontalPaddingDp * 2f - 25f) / 2f - 12f)
+            .coerceAtLeast(56f)
         val next = request.items.firstOrNull { it.id != featured.id && it.statusTone != WidgetItem.STATUS_TONE_MUTED }
         val remaining = (request.total - 2).coerceAtLeast(0)
         return WidgetPlan(
@@ -599,13 +604,18 @@ internal object TodayWidgetLayoutPlanner {
                 timeMode = timeMode,
                 titleMaxLines = 2,
                 currentLabel = null,
+                timeBudgetDp = colWidthDp,
             ),
             next = next?.let {
-                listRow(
+                buildRow(
                     request = request,
                     item = it,
                     timeMode = timeMode,
                     titleMaxLines = 2,
+                    progress = null,
+                    currentLabel = null,
+                    withLocation = true,
+                    timeBudgetDp = colWidthDp,
                 )
             },
             footerLeft = if (remaining > 0) {
@@ -811,7 +821,7 @@ internal object TodayWidgetLayoutPlanner {
                 listRow(
                     request = request,
                     item = it,
-                    timeMode = TodayWidgetAppearance.TIME_START,
+                    timeMode = appearance.timeMode,
                     titleMaxLines = 1,
                     // 明日预览保持「时间 + 任务名」两列，不带地点。
                     withLocation = false,
@@ -943,6 +953,8 @@ internal object TodayWidgetLayoutPlanner {
         titleMaxLines: Int,
         currentLabel: String?,
         withLocation: Boolean = true,
+        timeBudgetDp: Float = (request.widthPx / request.density - request.appearance.horizontalPaddingDp * 2f - 12f)
+            .coerceAtLeast(48f),
     ): WidgetRowPlan = buildRow(
         request = request,
         item = item,
@@ -951,8 +963,7 @@ internal object TodayWidgetLayoutPlanner {
         progress = item.progressText,
         currentLabel = currentLabel,
         withLocation = withLocation,
-        // 焦点块的时间独占一行，按整行宽度判断是否放得下。
-        timeBudgetDp = request.widthPx / request.density,
+        timeBudgetDp = timeBudgetDp,
     )
 
     private fun listRow(

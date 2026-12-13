@@ -22,10 +22,9 @@ import 'package:mission_book/data/local/proactive_inbox_schema.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
-import 'package:mission_book/domain/entities/record_draft.dart';
-import 'package:mission_book/domain/entities/mission_maintenance.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/user_execution_report.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
 
 class _WriteFailureDatabase extends AppDatabase {
   _WriteFailureDatabase() : super(executor: NativeDatabase.memory());

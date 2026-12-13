@@ -4,7 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../widgets/app_empty_state.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/adaptive_columns.dart';
 import '../../widgets/detail_pane.dart';
 
@@ -12,10 +12,9 @@ import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_metrics.dart';
-import '../../widgets/app_page_header.dart';
 import '../../widgets/app_segmented_control.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/goal.dart';
+import '../../../domain/entities/goal_entities.dart';
 import '../detail/goal_detail_page.dart';
 import '../form/goal_form_page.dart';
 import '../outline/goal_outline_section.dart';

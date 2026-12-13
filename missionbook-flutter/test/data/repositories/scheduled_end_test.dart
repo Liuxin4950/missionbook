@@ -4,15 +4,11 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/missions/planned_mission_scheduler.dart';
-import 'package:mission_book/application/notifications/execution_reminder.dart';
+import 'package:mission_book/application/notifications/notification_ports.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_command.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/notifications/reminder_request.dart';
 import 'package:mission_book/domain/rules/execution_time_rules.dart';
 

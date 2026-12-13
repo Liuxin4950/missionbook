@@ -14,7 +14,7 @@ import 'package:mission_book/application/assistant/development_mode_controller.d
 import 'package:mission_book/application/assistant/development_runtime.dart';
 import 'package:mission_book/application/assistant/development_workbench.dart';
 import 'package:mission_book/presentation/assistant/settings/development_mode_settings_page.dart';
-import 'package:mission_book/presentation/widgets/app_settings_row.dart';
+import 'package:mission_book/presentation/widgets/app_settings_widgets.dart';
 
 import '../../support/fake_dsh_carrier.dart';
 
@@ -1985,6 +1985,277 @@ void main() {
     expect(controller.currentSessionId, 's1');
     expect(carrier.selections.length, selectionCountBefore);
   });
+
+  test('sendSteer 与并发 sendQueued、队列操作及 syncModelsToDsh 关闭均正常协作', () async {
+    final client = _InteractiveClient();
+    client.sessionSummaries.add(
+      SessionSummary(
+        sessionId: 's1',
+        updatedAt: DateTime.utc(2026),
+        running: true,
+        blank: false,
+        agentAvailable: true,
+      ),
+    );
+    final controller = DevelopmentModeController(
+      runtime: _FakeRuntime()
+        ..statusValue = const DevelopmentRuntimeStatus(
+          abi: 'x86_64',
+          installed: true,
+        ),
+      settingsStore: _FakeSettingsStore()
+        ..value = const DevelopmentModeSettings(syncModelsToDsh: false),
+      connectClient: (_) async => client,
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+
+    await controller.activate();
+
+    await controller.sendSteer('插话指令');
+    // 连续两次并发排队不能相互打断抛出“会话已切换”。
+    await Future.wait([
+      controller.sendQueued('排队一'),
+      controller.sendQueued('排队二'),
+    ]);
+
+    expect(
+      client.recordedPrompts,
+      [
+        (sessionId: 's1', text: '插话指令', mode: PromptMode.steer),
+        (sessionId: 's1', text: '排队一', mode: PromptMode.queue),
+        (sessionId: 's1', text: '排队二', mode: PromptMode.queue),
+      ],
+    );
+
+    const queued = QueuedPrompt(
+      Message(
+        id: 'qp-1',
+        role: MessageRole.user,
+        parts: [TextPart('排队一')],
+        source: MessageSource('user', {}),
+      ),
+      steering: false,
+    );
+    await controller.steerQueuedPrompt(queued);
+    await controller.withdrawQueuedPrompt(queued);
+    expect(client.queueUpdates, [
+      (sessionId: 's1', promptId: 'qp-1', steer: true, remove: false),
+      (sessionId: 's1', promptId: 'qp-1', steer: false, remove: true),
+    ]);
+  });
+
+  test('answerQuestion 与 rejectQuestion 按 eventId 幂等去重', () async {
+    final client = _InteractiveClient();
+    client.sessionSummaries.add(
+      SessionSummary(
+        sessionId: 's1',
+        updatedAt: DateTime.utc(2026),
+        running: true,
+        blank: false,
+        agentAvailable: true,
+      ),
+    );
+    final controller = DevelopmentModeController(
+      runtime: _FakeRuntime()
+        ..statusValue = const DevelopmentRuntimeStatus(
+          abi: 'x86_64',
+          installed: true,
+        ),
+      settingsStore: _FakeSettingsStore()
+        ..value = const DevelopmentModeSettings(syncModelsToDsh: false),
+      connectClient: (_) async => client,
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+    await controller.activate();
+
+    const request = UserQuestionRequest(
+      eventId: 'q-evt-1',
+      sessionId: 's1',
+      questions: [
+        UserQuestion(
+          id: 'q1',
+          question: '继续吗？',
+          options: [QuestionOption('是', null)],
+        ),
+      ],
+    );
+    final gate = client.questionGate = Completer<void>();
+    final first = controller.answerQuestion(
+      request,
+      const [QuestionAnswer('q1', selected: ['是'])],
+    );
+    // 进行中的同 eventId 再次提交或拒绝必须被去重。
+    expect(controller.isAnsweringQuestion('q-evt-1'), isTrue);
+    await controller.answerQuestion(
+      request,
+      const [QuestionAnswer('q1', selected: ['是'])],
+    );
+    await controller.rejectQuestion(request);
+    gate.complete();
+    await first;
+
+    expect(controller.isAnsweringQuestion('q-evt-1'), isFalse);
+    expect(client.answeredQuestionIds, ['q-evt-1']);
+    expect(client.rejectedQuestionIds, isEmpty);
+
+    client.questionGate = null;
+    await controller.rejectQuestion(request);
+    expect(client.rejectedQuestionIds, ['q-evt-1']);
+  });
+
+  test('会话流断线后按退避自动重订阅并在收到快照后恢复，且不并发风暴', () async {
+    final client = _InteractiveClient();
+    client.sessionSummaries.add(
+      SessionSummary(
+        sessionId: 's1',
+        updatedAt: DateTime.utc(2026),
+        running: false,
+        blank: false,
+        agentAvailable: true,
+      ),
+    );
+    final controller = DevelopmentModeController(
+      runtime: _FakeRuntime()
+        ..statusValue = const DevelopmentRuntimeStatus(
+          abi: 'x86_64',
+          installed: true,
+        ),
+      settingsStore: _FakeSettingsStore()
+        ..value = const DevelopmentModeSettings(syncModelsToDsh: false),
+      connectClient: (_) async => client,
+      reconnectBackoff: const [
+        Duration(milliseconds: 40),
+        Duration(milliseconds: 40),
+      ],
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+
+    await controller.activate();
+    expect(client.watchCalls, 1);
+    expect(controller.sessionReconnecting, isFalse);
+
+    // 模拟当前流异常断开，触发退避重连并在重订阅后恢复。
+    var observedReconnecting = false;
+    controller.addListener(() {
+      if (controller.sessionReconnecting) observedReconnecting = true;
+    });
+    client.failCurrentStream(StateError('socket closed'));
+    await _until(
+      () => client.watchCalls == 2 && !controller.sessionReconnecting,
+      description: 'auto reconnect recovers on snapshot',
+    );
+    expect(observedReconnecting, isTrue);
+    expect(controller.sessionReconnecting, isFalse);
+    expect(controller.error, isNull);
+  });
+}
+
+class _InteractiveClient extends _FakeClient {
+  final List<({String sessionId, String text, PromptMode mode})>
+  recordedPrompts = [];
+  final List<({String sessionId, String promptId, bool steer, bool remove})>
+  queueUpdates = [];
+  final List<String> answeredQuestionIds = [];
+  final List<String> rejectedQuestionIds = [];
+  Completer<void>? questionGate;
+  int watchCalls = 0;
+  final List<StreamController<DshEvent>> _streams = [];
+
+  void failCurrentStream(Object error) {
+    if (_streams.isNotEmpty) _streams.last.addError(error);
+  }
+
+  @override
+  Stream<DshEvent> watch(
+    String sessionId, {
+    WatchOptions options = const WatchOptions(),
+  }) {
+    watchCalls++;
+    final controller = StreamController<DshEvent>();
+    _streams.add(controller);
+    scheduleMicrotask(() {
+      if (controller.isClosed) return;
+      controller.add(
+        SessionSnapshotEvent(
+          sessionId: sessionId,
+          header: SessionHeader(
+            id: sessionId,
+            version: 4,
+            createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+            isSeeded: false,
+            cwd: _FakeClient.cwd,
+          ),
+          cursor: 0,
+          events: const [],
+          hasMore: false,
+          projections: const SessionProjections(0, {}),
+          assistantRevision: null,
+        ),
+      );
+    });
+    return controller.stream;
+  }
+
+  @override
+  Future<void> close() async {
+    for (final stream in _streams) {
+      await stream.close();
+    }
+    _streams.clear();
+  }
+
+  @override
+  Future<String> prompt(
+    String sessionId,
+    String text, {
+    List<PromptImage> images = const [],
+    List<String> fileReceiptIds = const [],
+    String? requestId,
+    PromptMode mode = PromptMode.queue,
+    String? timeZone,
+  }) async {
+    recordedPrompts.add((sessionId: sessionId, text: text, mode: mode));
+    return 'req-${recordedPrompts.length}';
+  }
+
+  @override
+  Future<void> updateQueue(
+    String sessionId,
+    String promptId, {
+    String? editText,
+    bool steer = false,
+    bool remove = false,
+  }) async {
+    queueUpdates.add((
+      sessionId: sessionId,
+      promptId: promptId,
+      steer: steer,
+      remove: remove,
+    ));
+  }
+
+  @override
+  Future<void> answerQuestion(
+    UserQuestionRequest request,
+    List<QuestionAnswer> answers,
+  ) async {
+    answeredQuestionIds.add(request.eventId);
+    if (questionGate != null) await questionGate!.future;
+  }
+
+  @override
+  Future<void> rejectQuestion(
+    UserQuestionRequest request, {
+    String? code,
+    String message = '',
+    String name = '',
+  }) async {
+    rejectedQuestionIds.add(request.eventId);
+    if (questionGate != null) await questionGate!.future;
+  }
 }
 
 class _CountingModelCarrier extends _ModelCarrier {

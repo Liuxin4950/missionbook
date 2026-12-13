@@ -17,19 +17,28 @@ internal class CaptureSelectionView(context: Context, private val image: Bitmap)
     var onSelectionChanged: (() -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = resources.displayMetrics.density
-    var fullScreen = false
-        set(value) { field = value; if (value) selection.full() else selection.clear(); changed() }
+    private var defaultFullPending = true
+
+    fun selectFull() {
+        defaultFullPending = false
+        selection.full()
+        changed()
+    }
 
     init {
         isFocusable = true
-        contentDescription = "截图选区，拖动框选，框内移动，四角调整。可用顶部全屏按钮选择全部画面。"
+        contentDescription = "截图选区，默认全屏，拖动可直接框选区域。"
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         selection.bounds(w.toFloat(), h.toFloat())
-        if (fullScreen) selection.full()
+        if (defaultFullPending && w > 0 && h > 0) {
+            defaultFullPending = false
+            selection.full()
+        }
+        changed()
     }
     fun crop(): Rect? {
-        if (!selection.valid(24 * density)) return null
+        if (width <= 0 || height <= 0 || !selection.valid(24 * density)) return null
         val b = selection.box ?: return null
         return Rect(
             (b.left * image.width / width).toInt().coerceIn(0, image.width - 1),
@@ -60,11 +69,15 @@ internal class CaptureSelectionView(context: Context, private val image: Bitmap)
         }
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (fullScreen) return true
+        val handle = 24 * density
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> selection.begin(event.x, event.y, 24 * density)
+            MotionEvent.ACTION_DOWN -> selection.begin(event.x, event.y, handle)
             MotionEvent.ACTION_MOVE -> selection.drag(event.x, event.y)
-            MotionEvent.ACTION_UP -> { selection.drag(event.x, event.y); performClick() }
+            MotionEvent.ACTION_UP -> {
+                selection.drag(event.x, event.y)
+                selection.finish(handle)
+                performClick()
+            }
             MotionEvent.ACTION_CANCEL -> selection.cancel()
             else -> return true
         }

@@ -3,7 +3,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../../core/theme/app_typography.dart';
-import 'assistant_block_frame.dart';
+import 'assistant_display_widgets.dart';
 
 /// 数学公式渲染：只支持常用 LaTeX 子集，解析失败时回退为原始文本。
 ///

@@ -53,15 +53,15 @@ class AppSearchField extends StatelessWidget {
           vertical: 6,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
           borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
           borderSide: BorderSide(
             color: colors.primary,
             width: AppMetrics.strokeFocus,

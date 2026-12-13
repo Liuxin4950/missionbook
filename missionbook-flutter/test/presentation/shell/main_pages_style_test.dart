@@ -10,7 +10,7 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/goals/detail/goal_detail_page.dart';
-import 'package:mission_book/presentation/widgets/app_page_header.dart';
+import 'package:mission_book/presentation/widgets/app_chrome.dart';
 import 'package:mission_book/presentation/widgets/app_segmented_control.dart';
 import '../../support/me_fakes.dart';
 

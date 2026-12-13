@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/settings/theme_settings.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/data/settings/local_settings_stores.dart';
 
 void main() {

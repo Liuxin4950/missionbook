@@ -1,10 +1,11 @@
 import 'package:agent_core/agent_core.dart';
+import 'package:dsh_client/dsh_client.dart' hide ReasoningEffort;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/development_mode_view.dart';
-import 'package:mission_book/presentation/assistant/shared/assistant_reasoning_display.dart';
+import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 class _ComposerController extends DevelopmentModeController {
   @override
@@ -357,4 +358,163 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('运行中输入区：空输入保留一键停止，有正文按插话/排队发送并清空草稿，中断模式始终停止', (
+    tester,
+  ) async {
+    final controller = _RunningComposerController();
+    final input = TextEditingController();
+    final focus = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(input.dispose);
+    addTearDown(focus.dispose);
+    var stopCount = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: DevelopmentComposer(
+            controller: controller,
+            input: input,
+            focusNode: focus,
+            onSend: () async {},
+            onStop: () => stopCount++,
+            onOpenSettings: () {},
+            onPickWorkspace: () {},
+          ),
+        ),
+      ),
+    );
+
+    // 默认插话模式下空输入仍可直接一键停止。
+    expect(find.byKey(const Key('development-send-mode-bar')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('development-send')));
+    await tester.pump();
+    expect(stopCount, 1);
+
+    // 输入正文后以插话发送并清空输入框与草稿。
+    await tester.enterText(find.byKey(const Key('development-input')), '先看测试');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('development-send')));
+    await tester.pumpAndSettle();
+    expect(controller.steered, ['先看测试']);
+    expect(input.text, isEmpty);
+    expect(controller.lastSavedDraft, '');
+
+    // 切到排队模式发送。
+    await tester.tap(find.byKey(const Key('development-send-mode-queue')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('development-input')), '下一轮重构');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('development-send')));
+    await tester.pumpAndSettle();
+    expect(controller.queued, ['下一轮重构']);
+    expect(input.text, isEmpty);
+
+    // 切到中断模式后即使有输入也触发停止而非发送。
+    await tester.tap(find.byKey(const Key('development-send-mode-interrupt')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('development-input')), '草稿保留');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('development-send')));
+    await tester.pump();
+    expect(stopCount, 2);
+    expect(input.text, '草稿保留');
+  });
+
+  testWidgets('开发视图展示提问卡、停靠条与重连提示条，且提问卡不被欢迎页遮挡', (tester) async {
+    final controller = _InteractiveConversationController();
+    final scroll = ScrollController();
+    addTearDown(controller.dispose);
+    addTearDown(scroll.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: DevelopmentModeView(
+            controller: controller,
+            scrollController: scroll,
+            onUsePrompt: (_) {},
+            onOpenSettings: () {},
+            onPickWorkspace: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('正在重连开发会话…'), findsOneWidget);
+    expect(find.text('不会在重连中重复显示的错误'), findsNothing);
+    expect(find.byKey(const Key('development-question-card-q1')), findsOneWidget);
+    expect(find.byKey(const Key('development-todo-bar')), findsOneWidget);
+    expect(find.byKey(const Key('development-queue-bar')), findsOneWidget);
+  });
+}
+
+class _RunningComposerController extends _ComposerController {
+  final List<String> steered = [];
+  final List<String> queued = [];
+  String? lastSavedDraft;
+
+  @override
+  bool get isRunning => true;
+
+  @override
+  bool get canChangeModel => false;
+
+  @override
+  void saveDraft(String text) {
+    lastSavedDraft = text;
+  }
+
+  @override
+  Future<void> sendSteer(String text) async {
+    steered.add(text);
+  }
+
+  @override
+  Future<void> sendQueued(String text) async {
+    queued.add(text);
+  }
+}
+
+class _InteractiveConversationController extends _ComposerController {
+  @override
+  bool get sessionReconnecting => true;
+
+  @override
+  String? get error => '不会在重连中重复显示的错误';
+
+  @override
+  List<UserQuestionRequest> get pendingQuestions => const [
+    UserQuestionRequest(
+      eventId: 'q1',
+      sessionId: 's1',
+      questions: [
+        UserQuestion(
+          id: 'env',
+          question: '确认继续？',
+          options: [QuestionOption('是', null)],
+        ),
+      ],
+    ),
+  ];
+
+  @override
+  List<TodoItem> get todos => const [TodoItem('补齐单测', 'in_progress')];
+
+  @override
+  List<QueuedPrompt> get queuedPrompts => const [
+    QueuedPrompt(
+      Message(
+        id: 'qp1',
+        role: MessageRole.user,
+        parts: [TextPart('排队消息')],
+        source: MessageSource('user', {}),
+      ),
+      steering: false,
+    ),
+  ];
 }

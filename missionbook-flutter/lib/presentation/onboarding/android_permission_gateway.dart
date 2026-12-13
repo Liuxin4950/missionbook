@@ -28,8 +28,10 @@ class AndroidPermissionSnapshot {
   final bool? usagePaused;
 
   bool isReady(AndroidPermissionKind kind) => switch (kind) {
+    // executionNotifications 为 null 表示通知渠道尚未被系统登记（如初次安装），
+    // 不应视为关闭；只有明确为 false（用户手动关闭执行渠道）时才算未就绪。
     AndroidPermissionKind.notifications =>
-      notifications == true && executionNotifications == true,
+      notifications == true && executionNotifications != false,
     AndroidPermissionKind.exactAlarms => exactAlarms == true,
     AndroidPermissionKind.overlay => overlayEnabled == true,
     AndroidPermissionKind.usage =>
@@ -84,9 +86,9 @@ class MethodChannelAndroidPermissionGateway
   Future<void> request(AndroidPermissionKind kind) async {
     switch (kind) {
       case AndroidPermissionKind.notifications:
-        final snapshot = await read();
-        if (snapshot.notifications == true &&
-            snapshot.executionNotifications != true) {
+        final before = await read();
+        if (before.notifications == true &&
+            before.executionNotifications == false) {
           await openSettings(kind);
           return;
         }
@@ -94,21 +96,39 @@ class MethodChannelAndroidPermissionGateway
             .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin
             >();
-        if (android == null) throw StateError('通知权限服务尚未初始化');
-        await android.requestNotificationsPermission();
+        if (android != null) {
+          try {
+            await android.requestNotificationsPermission();
+          } on PlatformException {
+            // 部分系统/targetSdk 28 兼容模式下运行时弹窗可能被拒绝或卡住，回退到系统通知设置。
+          }
+        }
+        // 再次核对系统实际开关：若运行时弹窗未弹出或系统仍未开启，直接打开通知设置页。
+        final after = await read();
+        if (!after.isReady(AndroidPermissionKind.notifications)) {
+          await openSettings(kind);
+        }
       case AndroidPermissionKind.exactAlarms:
         final android = _notifications
             .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin
             >();
-        if (android == null) throw StateError('闹钟权限服务尚未初始化');
-        await android.requestExactAlarmsPermission();
+        if (android != null) {
+          try {
+            await android.requestExactAlarmsPermission();
+            return;
+          } on PlatformException {
+            // permissionRequestInProgress 等情况回退到系统设置。
+          }
+        }
+        await openSettings(kind);
       case AndroidPermissionKind.overlay:
         await _device.invokeMethod<bool>('requestAssistantOverlay');
       case AndroidPermissionKind.usage:
         final snapshot = await read();
-        await configureUsage(enabled: true, paused: false);
-        if (snapshot.usageGranted != true) {
+        if (snapshot.usageGranted == true) {
+          await configureUsage(enabled: true, paused: false);
+        } else {
           await _device.invokeMethod<void>('requestUsageAccess');
         }
     }

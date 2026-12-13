@@ -32,9 +32,8 @@ import '../../../core/theme/colors.dart';
 import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_expansion.dart';
 import '../../widgets/app_interactive_surface.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_section_header.dart';
-import '../../widgets/app_settings_row.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_selection_option.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
@@ -455,13 +454,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                         ),
                       ),
                     ),
-                    _rowDivider,
                   ],
-                AppSettingsRow(
-                  icon: Icons.shield_outlined,
-                  title: '本机保存',
-                  subtitle: 'Key 本机保存',
-                ),
               ],
             ),
           ),

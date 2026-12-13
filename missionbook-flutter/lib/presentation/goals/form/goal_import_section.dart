@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../application/goals/goal_outline_parser.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/goal_outline_import.dart';
-import '../../widgets/app_confirm_dialog.dart';
+import '../../../domain/entities/goal_entities.dart';
+import '../../widgets/app_sheets.dart';
 import 'goal_package_import_section.dart';
 import '../../../core/theme/app_metrics.dart';
 

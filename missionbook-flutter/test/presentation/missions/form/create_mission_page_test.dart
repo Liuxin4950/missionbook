@@ -1,8 +1,7 @@
 import '../../../support/unused_mission_writes.dart';
-import 'package:mission_book/domain/entities/mission_ownership.dart';
-import 'package:mission_book/domain/entities/execution_command.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/evidence.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
@@ -10,12 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/domain/entities/execution_plan.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
 import 'package:mission_book/domain/repositories/mission_repository.dart';
-import 'package:mission_book/domain/entities/scheduled_mission.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
 import 'package:mission_book/presentation/missions/form/mission_form_page.dart';
 
 // UTC 仍是 12 月 31 日，上海已跨年；默认日期测试不依赖运行当天。

@@ -49,10 +49,52 @@ internal class AssistantOverlayQuickMenu(
     private val usageTitle: () -> String,
 ) : FrameLayout(context) {
     private var showingMore = false
+    private var dismissing = false
 
     init {
         layoutDirection = LAYOUT_DIRECTION_LTR
         showPrimary()
+    }
+
+    /** 反向收起圆形工具菜单，收回球心后再通知宿主移除窗口。 */
+    fun dismiss(onComplete: () -> Unit) {
+        if (dismissing) return
+        dismissing = true
+        val count = childCount
+        if (duration <= 0L || count == 0) {
+            onComplete()
+            return
+        }
+        var completed = false
+        val finish = {
+            if (!completed) {
+                completed = true
+                onComplete()
+            }
+        }
+        val interpolator = PathInterpolator(.4f, 0f, .78f, .25f)
+        val itemDuration = (duration * 0.85f).roundToInt().toLong().coerceAtLeast(100L)
+        for (index in 0 until count) {
+            val item = getChildAt(index)
+            val target = placement.buttons.getOrNull(index) ?: continue
+            item.isClickable = false
+            item.isFocusable = false
+            item.animate().cancel()
+            val delay = (count - 1 - index) * 18L
+            val anim = item.animate()
+                .alpha(0f)
+                .scaleX(.55f)
+                .scaleY(.55f)
+                .translationX(placement.anchorX - (target.left + target.right) / 2f)
+                .translationY(placement.anchorY - (target.top + target.bottom) / 2f)
+                .setStartDelay(delay)
+                .setDuration(itemDuration)
+                .setInterpolator(interpolator)
+            if (index == 0) anim.withEndAction { finish() }
+            anim.start()
+        }
+        // 兜底：若窗口提前分离导致 withEndAction 未触发，确保宿主状态被清理。
+        postDelayed({ finish() }, itemDuration + count * 18L + 60L)
     }
 
     private fun showPrimary() {

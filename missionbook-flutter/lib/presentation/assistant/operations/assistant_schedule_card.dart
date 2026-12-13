@@ -8,9 +8,9 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_schedule.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/mission_schedule_revision.dart';
+import '../../../domain/entities/mission_entities.dart';
 import '../../../core/theme/app_metrics.dart';
-import '../../missions/shared/mission_location_label.dart';
+import '../../missions/shared/mission_display_widgets.dart';
 import '../../widgets/app_expansion.dart';
 
 /// 一份真实计划的预览、逐项修改与保存结果；窄屏沿阅读顺序纵向排列。

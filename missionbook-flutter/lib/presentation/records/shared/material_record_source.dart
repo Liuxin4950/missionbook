@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../../domain/entities/saved_record.dart';
+import '../../../domain/entities/record_entities.dart';
 import 'record_scope.dart';
 import '../list/records_page.dart';
 import '../../widgets/detail_pane.dart';

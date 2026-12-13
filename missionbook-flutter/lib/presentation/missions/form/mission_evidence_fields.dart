@@ -2,7 +2,7 @@ import '../../widgets/app_date_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../domain/entities/mission.dart';
+import '../../../domain/entities/mission_entities.dart';
 import 'mission_schedule_fields.dart';
 import '../../../core/theme/app_metrics.dart';
 

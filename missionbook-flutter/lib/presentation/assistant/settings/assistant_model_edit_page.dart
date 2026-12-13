@@ -10,10 +10,9 @@ import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_dropdown_form_field.dart';
 import '../../widgets/app_expansion.dart';
 import '../../widgets/app_interactive_surface.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_section_header.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_segmented_control.dart';
-import '../shared/assistant_reasoning_display.dart';
+import '../shared/assistant_display_widgets.dart';
 import 'assistant_settings_form.dart';
 
 /// 单个模型的参数页：模型、思考与能力、额度及生成参数。
@@ -450,12 +449,6 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                 ],
               ),
               const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                '可点选常用容量，也可填写其它值。上下文窗口需大于单次回复预算；硬上限留空表示未知。',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: context.appColors.textSecondary,
-                ),
-              ),
             ],
           ),
         ),
@@ -506,13 +499,6 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                           _outputLimitField = field;
                           _dirty = true;
                         }),
-                      ),
-                      const SizedBox(height: AppMetrics.spaceXs),
-                      Text(
-                        '通用模型发送 max_tokens；OpenAI 推理模型发送 max_completion_tokens。',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: context.appColors.textSecondary,
-                        ),
                       ),
                     ],
                     if (_thinking) ...[

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import '../../domain/entities/mission.dart';
+import '../../domain/entities/mission_entities.dart';
 import 'mission_service.dart';
 
 /// 前台材料截止调度：先经业务服务补算，再读取最近期限；不自行写任务事实。

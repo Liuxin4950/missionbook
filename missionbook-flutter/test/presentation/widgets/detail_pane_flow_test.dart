@@ -19,12 +19,12 @@ import 'package:mission_book/presentation/missions/execution/mission_execution_p
 import 'package:mission_book/presentation/widgets/detail_pane.dart';
 import 'package:mission_book/presentation/widgets/app_top_bar.dart';
 import 'package:mission_book/application/notifications/app_notification_service.dart';
-import 'package:mission_book/application/notifications/notification_dispatcher.dart';
+import 'package:mission_book/application/notifications/notification_ports.dart';
 import 'package:mission_book/data/notifications/reminder_store.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/goals/list/goals_page.dart';
-import 'package:mission_book/presentation/missions/shared/mission_phase_icon.dart';
+import 'package:mission_book/presentation/missions/shared/mission_display_widgets.dart';
 import 'package:mission_book/presentation/missions/record/mission_record_workspace.dart';
 import 'package:mission_book/presentation/goals/detail/goal_detail_page.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';

@@ -59,8 +59,8 @@ object PlannedAlarm {
     }
 
     fun showFailure(context: Context) {
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
             NotificationChannel("planned_failures", "计划任务执行异常", NotificationManager.IMPORTANCE_DEFAULT))
         val launch = PendingIntent.getActivity(context, 71003, Intent(context, MainActivity::class.java),

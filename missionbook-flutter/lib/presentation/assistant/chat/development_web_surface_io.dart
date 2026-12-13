@@ -13,7 +13,7 @@ import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_chrome.dart';
 import 'development_web_surface.dart'
     show DevelopmentWebSurfaceController, isSameDshOrigin;
 

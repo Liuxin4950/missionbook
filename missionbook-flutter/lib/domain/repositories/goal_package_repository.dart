@@ -1,4 +1,4 @@
-import '../entities/goal_package_import.dart';
+import '../entities/goal_entities.dart';
 
 /// 独立暂存存储的边界；正式业务查询不会读取这里的数据。
 abstract interface class GoalImportStage {

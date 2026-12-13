@@ -1,6 +1,6 @@
-import '../entities/execution_event.dart';
-import '../entities/mission_schedule_revision.dart';
-import 'scheduled_execution_rules.dart';
+import '../entities/execution_entities.dart';
+import '../entities/mission_entities.dart';
+import 'mission_misc_rules.dart';
 
 /// 由已校验的完整时间线计算毫秒统计；不存储，不使用 Timer 累加。
 class ExecutionTimes {

@@ -6,9 +6,8 @@ import '../../../application/assistant/assistant_speech.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_top_bar.dart';
-import '../../widgets/page_surface.dart';
 import '../shared/assistant_voice_status.dart';
 
 /// 独立录音试用，只展示识别结果；不修改聊天草稿，不创建会话。

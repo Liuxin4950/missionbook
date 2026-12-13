@@ -26,6 +26,13 @@ internal class CaptureSelection {
     }
     fun clear() { box = null }
     fun full() { box = Box(0f, 0f, width, height) }
+    val isFull: Boolean
+        get() = box?.let {
+            width > 0f && height > 0f &&
+                it.left <= 1f && it.top <= 1f &&
+                it.right >= width - 1f && it.bottom >= height - 1f
+        } == true
+
     fun begin(x: Float, y: Float, handle: Float) {
         startX = x.coerceIn(0f, width)
         startY = y.coerceIn(0f, height)
@@ -37,7 +44,8 @@ internal class CaptureSelection {
             abs(x - b.right) < handle && abs(y - b.top) < handle -> 2
             abs(x - b.right) < handle && abs(y - b.bottom) < handle -> 3
             abs(x - b.left) < handle && abs(y - b.bottom) < handle -> 4
-            x in b.left..b.right && y in b.top..b.bottom -> 5
+            // 全屏状态下在画布内滑动直接拉选新区域（全屏框无法平移），方便默认全选后随手划选。
+            !isFull && x in b.left..b.right && y in b.top..b.bottom -> 5
             else -> 0
         }
         if (mode == 0) box = Box(startX, startY, startX, startY)
@@ -55,6 +63,10 @@ internal class CaptureSelection {
             val anchorY = when (mode) { 1, 2 -> b!!.bottom; 3, 4 -> b!!.top; else -> startY }
             Box(min(anchorX, px), min(anchorY, py), max(anchorX, px), max(anchorY, py))
         }
+    }
+    fun finish(minimum: Float) {
+        // 轻点未形成有效区域时恢复原选区（例如默认全屏下的误触）。
+        if (!valid(minimum) && original != null) box = original
     }
     fun cancel() { box = original }
     fun valid(minimum: Float) = box?.let { it.width >= minimum && it.height >= minimum } == true

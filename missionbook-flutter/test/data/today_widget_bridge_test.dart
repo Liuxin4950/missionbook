@@ -4,10 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/notifications/today_widget_bridge.dart';
 import 'package:mission_book/data/settings/today_widget_appearance.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
-import 'package:mission_book/domain/entities/scheduled_mission.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 
 ScheduledMission widgetMission(

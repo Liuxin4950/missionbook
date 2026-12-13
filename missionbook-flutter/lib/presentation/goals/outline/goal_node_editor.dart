@@ -4,9 +4,8 @@ import '../../../application/goals/goal_service.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/goal_node.dart';
-import '../../widgets/adaptive_sheet.dart';
-import '../../widgets/app_confirm_dialog.dart';
+import '../../../domain/entities/goal_entities.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/app_text_field.dart';
 
 /// 在当前目标上方填写节点，创建、添加子节点与编辑共用这个编辑框。

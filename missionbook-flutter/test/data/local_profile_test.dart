@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/settings/app_device.dart';
+import 'package:mission_book/application/settings/device_settings_ports.dart';
 import 'package:mission_book/data/settings/app_device_native.dart';
 
 void main() {

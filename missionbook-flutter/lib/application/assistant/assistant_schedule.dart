@@ -4,11 +4,8 @@ import 'package:crypto/crypto.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
-import '../../domain/entities/execution_event.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/schedule_proposal.dart';
-import '../../domain/entities/mission_ownership.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../../domain/entities/mission_entities.dart';
 import '../missions/mission_service.dart';
 import 'assistant_planning_scope.dart';
 

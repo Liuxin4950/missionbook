@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/backup/backup_scope.dart';
 import 'package:mission_book/application/backup/backup_service.dart';
-import 'package:mission_book/application/settings/app_device.dart';
+import 'package:mission_book/application/settings/device_settings_ports.dart';
 import 'package:mission_book/application/attachments/attachment_coordinator.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
@@ -165,7 +165,7 @@ void main() {
   testWidgets('真实备份校验、取消与确认恢复进入同一业务事务', (tester) async {
     await mount(tester);
     expect(
-      find.text('可选助手设置与偏好；备份 ZIP 未加密，请勿公开分享。'),
+      find.textContaining('备份 ZIP 未加密，请勿公开分享'),
       findsOneWidget,
     );
     await tap(tester, 'backup-select-import');

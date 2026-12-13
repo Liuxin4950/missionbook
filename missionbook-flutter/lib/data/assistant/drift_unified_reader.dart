@@ -1,11 +1,9 @@
-import '../../domain/entities/mission_phase.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/execution_event.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../../domain/entities/execution_entities.dart';
 import '../repositories/drift_repository_support.dart';
 import 'dart:convert';
 import '../../domain/entities/analysis_scope.dart';
 import 'package:timezone/timezone.dart' as tz;
-import '../../domain/entities/mission_schedule_revision.dart';
 import '../../application/assistant/unified_reader.dart';
 import '../../application/missions/mission_projection.dart';
 import '../local/app_database.dart';

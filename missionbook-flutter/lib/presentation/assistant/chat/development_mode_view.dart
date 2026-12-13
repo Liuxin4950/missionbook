@@ -12,9 +12,11 @@ import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
 import 'chat_welcome.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_chrome.dart';
 import 'chat_composer_tools.dart';
 import '../shared/assistant_session_list.dart';
+import 'development_dock.dart';
+import 'development_question_card.dart';
 import 'development_transcript.dart';
 
 /// 共用助手外壳里的开发会话正文；环境安装、会话、工具结果和审批都在这里。
@@ -104,10 +106,29 @@ class _DevelopmentConversation extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = controller.transcript.items;
     final approvals = controller.pendingApprovals;
+    final questions = controller.pendingQuestions;
+    final todos = controller.todos;
+    final goal = controller.transcript.goal;
+    final queued = controller.queuedPrompts;
+    final hasDock = todos.isNotEmpty || goal != null || queued.isNotEmpty;
+    final showError = !controller.sessionReconnecting && controller.error != null;
+    final showNotice = showError || controller.modelWarning != null;
     final padding = AppLayout.assistantReadingPadding(context);
     return Column(
       children: [
-        if (controller.error != null || controller.modelWarning != null)
+        if (controller.sessionReconnecting)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              padding,
+              AppMetrics.spaceSm,
+              padding,
+              0,
+            ),
+            child: _readingColumn(
+              const _DevelopmentNotice(text: '正在重连开发会话…', isError: false),
+            ),
+          ),
+        if (showNotice)
           Padding(
             padding: EdgeInsets.fromLTRB(
               padding,
@@ -117,9 +138,9 @@ class _DevelopmentConversation extends StatelessWidget {
             ),
             child: _readingColumn(
               _DevelopmentNotice(
-                text: controller.error ?? controller.modelWarning!,
-                isError: controller.error != null,
-                action: controller.error != null
+                text: showError ? controller.error! : controller.modelWarning!,
+                isError: showError,
+                action: showError
                     ? TextButton(
                         onPressed: () => unawaited(controller.restart()),
                         child: const Text('重试'),
@@ -154,7 +175,11 @@ class _DevelopmentConversation extends StatelessWidget {
             ),
           ),
         Expanded(
-          child: items.isEmpty && approvals.isEmpty && !controller.isRunning
+          child:
+              items.isEmpty &&
+                  approvals.isEmpty &&
+                  questions.isEmpty &&
+                  !controller.isRunning
               ? _DevelopmentWelcome(
                   controller: controller,
                   onUsePrompt: onUsePrompt,
@@ -186,10 +211,50 @@ class _DevelopmentConversation extends StatelessWidget {
                             ),
                           ),
                         ),
+                      for (final question in questions)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            top: AppMetrics.spaceSm,
+                          ),
+                          child: _readingColumn(
+                            DevelopmentQuestionCard(
+                              request: question,
+                              answering: controller.isAnsweringQuestion(
+                                question.eventId,
+                              ),
+                              onSubmit: (answers) => unawaited(
+                                controller.answerQuestion(question, answers),
+                              ),
+                              onReject: () => unawaited(
+                                controller.rejectQuestion(question),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
         ),
+        if (hasDock)
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              padding,
+              AppMetrics.spaceXs,
+              padding,
+              0,
+            ),
+            child: _readingColumn(
+              DevelopmentDock(
+                todos: todos,
+                goal: goal,
+                queued: queued,
+                onSteerQueued: (prompt) =>
+                    unawaited(controller.steerQueuedPrompt(prompt)),
+                onWithdrawQueued: (prompt) =>
+                    unawaited(controller.withdrawQueuedPrompt(prompt)),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -262,7 +327,7 @@ class _EnvironmentSetup extends StatelessWidget {
           height: 60,
           decoration: BoxDecoration(
             color: corrupt ? colors.errorSoft : colors.primarySoft,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
           ),
           alignment: Alignment.center,
           child: Icon(
@@ -282,7 +347,7 @@ class _EnvironmentSetup extends StatelessWidget {
             ),
             decoration: BoxDecoration(
               color: colors.surfaceMuted,
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
               border: Border.all(color: colors.hairline),
             ),
             child: Text(
@@ -705,8 +770,11 @@ class DevelopmentSidebarDrawer extends StatelessWidget {
   );
 }
 
+/// 轮次运行中的发送方式：插话并入当前轮次、排队进入下一轮，或直接中断。
+enum DevelopmentSendMode { steer, queue, interrupt }
+
 /// 共用助手输入区外观的开发模式版本；文本仍由页面唯一的输入控制器持有。
-class DevelopmentComposer extends StatelessWidget {
+class DevelopmentComposer extends StatefulWidget {
   const DevelopmentComposer({
     super.key,
     required this.controller,
@@ -745,16 +813,62 @@ class DevelopmentComposer extends StatelessWidget {
   final ValueChanged<ReasoningEffort>? onSelectReasoningEffort;
 
   @override
+  State<DevelopmentComposer> createState() => _DevelopmentComposerState();
+}
+
+class _DevelopmentComposerState extends State<DevelopmentComposer> {
+  DevelopmentSendMode _mode = DevelopmentSendMode.steer;
+  bool _sendingDuringRun = false;
+
+  /// 运行中按当前模式插话或排队；成功后清空输入与草稿，防重复提交。
+  Future<void> _sendDuringRun() async {
+    if (_sendingDuringRun) return;
+    final text = widget.input.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _sendingDuringRun = true);
+    try {
+      if (_mode == DevelopmentSendMode.queue) {
+        await widget.controller.sendQueued(text);
+      } else {
+        await widget.controller.sendSteer(text);
+      }
+      if (mounted) {
+        widget.input.clear();
+        widget.controller.saveDraft('');
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(widget.controller.describeError(error))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingDuringRun = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: widget.controller,
     builder: (context, _) => ValueListenableBuilder<TextEditingValue>(
-      valueListenable: input,
+      valueListenable: widget.input,
       builder: (context, value, _) {
-        final canStop = controller.isRunning;
-        final canSend =
-            controller.canChangeModel &&
-            value.text.trim().isNotEmpty &&
-            value.composing.isCollapsed;
+        final controller = widget.controller;
+        final running = controller.isRunning;
+        final hasText =
+            value.text.trim().isNotEmpty && value.composing.isCollapsed;
+        final canSend = controller.canChangeModel && hasText;
+        final canSendDuringRun =
+            running &&
+            controller.connected &&
+            _mode != DevelopmentSendMode.interrupt &&
+            hasText &&
+            !_sendingDuringRun;
+        final submitAction = canSendDuringRun
+            ? _sendDuringRun
+            : canSend
+            ? widget.onSend
+            : null;
         final colors = Theme.of(context).colorScheme;
         return Padding(
           key: const Key('development-composer'),
@@ -786,23 +900,24 @@ class DevelopmentComposer extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // 硬件键盘：回车发送，Shift+回车保留换行（与规划模式输入框一致）。
+                      if (running) _modeSelector(context),
+                      // 硬件键盘：回车发送（含运行中插话/排队），Shift+回车保留换行。
                       CallbackShortcuts(
-                        bindings: canSend
+                        bindings: submitAction != null
                             ? {
                                 const SingleActivator(
                                   LogicalKeyboardKey.enter,
                                 ): () {
-                                  if (input.value.composing.isCollapsed) {
-                                    unawaited(onSend());
+                                  if (widget.input.value.composing.isCollapsed) {
+                                    unawaited(submitAction());
                                   }
                                 },
                               }
                             : const {},
                         child: TextField(
                           key: const Key('development-input'),
-                          controller: input,
-                          focusNode: focusNode,
+                          controller: widget.input,
+                          focusNode: widget.focusNode,
                           minLines: 1,
                           maxLines:
                               MediaQuery.sizeOf(context).height -
@@ -812,13 +927,19 @@ class DevelopmentComposer extends StatelessWidget {
                               : 5,
                           textInputAction: TextInputAction.send,
                           onChanged: controller.saveDraft,
-                          onSubmitted: canSend
-                              ? (_) => unawaited(onSend())
+                          onSubmitted: submitAction != null
+                              ? (_) => unawaited(submitAction())
                               : null,
                           decoration: InputDecoration(
-                            hintText: controller.connected
-                                ? '描述要在项目中完成的工作…'
-                                : '先安装并启动本机开发环境',
+                            hintText: !controller.connected
+                                ? '先安装并启动本机开发环境'
+                                : running &&
+                                      _mode == DevelopmentSendMode.queue
+                                ? '输入下一条要排队发送的任务…'
+                                : running &&
+                                      _mode == DevelopmentSendMode.steer
+                                ? '输入要补充给当前轮次的指示…'
+                                : '描述要在项目中完成的工作…',
                             filled: false,
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: AppMetrics.spaceXs,
@@ -838,7 +959,7 @@ class DevelopmentComposer extends StatelessWidget {
                                 ? '选择项目目录'
                                 : controller.workspacePath,
                             onPressed: controller.connected
-                                ? onPickWorkspace
+                                ? widget.onPickWorkspace
                                 : null,
                             icon: const Icon(
                               Icons.folder_open_rounded,
@@ -847,7 +968,7 @@ class DevelopmentComposer extends StatelessWidget {
                           ),
                           if (controller.connected &&
                               controller.permissionOptions.length > 1)
-                            _permissionChip(context),
+                            _permissionChip(context, controller),
                         ],
                         model: controller.connected
                             ? ChatModelControl(
@@ -857,33 +978,28 @@ class DevelopmentComposer extends StatelessWidget {
                                   controller.selectedProfileId,
                                 )),
                                 modelName: controller.modelDisplayName,
-                                efforts: reasoningEfforts,
-                                current: reasoningEffort,
-                                modelOptions: modelOptions,
-                                selectedProfileId: selectedProfileId,
+                                efforts: widget.reasoningEfforts,
+                                current: widget.reasoningEffort,
+                                modelOptions: widget.modelOptions,
+                                selectedProfileId: widget.selectedProfileId,
                                 onSelectModel: controller.canChangeModel
-                                    ? onSelectModel
+                                    ? widget.onSelectModel
                                     : null,
                                 onPickModel: controller.canChangeModel
-                                    ? onPickModel
+                                    ? widget.onPickModel
                                     : null,
                                 onSelect: controller.canChangeModel
-                                    ? onSelectReasoningEffort
+                                    ? widget.onSelectReasoningEffort
                                     : null,
                               )
                             : TextButton(
-                                onPressed: onOpenSettings,
+                                onPressed: widget.onOpenSettings,
                                 child: const Text('环境设置'),
                               ),
-                        send: ChatSendButton(
-                          buttonKey: const Key('development-send'),
-                          surfaceKey: const Key('development-send-surface'),
-                          running: canStop,
-                          onPressed: canStop
-                              ? onStop
-                              : canSend
-                              ? () => unawaited(onSend())
-                              : null,
+                        send: _sendButton(
+                          running: running,
+                          canSend: canSend,
+                          canSendDuringRun: canSendDuringRun,
                         ),
                       ),
                     ],
@@ -897,8 +1013,80 @@ class DevelopmentComposer extends StatelessWidget {
     ),
   );
 
+  Widget _modeSelector(BuildContext context) {
+    final options = [
+      (
+        mode: DevelopmentSendMode.steer,
+        label: '插话',
+        icon: Icons.bolt_rounded,
+      ),
+      (
+        mode: DevelopmentSendMode.queue,
+        label: '排队',
+        icon: Icons.queue_rounded,
+      ),
+      (
+        mode: DevelopmentSendMode.interrupt,
+        label: '中断',
+        icon: Icons.stop_circle_outlined,
+      ),
+    ];
+    return Padding(
+      key: const Key('development-send-mode-bar'),
+      padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
+      child: Wrap(
+        spacing: AppMetrics.spaceXs,
+        runSpacing: AppMetrics.spaceXs,
+        children: [
+          for (final item in options)
+            ChoiceChip(
+              key: Key('development-send-mode-${item.mode.name}'),
+              selected: _mode == item.mode,
+              visualDensity: VisualDensity.compact,
+              avatar: Icon(item.icon, size: AppMetrics.iconSm),
+              label: Text(item.label),
+              onSelected: (_) => setState(() => _mode = item.mode),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 运行中：有正文且处于插话/排队模式时发送，否则保持一键停止。
+  Widget _sendButton({
+    required bool running,
+    required bool canSend,
+    required bool canSendDuringRun,
+  }) {
+    if (canSendDuringRun) {
+      return ChatSendButton(
+        buttonKey: const Key('development-send'),
+        surfaceKey: const Key('development-send-surface'),
+        running: false,
+        onPressed: () => unawaited(_sendDuringRun()),
+      );
+    }
+    if (running) {
+      return ChatSendButton(
+        buttonKey: const Key('development-send'),
+        surfaceKey: const Key('development-send-surface'),
+        running: true,
+        onPressed: widget.onStop,
+      );
+    }
+    return ChatSendButton(
+      buttonKey: const Key('development-send'),
+      surfaceKey: const Key('development-send-surface'),
+      running: false,
+      onPressed: canSend ? () => unawaited(widget.onSend()) : null,
+    );
+  }
+
   /// 权限入口放在输入框工具行，不再占用侧栏底部的大下拉框。
-  Widget _permissionChip(BuildContext context) {
+  Widget _permissionChip(
+    BuildContext context,
+    DevelopmentModeController controller,
+  ) {
     final options = controller.permissionOptions;
     String? currentName;
     for (final option in options) {

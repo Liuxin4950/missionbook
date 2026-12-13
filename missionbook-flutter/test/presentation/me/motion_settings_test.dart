@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/settings/motion_settings.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/core/theme/app_motion.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
-import 'package:mission_book/presentation/me/motion_preferences_sheet.dart';
-import 'package:mission_book/presentation/me/motion_style_sheet.dart';
-import 'package:mission_book/presentation/widgets/app_animated_size.dart';
+import 'package:mission_book/presentation/me/appearance_preferences_sheets.dart';
+import 'package:mission_book/presentation/widgets/app_chrome.dart';
 import 'package:mission_book/presentation/motion/motion_settings_scope.dart';
 
 import '../../support/me_fakes.dart';

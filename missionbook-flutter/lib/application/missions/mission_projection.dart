@@ -1,7 +1,7 @@
-import '../../domain/entities/execution_event.dart';
-import '../../domain/entities/mission_detail.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../../domain/entities/mission_entities.dart';
 import '../../domain/rules/execution_time_rules.dart';
-import '../../domain/rules/mission_attention_rules.dart';
+import '../../domain/rules/mission_misc_rules.dart';
 
 /// 列表中的判断依据：身份、当前阶段、时间安排和材料要求。
 Map<String, Object?> missionIndexProjection(MissionDetail d, DateTime now) => {

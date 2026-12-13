@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import '../../application/notifications/reminder_store.dart' as contract;
+import '../../application/notifications/notification_ports.dart' as contract;
 
 /// 单个任务的本机提醒送达状态，不参加业务统计和备份。
 class ReminderPreference implements contract.ReminderStatus {
@@ -41,7 +41,7 @@ class ReminderPreference implements contract.ReminderStatus {
 /// 提醒元数据仓库：偏好 + 稳定通知 id 分配表，JSON 文件持久化。
 ///
 /// 本机调度状态保存在业务库之外；保存失败交给调用方提示和重试。
-class ReminderStore implements contract.ReminderStore {
+class ReminderStore implements contract.ReminderStorePort {
   ReminderStore(this.file, {this.recoverCorruption = true});
 
   final File file;

@@ -1,16 +1,12 @@
 import 'package:flutter/material.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_chrome.dart';
 import 'package:timezone/timezone.dart' as tz;
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/mission.dart';
-import '../../../domain/entities/mission_detail.dart';
+import '../../../domain/entities/mission_entities.dart';
 import '../shared/mission_execution_display.dart';
 import '../../widgets/app_expansion.dart';
-import '../../widgets/page_footer_bar.dart';
-import '../../widgets/page_surface.dart';
-import '../../../domain/entities/mission_schedule_revision.dart';
 
 /// 详情正文和底部操作布局；只展示页面传入的事实与操作反馈。
 class MissionDetailContent extends StatelessWidget {

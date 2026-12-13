@@ -2,13 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../../domain/entities/execution_event.dart';
-import '../../../domain/entities/mission_phase.dart';
-import '../../../domain/entities/mission_schedule_revision.dart';
+import '../../../domain/entities/execution_entities.dart';
+import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/rules/execution_time_rules.dart';
-import '../../widgets/app_visibility.dart';
+import '../../widgets/app_chrome.dart';
 import 'mission_execution_display.dart';
-import 'mission_phase_display.dart';
+import 'mission_display_widgets.dart';
 
 /// 列表与当前任务栏共用的实时时长。只重绘当前标签，不每秒查库或写状态。
 /// 固定任务按计划窗口计时，自选任务从 START 推算；后台返回不补 Timer 次数。

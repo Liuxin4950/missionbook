@@ -6,16 +6,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../../../application/assistant/assistant_settings.dart';
-import '../../../application/settings/theme_settings.dart';
+import '../../../application/settings/appearance_settings.dart';
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/app_motion.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/colors.dart';
-import '../../theme/theme_settings_scope.dart';
+import '../../theme/app_settings_scopes.dart';
 import '../shared/assistant_avatar.dart';
 import '../shared/assistant_markdown.dart';
-import '../shared/assistant_output_scroll.dart';
+import '../shared/assistant_display_widgets.dart';
 
 part 'windows_overlay_chat.dart';
 
@@ -79,6 +79,8 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   String? _error;
   bool _working = false;
   bool _dragged = false;
+  bool _closingTools = false;
+  Timer? _closeToolsTimer;
   bool _followOutput = true;
   bool _hasNewOutput = false;
   bool _showJumpToLatest = false;
@@ -126,6 +128,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   @override
   void dispose() {
     _channel.setMethodCallHandler(null);
+    _closeToolsTimer?.cancel();
     _draftTimer?.cancel();
     _input.dispose();
     _inputFocus.dispose();
@@ -140,6 +143,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       case 'layout':
         setState(() {
           _layout = data;
+          _closingTools = false;
           if (!_hasChat) _preview = null;
         });
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -558,16 +562,30 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
           button: true,
           child: InkWell(
             customBorder: const CircleBorder(),
-            onTap: () => _mode(
-              _items(_layout['parts']).any(
-                    (part) =>
-                        part['id'] == 'text' ||
-                        part['id'] == 'main' ||
-                        part['id'] == 'chat',
-                  )
-                  ? 'closed'
-                  : 'tools',
-            ),
+            onTap: () {
+              final parts = _items(_layout['parts']);
+              final hasTools = parts.any(
+                (part) => part['id'] == 'text' || part['id'] == 'main',
+              );
+              final hasChat = parts.any((part) => part['id'] == 'chat');
+              if (hasTools && !hasChat) {
+                final duration = AppMotion.resolve(context, AppMotion.quick);
+                if (duration == Duration.zero) {
+                  _mode('closed');
+                  return;
+                }
+                if (_closingTools) return;
+                setState(() => _closingTools = true);
+                _closeToolsTimer?.cancel();
+                _closeToolsTimer = Timer(duration, () {
+                  if (!mounted) return;
+                  setState(() => _closingTools = false);
+                  _mode('closed');
+                });
+              } else {
+                _mode(hasChat ? 'closed' : 'tools');
+              }
+            },
             child: LayoutBuilder(
               builder: (_, box) => _avatar(box.biggest.shortestSide),
             ),
@@ -668,7 +686,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
             child: TweenAnimationBuilder<double>(
               tween: Tween(
                 begin: duration == Duration.zero ? 1.0 : 0.0,
-                end: 1,
+                end: _closingTools ? 0.0 : 1.0,
               ),
               duration: duration == Duration.zero
                   ? duration

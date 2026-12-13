@@ -112,9 +112,7 @@ class _OfflineSpeechModelSectionState extends State<OfflineSpeechModelSection> {
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: AppMetrics.spaceSm),
-        const Text(
-          'SenseVoice 中文识别，每次最长 30 秒，无需 API Key。模型约 230 MB，点击下载才会联网；建议使用 Wi-Fi。下载后语音只在本机处理。',
-        ),
+        const Text('中文离线识别（约 230 MB），下载后无需联网。'),
         if (_downloading) ...[
           const SizedBox(height: AppMetrics.spaceMd),
           LinearProgressIndicator(

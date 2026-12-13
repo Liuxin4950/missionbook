@@ -5,12 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_metrics.dart';
 import '../../core/theme/app_motion.dart';
-import '../../domain/entities/mission_phase.dart';
-import '../missions/shared/mission_location_label.dart';
-import '../missions/shared/mission_phase_display.dart';
-import '../widgets/app_animated_size.dart';
-import '../widgets/app_section_card.dart';
-import '../widgets/app_visibility.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../missions/shared/mission_display_widgets.dart';
+import '../widgets/app_chrome.dart';
 import 'empty_schedule.dart';
 import 'today_display.dart' as display;
 

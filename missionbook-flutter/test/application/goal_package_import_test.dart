@@ -7,7 +7,7 @@ import 'package:mission_book/application/goals/goal_package_import_service.dart'
 import 'package:mission_book/data/goal_import/goal_import_database.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_package_repository.dart';
-import 'package:mission_book/domain/entities/goal_package_import.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
 
 Future<String> sample() =>
     File('docs/设计/目标计划导入/examples/课标试运行.goal-package.v1.json').readAsString();

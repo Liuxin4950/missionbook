@@ -1,6 +1,6 @@
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import '../../application/goals/goal_file_picker.dart';
-import '../../domain/entities/goal_package_import.dart';
+import '../../domain/entities/goal_entities.dart';
 
 GoalFilePicker createGoalFilePicker() => NativeGoalFilePicker();
 

@@ -1,4 +1,4 @@
-import 'app_animated_size.dart';
+import 'app_chrome.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_metrics.dart';

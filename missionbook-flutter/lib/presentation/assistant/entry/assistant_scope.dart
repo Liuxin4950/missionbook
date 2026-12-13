@@ -12,7 +12,7 @@ import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../application/backup/backup_service.dart';
-import '../../../application/settings/app_device.dart';
+import '../../../application/settings/device_settings_ports.dart';
 import '../../goals/detail/goal_detail_page.dart';
 import '../../missions/detail/mission_detail_page.dart';
 import '../../widgets/detail_pane.dart';

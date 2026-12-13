@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import '../../application/goals/goal_file_picker.dart';
-import '../../domain/entities/goal_package_import.dart';
+import '../../domain/entities/goal_entities.dart';
 
 GoalFilePicker createGoalFilePicker() => WebGoalFilePicker();
 

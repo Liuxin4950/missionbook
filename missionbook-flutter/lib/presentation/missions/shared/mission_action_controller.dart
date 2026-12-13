@@ -1,10 +1,8 @@
 import 'package:flutter/foundation.dart';
 
 import '../../../application/missions/mission_service.dart';
-import '../../../domain/entities/execution_command.dart';
-import '../../../domain/entities/execution_event.dart';
-import '../../../domain/entities/mission_detail.dart';
-import '../../../domain/entities/mission_phase.dart';
+import '../../../domain/entities/execution_entities.dart';
+import '../../../domain/entities/mission_entities.dart';
 
 /// 页面共用的动作提交器。只管理等待、重试和查询结果，不另存一份任务阶段。
 /// 页面跳转必须等 execute 返回 true；保存失败不能提前进入下一页。

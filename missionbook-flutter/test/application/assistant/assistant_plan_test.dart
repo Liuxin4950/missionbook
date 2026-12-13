@@ -13,11 +13,8 @@ import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission_creation.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
-import 'package:mission_book/domain/entities/schedule_proposal.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../../support/assistant_fakes.dart';
 

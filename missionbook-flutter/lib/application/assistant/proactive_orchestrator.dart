@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import '../../domain/entities/execution_event.dart';
+import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/proactive_inbox.dart';
 import '../analysis/analysis_service.dart';
 import '../errors/user_error_message.dart';

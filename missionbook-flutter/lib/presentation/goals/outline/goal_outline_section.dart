@@ -1,4 +1,4 @@
-import '../../widgets/app_animated_size.dart';
+import '../../widgets/app_chrome.dart';
 import '../../../domain/entities/analysis_scope.dart';
 import '../../records/list/records_page.dart';
 import '../../records/analysis/analysis_panel.dart';
@@ -14,12 +14,11 @@ import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../../application/goals/goal_service.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/goal_node.dart';
-import '../../widgets/app_confirm_dialog.dart';
+import '../../../domain/entities/goal_entities.dart';
+import '../../widgets/app_sheets.dart';
 import 'goal_node_editor.dart';
 import '../../../application/missions/mission_service.dart';
-import '../../../domain/entities/goal.dart';
-import '../../../domain/entities/mission_detail.dart';
+import '../../../domain/entities/mission_entities.dart';
 import 'goal_missions_section.dart';
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/app_motion.dart';

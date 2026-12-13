@@ -1,6 +1,6 @@
-import '../../../domain/entities/content_draft.dart';
+import '../../../domain/entities/record_entities.dart';
 import '../../../application/errors/user_error_message.dart';
-import '../../../domain/entities/mission_phase.dart';
+import '../../../domain/entities/mission_entities.dart';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -11,13 +11,10 @@ import 'package:flutter/foundation.dart'
 
 import '../../../application/missions/mission_service.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/evidence.dart';
-import '../../../domain/entities/failure_record.dart';
-import '../../../domain/entities/mission.dart';
-import '../../../domain/entities/mission_detail.dart';
-import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_settings_row.dart';
+import '../../../domain/entities/execution_entities.dart';
+import '../../widgets/app_sheets.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../shared/mission_execution_display.dart';
 import '../../attachments/attachment_image_loader.dart';
 import 'formal_evidence_section.dart';

@@ -10,7 +10,7 @@ import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/application/settings/motion_settings.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/core/theme/colors.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';

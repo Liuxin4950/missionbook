@@ -1,4 +1,4 @@
-import '../../domain/entities/content_draft.dart';
+import '../../domain/entities/record_entities.dart';
 
 /// 存储协议转换集中在边界，枚举重命名不会改变 SQL 中的既有字符串。
 ContentType contentTypeFromStorage(String value) => switch (value) {

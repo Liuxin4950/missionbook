@@ -6,10 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../application/missions/mission_service.dart';
-import '../../domain/entities/mission_phase.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
-import '../../domain/entities/scheduled_mission.dart';
-import '../../domain/rules/scheduled_execution_rules.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../../domain/rules/mission_misc_rules.dart';
 
 /// A bounded, read-only projection for Android's launcher, not a task store.
 const int _maxWidgetRows = 20;

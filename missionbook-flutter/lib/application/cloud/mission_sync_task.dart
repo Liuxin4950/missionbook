@@ -2,9 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
-import '../../domain/entities/mission.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
+import '../../domain/entities/mission_entities.dart';
 
 /// 同步协议 v1 只描述可独立导入的自选任务计划。
 class MissionSyncTask {

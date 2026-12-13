@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../application/settings/motion_settings.dart';
+import '../../application/settings/appearance_settings.dart';
 import '../../core/theme/app_motion.dart';
 import 'app_page_transitions.dart';
 

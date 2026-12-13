@@ -27,7 +27,7 @@ import 'package:mission_book/presentation/records/settings/web_settings_page.dar
 import 'package:mission_book/presentation/records/analysis/analysis_settings_page.dart';
 import 'package:mission_book/presentation/records/shared/record_scope.dart';
 import 'package:mission_book/presentation/widgets/app_top_bar.dart';
-import 'package:mission_book/presentation/widgets/app_section_card.dart';
+import 'package:mission_book/presentation/widgets/app_chrome.dart';
 
 class _WebSettings implements WebSettingsStore {
   String? value;

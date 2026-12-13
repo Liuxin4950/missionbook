@@ -3,8 +3,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/notifications/proactive_notification.dart';
 import '../../domain/notifications/reminder_request.dart';
-import '../../application/notifications/notification_dispatcher.dart';
-import '../../application/notifications/proactive_notification_port.dart';
+import '../../application/notifications/notification_ports.dart';
 
 /// Windows 分发端：C++/WinRT Toast。
 ///

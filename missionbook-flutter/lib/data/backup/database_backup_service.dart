@@ -11,7 +11,7 @@ import '../../application/attachments/attachment_coordinator.dart';
 import '../../application/backup/backup_scope.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/backup/development_session_source.dart';
-import '../../application/settings/app_device.dart';
+import '../../application/settings/device_settings_ports.dart';
 import '../assistant/drift_session_store.dart';
 import '../cloud/drift_mission_sync_replica.dart';
 import '../local/app_database.dart';

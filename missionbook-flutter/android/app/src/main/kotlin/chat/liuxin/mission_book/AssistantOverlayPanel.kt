@@ -14,9 +14,11 @@ import android.text.Editable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -40,19 +42,33 @@ internal class AssistantOverlayPanel(
     private val heading = textView("书祺", AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
         setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
     }
-    private val hint = textView("正在准备助手…", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary)
-    private val imageHeading = textView("待发送附件", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary)
+    private val hint = textView("加载中…", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary)
     private val images = LinearLayout(context).apply { orientation = HORIZONTAL }
     private val imageStrip = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         addView(images, LayoutParams(-2, -2))
         visibility = GONE
     }
+    private val clearAttachmentsButton = textView("清空", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
+        gravity = Gravity.CENTER
+        minHeight = dp(32)
+        isClickable = true
+        isFocusable = true
+        contentDescription = "清空所有附件"
+        background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
+        setOnClickListener {
+            previewId = null
+            command("clearAttachments")
+        }
+    }
     private val attachmentArea = LinearLayout(context).apply {
-        orientation = VERTICAL
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
         visibility = GONE
-        addView(imageHeading, LayoutParams(-1, -2))
-        addView(imageStrip, LayoutParams(-1, -2))
+        addView(imageStrip, LayoutParams(0, -2, 1f))
+        addView(clearAttachmentsButton, LayoutParams(-2, -2).apply {
+            marginStart = dp(AssistantNativeTheme.spaceXs)
+        })
     }
     private val timeline = LinearLayout(context).apply { orientation = VERTICAL }
     private val noticeArea = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
@@ -108,6 +124,7 @@ internal class AssistantOverlayPanel(
         private set
     private var heightLimit = Int.MAX_VALUE
     private var previewId: String? = null
+    private var stickToBottom = true
     private var snapshotRevision = -1
     private var snapshotGeneration = -1
     private var expectedDraft: String? = null
@@ -118,6 +135,22 @@ internal class AssistantOverlayPanel(
         private set
     val showingNoticeOnly: Boolean get() = noticeOnly
     private val back = icon(R.drawable.assistant_back, "返回工具") { showTools() }.apply { visibility = GONE }
+    private val clearSessionButton = textView("清空", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
+        gravity = Gravity.CENTER
+        minHeight = dp(36)
+        isClickable = true
+        isFocusable = true
+        contentDescription = "清空对话并开启新会话"
+        background = touchSurface(AssistantNativeTheme.cardSurface, AssistantNativeTheme.radiusMd)
+        setOnClickListener {
+            if (!running && !busy) {
+                previewId = null
+                stickToBottom = true
+                command("newSession")
+            }
+        }
+        visibility = GONE
+    }
 
     init {
         orientation = VERTICAL
@@ -137,6 +170,7 @@ internal class AssistantOverlayPanel(
             gravity = Gravity.CENTER_VERTICAL
             addView(back)
             addView(heading, LayoutParams(0, -2, 1f))
+            addView(clearSessionButton, LayoutParams(-2, -2))
             addView(icon(R.drawable.assistant_more, "更多操作") {
                 if (moreArea.visibility == VISIBLE) moreArea.visibility = GONE else showMore()
             })
@@ -197,26 +231,6 @@ internal class AssistantOverlayPanel(
         moreArea.removeAllViews()
         moreArea.visibility = VISIBLE
 
-        fun section(value: String) {
-            moreArea.addView(
-                textView(value, AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
-                    setTypeface(null, Typeface.BOLD)
-                    setPadding(0, dp(AssistantNativeTheme.spaceXs), 0, dp(2))
-                },
-                LayoutParams(-1, -2),
-            )
-        }
-
-        fun divider() {
-            moreArea.addView(
-                View(context).apply { setBackgroundColor(AssistantNativeTheme.hairline) },
-                LayoutParams(-1, dp(1)).apply {
-                    topMargin = dp(AssistantNativeTheme.spaceXs)
-                    bottomMargin = dp(AssistantNativeTheme.spaceXs)
-                },
-            )
-        }
-
         fun option(title: String, icon: Int, danger: Boolean = false, action: () -> Unit) {
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
@@ -264,101 +278,53 @@ internal class AssistantOverlayPanel(
         val starting = status["starting"] == true
         val error = status["error"] as? String
 
-        section("会话")
         option("打开完整会话", R.drawable.assistant_chat) { onOpen() }
 
-        divider()
-        section("应用感知")
-        val card = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(
-                dp(AssistantNativeTheme.spaceMd),
-                dp(AssistantNativeTheme.spaceSm),
-                dp(AssistantNativeTheme.spaceMd),
-                dp(AssistantNativeTheme.spaceSm),
-            )
-            background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
-        }
         val summary = when {
-            !enabled -> "未开启 · 开启后记录前台应用与屏幕时长"
-            paused -> "已暂停 · 不会记录新的使用"
-            !granted -> "等待系统授权使用情况访问"
-            starting -> "正在启动采集服务…"
-            !running -> "服务未运行 · 点击重试"
-            status["self"] == true -> "正在使用 MissionBook（本应用）"
+            !enabled -> "应用感知 · 未开启"
+            paused -> "应用感知 · 已暂停"
+            !granted -> "应用感知 · 待授权"
+            starting -> "应用感知 · 启动中"
+            !running -> "应用感知 · 未运行"
+            status["self"] == true -> "应用感知 · 本应用"
             status["app"] is String && status["seconds"] is Int -> {
-                val seconds = status["seconds"] as Int
-                val minutes = seconds / 60
-                "当前应用 · ${status["app"]} · 约 $minutes 分钟"
+                val minutes = (status["seconds"] as Int) / 60
+                "当前 · ${status["app"]} · ${minutes}分钟"
             }
-            else -> "正在等待前台应用"
+            else -> "应用感知 · 监测中"
         }
-        val statusRow = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        statusRow.addView(
-            TextView(context).apply {
-                text = "●"
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textCaption)
-                setTextColor(
-                    when {
-                        running && enabled && granted && !paused -> AssistantNativeTheme.primary
-                        enabled && !paused -> AssistantNativeTheme.warning
-                        else -> AssistantNativeTheme.textSecondary
-                    },
-                )
-            },
-            LayoutParams(-2, -2),
-        )
-        statusRow.addView(
-            textView(summary, AssistantNativeTheme.textCaption, AssistantNativeTheme.textPrimary).apply {
-                setPadding(dp(AssistantNativeTheme.spaceSm), 0, 0, 0)
-            },
-            LayoutParams(0, -2, 1f),
-        )
-        card.addView(statusRow, LayoutParams(-1, -2))
+        val usageTitle = when {
+            !enabled -> "开启应用感知"
+            !granted -> "授权应用感知"
+            paused -> "恢复应用感知"
+            !running -> "重试应用感知"
+            else -> "暂停应用感知"
+        }
+        option("$usageTitle（$summary）", R.drawable.assistant_compass) {
+            when {
+                !enabled -> {
+                    runCatching { AssistantUsageMonitorService.configure(context, mapOf("enabled" to true)) }
+                        .onFailure { showError("无法开启应用感知") }
+                    if (!granted) onUsageSettings()
+                }
+                !granted -> onUsageSettings()
+                paused || !running -> {
+                    runCatching { AssistantUsageMonitorService.configure(context, mapOf("paused" to false)) }
+                        .onFailure { showError("无法恢复应用感知") }
+                }
+                else -> {
+                    runCatching { AssistantUsageMonitorService.configure(context, mapOf("paused" to true)) }
+                        .onFailure { showError("无法暂停应用感知") }
+                }
+            }
+            postDelayed({ if (moreArea.visibility == VISIBLE) showMore() }, 600)
+        }
         if (error != null) {
-            card.addView(
+            moreArea.addView(
                 textView("启动失败：$error", AssistantNativeTheme.textCaption, AssistantNativeTheme.error),
-                LayoutParams(-1, -2).apply { topMargin = dp(2) },
+                LayoutParams(-1, -2),
             )
         }
-        card.addView(
-            textView("关闭悬浮球不会停止使用记录", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary),
-            LayoutParams(-1, -2).apply { topMargin = dp(2) },
-        )
-        moreArea.addView(card, LayoutParams(-1, -2).apply { topMargin = dp(2) })
-
-        when {
-            !enabled -> option("开启应用感知", R.drawable.assistant_compass) {
-                runCatching {
-                    AssistantUsageMonitorService.configure(context, mapOf("enabled" to true))
-                }.onFailure { showError("无法开启应用感知") }
-                if (!granted) onUsageSettings()
-                postDelayed({ if (moreArea.visibility == VISIBLE) showMore() }, 800)
-            }
-            !granted -> option("授权应用使用情况", R.drawable.assistant_compass) { onUsageSettings() }
-            paused -> option("恢复应用感知", R.drawable.assistant_compass) {
-                runCatching {
-                    AssistantUsageMonitorService.configure(context, mapOf("paused" to false))
-                }.onFailure { showError("无法恢复应用感知") }
-                postDelayed({ if (moreArea.visibility == VISIBLE) showMore() }, 800)
-            }
-            !running -> option("重试启动采集", R.drawable.assistant_compass) {
-                runCatching {
-                    AssistantUsageMonitorService.configure(context, mapOf("paused" to false))
-                }.onFailure { showError("服务仍未启动：$it") }
-                postDelayed({ if (moreArea.visibility == VISIBLE) showMore() }, 800)
-            }
-            else -> option("暂停应用感知", R.drawable.assistant_compass) {
-                runCatching {
-                    AssistantUsageMonitorService.configure(context, mapOf("paused" to true))
-                }.onFailure { showError("无法暂停应用感知") }
-                postDelayed({ if (moreArea.visibility == VISIBLE) showMore() }, 800)
-            }
-        }
-        if (enabled && granted) option("使用情况系统设置", R.drawable.assistant_compass) { onUsageSettings() }
-
-        divider()
-        section("系统")
         option("关闭悬浮球", R.drawable.assistant_close, danger = true) { onClose() }
         scroll.scrollTo(0, 0)
     }
@@ -410,7 +376,7 @@ internal class AssistantOverlayPanel(
         busy = state["busy"] == true
         val error = state["error"] as? String
         applyHint(error)
-        hint.text = error ?: if (busy && inConversation && (state["partial"] as? String).isNullOrBlank()) "正在处理…" else ""
+        hint.text = error ?: if (busy && inConversation && (state["partial"] as? String).isNullOrBlank()) "思考中…" else ""
         hint.visibility = if (hint.text.isEmpty()) GONE else VISIBLE
         val attachments = maps(state["attachments"]).ifEmpty { maps(state["images"]) }
         val nextIds = attachments.mapNotNull { it["id"] as? String }
@@ -581,6 +547,9 @@ internal class AssistantOverlayPanel(
             if (enabled) AssistantNativeTheme.primary else AssistantNativeTheme.onDisabled,
         )
         sendButton.alpha = 1f
+        clearSessionButton.visibility = if (inConversation && (history.isNotEmpty() || attachmentIds.isNotEmpty() || input.text.isNotBlank())) VISIBLE else GONE
+        clearSessionButton.isEnabled = !running && !busy && !sending
+        clearSessionButton.setTextColor(if (clearSessionButton.isEnabled) AssistantNativeTheme.textSecondary else AssistantNativeTheme.onDisabled)
     }
 
     fun openConversation() = openComposer(false)
@@ -588,11 +557,13 @@ internal class AssistantOverlayPanel(
     private fun openComposer(focus: Boolean) {
         composer.visibility = VISIBLE
         inConversation = true
+        stickToBottom = true
         // 提醒面进入会话后不再提供“返回工具”，避免把主动提醒面变成矩形工具首页。
         back.visibility = if (noticeOnly) GONE else VISIBLE
         tools.visibility = GONE; moreArea.visibility = GONE
         previewId = null
         redrawConversation()
+        updateSend()
         if (focus) {
             editing = true
             enableIme()
@@ -604,8 +575,8 @@ internal class AssistantOverlayPanel(
     private fun showTools() {
         if (noticeOnly) return
         hideKeyboard(); requestFocus(); editing = false
-        inConversation = false; previewId = null
-        back.visibility = GONE; composer.visibility = GONE; moreArea.visibility = GONE
+        inConversation = false; previewId = null; stickToBottom = true
+        back.visibility = GONE; clearSessionButton.visibility = GONE; composer.visibility = GONE; moreArea.visibility = GONE
         tools.visibility = VISIBLE; timeline.visibility = GONE; timeline.removeAllViews()
         if (busy && hint.currentTextColor != AssistantNativeTheme.error) hint.visibility = GONE
         scroll.scrollTo(0, 0)
@@ -625,9 +596,46 @@ internal class AssistantOverlayPanel(
     private fun addPhoto(target: String, photo: Map<*, *>) {
         val id = photo["id"] as? String ?: return
         val name = photo["name"] as? String ?: "图片附件"
-        val thumb = icon(R.drawable.assistant_capture, "预览并管理附件 $name", AssistantNativeTheme.primarySoft) { preview(target, id) }
+        val thumbSize = dp(AssistantNativeTheme.minTouchDp)
+        val container = FrameLayout(context)
+        val thumb = icon(R.drawable.assistant_capture, "预览 $name", AssistantNativeTheme.primarySoft) {
+            if (previewId == id) {
+                previewId = null
+                stickToBottom = true
+                redrawConversation()
+            } else {
+                preview(target, id)
+            }
+        }
         thumb.setPadding(0, 0, 0, 0); thumb.clipToOutline = true
-        images.addView(thumb, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)).apply {
+        container.addView(thumb, FrameLayout.LayoutParams(thumbSize, thumbSize))
+        val badgeSize = dp(18)
+        val remove = TextView(context).apply {
+            text = "×"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTextColor(AssistantNativeTheme.onMedia)
+            contentDescription = "移除 $name"
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xB316241D.toInt())
+            }
+            setOnClickListener {
+                if (previewId == id) previewId = null
+                command("removeImage", mapOf("image" to id))
+            }
+        }
+        container.addView(
+            remove,
+            FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(2)
+                marginEnd = dp(2)
+            },
+        )
+        images.addView(container, LayoutParams(thumbSize, thumbSize).apply {
             setMargins(0, dp(AssistantNativeTheme.spaceXs), dp(AssistantNativeTheme.spaceXs), 0)
         })
         AssistantWorkspaceHost.call("image", mapOf("key" to target, "image" to id), failure = {}) { payload ->
@@ -644,23 +652,66 @@ internal class AssistantOverlayPanel(
         AssistantWorkspaceHost.call("image", mapOf("key" to target, "image" to id), ::showError) { payload ->
             val bytes = payload as? ByteArray ?: return@call
             if (key != target || id !in attachmentIds || !isAttachedToWindow) return@call
-            val image = decode(bytes, 640) ?: return@call
+            val image = decode(bytes, 960) ?: return@call
             previewId = id
             timeline.removeAllViews()
-            addToTimeline(ImageView(context).apply {
+            // 按当前浮窗可用视口等比缩放，确保长图/竖图完整展示且不挤出面板；点击图片直接退出预览。
+            val maxH = (if (heightLimit < Int.MAX_VALUE) heightLimit - dp(156) else dp(240))
+                .coerceIn(dp(140), dp(280))
+            val maxW = (width - paddingLeft - paddingRight).takeIf { it > dp(80) } ?: dp(280)
+            val scale = minOf(
+                maxW.toFloat() / image.width.coerceAtLeast(1),
+                maxH.toFloat() / image.height.coerceAtLeast(1),
+                1f,
+            )
+            val displayW = (image.width * scale).toInt().coerceAtLeast(dp(48))
+            val displayH = (image.height * scale).toInt().coerceAtLeast(dp(48))
+            val previewImage = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = true
                 setImageBitmap(image)
-                contentDescription = "截图预览"
-            })
-            addToTimeline(actions("返回" to { previewId = null; redrawConversation() }, "移除图片" to {
-                previewId = null; command("removeImage", mapOf("image" to id)); redrawConversation()
-            }))
-            addToTimeline(actions("保存为记录" to {
-                AssistantWorkspaceHost.call("stageRecord", mapOf("key" to target, "image" to id), ::showError) {
-                    (it as? String)?.let(onRecord)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "截图预览，点按关闭"
+                background = shape(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
+                clipToOutline = true
+                setOnClickListener {
+                    previewId = null
+                    stickToBottom = true
+                    redrawConversation()
                 }
-            }))
+            }
+            timeline.addView(
+                previewImage,
+                LayoutParams(displayW, displayH).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(AssistantNativeTheme.spaceXs)
+                    bottomMargin = dp(AssistantNativeTheme.spaceXs)
+                },
+            )
             timeline.visibility = VISIBLE
+            scroll.post { scroll.scrollTo(0, 0) }
+        }
+    }
+
+    private fun scrollToBottom() {
+        val applyScroll = {
+            if (previewId == null && moreArea.visibility != VISIBLE) {
+                val targetY = (body.height - scroll.height).coerceAtLeast(0)
+                scroll.scrollTo(0, targetY)
+            }
+        }
+        scroll.post(applyScroll)
+        val observer = body.viewTreeObserver
+        if (observer.isAlive) {
+            observer.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    if (body.viewTreeObserver.isAlive) {
+                        body.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    }
+                    scroll.post(applyScroll)
+                }
+            })
         }
     }
 
@@ -668,7 +719,7 @@ internal class AssistantOverlayPanel(
         if (previewId != null) return
         if (!inConversation) { timeline.visibility = GONE; return }
         val priorScroll = scroll.scrollY
-        val following = !scroll.canScrollVertically(1)
+        val atBottom = stickToBottom || !scroll.canScrollVertically(1)
         timeline.removeAllViews()
         for (message in history) {
             val user = message["user"] == true
@@ -700,7 +751,12 @@ internal class AssistantOverlayPanel(
             }
         }
         timeline.visibility = if (timeline.childCount == 0) GONE else VISIBLE
-        scroll.post { scroll.scrollTo(0, if (following && moreArea.visibility != VISIBLE) body.height else priorScroll) }
+        if (atBottom && moreArea.visibility != VISIBLE) {
+            stickToBottom = false
+            scrollToBottom()
+        } else {
+            scroll.post { scroll.scrollTo(0, priorScroll) }
+        }
     }
 
     private fun addMessage(content: String, user: Boolean) {

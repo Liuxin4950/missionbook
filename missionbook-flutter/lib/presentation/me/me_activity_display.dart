@@ -1,6 +1,5 @@
-import '../../domain/entities/execution_event.dart';
-import '../../domain/entities/mission_activity_week.dart';
-import '../../domain/entities/mission_detail.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../../domain/entities/mission_entities.dart';
 import '../../domain/rules/execution_time_rules.dart';
 
 /// 活跃周的界面标签；日期本身由领域汇总提供。

@@ -17,7 +17,7 @@ import 'package:mission_book/data/backup/local_resources_base.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
-import 'package:mission_book/domain/entities/record_draft.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 
 class _Files implements AttachmentStore {
   final values = <String, Uint8List>{};

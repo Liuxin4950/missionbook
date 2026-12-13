@@ -1,13 +1,9 @@
-import '../../domain/rules/mission_attention_rules.dart';
-import '../../domain/rules/scheduled_execution_rules.dart';
+import '../../domain/rules/mission_misc_rules.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-import '../../domain/entities/mission_schedule_revision.dart';
-import '../../domain/entities/scheduled_mission.dart';
-import '../../domain/entities/mission_phase.dart';
-import '../../domain/entities/execution_event.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../missions/shared/mission_phase_display.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../missions/shared/mission_display_widgets.dart';
 
 // 今天页专用的显示工具。不依赖 Flutter，不访问数据库。
 // 页面通过这里取得日期文字；一次查询成功后通过 groupMissionsForDisplay 整理整份结果。

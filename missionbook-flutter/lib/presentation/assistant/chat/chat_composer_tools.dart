@@ -7,7 +7,7 @@ import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_interactive_surface.dart';
 import '../../widgets/app_pill_button.dart';
-import '../shared/assistant_reasoning_display.dart';
+import '../shared/assistant_display_widgets.dart';
 
 /// 模型浮层列表的轻量选项，按服务名分组展示。
 typedef ChatModelOption = ({

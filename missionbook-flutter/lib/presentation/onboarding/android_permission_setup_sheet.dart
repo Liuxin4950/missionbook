@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_metrics.dart';
 import '../../core/theme/colors.dart';
-import '../widgets/app_section_card.dart';
+import '../widgets/app_chrome.dart';
 import 'android_permission_gateway.dart';
 
 /// Android 系统权限维护面板。授权操作只在用户点按对应动作后发起。
@@ -100,9 +100,8 @@ class _AndroidPermissionSetupSheetState
   String _notificationStatus() {
     final snapshot = _snapshot;
     if (snapshot == null) return _unknownStatus;
-    if (snapshot.notifications == null) return '通知状态未知';
+    if (snapshot.notifications == null) return '状态未知';
     if (snapshot.notifications != true) return '尚未允许';
-    if (snapshot.executionNotifications == null) return '任务通知频道状态未知';
     if (snapshot.executionNotifications == false) {
       return '任务通知频道已关闭';
     }
@@ -135,8 +134,7 @@ class _AndroidPermissionSetupSheetState
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
     final notificationsReady =
-        snapshot?.notifications == true &&
-        snapshot?.executionNotifications == true;
+        snapshot?.isReady(AndroidPermissionKind.notifications) == true;
     final exactAlarmsReady = snapshot?.exactAlarms == true;
     final overlayEnabled = snapshot?.overlayEnabled == true;
     final usageEnabled = snapshot?.usageEnabled == true;
@@ -157,13 +155,6 @@ class _AndroidPermissionSetupSheetState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('系统权限', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                '按需开启。通知和悬浮球可单独使用，应用感知只读取当前前台应用名称和估算时长。',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: context.appColors.textSecondary,
-                ),
-              ),
               const SizedBox(height: AppMetrics.spaceMd),
               _PermissionItem(
                 icon: Icons.notifications_outlined,
@@ -203,6 +194,16 @@ class _AndroidPermissionSetupSheetState
                         ? null
                         : () => _run(_requestExactAlarms),
                     child: const Text('开启'),
+                  ),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(
+                            () => widget.gateway.openSettings(
+                              AndroidPermissionKind.exactAlarms,
+                            ),
+                          ),
+                    child: const Text('设置'),
                   ),
                 ],
               ),

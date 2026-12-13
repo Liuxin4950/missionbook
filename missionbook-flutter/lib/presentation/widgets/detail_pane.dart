@@ -10,7 +10,7 @@ import '../../core/theme/app_metrics.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/colors.dart';
 import '../motion/motion_settings_scope.dart';
-import 'page_surface.dart';
+import 'app_chrome.dart';
 
 /// 稳定标记：只有助手会话路由允许使用可调分屏，普通详情保持既有布局。
 const assistantConversationPaneIdentity = 'assistant-conversation';

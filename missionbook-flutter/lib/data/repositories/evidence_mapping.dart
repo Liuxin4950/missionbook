@@ -1,7 +1,6 @@
 import 'content_mapping.dart';
-import '../../domain/entities/record_draft.dart';
+import '../../domain/entities/record_entities.dart';
 import 'package:drift/drift.dart';
-import '../../domain/entities/evidence.dart';
 import '../local/app_database.dart';
 
 /// 新材料创建记录；关联记录保留来源身份，两条入口均保存提交时的内容快照。

@@ -11,8 +11,8 @@ import 'package:mission_book/data/goal_import/goal_import_database.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_package_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/goal_package_import.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 
 GoalImportSource course(int count, {String packageId = 'course-scale'}) {
   return GoalImportSource(

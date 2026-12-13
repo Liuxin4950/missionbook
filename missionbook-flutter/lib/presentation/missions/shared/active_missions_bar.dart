@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../widgets/detail_pane.dart';
-import '../../widgets/adaptive_sheet.dart';
+import '../../widgets/app_sheets.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_metrics.dart';
-import 'mission_phase_icon.dart';
+import 'mission_display_widgets.dart';
 import '../../../application/missions/mission_service.dart';
-import '../../../domain/entities/mission_detail.dart';
+import '../../../domain/entities/mission_entities.dart';
 import '../execution/mission_execution_page.dart';
 import 'mission_live_status.dart';
 

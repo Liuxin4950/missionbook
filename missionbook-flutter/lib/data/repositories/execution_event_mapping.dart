@@ -1,6 +1,5 @@
 import 'package:drift/drift.dart';
-import '../../domain/entities/execution_event.dart';
-import '../../domain/entities/failure_record.dart';
+import '../../domain/entities/execution_entities.dart';
 import '../local/app_database.dart';
 
 String executionTypeText(ExecutionEventType type) => switch (type) {

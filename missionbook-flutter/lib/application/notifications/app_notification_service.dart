@@ -1,15 +1,11 @@
 import '../errors/user_error_message.dart';
 import 'dart:async';
-import 'execution_reminder.dart';
+import 'notification_ports.dart';
 import '../lifecycle/close_resources.dart';
 import 'package:flutter/foundation.dart';
 
-import 'notification_dispatcher.dart';
-import 'reminder_store.dart';
-import '../../domain/entities/execution_event.dart';
-import '../../domain/entities/execution_command.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/mission_phase.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../../domain/entities/mission_entities.dart';
 import '../../domain/notifications/reminder_request.dart';
 import '../missions/mission_service.dart';
 
@@ -48,7 +44,7 @@ class NotificationUiAction {
 class AppNotificationService {
   AppNotificationService({
     required MissionService missions,
-    required ReminderStore store,
+    required ReminderStorePort store,
     required NotificationDispatcher dispatcher,
     required DateTime Function() now,
   }) : _missions = missions,
@@ -57,7 +53,7 @@ class AppNotificationService {
        _now = now;
 
   final MissionService _missions;
-  final ReminderStore _store;
+  final ReminderStorePort _store;
   final NotificationDispatcher _dispatcher;
 
   // 与仓储同款的可控时钟；测试注入假时钟，业务时刻不散落 DateTime.now()。

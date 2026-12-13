@@ -2,7 +2,7 @@ import 'dart:js_interop';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:web/web.dart' as web;
-import '../../application/settings/app_device.dart';
+import '../../application/settings/device_settings_ports.dart';
 
 AppDevice createAppDevice() => WebAppDevice();
 

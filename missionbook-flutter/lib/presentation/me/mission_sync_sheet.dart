@@ -72,9 +72,7 @@ class _MissionSyncSheetState extends State<MissionSyncSheet> {
                   ),
                 ],
               ),
-              const Text(
-                '同步待开始或未执行即取消的独立自选任务。点击后会上传任务名称、说明、地点和计划，并应用远端的更新与删除。',
-              ),
+              const Text('同步待开始的独立自选任务，并应用远端更新。'),
               const SizedBox(height: AppMetrics.spaceLg),
               TextField(
                 controller: _token,

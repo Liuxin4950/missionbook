@@ -20,7 +20,7 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';

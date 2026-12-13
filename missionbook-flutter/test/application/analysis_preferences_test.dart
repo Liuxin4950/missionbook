@@ -1,4 +1,4 @@
-import 'package:mission_book/domain/entities/record_draft.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/domain/entities/analysis_scope.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:agent_core/agent_core.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-import '../../domain/entities/mission_schedule_revision.dart';
+import '../../domain/entities/mission_entities.dart';
 
 /// 仅格式化交给模型的结果；数据库事实、日历日期、时长和编号保持原值。
 class AssistantToolResultFormatter {

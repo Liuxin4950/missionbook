@@ -5,7 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../domain/entities/goal_package_import.dart';
+import '../../domain/entities/goal_entities.dart';
 import '../../domain/repositories/goal_package_repository.dart';
 
 /// 与正式业务库独立的持久暂存库；没有今天页或执行调度的读入口。

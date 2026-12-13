@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart';
 
-import 'goals.dart';
+import 'goal_tables.dart';
 
 /// 记忆条目：layer 独立承担五层语义，certainty 表示确认程度，主题由主题表消解。
 @DataClassName('MemoryItemRow')

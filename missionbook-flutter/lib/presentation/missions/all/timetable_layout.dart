@@ -2,11 +2,8 @@ import 'dart:math' as math;
 
 import 'package:timezone/timezone.dart' as tz;
 
-import '../../../domain/entities/execution_event.dart';
-import '../../../domain/entities/mission_detail.dart';
-import '../../../domain/entities/mission_schedule_revision.dart';
-import '../../../domain/entities/scheduled_mission.dart';
-import '../../../domain/entities/mission_phase.dart';
+import '../../../domain/entities/execution_entities.dart';
+import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/rules/execution_time_rules.dart';
 
 // 同一时间轴不能混用各任务的钟面时间；默认时区由领域统一定义。

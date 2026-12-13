@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_metrics.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/colors.dart';
-import '../widgets/app_section_card.dart';
+import '../widgets/app_chrome.dart';
 import 'android_permission_gateway.dart';
 
 enum _PermissionFeature { reminders, floatingAssistant, appAwareness }
@@ -29,19 +29,19 @@ const _featureOptions = [
     feature: _PermissionFeature.reminders,
     icon: Icons.notifications_none_rounded,
     title: '任务提醒',
-    description: '在任务开始、到点和状态变化时通知你。',
+    description: '任务开始、到点与状态提醒。',
   ),
   _FeatureOption(
     feature: _PermissionFeature.floatingAssistant,
     icon: Icons.bubble_chart_outlined,
     title: '悬浮助手',
-    description: '在其他应用上方快速打开书栖助手。',
+    description: '在其他应用上方快速呼出书祺。',
   ),
   _FeatureOption(
     feature: _PermissionFeature.appAwareness,
     icon: Icons.query_stats_outlined,
     title: '应用感知',
-    description: '发送悬浮消息时，让助手使用当前应用名称和大致停留时间。',
+    description: '读取前台应用与停留时长作为对话上下文。',
   ),
 ];
 
@@ -61,17 +61,17 @@ _PermissionCopy _permissionCopy(AndroidPermissionKind kind) => switch (kind) {
   ),
   AndroidPermissionKind.exactAlarms => const _PermissionCopy(
     '让固定任务提醒更准',
-    '允许 Android 在固定时间唤醒 MissionBook，减少提醒延迟。',
+    '允许系统按时唤醒提醒，减少延迟。',
     Icons.alarm_outlined,
   ),
   AndroidPermissionKind.overlay => const _PermissionCopy(
     '开启悬浮助手',
-    '允许书栖助手显示在其他应用上方，方便随时打开对话。',
+    '允许悬浮球显示在其他应用上方，随时打开对话。',
     Icons.bubble_chart_outlined,
   ),
   AndroidPermissionKind.usage => const _PermissionCopy(
     '开启应用感知',
-    '只读取当前应用名称和估算停留时间。发送悬浮消息时，这些信息会作为本轮上下文提供给你选择的模型。不读取其他应用画面，也不会替你操作。',
+    '仅读取当前应用名称和停留时长，作为悬浮对话上下文。',
     Icons.query_stats_outlined,
   ),
 };
@@ -118,11 +118,13 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
   var _index = 0;
   var _started = false;
   var _awaitingReturn = false;
+  var _leftAppDuringRequest = false;
   var _busy = false;
   var _loading = true;
   var _finished = false;
   String? _error;
   int _readRevision = 0;
+  Timer? _returnRefresh;
 
   @override
   void initState() {
@@ -133,14 +135,26 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      if (_awaitingReturn) _leftAppDuringRequest = true;
+      return;
+    }
     if (state != AppLifecycleState.resumed) return;
     final requested = _awaitingReturn ? _current : null;
     _awaitingReturn = false;
+    _leftAppDuringRequest = false;
     unawaited(_refresh(reportUnready: requested));
+    // 部分系统返回前台时权限状态更新有短暂延迟，补读一次避免误报未开启。
+    _returnRefresh?.cancel();
+    _returnRefresh = Timer(const Duration(milliseconds: 550), () {
+      if (mounted) unawaited(_refresh());
+    });
   }
 
   @override
   void dispose() {
+    _returnRefresh?.cancel();
     _readRevision++;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -152,11 +166,22 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
   Future<void> _refresh({AndroidPermissionKind? reportUnready}) async {
     final revision = ++_readRevision;
     try {
-      final snapshot = await widget.gateway.read();
+      var snapshot = await widget.gateway.read();
       if (!mounted || revision != _readRevision) return;
       final current = _current;
+      // 用户刚在系统设置开启应用感知授权后，自动启用开关避免重复点击。
+      if (current == AndroidPermissionKind.usage &&
+          snapshot.usageGranted == true &&
+          (snapshot.usageEnabled != true || snapshot.usagePaused == true)) {
+        await widget.gateway.configureUsage(enabled: true, paused: false);
+        snapshot = await widget.gateway.read();
+        if (!mounted || revision != _readRevision) return;
+      }
       final ready = current != null && snapshot.isReady(current);
-      if (ready) _awaitingReturn = false;
+      if (ready) {
+        _awaitingReturn = false;
+        _returnRefresh?.cancel();
+      }
       setState(() {
         _snapshot = snapshot;
         _loading = false;
@@ -225,21 +250,23 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       _busy = true;
       _error = null;
     });
-    // App usage and notification-channel settings may open an Activity whose
-    // result arrives through the lifecycle rather than the request future.
-    final mayOpenSettings =
-        current == AndroidPermissionKind.usage ||
-        (current == AndroidPermissionKind.notifications &&
-            _snapshot?.notifications == true &&
-            _snapshot?.executionNotifications != true);
-    _awaitingReturn = mayOpenSettings;
+    _awaitingReturn = true;
+    _leftAppDuringRequest = false;
     try {
       await widget.gateway.request(current);
-      if (!mounted || (mayOpenSettings && !_awaitingReturn)) return;
-      await _refresh(reportUnready: mayOpenSettings ? null : current);
+      if (!mounted) return;
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      final leftApp =
+          _leftAppDuringRequest ||
+          (lifecycle != null && lifecycle != AppLifecycleState.resumed);
+      if (!leftApp) {
+        _awaitingReturn = false;
+        await _refresh(reportUnready: current);
+      }
     } catch (_) {
       if (mounted) {
         _awaitingReturn = false;
+        _leftAppDuringRequest = false;
         setState(() => _error = '权限操作没有完成，可以重试或暂时跳过。');
       }
     } finally {
@@ -512,12 +539,6 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
           ),
           const SizedBox(height: AppMetrics.spaceXxl),
           Icon(copy.icon, size: 52, color: context.appColors.primary),
-          const SizedBox(height: AppMetrics.spaceXxl),
-          Text(
-            '点按后会打开 Android 的授权界面。返回这里时会自动检查是否开启。',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
           if (_error case final error?) _errorText(error),
           const SizedBox(height: AppMetrics.spaceXxl),
           FilledButton.icon(

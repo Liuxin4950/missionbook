@@ -1,6 +1,6 @@
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/presentation/assistant/shared/assistant_turn_display.dart';
+import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 void main() {
   test('同一消息的回答、思考和后续回答不被重排', () {

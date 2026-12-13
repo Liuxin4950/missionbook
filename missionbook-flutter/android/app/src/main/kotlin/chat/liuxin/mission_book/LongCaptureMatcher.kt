@@ -20,13 +20,16 @@ internal object LongCaptureMatcher {
         val changed = previous.indices.count { distance(previous[it], next[it]) > 18 }
         require(changed > previous.size / 100) { "画面没有变化，请先向下滚动再采集" }
         val contentHeight = height - top - bottom
+        require(contentHeight > 8) { "有效滚动区域过小，无法拼接" }
+        val sampleRows = minOf(48, contentHeight)
         val scores = DoubleArray(contentHeight * 4 / 5 + 1) { Double.POSITIVE_INFINITY }
         for (shift in 1 until scores.size) {
             val overlap = contentHeight - shift
+            if (overlap < 4) continue
             var total = 0L
             var samples = 0
-            for (row in 0 until 24) {
-                val y = top + row * (overlap - 1) / 23
+            for (row in 0 until sampleRows) {
+                val y = top + row * (overlap - 1) / (sampleRows - 1).coerceAtLeast(1)
                 for (x in 0 until width) {
                     total += distance(previous[(y + shift) * width + x], next[y * width + x])
                     samples++
@@ -37,7 +40,7 @@ internal object LongCaptureMatcher {
         val best = scores.indices.minBy { scores[it] }
         val alternative = scores.indices.filter { abs(it - best) > 4 }.minOfOrNull { scores[it] }
             ?: Double.POSITIVE_INFINITY
-        require(scores[best] < 12 && alternative > scores[best] + 1) {
+        require(scores[best] < 18.0 && alternative > scores[best] + 0.6) {
             "无法可靠拼接，请少滚动一些并保留上一屏的部分内容"
         }
         return Join(best, bottom)

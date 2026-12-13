@@ -1,5 +1,5 @@
 import 'package:mission_book/application/attachments/attachment_coordinator.dart';
-import 'package:mission_book/domain/entities/record_draft.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'dart:io';
 import 'dart:async';
 import 'dart:typed_data';

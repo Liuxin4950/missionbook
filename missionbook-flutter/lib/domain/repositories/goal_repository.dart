@@ -1,6 +1,4 @@
-import '../entities/goal.dart';
-import '../entities/goal_node.dart';
-import '../entities/goal_outline_import.dart';
+import '../entities/goal_entities.dart';
 
 /// 约定目标及其节点需要哪些存取操作；业务层不需要认识 SQL 或 Drift 的类型。
 abstract interface class GoalRepository {

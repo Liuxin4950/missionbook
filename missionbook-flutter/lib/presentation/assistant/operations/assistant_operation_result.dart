@@ -143,7 +143,7 @@ class _ReadResultCard extends StatelessWidget {
             decoded: decoded,
             operation: operation,
             onOpenReference: onOpenReference,
-            inlineData: true,
+            inlineData: false,
           ),
         ],
       ),
@@ -168,6 +168,7 @@ class _ResultDetails extends StatelessWidget {
     final decoded = this.decoded;
     final references = decoded?['references'];
     final message = decoded?['message'] ?? operation.error;
+    final url = decoded?['url'];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -181,6 +182,18 @@ class _ResultDetails extends StatelessWidget {
               style: Theme.of(
                 context,
               ).textTheme.bodyMedium?.copyWith(color: context.appColors.error),
+            ),
+          ),
+        if (url is String && url.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
+            child: Text(
+              url.trim(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
             ),
           ),
         if (references is List)

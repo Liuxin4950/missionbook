@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
-import '../../domain/entities/content_draft.dart';
+import '../../domain/entities/record_entities.dart';
 import 'attachment_file_service.dart';
 
 /// 协调记录和任务共用的附件草稿、正式引用与文件清理。

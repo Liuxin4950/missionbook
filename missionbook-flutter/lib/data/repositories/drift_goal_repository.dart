@@ -2,9 +2,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 
-import '../../domain/entities/goal.dart';
-import '../../domain/entities/goal_node.dart';
-import '../../domain/entities/goal_outline_import.dart';
+import '../../domain/entities/goal_entities.dart';
 import '../../domain/repositories/goal_repository.dart';
 import '../local/app_database.dart';
 

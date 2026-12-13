@@ -1,6 +1,5 @@
 import '../../../core/theme/app_motion.dart';
-import '../../../domain/entities/saved_record.dart';
-import '../../../domain/entities/record_draft.dart';
+import '../../../domain/entities/record_entities.dart';
 import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -15,17 +14,16 @@ import '../../attachments/photo_capture_panel.dart';
 import '../../attachments/attachment_image_loader.dart';
 import '../../assistant/entry/assistant_launcher.dart';
 import '../../widgets/adaptive_columns.dart';
-import '../../widgets/app_confirm_dialog.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/app_dropdown_form_field.dart';
 import '../../widgets/app_empty_state.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_search_field.dart';
-import '../../widgets/app_settings_row.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_segmented_control.dart';
 import '../../widgets/app_text_field.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
-import '../../widgets/page_surface.dart';
 import '../shared/record_scope.dart';
 
 part 'record_editor.dart';

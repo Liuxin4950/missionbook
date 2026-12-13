@@ -1,6 +1,5 @@
-import 'package:mission_book/domain/entities/evidence.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/user_execution_report.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
 
 /// 仅用于创建/读取页面的替身；误调用真实写入口时明确失败。
 mixin UnusedMissionWrites {

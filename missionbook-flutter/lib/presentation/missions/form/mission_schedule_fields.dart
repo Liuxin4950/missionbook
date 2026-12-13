@@ -1,7 +1,7 @@
 import '../../widgets/app_date_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../../domain/entities/mission_schedule_revision.dart';
+import '../../../domain/entities/mission_entities.dart';
 import '../../../core/theme/app_metrics.dart';
 
 /// 日期、时长和时间安排；只管理日历展开，排期草稿仍由页面保存。

@@ -11,7 +11,7 @@ import '../../application/assistant/assistant_record_handoff.dart';
 import '../../application/assistant/assistant_schedule.dart';
 import '../../application/assistant/assistant_speech.dart';
 import '../../application/assistant/assistant_supervision.dart';
-import '../../application/settings/observation_status.dart';
+import '../../application/settings/device_settings_ports.dart';
 import '../../application/errors/user_error_message.dart';
 import 'assistant_voice_ticket.dart';
 import 'configured_assistant_speech.dart';
@@ -334,10 +334,13 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           assistant.draft = args['text'] as String;
           return desktopVoice == null ? true : _snapshot(compact: _compact);
         case 'newSession':
-          if (desktopVoice == null || assistant.isBusy) {
+          if (assistant.isBusy || _sending || desktopVoiceActive) {
             throw StateError('请先结束当前操作');
           }
           await assistant.startNewSession();
+          return _snapshot(compact: false);
+        case 'clearAttachments':
+          assistant.saveAttachments(null, const []);
           return _snapshot(compact: false);
         case 'voiceStart':
           final voice = desktopVoice;

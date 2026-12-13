@@ -26,7 +26,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
-import 'package:mission_book/presentation/assistant/shared/assistant_reasoning_display.dart';
+import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 import '../../support/assistant_fakes.dart';
 

@@ -6,7 +6,7 @@ import '../../domain/entities/proactive_inbox.dart';
 import '../../domain/notifications/proactive_notification.dart';
 import '../assistant/proactive_inbox_store.dart';
 import 'proactive_delivery_policy.dart';
-import 'proactive_notification_port.dart';
+import 'notification_ports.dart';
 
 /// 把主动待办队列的 `ready` 项转成系统通知。
 ///

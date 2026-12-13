@@ -1,10 +1,10 @@
-import '../../domain/entities/record_draft.dart';
+import '../../domain/entities/record_entities.dart';
 import '../../domain/entities/analysis_scope.dart';
 import '../memory/memory_service.dart';
 import '../memory/memory_usage_recorder.dart';
 import 'assistant_operation_result.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/execution_command.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../../domain/entities/execution_entities.dart';
 import 'dart:convert';
 import 'package:agent_core/agent_core.dart';
 import 'package:uuid/uuid.dart';
@@ -14,9 +14,6 @@ import '../analysis/analysis_service.dart';
 import '../web/web_service.dart';
 import '../usage/app_usage_service.dart';
 import '../../domain/entities/app_usage.dart';
-import '../../domain/entities/evidence.dart';
-import '../../domain/entities/user_execution_report.dart';
-import '../../domain/entities/execution_event.dart';
 
 /// 新工具只组织语义参数，所有持久写入仍走与页面相同的业务入口。
 List<AgentTool> contextTools({

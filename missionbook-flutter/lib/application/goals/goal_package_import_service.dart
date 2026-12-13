@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:uuid/uuid.dart';
 
-import '../../domain/entities/goal_package_import.dart';
+import '../../domain/entities/goal_entities.dart';
 import '../../domain/repositories/goal_package_repository.dart';
 import '../../domain/rules/goal_package_rules.dart';
 import 'goal_package_parser.dart';

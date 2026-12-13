@@ -1,9 +1,7 @@
 import 'package:web/web.dart' as web;
 
-import '../../application/settings/motion_settings.dart';
-import '../../application/settings/onboarding_store.dart';
-import '../../application/settings/theme_settings.dart';
-import '../../application/settings/ui_scale_settings.dart';
+import '../../application/settings/appearance_settings.dart';
+import '../../application/settings/device_settings_ports.dart';
 
 ThemeSettings createThemeSettings() => ThemeSettings(
   read: () async => web.window.localStorage.getItem('mission_book.page_theme'),

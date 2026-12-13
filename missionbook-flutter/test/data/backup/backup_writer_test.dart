@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/settings/app_device.dart';
+import 'package:mission_book/application/settings/device_settings_ports.dart';
 import 'package:mission_book/data/backup/backup_writer_native.dart';
 
 class _RecordingDevice implements AppDevice {

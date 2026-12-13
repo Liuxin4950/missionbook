@@ -1,7 +1,6 @@
 import 'package:drift/drift.dart';
-import 'missions.dart';
-import 'goals.dart';
-import 'goal_nodes.dart';
+import 'mission_tables.dart';
+import 'goal_tables.dart';
 
 /// 独立记录保存当前内容和自身归属；任务引用时另外保存提交快照。
 @DataClassName('RecordRow')

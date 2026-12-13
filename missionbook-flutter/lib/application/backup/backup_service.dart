@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'backup_manifest.dart';
 
-import '../settings/app_device.dart';
+import '../settings/device_settings_ports.dart';
 import 'backup_scope.dart';
 
 /// 可勾选的本机资源。业务数据与材料原件是恢复必需的整体，始终一起导出，

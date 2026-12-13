@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/adaptive_sheet.dart';
-import '../shared/mission_phase_display.dart';
+import '../../widgets/app_sheets.dart';
+import '../shared/mission_display_widgets.dart';
 import 'timetable_layout.dart';
 
 /// 日时间轴和整周课表共用真实冲突明细，包括被筛选隐藏的另一项任务。

@@ -1,4 +1,4 @@
-import '../settings/app_device.dart';
+import '../settings/device_settings_ports.dart';
 
 class AvailableRelease {
   const AvailableRelease({

@@ -10,7 +10,7 @@ import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/memory/memory_context.dart';
 import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/domain/entities/mission_ownership.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';

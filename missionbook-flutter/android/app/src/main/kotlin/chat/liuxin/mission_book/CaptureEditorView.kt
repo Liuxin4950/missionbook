@@ -80,30 +80,27 @@ internal class CaptureEditorView(
                 toolbar.addView(this, LinearLayout.LayoutParams(-2, -2))
             }
         }
-        lateinit var region: TextView
         lateinit var full: TextView
-        fun select(all: Boolean) {
-            canvas.fullScreen = all
-            region.isSelected = !all
-            full.isSelected = all
-            region.setTextColor(if (all) AssistantNativeTheme.textSecondary else AssistantNativeTheme.primary)
-            full.setTextColor(if (all) AssistantNativeTheme.primary else AssistantNativeTheme.textSecondary)
-            region.paint.isFakeBoldText = !all
-            full.paint.isFakeBoldText = all
-            region.invalidate(); full.invalidate()
+        fun syncToolbarState() {
+            val isFull = canvas.selection.isFull
+            full.isSelected = isFull
+            full.setTextColor(if (isFull) AssistantNativeTheme.primary else AssistantNativeTheme.textSecondary)
+            full.paint.isFakeBoldText = isFull
+            full.invalidate()
         }
-        region = tool("局部") { select(false) }
-        full = tool("全屏") { select(true) }
+        full = tool("全屏") {
+            canvas.selectFull()
+            syncToolbarState()
+        }
         val long = tool("长截图") {
-            // 尚未框选时，长截图默认整屏；已有选区时沿选区采集。
-            if (canvas.selection.box == null) canvas.fullScreen = true
+            if (canvas.selection.box == null) canvas.selectFull()
             canvas.crop()?.let(onLongCapture)
         }
-        long.contentDescription = "长截图，框选后只拼接选区，未框选时使用全屏"
+        long.contentDescription = "长截图"
         val done = tool("完成") { canvas.crop()?.let(onConfirm) }
         tool("×") { onCancel() }.contentDescription = "取消截图"
         val hint = TextView(context).apply {
-            text = "拖动框选 · 框内移动 · 四角调整"
+            text = "点完成即全屏 · 拖动可框选"
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textMetadata)
             gravity = Gravity.CENTER
             setTextColor(AssistantNativeTheme.onMedia)
@@ -115,10 +112,11 @@ internal class CaptureEditorView(
             done.isEnabled = canvas.crop() != null
             done.setTextColor(if (done.isEnabled) AssistantNativeTheme.primary else AssistantNativeTheme.onDisabled)
             done.alpha = 1f
+            syncToolbarState()
         }
         done.isEnabled = false
         done.setTextColor(AssistantNativeTheme.onDisabled)
-        select(false)
+        syncToolbarState()
         isFocusableInTouchMode = true
         requestFocus()
     }

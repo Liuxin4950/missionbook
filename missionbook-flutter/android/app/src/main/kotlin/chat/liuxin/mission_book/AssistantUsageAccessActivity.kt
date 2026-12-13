@@ -2,6 +2,8 @@ package chat.liuxin.mission_book
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 
@@ -17,10 +19,24 @@ internal class AssistantUsageAccessActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        val opened = runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startActivity(
+                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")),
+                )
+            } else {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            }
+            true
+        }.getOrElse {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                true
+            }.getOrDefault(false)
+        }
+        if (opened) {
             settingsOpened = true
-        } catch (_: Exception) {
+        } else {
             finish()
         }
     }

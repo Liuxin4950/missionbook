@@ -17,11 +17,8 @@ import 'assistant_provider_catalog.dart';
 import 'assistant_attachment.dart';
 import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
-import '../../domain/entities/schedule_proposal.dart';
+import '../../domain/entities/mission_entities.dart';
 import 'assistant_conversation_store.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
-import '../../domain/entities/scheduled_mission.dart';
 
 import '../../domain/entities/proactive_inbox.dart';
 import '../goals/goal_service.dart';

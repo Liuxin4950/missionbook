@@ -10,8 +10,8 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/adaptive_columns.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_settings_row.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 
@@ -114,7 +114,6 @@ class _DevelopmentModeSettingsPageState
                       _section(context, '环境版本', _versionCard(context)),
                       _section(context, '开发权限', _permissionCard(context)),
                       _section(context, '工作区', _workspaceCard(context)),
-                      _section(context, '说明', _notesCard(context)),
                     ],
                   ),
                 ],
@@ -631,8 +630,8 @@ title: '插件与技能工作台',
             icon: Icons.sync_rounded,
             title: '自动同步助手模型到 DSH',
             subtitle: syncEnabled
-                ? '开启时自动把助手设置中的模型与 Key 写入 DSH（以 mb- 路由隔离）。'
-                : '已关闭，不再向 DSH 写入模型或 Key，由 DSH 自身「设置 → 模型」管理。',
+                ? '同步助手模型与密钥到 DSH'
+                : '关闭后由 DSH 独立管理模型',
             trailing: Switch.adaptive(
               key: const Key('development-sync-models-switch'),
               value: syncEnabled,
@@ -684,22 +683,6 @@ title: '插件与技能工作台',
       ),
     );
   }
-
-  Widget _notesCard(BuildContext context) => AppSectionCard(
-    padding: const EdgeInsets.all(AppMetrics.spaceMd),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('开启「自动同步助手模型到 DSH」时，助手设置中的模型与 Key 会同步给 DSH 且不会在聊天中明文显示；关闭后可在完整 DSH 中独立管理。'),
-        const SizedBox(height: AppMetrics.spaceSm),
-        Text(
-          _controller.isWindowsNative
-              ? '本机 DSH 直接读写你选择的 Windows 项目目录，卸载应用不会删除项目文件。'
-              : '运行环境跟随应用卸载；升级保留 /root 工作区，其他目录请先备份。',
-        ),
-      ],
-    ),
-  );
 
   String _chrootSubtitle(DevelopmentRootStatus root, bool probing) {
     if (probing) {

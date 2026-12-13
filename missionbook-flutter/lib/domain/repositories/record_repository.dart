@@ -1,5 +1,4 @@
-import '../entities/saved_record.dart';
-import '../entities/record_draft.dart';
+import '../entities/record_entities.dart';
 import '../entities/analysis_scope.dart';
 
 /// 独立记录的内容与归属入口；任务材料保存自己的快照。
