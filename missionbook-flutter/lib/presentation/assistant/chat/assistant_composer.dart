@@ -271,8 +271,11 @@ class _AssistantComposer {
       leading: [
         _attachmentMenu(controller),
         if (_page._voice != null) _voiceButton(controller),
-        _contextIndicator(controller),
       ],
+
+      // 上下文环与开发模式一致，靠在模型入口右侧组里。
+      trailing: [_contextIndicator(controller)],
+
       model: ChatModelControl(
         key: ValueKey((
           'planning',
@@ -292,6 +295,7 @@ class _AssistantComposer {
             : null,
         onPickModel: enabled ? _page._switchModel : null,
       ),
+
       send: ChatSendButton(
         buttonKey: const Key('assistant-send'),
         surfaceKey: const Key('assistant-send-surface'),
@@ -326,6 +330,7 @@ class _AssistantComposer {
               )
             : const Icon(Icons.add_rounded, size: AppMetrics.iconMd),
         itemBuilder: (_) => [
+          //只有在android页面才显示拍照选项
           if (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
             _composerMenuItem(
               'camera',
@@ -437,7 +442,7 @@ class _AssistantComposer {
       child: ExcludeSemantics(
         child: IconButton(
           key: const Key('assistant-context-usage'),
-          tooltip: '查看上下文用量',
+          tooltip: '用量',
           onPressed: () => _showContextUsage(controller),
           onLongPress: () => _showContextUsage(controller),
           icon: SizedBox.square(

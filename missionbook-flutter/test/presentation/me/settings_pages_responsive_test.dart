@@ -56,7 +56,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final list = tester.getSize(find.byType(ListView).first);
-      final expectedWidth = entry.key == '数据备份' ? 1160.0 : 760.0;
+      const expectedWidth = 1160.0;
       expect(
         list.width,
         expectedWidth,

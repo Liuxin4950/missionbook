@@ -299,7 +299,11 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
       onSave: widget.controller.isBusy || !_changed || !_valid ? null : _save,
       child: AppSettingsGrid(
         children: [
-          _buildPersonaSection(),
+          AppSettingsSection(
+            title: 'AI 助手',
+            padding: EdgeInsets.zero,
+            child: _buildPersonaSection(),
+          ),
           AppSettingsSection(
             title: 'AI 能力',
             padding: EdgeInsets.zero,
@@ -407,6 +411,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                         : defaultTargetPlatform == TargetPlatform.windows
                         ? '桌面快捷截图与提问'
                         : '离开应用后显示 AI 悬浮入口',
+
                     trailing: Semantics(
                       container: true,
                       label: '跨应用悬浮窗',

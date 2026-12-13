@@ -126,7 +126,7 @@ void main() {
     // 取消不写入：打开弹层后点外部关闭，档位保持不变。
     await tester.tap(control);
     await tester.pumpAndSettle();
-    await tester.tapAt(const Offset(12, 120));
+    await tester.tapAt(const Offset(8, 380));
     await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNothing);
     expect(selected, ReasoningEffort.low);

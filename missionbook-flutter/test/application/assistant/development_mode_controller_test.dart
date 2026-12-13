@@ -419,6 +419,57 @@ Future<void> _until(
   }
 }
 
+/// 可注入会话事件流与权限控制流的客户端：验证权限预设跟随 DSH 实时状态。
+class _LivePermissionClient extends _FakeClient {
+  // ignore: close_sinks
+  final events = StreamController<DshEvent>.broadcast();
+  // ignore: close_sinks
+  final controls = StreamController<SessionControlUpdate>.broadcast();
+  final permissionCalls = <String>[];
+  bool permissionSucceeds = true;
+
+  @override
+  Stream<DshEvent> watch(
+    String sessionId, {
+    WatchOptions options = const WatchOptions(),
+  }) async* {
+    yield SessionSnapshotEvent(
+      sessionId: sessionId,
+      header: SessionHeader(
+        id: sessionId,
+        version: 4,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+        isSeeded: false,
+        cwd: _FakeClient.cwd,
+      ),
+      cursor: 0,
+      events: const [],
+      hasMore: false,
+      projections: const SessionProjections(0, {
+        'permissions': {'currentValue': 'workspace-write'},
+      }),
+      assistantRevision: null,
+    );
+    yield* events.stream;
+  }
+
+  @override
+  Stream<SessionControlUpdate> watchSessionControl() => controls.stream;
+
+  @override
+  Future<CommandResult> setPermissionPreset(
+    String sessionId,
+    String preset,
+  ) async {
+    permissionCalls.add('$sessionId:$preset');
+    return CommandResult(
+      'permission-${permissionCalls.length}',
+      permissionSucceeds,
+      permissionSucceeds ? null : 'sandbox preset rejected',
+    );
+  }
+}
+
 /// 工作台加载器替身：记录调用并允许注入错误、延迟和操作结果。
 class _FakeWorkbenchLoader implements DevelopmentWorkbenchLoader {
   _FakeWorkbenchLoader({
@@ -820,6 +871,88 @@ void main() {
     controller.setForeground(true);
     await Future<void>.delayed(Duration.zero);
     expect(runtime.startCalls, 0);
+  });
+
+  test('权限预设跟随 DSH 实时事件与控制投影，不再停留在旧快照', () async {
+    final client = _LivePermissionClient();
+    client.sessionSummaries.add(
+      SessionSummary(
+        sessionId: 's1',
+        updatedAt: DateTime.utc(2024),
+        running: false,
+        blank: false,
+        agentAvailable: true,
+      ),
+    );
+    final controller = DevelopmentModeController(
+      runtime: _FakeRuntime()
+        ..statusValue = const DevelopmentRuntimeStatus(installed: true),
+      settingsStore: _FakeSettingsStore(),
+      connectClient: (_) async => client,
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+    addTearDown(client.events.close);
+    addTearDown(client.controls.close);
+    await controller.initialize();
+    await controller.activate();
+    await _flushMicrotasks();
+    expect(controller.currentSessionId, 's1');
+    expect(controller.permissionPreset, 'workspace-write');
+
+    // DSH 自己（或完整界面）切换权限后，事件必须刷新应用层显示。
+    client.events.add(
+      PermissionPresetChangedEvent(
+        5,
+        DateTime.utc(2024),
+        const {},
+        preset: 'read-only',
+      ),
+    );
+    await _flushMicrotasks();
+    expect(controller.permissionPreset, 'read-only');
+
+    // 控制投影是另一条广播路径，同样要生效。
+    client.controls.add(
+      const SessionControlProjection('s1', 'permissions', {
+        'currentValue': 'danger-full-access',
+      }, 6),
+    );
+    await _flushMicrotasks();
+    expect(controller.permissionPreset, 'danger-full-access');
+  });
+
+  test('DSH 拒绝权限切换时回退真实预设并给出提示', () async {
+    final client = _LivePermissionClient()..permissionSucceeds = false;
+    client.sessionSummaries.add(
+      SessionSummary(
+        sessionId: 's1',
+        updatedAt: DateTime.utc(2024),
+        running: false,
+        blank: false,
+        agentAvailable: true,
+      ),
+    );
+    final controller = DevelopmentModeController(
+      runtime: _FakeRuntime()
+        ..statusValue = const DevelopmentRuntimeStatus(installed: true),
+      settingsStore: _FakeSettingsStore(),
+      connectClient: (_) async => client,
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+    addTearDown(client.events.close);
+    addTearDown(client.controls.close);
+    await controller.initialize();
+    await controller.activate();
+    await _flushMicrotasks();
+    expect(controller.permissionPreset, 'workspace-write');
+
+    await controller.setPermissionPreset('danger-full-access');
+    expect(client.permissionCalls, ['s1:danger-full-access']);
+    // 拒绝后不能假装已生效：回退到 DSH 当前预设并提示失败原因。
+    expect(controller.permissionPreset, 'workspace-write');
+    expect(controller.error, contains('未接受'));
   });
 
   test('未安装时激活不会自动开始下载', () async {

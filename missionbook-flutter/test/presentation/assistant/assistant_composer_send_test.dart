@@ -434,18 +434,19 @@ void main() {
     final context = find.byKey(const Key('assistant-context-usage'));
     final model = find.byTooltip('模型与思考程度');
 
-    // 窄宽度把模型与思考移到上一行，附件、麦克风、上下文与发送留在主行。
+    // 窄宽度把模型与思考移到上一行，上下文环跟随模型，附件、麦克风与发送留在主行。
     expect(model, findsOneWidget);
     expect(tester.getCenter(model).dy, lessThan(tester.getCenter(send).dy));
-    for (final control in [attachment, mic, context]) {
+    expect(tester.getCenter(context).dy, tester.getCenter(model).dy);
+    expect(
+      tester.getCenter(context).dx,
+      lessThan(tester.getCenter(model).dx),
+    );
+    for (final control in [attachment, mic]) {
       expect(tester.getCenter(control).dy, tester.getCenter(send).dy);
       expect(tester.getSize(control).height, AppMetrics.touchTargetMin);
     }
     // 发送是该行最右端，并与行内工具同高。
-    expect(
-      tester.getBottomRight(send).dx,
-      greaterThanOrEqualTo(tester.getBottomRight(context).dx),
-    );
     expect(
       tester.getBottomRight(send).dx,
       greaterThan(tester.getBottomRight(mic).dx),
@@ -462,6 +463,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(tester.getCenter(model).dy, lessThan(tester.getCenter(send).dy));
+    expect(tester.getCenter(context).dy, tester.getCenter(model).dy);
     expect(tester.getCenter(attachment).dy, tester.getCenter(send).dy);
     expect(tester.getCenter(mic).dy, tester.getCenter(send).dy);
     expect(tester.getSize(attachment).height, AppMetrics.touchTargetMin);

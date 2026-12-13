@@ -50,4 +50,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('会话 99'), findsOneWidget);
   });
+
+  testWidgets('会话时间贴住行尾右对齐，长标题先省略', (tester) async {
+    const groups = [
+      AssistantSessionGroup(
+        id: 'g1',
+        label: '未分组会话',
+        entries: [
+          AssistantSessionEntry(
+            id: 'long',
+            title: '这是一个非常非常长的会话标题用来挤占时间位置',
+            timeLabel: '12月12日 21:30',
+          ),
+        ],
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            height: 400,
+            child: AssistantSessionList(groups: groups, emptyLabel: '还没有会话'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final tile = tester.getRect(
+      find.byKey(const ValueKey('assistant-session-long')),
+    );
+    final time = tester.getRect(find.text('12月12日 21:30'));
+    // 行右内边距固定 10，时间应贴住行尾而不是停在标题右侧。
+    expect(time.right, closeTo(tile.right - 10, 1));
+    expect(tile.contains(time.center), isTrue);
+    expect(tester.takeException(), isNull);
+  });
 }

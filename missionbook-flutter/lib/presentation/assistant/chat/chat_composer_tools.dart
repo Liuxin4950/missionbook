@@ -118,9 +118,11 @@ class ChatComposerTools extends StatelessWidget {
     required this.leading,
     required this.model,
     required this.send,
+    this.trailing = const [],
   });
 
   final List<Widget> leading;
+  final List<Widget> trailing;
   final Widget model;
   final Widget send;
 
@@ -131,7 +133,7 @@ class ChatComposerTools extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       const slot = AppMetrics.touchTargetMin;
-      final leadingWidth = leading.length * slot;
+      final leadingWidth = (leading.length + trailing.length) * slot;
       // 极窄窗口：模型独占上一行，工具与发送保持同一主行。
       if (MediaQuery.sizeOf(context).width < _stackedWindowMaxWidth) {
         return Column(
@@ -140,6 +142,7 @@ class ChatComposerTools extends StatelessWidget {
           children: [
             Row(
               children: [
+                ...trailing,
                 Expanded(
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
@@ -169,6 +172,7 @@ class ChatComposerTools extends StatelessWidget {
                 child: Row(mainAxisSize: MainAxisSize.min, children: leading),
               ),
             ),
+            ...trailing,
             SizedBox(width: slot, child: model),
             send,
           ],
@@ -180,7 +184,13 @@ class ChatComposerTools extends StatelessWidget {
           Expanded(
             child: Align(
               alignment: AlignmentDirectional.centerEnd,
-              child: model,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ...trailing,
+                  Flexible(child: model),
+                ],
+              ),
             ),
           ),
           send,

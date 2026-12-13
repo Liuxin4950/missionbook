@@ -1684,6 +1684,40 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
     final ratio = usage.contextFraction ?? 0.0;
     final wideTools = MediaQuery.sizeOf(context).width >= 560;
 
+    final contextUsageButton = controller.connected
+        ? IconButton(
+            key: const Key('development-context-usage'),
+            tooltip: '查看上下文用量',
+            style: toolStyle,
+            onPressed: () => showModalBottomSheet<void>(
+              context: context,
+              sheetAnimationStyle: AppMotion.overlayStyle(context),
+              isScrollControlled: true,
+              useSafeArea: true,
+              backgroundColor: colors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(AppMetrics.radiusXxl),
+                ),
+              ),
+              builder: (_) => DevelopmentContextSheet(controller: controller),
+            ),
+            icon: SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(
+                value: ratio,
+                strokeWidth: 3,
+                backgroundColor: colors.surfaceContainerHighest,
+                color: ratio >= .9
+                    ? colors.error
+                    : ratio >= .75
+                    ? context.appColors.warning
+                    : colors.primary,
+              ),
+            ),
+          )
+        : null;
+
     return ChatComposerTools(
       leading: [
         IconButton(
@@ -1718,38 +1752,6 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
                 : widget.onStartVoice,
             icon: const Icon(Icons.mic_none_rounded, size: AppMetrics.iconMd),
           ),
-        if (controller.connected)
-          IconButton(
-            key: const Key('development-context-usage'),
-            tooltip: '查看上下文用量',
-            style: toolStyle,
-            onPressed: () => showModalBottomSheet<void>(
-              context: context,
-              sheetAnimationStyle: AppMotion.overlayStyle(context),
-              isScrollControlled: true,
-              useSafeArea: true,
-              backgroundColor: colors.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(AppMetrics.radiusXxl),
-                ),
-              ),
-              builder: (_) => DevelopmentContextSheet(controller: controller),
-            ),
-            icon: SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(
-                value: ratio,
-                strokeWidth: 3,
-                backgroundColor: colors.surfaceContainerHighest,
-                color: ratio >= .9
-                    ? colors.error
-                    : ratio >= .75
-                    ? context.appColors.warning
-                    : colors.primary,
-              ),
-            ),
-          ),
         IconButton(
           key: const Key('development-pick-workspace'),
           tooltip: controller.workspacePath.isEmpty
@@ -1770,6 +1772,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
             showLabel: wideTools,
           ),
       ],
+      trailing: [?contextUsageButton],
       model: controller.connected
           ? ChatModelControl(
               key: ValueKey((
@@ -1898,7 +1901,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       child: PopupMenuButton<String>(
         key: _permissionMenuKey,
         popUpAnimationStyle: AppMotion.overlayStyle(context),
-        tooltip: '开发权限 · $label',
+        tooltip: '模型权限-$label',
         style: toolStyle,
         onSelected: (value) => unawaited(controller.setPermissionPreset(value)),
       itemBuilder: (_) => [

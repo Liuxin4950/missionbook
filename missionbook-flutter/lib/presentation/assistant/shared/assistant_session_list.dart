@@ -279,12 +279,16 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
             ],
             const SizedBox(width: AppMetrics.spaceSm),
             if (!hasMenu)
+              // 时间靠行尾对齐；标题过长时先省略标题。
               Flexible(
-                child: Text(
-                  entry.timeLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Text(
+                    entry.timeLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
               ),
             if (hasMenu)

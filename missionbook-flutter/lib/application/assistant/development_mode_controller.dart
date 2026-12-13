@@ -151,6 +151,10 @@ class DevelopmentModeController extends ChangeNotifier {
   String? _modelWarning;
   String? _settingsError;
   bool _sandboxUnavailable = false;
+  /// 当前会话最新的权限预设，来自 `permission/preset` 事件或
+  /// `session/control` 的 `permissions` 投影；快照到达时清空回退到投影值。
+  String? _livePermissionPreset;
+  int _permissionPresetSeq = -1;
   DevelopmentRuntimeUpdate? _update;
 
   bool _statusLoaded = false;
@@ -366,7 +370,9 @@ class DevelopmentModeController extends ChangeNotifier {
   get permissionOptions => _permissionOptions;
 
   String get permissionPreset =>
-      _transcript.projections.permissionPreset ?? _settings.permissionPreset;
+      _livePermissionPreset ??
+      _transcript.projections.permissionPreset ??
+      _settings.permissionPreset;
 
   bool isAnsweringApproval(String eventId) =>
       _answeringApprovals.contains(eventId);
@@ -1456,6 +1462,8 @@ class DevelopmentModeController extends ChangeNotifier {
     _modelSyncGeneration++;
     final generation = ++_sessionGeneration;
     _transcript = ChatTranscript();
+    _livePermissionPreset = null;
+    _permissionPresetSeq = -1;
     _activeModelSelection = null;
     _sandboxUnavailable = false;
     _planModeActive = false;
@@ -1550,6 +1558,12 @@ class DevelopmentModeController extends ChangeNotifier {
         }
       }
     }
+    if (event is PermissionPresetChangedEvent &&
+        event.preset.isNotEmpty &&
+        event.seq > _permissionPresetSeq) {
+      _permissionPresetSeq = event.seq;
+      _livePermissionPreset = event.preset;
+    }
     if (!_transcript.apply(event)) return;
     if (event case ConnectionStateEvent(:final state)) {
       final wasReconnecting = _sessionReconnecting;
@@ -1561,6 +1575,8 @@ class DevelopmentModeController extends ChangeNotifier {
     _observeSandboxFailure(event);
     if (event is SessionSnapshotEvent) {
       _sessionReconnecting = false;
+      _livePermissionPreset = null;
+      _permissionPresetSeq = _sessionSequence;
       final planValue = _transcript.projections.values['plan'];
       _planModeActive = planValue is Map && planValue['active'] == true;
       if (!_hasUsageControlCut && _usageProjectionValues.isEmpty) {
@@ -1838,6 +1854,18 @@ class DevelopmentModeController extends ChangeNotifier {
         _sessionUsage = DevelopmentSessionUsage.fromProjections(
           _usageProjectionValues,
         );
+        _notify();
+      case SessionControlProjection(
+        sessionId: final id,
+        :final key,
+        :final value,
+        :final seq,
+      ) when id == sessionId && key == 'permissions':
+        final current = value is Map ? value['currentValue'] : null;
+        if (current is! String || current.isEmpty) return;
+        if (seq <= _permissionPresetSeq) return;
+        _permissionPresetSeq = seq;
+        _livePermissionPreset = current;
         _notify();
       default:
         break;
@@ -2216,6 +2244,7 @@ class DevelopmentModeController extends ChangeNotifier {
     final value = preset.trim();
     if (value.isEmpty) return;
     _settings = _settings.copyWith(permissionPreset: value);
+    _livePermissionPreset = value;
     _sandboxUnavailable = false;
     _sandboxNoticeAfterSequence = _sessionSequence;
     unawaited(_saveSettingsQuiet());
@@ -2223,8 +2252,17 @@ class DevelopmentModeController extends ChangeNotifier {
     final sessionId = _currentSessionId;
     if (client != null && sessionId != null) {
       try {
-        await client.setPermissionPreset(sessionId, value);
+        final result = await client.setPermissionPreset(sessionId, value);
+        if (!result.success) {
+          // DSH 拒绝时撤回乐观回显，避免界面显示一个并未生效的预设。
+          _livePermissionPreset = null;
+          final detail = result.text?.trim();
+          _error = detail == null || detail.isEmpty
+              ? 'DSH 未接受权限预设「$value」，当前仍使用原预设。'
+              : 'DSH 未接受权限预设「$value」：$detail';
+        }
       } catch (error) {
+        _livePermissionPreset = null;
         _error = describeError(error);
       }
     }
@@ -2444,6 +2482,8 @@ class DevelopmentModeController extends ChangeNotifier {
     _currentSessionId = null;
     _modelSyncGeneration++;
     _transcript = ChatTranscript();
+    _livePermissionPreset = null;
+    _permissionPresetSeq = -1;
     _activeModelSelection = null;
     _hostModels = null;
     _hostCommands = const [];

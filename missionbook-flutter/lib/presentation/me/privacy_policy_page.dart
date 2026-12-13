@@ -15,7 +15,7 @@ class PrivacyPolicyPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: const AppTopBar(
       title: '隐私政策',
-      maxContentWidth: AppLayout.settingsFormMaxWidth,
+      maxContentWidth: AppLayout.settingsMaxWidth,
       useDashboardWidthWhenFullScreen: false,
     ),
     body: SafeArea(
@@ -23,7 +23,7 @@ class PrivacyPolicyPage extends StatelessWidget {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
-            maxWidth: AppLayout.settingsFormMaxWidth,
+            maxWidth: AppLayout.settingsMaxWidth,
           ),
           child: ListView(
             padding: AppLayout.pagePadding(context),
