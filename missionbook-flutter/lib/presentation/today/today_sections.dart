@@ -305,42 +305,6 @@ TextStyle _todayTitleStyle(BuildContext context) =>
 TextStyle _todayMetadataStyle(BuildContext context) =>
     Theme.of(context).textTheme.bodySmall!;
 
-/// 全日只汇总一次总量，避免把已经在分区中表达的任务再拆成多个统计数字。
-class _ScheduleOverview extends StatelessWidget {
-  const _ScheduleOverview({required this.missions});
-
-  final display.TodayMissionGroups missions;
-
-  @override
-  Widget build(BuildContext context) {
-    final items = [...missions.fixed, ...missions.flexible];
-    if (items.isEmpty) return const SizedBox.shrink();
-    final totalMinutes = items.fold(
-      0,
-      (total, item) => total + item.plannedDurationMinutes,
-    );
-    final hours = totalMinutes ~/ 60;
-    final minutes = totalMinutes % 60;
-    final duration = hours == 0
-        ? '$minutes 分钟'
-        : minutes == 0
-        ? '$hours 小时'
-        : '$hours 小时 $minutes 分钟';
-    return LayoutBuilder(
-      builder: (context, box) => Padding(
-        key: const Key('today-summary'),
-        padding: EdgeInsets.symmetric(
-          horizontal: todaySectionInset(box.maxWidth),
-        ),
-        child: Text(
-          '${items.length} 项 · 计划 $duration',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ),
-    );
-  }
-}
-
 class _TodayNextAction extends StatelessWidget {
   const _TodayNextAction({
     super.key,

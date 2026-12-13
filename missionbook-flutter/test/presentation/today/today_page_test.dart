@@ -967,6 +967,19 @@ void main() {
     expect(find.text('旧任务 3'), findsNothing);
   });
 
+  testWidgets('固定时间为空时不受自选任务影响，仍显示固定空态插图', (tester) async {
+    final repository = ControlledQueryRepository();
+    await tester.pumpWidget(testApp(repository));
+    repository.requests.single.complete([example('自选任务')]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('自选任务'), findsOneWidget);
+    expect(find.byKey(const Key('today-empty-illustration')), findsOneWidget);
+    expect(find.text('这一天还没有固定任务'), findsOneWidget);
+    expect(find.byKey(const Key('today-summary')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('自选默认前三项，可展开收起且不查库；三项时不显示展开按钮', (tester) async {
     final repository = ControlledQueryRepository();
     await tester.pumpWidget(testApp(repository));
@@ -981,7 +994,7 @@ void main() {
     final titleStyle = tester.widget<Text>(find.text('自选任务 1')).style!;
     expect(titleStyle.fontSize, AppTheme.light.textTheme.titleSmall?.fontSize);
     expect(titleStyle.fontWeight, FontWeight.w600);
-    expect(find.text('5 项 · 计划 1 小时 40 分钟'), findsOneWidget);
+    expect(find.byKey(const Key('today-summary')), findsNothing);
     expect(find.text('安排概览'), findsNothing);
     expect(find.text('计划分钟'), findsNothing);
     await tester.ensureVisible(
@@ -1210,14 +1223,11 @@ void main() {
     final flexible = tester.getRect(
       find.byKey(const Key('today-flexible-section')),
     );
-    final overview = tester.getRect(find.byKey(const Key('today-summary')));
     // 页头日期、分区外框与顶栏动作共用同一条左右边线。
     expect(schedule.left, closeTo(dateChip.left, .5));
     expect(flexible.left, closeTo(dateChip.left, .5));
-    expect(overview.left, closeTo(flexible.left, .5));
     expect(schedule.right, closeTo(create.right, .5));
     expect(flexible.right, closeTo(create.right, .5));
-    expect(overview.right, closeTo(create.right, .5));
     // 同性内边距：窄栏同一列都用 12dp，卡头动作贴另一侧内容边线。
     for (final (card, header) in [(schedule, '固定时间'), (flexible, '自选时间')]) {
       final title = tester.getRect(find.text(header));
@@ -1227,9 +1237,6 @@ void main() {
     expect(seeAll.right, closeTo(schedule.right - 12, .5));
     // 区块间距统一 16dp。
     expect(flexible.top - schedule.bottom, closeTo(16, .5));
-    expect(overview.top, greaterThan(flexible.bottom));
-    expect(overview.height, lessThan(48));
-    expect(overview.height, lessThan(48));
     expect(find.text('安排概览'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1283,7 +1290,6 @@ void main() {
     final right = tester.getRect(
       find.byKey(const Key('today-flexible-section')),
     );
-    final overview = tester.getRect(find.byKey(const Key('today-summary')));
     final create = tester.getRect(find.byTooltip('创建任务'));
     final dateChip = tester.getRect(find.byKey(const Key('today-date-picker')));
     // 左右区外沿与页头共用页面边距。
@@ -1291,9 +1297,6 @@ void main() {
     expect(right.right, closeTo(create.right, .5));
     expect(left.right + 16, closeTo(right.left, .5));
     expect(left.width / right.width, closeTo(1.5, .03));
-    expect(overview.left, closeTo(right.left, .5));
-    expect(overview.right, closeTo(right.right, .5));
-    expect(overview.top, greaterThan(right.bottom));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
 
@@ -1505,13 +1508,13 @@ void main() {
         ]);
         await tester.pumpAndSettle();
         expect(find.text('固定时间'), findsOneWidget);
-        expect(find.byKey(const Key('today-summary')), findsOneWidget);
+        expect(find.byKey(const Key('today-summary')), findsNothing);
         final dashboard = find
             .byKey(const Key('today-dashboard-columns'))
             .evaluate()
             .isNotEmpty;
         if (dashboard) {
-          // 宽仪表盘保留时间轴与侧栏汇总。
+          // 宽仪表盘保留时间轴与自选任务侧栏。
           expect(
             find.byKey(const Key('today-timetable-panel')),
             findsOneWidget,

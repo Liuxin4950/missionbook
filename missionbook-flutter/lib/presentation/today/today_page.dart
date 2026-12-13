@@ -664,11 +664,8 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           onOpenMission: _openDetail,
           onCreate: () => _openCreate(initialTimePolicy: TimePolicy.flexible),
         );
-        // 汇总与使用图表排在自选卡片下方；宽屏空态需要单独摆放卡片与它们。
+        // 平板宽屏在自选卡片下方补当日使用图表；手机保持原单列密度。
         final sideExtras = <Widget>[
-          const SizedBox(height: AppMetrics.sectionGap),
-          _ScheduleOverview(missions: missions),
-          // 平板宽屏右栏在汇总下方补当日使用图表；手机保持原单列密度。
           if (wide && widget.usage?.supported == true) ...[
             const SizedBox(height: AppMetrics.sectionGap),
             TodayUsageCard(
@@ -694,7 +691,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           onOpenAll: _openAllSchedules,
           onCreate: () => _openCreate(initialTimePolicy: TimePolicy.fixed),
           fullList: widget.fullSchedule,
-          illustrateEmpty: missions.isEmpty,
+          illustrateEmpty: missions.fixed.isEmpty,
           showCountInHeader: widget.fullSchedule,
           visibleHeight: visibleHeight,
         );

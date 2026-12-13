@@ -159,12 +159,7 @@ void main() {
           ),
       ]);
       await tester.pumpAndSettle();
-      if (count == 0) {
-        expect(find.byKey(const Key('today-summary')), findsNothing);
-      } else {
-        final duration = count == 1 ? '20 分钟' : '4 小时';
-        expect(find.text('$count 项 · 计划 $duration'), findsOneWidget);
-      }
+      expect(find.byKey(const Key('today-summary')), findsNothing);
       expect(
         find.byType(ScheduleMissionRow),
         findsNWidgets(count > 4 ? 4 : count),
@@ -238,7 +233,9 @@ void main() {
     expect(repository.requests, hasLength(3));
     repository.requests.last.complete(items.take(1).toList());
     await tester.pumpAndSettle();
-    expect(find.text('1 项 · 计划 20 分钟'), findsOneWidget);
+    expect(find.byType(ScheduleMissionRow), findsOneWidget);
+    expect(find.text('日程0'), findsOneWidget);
+    expect(find.byKey(const Key('schedule-more')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
