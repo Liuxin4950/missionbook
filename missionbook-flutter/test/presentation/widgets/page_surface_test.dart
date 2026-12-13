@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/layout/app_layout.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/widgets/app_top_bar.dart';
-import 'package:mission_book/presentation/widgets/page_surface.dart';
+import 'package:mission_book/presentation/widgets/app_chrome.dart';
 
 const _windowSize = Size(2400, 900);
 

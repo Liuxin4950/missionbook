@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_interactive_surface.dart';
+import '../../widgets/app_common_widgets.dart';
 import 'assistant_markdown.dart';
 
 /// 用户正在主动阅读，外层聊天应暂停跟随新增内容。

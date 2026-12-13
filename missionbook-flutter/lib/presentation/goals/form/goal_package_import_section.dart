@@ -8,14 +8,14 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../../application/goals/goal_service.dart';
 import '../../../application/goals/goal_package_import_service.dart';
-import '../../../domain/entities/goal_package_import.dart';
-import '../../missions/shared/mission_location_label.dart';
-import '../../widgets/app_confirm_dialog.dart';
+import '../../../domain/entities/goal_entities.dart';
+import '../../missions/shared/mission_display_widgets.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/app_expansion.dart';
-import '../../widgets/app_text_field.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_inputs.dart';
+import '../../widgets/app_chrome.dart';
 import '../../../core/theme/colors.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 
 /// 原导入区域内完成文件读取、分页预览和确认，支持恢复本机封存草稿。
 class GoalPackageImportSection extends StatefulWidget {

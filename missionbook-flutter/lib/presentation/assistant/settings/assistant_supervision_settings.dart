@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../application/errors/user_error_message.dart';
-import '../../../application/settings/observation_status.dart';
-import '../../../core/theme/app_metrics.dart';
-import '../../widgets/app_section_card.dart';
+import '../../../application/settings/device_settings_ports.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../widgets/app_chrome.dart';
 
 /// 管理本机的应用使用授权和运行状态，不配置模型。
 class AssistantSupervisionSettings extends StatefulWidget {
@@ -116,16 +116,16 @@ class _AssistantSupervisionSettingsState
             title: const Text('应用使用情况'),
             subtitle: Text(
               !enabled
-                  ? '记录本机前台应用与屏幕使用时长；AI 通过 usage_query 按需查询。'
+                  ? '记录前台应用与屏幕时长，供悬浮助手参考'
                   : paused
-                  ? '已暂停，不记录新的使用时段。'
+                  ? '已暂停记录'
                   : !granted
-                  ? '等待系统“使用情况访问”授权。'
+                  ? '等待系统授权'
                   : starting
-                  ? '正在启动采集服务…'
+                  ? '正在启动…'
                   : !running
-                  ? '采集服务未运行，可重试或检查系统限制。'
-                  : '正在记录本机使用时段；原始明细不进入备份。',
+                  ? '未运行，点击重试'
+                  : '记录中',
             ),
             value: enabled,
             onChanged: ready

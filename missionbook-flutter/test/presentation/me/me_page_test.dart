@@ -3,14 +3,14 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/backup/backup_scope.dart';
+import 'package:mission_book/application/backup/backup_models.dart';
 import 'package:mission_book/application/backup/backup_service.dart';
 import 'package:mission_book/application/cloud/release_check.dart';
-import 'package:mission_book/application/settings/app_device.dart';
-import 'package:mission_book/application/settings/motion_settings.dart';
+import 'package:mission_book/application/settings/device_settings_ports.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
-import 'package:mission_book/presentation/motion/motion_settings_scope.dart';
+import 'package:mission_book/presentation/motion/app_motion_widgets.dart';
 import '../../support/me_fakes.dart';
 
 class _Backup implements BackupExporter {

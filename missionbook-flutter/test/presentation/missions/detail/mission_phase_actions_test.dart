@@ -10,17 +10,14 @@ import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_content.dart';
 import 'package:mission_book/presentation/missions/evidence/mission_evidence_section.dart';
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
 import 'package:mission_book/presentation/records/analysis/analysis_panel.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/presentation/records/list/records_page.dart';
 
 void main() {

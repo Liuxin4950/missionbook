@@ -1,6 +1,6 @@
 import 'package:mission_book/application/attachments/attachment_coordinator.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
-import 'package:mission_book/domain/entities/record_draft.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'dart:async';
 import 'dart:io';
@@ -14,10 +14,8 @@ import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/attachments/attachment_native.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/evidence.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 
 class _Picker implements ImageAttachmentPicker {
   _Picker(this.bytes);

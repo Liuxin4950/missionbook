@@ -4,7 +4,7 @@ import 'dart:ffi';
 import 'package:flutter/services.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:path_provider/path_provider.dart';
-import '../../application/settings/app_device.dart';
+import '../../application/settings/device_settings_ports.dart';
 
 AppDevice createAppDevice() => NativeAppDevice();
 

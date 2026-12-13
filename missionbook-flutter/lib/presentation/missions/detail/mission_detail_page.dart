@@ -1,38 +1,31 @@
-import '../../../core/theme/app_motion.dart';
-import '../../widgets/adaptive_sheet.dart';
-import '../../attachments/attachment_image_loader.dart';
-import '../../../domain/entities/analysis_scope.dart';
-import '../../../domain/entities/mission_maintenance.dart';
-import '../shared/mission_maintenance_action.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../widgets/app_sheets.dart';
+import '../../attachments/attachment_image_widgets.dart';
+import '../../../domain/entities/record_entities.dart';
+import '../../../domain/entities/mission_entities.dart';
+import '../shared/mission_display_widgets.dart';
 import '../../records/analysis/analysis_panel.dart';
 import '../execution/execution_report_button.dart';
-import '../../records/shared/record_scope.dart';
+import '../../records/shared/record_shared.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_content.dart';
 import 'dart:async';
 import 'package:timezone/timezone.dart' as tz;
-import '../../../domain/rules/mission_attention_rules.dart';
-import '../../widgets/app_visibility.dart';
+import '../../../domain/rules/mission_misc_rules.dart';
+import '../../widgets/app_chrome.dart';
 import '../../assistant/entry/assistant_launcher.dart';
 import '../../assistant/entry/assistant_scope.dart';
 import 'package:flutter/material.dart';
 import '../../widgets/detail_pane.dart';
 
 import '../../../application/missions/mission_service.dart';
-import '../../../domain/entities/mission_detail.dart';
-import '../../widgets/app_confirm_dialog.dart';
 import '../../widgets/app_top_bar.dart';
 import '../form/mission_form_page.dart';
-import '../shared/mission_action_controller.dart';
 import '../shared/mission_execution_display.dart';
 import '../execution/mission_execution_page.dart';
 import '../record/mission_record_workspace.dart';
-import '../shared/mission_retry_button.dart';
 import '../shared/mission_review_section.dart';
-import '../../../domain/entities/mission_phase.dart';
-import '../../../domain/entities/execution_event.dart';
-import '../../../domain/entities/execution_command.dart';
+import '../../../domain/entities/execution_entities.dart';
 import '../evidence/mission_evidence_section.dart';
-import '../../../core/theme/app_metrics.dart';
 
 // 入口意图与任务阶段分开：同一已结束任务，从任务列表读详情，从历史读执行记录。
 enum _MissionPageEntry { task, executionDetails, historyRecord, recordDetails }

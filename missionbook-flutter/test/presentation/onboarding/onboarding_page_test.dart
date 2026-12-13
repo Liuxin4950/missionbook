@@ -6,12 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/settings/motion_settings.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:mission_book/core/theme/app_typography.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/presentation/launch/launch_page.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
-import 'package:mission_book/presentation/motion/motion_settings_scope.dart';
+import 'package:mission_book/presentation/motion/app_motion_widgets.dart';
 import 'package:mission_book/presentation/onboarding/onboarding_page.dart';
 import 'package:mission_book/presentation/onboarding/onboarding_scene.dart';
 import 'package:mission_book/presentation/onboarding/android_permission_gateway.dart';
@@ -211,10 +211,17 @@ void main() {
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
 
-  test('通知及执行通知渠道都明确开启后才算就绪', () {
+  test('通知开启且执行通知渠道未被明确关闭时即算就绪', () {
     expect(
       const AndroidPermissionSnapshot(
         notifications: true,
+      ).isReady(AndroidPermissionKind.notifications),
+      isTrue,
+    );
+    expect(
+      const AndroidPermissionSnapshot(
+        notifications: false,
+        executionNotifications: true,
       ).isReady(AndroidPermissionKind.notifications),
       isFalse,
     );

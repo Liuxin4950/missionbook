@@ -45,11 +45,15 @@
 | [unified_reader.dart](../../../../lib/application/assistant/unified_reader.dart) | 目标、任务、日程及材料片段的唯一读取契约 |
 | [drift_unified_reader.dart](../../../../lib/data/assistant/drift_unified_reader.dart) | 组合有界查询与真实任务事实，结果在工具层使用 |
 | [assistant_page.dart](../../../../lib/presentation/assistant/chat/assistant_page.dart) | 页面状态，输入区、会话提示、上下文用量面板、欢迎区和消息气泡按可见区域拆 part |
-| [development_mode_view.dart](../../../../lib/presentation/assistant/chat/development_mode_view.dart) | 共用助手外壳中的开发会话区、环境引导、侧栏/抽屉、输入区与工作区目录选择；接入分层消息与审批卡 |
-| [development_transcript.dart](../../../../lib/presentation/assistant/chat/development_transcript.dart) | 开发消息纯函数分组与行组件：用户气泡、过程行、工具摘要、最终回复、通知与审批 |
-| [development_history_page.dart](../../../../lib/presentation/assistant/history/development_history_page.dart) | 开发会话历史与当前工作区路径；960 限宽并以 AdaptiveColumns 分栏 |
-| [development_mode_settings_page.dart](../../../../lib/presentation/assistant/settings/development_mode_settings_page.dart) | 本机环境安装、运行方式与 Root 检测、版本/兼容性、脱敏诊断、工作台入口、权限与工作区只读列表 |
-| [development_workbench_page.dart](../../../../lib/presentation/assistant/workbench/development_workbench_page.dart) | 插件开关与技能浏览/预览/回填；只读消费控制器，不直接写 DSH 文件 |
+| [development_mode_view.dart](../../../../lib/presentation/assistant/chat/development_mode_view.dart) | 共用助手外壳中的开发精简视图、环境引导、侧栏抽屉、工作区选择及运行中三态输入区（插话/排队/中断）；接入提问卡、停靠条、分层消息与审批卡 |
+| [development_transcript.dart](../../../../lib/presentation/assistant/chat/development_transcript.dart) | 开发消息纯函数分组与行组件：用户气泡、过程行、工具卡（摘要/预览/改动）、最终回复、通知与审批 |
+| [development_question_card.dart](../../../../lib/presentation/assistant/chat/development_question_card.dart) | `user-questions/request` 交互式单选/多选/自定义回答卡片 |
+| [development_dock.dart](../../../../lib/presentation/assistant/chat/development_dock.dart) | 精简视图底部停靠条：待办进度、目标状态（含受阻原因）与发送队列插队/撤回 |
+| [development_tool_summary.dart](../../../../lib/presentation/assistant/chat/development_tool_summary.dart) | 命令/搜索/读取工具结构化摘要与路径提取 |
+| [development_file_preview.dart](../../../../lib/presentation/assistant/chat/development_file_preview.dart) | 等宽、可选择、带行号与超长截断的文件内容预览弹层 |
+| [development_diff.dart](../../../../lib/presentation/assistant/chat/development_diff.dart) | 单文件与多文件补丁（`apply_patch` / unified diff）解析、工具卡改动摘要与独立 Diff 页 |
+| [development_mode_settings_page.dart](../../../../lib/presentation/assistant/settings/development_mode_settings_page.dart) | 本机环境安装、运行方式与 Root 检测、版本/兼容性、脱敏诊断、模型同步开关、工作台入口、权限与工作区只读列表 |
+| [development_workbench_page.dart](../../../../lib/presentation/assistant/workbench/development_workbench_page.dart) | 插件开关与技能浏览/预览/回填；按快照缓存分组索引，只读消费控制器，不直接写 DSH 文件 |
 | [assistant_scope.dart](../../../../lib/presentation/assistant/entry/assistant_scope.dart) | 统一助手入口；固定会话身份接入 DetailPaneController，独立预览才回退根 Navigator |
 | [assistant_output_scroll.dart](../../../../lib/presentation/assistant/shared/assistant_output_scroll.dart) | 正向/反向消息列表的最新位置判定与用户主动滚动识别 |
 | [assistant_launcher.dart](../../../../lib/presentation/assistant/entry/assistant_launcher.dart) | 应用内快捷入口；任务、目标、节点与记录页按来源打开对应上下文；文字/语音菜单使用共享动效节奏展开与收起 |
@@ -90,7 +94,7 @@
 ### 三档响应式与阅读宽度
 
 - 统一分档：compact（<600dp 或高度 <480dp）、medium（600–839dp）、expanded（≥840dp）；开发最终回复阅读上限 820dp，工作台分栏门槛 1000dp。
-- compact / medium 使用会话与工作区模态抽屉（`DevelopmentSidebarDrawer`）；expanded 且高度 ≥480、宽度达到门槛时保留常驻侧栏，否则退回抽屉。开发设置页 1080 限宽并用 AdaptiveColumns 分栏，历史页 960 限宽并两列。
+- compact / medium 使用会话与工作区模态抽屉（`DevelopmentSidebarDrawer`）；expanded 且高度 ≥480、宽度达到门槛时保留常驻侧栏，否则退回抽屉（独立历史页已移除）。开发设置页 1080 限宽并用 AdaptiveColumns 分栏。
 - 正文、输入区和空态复用同一阅读列，窄屏边距 16、其余 24；技能页窄屏用弹层详情、宽屏用列表加详情分栏。
 
 ### 会话目录与模型选择
@@ -103,7 +107,8 @@
 
 - `development_transcript.dart` 以纯函数把 `ChatItem` 分组为用户、过程、最终回复和通知；优先 `isFinalAnswer`，无标记时取一轮最后一个非屏幕行且有正文的 assistant 文本。
 - 最终回复无气泡裸排，按 820dp 阅读宽度换行，末尾提供复制和选择文字；用户消息保持右对齐气泡；思考、中间说明和连续工具调用折叠为过程行，默认收起并显示首行或工具摘要。
-- 工具摘要统计命令、读取、修改、搜索、其他与失败数；失败或等待审批的过程默认展开，展开后可看每个工具的参数、状态与结果。通知与审批独立呈现，审批使用警示边框并只提交一次；流式、中断、复制和 PageStorage 展开状态各自保留。
+- 工具摘要统计命令、读取、修改、搜索、其他与失败数；失败或等待审批的过程默认展开，展开后可看每个工具的结构化摘要（命令与退出码、搜索命中、读取路径与行数）、参数、状态与结果。读取类工具提供行号文件预览弹层；编辑/补丁工具展示改动摘要卡并可进入多文件 Diff 页。
+- 精简视图同步承载 `user-questions/request` 交互提问卡、底部停靠条（待办、目标进度/受阻原因、排队项插队与撤回）、运行中三态发送（插话/排队/中断，空输入保持一键停止）及会话事件流断线退避自动重连；通知与审批独立呈现，审批使用警示边框并只提交一次；流式、中断、复制和 PageStorage 展开状态各自保留。
 
 ### Harness 兼容与诊断
 
@@ -116,7 +121,7 @@
 - 插件页只读 `pluginManager/listBundles` 与 `listPlugins`，按 DSH 官方/第三方和 Loader 条目分组，支持搜索、刷新、只读原因、错误和 `restart-required` 重启横幅；开关只调用 `setBundleEnabled` / `setPluginEnabled`，操作中禁止重复点击。
 - 技能页只读 `skills/list`，按项目/用户/内置分组，显示 `/名称`、说明、适用场景、路径与模型调用标记；`SKILL.md` 通过 `workspaceFiles/readBytes` 预览，单文件上限 256 KiB。
 - 「使用技能」把 `/名称 ` 填入当前开发输入框，不自动发送；「新建项目技能」只把 `.dsh/skills/<名称>/SKILL.md` 的结构化模板填入输入框，由 Agent 在审批下创建。App 不修改 DSH 安装目录、插件源码或技能文件。
-- 工作台独立读取 Bundle、Loader 插件和当前会话技能，某项端点失败只影响对应列表。技能预览同时检查 `stat`、`readBytes` 和当前技能清单；切换会话后丢弃迟到的正文。聊天入口将调用前缀补到原开发草稿前，设置入口可复制前缀。
+- 工作台独立读取 Bundle、Loader 插件和当前会话技能，并通过 `DevelopmentBundleIndex` / `DevelopmentSkillIndex` 按快照缓存预排序分组索引，某项端点失败只影响对应列表。技能预览同时检查 `stat`、`readBytes` 和当前技能清单；切换会话后丢弃迟到的正文。聊天入口将调用前缀补到原开发草稿前，设置入口可复制前缀。
 
 ### 双视图承载与模型同步开关
 

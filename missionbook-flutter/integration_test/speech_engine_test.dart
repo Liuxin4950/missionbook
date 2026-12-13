@@ -3,9 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:mission_book/data/speech/local_speech_backend.dart';
 import 'package:mission_book/data/speech/speech_model_store.dart';
-import 'package:mission_book/data/speech/speech_model_store_io.dart'
+import 'package:mission_book/data/speech/local_speech_io.dart'
     show IoSpeechModelStore;
 import 'package:path_provider/path_provider.dart';
 

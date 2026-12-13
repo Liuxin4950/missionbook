@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/core/layout/app_layout.dart';
-import 'package:mission_book/core/theme/app_metrics.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/development_mode_view.dart';
 import 'package:mission_book/presentation/assistant/chat/development_transcript.dart';
@@ -374,5 +374,69 @@ void main() {
     expect(find.byKey(const Key('development-sidebar-drawer')), findsOneWidget);
     expect(find.byType(DevelopmentSidebar), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('读文件工具卡展示摘要条与路径预览入口，编辑工具卡展示改动卡与 Diff 页', (tester) async {
+    final items = <ChatItem>[
+      const ToolChatItem(
+        callId: 'read-1',
+        name: 'read_file',
+        arguments: '{"file_path":"lib/demo.dart"}',
+        resultParts: [TextPart('void main() {}\n// second line')],
+        status: ToolStatus.succeeded,
+      ),
+      const ToolChatItem(
+        callId: 'edit-1',
+        name: 'edit_file',
+        arguments:
+            '{"file_path":"lib/demo.dart","old_string":"old","new_string":"new"}',
+        resultParts: [TextPart('ok')],
+        status: ToolStatus.succeeded,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: ListView(
+            children: [
+              DevelopmentTranscript(
+                items: items,
+                running: false,
+                onRetry: () {},
+                onOpenSettings: () {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    // 展开过程行即直接展示工具卡，不再出现重复的工具分组标题。
+    await tester.tap(find.byType(DevelopmentProcessView));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('development-tool-summary-read-1')), findsOneWidget);
+    expect(find.text('2 行'), findsOneWidget);
+
+    // 点预览打开文件内容弹层，标题为真实文件路径。
+    await tester.tap(find.byKey(const Key('development-preview-read-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('development-file-preview')), findsOneWidget);
+    expect(find.text('lib/demo.dart'), findsAtLeastNWidgets(1));
+    Navigator.of(tester.element(find.byKey(const Key('development-file-preview')))).pop();
+    await tester.pumpAndSettle();
+
+    // 展开编辑工具卡，点文件行进入 Diff 页。
+    await tester.tap(find.text('edit_file'));
+    await tester.pumpAndSettle();
+    expect(find.text('改动了 1 个文件 +1 −1'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('development-change-file-lib/demo.dart')));
+    await tester.pumpAndSettle();
+    expect(find.text('文件改动'), findsOneWidget);
+    expect(find.text('+new'), findsOneWidget);
+    expect(find.text('-old'), findsOneWidget);
   });
 }

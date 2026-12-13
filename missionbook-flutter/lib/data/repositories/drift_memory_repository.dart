@@ -5,9 +5,9 @@ import 'package:drift/drift.dart';
 import 'package:sqlite3/common.dart' show SqliteException;
 import 'package:uuid/uuid.dart';
 
-import '../../domain/repositories/memory_repository.dart';
+import '../../domain/repositories/repositories.dart';
 import '../local/app_database.dart';
-import '../local/memory_tombstone.dart';
+import '../local/database_schema_helpers.dart';
 import 'drift_repository_support.dart';
 
 /// 记忆条目、主题、别名与版本历史的唯一写入入口；与记录仓储共享数据库连接。

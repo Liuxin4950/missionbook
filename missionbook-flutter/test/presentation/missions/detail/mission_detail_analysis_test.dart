@@ -9,22 +9,21 @@ import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
-import 'package:mission_book/core/theme/app_metrics.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
-import 'package:mission_book/domain/entities/analysis_scope.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_content.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
 import 'package:mission_book/presentation/records/analysis/analysis_panel.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 
 void main() {
   setUpAll(tzdata.initializeTimeZones);

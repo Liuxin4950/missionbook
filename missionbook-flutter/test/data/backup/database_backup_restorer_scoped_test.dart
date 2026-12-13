@@ -4,7 +4,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/attachments/attachment_coordinator.dart';
 import 'package:mission_book/application/attachments/attachment_file_service.dart';
-import 'package:mission_book/application/backup/backup_scope.dart';
 import 'package:mission_book/application/backup/backup_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -17,7 +16,7 @@ import 'package:mission_book/data/backup/local_resources_base.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
-import 'package:mission_book/domain/entities/record_draft.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 
 class _Files implements AttachmentStore {
   final values = <String, Uint8List>{};

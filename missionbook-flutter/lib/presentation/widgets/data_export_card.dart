@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 
-import '../../application/assistant/assistant_conversation_store.dart';
-import '../../application/backup/backup_scope.dart' hide AssistantScope;
+import '../../application/assistant/assistant_ports.dart';
+import '../../application/backup/backup_models.dart' hide AssistantScope;
 import '../../application/backup/backup_service.dart';
-import '../../application/settings/app_device.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../application/settings/device_settings_ports.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../assistant/entry/assistant_scope.dart';
 import '../me/backup_scope_page.dart';
-import 'adaptive_sheet.dart';
-import 'app_section_card.dart';
+import 'app_sheets.dart';
+import 'app_chrome.dart';
 
 /// 设置和助手共用同一个完整数据导出入口，保留取消、重试与保存结果反馈。
 class DataExportCard extends StatefulWidget {

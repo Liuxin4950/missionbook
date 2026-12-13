@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart'; // 引入 Flutter 主题组件
 
-import 'app_metrics.dart';
-import 'app_typography.dart';
+import 'app_tokens.dart';
 import 'colors.dart'; // 引入全局颜色令牌
 
 abstract final class AppTheme {

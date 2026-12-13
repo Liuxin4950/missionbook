@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/domain/notifications/proactive_notification.dart';
+import 'package:mission_book/domain/notifications/notification_models.dart';
 
 void main() {
   test('payload 携带主动标记并可从点击内容还原', () {

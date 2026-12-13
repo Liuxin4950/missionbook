@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/notifications/android_notification_dispatcher.dart';
-import 'package:mission_book/domain/notifications/reminder_request.dart';
+import 'package:mission_book/domain/notifications/notification_models.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -4,20 +4,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import '../../application/assistant/assistant_controller.dart';
-import '../../application/assistant/assistant_record_handoff.dart';
+import '../../application/assistant/assistant_media.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/goals/goal_service.dart';
 import '../../application/missions/mission_service.dart';
 import '../../application/notifications/app_notification_service.dart';
-import '../../application/settings/app_device.dart';
+import '../../application/settings/device_settings_ports.dart';
 import '../../application/usage/app_usage_service.dart';
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
-import '../../domain/entities/mission_phase.dart';
+import '../../domain/entities/mission_entities.dart';
 import '../assistant/entry/assistant_launcher.dart';
 import '../assistant/entry/assistant_scope.dart';
 import '../assistant/settings/assistant_settings_page.dart';
@@ -30,11 +29,9 @@ import '../missions/history/mission_history_page.dart';
 import '../missions/shared/active_missions_bar.dart';
 import '../records/list/records_page.dart';
 import '../today/today_page.dart';
-import '../widgets/app_interactive_surface.dart';
-import '../widgets/app_pill_button.dart';
+import '../widgets/app_common_widgets.dart';
 import '../widgets/detail_pane.dart';
-import '../motion/app_content_transition.dart';
-import '../motion/motion_settings_scope.dart';
+import '../motion/app_motion_widgets.dart';
 
 /// 管理顶层导航入口，并保留各页状态、转交共享业务对象。
 class AppShell extends StatefulWidget {

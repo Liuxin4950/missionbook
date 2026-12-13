@@ -17,7 +17,6 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_thinking.dart';
-import 'package:mission_book/presentation/widgets/app_interactive_surface.dart';
 
 import '../../support/assistant_fakes.dart';
 
@@ -330,14 +329,10 @@ void main() {
     await tester.tap(find.byType(AssistantThinking));
     await tester.pump();
     expect(find.text('检查依据'), findsOneWidget);
-    final process = find.byType(AssistantProcess);
-    // 显式收起再展开，验证结束时遵守用户选择。
-    final processHeader = find
-        .descendant(of: process, matching: find.byType(AppInteractiveSurface))
-        .first;
-    await tester.tap(processHeader);
+    // 只有一段思考时不再套外层 AssistantProcess；收起再展开验证结束时遵守用户选择。
+    await tester.tap(find.byType(AssistantThinking));
     await tester.pump();
-    await tester.tap(processHeader);
+    await tester.tap(find.byType(AssistantThinking));
     await tester.pump();
     final thoughtState = tester.state(find.byType(AssistantThinking));
     model.gate.complete();

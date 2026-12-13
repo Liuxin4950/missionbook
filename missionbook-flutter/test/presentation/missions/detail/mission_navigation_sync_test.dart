@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'package:mission_book/application/notifications/app_notification_service.dart';
-import 'package:mission_book/application/notifications/notification_dispatcher.dart';
+import 'package:mission_book/application/notifications/notification_ports.dart';
 import 'package:mission_book/data/notifications/reminder_store.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
-import 'package:mission_book/domain/notifications/reminder_request.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/notifications/notification_models.dart';
 import '../../../support/me_fakes.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -18,12 +18,10 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
-import 'package:mission_book/presentation/missions/shared/mission_live_status.dart';
+import 'package:mission_book/presentation/missions/shared/mission_display_widgets.dart';
 import 'package:mission_book/presentation/missions/record/mission_record_workspace.dart';
 
 class _FailedNotificationRead extends MissionService {

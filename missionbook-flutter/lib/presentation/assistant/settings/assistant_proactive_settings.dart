@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../application/errors/user_error_message.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../../application/notifications/proactive_preferences.dart';
-import '../../widgets/app_section_card.dart';
+import '../../../application/notifications/proactive_notifications.dart';
+import '../../widgets/app_chrome.dart';
 
 /// 主动助手提醒的渠道与安静时段；其余频率参数沿用默认策略。
 class AssistantProactiveSettings extends StatefulWidget {
@@ -80,7 +80,7 @@ class _AssistantProactiveSettingsState extends State<AssistantProactiveSettings>
             ),
             secondary: const Icon(Icons.notifications_active_outlined),
             title: const Text('主动助手提醒'),
-            subtitle: const Text('有值得跟进的任务时发送系统通知；关闭后只在应用内提示。'),
+            subtitle: const Text('有待跟进任务时推送系统通知'),
             value: _value.systemNotificationsEnabled,
             onChanged: _saving
                 ? null
@@ -102,7 +102,7 @@ class _AssistantProactiveSettingsState extends State<AssistantProactiveSettings>
                 Text('安静时段', style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: AppMetrics.spaceXs),
                 Text(
-                  '安静时段内不发送系统通知，仍可在应用内查看提醒。',
+                  '此期间仅在应用内提示',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: context.appColors.textSecondary,
                   ),

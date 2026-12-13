@@ -2,14 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
-import '../../domain/entities/goal.dart';
-import '../../domain/entities/goal_node.dart';
-import '../../domain/entities/goal_outline_import.dart';
-import '../../domain/repositories/goal_repository.dart';
+import '../../domain/entities/goal_entities.dart';
+import '../../domain/repositories/repositories.dart';
 import 'goal_file_picker.dart';
 import 'goal_outline_parser.dart';
 import 'goal_package_import_service.dart';
-import '../../domain/entities/goal_package_import.dart';
 
 /// 组织目标的创建和查询；页面不直接调用数据库仓储。
 class GoalService {

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
-import 'package:mission_book/domain/entities/analysis_scope.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 
 /// 只验证启动装配：记录调用次数，并按开关模拟存储异常。
 class FlakyStartupStore implements AnalysisStore {

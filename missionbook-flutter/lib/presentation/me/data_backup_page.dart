@@ -2,14 +2,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import '../../application/assistant/assistant_conversation_store.dart';
+import '../../application/assistant/assistant_ports.dart';
 import '../../application/backup/backup_service.dart';
-import '../../application/settings/app_device.dart';
+import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../widgets/adaptive_columns.dart';
-import '../widgets/app_section_card.dart';
-import '../widgets/app_section_header.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/data_export_card.dart';
 
@@ -52,45 +50,31 @@ class DataBackupPage extends StatelessWidget {
           child: ListView(
             padding: AppLayout.pagePadding(context),
             children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppMetrics.spaceMd),
+                child: Text(
+                  '备份 ZIP 未加密，请勿公开分享。',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
               AdaptiveColumns(
                 minColumnWidth: 520,
                 maxColumns: 2,
                 flow: AdaptiveColumnsFlow.masonry,
                 children: [
-              AppSectionCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const AppSectionHeader('完整本地备份'),
-                    const SizedBox(height: AppMetrics.spaceMd),
-                    Text(
-                      '任务、目标、记录、材料、记忆与助手会话',
-                      style: Theme.of(context).textTheme.bodyLarge,
+                  DataExportCard(
+                    backup: backup,
+                    device: device,
+                    loadConversations: loadConversations,
+                    dshConnected: dshConnected,
+                  ),
+                  if (backup case final BackupRestorer restorer)
+                    BackupRestoreCard(
+                      restorer: restorer,
+                      selectBackup: selectBackup,
                     ),
-                    const SizedBox(height: AppMetrics.spaceSm),
-                    Text(
-                      '可选助手设置与偏好；备份 ZIP 未加密，请勿公开分享。',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: AppMetrics.spaceLg),
-              DataExportCard(
-                backup: backup,
-                device: device,
-                loadConversations: loadConversations,
-                dshConnected: dshConnected,
-              ),
-              if (backup case final BackupRestorer restorer) ...[
-                const SizedBox(height: AppMetrics.spaceLg),
-                BackupRestoreCard(
-                  restorer: restorer,
-                  selectBackup: selectBackup,
-                ),
-              ],
                 ],
               ),
             ],

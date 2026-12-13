@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:mission_book/application/backup/backup_scope.dart';
+import 'package:mission_book/application/backup/backup_models.dart';
 import 'package:mission_book/application/backup/backup_service.dart';
-import 'package:mission_book/application/settings/app_device.dart';
+import 'package:mission_book/application/settings/device_settings_ports.dart';
 
 class TestBackup implements BackupExporter {
   @override

@@ -1,8 +1,7 @@
-import 'assistant_prompt.dart';
+import 'assistant_ports.dart';
 import 'assistant_model_catalog.dart';
 import '../errors/user_error_message.dart';
 import '../memory/memory_context.dart';
-import '../memory/memory_usage_recorder.dart';
 import '../memory/memory_service.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -14,29 +13,20 @@ import 'package:uuid/uuid.dart';
 
 import 'assistant_settings.dart';
 import 'assistant_provider_catalog.dart';
-import 'assistant_attachment.dart';
+import 'assistant_media.dart';
 import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
-import '../../domain/entities/schedule_proposal.dart';
-import 'assistant_conversation_store.dart';
-import '../../domain/entities/execution_plan.dart';
-import '../../domain/entities/mission.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/mission_maintenance.dart';
-import '../../domain/entities/mission_ownership.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
-import '../../domain/entities/scheduled_mission.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../../domain/entities/mission_entities.dart';
 
 import '../../domain/entities/proactive_inbox.dart';
 import '../goals/goal_service.dart';
-import '../notifications/proactive_delivery_policy.dart';
+import '../notifications/proactive_notifications.dart';
 import '../missions/mission_service.dart';
 import 'assistant_tools.dart';
-import 'proactive_inbox_store.dart';
 import '../records/record_service.dart';
 import '../analysis/analysis_service.dart';
 import '../web/web_service.dart';
-import 'unified_reader.dart';
 import 'context_tools.dart';
 import '../usage/app_usage_service.dart';
 export 'assistant_settings.dart'

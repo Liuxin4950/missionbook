@@ -1,6 +1,6 @@
-import '../../domain/rules/content_rules.dart';
-import '../../domain/entities/mission_maintenance.dart';
-import '../../domain/entities/content_draft.dart';
+import '../../domain/rules/record_rules.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../../domain/entities/record_entities.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -8,33 +8,11 @@ import 'package:uuid/uuid.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
-import '../../domain/entities/mission.dart';
-import '../../domain/entities/user_execution_report.dart';
-import '../../domain/entities/mission_ownership.dart';
-import '../../domain/entities/mission_creation.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
-import '../../domain/entities/execution_plan.dart';
-import '../../domain/repositories/mission_repository.dart';
-import '../../domain/repositories/mission_query_repository.dart';
-import '../../domain/entities/goal_node.dart';
-import '../../domain/entities/mission_phase.dart';
-import '../../domain/rules/goal_node_record_rules.dart';
-import '../../domain/entities/scheduled_mission.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/mission_activity_week.dart';
-import '../../domain/entities/mission_page_data.dart';
-import '../../domain/entities/mission_statistics.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../../domain/repositories/repositories.dart';
+import '../../domain/entities/goal_entities.dart';
 import '../../domain/rules/mission_history_summary_rules.dart';
-import '../../domain/entities/execution_command.dart';
-import '../../domain/entities/historical_completion.dart';
-import '../../domain/entities/execution_event.dart';
-import '../../domain/entities/evidence.dart';
-import '../../domain/entities/operation_receipt.dart';
-import '../../domain/entities/schedule_proposal.dart';
-import '../../domain/rules/evidence_rules.dart';
-import '../../domain/rules/mission_creation_rules.dart';
-import '../../domain/rules/mission_location_rules.dart';
-import '../../domain/rules/scheduled_execution_rules.dart';
+import '../../domain/rules/mission_misc_rules.dart';
 import '../attachments/attachment_coordinator.dart';
 
 /// 任务的应用业务入口：组织创建、查询、编辑、取消和执行。

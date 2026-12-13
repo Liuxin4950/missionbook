@@ -13,7 +13,7 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
-import 'package:mission_book/domain/entities/mission_ownership.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../../support/assistant_fakes.dart';
 

@@ -1,8 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../../domain/entities/goal_node.dart';
-import '../../domain/entities/goal_outline_import.dart';
+import '../../domain/entities/goal_entities.dart';
 
 /// 严格读取 v1 JSON 协议，所有错误都指向输入位置，确认前不写业务数据。
 abstract final class GoalOutlineParser {

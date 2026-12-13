@@ -8,7 +8,7 @@ import 'package:http/testing.dart';
 import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/data/assistant/assistant_voice_ticket.dart';
 import 'package:mission_book/data/assistant/configured_assistant_speech.dart';
-import 'package:mission_book/data/speech/local_speech_backend.dart';
+import 'package:mission_book/data/speech/speech_model_store.dart';
 
 import '../../support/assistant_fakes.dart';
 

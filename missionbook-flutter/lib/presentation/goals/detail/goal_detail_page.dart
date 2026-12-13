@@ -1,8 +1,8 @@
-import '../../../core/theme/app_motion.dart';
-import '../../../domain/entities/analysis_scope.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../../domain/entities/record_entities.dart';
 import '../../records/analysis/analysis_panel.dart';
 import '../../records/list/records_page.dart';
-import '../../records/shared/record_scope.dart';
+import '../../records/shared/record_shared.dart';
 
 import 'dart:async';
 
@@ -17,20 +17,17 @@ import '../../widgets/detail_pane.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/goal.dart';
+import '../../../domain/entities/goal_entities.dart';
 import '../../widgets/app_top_bar.dart';
-import '../../widgets/page_surface.dart';
-import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/app_empty_state.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_sheets.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_expansion.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_settings_row.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../form/goal_form_page.dart';
 import '../outline/goal_outline_section.dart';
-import '../shared/goal_record_summary.dart';
-import '../shared/goal_status_display.dart';
+import '../shared/goal_shared.dart';
 
 /// 按编号读取目标，并提供目标路径及说明的完整阅读入口。
 class GoalDetailPage extends StatefulWidget {

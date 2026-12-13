@@ -1,5 +1,5 @@
 import '../records/list/records_page.dart';
-import '../records/shared/record_scope.dart';
+import '../records/shared/record_shared.dart';
 import '../widgets/app_date_picker.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -12,12 +12,11 @@ import '../../application/goals/goal_service.dart';
 import '../../application/usage/app_usage_service.dart';
 
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../assistant/entry/assistant_scope.dart';
-import '../assistant/shared/assistant_proactive_hint_card.dart';
-import '../widgets/app_page_header.dart';
+import '../assistant/shared/assistant_display_widgets.dart';
+import '../widgets/app_chrome.dart';
 
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
@@ -33,16 +32,10 @@ import 'schedule_section.dart';
 import 'empty_schedule.dart';
 import '../missions/all/mission_timetable.dart';
 import '../missions/all/timetable_layout.dart';
-import '../widgets/app_section_card.dart';
-import '../widgets/app_empty_state.dart';
-import '../widgets/app_segmented_control.dart';
-import '../widgets/app_animated_size.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
-import '../../domain/entities/scheduled_mission.dart';
-import '../missions/shared/mission_phase_display.dart';
-import '../missions/shared/mission_phase_icon.dart';
-import '../../domain/entities/mission_detail.dart';
-import '../../domain/entities/mission_phase.dart';
+import '../widgets/app_common_widgets.dart';
+import '../widgets/app_inputs.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../missions/shared/mission_display_widgets.dart';
 import '../../domain/entities/proactive_inbox.dart';
 
 part 'today_header.dart';

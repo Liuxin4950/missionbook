@@ -2,14 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../application/backup/backup_service.dart';
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
-import '../../application/backup/backup_manifest.dart';
-import '../widgets/app_section_card.dart';
-import '../widgets/app_section_header.dart';
-import '../widgets/app_settings_footer_action.dart';
+import '../../application/backup/backup_models.dart';
+import '../widgets/app_chrome.dart';
+import '../widgets/app_settings_widgets.dart';
 import '../widgets/app_top_bar.dart';
-import '../widgets/page_footer_bar.dart';
 
 
 /// 分区中文文案；导入概览与分区选择页共用，避免两处走样。

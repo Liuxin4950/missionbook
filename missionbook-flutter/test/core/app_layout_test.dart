@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/layout/app_layout.dart';
-import 'package:mission_book/core/theme/app_metrics.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 
 void main() {
   test('窗口分档按语义断点划分：compact<600、medium<840、expanded 起', () {

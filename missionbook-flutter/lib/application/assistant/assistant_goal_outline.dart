@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import '../../domain/entities/goal_outline_import.dart';
+import '../../domain/entities/goal_entities.dart';
 
 /// 把一份有界的 AI 目标大纲转换为既有的原子导入请求。
 class AssistantGoalOutline {

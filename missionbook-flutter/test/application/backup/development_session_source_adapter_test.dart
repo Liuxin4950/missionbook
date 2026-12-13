@@ -1,6 +1,6 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/backup/development_session_source_adapter.dart';
+import 'package:mission_book/application/backup/backup_models.dart';
 
 void main() {
   test('未连接时返回空会话列表并拒绝导出', () async {

@@ -6,10 +6,7 @@ import java.io.File
 
 /**
  * 使用统计小组件外观 v1（设备级，一套值作用于所有使用统计组件）。
- *
- * 与今日任务外观刻意分开：内容选项不同（Top 应用数量、小时分布、亮屏合计、
- * 刷新频率），合并成一份契约会让两个编辑器的取值域互相牵制。默认值、取值域、
- * 持久化和最终回执仍由原生负责；Dart 只做同结构草稿。
+ * 与今日任务外观共用 [WidgetAppearanceCodec] 和 [FlatJson]，避免字段校验与原子写漂移。
  */
 internal data class UsageWidgetAppearance(
     val version: Int = VERSION,
@@ -60,81 +57,23 @@ internal data class UsageWidgetAppearance(
 
         /** 缺失键补默认；未知枚举、非整数、越界、版本不符整体拒绝。 */
         fun fromMap(values: Map<*, *>): UsageWidgetAppearance = UsageWidgetAppearance(
-            version = requiredVersion(values),
-            theme = stringValue(values, "theme", THEME_SYSTEM, THEMES),
-            topCount = intValue(values, "topCount", DEFAULT_TOP_COUNT, TOP_COUNT_RANGE),
-            showChart = boolValue(values, "showChart", true),
-            showScreenOn = boolValue(values, "showScreenOn", true),
-            refreshMinutes = intValue(
+            version = WidgetAppearanceCodec.requiredVersion(values, VERSION),
+            theme = WidgetAppearanceCodec.stringValue(values, "theme", THEME_SYSTEM, THEMES),
+            topCount = WidgetAppearanceCodec.intValue(values, "topCount", DEFAULT_TOP_COUNT, TOP_COUNT_RANGE),
+            showChart = WidgetAppearanceCodec.boolValue(values, "showChart", true),
+            showScreenOn = WidgetAppearanceCodec.boolValue(values, "showScreenOn", true),
+            refreshMinutes = WidgetAppearanceCodec.intValue(
                 values, "refreshMinutes", DEFAULT_REFRESH_MINUTES, REFRESH_OPTIONS,
             ),
-            radiusDp = intValue(values, "radiusDp", DEFAULT_RADIUS_DP, RADIUS_OPTIONS),
+            radiusDp = WidgetAppearanceCodec.intValue(values, "radiusDp", DEFAULT_RADIUS_DP, RADIUS_OPTIONS),
         )
-
-        private fun requiredVersion(values: Map<*, *>): Int {
-            require(values.containsKey("version") && values["version"] != null) { "version 缺失" }
-            return intValue(values, "version", VERSION, VERSION..VERSION)
-        }
-
-        private fun stringValue(
-            values: Map<*, *>,
-            key: String,
-            default: String,
-            allowed: Set<String>,
-        ): String {
-            val raw = values[key] ?: return default
-            require(raw is String) { "$key 必须是字符串" }
-            require(raw in allowed) { "$key 取值非法：$raw" }
-            return raw
-        }
-
-        private fun intValue(values: Map<*, *>, key: String, default: Int, range: IntRange): Int {
-            val raw = values[key] ?: return default
-            require(raw is Number) { "$key 必须是整数" }
-            val asDouble = raw.toDouble()
-            require(asDouble.isFinite() && asDouble == Math.floor(asDouble)) { "$key 必须是整数" }
-            val value = raw.toLong()
-            require(value >= range.first && value <= range.last) { "$key 超出 $range：$value" }
-            return value.toInt()
-        }
-
-        private fun intValue(values: Map<*, *>, key: String, default: Int, allowed: Set<Int>): Int {
-            val raw = values[key] ?: return default
-            require(raw is Number) { "$key 必须是整数" }
-            val asDouble = raw.toDouble()
-            require(asDouble.isFinite() && asDouble == Math.floor(asDouble)) { "$key 必须是整数" }
-            val value = raw.toLong()
-            require(allowed.contains(value.toInt())) { "$key 只能取 $allowed：$value" }
-            return value.toInt()
-        }
-
-        private fun boolValue(values: Map<*, *>, key: String, default: Boolean): Boolean {
-            val raw = values[key] ?: return default
-            require(raw is Boolean) { "$key 必须是布尔值" }
-            return raw
-        }
     }
 }
 
 /** 使用统计外观的扁平 JSON 编解码；schema 由本应用独占写入。 */
 internal object UsageWidgetAppearanceJson {
-    fun encode(appearance: UsageWidgetAppearance): String = buildString {
-        append('{')
-        var first = true
-        for ((key, value) in appearance.toMap()) {
-            if (!first) append(',')
-            first = false
-            append('"').append(key).append("\":")
-            when (value) {
-                is String -> append('"').append(value.replace("\\", "\\\\").replace("\"", "\\\""))
-                    .append('"')
-                is Int -> append(value)
-                is Boolean -> append(if (value) "true" else "false")
-                else -> throw IllegalArgumentException("不支持的 JSON 值：$value")
-            }
-        }
-        append('}')
-    }
+    fun encode(appearance: UsageWidgetAppearance): String =
+        WidgetAppearanceCodec.encodeFlatObject(appearance.toMap())
 
     fun decode(text: String): UsageWidgetAppearance =
         UsageWidgetAppearance.fromMap(FlatJson.parseObject(text))
@@ -150,14 +89,14 @@ internal object UsageWidgetAppearanceStore {
 
     fun read(context: Context): UsageWidgetAppearance {
         val file = file(context)
-        val currentStamp = stamp(file)
+        val currentStamp = WidgetAppearanceCodec.stamp(file)
         synchronized(lock) {
             cached?.let { if (cachedStamp == currentStamp) return it }
         }
         val bytes = runCatching { AtomicFile(file).readFully() }.getOrNull()
         val resolved = if (bytes == null) {
             UsageWidgetAppearance.defaults.also { defaults ->
-                runCatching { write(file, UsageWidgetAppearanceJson.encode(defaults)) }
+                runCatching { WidgetAppearanceCodec.writeUtf8(file, UsageWidgetAppearanceJson.encode(defaults)) }
             }
         } else {
             val text = bytes.toString(Charsets.UTF_8)
@@ -172,14 +111,14 @@ internal object UsageWidgetAppearanceStore {
                 }.getOrDefault(false)
                 UsageWidgetAppearance.defaults.also { defaults ->
                     if (!future) {
-                        runCatching { write(file, UsageWidgetAppearanceJson.encode(defaults)) }
+                        runCatching { WidgetAppearanceCodec.writeUtf8(file, UsageWidgetAppearanceJson.encode(defaults)) }
                     }
                 }
             }
         }
         synchronized(lock) {
             cached = resolved
-            cachedStamp = stamp(file)
+            cachedStamp = WidgetAppearanceCodec.stamp(file)
         }
         return resolved
     }
@@ -187,27 +126,13 @@ internal object UsageWidgetAppearanceStore {
     fun save(context: Context, values: Map<*, *>): UsageWidgetAppearance {
         val appearance = UsageWidgetAppearance.fromMap(values)
         val file = file(context)
-        write(file, UsageWidgetAppearanceJson.encode(appearance))
+        WidgetAppearanceCodec.writeUtf8(file, UsageWidgetAppearanceJson.encode(appearance))
         synchronized(lock) {
             cached = appearance
-            cachedStamp = stamp(file)
+            cachedStamp = WidgetAppearanceCodec.stamp(file)
         }
         return appearance
     }
 
     private fun file(context: Context) = File(context.noBackupFilesDir, FILE_NAME)
-
-    private fun stamp(file: File): String = "${file.exists()}:${file.lastModified()}:${file.length()}"
-
-    private fun write(file: File, text: String) {
-        val atomic = AtomicFile(file)
-        val output = atomic.startWrite()
-        try {
-            output.write(text.toByteArray(Charsets.UTF_8))
-            atomic.finishWrite(output)
-        } catch (error: Exception) {
-            atomic.failWrite(output)
-            throw error
-        }
-    }
 }

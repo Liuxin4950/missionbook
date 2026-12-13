@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
-import '../../domain/entities/evidence.dart';
+import '../../domain/entities/record_entities.dart';
 import '../local/app_database.dart';
 
 /// 数据层共用的有界 SQL、写锁和幂等回执；不决定业务阶段或对象归属。

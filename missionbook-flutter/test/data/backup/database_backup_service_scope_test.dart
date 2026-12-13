@@ -4,13 +4,12 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/backup/backup_scope.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/backup/backup_manifest.dart';
 import 'package:mission_book/data/backup/database_backup_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
-import 'package:mission_book/data/local/proactive_inbox_schema.dart';
+import 'package:mission_book/data/local/database_schema_helpers.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
 typedef _Export = ({

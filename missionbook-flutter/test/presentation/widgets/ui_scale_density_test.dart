@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/layout/ui_scale_scope.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:mission_book/presentation/widgets/app_section_card.dart';
-import 'package:mission_book/presentation/widgets/app_settings_row.dart';
+import 'package:mission_book/presentation/widgets/app_chrome.dart';
+import 'package:mission_book/presentation/widgets/app_settings_widgets.dart';
 
 Widget _host({double? factor, required Widget child}) => MaterialApp(
   theme: AppTheme.light,

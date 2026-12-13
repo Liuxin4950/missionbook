@@ -3,10 +3,10 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
-import '../../application/assistant/proactive_inbox_store.dart';
+import '../../application/assistant/assistant_ports.dart';
 import '../../domain/entities/proactive_inbox.dart';
 import '../local/app_database.dart';
-import '../local/proactive_inbox_schema.dart';
+import '../local/database_schema_helpers.dart';
 
 /// 主动待办队列的 SQLite 实现；全部走原生 SQL，不依赖生成的表行类型。
 class DriftProactiveInboxStore implements ProactiveInboxStore {

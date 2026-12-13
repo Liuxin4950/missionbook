@@ -58,6 +58,7 @@ class DevelopmentModeController extends ChangeNotifier {
     DevelopmentCredentialResolver? resolveCredential,
     DevelopmentClientConnector? connectClient,
     DevelopmentWorkbenchLoaderFactory? workbenchLoaderFactory,
+    List<Duration>? reconnectBackoff,
     bool? supported,
   }) : _runtime = runtime ?? LocalDevelopmentRuntime(),
        _settingsStore = settingsStore ?? DevelopmentModeSettingsStore(),
@@ -67,15 +68,22 @@ class DevelopmentModeController extends ChangeNotifier {
            ((launchUrl) => DshClient.connect(launchUrl: launchUrl)),
        _workbenchLoaderFactory =
            workbenchLoaderFactory ?? DshDevelopmentWorkbenchLoader.new,
+       _reconnectBackoff = reconnectBackoff ?? _defaultReconnectBackoff,
        _supportedOverride = supported;
 
   static const _newDraftKey = '__development_new__';
+  static const List<Duration> _defaultReconnectBackoff = [
+    Duration(milliseconds: 500),
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+  ];
 
   final LocalDevelopmentRuntime _runtime;
   final DevelopmentModeSettingsStore _settingsStore;
   final DevelopmentCredentialResolver _resolveCredential;
   final DevelopmentClientConnector _connectClient;
   final DevelopmentWorkbenchLoaderFactory _workbenchLoaderFactory;
+  final List<Duration> _reconnectBackoff;
   final bool? _supportedOverride;
 
   StreamSubscription<DevelopmentRuntimeProgress>? _progressEvents;
@@ -102,6 +110,7 @@ class DevelopmentModeController extends ChangeNotifier {
       const [];
   final Map<String, String> _drafts = {};
   final Set<String> _answeringApprovals = {};
+  final Set<String> _answeringQuestions = {};
   final Map<String, String> _lastResolvedKeys = {};
   DevelopmentWorkbenchLoader? _workbenchLoader;
   DevelopmentWorkbenchSnapshot? _workbench;
@@ -121,6 +130,7 @@ class DevelopmentModeController extends ChangeNotifier {
   bool _openingSession = false;
   bool _awaitingRestoredModel = false;
   bool _sessionNeedsResubscribe = false;
+  bool _sessionReconnecting = false;
   Future<void> _settingsWrites = Future.value();
   String? _error;
   String? _modelWarning;
@@ -313,6 +323,11 @@ class DevelopmentModeController extends ChangeNotifier {
   ChatTranscript get transcript => _transcript;
   List<ApprovalRequest> get pendingApprovals =>
       _transcript.pendingApprovals.values.toList(growable: false);
+  List<TodoItem> get todos => _transcript.todos ?? const <TodoItem>[];
+  List<UserQuestionRequest> get pendingQuestions =>
+      _transcript.pendingQuestions.values.toList(growable: false);
+  List<QueuedPrompt> get queuedPrompts => _transcript.inbox;
+  bool get sessionReconnecting => _sessionReconnecting;
   List<({String value, String name, String? description})>
   get permissionOptions => _permissionOptions;
 
@@ -321,6 +336,9 @@ class DevelopmentModeController extends ChangeNotifier {
 
   bool isAnsweringApproval(String eventId) =>
       _answeringApprovals.contains(eventId);
+
+  bool isAnsweringQuestion(String eventId) =>
+      _answeringQuestions.contains(eventId);
 
   SessionSummary? get currentSession {
     final id = _currentSessionId;
@@ -1349,14 +1367,20 @@ class DevelopmentModeController extends ChangeNotifier {
     );
   }
 
-  Future<void> openSession(String sessionId) =>
-      _openSession(sessionId, restoreSelection: true);
+  Future<void> openSession(String sessionId, {bool resubscribe = false}) =>
+      _openSession(
+        sessionId,
+        restoreSelection: true,
+        resubscribe: resubscribe,
+      );
 
   Future<void> _openSession(
     String sessionId, {
     required bool restoreSelection,
+    bool resubscribe = false,
   }) async {
     if (_openingSession || _changingModel || _sending) return;
+    if (resubscribe) _sessionNeedsResubscribe = true;
     _openingSession = true;
     _notify();
     try {
@@ -1389,6 +1413,10 @@ class DevelopmentModeController extends ChangeNotifier {
     await _sessionEvents?.cancel();
     _sessionEvents = null;
     _sessionNeedsResubscribe = false;
+    if (_currentSessionId != sessionId) {
+      _sessionReconnecting = false;
+    }
+    _answeringQuestions.clear();
     _currentSessionId = sessionId;
     _modelSyncGeneration++;
     final generation = ++_sessionGeneration;
@@ -1453,8 +1481,16 @@ class DevelopmentModeController extends ChangeNotifier {
 
   void _onSessionEvent(DshEvent event) {
     if (!_transcript.apply(event)) return;
+    if (event case ConnectionStateEvent(:final state)) {
+      final wasReconnecting = _sessionReconnecting;
+      _sessionReconnecting = state == DshConnectionState.reconnecting;
+      if (wasReconnecting && state == DshConnectionState.connected) {
+        _error = null;
+      }
+    }
     _observeSandboxFailure(event);
     if (event is SessionSnapshotEvent) {
+      _sessionReconnecting = false;
       if (_awaitingRestoredModel) {
         _activeModelSelection = _transcript.projections.nextModel;
         _awaitingRestoredModel = false;
@@ -1501,6 +1537,60 @@ class DevelopmentModeController extends ChangeNotifier {
       ready.complete();
     }
     _error = '开发会话连接已断开（$detail），请重新打开会话或重启开发环境。';
+    _notify();
+    if (_sessionNeedsResubscribe && !_sessionReconnecting) {
+      unawaited(_autoReconnect());
+    }
+  }
+
+  /// 会话事件流断开后按退避重订阅当前会话，最多重试 `_reconnectBackoff.length` 次。
+  ///
+  /// 任一次重订阅拿到快照或连接恢复后立即退出；切换会话或断开连接时自动中止，
+  /// 全部失败则清除重连状态并保留 `_error` 供用户手动重试。
+  Future<void> _autoReconnect() async {
+    final sessionId = _currentSessionId;
+    final connectionGeneration = _connectionGeneration;
+    if (_sessionReconnecting ||
+        _disposed ||
+        sessionId == null ||
+        _client == null ||
+        !_wantsConnection) {
+      return;
+    }
+    _sessionReconnecting = true;
+    _notify();
+    for (final delay in _reconnectBackoff) {
+      await Future<void>.delayed(delay);
+      if (_disposed ||
+          _client == null ||
+          !_wantsConnection ||
+          _connectionGeneration != connectionGeneration ||
+          _currentSessionId != sessionId) {
+        _sessionReconnecting = false;
+        _notify();
+        return;
+      }
+      if (!_sessionReconnecting) return;
+      try {
+        await openSession(sessionId, resubscribe: true);
+      } catch (_) {
+        // 单次失败交由下一轮退避继续；最终错误由订阅流程保留。
+      }
+      if (_disposed ||
+          _connectionGeneration != connectionGeneration ||
+          _currentSessionId != sessionId) {
+        _sessionReconnecting = false;
+        _notify();
+        return;
+      }
+      if (!_sessionReconnecting) return;
+      if (!_sessionNeedsResubscribe) {
+        _sessionReconnecting = false;
+        _notify();
+        return;
+      }
+    }
+    _sessionReconnecting = false;
     _notify();
   }
 
@@ -1606,6 +1696,115 @@ class DevelopmentModeController extends ChangeNotifier {
       _notify();
     } finally {
       _answeringApprovals.remove(request.eventId);
+      _notify();
+    }
+  }
+
+  /// 回传用户对 `user-questions/request` 的应答，以 `eventId` 幂等去重。
+  Future<void> answerQuestion(
+    UserQuestionRequest request,
+    List<QuestionAnswer> answers,
+  ) => _respondQuestion(
+    request,
+    (client) => client.answerQuestion(request, answers),
+  );
+
+  /// 拒绝一次用户提问，去重与失败处理同 [answerQuestion]。
+  Future<void> rejectQuestion(UserQuestionRequest request) =>
+      _respondQuestion(request, (client) => client.rejectQuestion(request));
+
+  Future<void> _respondQuestion(
+    UserQuestionRequest request,
+    Future<void> Function(DshClient client) action,
+  ) async {
+    final client = _client;
+    if (client == null || _answeringQuestions.contains(request.eventId)) {
+      return;
+    }
+    _answeringQuestions.add(request.eventId);
+    _notify();
+    try {
+      await action(client);
+    } catch (error) {
+      _error = describeError(error);
+      _notify();
+    } finally {
+      _answeringQuestions.remove(request.eventId);
+      _notify();
+    }
+  }
+
+  /// 以“插话”方式发送：并入运行中轮次的下一步。
+  Future<void> sendSteer(String text) => _sendWithMode(text, PromptMode.steer);
+
+  /// 以“排队”方式发送：进入下一轮发送队列。
+  Future<void> sendQueued(String text) => _sendWithMode(text, PromptMode.queue);
+
+  Future<void> _sendWithMode(String text, PromptMode mode) async {
+    final client = _client;
+    final sessionId = _currentSessionId;
+    if (client == null || sessionId == null) {
+      throw StateError('本地开发环境尚未连接');
+    }
+    final value = text.trim();
+    if (value.isEmpty) return;
+    if (_changingModel || _openingSession) {
+      throw StateError('开发会话正在切换，请稍后发送');
+    }
+    final connectionGeneration = _connectionGeneration;
+    final sessionGeneration = _sessionGeneration;
+    _error = null;
+    _notify();
+    try {
+      final ready = await _syncModels();
+      if (!ready) {
+        throw StateError(_modelWarning ?? '开发环境没有可用的模型');
+      }
+      if (_disposed ||
+          !identical(client, _client) ||
+          connectionGeneration != _connectionGeneration ||
+          sessionGeneration != _sessionGeneration ||
+          sessionId != _currentSessionId) {
+        throw StateError('开发会话已切换，请重新发送这条消息');
+      }
+      await client.prompt(sessionId, value, mode: mode);
+      _scheduleRefreshSessions();
+    } catch (error) {
+      if (!_disposed &&
+          connectionGeneration == _connectionGeneration &&
+          sessionGeneration == _sessionGeneration) {
+        _error = describeError(error);
+        _notify();
+      }
+      rethrow;
+    }
+  }
+
+  /// 把某个排队项立即插队（并入运行中轮次）。
+  Future<void> steerQueuedPrompt(QueuedPrompt prompt) =>
+      _updateQueue(prompt, steer: true);
+
+  /// 撤回某个排队项。
+  Future<void> withdrawQueuedPrompt(QueuedPrompt prompt) =>
+      _updateQueue(prompt, steer: false, remove: true);
+
+  Future<void> _updateQueue(
+    QueuedPrompt prompt, {
+    required bool steer,
+    bool remove = false,
+  }) async {
+    final client = _client;
+    final sessionId = _currentSessionId;
+    if (client == null || sessionId == null) return;
+    try {
+      await client.updateQueue(
+        sessionId,
+        prompt.id,
+        steer: steer,
+        remove: remove,
+      );
+    } catch (error) {
+      _error = describeError(error);
       _notify();
     }
   }
@@ -1824,6 +2023,8 @@ class DevelopmentModeController extends ChangeNotifier {
       ready.complete();
     }
     _sessionReady = null;
+    _sessionReconnecting = false;
+    _answeringQuestions.clear();
     _awaitingRestoredModel = false;
     _workspaceBaselineReady = false;
     final client = _client;

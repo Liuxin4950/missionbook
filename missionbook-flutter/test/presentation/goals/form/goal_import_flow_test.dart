@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:mission_book/domain/entities/goal_package_import.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -10,7 +10,6 @@ import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
-import 'package:mission_book/domain/entities/goal_outline_import.dart';
 import 'package:mission_book/presentation/goals/list/goals_page.dart';
 
 const outline = '''{"schema":"mission-book.goal-outline","version":1,

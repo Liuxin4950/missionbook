@@ -6,7 +6,7 @@ import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/record/mission_record_workspace.dart';
 import 'package:timezone/timezone.dart' as tz;
 

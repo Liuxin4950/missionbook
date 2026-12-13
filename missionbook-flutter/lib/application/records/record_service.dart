@@ -1,12 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
 import '../attachments/attachment_coordinator.dart';
-import '../../domain/entities/saved_record.dart';
-import '../../domain/entities/record_draft.dart';
-import '../../domain/entities/analysis_scope.dart';
-import '../../domain/entities/evidence.dart';
-import '../../domain/repositories/record_repository.dart';
-import '../../domain/rules/content_rules.dart';
+import '../../domain/entities/record_entities.dart';
+import '../../domain/repositories/repositories.dart';
+import '../../domain/rules/record_rules.dart';
 import '../missions/mission_service.dart';
 
 /// 页面和助手共用的记录内容与归属入口；执行报告直接进入任务服务。

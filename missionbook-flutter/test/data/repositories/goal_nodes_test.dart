@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
-import 'package:mission_book/domain/entities/goal_node.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
 
 void main() {
   late AppDatabase db;

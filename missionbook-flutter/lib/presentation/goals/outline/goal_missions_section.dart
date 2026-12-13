@@ -3,18 +3,15 @@ import 'package:flutter/material.dart';
 import '../../widgets/detail_pane.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/goal.dart';
-import '../../../domain/entities/goal_node.dart';
-import '../../../domain/entities/mission_detail.dart';
-import '../../../domain/entities/mission_phase.dart';
-import '../../../domain/rules/goal_node_record_rules.dart';
+import '../../../domain/entities/goal_entities.dart';
+import '../../../domain/entities/mission_entities.dart';
+import '../../../domain/rules/record_rules.dart';
 import '../../missions/form/mission_form_page.dart';
 import '../../missions/detail/mission_detail_page.dart';
 import '../../missions/record/mission_record_workspace.dart';
 import '../../missions/execution/mission_execution_page.dart';
-import '../../missions/shared/mission_phase_display.dart';
-import '../../missions/shared/mission_live_status.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../missions/shared/mission_display_widgets.dart';
+import '../../../core/theme/app_tokens.dart';
 
 /// 目标或节点下的直接关联任务，操作转入独立任务页面。
 class GoalMissionsSection extends StatefulWidget {

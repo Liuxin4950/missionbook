@@ -7,9 +7,9 @@ import 'package:flutter/services.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_workbench.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_top_bar.dart';
 
 import '../shared/assistant_markdown.dart';
@@ -44,8 +44,28 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
   final _skillSearch = TextEditingController();
   DevelopmentSkillRecord? _selectedSkill;
   bool _restarting = false;
+  DevelopmentWorkbenchSnapshot? _indexedSnapshot;
+  DevelopmentBundleIndex? _bundleIndex;
+  DevelopmentSkillIndex? _skillIndex;
 
   DevelopmentModeController get _controller => widget.controller;
+
+  DevelopmentBundleIndex _bundleIndexFor(DevelopmentWorkbenchSnapshot snapshot) {
+    _ensureIndexes(snapshot);
+    return _bundleIndex!;
+  }
+
+  DevelopmentSkillIndex _skillIndexFor(DevelopmentWorkbenchSnapshot snapshot) {
+    _ensureIndexes(snapshot);
+    return _skillIndex!;
+  }
+
+  void _ensureIndexes(DevelopmentWorkbenchSnapshot snapshot) {
+    if (identical(_indexedSnapshot, snapshot)) return;
+    _indexedSnapshot = snapshot;
+    _bundleIndex = DevelopmentBundleIndex(snapshot.bundles);
+    _skillIndex = DevelopmentSkillIndex(snapshot.skills);
+  }
 
   @override
   void initState() {
@@ -197,7 +217,7 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
       );
     }
     final query = _pluginSearch.text;
-    final groups = groupBundles(snapshot.bundles, query: query);
+    final groups = _bundleIndexFor(snapshot).groups(query: query);
     final entries = [
       for (final entry in snapshot.plugins)
         if (pluginEntryMatchesSearch(entry, query)) entry,
@@ -513,7 +533,7 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
         details: 'Host 未提供 skills/list 端点；请升级 DSH 或改用支持技能列表的运行环境。',
       );
     }
-    final groups = groupSkills(snapshot.skills, query: _skillSearch.text);
+    final groups = _skillIndexFor(snapshot).groups(query: _skillSearch.text);
     final wide = _isWide(context);
     final list = _skillList(context, snapshot, groups);
     final toolbar = Padding(

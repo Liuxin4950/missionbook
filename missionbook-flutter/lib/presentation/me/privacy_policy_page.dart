@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
-import '../widgets/app_section_card.dart';
-import '../widgets/app_section_header.dart';
+import '../widgets/app_chrome.dart';
 import '../widgets/app_top_bar.dart';
 
 

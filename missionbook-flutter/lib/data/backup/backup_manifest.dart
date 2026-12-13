@@ -1,9 +1,8 @@
-import '../../application/backup/backup_manifest.dart';
-import '../../application/backup/backup_scope.dart';
+import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
 import 'local_resources_base.dart';
 
-export '../../application/backup/backup_manifest.dart';
+export '../../application/backup/backup_models.dart';
 
 const backupFormatName = 'mission-book-backup';
 const backupManifestEntry = 'manifest.json';

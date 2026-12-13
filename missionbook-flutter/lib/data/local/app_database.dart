@@ -2,26 +2,14 @@ import 'dart:async';
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
-import 'sqlite_errors.dart';
+import 'database_schema_helpers.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'tables/execution_plans.dart';
-import 'tables/execution_events.dart';
-import 'tables/failure_records.dart';
-import 'tables/mission_schedule_revisions.dart';
-import 'tables/missions.dart';
-import 'tables/evidence_records.dart';
-import 'tables/goals.dart';
-import 'tables/goal_nodes.dart';
-import 'tables/import_receipts.dart';
-import 'tables/assistant_sessions.dart';
-import 'tables/operation_receipts.dart';
+import 'tables/mission_tables.dart';
+import 'tables/goal_tables.dart';
+import 'tables/assistant_tables.dart';
 import 'tables/record_analysis_tables.dart';
 import 'tables/memory_tables.dart';
-import 'tables/proactive_inbox.dart';
-import 'memory_tombstone.dart';
-import 'analysis_triggers.dart';
-import 'proactive_inbox_schema.dart';
 
 part 'app_database.g.dart';
 

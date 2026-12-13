@@ -57,9 +57,11 @@ class AssistantScreenCaptureService : Service() {
     private var frameCount = 0
     private var emptyFrameRetries = 0
     private var controls: View? = null
+    private var controlsStatus: TextView? = null
     private var combined: Bitmap? = null
     private var previous: Bitmap? = null
     private var preview: Bitmap? = null
+    private var latestScrollFrame: Bitmap? = null
     private var editor: View? = null
     private var captureRegion: Rect? = null
     private var finishRequested = false
@@ -74,7 +76,7 @@ class AssistantScreenCaptureService : Service() {
     private val manager by lazy { getSystemService(WindowManager::class.java) }
     private val longPoll = Runnable {
         if (longCapture && !completed && !finalizing && !cancelled.get()) {
-            requestFrame()
+            consumePendingLongFrame()
         }
     }
     private val frameTimeout = Runnable {
@@ -85,8 +87,7 @@ class AssistantScreenCaptureService : Service() {
             busy = false
             if (finishRequested && frameCount > 0) finishLongCapture()
             else if (longCapture) {
-                showControls("未收到画面，滚动页面后系统会继续尝试")
-                scheduleLongPoll(500L)
+                updateControlsStatus("滑动页面后自动采集，或点“采一屏”")
             } else if (preview == null && emptyFrameRetries < MAX_EMPTY_FRAME_RETRIES) {
                 emptyFrameRetries++
                 if (emptyFrameRetries == 1) {
@@ -237,6 +238,8 @@ class AssistantScreenCaptureService : Service() {
         hideEditor()
         preview?.recycle()
         preview = null
+        latestScrollFrame?.recycle()
+        latestScrollFrame = null
         try {
             display?.surface = null
             reader?.setOnImageAvailableListener(null, null)
@@ -355,6 +358,27 @@ class AssistantScreenCaptureService : Service() {
             return
         } ?: return
         Log.d(TAG, "收到投影帧 ${image.width}x${image.height}，目标缓冲=${width}x$height，等待=$awaitingFrame")
+        // 长截图模式下被动接收滚动帧并做防抖，不再因 awaitingFrame=false 丢弃所有滚动结果或反复闪动控制条。
+        if (!awaitingFrame && longCapture && !completed && !finalizing && frameCount < 12) {
+            val scrolled = try {
+                val plane = image.planes.single()
+                val padded = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, height, Bitmap.Config.ARGB_8888)
+                padded.copyPixelsFromBuffer(plane.buffer)
+                val crop = Bitmap.createBitmap(padded, 0, 0, width, height)
+                if (crop !== padded) padded.recycle()
+                crop
+            } catch (_: Exception) {
+                null
+            } finally {
+                image.close()
+            }
+            if (scrolled != null) {
+                latestScrollFrame?.recycle()
+                latestScrollFrame = scrolled
+                if (!busy) scheduleLongPoll(480L)
+            }
+            return
+        }
         if (!awaitingFrame || completed) {
             image.close()
             return
@@ -390,6 +414,33 @@ class AssistantScreenCaptureService : Service() {
             showEditor(bitmap)
             return
         }
+        submitLongFrame(bitmap)
+    }
+
+    private fun consumePendingLongFrame() {
+        if (!longCapture || completed || finalizing || busy || frameCount >= 12) return
+        val cached = latestScrollFrame
+        if (cached != null) {
+            latestScrollFrame = null
+            busy = true
+            submitLongFrame(cached)
+        }
+    }
+
+    private fun captureOneLongFrame() {
+        if (!longCapture || completed || finalizing || busy || frameCount >= 12) return
+        handler.removeCallbacks(longPoll)
+        val cached = latestScrollFrame
+        if (cached != null) {
+            latestScrollFrame = null
+            busy = true
+            submitLongFrame(cached)
+        } else {
+            requestFrame()
+        }
+    }
+
+    private fun submitLongFrame(bitmap: Bitmap) {
         worker.execute {
             var errorMessage: String? = null
             try {
@@ -409,13 +460,21 @@ class AssistantScreenCaptureService : Service() {
                     } else if (longCapture) {
                         val noChange = errorMessage?.contains("画面没有变化") == true
                         if (frameCount >= 12) {
-                            showControls("已达到 12 屏，请完成长截图")
+                            updateControlsStatus("已采集满 · $frameCount/12", isWarning = true)
                         } else if (noChange) {
-                            showControls("滚动页面后，系统会自动记录下一屏")
-                            scheduleLongPoll(1200L)
+                            updateControlsStatus("滚动页面 · $frameCount/12")
+                        } else if (errorMessage != null) {
+                            updateControlsStatus("请少滚一点 · $frameCount/12", isError = true)
+                            if (errorMessage != lastIssue) {
+                                android.widget.Toast.makeText(this, errorMessage, android.widget.Toast.LENGTH_SHORT).show()
+                                lastIssue = errorMessage
+                            }
                         } else {
-                            showControls(errorMessage)
-                            scheduleLongPoll(if (errorMessage == null) 1200L else 1600L)
+                            lastIssue = null
+                            updateControlsStatus("已采集 · $frameCount/12")
+                        }
+                        if (latestScrollFrame != null && frameCount < 12) {
+                            scheduleLongPoll(480L)
                         }
                     } else if (errorMessage == null) finishLongCapture() else finishCapture(null)
                 }
@@ -556,10 +615,28 @@ class AssistantScreenCaptureService : Service() {
                 if (completed) return@post
                 if (failed) { failCapture("截图裁剪失败，请重试"); return@post }
                 frameCount = 1
-                if (scrolling) { showControls(); scheduleLongPoll(1200L) }
+                if (scrolling) {
+                    showControls()
+                }
                 else finishLongCapture()
             }
         }
+    }
+
+    private fun updateControlsStatus(label: String, isError: Boolean = false, isWarning: Boolean = false) {
+        val status = controlsStatus
+        if (status == null || controls == null) {
+            showControls(label)
+            return
+        }
+        status.text = label
+        status.setTextColor(
+            when {
+                isError -> AssistantNativeTheme.error
+                isWarning -> AssistantNativeTheme.warning
+                else -> AssistantNativeTheme.primary
+            },
+        )
     }
 
     private fun showControls(message: String? = null) {
@@ -582,25 +659,16 @@ class AssistantScreenCaptureService : Service() {
                 )
                 elevation = dp(3).toFloat()
             }
-            val failed = message != null && !message.contains("滚动页面") && !message.contains("达到")
-            val warning = message?.contains("达到") == true
-            val statusColor = when {
-                failed -> AssistantNativeTheme.error
-                warning -> AssistantNativeTheme.warning
-                else -> AssistantNativeTheme.primary
-            }
-            panel.addView(TextView(this).apply {
-                text = when {
-                    message?.contains("达到") == true -> "已采集满 · $frameCount/12"
-                    message == null || message.contains("滚动页面") -> "滚动采集 · $frameCount/12"
-                    else -> "本屏未加入 · $frameCount/12"
-                }
+            val statusView = TextView(this).apply {
+                text = message ?: "滚动页面 · $frameCount/12"
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textMetadata)
-                setTextColor(statusColor)
+                setTextColor(AssistantNativeTheme.primary)
                 setPadding(dp(AssistantNativeTheme.spaceSm), 0, dp(AssistantNativeTheme.spaceSm), 0)
-                contentDescription = message ?: "长截图，已采集 $frameCount 屏，滚动原页面继续"
-                if (Build.VERSION.SDK_INT >= 26) tooltipText = message
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+                maxLines = 1
+                contentDescription = "长截图，已采集 $frameCount 屏，滚动页面自动拼接"
+            }
+            controlsStatus = statusView
+            panel.addView(statusView, LinearLayout.LayoutParams(0, -2, 1f))
             fun action(label: String, enabled: Boolean = true, callback: () -> Unit) {
                 panel.addView(TextView(this).apply {
                     text = label
@@ -608,6 +676,7 @@ class AssistantScreenCaptureService : Service() {
                     gravity = Gravity.CENTER
                     minWidth = dp(AssistantNativeTheme.minTouchDp)
                     minimumHeight = dp(AssistantNativeTheme.minTouchDp)
+                    setPadding(dp(AssistantNativeTheme.spaceSm), 0, dp(AssistantNativeTheme.spaceSm), 0)
                     isEnabled = enabled
                     isFocusable = true
                     contentDescription = label
@@ -616,6 +685,7 @@ class AssistantScreenCaptureService : Service() {
                     setOnClickListener { callback() }
                 }, LinearLayout.LayoutParams(-2, -2))
             }
+            action("采一屏", frameCount < 12) { captureOneLongFrame() }
             action("完成", frameCount > 0) { finishLongCapture() }
             action("取消") { cancelCapture() }
             manager.addView(panel, WindowManager.LayoutParams(
@@ -625,10 +695,6 @@ class AssistantScreenCaptureService : Service() {
                 PixelFormat.TRANSLUCENT,
             ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(AssistantNativeTheme.spaceMd) })
             controls = panel
-            if (message != null && message != lastIssue && !message.contains("滚动页面")) {
-                android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
-            }
-            lastIssue = message
         } catch (error: Exception) {
             Log.e(TAG, "长截图控制条显示失败", error)
             failCapture("无法显示长截图操作栏，请检查悬浮窗权限")
@@ -638,6 +704,7 @@ class AssistantScreenCaptureService : Service() {
     private fun hideControls() {
         controls?.let { try { manager.removeView(it) } catch (_: Exception) { } }
         controls = null
+        controlsStatus = null
     }
 
     private fun startCaptureForeground() {
@@ -698,6 +765,8 @@ class AssistantScreenCaptureService : Service() {
         hideEditor()
         preview?.recycle()
         preview = null
+        latestScrollFrame?.recycle()
+        latestScrollFrame = null
         val done = ticket
         ticket = null
         AssistantOverlayService.captureDone(done, file)

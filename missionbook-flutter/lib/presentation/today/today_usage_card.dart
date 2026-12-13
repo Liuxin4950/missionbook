@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../application/usage/app_usage_service.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/app_usage.dart';
 import 'schedule_section.dart' show todaySectionInset;

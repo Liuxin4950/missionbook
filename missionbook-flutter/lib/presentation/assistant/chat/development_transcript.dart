@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
@@ -5,11 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_interactive_surface.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../shared/assistant_markdown.dart';
 import '../shared/assistant_thinking.dart';
+import 'development_diff.dart';
+import 'development_file_preview.dart';
+import 'development_tool_summary.dart';
 
 /// 开发会话的一行：用户、过程、最终回复或通知。
 ///
@@ -535,6 +539,11 @@ class _DevelopmentProcessViewState extends State<DevelopmentProcessView> {
 
     final blocks = groupDevelopmentProcess(widget.row.entries);
     final label = developmentProcessLabel(widget.row);
+    // 只有一段连续工具调用时，直接展开为工具卡，避免外层与内层出现两条完全相同的摘要标题。
+    final singleToolRun =
+        blocks.length == 1 && blocks.single is DevelopmentToolRunBlock
+        ? blocks.single as DevelopmentToolRunBlock
+        : null;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
       child: Column(
@@ -596,40 +605,49 @@ class _DevelopmentProcessViewState extends State<DevelopmentProcessView> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final block in blocks)
-                    switch (block) {
-                      DevelopmentThoughtBlock() => Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppMetrics.spaceSm,
+                  if (singleToolRun != null)
+                    for (final tool in singleToolRun.tools)
+                      DevelopmentToolCard(
+                        key: ValueKey('development-tool-card-${tool.key}'),
+                        item: tool.item,
+                      )
+                  else
+                    for (final block in blocks)
+                      switch (block) {
+                        DevelopmentThoughtBlock() => Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: AppMetrics.spaceSm,
+                          ),
+                          child: AssistantThinking(
+                            key: ValueKey(block.key),
+                            text: block.entry.item.reasoning,
+                            streaming:
+                                block.entry.item.streaming && widget.running,
+                          ),
                         ),
-                        child: AssistantThinking(
-                          key: ValueKey(block.key),
-                          text: block.entry.item.reasoning,
-                          streaming:
-                              block.entry.item.streaming && widget.running,
+                        DevelopmentNoteBlock() => Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: AppMetrics.spaceSm,
+                          ),
+                          child: AssistantMarkdown(
+                            text: block.entry.item.text,
+                            compact: true,
+                            streaming:
+                                block.entry.item.streaming && widget.running,
+                          ),
                         ),
-                      ),
-                      DevelopmentNoteBlock() => Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppMetrics.spaceSm,
+                        DevelopmentToolRunBlock() => Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: AppMetrics.spaceSm,
+                          ),
+                          child: DevelopmentToolRunView(
+                            key: ValueKey(
+                              'development-tools-state-${block.key}',
+                            ),
+                            tools: block.tools,
+                          ),
                         ),
-                        child: AssistantMarkdown(
-                          text: block.entry.item.text,
-                          compact: true,
-                          streaming:
-                              block.entry.item.streaming && widget.running,
-                        ),
-                      ),
-                      DevelopmentToolRunBlock() => Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppMetrics.spaceSm,
-                        ),
-                        child: DevelopmentToolRunView(
-                          key: ValueKey('development-tools-state-${block.key}'),
-                          tools: block.tools,
-                        ),
-                      ),
-                    },
+                      },
                 ],
               ),
             ),
@@ -760,6 +778,8 @@ class DevelopmentToolCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final result = item.resultText.trim();
+    final changes = extractDevelopmentFileChanges(item);
+    final canPreview = result.isNotEmpty && isDevelopmentReadTool(item.name);
     final failed =
         item.status == ToolStatus.failed || item.status == ToolStatus.denied;
     final needsAttention =
@@ -787,11 +807,40 @@ class DevelopmentToolCard extends StatelessWidget {
           size: AppMetrics.iconMd,
           color: failed ? context.appColors.error : context.appColors.primary,
         ),
-        title: Text(
-          item.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelLarge,
+        title: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  DevelopmentToolSummaryStrip(item: item),
+                ],
+              ),
+            ),
+            if (canPreview)
+              IconButton(
+                key: Key('development-preview-${item.callId}'),
+                tooltip: '预览',
+                icon: const Icon(Icons.visibility_outlined),
+                iconSize: AppMetrics.iconMd,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => unawaited(
+                  showDevelopmentFilePreview(
+                    context,
+                    title:
+                        extractDevelopmentToolPath(item.arguments) ?? item.name,
+                    content: result,
+                  ),
+                ),
+              ),
+          ],
         ),
         subtitle: Text(
           result.isEmpty
@@ -804,6 +853,14 @@ class DevelopmentToolCard extends StatelessWidget {
           ),
         ),
         children: [
+          if (changes.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+              child: DevelopmentChangeCard(
+                changes: changes,
+                onOpen: (change) => _openChangeDiff(context, changes, change),
+              ),
+            ),
           if (item.arguments.trim().isNotEmpty)
             _CodePanel(title: '参数', text: item.arguments),
           if (result.isNotEmpty) _CodePanel(title: '结果', text: result),
@@ -815,6 +872,24 @@ class DevelopmentToolCard extends StatelessWidget {
   static String _preview(String value) {
     final oneLine = value.replaceAll(RegExp(r'\s+'), ' ').trim();
     return oneLine.length <= 120 ? oneLine : '${oneLine.substring(0, 119)}…';
+  }
+
+  void _openChangeDiff(
+    BuildContext context,
+    List<DevelopmentFileChange> changes,
+    DevelopmentFileChange change,
+  ) {
+    final index = changes.indexOf(change);
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => DevelopmentChangeDiffPage(
+            changes: changes,
+            initialIndex: index < 0 ? 0 : index,
+          ),
+        ),
+      ),
+    );
   }
 }
 

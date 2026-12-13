@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/settings/motion_settings.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/data/settings/local_settings_stores_native.dart';
 import 'package:mission_book/application/backup/backup_service.dart';
 import 'package:mission_book/data/backup/local_resources_base.dart';

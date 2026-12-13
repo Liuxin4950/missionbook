@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/memory/memory_context.dart';
 import 'package:mission_book/application/memory/memory_service.dart';
-import 'package:mission_book/application/memory/memory_settings.dart';
 import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/local/app_database.dart';

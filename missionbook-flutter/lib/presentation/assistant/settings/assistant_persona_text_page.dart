@@ -3,13 +3,11 @@ import 'package:flutter/services.dart';
 
 import '../../../application/assistant/assistant_settings.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
-import '../../widgets/adaptive_sheet.dart';
-import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_settings_footer_action.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../widgets/app_sheets.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
-import '../../widgets/page_footer_bar.dart';
 
 
 enum AssistantPersonaTextKind { role, replyStyle }
@@ -200,9 +198,7 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
               padding: AppLayout.pagePadding(context),
               children: [
                 Text(
-                  _isRole
-                      ? '角色决定关注重点；助手都会主动规划，只询问影响决策的关键问题。'
-                      : '风格调整语气、结构和解释方式。提问引导聚焦关键取舍，不会要求你逐项填写任务；操作仍按权限处理。',
+                  _isRole ? '设定助手关注重点与身份。' : '设定回复语气与表达风格。',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: AppMetrics.spaceLg),

@@ -3,8 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
-import '../../../core/theme/app_metrics.dart';
-import '../../../core/theme/app_typography.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 
 /// 代码块：显示语言标签、提供复制入口，并对常见语法做轻量着色。

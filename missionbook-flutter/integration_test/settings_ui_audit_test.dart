@@ -6,12 +6,12 @@ import 'package:integration_test/integration_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
-import 'package:mission_book/application/settings/ui_scale_settings.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
-import 'package:mission_book/presentation/me/motion_settings_panel.dart';
+import 'package:mission_book/presentation/me/appearance_preferences_sheets.dart';
 import 'package:mission_book/presentation/shell/app_shell.dart';
-import 'package:mission_book/presentation/theme/ui_scale_settings_scope.dart';
+import 'package:mission_book/presentation/theme/app_settings_scopes.dart';
 
 import '../test/support/me_fakes.dart';
 import '../test/support/performance_audit_fixture.dart';

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:mission_book/application/notifications/proactive_preferences.dart';
+import 'package:mission_book/application/notifications/proactive_notifications.dart';
 import 'package:mission_book/data/notifications/proactive_preferences_store.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_proactive_settings.dart';
 

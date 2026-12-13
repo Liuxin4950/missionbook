@@ -1,5 +1,4 @@
-import 'package:mission_book/domain/entities/record_draft.dart';
-import 'package:mission_book/domain/entities/analysis_scope.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +10,7 @@ import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/data/analysis/analysis_preferences_store.dart';
 import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
-import 'package:mission_book/data/local/analysis_triggers.dart';
+import 'package:mission_book/data/local/database_schema_helpers.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';

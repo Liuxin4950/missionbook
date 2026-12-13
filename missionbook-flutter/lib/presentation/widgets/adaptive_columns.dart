@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 
 /// 分栏内的排布方式。
 enum AdaptiveColumnsFlow {

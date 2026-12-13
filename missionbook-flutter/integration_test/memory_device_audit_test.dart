@@ -26,7 +26,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/presentation/records/analysis/analysis_settings_page.dart';
 import 'package:mission_book/presentation/records/settings/memory_page.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 
 import '../test/application/assistant/assistant_controller_test.dart'

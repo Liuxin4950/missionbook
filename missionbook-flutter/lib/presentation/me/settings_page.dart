@@ -1,9 +1,7 @@
 import '../../application/errors/user_error_message.dart';
-import '../../application/settings/motion_settings.dart';
-import '../../application/settings/theme_settings.dart';
-import '../motion/motion_settings_scope.dart';
-import '../theme/theme_settings_scope.dart';
-import '../theme/ui_scale_settings_scope.dart';
+import '../../application/settings/appearance_settings.dart';
+import '../motion/app_motion_widgets.dart';
+import '../theme/app_settings_scopes.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -14,16 +12,12 @@ import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/notifications/app_notification_service.dart';
 import '../widgets/adaptive_columns.dart';
-import '../widgets/adaptive_sheet.dart';
-import '../widgets/app_section_card.dart';
-import '../widgets/app_section_header.dart';
-import '../widgets/app_settings_row.dart';
+import '../widgets/app_sheets.dart';
+import '../widgets/app_chrome.dart';
+import '../widgets/app_settings_widgets.dart';
 import 'data_backup_page.dart';
 import 'mission_sync_sheet.dart';
-import 'motion_style_sheet.dart';
-import 'motion_preferences_sheet.dart';
-import 'theme_preferences_sheet.dart';
-import 'ui_scale_preferences_sheet.dart';
+import 'appearance_preferences_sheets.dart';
 import 'today_widget_appearance_sheet.dart';
 import 'usage_widget_appearance_sheet.dart';
 import 'about_page.dart';
@@ -33,9 +27,9 @@ import '../assistant/entry/assistant_scope.dart';
 import '../assistant/settings/assistant_settings_page.dart';
 
 import '../../application/backup/backup_service.dart';
-import '../../application/settings/app_device.dart';
+import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
@@ -352,6 +346,7 @@ class _SettingsPageState extends State<SettingsPage>
             onTap: () => openDetailPane<void>(
               context,
               label: '今日任务小组件',
+              maxWidth: 960,
               builder: (_) => const TodayWidgetSettingsPage(),
             ),
           ),
@@ -369,6 +364,7 @@ class _SettingsPageState extends State<SettingsPage>
             onTap: () => openDetailPane<void>(
               context,
               label: '使用统计小组件',
+              maxWidth: 960,
               builder: (_) => const UsageWidgetSettingsPage(),
             ),
           ),
@@ -709,7 +705,7 @@ class _SettingsPageState extends State<SettingsPage>
             title: _reminderLabel(service!.reminderLeadMinutes),
             subtitle: platform == DevicePlatform.windows
                 ? '应用关闭期间不会自动开始；无法撤销已安排的系统提醒'
-                : '仅对未开始的固定任务生效；受系统权限与省电限制',
+                : '对未开始的固定任务生效',
             onTap: _savingScheduleSettings ? null : _chooseReminder,
           )
         : windowsUnavailable

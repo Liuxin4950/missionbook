@@ -1,12 +1,12 @@
 import 'dart:convert';
 
-import '../../domain/entities/execution_event.dart';
+import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/proactive_inbox.dart';
-import '../../domain/rules/execution_time_rules.dart';
+import '../../domain/rules/execution_event_rules.dart';
 import '../goals/goal_service.dart';
 import '../missions/mission_service.dart';
 import 'assistant_planning_scope.dart';
-import 'unified_reader.dart';
+import 'assistant_ports.dart';
 
 /// 主动编排决策等级：
 /// - none：进度正常且未来排期充足，静默过期、零打扰

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/assistant/assistant_conversation_store.dart';
-import 'package:mission_book/application/backup/backup_scope.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
+import 'package:mission_book/application/backup/backup_models.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/me/assistant_scope_page.dart';
 

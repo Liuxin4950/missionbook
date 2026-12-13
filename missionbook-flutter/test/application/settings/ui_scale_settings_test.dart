@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/settings/ui_scale_settings.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
 
 void main() {
   test('三档比例系数为 0.9 / 1.0 / 1.1', () {

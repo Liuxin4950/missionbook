@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/presentation/missions/all/timetable_layout.dart';
-import 'package:mission_book/presentation/missions/all/week_timetable_layout.dart';
 import 'package:timezone/data/latest.dart' as tz;
 
 import 'timetable_layout_test.dart' show planned, flexible;

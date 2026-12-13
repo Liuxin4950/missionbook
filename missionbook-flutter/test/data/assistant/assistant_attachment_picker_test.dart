@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/data/assistant/assistant_attachment_picker_native.dart';
+import 'package:mission_book/data/assistant/assistant_attachment_picker.dart';
 
 class BatchSelector extends FileSelectorPlatform {
   List<XFile> files = [];

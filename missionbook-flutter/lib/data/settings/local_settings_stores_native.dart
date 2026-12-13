@@ -2,10 +2,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-import '../../application/settings/motion_settings.dart';
-import '../../application/settings/onboarding_store.dart';
-import '../../application/settings/theme_settings.dart';
-import '../../application/settings/ui_scale_settings.dart';
+import '../../application/settings/appearance_settings.dart';
+import '../../application/settings/device_settings_ports.dart';
 
 Future<File> _supportFile(String name) async =>
     File('${(await getApplicationSupportDirectory()).path}/$name');

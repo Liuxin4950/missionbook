@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:mission_book/application/assistant/assistant_provider_catalog.dart';
-import 'package:mission_book/application/backup/backup_scope.dart';
+import 'package:mission_book/application/backup/backup_models.dart';
 import 'package:mission_book/application/backup/backup_service.dart';
 import 'package:mission_book/data/backup/backup_manifest.dart';
 import 'package:mission_book/data/backup/local_resources_base.dart';

@@ -3,11 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
-import '../widgets/app_section_card.dart';
-import '../widgets/app_section_header.dart';
-import '../widgets/app_settings_row.dart';
+import '../widgets/app_chrome.dart';
+import '../widgets/app_settings_widgets.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
 
@@ -111,7 +110,6 @@ class AboutPage extends StatelessWidget {
                       key: const Key('about-privacy-policy'),
                       icon: Icons.privacy_tip_outlined,
                       title: '隐私政策',
-                      subtitle: '查看数据保存、使用和外发说明',
                       onTap: () => openDetailPane<void>(
                         context,
                         label: '隐私政策',
@@ -119,13 +117,6 @@ class AboutPage extends StatelessWidget {
                       ),
                     ),
                   ],
-                ),
-              ),
-              const SizedBox(height: AppMetrics.spaceXl),
-              Text(
-                '反馈内容会发布到公开的问题列表，请勿在其中填写密码、API Key 或个人敏感资料。',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: context.appColors.textSecondary,
                 ),
               ),
             ],

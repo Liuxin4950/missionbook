@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import 'detail_pane.dart';
-import 'page_surface.dart';
+import 'app_chrome.dart';
 
 /// 二级页面共用的顶栏：浅绿圆形返回、森林绿箭头和靠左标题。
 ///

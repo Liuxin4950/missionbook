@@ -1,8 +1,7 @@
 import '../../../support/unused_mission_writes.dart';
-import 'package:mission_book/domain/entities/mission_ownership.dart';
-import 'package:mission_book/domain/entities/execution_command.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/evidence.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -10,18 +9,13 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/core/theme/app_metrics.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:mission_book/domain/entities/execution_plan.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
-import 'package:mission_book/domain/entities/scheduled_mission.dart';
-import 'package:mission_book/domain/repositories/mission_repository.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_content.dart';
-import 'package:mission_book/presentation/widgets/app_confirm_dialog.dart';
-import 'package:mission_book/presentation/widgets/page_footer_bar.dart';
+import 'package:mission_book/presentation/widgets/app_sheets.dart';
+import 'package:mission_book/presentation/widgets/app_chrome.dart';
 
 // 由测试决定读取何时完成，才能观察等待、失败、重试、离页和乱序返回。
 class DetailRepository with UnusedMissionWrites implements MissionRepository {

@@ -6,11 +6,10 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
-import '../motion/motion_settings_scope.dart';
-import 'page_surface.dart';
+import '../motion/app_motion_widgets.dart';
+import 'app_chrome.dart';
 
 /// 稳定标记：只有助手会话路由允许使用可调分屏，普通详情保持既有布局。
 const assistantConversationPaneIdentity = 'assistant-conversation';

@@ -9,14 +9,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/assistant/assistant_attachment.dart';
+import 'package:mission_book/application/assistant/assistant_media.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/layout/app_layout.dart';
-import 'package:mission_book/core/theme/app_metrics.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/core/theme/colors.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -26,7 +26,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
-import 'package:mission_book/presentation/assistant/shared/assistant_reasoning_display.dart';
+import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 import '../../support/assistant_fakes.dart';
 

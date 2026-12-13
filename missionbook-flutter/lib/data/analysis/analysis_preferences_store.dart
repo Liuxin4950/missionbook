@@ -1,4 +1,4 @@
-import '../../domain/entities/analysis_scope.dart';
+import '../../domain/entities/record_entities.dart';
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../application/analysis/analysis_preferences.dart';

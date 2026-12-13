@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../../application/notifications/proactive_preferences.dart';
+import '../../application/notifications/proactive_notifications.dart';
 
 /// JSON 偏好文件；写操作串行并整份替换，损坏时回退默认值并保留原件。
 class FileProactivePreferencesStore implements ProactivePreferencesStore {

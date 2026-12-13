@@ -6,9 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
-import 'package:mission_book/domain/entities/execution_plan.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
 
 void main() {
   test('真实文件数据库关闭重开后能读回任务、排期和执行方案', () async {

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/assistant/assistant_prompt.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/assistant/assistant_settings.dart';
 
 void main() {

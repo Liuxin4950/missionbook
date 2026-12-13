@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
-import '../../domain/entities/execution_event.dart';
+import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/proactive_inbox.dart';
 import '../analysis/analysis_service.dart';
 import '../errors/user_error_message.dart';
 import '../goals/goal_service.dart';
 import '../missions/mission_service.dart';
-import 'proactive_inbox_store.dart';
+import 'assistant_ports.dart';
 import 'proactive_planner.dart';
 
 /// 让路信号：主会话需要资源时主动停止本次生成，不记为失败。

@@ -1,0 +1,287 @@
+import 'package:flutter/material.dart';
+
+import '../../core/layout/app_layout.dart';
+import '../../core/layout/ui_scale_scope.dart';
+import '../../core/theme/app_tokens.dart';
+
+/// 可见内容在失去输入焦点时也继续刷新，真正隐藏或挂起后才停止。
+bool isAppVisible(AppLifecycleState? state) =>
+    state == null ||
+    state == AppLifecycleState.resumed ||
+    state == AppLifecycleState.inactive;
+
+/// 分区标题统一提供读屏标题语义；设置页可选择更轻的标签层级。
+class AppSectionHeader extends StatelessWidget {
+  const AppSectionHeader(this.title, {super.key, this.subtle = false});
+
+  final String title;
+  final bool subtle; // 设置分组用轻标签，正文区块仍使用 titleMedium。
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      container: true,
+      header: true,
+      child: Text(
+        title,
+        style: subtle
+            ? theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              )
+            : theme.textTheme.titleMedium,
+      ),
+    );
+  }
+}
+
+/// 内容分区共用的白色表面；不承担加载或业务状态。
+class AppSectionCard extends StatelessWidget {
+  const AppSectionCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: AppMetrics.spaceXl,
+      vertical: AppMetrics.spaceMd,
+    ),
+    this.paperBackground = false,
+  });
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final bool paperBackground; // 仅引导和摘要区使用纸纹，正文表单保持白底。
+
+  static const paperTexture = DecorationImage(
+    image: ResizeImage(
+      AssetImage('assets/illustrations/paper-leaf-background.png'),
+      width: 1024,
+    ),
+    fit: BoxFit.cover,
+    alignment: Alignment.centerRight,
+    opacity: .2, // 浅纸纹上仍保持次级正文的对比度。
+  );
+  @override
+  Widget build(BuildContext context) {
+    // 卡片密度随界面比例缩放；没有作用域或中档时保持原内边距。
+    final factor = UiScaleScope.factorOf(context);
+    final scaledPadding = switch (padding) {
+      final EdgeInsets value => EdgeInsets.fromLTRB(
+        value.left * factor,
+        value.top * factor,
+        value.right * factor,
+        value.bottom * factor,
+      ),
+      // 非 EdgeInsets 的几何值（如方向性内边距）保持原样。
+      _ => padding,
+    };
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        // 纸纹是浅色专属材质，深色主题保持纯色卡片，避免浅色纹理发亮。
+        decoration: BoxDecoration(
+          image:
+              paperBackground &&
+                  Theme.of(context).brightness == Brightness.light
+              ? paperTexture
+              : null,
+        ),
+        child: Padding(padding: scaledPadding, child: child),
+      ),
+    );
+  }
+}
+
+/// 减少动效时直接布局，切换策略时用同一子树保留输入和组件状态。
+class AppAnimatedSize extends StatefulWidget {
+  const AppAnimatedSize({
+    super.key,
+    required this.child,
+    this.duration = AppMotion.standard,
+    this.alignment = Alignment.topCenter,
+    this.curve = AppMotion.curve,
+  });
+  final Widget child;
+  final Duration duration;
+  final AlignmentGeometry alignment;
+  final Curve curve;
+
+  @override
+  State<AppAnimatedSize> createState() => _AppAnimatedSizeState();
+}
+
+class _AppAnimatedSizeState extends State<AppAnimatedSize> {
+  final _content = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final child = KeyedSubtree(key: _content, child: widget.child);
+    final duration = AppMotion.resolve(context, widget.duration);
+    if (duration == Duration.zero) return child;
+    return AnimatedSize(
+      duration: duration,
+      alignment: widget.alignment,
+      curve: widget.curve,
+      child: child,
+    );
+  }
+}
+
+/// 页面外壳的呈现宽度：并排右栏保留各页阅读/表单限宽，其余情况铺满工作区。
+///
+/// 由右栏宿主提供；没有右栏外壳的独立页面（测试、单独预览）不提供该作用域，
+/// 继续使用页面自己的限宽。
+class PageSurfaceScope extends InheritedWidget {
+  const PageSurfaceScope({
+    super.key,
+    required this.fullWidth,
+    required super.child,
+  });
+
+  /// 页面是否占据整个窗口或整个工作区（全屏子页、窄窗接管）。
+  final bool fullWidth;
+
+  static bool fullWidthOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<PageSurfaceScope>()
+          ?.fullWidth ??
+      false;
+
+  @override
+  bool updateShouldNotify(PageSurfaceScope oldWidget) =>
+      oldWidget.fullWidth != fullWidth;
+}
+
+/// 页面正文、顶栏与底栏共用的限宽解析。
+///
+/// `preferred` 为无穷大表示不设上限，直接铺满可用宽度；
+/// 否则默认整窗子页与主导航页共用 `dashboardMaxWidth`，设置页可关闭该行为。
+double pageContentMaxWidth(
+  BuildContext context,
+  double preferred, {
+  bool useDashboardWidthWhenFullScreen = true,
+}) {
+  if (!preferred.isFinite) return preferred;
+  return useDashboardWidthWhenFullScreen && PageSurfaceScope.fullWidthOf(context)
+      ? AppLayout.dashboardMaxWidth
+      : preferred;
+}
+
+/// 主操作固定在滚动区外：统一左右边距、限宽居中、主按钮占满可用宽。
+/// 页面底部与宽屏右栏共用同一形态；键盘避让由调用方按所在容器处理
+/// （表单页需要跟随键盘时把避让高度算进 bottomPadding）。
+class PageFooterBar extends StatelessWidget {
+  const PageFooterBar({
+    super.key,
+    required this.child,
+    this.topPadding = AppMetrics.spaceSm,
+    this.bottomPadding = AppMetrics.spaceLg,
+    this.maxContentWidth = AppLayout.maxPageWidth,
+    this.useDashboardWidthWhenFullScreen = true,
+  });
+
+  /// 页面传入的主操作区（单按钮、双按钮行或按钮+提示列）。
+  final Widget child;
+
+  // 上下留白可按容器微调；默认值与既有页面 footer 一致。
+  final double topPadding;
+  final double bottomPadding;
+  final double maxContentWidth;
+
+  /// 在全屏页面是否扩展到仪表盘宽度；应与正文和顶栏使用相同策略。
+  final bool useDashboardWidthWhenFullScreen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      // 高度按内容收缩：footer 既可放在 Column 末尾，也可放进底部操作条。
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: pageContentMaxWidth(
+            context,
+            maxContentWidth,
+            useDashboardWidthWhenFullScreen: useDashboardWidthWhenFullScreen,
+          ),
+        ),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            AppLayout.horizontalPadding(context),
+            topPadding,
+            AppLayout.horizontalPadding(context),
+            bottomPadding,
+          ),
+          child: SizedBox(width: double.infinity, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// 主页面共用说明与操作位置；导航已标明页面时可隐藏重复标题。
+class AppPageHeader extends StatelessWidget {
+  const AppPageHeader({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.action,
+    this.showTitle = true,
+  });
+
+  final String title;
+  final Widget? subtitle;
+  final Widget? action;
+  final bool showTitle; // 主导航已标明页面时，使用说明与操作组成紧凑工具栏。
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: AppMetrics.touchTargetMin),
+        child: Row(
+          children: [
+            Expanded(
+              child: !showTitle
+                  ? subtitle ?? const SizedBox.shrink()
+                  : Semantics(
+                      container: true,
+                      header: true,
+                      child: Text(
+                        title,
+                        key: ValueKey('page-heading-$title'),
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                    ),
+            ),
+            if (action != null) ...[
+              const SizedBox(width: AppMetrics.spaceMd),
+              IconButtonTheme(
+                data: IconButtonThemeData(
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size(
+                      AppMetrics.touchTargetMin,
+                      AppMetrics.touchTargetMin,
+                    ),
+                    shape: const CircleBorder(),
+                  ),
+                ),
+                child: action!,
+              ),
+            ],
+          ],
+        ),
+      ),
+      // 有标题时，说明另起一行；紧凑工具栏中说明与操作共用一行。
+      if (showTitle && subtitle != null)
+        ConstrainedBox(
+          key: ValueKey('page-subtitle-$title'),
+          constraints: const BoxConstraints(
+            minHeight: AppMetrics.touchTargetMin,
+          ),
+          child: Align(alignment: Alignment.centerLeft, child: subtitle),
+        ),
+    ],
+  );
+}

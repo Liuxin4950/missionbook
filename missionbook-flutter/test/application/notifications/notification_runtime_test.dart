@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/lifecycle/close_resources.dart';
-import 'package:mission_book/application/notifications/notification_runtime.dart';
+import 'package:mission_book/application/notifications/notification_ports.dart';
 
 void main() {
   test('通知初始化正常完成时保留结果，不记录失败', () async {

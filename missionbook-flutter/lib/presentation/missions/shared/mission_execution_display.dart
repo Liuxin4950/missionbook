@@ -4,15 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/execution_event.dart';
-import '../../../domain/entities/mission_detail.dart';
-import '../../../domain/entities/mission_phase.dart';
-import '../../widgets/page_footer_bar.dart';
-import '../../widgets/page_surface.dart';
-import 'mission_action_controller.dart';
-import 'mission_phase_display.dart';
+import '../../../domain/entities/execution_entities.dart';
+import '../../../domain/entities/mission_entities.dart';
+import '../../widgets/app_chrome.dart';
+import 'mission_display_widgets.dart';
 
 String executionDuration(Duration duration) {
   final seconds = math.max(0, duration.inSeconds);

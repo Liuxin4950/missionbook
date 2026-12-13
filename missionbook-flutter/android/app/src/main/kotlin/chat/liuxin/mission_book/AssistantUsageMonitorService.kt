@@ -222,8 +222,9 @@ class AssistantUsageMonitorService : Service() {
             val notice = value as? Map<*, *> ?: return@call
             if (!AssistantOverlayService.showNotice(notice)) {
                 val id = notice["sessionId"] as? String ?: return@call
-                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return@call
-                getSystemService(NotificationManager::class.java).notify(NOTICE_ID, builder(this)
+                val manager = getSystemService(NotificationManager::class.java)
+                if (!manager.areNotificationsEnabled()) return@call
+                manager.notify(NOTICE_ID, builder(this)
                     .setContentTitle("书祺 · 主动提醒").setContentText(notice["message"] as? String)
                     .setAutoCancel(true).setContentIntent(PendingIntent.getActivity(this, NOTICE_ID,
                         MainActivity.assistantIntent(this, sessionId = id),

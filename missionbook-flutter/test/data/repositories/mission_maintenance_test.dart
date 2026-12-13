@@ -1,21 +1,14 @@
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
-import 'package:mission_book/domain/entities/record_draft.dart';
-import 'package:mission_book/domain/entities/evidence.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
-import 'package:mission_book/domain/entities/mission_maintenance.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
-import 'package:mission_book/domain/entities/mission_phase.dart';
-import 'package:mission_book/domain/entities/execution_command.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/user_execution_report.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
 
 void main() {
   late AppDatabase db;

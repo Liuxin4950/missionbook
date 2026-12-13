@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import '../../domain/entities/goal_package_import.dart';
+import '../../domain/entities/goal_entities.dart';
 
 /// 按输入块处理 JSON；只保留一条任务/节点，不建立整包 AST。
 ///

@@ -4,10 +4,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/mission_sync_task.dart';
-import '../../domain/entities/execution_plan.dart';
-import '../../domain/entities/mission.dart';
-import '../../domain/entities/mission_maintenance.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
+import '../../domain/entities/execution_entities.dart';
+import '../../domain/entities/mission_entities.dart';
 import '../local/app_database.dart';
 import '../repositories/drift_mission_repository.dart';
 import '../repositories/drift_repository_support.dart';

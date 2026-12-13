@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_motion.dart';
-import '../../core/theme/app_typography.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
 /// 完整品牌封面。停留由 App 管理，用户可提前进入，不显示虚构加载进度。

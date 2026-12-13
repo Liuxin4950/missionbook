@@ -6,10 +6,8 @@ import 'package:mission_book/data/cloud/drift_mission_sync_replica.dart';
 import 'package:mission_book/data/cloud/missionbook_api.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_plan.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_maintenance.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:uuid/uuid.dart';
 
 void main() {

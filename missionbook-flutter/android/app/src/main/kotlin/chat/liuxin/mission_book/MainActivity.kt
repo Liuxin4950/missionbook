@@ -1,6 +1,7 @@
 package chat.liuxin.mission_book
 
 import android.app.AlarmManager
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import android.provider.Settings
@@ -44,6 +45,7 @@ class MainActivity : FlutterActivity() {
     private var pendingFileResult: MethodChannel.Result? = null
     private var pendingFileLimit = MAX_ATTACHMENT_BYTES
     private var pendingOverlayResult: MethodChannel.Result? = null
+    private var pendingOverlayActivation = false
     private var pendingAssistantOpen = false
     private var pendingMission: String? = null
     private var pendingAssistantSession: String? = null
@@ -64,12 +66,45 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         pendingExternalLaunch = intent?.action != Intent.ACTION_MAIN
         super.onCreate(savedInstanceState)
+        ensureNotificationChannels()
         pendingAssistantOpen = intent?.getBooleanExtra(EXTRA_OPEN_ASSISTANT, false) == true
         pendingMission = intent?.getStringExtra(EXTRA_ASSISTANT_MISSION)
         pendingAssistantSession = intent?.getStringExtra(EXTRA_ASSISTANT_SESSION)
         pendingAssistantRecord = intent?.getStringExtra(EXTRA_ASSISTANT_RECORD)
         captureAssistantRoute(intent)
         captureWidgetEntry(intent)
+    }
+
+    private fun ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val execution = NotificationChannel(
+            "mission_execution_v2",
+            "执行状态",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "专注计时与暂停任务，静默更新"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+        val reminders = NotificationChannel(
+            "mission_reminders",
+            "任务提醒",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "固定任务开始前的提醒"
+        }
+        val proactive = NotificationChannel(
+            "proactive_assistant",
+            "主动助手",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "主动助手建议与提醒，低优先级且可清除"
+            setSound(null, null)
+            enableVibration(false)
+        }
+        manager.createNotificationChannels(listOf(execution, reminders, proactive))
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -250,6 +285,7 @@ class MainActivity : FlutterActivity() {
                         "capabilities" -> {
                             fileCopyExecutor.execute {
                                 try {
+                                    ensureNotificationChannels()
                                     val info = packageManager.getPackageInfo(packageName, 0)
                                     val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
                                     val manager = getSystemService(NotificationManager::class.java)
@@ -274,19 +310,21 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                         "notificationSettings" -> {
+                            ensureNotificationChannels()
                             val intent = if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                            else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                            startActivity(intent)
+                            else appDetailsIntent()
+                            startActivityWithFallback(intent)
                             result.success(null)
                         }
                         "exactAlarmSettings" -> {
                             val intent = if (Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))
-                            else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                            startActivity(intent)
+                            else appDetailsIntent()
+                            startActivityWithFallback(intent)
                             result.success(null)
                         }
                         "overlaySettings" -> {
+                            pendingOverlayActivation = true
                             openOverlaySettings()
                             result.success(null)
                         }
@@ -414,6 +452,19 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        val pending = pendingOverlayResult
+        if (pending != null) {
+            pendingOverlayResult = null
+            if (Settings.canDrawOverlays(this)) {
+                pendingOverlayActivation = false
+                enableAssistantOverlay(pending)
+            } else {
+                pending.success(false)
+            }
+        } else if (pendingOverlayActivation && Settings.canDrawOverlays(this)) {
+            pendingOverlayActivation = false
+            startAssistantOverlaySilently()
+        }
         runCatching { TodayWidgetProvider.updateAll(applicationContext) }
         runCatching { UsageWidgetProvider.updateAll(applicationContext) }
         runCatching { UsageWidgetRefreshJob.request(applicationContext) }
@@ -468,6 +519,7 @@ class MainActivity : FlutterActivity() {
 
     private fun toggleAssistantOverlay(result: MethodChannel.Result) {
         if (overlayEnabled()) {
+            pendingOverlayActivation = false
             getSharedPreferences(AssistantOverlayService.PREFS, MODE_PRIVATE)
                 .edit().putBoolean(AssistantOverlayService.ENABLED_KEY, false).apply()
             stopService(Intent(this, AssistantOverlayService::class.java))
@@ -479,11 +531,13 @@ class MainActivity : FlutterActivity() {
 
     private fun requestAssistantOverlay(result: MethodChannel.Result) {
         if (Settings.canDrawOverlays(this)) {
+            pendingOverlayActivation = false
             enableAssistantOverlay(result)
             return
         }
-        check(pendingOverlayResult == null) { "已有悬浮窗权限设置正在打开" }
+        pendingOverlayResult?.success(false)
         pendingOverlayResult = result
+        pendingOverlayActivation = true
         try {
             startActivityForResult(
                 overlaySettingsIntent(),
@@ -491,18 +545,45 @@ class MainActivity : FlutterActivity() {
             )
         } catch (error: Exception) {
             pendingOverlayResult = null
+            pendingOverlayActivation = false
             result.error("overlay_settings_failed", error.message, null)
         }
     }
 
     private fun openOverlaySettings() {
-        startActivity(overlaySettingsIntent())
+        startActivityWithFallback(overlaySettingsIntent())
     }
 
     private fun overlaySettingsIntent() = Intent(
         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
         Uri.parse("package:$packageName"),
     )
+
+    private fun appDetailsIntent() = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:$packageName"),
+    )
+
+    private fun startActivityWithFallback(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            startActivity(appDetailsIntent())
+        }
+    }
+
+    private fun startAssistantOverlaySilently() {
+        getSharedPreferences(AssistantOverlayService.PREFS, MODE_PRIVATE)
+            .edit().putBoolean(AssistantOverlayService.ENABLED_KEY, true).apply()
+        runCatching {
+            val intent = Intent(this, AssistantOverlayService::class.java)
+                .setAction(AssistantOverlayService.ACTION_SHOW)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        }.onFailure {
+            getSharedPreferences(AssistantOverlayService.PREFS, MODE_PRIVATE)
+                .edit().putBoolean(AssistantOverlayService.ENABLED_KEY, false).apply()
+        }
+    }
 
     private fun enableAssistantOverlay(result: MethodChannel.Result) {
         getSharedPreferences(AssistantOverlayService.PREFS, MODE_PRIVATE)
@@ -658,8 +739,13 @@ class MainActivity : FlutterActivity() {
         if (requestCode == OVERLAY_PERMISSION_REQUEST_CODE) {
             val result = pendingOverlayResult ?: return
             pendingOverlayResult = null
-            if (Settings.canDrawOverlays(this)) enableAssistantOverlay(result)
-            else result.success(false)
+            if (Settings.canDrawOverlays(this)) {
+                pendingOverlayActivation = false
+                enableAssistantOverlay(result)
+            } else {
+                // 保留 pendingOverlayActivation：若 singleTask 导致结果提前回调，onResume 会再次收敛。
+                result.success(false)
+            }
             return
         }
         if (requestCode == SAVE_BACKUP_REQUEST_CODE) {

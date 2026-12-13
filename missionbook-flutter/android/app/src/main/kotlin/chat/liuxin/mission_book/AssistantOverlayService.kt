@@ -107,7 +107,10 @@ class AssistantOverlayService : Service() {
     private var attachmentIndicatorParams: WindowManager.LayoutParams? = null
     private var pendingAttachmentCount = 0
     private var captureHint: TextView? = null
+    private var captureHintParams: WindowManager.LayoutParams? = null
     private var menu: View? = null
+    private var menuParams: WindowManager.LayoutParams? = null
+    private var closingMenu: View? = null
     private var docked = false
     private var dockLeft = false
     private var positionX = -1
@@ -295,7 +298,7 @@ class AssistantOverlayService : Service() {
                     val dy = (event.rawY - downY).toInt()
                     if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > ViewConfiguration.get(this).scaledTouchSlop) moved = true
                     if (moved) {
-                        removeMenu()
+                        if (menu is AssistantOverlayQuickMenu) removeMenu()
                         val bounds = safeFrame()
                         if (docked) {
                             val inward = OverlayEdgeGeometry.inwardDistance(dockLeft, dx)
@@ -313,6 +316,8 @@ class AssistantOverlayService : Service() {
                         clampBall(layout, bounds)
                         windowManager?.updateViewLayout(view, layout)
                         positionAttachmentIndicator()
+                        positionCaptureHint()
+                        repositionOpenPanel(layout)
                     }
                     true
                 }
@@ -331,6 +336,7 @@ class AssistantOverlayService : Service() {
                             renderDock(label)
                             windowManager?.updateViewLayout(view, layout)
                             positionAttachmentIndicator()
+                            positionCaptureHint()
                         }
                         positionX = layout.x
                         positionY = layout.y
@@ -338,6 +344,8 @@ class AssistantOverlayService : Service() {
                     positionX = layout.x
                     positionY = layout.y
                     positionAttachmentIndicator()
+                    positionCaptureHint()
+                    repositionOpenPanel(layout)
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -345,13 +353,15 @@ class AssistantOverlayService : Service() {
                     positionX = layout.x
                     positionY = layout.y
                     positionAttachmentIndicator()
+                    positionCaptureHint()
+                    repositionOpenPanel(layout)
                     true
                 }
                 else -> true
             }
         }
         label.setOnClickListener {
-            if (menu == null) showMenu(layout) else removeMenu()
+            if (menu == null) showMenu(layout) else removeMenu(animate = true)
         }
         renderDock(label)
         updateAttachmentIndicator(pendingAttachmentCount)
@@ -485,6 +495,7 @@ class AssistantOverlayService : Service() {
 
     private fun showMenu(bubbleLayout: WindowManager.LayoutParams) {
         if (menu != null) return
+        flushClosingMenu()
         if (docked) {
             val label = bubble ?: return
             revealBall(label, bubbleLayout, safeFrame())
@@ -528,6 +539,7 @@ class AssistantOverlayService : Service() {
         try {
             windowManager?.addView(quick, params)
             menu = quick
+            menuParams = params
         } catch (error: Exception) {
             reportOverlayFailure("无法显示助手操作菜单", error)
         }
@@ -542,6 +554,7 @@ class AssistantOverlayService : Service() {
     ) {
         if (menu is AssistantOverlayPanel) return
         if (menu != null) removeMenu()
+        flushClosingMenu()
         if (docked) {
             val label = bubble ?: return
             revealBall(label, bubbleLayout, safeFrame())
@@ -590,6 +603,7 @@ class AssistantOverlayService : Service() {
             if (!placePanel(panel, params, bubbleLayout)) return
             windowManager?.addView(panel, params)
             menu = panel
+            menuParams = params
             latestNotice?.let { notice ->
                 panel.notice(notice) {
                     latestNotice = null
@@ -971,22 +985,16 @@ class AssistantOverlayService : Service() {
     /** 截图已落到悬浮草稿后，在主球旁给出可点开的短时提示。 */
     private fun showCaptureHint() {
         val ball = bubbleLayout() ?: return
-        val frame = safeFrame()
-        val width = dp(208)
-        val height = dp(48)
-        val gap = dp(8)
-        val opensLeft = ball.x + ball.width / 2 >= frame.centerX()
-        val x = (if (opensLeft) ball.x - width - gap else ball.x + ball.width + gap)
-            .coerceIn(frame.left, maxOf(frame.left, frame.right - width))
-        val y = ball.y.coerceIn(frame.top, maxOf(frame.top, frame.bottom - height))
+        val height = dp(40)
         val hint = TextView(overlayContext).apply {
-            text = "截图已加入悬浮聊天 · 查看"
+            text = "已截图 · 查看"
             AssistantNativeTheme.text(this, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary, bold = true, maxLines = 1)
             gravity = Gravity.CENTER
             minHeight = height
+            setPadding(dp(AssistantNativeTheme.spaceMd), 0, dp(AssistantNativeTheme.spaceMd), 0)
             isClickable = true
             isFocusable = true
-            contentDescription = "截图已加入悬浮聊天，点按打开"
+            contentDescription = "已截图，点按查看"
             background = AssistantNativeTheme.clickableSurface(
                 overlayContext,
                 AssistantNativeTheme.cardSurface,
@@ -998,6 +1006,11 @@ class AssistantOverlayService : Service() {
                 openChat()
             }
         }
+        hint.measure(
+            View.MeasureSpec.makeMeasureSpec(dp(200), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        val width = hint.measuredWidth.coerceAtLeast(dp(112))
         val params = WindowManager.LayoutParams(
             width,
             height,
@@ -1007,16 +1020,55 @@ class AssistantOverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             useScreenCoordinates(this)
-            this.x = x
-            this.y = y
         }
+        applyCaptureHintPosition(params, ball, width, height)
         removeCaptureHint()
         try {
             windowManager?.addView(hint, params)
             captureHint = hint
+            captureHintParams = params
             mainHandler.postDelayed(captureHintTimeout, CAPTURE_HINT_DURATION_MS)
         } catch (error: Exception) {
             Log.w(TAG, "无法显示截图提示", error)
+        }
+    }
+
+    private fun applyCaptureHintPosition(
+        params: WindowManager.LayoutParams,
+        ball: WindowManager.LayoutParams,
+        width: Int,
+        height: Int,
+    ) {
+        val frame = safeFrame()
+        val gap = dp(8)
+        val opensLeft = ball.x + ball.width / 2 >= frame.centerX()
+        params.x = (if (opensLeft) ball.x - width - gap else ball.x + ball.width + gap)
+            .coerceIn(frame.left, maxOf(frame.left, frame.right - width))
+        params.y = (ball.y + (ball.height - height) / 2)
+            .coerceIn(frame.top, maxOf(frame.top, frame.bottom - height))
+    }
+
+    private fun positionCaptureHint() {
+        val hint = captureHint ?: return
+        val params = captureHintParams ?: return
+        val ball = bubbleLayout() ?: return
+        if (!hint.isAttachedToWindow) return
+        applyCaptureHintPosition(params, ball, params.width, params.height)
+        try {
+            windowManager?.updateViewLayout(hint, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun repositionOpenPanel(ball: WindowManager.LayoutParams) {
+        val panel = menu as? AssistantOverlayPanel ?: return
+        val params = menuParams ?: return
+        if (!panel.isAttachedToWindow) return
+        if (placePanel(panel, params, ball)) {
+            try {
+                windowManager?.updateViewLayout(panel, params)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1026,6 +1078,7 @@ class AssistantOverlayService : Service() {
             try { windowManager?.removeView(view) } catch (_: Exception) { }
         }
         captureHint = null
+        captureHintParams = null
     }
 
     private fun reportOverlayFailure(message: String, error: Exception) {
@@ -1061,15 +1114,49 @@ class AssistantOverlayService : Service() {
         return true
     }
 
-    private fun removeMenu() {
-        pendingPanelAction = null
-        menu?.let { view ->
-            (view as? AssistantOverlayPanel)?.hideKeyboard()
-            AssistantWorkspaceHost.call("unwatch", failure = {})
+    private fun flushClosingMenu() {
+        closingMenu?.let { view ->
             view.animate().cancel()
             try { windowManager?.removeView(view) } catch (_: Exception) { }
         }
+        closingMenu = null
+    }
+
+    private fun detachView(view: View) {
+        if (closingMenu === view) closingMenu = null
+        view.animate().cancel()
+        try { windowManager?.removeView(view) } catch (_: Exception) { }
+    }
+
+    private fun removeMenu(animate: Boolean = false) {
+        pendingPanelAction = null
+        val view = menu
         menu = null
+        menuParams = null
+        if (view == null) return
+        (view as? AssistantOverlayPanel)?.hideKeyboard()
+        AssistantWorkspaceHost.call("unwatch", failure = {})
+        val duration = if (animate) menuMotionDuration() else 0L
+        if (duration > 0L && view is AssistantOverlayQuickMenu) {
+            flushClosingMenu()
+            closingMenu = view
+            view.dismiss { detachView(view) }
+            return
+        }
+        if (duration > 0L && view is AssistantOverlayPanel) {
+            flushClosingMenu()
+            closingMenu = view
+            view.animate()
+                .alpha(0f)
+                .scaleX(.96f)
+                .scaleY(.96f)
+                .setDuration((duration * 0.8f).toLong().coerceAtLeast(100L))
+                .setInterpolator(PathInterpolator(.4f, 0f, .78f, .25f))
+                .withEndAction { detachView(view) }
+                .start()
+            return
+        }
+        detachView(view)
     }
 
     // 动效时长只有 AssistantNativeTheme 一个来源：与 Flutter 页面动效偏好、系统动画开关同源。
@@ -1078,6 +1165,7 @@ class AssistantOverlayService : Service() {
     private fun removeBubble() {
         removeCaptureHint()
         removeAttachmentIndicator()
+        flushClosingMenu()
         removeMenu()
         bubble?.let { view ->
             try { windowManager?.removeView(view) } catch (_: Exception) { }

@@ -4,14 +4,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/mission_phase.dart';
-import '../../widgets/app_visibility.dart';
-import '../../widgets/app_section_card.dart';
-import 'timetable_conflicts.dart';
-import '../shared/mission_location_label.dart';
-import '../shared/mission_phase_display.dart';
+import '../../../domain/entities/mission_entities.dart';
+import '../../widgets/app_chrome.dart';
 import 'timetable_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../shared/mission_display_widgets.dart';
+import '../../../core/theme/app_tokens.dart';
 
 /// 日课表负责比例布局、冲突阅读和当前时间线；任务操作仍交回页面。
 class MissionTimetable extends StatefulWidget {

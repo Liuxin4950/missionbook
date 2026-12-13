@@ -6,8 +6,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../application/backup/backup_scope.dart';
-import '../../application/backup/development_session_source.dart';
+import '../../application/backup/backup_models.dart';
 
 /// 开发会话归档与清单的固定入口名；读取方按前缀识别，不接受任意路径。
 const developmentManifestEntry = 'development/manifest.json';

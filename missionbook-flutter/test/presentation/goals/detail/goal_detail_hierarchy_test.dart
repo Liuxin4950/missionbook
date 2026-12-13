@@ -12,12 +12,10 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
-import 'package:mission_book/domain/entities/goal.dart';
-import 'package:mission_book/domain/entities/goal_node.dart';
-import 'package:mission_book/domain/entities/record_draft.dart';
-import 'package:mission_book/domain/entities/saved_record.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/presentation/goals/detail/goal_detail_page.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/presentation/records/list/records_page.dart';
 
 class _Records extends DriftRecordRepository {

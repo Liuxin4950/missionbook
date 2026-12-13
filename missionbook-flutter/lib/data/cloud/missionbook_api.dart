@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/mission_sync_task.dart';
 import '../../application/cloud/release_check.dart';
-import '../../application/settings/app_device.dart';
+import '../../application/settings/device_settings_ports.dart';
 
 class MissionBookApi implements ReleaseChecker, MissionSyncRemote {
   static final _validChannel = RegExp(r'^[a-z0-9][a-z0-9_-]{0,31}$');

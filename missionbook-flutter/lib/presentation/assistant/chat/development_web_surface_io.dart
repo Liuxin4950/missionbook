@@ -11,9 +11,9 @@ import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_section_card.dart';
+import '../../widgets/app_chrome.dart';
 import 'development_web_surface.dart'
     show DevelopmentWebSurfaceController, isSameDshOrigin;
 

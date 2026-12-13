@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_planning_scope.dart';
-import 'package:mission_book/application/assistant/proactive_inbox_store.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/assistant/proactive_orchestrator.dart';
 import 'package:mission_book/application/assistant/proactive_planner.dart';
 import 'package:mission_book/application/assistant/user_planning_profile.dart';
@@ -20,15 +20,11 @@ import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/analysis_scope.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/execution_plan.dart';
-import 'package:mission_book/domain/entities/mission_detail.dart';
-import 'package:mission_book/domain/entities/mission_ownership.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
-import 'package:mission_book/domain/entities/schedule_proposal.dart';
-import 'package:mission_book/domain/repositories/memory_repository.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 
 import '../../support/assistant_fakes.dart';
 

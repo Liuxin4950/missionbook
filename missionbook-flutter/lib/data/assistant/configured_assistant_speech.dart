@@ -9,7 +9,7 @@ import 'package:record/record.dart';
 
 import '../../application/assistant/assistant_settings.dart';
 import '../../application/assistant/assistant_speech.dart';
-import '../speech/local_speech_backend.dart';
+import '../speech/speech_model_store.dart';
 import 'assistant_voice_ticket.dart';
 
 /// 每次录音读取设置：默认使用本地 SenseVoice；配置了录音转写时改走用户的服务。

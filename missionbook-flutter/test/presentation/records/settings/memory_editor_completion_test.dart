@@ -13,8 +13,8 @@ import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/presentation/records/settings/memory_page.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
-import 'package:mission_book/presentation/widgets/app_dropdown_form_field.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
+import 'package:mission_book/presentation/widgets/app_inputs.dart';
 
 void main() {
   final now = DateTime.utc(2030, 1, 1);

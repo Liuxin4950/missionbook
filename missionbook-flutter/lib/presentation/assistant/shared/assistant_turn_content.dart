@@ -2,11 +2,11 @@ import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../operations/assistant_operation_card.dart';
 import 'assistant_markdown.dart';
 import 'assistant_thinking.dart';
-import 'assistant_turn_display.dart';
+import 'assistant_display_widgets.dart';
 
 typedef AssistantReplyBuilder =
     Widget Function(
@@ -255,6 +255,18 @@ class AssistantTurnContent extends StatelessWidget {
         }
       }
       if (section.process) {
+        // 只有一段思考且无工具调用时，直接展示思考行，不再套一层多余的“处理过程”。
+        if (calls.isEmpty &&
+            content.length == 1 &&
+            content.single is AssistantThinking) {
+          children.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+              child: content.single,
+            ),
+          );
+          continue;
+        }
         final waiting = calls.any(
           (id) =>
               operations[id]?.status ==

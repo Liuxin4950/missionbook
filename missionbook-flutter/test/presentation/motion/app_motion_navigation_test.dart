@@ -2,13 +2,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/settings/motion_settings.dart';
-import 'package:mission_book/core/theme/app_motion.dart';
-import 'package:mission_book/presentation/motion/app_page_motion.dart';
-import 'package:mission_book/presentation/motion/app_content_transition.dart';
-import 'package:mission_book/presentation/motion/motion_settings_scope.dart';
-import 'package:mission_book/presentation/widgets/adaptive_sheet.dart';
-import 'package:mission_book/presentation/me/motion_style_sheet.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
+import 'package:mission_book/presentation/motion/app_motion_widgets.dart';
+import 'package:mission_book/presentation/widgets/app_sheets.dart';
+import 'package:mission_book/presentation/me/appearance_preferences_sheets.dart';
 
 void main() {
   for (final style in PageMotionStyle.values) {

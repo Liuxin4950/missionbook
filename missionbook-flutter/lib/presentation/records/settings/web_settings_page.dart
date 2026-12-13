@@ -1,17 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
-import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/app_empty_state.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_section_header.dart';
-import '../../widgets/app_settings_footer_action.dart';
-import '../../widgets/app_settings_row.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../widgets/app_sheets.dart';
+import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
-import '../../widgets/app_info_sheet.dart';
-import '../shared/record_scope.dart';
-import '../../widgets/page_footer_bar.dart';
+import '../shared/record_shared.dart';
 
 
 /// 搜索凭据和本地额度沿既有 WebService 保存，页面管理加载、草稿和反馈。

@@ -1,11 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission.dart';
-import 'package:mission_book/domain/entities/mission_history_facts.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
-import 'package:mission_book/domain/entities/user_execution_report.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/rules/mission_history_summary_rules.dart';
-import 'package:mission_book/presentation/me/me_activity_display.dart';
+import 'package:mission_book/presentation/me/me_page.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 
 MissionHistoryFacts _finishedFacts({

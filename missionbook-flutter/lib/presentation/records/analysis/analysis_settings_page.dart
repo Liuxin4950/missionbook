@@ -1,18 +1,15 @@
-import '../../../domain/entities/analysis_scope.dart';
+import '../../../domain/entities/record_entities.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
-import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/app_empty_state.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_settings_footer_action.dart';
-import '../../widgets/app_settings_row.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../widgets/app_sheets.dart';
+import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
-import '../../widgets/app_info_sheet.dart';
-import '../shared/record_scope.dart';
+import '../shared/record_shared.dart';
 import 'package:flutter/foundation.dart' show setEquals;
-import '../../widgets/page_footer_bar.dart';
 
 
 /// 各层总结共用分析服务的持久偏好，页面保存后立即约束后台取任务。
@@ -170,8 +167,6 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
                       : ListView(
                           padding: AppLayout.pagePadding(context),
                           children: [
-                            const Text('关闭后，可在对应页面手动生成总结。'),
-                            const SizedBox(height: AppMetrics.spaceLg),
                             AppSectionCard(
                               padding: EdgeInsets.zero,
                               child: Column(
@@ -218,8 +213,8 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
                                 icon: Icons.psychology_outlined,
                                 title: '自动整理对话记忆',
                                 subtitle: _memoryEnabled
-                                    ? '从新对话提取偏好、事实与观察；已有记忆仍会检索并参与回答'
-                                    : '已暂停新抽取；已有记忆仍会检索并参与回答',
+                                    ? '自动从新对话提取偏好与事实'
+                                    : '已暂停抽取，已有记忆仍可使用',
                                 enabled: !_savingMemory,
                                 trailing: Switch(
                                   key: const Key('analysis-auto-memory'),

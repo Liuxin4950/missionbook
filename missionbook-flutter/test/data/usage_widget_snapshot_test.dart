@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/usage/app_usage_service.dart';
 import 'package:mission_book/application/usage/usage_widget_snapshot.dart';
 import 'package:mission_book/domain/entities/app_usage.dart';
-import 'package:mission_book/domain/repositories/app_usage_repository.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 class _SnapshotRepository implements AppUsageRepository {

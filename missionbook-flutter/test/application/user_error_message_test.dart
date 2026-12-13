@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/errors/user_error_message.dart';
-import 'package:mission_book/domain/entities/evidence.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 
 void main() {
   const fallback = '保存未完成，请重试';

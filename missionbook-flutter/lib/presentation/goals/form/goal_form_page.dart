@@ -2,15 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../../application/goals/goal_service.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/goal.dart';
-import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/app_text_field.dart';
+import '../../../domain/entities/goal_entities.dart';
+import '../../widgets/app_sheets.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_top_bar.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/page_footer_bar.dart';
-import '../../widgets/page_surface.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/detail_pane.dart';
 
 /// 收集一个目标的输入，保存成功后把真实编号交回列表页。

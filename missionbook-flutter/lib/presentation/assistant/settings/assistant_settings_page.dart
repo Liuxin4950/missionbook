@@ -2,19 +2,18 @@ import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
 import 'dart:convert';
 
-import '../../../application/assistant/assistant_attachment.dart';
-import '../../../application/assistant/assistant_image.dart';
+import '../../../application/assistant/assistant_media.dart';
 import '../../../application/platform/assistant_attachment_picker.dart';
 
 import '../../records/settings/memory_page.dart';
 import '../../records/settings/web_settings_page.dart';
 import '../../records/analysis/analysis_settings_page.dart';
-import '../../records/shared/record_scope.dart';
+import '../../records/shared/record_shared.dart';
 import 'assistant_persona_text_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import '../shared/assistant_avatar.dart';
+import '../shared/assistant_display_widgets.dart';
 import '../entry/assistant_scope.dart';
 import '../../me/data_backup_page.dart';
 import 'assistant_model_settings_page.dart';
@@ -27,15 +26,14 @@ import '../../../application/assistant/development_mode_controller.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_expansion.dart';
-import '../../widgets/app_interactive_surface.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_section_header.dart';
-import '../../widgets/app_settings_row.dart';
-import '../../widgets/app_selection_option.dart';
+import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 
@@ -455,13 +453,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                         ),
                       ),
                     ),
-                    _rowDivider,
                   ],
-                AppSettingsRow(
-                  icon: Icons.shield_outlined,
-                  title: '本机保存',
-                  subtitle: 'Key 本机保存',
-                ),
               ],
             ),
           ),

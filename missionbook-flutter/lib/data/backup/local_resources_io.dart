@@ -5,12 +5,10 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../application/assistant/assistant_provider_catalog.dart';
-import '../../application/backup/backup_scope.dart';
+import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
 import '../speech/speech_model_store.dart';
 import 'backup_manifest.dart';
-import 'development_backup.dart';
 import 'local_resources_base.dart';
 
 LocalResourceStore createLocalResourceStore() => IoLocalResourceStore();
@@ -46,17 +44,11 @@ class IoLocalResourceStore implements LocalResourceStore {
     DevelopmentScope? development,
   }) async {
     final files = <String, Uint8List>{};
-    final sections = <String, Object?>{};
-    if (resources.contains(BackupResource.assistantSettings)) {
-      // 凭据只留在设备安全存储，备份仅携带模型目录、语音、权限、人格等非敏感设置。
-      final settings = {
-        for (final entry in (await _storage.readAll()).entries)
-          if (!isAssistantCredentialStorageKey(entry.key))
-            entry.key: entry.value,
-      };
-      // 没有可带走的非敏感项时不写空 section，避免恢复时整份清空目标设置。
-      if (settings.isNotEmpty) sections['assistantSettings'] = settings;
-    }
+    final sections = await collectSecureStorageSections(
+      _storage,
+      resources,
+      development: development,
+    );
     if (resources.contains(BackupResource.localPreferences)) {
       for (final entry in _preferenceFiles.entries) {
         final value = await _readText(entry.value);
@@ -64,11 +56,6 @@ class IoLocalResourceStore implements LocalResourceStore {
             ? _withoutPanePreference(value)
             : value;
       }
-    }
-    if (development?.includeSettings ?? false) {
-      final settings = await readDevelopmentSettings(_storage);
-      // 三项全空时不写段，避免恢复时把目标设备的开发偏好清空。
-      if (settings.isNotEmpty) sections['developmentSettings'] = settings;
     }
     if (sections.isNotEmpty) {
       files[localResourcesEntry] = Uint8List.fromList(
@@ -97,30 +84,7 @@ class IoLocalResourceStore implements LocalResourceStore {
     if (raw != null) {
       final decoded = jsonDecode(utf8.decode(raw));
       if (decoded is! Map) throw const FormatException('本机资源清单无效');
-      final settings = decoded['assistantSettings'];
-      if (settings != null) {
-        if (settings is! Map) throw const FormatException('助手设置内容无效');
-        final entries = <String, String>{};
-        for (final entry in settings.entries) {
-          final value = entry.value;
-          if (entry.key is! String || value is! String) {
-            throw const FormatException('助手设置内容无效');
-          }
-          entries[entry.key as String] = value;
-        }
-        // 整份替换非凭据设置：备份里没有的键一并清除。
-        // 凭据键不参与替换：旧备份里的凭据字段忽略，本机已有凭据也保持原值。
-        for (final key in (await _storage.readAll()).keys.toList()) {
-          if (!isAssistantCredentialStorageKey(key) &&
-              !entries.containsKey(key)) {
-            await _storage.delete(key: key);
-          }
-        }
-        for (final entry in entries.entries) {
-          if (isAssistantCredentialStorageKey(entry.key)) continue;
-          await _storage.write(key: entry.key, value: entry.value);
-        }
-      }
+      await applySecureStorageSections(_storage, decoded, sections);
       for (final entry in _preferenceFiles.entries) {
         var value = decoded[entry.key];
         if (value == null) continue;
@@ -132,28 +96,6 @@ class IoLocalResourceStore implements LocalResourceStore {
           );
         }
         await _writeText(entry.value, value);
-      }
-      final development = decoded['developmentSettings'];
-      if (development != null &&
-          (sections == null ||
-              sections.contains(BackupSection.developmentSettings))) {
-        if (development is! Map) throw const FormatException('开发偏好内容无效');
-        final entries = <String, String>{};
-        for (final entry in development.entries) {
-          final value = entry.value;
-          if (!developmentSettingsKeys.contains(entry.key)) continue;
-          if (value is! String) throw const FormatException('开发偏好内容无效');
-          entries[entry.key as String] = value;
-        }
-        // 只替换三个白名单键：其余开发键与本机凭据保持原值。
-        for (final key in developmentSettingsKeys) {
-          final value = entries[key];
-          if (value == null) {
-            await _storage.delete(key: key);
-          } else {
-            await _storage.write(key: key, value: value);
-          }
-        }
       }
     }
     final model = files.entries

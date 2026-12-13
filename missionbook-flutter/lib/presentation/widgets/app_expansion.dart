@@ -1,8 +1,7 @@
-import 'app_animated_size.dart';
+import 'app_chrome.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
 /// 全站展开行：标题只占内缩圆角反馈面，展开内容回到所在卡片的内容边界。

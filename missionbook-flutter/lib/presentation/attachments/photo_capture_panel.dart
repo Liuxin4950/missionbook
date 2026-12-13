@@ -6,8 +6,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/colors.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_typography.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../application/errors/user_error_message.dart';
 
 /// 支持相机的平台在草稿区直接取景，失败时保留草稿并允许选择文件。

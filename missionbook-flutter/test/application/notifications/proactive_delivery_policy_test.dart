@@ -1,9 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/assistant/proactive_inbox_store.dart';
-import 'package:mission_book/application/notifications/proactive_delivery_policy.dart';
-import 'package:mission_book/application/notifications/proactive_preferences.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
+import 'package:mission_book/application/notifications/proactive_notifications.dart';
 import 'package:mission_book/data/notifications/proactive_preferences_store.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
 

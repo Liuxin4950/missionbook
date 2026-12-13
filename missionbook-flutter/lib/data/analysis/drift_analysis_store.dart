@@ -1,12 +1,11 @@
 import '../repositories/drift_memory_repository.dart';
-import '../../domain/entities/analysis_scope.dart';
-import '../../domain/entities/content_draft.dart';
+import '../../domain/entities/record_entities.dart';
 import 'dart:convert';
 import 'dart:math';
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 import '../../application/analysis/analysis_service.dart';
-import '../../domain/entities/mission_schedule_revision.dart';
+import '../../domain/entities/mission_entities.dart';
 import '../local/app_database.dart';
 import '../repositories/drift_record_repository.dart';
 import '../repositories/drift_mission_repository.dart';

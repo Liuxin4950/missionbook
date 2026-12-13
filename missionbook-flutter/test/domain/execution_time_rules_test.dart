@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/domain/entities/execution_event.dart';
-import 'package:mission_book/domain/entities/mission_schedule_revision.dart';
-import 'package:mission_book/domain/rules/execution_time_rules.dart';
+import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/rules/execution_event_rules.dart';
 
 void main() {
   final start = DateTime.utc(2026, 11, 11, 2);

@@ -1,6 +1,6 @@
-import '../../../domain/entities/content_draft.dart';
+import '../../../domain/entities/record_entities.dart';
 import '../../../application/errors/user_error_message.dart';
-import '../../../domain/entities/mission_phase.dart';
+import '../../../domain/entities/mission_entities.dart';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -11,18 +11,15 @@ import 'package:flutter/foundation.dart'
 
 import '../../../application/missions/mission_service.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/evidence.dart';
-import '../../../domain/entities/failure_record.dart';
-import '../../../domain/entities/mission.dart';
-import '../../../domain/entities/mission_detail.dart';
-import '../../widgets/app_confirm_dialog.dart';
-import '../../widgets/app_section_card.dart';
-import '../../widgets/app_settings_row.dart';
+import '../../../domain/entities/execution_entities.dart';
+import '../../widgets/app_sheets.dart';
+import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../shared/mission_execution_display.dart';
-import '../../attachments/attachment_image_loader.dart';
+import '../../attachments/attachment_image_widgets.dart';
 import 'formal_evidence_section.dart';
 import '../../attachments/photo_capture_panel.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 
 /// 同一任务上下文内的材料区域：编辑草稿、一次提交、查看正式材料。
 /// 页面刷新必须保留本组件的 key；草稿只在提交成功或明确丢弃后清除。

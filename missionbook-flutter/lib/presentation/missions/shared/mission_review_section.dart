@@ -3,16 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/analysis_scope.dart';
-import '../../../domain/entities/mission_detail.dart';
-import '../../../domain/entities/mission_phase.dart';
+import '../../../domain/entities/record_entities.dart';
+import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/entities/proactive_inbox.dart';
 import '../../assistant/entry/assistant_scope.dart';
-import '../../assistant/shared/assistant_proactive_hint_card.dart';
+import '../../assistant/shared/assistant_display_widgets.dart';
 import '../../records/analysis/analysis_panel.dart';
-import '../../records/shared/record_scope.dart';
+import '../../records/shared/record_shared.dart';
 
 /// 任务详情和执行结果页共用同一份任务评价及复盘入口。
 class MissionReviewSection extends StatelessWidget {
