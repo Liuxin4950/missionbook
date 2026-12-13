@@ -111,7 +111,8 @@ typedef ChatModelOption = ({
   String groupName,
 });
 
-/// 两种对话模式共用工具行。模型栏占据剩余空间，发送始终靠右。
+/// 两种对话模式共用工具行。模型栏占据剩余空间，发送始终靠右；
+/// 窄窗只压缩模型标签，不换行、不额外占一行。
 class ChatComposerTools extends StatelessWidget {
   const ChatComposerTools({
     super.key,
@@ -126,42 +127,11 @@ class ChatComposerTools extends StatelessWidget {
   final Widget model;
   final Widget send;
 
-  /// 低于该窗口宽度时模型独占上一行：只有 320 档窄窗触发，390 及以上保持单行。
-  static const _stackedWindowMaxWidth = 360.0;
-
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       const slot = AppMetrics.touchTargetMin;
       final leadingWidth = (leading.length + trailing.length) * slot;
-      // 极窄窗口：模型独占上一行，工具与发送保持同一主行。
-      if (MediaQuery.sizeOf(context).width < _stackedWindowMaxWidth) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                ...trailing,
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: model,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppMetrics.spaceXs),
-            Row(
-              children: [
-                ...leading,
-                const Spacer(),
-                send,
-              ],
-            ),
-          ],
-        );
-      }
       // 先缩短模型标签。连图标都放不下时，左侧工具可以横向滚动。
       if (box.maxWidth < leadingWidth + 2 * slot) {
         return Row(
@@ -378,7 +348,7 @@ class _AnchorAboveDelegate extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     final maxDx = math.max(margin, size.width - childSize.width - margin);
-    // 常规桌面/手机触发器靠右时右边缘对齐触发器；极窄屏模型独占行靠左时左边缘对齐触发器。
+    // 触发器靠右时右边缘对齐触发器；触发器偏左时左边缘对齐触发器。
     final preferredDx = anchorRect.center.dx < size.width / 2
         ? anchorRect.left
         : anchorRect.right - childSize.width;

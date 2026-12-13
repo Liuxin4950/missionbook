@@ -72,7 +72,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
           onSend: _sendDevelopment,
           onStop: () => unawaited(_development.stop()),
           onOpenSettings: _openSettings,
-          onPickWorkspace: () => unawaited(_pickDevelopmentWorkspace()),
           modelOptions: _selectableModelOptions(),
           selectedProfileId: _development.selectedProfileId,
           onSelectModel: (id) => unawaited(_selectDevelopmentModel(id)),

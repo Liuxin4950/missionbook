@@ -789,7 +789,6 @@ class DevelopmentComposer extends StatefulWidget {
     required this.onSend,
     required this.onStop,
     required this.onOpenSettings,
-    required this.onPickWorkspace,
     this.onPickModel,
     this.modelOptions = const [],
     this.selectedProfileId,
@@ -819,7 +818,6 @@ class DevelopmentComposer extends StatefulWidget {
   final Future<void> Function() onSend;
   final VoidCallback onStop;
   final VoidCallback onOpenSettings;
-  final VoidCallback onPickWorkspace;
 
   /// 无可用模型列表时的兜底入口；未提供时模型只读显示。
   final VoidCallback? onPickModel;
@@ -1752,18 +1750,6 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
                 : widget.onStartVoice,
             icon: const Icon(Icons.mic_none_rounded, size: AppMetrics.iconMd),
           ),
-        IconButton(
-          key: const Key('development-pick-workspace'),
-          tooltip: controller.workspacePath.isEmpty
-              ? '选择项目目录'
-              : controller.workspacePath,
-          style: toolStyle,
-          onPressed: controller.connected ? widget.onPickWorkspace : null,
-          icon: const Icon(
-            Icons.folder_open_rounded,
-            size: AppMetrics.iconMd,
-          ),
-        ),
         if (controller.connected && controller.permissionOptions.length > 1)
           _permissionChip(
             context,

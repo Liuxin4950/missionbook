@@ -426,7 +426,7 @@ void main() {
     expect(assistant.attachmentsFor(assistant.draftKey), isEmpty);
   });
 
-  assistantTest('极窄宽度下模型控件换到上一行，工具与发送保持同线且可点', (tester) async {
+  assistantTest('极窄宽度下模型控件收缩不换行，工具与发送保持同线且可点', (tester) async {
     await mount(tester, ScriptedModel([]), width: 320, height: 700);
 
     final attachment = find.byKey(const Key('assistant-add-attachment'));
@@ -434,22 +434,20 @@ void main() {
     final context = find.byKey(const Key('assistant-context-usage'));
     final model = find.byTooltip('模型与思考程度');
 
-    // 窄宽度把模型与思考移到上一行，上下文环跟随模型，附件、麦克风与发送留在主行。
+    // 320 宽不再把模型挤到上一行：整条工具行保持单行，模型标签自行收缩。
     expect(model, findsOneWidget);
-    expect(tester.getCenter(model).dy, lessThan(tester.getCenter(send).dy));
-    expect(tester.getCenter(context).dy, tester.getCenter(model).dy);
-    expect(
-      tester.getCenter(context).dx,
-      lessThan(tester.getCenter(model).dx),
-    );
-    for (final control in [attachment, mic]) {
+    for (final control in [attachment, mic, context, model]) {
       expect(tester.getCenter(control).dy, tester.getCenter(send).dy);
       expect(tester.getSize(control).height, AppMetrics.touchTargetMin);
     }
-    // 发送是该行最右端，并与行内工具同高。
+    // 发送是该行最右端，模型入口在上下文环右侧。
     expect(
       tester.getBottomRight(send).dx,
       greaterThan(tester.getBottomRight(mic).dx),
+    );
+    expect(
+      tester.getCenter(context).dx,
+      lessThan(tester.getCenter(model).dx),
     );
     expect(
       tester.getSize(send),
@@ -458,14 +456,13 @@ void main() {
     expect(send.hitTestable(), findsOneWidget);
     expect(model.hitTestable(), findsOneWidget);
 
-    // 300 宽同样保持：模型行在上，工具与发送同行且均可点。
+    // 300 宽同样保持单行且均可点，不产生溢出。
     tester.view.physicalSize = const Size(300, 700);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(tester.getCenter(model).dy, lessThan(tester.getCenter(send).dy));
-    expect(tester.getCenter(context).dy, tester.getCenter(model).dy);
-    expect(tester.getCenter(attachment).dy, tester.getCenter(send).dy);
-    expect(tester.getCenter(mic).dy, tester.getCenter(send).dy);
+    for (final control in [attachment, mic, context, model]) {
+      expect(tester.getCenter(control).dy, tester.getCenter(send).dy);
+    }
     expect(tester.getSize(attachment).height, AppMetrics.touchTargetMin);
     expect(tester.getSize(mic).height, AppMetrics.touchTargetMin);
     expect(send.hitTestable(), findsOneWidget);

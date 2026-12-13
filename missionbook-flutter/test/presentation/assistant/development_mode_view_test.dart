@@ -92,7 +92,6 @@ void main() {
               onSend: () async {},
               onStop: () {},
               onOpenSettings: () {},
-              onPickWorkspace: () {},
               onPickModel: () => picks++,
               reasoningEfforts: const [
                 ReasoningEffort.low,
@@ -107,8 +106,9 @@ void main() {
       ),
     );
 
-    // 工作目录、权限与发送入口在同一输入区。
-    expect(find.byKey(const Key('development-pick-workspace')), findsOneWidget);
+
+    // 权限与发送入口在同一输入区，目录选择不再占用工具槽。
+    expect(find.byKey(const Key('development-pick-workspace')), findsNothing);
     expect(find.byKey(const Key('development-permission-menu')), findsOneWidget);
     expect(find.byKey(const Key('development-send')), findsOneWidget);
 
@@ -249,7 +249,6 @@ void main() {
             onSend: () async {},
             onStop: () {},
             onOpenSettings: () {},
-            onPickWorkspace: () {},
             onPickModel: () => picks++,
             reasoningEfforts: const [ReasoningEffort.max],
             reasoningEffort: ReasoningEffort.max,
@@ -383,7 +382,6 @@ void main() {
             onSend: () async {},
             onStop: () => stopCount++,
             onOpenSettings: () {},
-            onPickWorkspace: () {},
           ),
         ),
       ),
@@ -509,7 +507,6 @@ void main() {
                   onSend: () async {},
                   onStop: () {},
                   onOpenSettings: () {},
-                  onPickWorkspace: () {},
                 ),
               ],
             ),

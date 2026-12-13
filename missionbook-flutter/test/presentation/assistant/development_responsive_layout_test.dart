@@ -155,7 +155,6 @@ void main() {
                 onSend: () async {},
                 onStop: () {},
                 onOpenSettings: () {},
-                onPickWorkspace: () {},
               ),
             ],
           ),
