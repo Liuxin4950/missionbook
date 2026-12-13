@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/presentation/assistant/chat/assistant_image_cache.dart';
+import 'package:mission_book/presentation/assistant/chat/assistant_chat_helpers.dart';
 
 const _first = 'data:image/png;base64,AQID';
 const _second = 'data:image/png;base64,BAUG';

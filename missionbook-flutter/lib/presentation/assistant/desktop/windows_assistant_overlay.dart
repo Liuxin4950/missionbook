@@ -7,15 +7,12 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../../../application/assistant/assistant_settings.dart';
 import '../../../application/settings/appearance_settings.dart';
-import '../../../core/theme/app_metrics.dart';
-import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/colors.dart';
 import '../../theme/app_settings_scopes.dart';
-import '../shared/assistant_avatar.dart';
-import '../shared/assistant_markdown.dart';
 import '../shared/assistant_display_widgets.dart';
+import '../shared/assistant_markdown.dart';
 
 part 'windows_overlay_chat.dart';
 

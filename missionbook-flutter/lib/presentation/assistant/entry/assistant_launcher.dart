@@ -11,14 +11,12 @@ import '../../../core/theme/colors.dart';
 import '../../../domain/entities/proactive_inbox.dart';
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_planning_scope.dart';
-import '../../../application/assistant/assistant_attachment.dart';
+import '../../../application/assistant/assistant_media.dart';
 import '../shared/assistant_turn_content.dart';
-import '../shared/assistant_voice_status.dart';
-import '../shared/assistant_avatar.dart';
+import '../shared/assistant_display_widgets.dart';
 import 'assistant_scope.dart';
 import '../settings/assistant_speech_settings_page.dart';
-import '../../../core/theme/app_metrics.dart';
-import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../widgets/detail_pane.dart';
 
 /// 业务页面仅提供身份；助手状态、识别和操作不归业务页面持有。

@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import '../../application/backup/backup_scope.dart';
+import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
 import 'backup_manifest.dart';
 import 'local_resources_base.dart';

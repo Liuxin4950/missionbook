@@ -9,7 +9,7 @@ import '../../application/attachments/attachment_coordinator.dart';
 import '../../application/attachments/attachment_file_service.dart';
 import '../../application/backup/backup_service.dart';
 import '../local/app_database.dart';
-import '../local/proactive_inbox_schema.dart';
+import '../local/database_schema_helpers.dart';
 import 'backup_archive.dart' hide developmentManifestEntry;
 import 'backup_archive_v3.dart';
 import 'backup_manifest.dart' hide backupManifestEntry;

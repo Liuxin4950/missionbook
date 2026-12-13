@@ -6,7 +6,7 @@ import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
 import '../../widgets/app_sheets.dart';
 import 'goal_package_import_section.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 
 /// 在目标页原位粘贴或读取 JSON、预览完整树，再由用户明确确认一次提交。
 class GoalImportSection extends StatefulWidget {

@@ -2,7 +2,7 @@ import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../operations/assistant_operation_card.dart';
 import 'assistant_markdown.dart';
 import 'assistant_thinking.dart';

@@ -4,14 +4,13 @@ import 'package:agent_core/agent_core.dart';
 import '../../../application/assistant/assistant_provider_catalog.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/adaptive_columns.dart';
-import '../../widgets/app_dropdown_form_field.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_expansion.dart';
-import '../../widgets/app_interactive_surface.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_chrome.dart';
-import '../../widgets/app_segmented_control.dart';
 import '../shared/assistant_display_widgets.dart';
 import 'assistant_settings_form.dart';
 

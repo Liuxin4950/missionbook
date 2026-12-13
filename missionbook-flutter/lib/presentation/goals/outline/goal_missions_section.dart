@@ -11,8 +11,7 @@ import '../../missions/detail/mission_detail_page.dart';
 import '../../missions/record/mission_record_workspace.dart';
 import '../../missions/execution/mission_execution_page.dart';
 import '../../missions/shared/mission_display_widgets.dart';
-import '../../missions/shared/mission_live_status.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 
 /// 目标或节点下的直接关联任务，操作转入独立任务页面。
 class GoalMissionsSection extends StatefulWidget {

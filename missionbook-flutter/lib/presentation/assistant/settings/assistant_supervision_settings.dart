@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../../application/errors/user_error_message.dart';
 import '../../../application/settings/device_settings_ports.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_chrome.dart';
 
 /// 管理本机的应用使用授权和运行状态，不配置模型。

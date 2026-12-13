@@ -1,9 +1,8 @@
-import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/app_tokens.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/theme/colors.dart';
 import '../shared/mission_execution_display.dart';
-import '../../../core/theme/app_metrics.dart';
 
 /// 暂停前可选填原因；取消返回 null，留空确认返回空字符串。
 class ExecutionPauseDialog extends StatefulWidget {

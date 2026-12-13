@@ -1,12 +1,9 @@
-import 'content_mapping.dart';
+import 'drift_mappers.dart';
 import '../../domain/entities/record_entities.dart';
-import 'evidence_mapping.dart';
-import '../../domain/entities/analysis_scope.dart';
 import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/repositories/record_repository.dart';
-import '../../domain/repositories/mission_repository.dart';
+import '../../domain/repositories/repositories.dart';
 import '../../domain/rules/record_rules.dart';
 import '../local/app_database.dart';
 import 'drift_mission_repository.dart';

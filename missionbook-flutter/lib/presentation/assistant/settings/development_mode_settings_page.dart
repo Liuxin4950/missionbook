@@ -7,7 +7,7 @@ import '../../../application/assistant/development_compatibility.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_runtime.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_chrome.dart';

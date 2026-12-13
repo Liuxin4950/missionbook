@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
-import 'package:mission_book/application/assistant/proactive_inbox_store.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';

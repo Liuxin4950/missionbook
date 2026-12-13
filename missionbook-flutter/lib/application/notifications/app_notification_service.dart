@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/notifications/reminder_request.dart';
+import '../../domain/notifications/notification_models.dart';
 import '../missions/mission_service.dart';
 
 /// 通知动作的执行结论：事实类动作的成败、以及需要 UI 接手的部分。

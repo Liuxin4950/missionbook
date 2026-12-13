@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
 /// 自适应弹层：手机从底部升起（现行稿），平板/桌面居中为对话框。

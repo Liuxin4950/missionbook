@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
-import '../../../application/assistant/assistant_conversation_store.dart';
+import '../../../application/assistant/assistant_ports.dart';
 import '../../../application/errors/user_error_message.dart';
-import '../../../core/theme/app_metrics.dart';
-import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_interactive_surface.dart';
-import '../../widgets/app_search_field.dart';
+import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_inputs.dart';
 
 class AssistantSessionToolbar extends StatelessWidget {
   const AssistantSessionToolbar({

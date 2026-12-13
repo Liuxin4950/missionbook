@@ -8,7 +8,7 @@ import 'package:mission_book/data/notifications/today_widget_bridge.dart';
 import 'package:mission_book/data/settings/today_widget_appearance.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
 import 'package:mission_book/presentation/me/today_widget_appearance_sheet.dart';
-import 'package:mission_book/presentation/me/today_widget_preview.dart';
+import 'package:mission_book/presentation/me/widget_previews.dart';
 import 'package:mission_book/presentation/widgets/detail_pane.dart';
 
 import '../../support/me_fakes.dart';

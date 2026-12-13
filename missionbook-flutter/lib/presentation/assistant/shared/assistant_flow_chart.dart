@@ -5,8 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
-import '../../../core/theme/app_metrics.dart';
-import '../../../core/theme/app_typography.dart';
+import '../../../core/theme/app_tokens.dart';
 import 'assistant_display_widgets.dart';
 
 /// 流程图：模型用 `missionbook-flow` 围栏块给出节点与连线，由宿主校验后原生绘制。

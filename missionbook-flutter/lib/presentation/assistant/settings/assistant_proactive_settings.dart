@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../application/errors/user_error_message.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../../application/notifications/proactive_preferences.dart';
+import '../../../application/notifications/proactive_notifications.dart';
 import '../../widgets/app_chrome.dart';
 
 /// 主动助手提醒的渠道与安静时段；其余频率参数沿用默认策略。

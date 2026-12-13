@@ -4,8 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Table, TableInfo;
 
 import '../local/app_database.dart';
-import '../local/memory_tombstone.dart';
-import '../local/proactive_inbox_schema.dart';
+import '../local/database_schema_helpers.dart';
 
 /// v19 的忘记仍是软删除，恢复时升级为 v20 的墓碑。
 const legacyBackupVersion = 19;

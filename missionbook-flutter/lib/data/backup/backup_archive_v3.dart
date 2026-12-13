@@ -8,7 +8,7 @@ import '../../application/backup/backup_service.dart';
 import '../assistant/drift_session_store.dart';
 import '../cloud/drift_mission_sync_replica.dart';
 import '../local/app_database.dart';
-import '../local/proactive_inbox_schema.dart';
+import '../local/database_schema_helpers.dart';
 import '../repositories/drift_mission_repository.dart';
 import 'backup_archive.dart' hide developmentManifestEntry;
 import 'backup_manifest.dart' hide backupManifestEntry;

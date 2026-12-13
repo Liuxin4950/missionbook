@@ -1,8 +1,11 @@
-import 'speech_model_store_base.dart';
-import 'speech_model_store_stub.dart'
-    if (dart.library.io) 'speech_model_store_io.dart'
+import 'local_speech_stub.dart'
+    if (dart.library.io) 'local_speech_io.dart'
     as platform;
+import 'local_speech_types.dart';
 
-export 'speech_model_store_base.dart';
+export 'local_speech_types.dart';
 
 SpeechModelStore createSpeechModelStore() => platform.createSpeechModelStore();
+
+LocalSpeechBackend createLocalSpeechBackend({SpeechModelStore? modelStore}) =>
+    platform.createLocalSpeechBackend(modelStore: modelStore);

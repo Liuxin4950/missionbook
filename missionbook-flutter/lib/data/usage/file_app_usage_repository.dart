@@ -6,8 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import '../../domain/entities/app_usage.dart';
-import '../../domain/rules/app_usage_exclusions.dart';
-import '../../domain/repositories/app_usage_repository.dart';
+import '../../domain/repositories/repositories.dart';
 
 const _device = MethodChannel('mission_book/device');
 

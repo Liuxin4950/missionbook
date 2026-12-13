@@ -3,12 +3,11 @@ import 'package:flutter/material.dart';
 import '../../widgets/detail_pane.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import 'mission_display_widgets.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../execution/mission_execution_page.dart';
-import 'mission_live_status.dart';
 
 /// 不按今天日期过滤，跨午夜或切换顶层页也能找回运行/暂停任务。
 class ActiveMissionsBar extends StatefulWidget {

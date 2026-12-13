@@ -9,7 +9,7 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/execution/execution_widgets.dart';
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
-import 'package:mission_book/presentation/missions/shared/mission_live_status.dart';
+import 'package:mission_book/presentation/missions/shared/mission_display_widgets.dart';
 
 import '../../../data/repositories/mission_cancellation_test.dart'
     show seedMission;

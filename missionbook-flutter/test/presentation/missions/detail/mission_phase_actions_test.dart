@@ -17,7 +17,7 @@ import 'package:mission_book/presentation/missions/detail/mission_detail_content
 import 'package:mission_book/presentation/missions/evidence/mission_evidence_section.dart';
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
 import 'package:mission_book/presentation/records/analysis/analysis_panel.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/presentation/records/list/records_page.dart';
 
 void main() {

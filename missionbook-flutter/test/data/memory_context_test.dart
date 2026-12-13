@@ -15,7 +15,7 @@ import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/data/analysis/drift_analysis_store.dart';
-import 'package:mission_book/domain/entities/analysis_scope.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';

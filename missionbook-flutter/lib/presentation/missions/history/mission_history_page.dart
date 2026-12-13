@@ -1,28 +1,28 @@
 import '../../../domain/entities/record_entities.dart';
 import '../../../domain/entities/execution_entities.dart';
-import '../../records/shared/record_scope.dart';
+import '../../records/shared/record_shared.dart';
 import '../../records/list/records_page.dart';
 import '../../widgets/app_chrome.dart';
-import '../../widgets/app_segmented_control.dart';
+import '../../widgets/app_inputs.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import '../../widgets/app_empty_state.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../../widgets/detail_pane.dart';
 
 import '../../../application/missions/mission_service.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
-import '../../../domain/rules/execution_time_rules.dart';
+import '../../../domain/rules/execution_event_rules.dart';
 import '../detail/mission_detail_page.dart';
 import '../record/mission_record_workspace.dart';
 import '../shared/mission_execution_display.dart';
 import '../shared/mission_display_widgets.dart';
-import '../../attachments/attachment_image_loader.dart';
+import '../../attachments/attachment_image_widgets.dart';
 
 /// 执行历史与取消记录分开读取。没有 END 的任务通过“当前任务”恢复执行。
 class MissionHistoryPage extends StatefulWidget {

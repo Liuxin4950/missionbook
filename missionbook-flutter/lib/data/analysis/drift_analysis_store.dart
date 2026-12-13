@@ -1,5 +1,4 @@
 import '../repositories/drift_memory_repository.dart';
-import '../../domain/entities/analysis_scope.dart';
 import '../../domain/entities/record_entities.dart';
 import 'dart:convert';
 import 'dart:math';

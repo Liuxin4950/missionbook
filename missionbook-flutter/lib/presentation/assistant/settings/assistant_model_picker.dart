@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_provider_catalog.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_interactive_surface.dart';
-import '../../widgets/app_search_field.dart';
+import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_inputs.dart';
 
 /// 按服务分组选择模型，返回 profileId，取消返回 null。
 class AssistantModelChoicePicker extends StatefulWidget {

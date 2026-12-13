@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/core/layout/app_layout.dart';
-import 'package:mission_book/core/theme/app_metrics.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/development_mode_view.dart';
 import 'package:mission_book/presentation/assistant/chat/development_transcript.dart';

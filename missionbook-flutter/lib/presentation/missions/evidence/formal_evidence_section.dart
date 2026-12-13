@@ -1,5 +1,5 @@
 import '../../../domain/entities/record_entities.dart';
-import '../../records/shared/material_record_source.dart';
+import '../../records/shared/record_shared.dart';
 import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
 import 'dart:typed_data';
@@ -12,8 +12,8 @@ import '../../../domain/entities/mission_entities.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_expansion.dart';
 import '../shared/mission_execution_display.dart';
-import '../../attachments/attachment_image_loader.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../attachments/attachment_image_widgets.dart';
+import '../../../core/theme/app_tokens.dart';
 
 String evidenceTypeLabel(ContentType type) => switch (type) {
   ContentType.text => '文字记录',

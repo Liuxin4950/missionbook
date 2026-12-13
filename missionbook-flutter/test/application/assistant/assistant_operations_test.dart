@@ -16,7 +16,7 @@ import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
-import 'package:mission_book/domain/entities/operation_receipt.dart';
+import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
 
 import '../../support/assistant_fakes.dart';

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/presentation/widgets/app_illustration.dart';
+import 'package:mission_book/presentation/widgets/app_common_widgets.dart';
 
 void main() {
   testWidgets('隐藏页不提前播放，首次可见时进入并在结束后停止', (tester) async {

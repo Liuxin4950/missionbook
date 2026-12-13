@@ -1,6 +1,5 @@
 import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
-import 'package:mission_book/domain/entities/analysis_scope.dart';
 import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:agent_core/agent_core.dart';
 import 'package:mission_book/application/assistant/context_tools.dart';

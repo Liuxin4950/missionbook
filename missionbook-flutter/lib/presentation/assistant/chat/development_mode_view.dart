@@ -8,10 +8,9 @@ import 'package:flutter/services.dart';
 
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_motion.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import 'chat_welcome.dart';
+import 'assistant_chat_helpers.dart';
 import '../../widgets/app_chrome.dart';
 import 'chat_composer_tools.dart';
 import '../shared/assistant_session_list.dart';

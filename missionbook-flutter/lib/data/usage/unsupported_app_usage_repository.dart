@@ -1,5 +1,5 @@
 import '../../domain/entities/app_usage.dart';
-import '../../domain/repositories/app_usage_repository.dart';
+import '../../domain/repositories/repositories.dart';
 
 /// 浏览器与不支持的桌面平台：不读取本机使用记录。
 class UnsupportedAppUsageRepository implements AppUsageRepository {

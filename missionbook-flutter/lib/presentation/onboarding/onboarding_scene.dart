@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_typography.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
 /// 引导中的界面示意。三个步骤保留同一张任务卡，沿操作关系平滑接续。

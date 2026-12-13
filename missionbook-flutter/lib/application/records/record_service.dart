@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import '../attachments/attachment_coordinator.dart';
 import '../../domain/entities/record_entities.dart';
-import '../../domain/entities/analysis_scope.dart';
-import '../../domain/repositories/record_repository.dart';
+import '../../domain/repositories/repositories.dart';
 import '../../domain/rules/record_rules.dart';
 import '../missions/mission_service.dart';
 

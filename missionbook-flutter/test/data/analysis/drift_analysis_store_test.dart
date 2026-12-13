@@ -6,7 +6,7 @@ import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/analysis_scope.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 

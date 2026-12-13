@@ -4,13 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../application/platform/today_widget_appearance.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_sheets.dart';
-import '../widgets/app_segmented_control.dart';
+import '../widgets/app_inputs.dart';
 import '../widgets/detail_pane.dart';
-import 'today_widget_preview.dart';
+import 'widget_previews.dart';
 import 'widget_appearance_shell.dart';
 
 /// 「设置 → 界面 → 今日任务小组件」外观编辑器。

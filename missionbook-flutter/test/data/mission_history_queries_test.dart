@@ -6,7 +6,7 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
-import 'package:mission_book/domain/rules/execution_time_rules.dart';
+import 'package:mission_book/domain/rules/execution_event_rules.dart';
 import 'package:mission_book/domain/rules/mission_history_summary_rules.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 

@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/layout/app_layout.dart';
 import '../../core/layout/ui_scale_scope.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 
 /// 可见内容在失去输入焦点时也继续刷新，真正隐藏或挂起后才停止。
 bool isAppVisible(AppLifecycleState? state) =>

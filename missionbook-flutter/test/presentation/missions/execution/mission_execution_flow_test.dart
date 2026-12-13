@@ -14,7 +14,7 @@ import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import '../../../data/repositories/mission_cancellation_test.dart'
     show seedMission;
 

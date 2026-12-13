@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_metrics.dart';
-import '../widgets/app_empty_state.dart';
+import '../../core/theme/app_tokens.dart';
+import '../widgets/app_common_widgets.dart';
 
 /// 紧凑日程和宽屏时间轴共用同一空态与创建入口。
 class EmptySchedule extends StatelessWidget {

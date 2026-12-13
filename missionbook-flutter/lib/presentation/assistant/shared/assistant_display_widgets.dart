@@ -1,8 +1,14 @@
+import 'dart:convert';
+
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
 
-import '../../../application/assistant/assistant_conversation_store.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../application/assistant/assistant_ports.dart';
+import '../../../application/assistant/assistant_settings.dart';
+import '../../../application/assistant/assistant_speech.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/colors.dart';
+import '../../../domain/entities/proactive_inbox.dart';
 
 /// 助手输出滚动的共同判定；主页面正向排列，悬浮聊天可使用反向排列。
 abstract final class AssistantOutputScroll {
@@ -168,4 +174,319 @@ List<AssistantTurnSection> assistantTurnSections(
     sections.last.parts.add(part);
   }
   return sections;
+}
+
+/// 按角色选择显示书祺头像或线性图标，尺寸由所在控件决定。
+class AssistantPersonaAvatar extends StatefulWidget {
+  const AssistantPersonaAvatar({
+    super.key,
+    required this.avatar,
+    required this.size,
+    this.color,
+    this.customAvatarBase64,
+  });
+
+  final AssistantAvatar avatar;
+  final double size;
+  final Color? color;
+  final String? customAvatarBase64;
+
+  @override
+  State<AssistantPersonaAvatar> createState() => _AssistantPersonaAvatarState();
+}
+
+class _AssistantPersonaAvatarState extends State<AssistantPersonaAvatar> {
+  MemoryImage? _customImage;
+
+  @override
+  void initState() {
+    super.initState();
+    _readImage();
+  }
+
+  @override
+  void didUpdateWidget(AssistantPersonaAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.customAvatarBase64 != widget.customAvatarBase64) _readImage();
+  }
+
+  void _readImage() {
+    final value = widget.customAvatarBase64;
+    try {
+      _customImage = value == null ? null : MemoryImage(base64Decode(value));
+    } on FormatException {
+      _customImage = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_customImage case final image?) {
+      return ClipOval(
+        child: Image(
+          image: image,
+          width: widget.size,
+          height: widget.size,
+          fit: BoxFit.cover,
+          excludeFromSemantics: true,
+          errorBuilder: (_, _, _) => _builtInAvatar(context),
+        ),
+      );
+    }
+    return _builtInAvatar(context);
+  }
+
+  Widget _builtInAvatar(BuildContext context) {
+    if (widget.avatar == AssistantAvatar.spark) {
+      return ClipOval(
+        child: Image.asset(
+          'assets/branding/shuqi-avatar.png',
+          width: widget.size,
+          height: widget.size,
+          fit: BoxFit.contain,
+          cacheWidth: (widget.size * MediaQuery.devicePixelRatioOf(context))
+              .ceil(),
+          excludeFromSemantics: true,
+        ),
+      );
+    }
+    return Icon(
+      widget.avatar == AssistantAvatar.book
+          ? Icons.menu_book_outlined
+          : Icons.explore_outlined,
+      size: widget.size,
+      color: widget.color,
+    );
+  }
+}
+
+/// 主动待办条目的统一展示；空列表不占位，由各入口决定放置位置。
+class AssistantProactiveHintPanel extends StatelessWidget {
+  const AssistantProactiveHintPanel({
+    super.key,
+    required this.items,
+    required this.onOpen,
+    required this.onQuickReply,
+    required this.onDismiss,
+    this.maxItems = 2,
+  });
+
+  final List<ProactiveInboxItem> items;
+  final void Function(ProactiveInboxItem item) onOpen;
+  final void Function(ProactiveInboxItem item, String reply) onQuickReply;
+  final void Function(String id) onDismiss;
+  final int maxItems;
+
+  static String fallbackText(ProactiveInboxKind kind) => switch (kind) {
+    ProactiveInboxKind.review => '任务复盘已完成，查看复盘与下一步建议',
+    ProactiveInboxKind.recover => '上次记录信息不足，查看如何补全',
+    ProactiveInboxKind.plan => '有新的计划建议，查看并确认',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    // failed 由任务复盘区展示错误与重试，不进入普通卡片。
+    final visible = [
+      for (final item in items)
+        if (item.status == ProactiveInboxStatus.ready ||
+            item.status == ProactiveInboxStatus.seen)
+          item,
+    ];
+    if (visible.isEmpty) return const SizedBox.shrink();
+    final shown = visible.take(maxItems).toList();
+    final textStyle = Theme.of(context).textTheme.bodySmall;
+    return Material(
+      color: context.appColors.accentSoft,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.spaceLg,
+          vertical: AppMetrics.spaceSm,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var index = 0; index < shown.length; index++) ...[
+              if (index > 0) const Divider(height: AppMetrics.spaceLg),
+              _buildItem(context, shown[index], textStyle),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildItem(
+    BuildContext context,
+    ProactiveInboxItem item,
+    TextStyle? textStyle,
+  ) {
+    final question = item.question?.trim() ?? '';
+    final replies = item.quickReplies;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          question.isEmpty ? fallbackText(item.kind) : question,
+          style: textStyle,
+        ),
+        if (replies.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
+            child: Wrap(
+              spacing: AppMetrics.spaceSm,
+              runSpacing: AppMetrics.spaceXs,
+              children: [
+                for (final reply in replies)
+                  ActionChip(
+                    key: Key('proactive-reply-${item.id}-$reply'),
+                    label: Text(reply),
+                    onPressed: () => onQuickReply(item, reply),
+                  ),
+              ],
+            ),
+          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            TextButton(
+              key: Key('proactive-open-${item.id}'),
+              onPressed: () => onOpen(item),
+              child: const Text('查看'),
+            ),
+            TextButton(
+              key: Key('proactive-dismiss-${item.id}'),
+              onPressed: () => onDismiss(item.id),
+              child: const Text('忽略'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 浮层与对话输入共用的真实录音状态，不以装饰波形模拟音量。
+class AssistantVoiceStatus extends StatelessWidget {
+  const AssistantVoiceStatus({super.key, required this.voice, this.onCancel});
+  final AssistantVoiceController voice;
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = voice.busy;
+    final recording = voice.listening;
+    final title = voice.starting
+        ? '正在准备麦克风'
+        : voice.stopping
+        ? '正在识别语音'
+        : pending
+        ? '正在取消'
+        : recording
+        ? '正在录音'
+        : voice.error != null
+        ? '语音未完成'
+        : voice.text.trim().isNotEmpty
+        ? '检查文字后发送'
+        : '可以开始说话';
+    final elapsed =
+        '${voice.elapsedSeconds ~/ 60}:${(voice.elapsedSeconds % 60).toString().padLeft(2, '0')}';
+    return Semantics(
+      liveRegion: !recording,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.spaceMd,
+          vertical: AppMetrics.spaceSm,
+        ),
+        decoration: BoxDecoration(
+          color: voice.error == null
+              ? context.appColors.primarySoft
+              : Theme.of(context).colorScheme.errorContainer,
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        ),
+        child: Row(
+          children: [
+            if (pending)
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Icon(
+                voice.error != null
+                    ? Icons.info_outline
+                    : recording
+                    ? Icons.mic_rounded
+                    : Icons.check_circle_outline,
+                size: AppMetrics.iconMd,
+                color: voice.error == null
+                    ? context.appColors.primary
+                    : context.appColors.error,
+              ),
+            const SizedBox(width: AppMetrics.spaceSm),
+            Expanded(
+              child: Text(title, style: Theme.of(context).textTheme.bodyMedium),
+            ),
+            if (recording)
+              Text(
+                elapsed,
+                key: const Key('assistant-recording-time'),
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+            if (onCancel != null)
+              IconButton(
+                tooltip: '取消本次语音',
+                onPressed: onCancel,
+                icon: const Icon(Icons.close_rounded, size: AppMetrics.iconSm),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 转写完成后可原位修正；识别过程不弹出键盘。
+class AssistantVoiceDraft extends StatefulWidget {
+  const AssistantVoiceDraft({super.key, required this.voice});
+  final AssistantVoiceController voice;
+  @override
+  State<AssistantVoiceDraft> createState() => _AssistantVoiceDraftState();
+}
+
+class _AssistantVoiceDraftState extends State<AssistantVoiceDraft> {
+  late final _text = TextEditingController(text: widget.voice.text);
+  @override
+  void didUpdateWidget(AssistantVoiceDraft oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_text.text != widget.voice.text) {
+      _text.value = TextEditingValue(
+        text: widget.voice.text,
+        selection: TextSelection.collapsed(offset: widget.voice.text.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    key: const Key('assistant-voice-transcript'),
+    controller: _text,
+    readOnly: widget.voice.listening || widget.voice.busy,
+    minLines: 2,
+    maxLines: 5,
+    onChanged: widget.voice.editText,
+    decoration: const InputDecoration(
+      labelText: '识别文字',
+      hintText: '可以修改后再发送',
+      contentPadding: EdgeInsets.all(AppMetrics.spaceMd),
+    ),
+  );
 }

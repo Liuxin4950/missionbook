@@ -2,7 +2,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../entities/execution_entities.dart';
 import '../entities/mission_entities.dart';
-import 'execution_time_rules.dart';
+import 'execution_event_rules.dart';
 
 /// 未被后续报告替代的用户报告；读取顺序与仓储查询顺序一致。
 UserExecutionReport? effectiveUserReportOf(List<UserExecutionReport> reports) {

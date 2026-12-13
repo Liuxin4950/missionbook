@@ -1,8 +1,6 @@
 import '../../domain/entities/record_entities.dart';
-import '../../domain/entities/analysis_scope.dart';
 import '../memory/memory_service.dart';
-import '../memory/memory_usage_recorder.dart';
-import 'assistant_operation_result.dart';
+import 'assistant_ports.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/entities/execution_entities.dart';
 import 'dart:convert';

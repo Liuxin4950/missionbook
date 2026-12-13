@@ -21,7 +21,7 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
 import 'package:mission_book/presentation/missions/evidence/mission_evidence_section.dart';
-import 'package:mission_book/presentation/attachments/attachment_image_preview.dart';
+import 'package:mission_book/presentation/attachments/attachment_image_widgets.dart';
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
 import 'package:mission_book/presentation/missions/history/mission_history_page.dart';
 import 'package:mission_book/presentation/missions/record/mission_record_workspace.dart';

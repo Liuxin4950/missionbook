@@ -15,10 +15,9 @@ import 'package:mission_book/data/backup/backup_archive.dart'
     hide backupManifestEntry;
 import 'package:mission_book/data/backup/backup_manifest.dart';
 import 'package:mission_book/data/backup/backup_schema.dart';
-import 'package:mission_book/data/local/memory_tombstone.dart';
+import 'package:mission_book/data/local/database_schema_helpers.dart';
 import '../support/local_resources_fake.dart';
 import 'package:mission_book/data/local/app_database.dart';
-import 'package:mission_book/data/local/proactive_inbox_schema.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';

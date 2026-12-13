@@ -1,9 +1,9 @@
-import '../../domain/entities/analysis_scope.dart';
+import '../../domain/entities/record_entities.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'analysis_preferences.dart';
-import '../memory/memory_settings.dart';
+import '../memory/memory_service.dart';
 import '../missions/mission_service.dart';
 
 class AnalysisWork {

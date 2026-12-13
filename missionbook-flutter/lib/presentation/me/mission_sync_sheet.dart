@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../application/cloud/mission_sync_service.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 
 class MissionSyncSheet extends StatefulWidget {
   const MissionSyncSheet({super.key, required this.service});

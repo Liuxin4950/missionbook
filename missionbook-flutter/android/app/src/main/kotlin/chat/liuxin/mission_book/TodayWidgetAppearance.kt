@@ -134,81 +134,80 @@ internal data class TodayWidgetAppearance(
          * 只认本契约的 17 个键，避免旧版本或多写的键影响外观判定。
          */
         fun fromMap(values: Map<*, *>): TodayWidgetAppearance = TodayWidgetAppearance(
-            version = requiredVersion(values),
-            style = stringValue(values, "style", STYLE_PAPER, STYLES),
-            theme = stringValue(values, "theme", THEME_SYSTEM, THEMES),
-            headerSp = intValue(values, "headerSp", DEFAULT_HEADER_SP, HEADER_SP_RANGE),
-            taskSp = intValue(values, "taskSp", DEFAULT_TASK_SP, TASK_SP_RANGE),
-            metaSp = intValue(values, "metaSp", DEFAULT_META_SP, META_SP_RANGE),
-            horizontalPaddingDp = intValue(
+            version = WidgetAppearanceCodec.requiredVersion(values, VERSION),
+            style = WidgetAppearanceCodec.stringValue(values, "style", STYLE_PAPER, STYLES),
+            theme = WidgetAppearanceCodec.stringValue(values, "theme", THEME_SYSTEM, THEMES),
+            headerSp = WidgetAppearanceCodec.intValue(values, "headerSp", DEFAULT_HEADER_SP, HEADER_SP_RANGE),
+            taskSp = WidgetAppearanceCodec.intValue(values, "taskSp", DEFAULT_TASK_SP, TASK_SP_RANGE),
+            metaSp = WidgetAppearanceCodec.intValue(values, "metaSp", DEFAULT_META_SP, META_SP_RANGE),
+            horizontalPaddingDp = WidgetAppearanceCodec.intValue(
                 values, "horizontalPaddingDp", DEFAULT_HORIZONTAL_PADDING_DP, HORIZONTAL_PADDING_RANGE,
             ),
-            verticalPaddingDp = intValue(
+            verticalPaddingDp = WidgetAppearanceCodec.intValue(
                 values, "verticalPaddingDp", DEFAULT_VERTICAL_PADDING_DP, VERTICAL_PADDING_RANGE,
             ),
-            rowPaddingDp = intValue(values, "rowPaddingDp", DEFAULT_ROW_PADDING_DP, ROW_PADDING_RANGE),
-            rowGapDp = intValue(values, "rowGapDp", DEFAULT_ROW_GAP_DP, ROW_GAP_RANGE),
-            radiusDp = intValue(values, "radiusDp", DEFAULT_RADIUS_DP, RADIUS_OPTIONS),
-            showDetails = boolValue(values, "showDetails", true),
-            timeMode = stringValue(values, "timeMode", TIME_RANGE, TIME_MODES),
-            showStatus = boolValue(values, "showStatus", true),
-            showDate = boolValue(values, "showDate", true),
-            showMore = boolValue(values, "showMore", true),
-            rowLimit = intValue(values, "rowLimit", DEFAULT_ROW_LIMIT, ROW_LIMIT_RANGE),
+            rowPaddingDp = WidgetAppearanceCodec.intValue(values, "rowPaddingDp", DEFAULT_ROW_PADDING_DP, ROW_PADDING_RANGE),
+            rowGapDp = WidgetAppearanceCodec.intValue(values, "rowGapDp", DEFAULT_ROW_GAP_DP, ROW_GAP_RANGE),
+            radiusDp = WidgetAppearanceCodec.intValue(values, "radiusDp", DEFAULT_RADIUS_DP, RADIUS_OPTIONS),
+            showDetails = WidgetAppearanceCodec.boolValue(values, "showDetails", true),
+            timeMode = WidgetAppearanceCodec.stringValue(values, "timeMode", TIME_RANGE, TIME_MODES),
+            showStatus = WidgetAppearanceCodec.boolValue(values, "showStatus", true),
+            showDate = WidgetAppearanceCodec.boolValue(values, "showDate", true),
+            showMore = WidgetAppearanceCodec.boolValue(values, "showMore", true),
+            rowLimit = WidgetAppearanceCodec.intValue(values, "rowLimit", DEFAULT_ROW_LIMIT, ROW_LIMIT_RANGE),
         )
-
-        /** 契约第 1 节：`version` 缺失或非 2 都视为无效，不静默补成 2。 */
-        private fun requiredVersion(values: Map<*, *>): Int {
-            require(values.containsKey("version") && values["version"] != null) { "version 缺失" }
-            return intValue(values, "version", VERSION, VERSION..VERSION)
-        }
-
-        private fun stringValue(
-            values: Map<*, *>,
-            key: String,
-            default: String,
-            allowed: Set<String>,
-        ): String {
-            val raw = values[key] ?: return default
-            require(raw is String) { "$key 必须是字符串" }
-            require(raw in allowed) { "$key 取值非法：$raw" }
-            return raw
-        }
-
-        private fun intValue(values: Map<*, *>, key: String, default: Int, range: IntRange): Int {
-            val raw = values[key] ?: return default
-            require(raw is Number) { "$key 必须是整数" }
-            val asDouble = raw.toDouble()
-            require(asDouble.isFinite() && asDouble == Math.floor(asDouble)) { "$key 必须是整数" }
-            val value = raw.toLong()
-            require(value >= range.first && value <= range.last) { "$key 超出 $range：$value" }
-            return value.toInt()
-        }
-
-        private fun intValue(values: Map<*, *>, key: String, default: Int, allowed: Set<Int>): Int {
-            val raw = values[key] ?: return default
-            require(raw is Number) { "$key 必须是整数" }
-            val asDouble = raw.toDouble()
-            require(asDouble.isFinite() && asDouble == Math.floor(asDouble)) { "$key 必须是整数" }
-            val value = raw.toLong()
-            require(allowed.contains(value.toInt())) { "$key 只能取 $allowed：$value" }
-            return value.toInt()
-        }
-
-        private fun boolValue(values: Map<*, *>, key: String, default: Boolean): Boolean {
-            val raw = values[key] ?: return default
-            require(raw is Boolean) { "$key 必须是布尔值" }
-            return raw
-        }
     }
 }
 
-/** v2 外观文件的 UTF-8 JSON 编解码；纯 Kotlin，可在 JVM 单测直接覆盖。 */
-internal object TodayWidgetAppearanceJson {
-    fun encode(appearance: TodayWidgetAppearance): String = buildString {
+/** 今日与使用统计小组件共用的扁平字段校验、JSON 编码与原子写工具。 */
+internal object WidgetAppearanceCodec {
+    fun requiredVersion(values: Map<*, *>, expected: Int): Int {
+        require(values.containsKey("version") && values["version"] != null) { "version 缺失" }
+        return intValue(values, "version", expected, expected..expected)
+    }
+
+    fun stringValue(
+        values: Map<*, *>,
+        key: String,
+        default: String,
+        allowed: Set<String>,
+    ): String {
+        val raw = values[key] ?: return default
+        require(raw is String) { "$key 必须是字符串" }
+        require(raw in allowed) { "$key 取值非法：$raw" }
+        return raw
+    }
+
+    fun intValue(values: Map<*, *>, key: String, default: Int, range: IntRange): Int {
+        val value = parseIntegral(values, key) ?: return default
+        require(value >= range.first && value <= range.last) { "$key 超出 $range：$value" }
+        return value.toInt()
+    }
+
+    fun intValue(values: Map<*, *>, key: String, default: Int, allowed: Set<Int>): Int {
+        val value = parseIntegral(values, key) ?: return default
+        require(allowed.contains(value.toInt())) { "$key 只能取 $allowed：$value" }
+        return value.toInt()
+    }
+
+    fun boolValue(values: Map<*, *>, key: String, default: Boolean): Boolean {
+        val raw = values[key] ?: return default
+        require(raw is Boolean) { "$key 必须是布尔值" }
+        return raw
+    }
+
+    private fun parseIntegral(values: Map<*, *>, key: String): Long? {
+        val raw = values[key] ?: return null
+        require(raw is Number) { "$key 必须是整数" }
+        val asDouble = raw.toDouble()
+        require(asDouble.isFinite() && asDouble == Math.floor(asDouble)) { "$key 必须是整数" }
+        return raw.toLong()
+    }
+
+    fun encodeFlatObject(values: Map<String, Any>): String = buildString {
         append('{')
         var first = true
-        for ((key, value) in appearance.toMap()) {
+        for ((key, value) in values) {
             if (!first) append(',')
             first = false
             append('"').append(key).append("\":")
@@ -220,11 +219,6 @@ internal object TodayWidgetAppearanceJson {
             }
         }
         append('}')
-    }
-
-    fun decode(text: String): TodayWidgetAppearance {
-        val map = FlatJson.parseObject(text)
-        return TodayWidgetAppearance.fromMap(map)
     }
 
     private fun escape(value: String): String = buildString {
@@ -239,6 +233,29 @@ internal object TodayWidgetAppearanceJson {
             }
         }
     }
+
+    fun stamp(file: File): String = "${file.exists()}:${file.lastModified()}:${file.length()}"
+
+    fun writeUtf8(file: File, text: String) {
+        val atomic = AtomicFile(file)
+        val output = atomic.startWrite()
+        try {
+            output.write(text.toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(output)
+        } catch (error: Exception) {
+            atomic.failWrite(output)
+            throw error
+        }
+    }
+}
+
+/** v2 外观文件的 UTF-8 JSON 编解码；纯 Kotlin，可在 JVM 单测直接覆盖。 */
+internal object TodayWidgetAppearanceJson {
+    fun encode(appearance: TodayWidgetAppearance): String =
+        WidgetAppearanceCodec.encodeFlatObject(appearance.toMap())
+
+    fun decode(text: String): TodayWidgetAppearance =
+        TodayWidgetAppearance.fromMap(FlatJson.parseObject(text))
 }
 
 /**
@@ -529,8 +546,7 @@ internal object TodayWidgetAppearanceStore {
 
     private fun file(context: Context) = File(context.noBackupFilesDir, FILE_NAME)
 
-    private fun stamp(file: File): String =
-        "${file.exists()}:${file.lastModified()}:${file.length()}"
+    private fun stamp(file: File): String = WidgetAppearanceCodec.stamp(file)
 
     private fun readFile(file: File): StoredAppearanceFile {
         val atomic = AtomicFile(file)
@@ -545,17 +561,7 @@ internal object TodayWidgetAppearanceStore {
         }
     }
 
-    private fun write(file: File, text: String) {
-        val atomic = AtomicFile(file)
-        val output = atomic.startWrite()
-        try {
-            output.write(text.toByteArray(Charsets.UTF_8))
-            atomic.finishWrite(output)
-        } catch (error: Exception) {
-            atomic.failWrite(output)
-            throw error
-        }
-    }
+    private fun write(file: File, text: String) = WidgetAppearanceCodec.writeUtf8(file, text)
 
     private fun readLegacy(context: Context): LegacyWidgetAppearance = try {
         val prefs = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)

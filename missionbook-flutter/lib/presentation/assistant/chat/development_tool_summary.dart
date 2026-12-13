@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 
 /// 单个工具调用的结构化摘要（命令/路径/搜索词 + 退出码或计数）。

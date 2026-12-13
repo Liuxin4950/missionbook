@@ -4,7 +4,7 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/domain/repositories/mission_repository.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
 
 // 创建测试不调用材料写入；只补齐同一仓储接口，不能把它误当材料实现。

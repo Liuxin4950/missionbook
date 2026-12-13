@@ -1,4 +1,4 @@
-import '../../application/memory/memory_settings.dart';
+import '../../application/memory/memory_service.dart';
 import '../local/app_database.dart';
 
 class DriftMemorySettingsStore implements MemorySettingsStore {

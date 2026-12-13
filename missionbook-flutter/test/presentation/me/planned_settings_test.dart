@@ -10,7 +10,7 @@ import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/application/notifications/notification_ports.dart';
 import 'package:mission_book/data/notifications/reminder_store.dart';
-import 'package:mission_book/domain/notifications/reminder_request.dart';
+import 'package:mission_book/domain/notifications/notification_models.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
 

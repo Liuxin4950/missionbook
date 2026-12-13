@@ -1,6 +1,6 @@
 import '../../application/errors/user_error_message.dart';
 import '../../application/settings/appearance_settings.dart';
-import '../motion/motion_settings_scope.dart';
+import '../motion/app_motion_widgets.dart';
 import '../theme/app_settings_scopes.dart';
 import 'dart:async';
 
@@ -29,7 +29,7 @@ import '../assistant/settings/assistant_settings_page.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';

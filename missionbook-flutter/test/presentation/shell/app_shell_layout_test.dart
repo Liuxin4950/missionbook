@@ -4,7 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/native.dart';
 import 'package:mission_book/presentation/shell/app_shell.dart';
-import 'package:mission_book/presentation/widgets/app_interactive_surface.dart';
+import 'package:mission_book/presentation/widgets/app_common_widgets.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
@@ -20,7 +20,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/presentation/today/today_page.dart';
-import 'package:mission_book/presentation/motion/motion_settings_scope.dart';
+import 'package:mission_book/presentation/motion/app_motion_widgets.dart';
 import '../../support/assistant_fakes.dart';
 import '../../support/me_fakes.dart';
 

@@ -9,12 +9,9 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/entities/execution_entities.dart';
-import '../../domain/repositories/mission_repository.dart';
-import '../../domain/repositories/mission_query_repository.dart';
+import '../../domain/repositories/repositories.dart';
 import '../../domain/entities/goal_entities.dart';
 import '../../domain/rules/mission_history_summary_rules.dart';
-import '../../domain/entities/operation_receipt.dart';
-import '../../domain/rules/mission_creation_rules.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import '../attachments/attachment_coordinator.dart';
 

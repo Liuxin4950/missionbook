@@ -3,14 +3,14 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/application/missions/planned_mission_scheduler.dart';
+import 'package:mission_book/application/missions/mission_schedulers.dart';
 import 'package:mission_book/application/notifications/notification_ports.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
-import 'package:mission_book/domain/notifications/reminder_request.dart';
-import 'package:mission_book/domain/rules/execution_time_rules.dart';
+import 'package:mission_book/domain/notifications/notification_models.dart';
+import 'package:mission_book/domain/rules/execution_event_rules.dart';
 
 void main() {
   final start = DateTime.utc(2026, 10, 30, 2);

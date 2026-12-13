@@ -3,8 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../missions/shared/mission_display_widgets.dart';
 import '../widgets/app_chrome.dart';

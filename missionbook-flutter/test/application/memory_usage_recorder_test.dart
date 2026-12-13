@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/memory/memory_service.dart';
-import 'package:mission_book/application/memory/memory_usage_recorder.dart';
-import 'package:mission_book/domain/repositories/memory_repository.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 
 class _UnusedRepository implements MemoryRepository {
   @override

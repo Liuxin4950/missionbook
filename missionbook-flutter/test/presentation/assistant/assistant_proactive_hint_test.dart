@@ -18,7 +18,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
-import 'package:mission_book/presentation/assistant/shared/assistant_proactive_hint_card.dart';
+import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 import '../../support/assistant_fakes.dart';
 

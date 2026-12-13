@@ -16,7 +16,7 @@ import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/attachments/attachment_coordinator.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
-import 'package:mission_book/data/local/memory_tombstone.dart';
+import 'package:mission_book/data/local/database_schema_helpers.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';

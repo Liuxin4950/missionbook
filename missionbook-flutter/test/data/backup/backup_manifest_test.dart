@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/backup/backup_scope.dart';
 import 'package:mission_book/data/backup/backup_manifest.dart';
 
 final _fingerprint = 'a' * 64;

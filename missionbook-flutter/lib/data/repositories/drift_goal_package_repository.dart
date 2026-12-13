@@ -4,7 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/entities/goal_entities.dart';
-import '../../domain/repositories/goal_package_repository.dart';
+import '../../domain/repositories/repositories.dart';
 import '../../domain/rules/goal_package_rules.dart';
 import '../local/app_database.dart';
 import 'drift_mission_repository.dart';

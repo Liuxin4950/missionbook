@@ -11,7 +11,7 @@ import 'package:mission_book/data/notifications/reminder_store.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
-import 'package:mission_book/domain/notifications/reminder_request.dart';
+import 'package:mission_book/domain/notifications/notification_models.dart';
 
 /// 记录全部分发动作，测试按幂等键断言“调度不重复、补发只一次”。
 class _FakeDispatcher implements NotificationDispatcher {

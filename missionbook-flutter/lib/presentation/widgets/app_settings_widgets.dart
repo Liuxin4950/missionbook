@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/layout/app_layout.dart';
 import '../../core/layout/ui_scale_scope.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
 /// 设置类页面的统一行：56 高、图标、标题、短说明与尾部动作。

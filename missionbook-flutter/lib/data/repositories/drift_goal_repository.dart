@@ -3,7 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 
 import '../../domain/entities/goal_entities.dart';
-import '../../domain/repositories/goal_repository.dart';
+import '../../domain/repositories/repositories.dart';
 import '../local/app_database.dart';
 
 /// 将业务对象与数据库行相互转换，执行目标的真实读写。

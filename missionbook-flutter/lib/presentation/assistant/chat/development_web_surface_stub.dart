@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import 'development_web_surface.dart' show DevelopmentWebSurfaceController;
 
 bool get developmentWebSurfaceSupported => false;

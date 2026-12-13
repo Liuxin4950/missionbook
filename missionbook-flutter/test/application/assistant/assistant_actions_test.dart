@@ -1,13 +1,13 @@
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'dart:convert';
 import 'package:mission_book/domain/entities/mission_entities.dart';
-import 'package:mission_book/domain/rules/execution_time_rules.dart';
+import 'package:mission_book/domain/rules/execution_event_rules.dart';
 import 'package:drift/native.dart';
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_goal_outline.dart';
-import 'package:mission_book/application/assistant/assistant_operation_result.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';

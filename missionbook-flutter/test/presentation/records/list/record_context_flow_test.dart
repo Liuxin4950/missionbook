@@ -1,4 +1,4 @@
-import 'package:mission_book/presentation/records/shared/material_record_source.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/application/memory/memory_service.dart';
@@ -15,7 +15,6 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/history/mission_history_page.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
 import 'package:mission_book/presentation/records/list/records_page.dart';
 import 'package:mission_book/presentation/missions/execution/execution_report_button.dart';
 

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/entities/goal_entities.dart';
-import '../../domain/repositories/goal_repository.dart';
+import '../../domain/repositories/repositories.dart';
 import 'goal_file_picker.dart';
 import 'goal_outline_parser.dart';
 import 'goal_package_import_service.dart';

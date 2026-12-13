@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/local/app_database.dart';
-import 'package:mission_book/data/local/memory_tombstone.dart';
+import 'package:mission_book/data/local/database_schema_helpers.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 
 /// v20 起“忘记”是彻底清除：正文、版本、派生行和相关回执都不能再读到原文。

@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../application/errors/user_error_message.dart';
 import '../../../application/missions/mission_service.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
+import '../../../domain/rules/execution_event_rules.dart';
 import '../../../domain/rules/mission_misc_rules.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/detail_pane.dart';
 import '../form/mission_form_page.dart';
+import 'mission_execution_display.dart';
 
 /// 列表与当前任务栏共用的阶段标记；固定图标盒，行高仍随文字自然增加。
 class MissionPhaseIcon extends StatelessWidget {
@@ -248,4 +253,213 @@ class _MissionRetryButtonState extends State<MissionRetryButton> {
           ),
           child: const Text('再次尝试'),
         );
+}
+
+/// 列表与当前任务栏共用的实时时长。只重绘当前标签，不每秒查库或写状态。
+/// 固定任务按计划窗口计时，自选任务从 START 推算；后台返回不补 Timer 次数。
+class MissionLiveStatus extends StatefulWidget {
+  const MissionLiveStatus({
+    super.key,
+    required this.phase,
+    required this.events,
+    this.schedule,
+    this.includePhase = true,
+    this.includeFocusLabel = true,
+    this.clock = DateTime.now,
+    this.maxLines,
+  });
+  final MissionPhase phase;
+  final List<ExecutionEvent> events;
+  final MissionScheduleRevision? schedule;
+  final bool includePhase;
+
+  /// 紧凑日程省略可视前缀，时长仍取自同一执行事件计算。
+  final bool includeFocusLabel;
+  final DateTime Function() clock;
+  final int? maxLines;
+  @override
+  State<MissionLiveStatus> createState() => _MissionLiveStatusState();
+}
+
+class _MissionLiveStatusState extends State<MissionLiveStatus>
+    with WidgetsBindingObserver {
+  Timer? _timer;
+  bool _appVisible = true;
+  bool _tickerEnabled = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appVisible = isAppVisible(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _configure();
+  }
+
+  @override
+  void didUpdateWidget(covariant MissionLiveStatus oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _configure();
+  }
+
+  void _configure() {
+    if (!_appVisible ||
+        !_tickerEnabled ||
+        widget.phase != MissionPhase.running) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    // 父列表重建不重置下一次刷新，否则高频通知可能让标签一直等不到下一秒。
+    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appVisible = isAppVisible(state);
+    _configure();
+    if (mounted && _appVisible) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final times = calculateExecutionTimes(
+      widget.events,
+      widget.clock().toUtc(),
+      schedule: widget.schedule,
+    );
+    return Text(
+      '${widget.includePhase ? '${phaseLabel(widget.phase)} · ' : ''}'
+      '${widget.includeFocusLabel ? '专注 ' : ''}'
+      '${focusDuration(times.focus)}${times.clockBehind ? ' · 请校时' : ''}',
+      style: Theme.of(context).textTheme.bodySmall,
+      maxLines: widget.maxLines,
+      overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
+    );
+  }
+}
+
+/// 页面共用的动作提交器。只管理等待、重试和查询结果，不另存一份任务阶段。
+/// 页面跳转必须等 execute 返回 true；保存失败不能提前进入下一页。
+class MissionActionController extends ChangeNotifier {
+  MissionActionController({required this.detail, required this.service});
+
+  MissionDetail detail;
+  final MissionService service;
+  bool busy = false;
+  bool stale = false;
+  String? error;
+  ExecutionCommand? pending;
+  MissionDetail? conflict;
+  bool _disposed = false;
+
+  bool get canAct => !busy && !stale && pending == null;
+  bool get locked => busy || pending != null;
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  ExecutionCommand prepare(
+    ExecutionEventType type, {
+    int? minutes,
+    String? reason,
+  }) => service.prepareExecution(
+    detail: detail,
+    type: type,
+    minutes: minutes,
+    reason: reason,
+  );
+
+  Future<bool> execute(ExecutionCommand command) async {
+    if (busy) return false;
+    pending = command;
+    busy = true;
+    error = null;
+    conflict = null;
+    _changed();
+    try {
+      await service.execute(command);
+      // 当前操作页自己重读。服务的广播还会让其他页面各自查询所需的数据；
+      // 两者共用数据库事实，不是把本页的 detail 直接复制给其他页面。
+      final latest = await service.findDetailAndReconcile(
+        missionId: detail.mission.id,
+      );
+      if (latest == null) throw const ExecutionConflict('任务不存在，请返回列表');
+      detail = latest;
+      pending = null;
+      stale = false;
+      return true;
+    } on ExecutionConflict catch (failure) {
+      pending = null;
+      stale = true;
+      error = failure.message;
+      try {
+        final active = await service.findActive();
+        for (final other in active) {
+          if (other.mission.id != detail.mission.id &&
+              other.phase == MissionPhase.running) {
+            conflict = other;
+            break;
+          }
+        }
+      } catch (_) {
+        // 附加查询失败不覆盖原来的动作冲突。
+      }
+    } on ArgumentError catch (failure) {
+      pending = null;
+      error = '${failure.message}';
+    } catch (failure, stack) {
+      debugPrint('执行动作失败：$failure\n$stack');
+      // 可能已提交但响应丢失。保留原编号，重试不会再延长一次或重复结束。
+      error = '保存未确认，请重试原操作，或重新读取状态；输入已保留。';
+    } finally {
+      busy = false;
+      _changed();
+    }
+    return false;
+  }
+
+  Future<bool> refresh() async {
+    if (busy) return false;
+    busy = true;
+    _changed();
+    try {
+      final latest = await service.findDetailAndReconcile(
+        missionId: detail.mission.id,
+      );
+      if (latest == null) throw StateError('任务不存在');
+      detail = latest;
+      pending = null;
+      stale = false;
+      conflict = null;
+      error = null;
+      return true;
+    } catch (_) {
+      error = '读取最新状态失败，请重试';
+    } finally {
+      busy = false;
+      _changed();
+    }
+    return false;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 }

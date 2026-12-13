@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart';
 
-import '../proactive_inbox_schema.dart';
+import '../database_schema_helpers.dart';
 
 @TableIndex.sql(
   'CREATE INDEX assistant_sessions_updated ON assistant_sessions(updated_at, id)',

@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../application/backup/backup_scope.dart';
+import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
 import '../speech/speech_model_store.dart';
 import 'backup_manifest.dart';

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/speech/sherpa_speech_engine.dart';
-import 'package:mission_book/data/speech/speech_model_store_base.dart';
+import 'package:mission_book/data/speech/local_speech_types.dart';
 
 void _testWorker(SendPort main) {
   final receive = ReceivePort();

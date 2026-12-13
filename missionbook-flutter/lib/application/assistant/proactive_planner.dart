@@ -1,10 +1,10 @@
 import 'dart:convert';
 
 import '../../domain/entities/proactive_inbox.dart';
-import '../../domain/rules/execution_time_rules.dart';
+import '../../domain/rules/execution_event_rules.dart';
 import '../goals/goal_service.dart';
 import '../missions/mission_service.dart';
-import 'unified_reader.dart';
+import 'assistant_ports.dart';
 
 /// 主动建议的生成结果；只有 `plan` 允许带草案 JSON。
 class ProactiveGenerationResult {

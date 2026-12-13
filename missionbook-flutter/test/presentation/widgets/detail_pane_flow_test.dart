@@ -32,7 +32,7 @@ import 'package:mission_book/presentation/me/me_page.dart';
 import 'package:mission_book/presentation/today/today_page.dart';
 import 'package:mission_book/presentation/goals/form/goal_form_page.dart';
 import 'package:mission_book/presentation/goals/form/goal_import_page.dart';
-import 'package:mission_book/domain/notifications/reminder_request.dart';
+import 'package:mission_book/domain/notifications/notification_models.dart';
 import '../../support/me_fakes.dart';
 
 /// Phase 2 验收闸口：右栏导航链（列表 → 详情 → 编辑 → 保存 → 返回）

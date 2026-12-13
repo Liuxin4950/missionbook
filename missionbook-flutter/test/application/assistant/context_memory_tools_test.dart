@@ -1,15 +1,14 @@
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
-import 'package:mission_book/application/assistant/assistant_prompt.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/application/assistant/context_tools.dart';
 import 'package:mission_book/application/memory/memory_service.dart';
-import 'package:mission_book/application/memory/memory_usage_recorder.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
-import 'package:mission_book/domain/repositories/memory_repository.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 
 class _Unused
     implements

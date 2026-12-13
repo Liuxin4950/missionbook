@@ -3,7 +3,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/lifecycle/close_resources.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/application/missions/planned_mission_scheduler.dart';
+import 'package:mission_book/application/missions/mission_schedulers.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 

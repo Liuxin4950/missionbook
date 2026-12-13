@@ -3,11 +3,14 @@ package chat.liuxin.mission_book
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.widget.RemoteViews
 import android.graphics.drawable.Icon
@@ -16,6 +19,38 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.Locale
 import java.util.concurrent.Executors
+
+/** 系统能力和应用授权分别查询；耗时的 Provider 调用由调用者放在后台线程。 */
+data class XiaomiFocusSupport(
+    val islandSupported: Boolean?,
+    val focusPermission: Boolean?,
+    val configured: Boolean,
+) {
+    val enabled: Boolean get() = islandSupported == true && focusPermission == true && configured
+
+    companion object {
+        fun read(context: Context): XiaomiFocusSupport {
+            val meta = context.packageManager.getApplicationInfo(
+                context.packageName, PackageManager.GET_META_DATA
+            ).metaData
+            val configured = !meta?.get("com.xiaomi.xms.APP_ID")?.toString().isNullOrBlank()
+            val protocol = Settings.System.getInt(context.contentResolver, "notification_focus_protocol", 0)
+            val supported: Boolean? = if (protocol < 3) false else try {
+                Class.forName("android.os.SystemProperties")
+                    .getDeclaredMethod("getBoolean", String::class.java, Boolean::class.javaPrimitiveType)
+                    .invoke(null, "persist.sys.feature.island", false) as Boolean
+            } catch (_: Exception) { null }
+            val permission: Boolean? = if (protocol == 0) false else try {
+                context.contentResolver.call(
+                    Uri.parse("content://miui.statusbar.notification.public"),
+                    "canShowFocus", null,
+                    Bundle().apply { putString("package", context.packageName) }
+                )?.getBoolean("canShowFocus", false)
+            } catch (_: Exception) { null }
+            return XiaomiFocusSupport(supported, permission, configured)
+        }
+    }
+}
 
 /** 只负责系统通知内容布局；动作、身份和事实写入仍由原通知插件与 Dart 工作流处理。 */
 object NotificationAppearance {

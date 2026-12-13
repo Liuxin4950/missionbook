@@ -8,7 +8,7 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
-import 'package:mission_book/domain/rules/execution_time_rules.dart';
+import 'package:mission_book/domain/rules/execution_event_rules.dart';
 
 class _ReadTrackingRepository extends DriftMissionRepository {
   _ReadTrackingRepository(super.database, {required super.clock});

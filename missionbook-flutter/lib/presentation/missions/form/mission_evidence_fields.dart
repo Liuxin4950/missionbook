@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../../../domain/entities/mission_entities.dart';
 import 'mission_schedule_fields.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 
 /// 任务材料要求输入区。只管理日历展开；草稿值由父页面持有并统一保存。
 class MissionEvidenceFields extends StatefulWidget {

@@ -1,6 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/assistant/proactive_inbox_store.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/assistant/proactive_orchestrator.dart';
 import 'package:mission_book/application/assistant/proactive_planner.dart';
 import 'package:mission_book/application/goals/goal_service.dart';

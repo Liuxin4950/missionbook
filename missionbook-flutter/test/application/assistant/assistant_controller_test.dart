@@ -3,7 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:mission_book/application/assistant/assistant_attachment.dart';
+import 'package:mission_book/application/assistant/assistant_media.dart';
 
 import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
-import 'package:mission_book/application/assistant/assistant_conversation_store.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/assistant/development_model_sync.dart';
 import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/application/goals/goal_service.dart';

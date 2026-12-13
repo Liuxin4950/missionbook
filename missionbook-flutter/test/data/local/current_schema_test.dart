@@ -3,7 +3,7 @@ import 'package:drift/native.dart';
 import 'package:drift_dev/api/migrations_native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/local/app_database.dart';
-import 'package:mission_book/data/local/proactive_inbox_schema.dart';
+import 'package:mission_book/data/local/database_schema_helpers.dart';
 
 const _time = 1792713600000;
 

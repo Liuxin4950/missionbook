@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:mission_book/presentation/widgets/app_segmented_control.dart';
+import 'package:mission_book/presentation/widgets/app_inputs.dart';
 
 void main() {
   testWidgets('分类共享同一背景块，点击与快速反向选择均从当前位置连续移动', (tester) async {

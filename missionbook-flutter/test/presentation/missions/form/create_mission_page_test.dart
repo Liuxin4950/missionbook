@@ -9,7 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/domain/repositories/mission_repository.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:mission_book/presentation/missions/form/mission_form_page.dart';
 
 // UTC 仍是 12 月 31 日，上海已跨年；默认日期测试不依赖运行当天。

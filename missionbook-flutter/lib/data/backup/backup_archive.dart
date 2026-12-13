@@ -5,7 +5,7 @@ import 'package:archive/archive.dart';
 
 import '../../application/attachments/attachment_file_service.dart';
 import '../../application/backup/backup_service.dart';
-import '../speech/speech_model_store_base.dart';
+import '../speech/local_speech_types.dart';
 import 'backup_writer.dart';
 import 'local_resources_base.dart';
 

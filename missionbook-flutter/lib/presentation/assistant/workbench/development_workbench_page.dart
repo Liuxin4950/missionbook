@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_workbench.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_top_bar.dart';

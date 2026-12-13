@@ -5,7 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../../../domain/rules/mission_misc_rules.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_expansion.dart';

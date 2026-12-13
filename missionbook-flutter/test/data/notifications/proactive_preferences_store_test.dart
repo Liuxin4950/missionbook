@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/notifications/proactive_preferences.dart';
+import 'package:mission_book/application/notifications/proactive_notifications.dart';
 import 'package:mission_book/data/notifications/proactive_preferences_store.dart';
 
 void main() {

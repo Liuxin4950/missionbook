@@ -1,10 +1,73 @@
 import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/colors.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
-import '../../../domain/rules/execution_time_rules.dart';
+import '../../../domain/rules/execution_event_rules.dart';
+import '../../widgets/app_sheets.dart';
+import '../shared/mission_display_widgets.dart';
+
+/// 日时间轴和整周课表共用真实冲突明细，包括被筛选隐藏的另一项任务。
+Future<void> showTimetableConflicts(
+  BuildContext context, {
+  required List<({DateTime day, TimetableDay layout})> days,
+  required ValueChanged<String> onOpen,
+  TimetableSlot? selected,
+}) async {
+  final target = await showAdaptiveSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * .65,
+        child: ListView(
+          padding: const EdgeInsets.all(AppMetrics.spaceXxl),
+          children: [
+            Text('计划时间冲突', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: AppMetrics.spaceSm),
+            const Text('以下计划时段重叠，点击任务查看或调整。'),
+            for (final entry in days)
+              if (entry.layout.conflicts.isNotEmpty) ...[
+                const SizedBox(height: AppMetrics.spaceLg),
+                Text(
+                  timetableDateKey(entry.day),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                for (final conflict
+                    in selected?.conflicts ?? entry.layout.conflicts) ...[
+                  const SizedBox(height: AppMetrics.spaceMd),
+                  Text(
+                    '${timetableClock(conflict.start)}–${timetableClock(conflict.end)}'
+                    ' · 重叠 ${(conflict.end - conflict.start).ceil()} 分钟',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodyMedium?.copyWith(color: context.appColors.error),
+                  ),
+                  for (final slot in [conflict.first, conflict.second])
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(slot.detail.mission.title),
+                      subtitle: Text(
+                        '${slot.timeLabel} · ${phaseLabel(slot.detail.phase)}'
+                        '${entry.layout.slots.any((item) => item.id == slot.id) ? '' : ' · 已被筛选隐藏'}',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.pop(context, slot.id),
+                    ),
+                  const Divider(),
+                ],
+              ],
+          ],
+        ),
+      ),
+    ),
+  );
+  if (target != null && context.mounted) onOpen(target);
+}
 
 // 同一时间轴不能混用各任务的钟面时间；默认时区由领域统一定义。
 
@@ -351,3 +414,77 @@ ScheduledMission _scheduled(MissionDetail detail) => ScheduledMission(
   phase: detail.phase,
   events: detail.events,
 );
+
+/// 只取日历字段，使用 UTC 做日历加减，避免设备时区和夏令时改变周界。
+DateTime timetableWeekStart(DateTime day) =>
+    DateTime.utc(day.year, day.month, day.day - day.weekday + 1);
+
+const timetableWeekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+class WeekTimetableDay {
+  const WeekTimetableDay(this.date, this.layout, this.other);
+  final DateTime date;
+  final TimetableDay layout;
+  final List<MissionDetail> other;
+  bool get supported => date.year >= 1 && date.year <= 9999;
+}
+
+/// 七天使用同一个任务快照；先收窄区间，再逐日裁切，隐藏任务仍参与冲突检测。
+class TimetableWeek {
+  TimetableWeek.build(
+    List<MissionDetail> records,
+    DateTime anchor, {
+    required DateTime now,
+    required bool Function(MissionDetail) visible,
+  }) : start = timetableWeekStart(anchor) {
+    final until = DateTime.utc(start.year, start.month, start.day + 7);
+    final source = records
+        .where((detail) => timetableOverlapsRange(detail, start, until, now))
+        .toList();
+    days = [
+      for (var offset = 0; offset < 7; offset++)
+        for (final date in [
+          DateTime.utc(start.year, start.month, start.day + offset),
+        ])
+          WeekTimetableDay(
+            date,
+            TimetableDay.build(source, date, now: now, visible: visible),
+            source
+                .where(
+                  (detail) =>
+                      visible(detail) &&
+                      detail.schedule.scheduledDate == timetableDateKey(date) &&
+                      (detail.schedule.fixedStartAt == null ||
+                          detail.phase == MissionPhase.cancelled),
+                )
+                .toList(),
+          ),
+    ];
+  }
+
+  final DateTime start;
+  late final List<WeekTimetableDay> days;
+}
+
+/// 同一天的重叠安排合并成可展开入口；不把窄列再拆成无法阅读的子列。
+/// 分组只影响呈现，真实冲突仍由 TimetableDay 判断，实际执行不冒充计划冲突。
+class WeekTimetableBlock {
+  WeekTimetableBlock(this.slots);
+  final List<TimetableSlot> slots;
+  double get start => slots.first.start;
+  double get end => slots.fold(start, (end, slot) => math.max(end, slot.end));
+  bool get hasConflict => slots.any((slot) => slot.conflicts.isNotEmpty);
+}
+
+List<WeekTimetableBlock> weekTimetableBlocks(List<TimetableSlot> slots) {
+  final sorted = [...slots]..sort((a, b) => a.start.compareTo(b.start));
+  final blocks = <WeekTimetableBlock>[];
+  for (final slot in sorted) {
+    if (blocks.isEmpty || slot.start >= blocks.last.end) {
+      blocks.add(WeekTimetableBlock([slot]));
+    } else {
+      blocks.last.slots.add(slot);
+    }
+  }
+  return blocks;
+}

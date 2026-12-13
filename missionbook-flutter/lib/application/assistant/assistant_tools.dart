@@ -13,11 +13,10 @@ import '../../domain/entities/goal_entities.dart';
 import '../../domain/entities/record_entities.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import '../goals/goal_service.dart';
-import 'unified_reader.dart';
+import 'assistant_ports.dart';
 import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
 import 'assistant_goal_outline.dart';
-import 'assistant_operation_result.dart';
 import 'assistant_tool_result.dart';
 import '../missions/mission_service.dart';
 

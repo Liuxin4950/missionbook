@@ -1,5 +1,5 @@
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
-import 'package:mission_book/domain/entities/analysis_scope.dart';
+import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:drift/native.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
@@ -15,7 +15,7 @@ import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:mission_book/core/theme/app_metrics.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
@@ -25,7 +25,7 @@ import 'package:mission_book/data/web/web_settings_store.dart';
 import 'package:mission_book/presentation/records/settings/memory_page.dart';
 import 'package:mission_book/presentation/records/settings/web_settings_page.dart';
 import 'package:mission_book/presentation/records/analysis/analysis_settings_page.dart';
-import 'package:mission_book/presentation/records/shared/record_scope.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/presentation/widgets/app_top_bar.dart';
 import 'package:mission_book/presentation/widgets/app_chrome.dart';
 

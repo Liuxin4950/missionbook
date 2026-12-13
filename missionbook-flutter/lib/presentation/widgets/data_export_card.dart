@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../../application/assistant/assistant_conversation_store.dart';
-import '../../application/backup/backup_scope.dart' hide AssistantScope;
+import '../../application/assistant/assistant_ports.dart';
+import '../../application/backup/backup_models.dart' hide AssistantScope;
 import '../../application/backup/backup_service.dart';
 import '../../application/settings/device_settings_ports.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../assistant/entry/assistant_scope.dart';
 import '../me/backup_scope_page.dart';

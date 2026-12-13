@@ -5,7 +5,7 @@ import 'package:drift/native.dart';
 import 'package:drift_dev/api/migrations_native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/local/app_database.dart';
-import 'package:mission_book/data/local/proactive_inbox_schema.dart';
+import 'package:mission_book/data/local/database_schema_helpers.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// v20 库里没有 proactive_inbox；v21 迁移只增量建表与索引，并保留全部业务数据。

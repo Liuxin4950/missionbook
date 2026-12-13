@@ -1,21 +1,20 @@
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/analysis_scope.dart';
+import '../../../domain/entities/record_entities.dart';
 import '../../../domain/entities/goal_entities.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../widgets/app_sheets.dart';
-import '../../widgets/app_empty_state.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
-import '../../widgets/app_search_field.dart';
-import '../shared/record_scope.dart';
+import '../../widgets/app_inputs.dart';
+import '../shared/record_shared.dart';
 import 'package:uuid/uuid.dart';
 import '../../widgets/app_date_picker.dart';
-import '../../widgets/app_dropdown_form_field.dart';
 import '../../widgets/app_expansion.dart';
 import '../../../application/errors/user_error_message.dart';
 

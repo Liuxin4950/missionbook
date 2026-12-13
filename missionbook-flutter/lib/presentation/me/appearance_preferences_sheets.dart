@@ -3,11 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../application/settings/appearance_settings.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../widgets/adaptive_columns.dart';
 import '../widgets/app_expansion.dart';
-import '../widgets/app_segmented_control.dart';
+import '../widgets/app_inputs.dart';
 
 /// 动效强度和页面风格共用的预览、选择与错误反馈布局。
 class MotionSettingsPanel extends StatelessWidget {

@@ -3,16 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_metrics.dart';
-import '../../../core/theme/app_typography.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_chrome.dart';
 import '../shared/mission_display_widgets.dart';
-import 'timetable_conflicts.dart';
 import 'timetable_layout.dart';
-import 'week_timetable_layout.dart';
 
 /// 七天始终等分实际内容宽度；页面负责纵向滚动，不建立内部滚动窗口。
 class MissionWeekTimetable extends StatefulWidget {

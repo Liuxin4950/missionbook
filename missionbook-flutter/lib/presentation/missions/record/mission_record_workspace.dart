@@ -1,10 +1,10 @@
-import '../../../core/theme/app_motion.dart';
-import '../../../domain/entities/analysis_scope.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../../domain/entities/record_entities.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../../records/analysis/analysis_panel.dart';
 import '../../assistant/entry/assistant_scope.dart';
 import '../execution/execution_report_button.dart';
-import '../../records/shared/record_scope.dart';
+import '../../records/shared/record_shared.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -13,10 +13,9 @@ import '../../widgets/app_expansion.dart';
 import '../../widgets/detail_pane.dart';
 
 import '../../../application/missions/mission_service.dart';
-import '../../../core/theme/app_metrics.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
-import '../../../domain/rules/execution_time_rules.dart';
+import '../../../domain/rules/execution_event_rules.dart';
 import '../../widgets/app_top_bar.dart';
 import '../shared/mission_execution_display.dart';
 import '../shared/mission_display_widgets.dart';

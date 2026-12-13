@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/usage/app_usage_service.dart';
 import 'package:mission_book/domain/entities/app_usage.dart';
-import 'package:mission_book/domain/repositories/app_usage_repository.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 
 class _RecordingUsageRepository implements AppUsageRepository {
   AppUsageQuery? last;

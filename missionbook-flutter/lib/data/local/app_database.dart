@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
-import 'sqlite_errors.dart';
+import 'database_schema_helpers.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'tables/mission_tables.dart';
@@ -10,9 +10,6 @@ import 'tables/goal_tables.dart';
 import 'tables/assistant_tables.dart';
 import 'tables/record_analysis_tables.dart';
 import 'tables/memory_tables.dart';
-import 'memory_tombstone.dart';
-import 'analysis_triggers.dart';
-import 'proactive_inbox_schema.dart';
 
 part 'app_database.g.dart';
 

@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../../application/goals/goal_service.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
 import '../../widgets/app_sheets.dart';
-import '../../widgets/app_text_field.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/detail_pane.dart';

@@ -1,9 +1,8 @@
 import 'dart:typed_data';
 
-import 'backup_manifest.dart';
+import 'backup_models.dart';
 
 import '../settings/device_settings_ports.dart';
-import 'backup_scope.dart';
 
 /// 可勾选的本机资源。业务数据与材料原件是恢复必需的整体，始终一起导出，
 /// 因此不在此列；这里只表达用户可以选择要不要带走的部分。

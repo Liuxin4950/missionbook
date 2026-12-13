@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../../domain/entities/app_usage.dart';
-import '../../domain/repositories/app_usage_repository.dart';
+import '../../domain/repositories/repositories.dart';
 
 /// 应用使用查询入口：先核对感知开关与系统授权，再读取本机日志。
 class AppUsageService {

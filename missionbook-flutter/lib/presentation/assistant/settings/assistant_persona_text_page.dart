@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../../application/assistant/assistant_settings.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';

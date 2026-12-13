@@ -1,12 +1,12 @@
-import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_sheets.dart';
-import '../../attachments/attachment_image_loader.dart';
-import '../../../domain/entities/analysis_scope.dart';
+import '../../attachments/attachment_image_widgets.dart';
+import '../../../domain/entities/record_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../shared/mission_display_widgets.dart';
 import '../../records/analysis/analysis_panel.dart';
 import '../execution/execution_report_button.dart';
-import '../../records/shared/record_scope.dart';
+import '../../records/shared/record_shared.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_content.dart';
 import 'dart:async';
 import 'package:timezone/timezone.dart' as tz;
@@ -20,14 +20,12 @@ import '../../widgets/detail_pane.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../widgets/app_top_bar.dart';
 import '../form/mission_form_page.dart';
-import '../shared/mission_action_controller.dart';
 import '../shared/mission_execution_display.dart';
 import '../execution/mission_execution_page.dart';
 import '../record/mission_record_workspace.dart';
 import '../shared/mission_review_section.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../evidence/mission_evidence_section.dart';
-import '../../../core/theme/app_metrics.dart';
 
 // 入口意图与任务阶段分开：同一已结束任务，从任务列表读详情，从历史读执行记录。
 enum _MissionPageEntry { task, executionDetails, historyRecord, recordDetails }

@@ -1,7 +1,7 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_metrics.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 
 /// 渲染 `user-questions/request` 并收集 [QuestionAnswer] 的提问卡。

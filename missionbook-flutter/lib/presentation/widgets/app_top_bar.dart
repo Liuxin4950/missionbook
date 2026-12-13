@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import 'detail_pane.dart';
 import 'app_chrome.dart';
 

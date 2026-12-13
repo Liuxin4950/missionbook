@@ -5,10 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
-import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
-import '../../core/theme/app_typography.dart';
 import 'android_permission_gateway.dart';
 import 'onboarding_scene.dart';
 import 'onboarding_permission_step.dart';

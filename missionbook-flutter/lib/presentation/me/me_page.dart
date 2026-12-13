@@ -1,4 +1,3 @@
-import '../../core/theme/app_motion.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -11,24 +10,68 @@ import '../../application/missions/mission_service.dart';
 import '../../application/notifications/app_notification_service.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../application/usage/app_usage_service.dart';
-import '../../domain/entities/app_usage.dart';
-import 'app_usage_page.dart';
 import '../../core/layout/app_layout.dart';
-import '../../core/theme/app_metrics.dart';
+import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
+import '../../domain/entities/app_usage.dart';
 import '../../domain/entities/execution_entities.dart';
-import '../../domain/entities/mission_entities.dart';
 import '../../domain/entities/goal_entities.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../../domain/rules/execution_event_rules.dart';
 import '../goals/detail/goal_detail_page.dart';
 import '../missions/record/mission_record_workspace.dart';
 import '../today/today_page.dart';
 import '../widgets/adaptive_columns.dart';
-import '../widgets/app_sheets.dart';
 import '../widgets/app_chrome.dart';
-import '../widgets/app_text_field.dart';
+import '../widgets/app_inputs.dart';
+import '../widgets/app_sheets.dart';
 import '../widgets/detail_pane.dart';
+import 'app_usage_page.dart';
 import 'settings_page.dart';
-import 'me_activity_display.dart';
+
+/// 活跃周的界面标签；日期本身由领域汇总提供。
+extension MissionActivityDayLabels on MissionActivityDay {
+  String get weekdayLabel => switch (date.weekday) {
+    DateTime.monday => '一',
+    DateTime.tuesday => '二',
+    DateTime.wednesday => '三',
+    DateTime.thursday => '四',
+    DateTime.friday => '五',
+    DateTime.saturday => '六',
+    DateTime.sunday => '日',
+    _ => '',
+  };
+
+  String get accessibleDateLabel => '${date.month}月${date.day}日';
+}
+
+String activityDurationLabel(int minutes) {
+  final hours = minutes ~/ 60;
+  final remainder = minutes % 60;
+  if (hours == 0) return '$remainder 分钟';
+  if (remainder == 0) return '$hours 小时';
+  return '$hours 小时 $remainder 分钟';
+}
+
+String activityRecordDateLabel(MissionDetail mission) {
+  final value =
+      mission.effectiveOccurrenceDate ?? mission.schedule.scheduledDate;
+  final fields = value.split('-');
+  if (fields.length != 3) return value;
+  return '${int.parse(fields[1])}/${int.parse(fields[2])}';
+}
+
+int activityFocusMinutes(MissionDetail mission) {
+  final end = mission.events
+      .where((event) => event.type == ExecutionEventType.end)
+      .lastOrNull;
+  if (end == null) return 0;
+  return calculateExecutionTimes(
+    mission.events,
+    end.occurredAt,
+    schedule: mission.schedule,
+  ).focus.inMinutes;
+}
 
 /// 个人页读取本机资料与真实记录；权限、提醒和备份集中到右上角设置。
 class MePage extends StatefulWidget {

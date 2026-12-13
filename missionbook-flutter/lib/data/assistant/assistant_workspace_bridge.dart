@@ -5,9 +5,8 @@ import 'package:agent_core/agent_core.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../application/assistant/assistant_attachment.dart';
+import '../../application/assistant/assistant_media.dart';
 import '../../application/assistant/assistant_controller.dart';
-import '../../application/assistant/assistant_record_handoff.dart';
 import '../../application/assistant/assistant_schedule.dart';
 import '../../application/assistant/assistant_speech.dart';
 import '../../application/assistant/assistant_supervision.dart';

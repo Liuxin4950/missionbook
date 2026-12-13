@@ -1,9 +1,9 @@
-import '../../../core/theme/app_motion.dart';
+import '../../../core/theme/app_tokens.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../widgets/app_empty_state.dart';
+import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/adaptive_columns.dart';
 import '../../widgets/detail_pane.dart';
@@ -11,15 +11,13 @@ import '../../widgets/detail_pane.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../core/layout/app_layout.dart';
-import '../../../core/theme/app_metrics.dart';
-import '../../widgets/app_segmented_control.dart';
+import '../../widgets/app_inputs.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
 import '../detail/goal_detail_page.dart';
 import '../form/goal_form_page.dart';
 import '../outline/goal_outline_section.dart';
-import '../shared/goal_record_summary.dart';
-import '../shared/goal_status_display.dart';
+import '../shared/goal_shared.dart';
 import '../form/goal_import_page.dart';
 
 /// 目标导航页：读取正式目标、创建目标并进入详情。

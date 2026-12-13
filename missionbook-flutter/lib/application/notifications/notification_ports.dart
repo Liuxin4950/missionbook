@@ -1,9 +1,8 @@
 import 'dart:async';
 
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/notifications/proactive_notification.dart';
-import '../../domain/notifications/reminder_request.dart';
-import '../../domain/rules/execution_time_rules.dart';
+import '../../domain/notifications/notification_models.dart';
+import '../../domain/rules/execution_event_rules.dart';
 
 /// 主动助手系统通知端口：平台实现只负责呈现与撤销，不含投递策略。
 abstract interface class ProactiveNotificationPort {
