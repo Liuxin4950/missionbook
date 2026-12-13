@@ -1,0 +1,115 @@
+# 助手与总结架构
+
+> Flutter 客户端的目标督促与规划助手：组装上下文、驱动模型与工具、提交会话，并维护长期记忆与执行总结。
+
+## 目录
+
+| 文档 | 内容 |
+|---|---|
+| [上下文与工具预算.md](上下文与工具预算.md) | 上下文组装来源与裁剪、token/工具预算、模型目录与超限降级 |
+| [执行工具与会话提交.md](执行工具与会话提交.md) | 工具注册与准备-执行-结果链路、会话生命周期、提交持久化与失败恢复 |
+| [主动规划与表达策略.md](主动规划与表达策略.md) | 主动编排/规划器触发条件、规划范围、表达风格与用户画像 |
+| [长期记忆.md](长期记忆.md) | 五层记忆的写入、检索、淘汰、存储表与总结关系 |
+
+## 模块职责
+
+- **负责**：助手对话主流程（上下文组装 → 模型请求 → 工具执行 → 会话提交 → 记忆/总结）、主动规划与提醒编排、长期记忆的存取与注入、开发模式（DSH）会话与工作台、助手设置与模型目录。
+- **不负责**：任务/目标/记录的领域规则与事务持久（属 `mission`/`goal`/`record` 服务）、模型协议编解码与 Agent 主循环、会话日志的 SQLite 细节（属 `data/` 层）。
+- **边界**：应用层（`application/assistant`）装配 `agent_core` 的 `AgentRuntime`/`AgentSession`，所有业务写入统一调用 `MissionService`/`GoalService`/`RecordService`，不由模型直接改库；记忆与总结分别走 `MemoryService` 与 `AnalysisService`；`agent_core` 与 `dsh_client` 两本地内核包详见[智能体内核](../智能体内核/README.md)。
+- **涉及端**：Flutter 移动端/桌面端，另含 Windows 悬浮小窗；后端为本地 SQLite（Drift）。
+
+## 文件地图
+
+### 应用层 — 助手核心（`lib/application/assistant/`）
+
+| 文件 | 职责 |
+|---|---|
+| [assistant_controller.dart](../../../missionbook-flutter/lib/application/assistant/assistant_controller.dart) | 主控制器：持有状态与生命周期，委派会话/配置/操作/模型网关四个子职责 |
+| [assistant_sessions.dart](../../../missionbook-flutter/lib/application/assistant/assistant_sessions.dart) | 会话打开/发送/分支、上下文注入、记忆刷新、提交入口 |
+| [assistant_configuration.dart](../../../missionbook-flutter/lib/application/assistant/assistant_configuration.dart) | 服务与模型目录保存/删除、凭据轮换、运行时重建 |
+| [assistant_model_gateway.dart](../../../missionbook-flutter/lib/application/assistant/assistant_model_gateway.dart) | 独立分析/摘要/连接测试请求与输入预算检查 |
+| [assistant_operations.dart](../../../missionbook-flutter/lib/application/assistant/assistant_operations.dart) | 工具授权、提案编辑/确认/取消、未知结果核对 |
+| [assistant_ports.dart](../../../missionbook-flutter/lib/application/assistant/assistant_ports.dart) | 端口契约（会话/主动待办/统一读取）与主提示词 `buildAssistantSystemPrompt` |
+| [assistant_settings.dart](../../../missionbook-flutter/lib/application/assistant/assistant_settings.dart) | 权限模式、角色/风格/画像 `AssistantPersona`、设置存取接口 |
+| [assistant_provider_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_provider_catalog.dart) | `ProviderConfig`/`ProviderModel`/`ProviderCatalog`/`ModelSelection` 与配置编译 |
+| [assistant_model_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_model_catalog.dart) | 从自定义服务拉取模型编号列表 |
+| [assistant_recent_conversations.dart](../../../missionbook-flutter/lib/application/assistant/assistant_recent_conversations.dart) | 「接续近期会话」摘要的采集、生成与失效清理 |
+| [assistant_media.dart](../../../missionbook-flutter/lib/application/assistant/assistant_media.dart) | 会话附件选择、压缩与头像缩略图 |
+| [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) | 语音转写，只产出文字交给控制器 |
+| [assistant_supervision.dart](../../../missionbook-flutter/lib/application/assistant/assistant_supervision.dart) | 按前台使用与当前排期决定是否开口提醒（不写业务） |
+| [proactive_orchestrator.dart](../../../missionbook-flutter/lib/application/assistant/proactive_orchestrator.dart) | 主动待办入箱、串行消费、退避重试、孤儿/过期清理 |
+| [proactive_planner.dart](../../../missionbook-flutter/lib/application/assistant/proactive_planner.dart) | 只读事实驱动的 headless 建议/草案生成与严格 JSON 校验 |
+| [user_planning_profile.dart](../../../missionbook-flutter/lib/application/assistant/user_planning_profile.dart) | 近 14 天执行容量画像 + 记忆上下文聚合（纯读） |
+
+### 应用层 — 工具与规划（`lib/application/assistant/`）
+
+| 文件 | 职责 |
+|---|---|
+| [assistant_tools.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tools.dart) | `AssistantTools` 装配器：准备/校验/执行/恢复四类职责的入口 |
+| [assistant_tool_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_catalog.dart) | 正式工具的名称、Schema 与处理函数注册 |
+| [assistant_tool_preparation.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_preparation.dart) | 参数校验、原任务快照、计划预览与 END basis 早期检查 |
+| [assistant_tool_execution.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_execution.dart) | 业务写入调用、幂等回执读取与 `recoverOutcome` |
+| [assistant_tool_queries.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_queries.dart) | 只读查询工具实现与结果摘要 |
+| [assistant_tool_result.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_result.dart) | 结果格式化（时刻白名单转本地时区、`bounded()` 截断） |
+| [context_tools.dart](../../../missionbook-flutter/lib/application/assistant/context_tools.dart) | 记录/记忆/分析/联网/用量等扩展工具及其写保护 |
+| [assistant_schedule.dart](../../../missionbook-flutter/lib/application/assistant/assistant_schedule.dart) | 计划 Schema、校验、草案→任务提案转换、冲突预览 |
+| [assistant_planning_scope.dart](../../../missionbook-flutter/lib/application/assistant/assistant_planning_scope.dart) | 规划范围（目标/节点/模式/日期窗口）计算 |
+| [assistant_goal_outline.dart](../../../missionbook-flutter/lib/application/assistant/assistant_goal_outline.dart) | 目标大纲到原子导入请求的转换 |
+
+### 应用层 — 开发模式（DSH，`lib/application/assistant/development_*`）
+
+| 文件 | 职责 |
+|---|---|
+| [development_mode_controller.dart](../../../missionbook-flutter/lib/application/assistant/development_mode_controller.dart) | 开发会话主状态：环境安装、连接、审批、工具结果 |
+| [development_mode_controller_model_sync.dart](../../../missionbook-flutter/lib/application/assistant/development_mode_controller_model_sync.dart) / [development_model_sync.dart](../../../missionbook-flutter/lib/application/assistant/development_model_sync.dart) | 共享模型目录/Provider/凭据同步到开发模式 |
+| [development_runtime.dart](../../../missionbook-flutter/lib/application/assistant/development_runtime.dart) | 本机 Linux/原生运行后端抽象 |
+| [development_session_features.dart](../../../missionbook-flutter/lib/application/assistant/development_session_features.dart) / [development_workbench.dart](../../../missionbook-flutter/lib/application/assistant/development_workbench.dart) | `/` 指令、技能来源与工作台快照 |
+| [development_compatibility.dart](../../../missionbook-flutter/lib/application/assistant/development_compatibility.dart) | DSH 版本兼容判定与降级 |
+
+### 记忆与总结应用层（`lib/application/memory/`、`lib/application/analysis/`）
+
+| 文件 | 职责 |
+|---|---|
+| [memory_service.dart](../../../missionbook-flutter/lib/application/memory/memory_service.dart) | `MemoryService` 仓储门面、`MemoryUsageRecorder` 注入计数、抽取开关接口 |
+| [memory_context.dart](../../../missionbook-flutter/lib/application/memory/memory_context.dart) | `MemoryContextAssembler` 五层记忆按 token 预算装配注入块 |
+| [analysis_service.dart](../../../missionbook-flutter/lib/application/analysis/analysis_service.dart) | 分层自动总结队列：任务/目标/记忆抽取/反思考 |
+| [analysis_preferences.dart](../../../missionbook-flutter/lib/application/analysis/analysis_preferences.dart) | 自动总结层级偏好 |
+
+### 数据层（`lib/data/`）
+
+| 文件 | 职责 |
+|---|---|
+| [drift_session_store.dart](../../../missionbook-flutter/lib/data/assistant/drift_session_store.dart) | `AssistantConversationStore` 实现：会话索引、记录追加、摘要缓存 |
+| [drift_unified_reader.dart](../../../missionbook-flutter/lib/data/assistant/drift_unified_reader.dart) / [drift_assistant_reader.dart](../../../missionbook-flutter/lib/data/assistant/drift_assistant_reader.dart) | `UnifiedReader` 实现（目标/任务/日程/记录读取） |
+| [drift_proactive_inbox_store.dart](../../../missionbook-flutter/lib/data/assistant/drift_proactive_inbox_store.dart) | `ProactiveInboxStore` 实现 |
+| [assistant_settings_store.dart](../../../missionbook-flutter/lib/data/assistant/assistant_settings_store.dart) | 设置、目录与凭据的安全存储 |
+| [drift_memory_repository.dart](../../../missionbook-flutter/lib/data/repositories/drift_memory_repository.dart) | `MemoryRepository` 唯一写入入口与打分检索 |
+| [drift_memory_settings_store.dart](../../../missionbook-flutter/lib/data/memory/drift_memory_settings_store.dart) | 记忆抽取开关存取 |
+| [memory_tables.dart](../../../missionbook-flutter/lib/data/local/tables/memory_tables.dart) / [assistant_tables.dart](../../../missionbook-flutter/lib/data/local/tables/assistant_tables.dart) | 记忆表、会话表、操作回执表、主动待办表定义 |
+| [drift_analysis_store.dart](../../../missionbook-flutter/lib/data/analysis/drift_analysis_store.dart) | 分析任务队列与结果持久化 |
+
+### 表现层（`lib/presentation/assistant/`）
+
+| 目录 | 职责 |
+|---|---|
+| [chat/](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_page.dart) | 主聊天页、输入区、上下文面板、消息气泡、开发模式视图与工具摘要 |
+| [entry/](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) | 助手入口与统一右栏路由 `AssistantScope` |
+| [operations/](../../../missionbook-flutter/lib/presentation/assistant/operations/assistant_operation_card.dart) | 工具操作卡、计划卡、大纲编辑器、提案编辑与结果展示 |
+| [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑、语音、主动提醒、开发模式设置 |
+| [shared/](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_turn_content.dart) | Markdown/代码块/图表/流程图/公式/思考、会话列表等复用组件 |
+| [desktop/](../../../missionbook-flutter/lib/presentation/assistant/desktop/windows_assistant_overlay.dart) | Windows 悬浮小窗聊天 |
+| [workbench/](../../../missionbook-flutter/lib/presentation/assistant/workbench/development_workbench_page.dart) | 开发工作台（插件开关与当前会话技能） |
+
+## 数据流概览
+
+```text
+用户输入
+  → 会话上下文替换（宿主时间/引用/规划窗口 → 引用任务方案 → 记忆块 → 首轮近期摘要）
+  → AgentRuntime 发起模型请求（systemPrompt + 历史 + 工具定义）
+  → 模型返回文本 / 工具调用
+     → 工具：prepare（快照/校验/预览）→ 按权限确认 → execute（业务服务 + 幂等回执）→ 结果 bounded()
+     → 结果写回会话记录（message_added / tool_execution_started / turn_ended）
+  → 会话提交：SessionState 暂存分支校验 → DriftSessionStore.append → 公布新状态
+  → 记忆/总结：MemoryContextAssembler 注入；AnalysisService 分层总结 + 抽取记忆
+  → UI 快照刷新（transcript / 操作卡 / 会话列表）
+```

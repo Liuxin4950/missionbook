@@ -1,40 +1,33 @@
- MissionBook 后端架构
+# 项目架构
+
+> MissionBook 是本地优先的个人目标与任务执行应用：Flutter 跨端客户端持有全部业务事实，Spring Boot 后端提供可选的软件更新与任务同步，Vue 官网是独立静态产品站点。
+
+跨模块领域概念先读[术语](术语.md)。
 
 ## 模块导航
 
-| 领域 | 入口 | 状态 |
+| 领域 | 模块 | 职责 |
 | --- | --- | --- |
-| 设计 | [分期实施方案](设计/分期实施方案.md) | 2026-11-28 需求与实施提案，尚未实现 |
-| 工程 | [工程组织与开发约定](工程/README.md) | 当前模块边界、依赖与包名 |
-| 父工程 | [依赖与构建](../pom.xml) | 聚合子模块，统一 Spring Boot 4.2.0、Java 25、内部依赖版本与编译配置 |
-| 启动模块 | [app](../missionbook-app/pom.xml) · [应用入口](../missionbook-app/src/main/java/chat/liuxin/missionbook/MissionBookApplication.java) | 唯一启动入口、应用配置与可执行 Jar |
-| 公共模块 | [common](../missionbook-common/pom.xml) | 跨模块共享 Java 类型预留模块 |
-| 存储模块 | [storage](../missionbook-storage/pom.xml) | 文件与对象存储骨架，供应商尚未接入 |
-| 用户模块 | [user](../missionbook-user/pom.xml) | 用户、身份、会话与设备骨架 |
-| 官网模块 | [site](../missionbook-site/pom.xml) | 网站配置、介绍与帮助内容骨架 |
-| 消息模块 | [notification](../missionbook-notification/pom.xml) | 公告与用户消息骨架 |
-| 软件发布模块 | [release](../missionbook-release/pom.xml) | 版本发布、更新检查与安装包骨架 |
-| 备份模块 | [backup](../missionbook-backup/pom.xml) | 完整快照的上传、核验、下载与删除骨架 |
-| 同步模块 | [sync](../missionbook-sync/pom.xml) | 增量复制、操作回执与冲突处理骨架 |
+| 设计 | [全局样式](设计/全局样式/README.md) | 颜色 / 尺寸 / 动效 / 字体与响应式令牌，页面 100% 宽度与多列自适应 |
+| 前端 | [任务与材料](前端/任务与材料/README.md) | 任务、阶段派生、执行与报告事务、记录独立维护、材料快照 |
+| 前端 | [目标计划导入](前端/目标计划导入/README.md) | 外部 JSON 目标包的协议校验、独立暂存、预览与原子导入为任务 |
+| 前端 | [助手与总结](前端/助手与总结/README.md) | AI 助手的上下文 / 工具 / 会话、主动规划、长期记忆与分层总结 |
+| 前端 | [数据备份与恢复](前端/数据备份与恢复/README.md) | 一致快照导出、隔离校验、分区原子恢复与工作区重建 |
+| 前端 | [远端服务](前端/远端服务/README.md) | 可选的更新检查与任务同步客户端，未配置即整体本地可用 |
+| 前端 | [平台资源](前端/平台资源/README.md) | Android / Windows 提醒、桌面小组件、使用感知、悬浮与离线语音 |
+| 前端 | [应用装配与导航](前端/应用装配与导航/README.md) | 客户端启动、单工作区服务装配、生命周期、导航壳与页面路由 |
+| 前端 | [智能体内核](前端/智能体内核/README.md) | `agent_core` 智能体运行时与 `dsh_client` DSH 客户端协议层 |
+| 前端 | [设置与诊断](前端/设置与诊断/README.md) | 本机偏好、诊断日志、错误提示与 native/web 适配 |
+| 后端 | [服务端架构](后端/服务端架构/README.md) | Spring Boot 9 模块：发布检查、任务同步已实现，其余为骨架 |
+| 官网 | [产品站点](官网/产品站点/README.md) | Vite + Vue 3 静态产品介绍站，无运行时后端依赖 |
+| 运维 | [构建与运行](运维/构建与运行/README.md) | 后端 Maven、Flutter 三端、官网构建与验证命令 |
 
-## 当前源码基线
+## 全局架构
 
-当前父工程统一构建九个子模块，app 组装六个业务模块，文件存储经业务模块的依赖进入应用。已实现健康检查、统一错误响应约定（错误码、统一 JSON 与请求追踪 ID）及对应测试。账号、数据库访问、官网内容接口、公告发布、版本管理、对象存储供应商、备份、同步、AI 代理与计费仍属于规划能力。
+MissionBook 由三端组成，业务事实只有客户端一份权威来源：
 
-## 当前模块结构
+- **Flutter 客户端**（`missionbook-flutter/`，Dart / Flutter）：按 `domain → application → data → presentation` 分层，本地 Drift / SQLite 持久化（`schemaVersion = 21`，26 表）；任务阶段由执行事件、材料、失败与排期即时派生、不落库。覆盖 Android / Windows / Web 三平台，助手基于 `agent_core` + DSH，平台能力（提醒、桌面小组件、使用感知、悬浮、离线语音）由 Kotlin / C++ 原生实现并经 MethodChannel 暴露。
+- **Spring Boot 后端**（`missionbook-*/`，Java 25 / Spring Boot 4.2.0）：父工程聚合 9 个 Maven 模块；`missionbook-release` 提供 `GET /api/v1/releases/check` 更新检查，`missionbook-sync` 基于 PostgreSQL 提供 `/api/v1/sync/missions` 版本化任务快照同步；`missionbook-app` 统一装配并提供 `X-Trace-Id` 与统一错误契约；其余模块仅为包骨架。后端不持有核心业务事实，只承担更新分发与可选计划同步。
+- **Vue 官网**（`missionbook-website/`，Vite + Vue 3 + TypeScript）：独立静态产品介绍站点，不接入客户端数据、不调用后端运行时。
 
-```text
-missionbook/
-├── pom.xml                         父工程，统一构建与版本
-├── missionbook-app/                应用装配与唯一启动入口
-├── missionbook-common/             公共错误约定
-├── missionbook-storage/            存储基础能力骨架
-├── missionbook-user/               用户业务骨架
-├── missionbook-site/               官网业务骨架
-├── missionbook-notification/       公告与消息骨架
-├── missionbook-release/            版本发布骨架
-├── missionbook-backup/             云备份骨架
-└── missionbook-sync/               多端同步骨架
-```
-
-## 其他的还没有想好
+三端关系：客户端默认完全本地可用；仅当装配 `MISSIONBOOK_API_BASE_URL` 时才向后端发起更新检查与手动任务同步。官网与客户端、后端无运行时交互。细节见各模块入口。

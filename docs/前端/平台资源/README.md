@@ -1,0 +1,98 @@
+# 平台资源架构
+
+> 承载 Android / Windows 的系统提醒、桌面小组件、应用使用感知、跨应用悬浮与离线语音；Flutter 侧只做业务投影与只读查询，业务事实统一经任务域写入。
+
+## 目录
+
+| 文档 | 内容 |
+|---|---|
+| [提醒恢复与资源释放](提醒恢复与资源释放.md) | 通知调度、进程/重启后的提醒恢复、稳定通知编号与有界队列、监听器与服务的关闭顺序与失败降级 |
+| [Android 桌面任务小组件](Android桌面任务小组件.md) | AppWidget/RemoteViews 真实类与刷新链路、外观契约 v2 核心（尺寸档位/布局元素/刷新时机/点击意图）、数据来源与限制 |
+| [应用使用感知](应用使用感知.md) | UsageStats 权限与采集、数据存储/脱敏、使用统计小组件契约 v1 与设置开关 |
+| [Windows 桌面助手](Windows桌面助手.md) | 悬浮窗/托盘/语音通道协议（voiceStart/voiceFinish）、与 Flutter 主进程通信 |
+
+## 模块职责
+
+平台资源把必须在系统层存在的能力与纯 Flutter 业务隔离：
+
+- **负责**：Android / Windows 原生进程的采集、呈现与生命周期；向 Flutter 暴露 MethodChannel 端口；离线语音模型的安装、校验与隔离执行。
+- **不负责**：任务/目标的业务事实与状态机。这些只经 `MissionService` 等应用服务写入，平台层只呈现或只读，不自行改写数据库。
+
+模块边界：
+
+- **Flutter 侧**（`lib/application/*`、`lib/data/*`）持有端口契约、提醒投影、使用记录聚合与语音控制器，业务规则唯一。
+- **原生侧**（`android/.../chat/liuxin/mission_book`、`windows/runner`）负责系统 API、RemoteViews 渲染、录音采集、窗口与托盘，不做业务判断、不读安全存储、不持转写凭据。
+- **Web**：系统提醒、桌面小组件、使用感知、悬浮均不支持，端口统一降级为 `no-op` / `unsupported` 并如实上报。
+
+平台端口（文件选择、设备信息、小组件外观设置存储）与诊断日志、错误提示见[设置与诊断](../设置与诊断/README.md)；客户端整体装配见[应用装配与导航](../应用装配与导航/README.md)。
+
+## 平台能力矩阵
+
+| 能力 | Android | Windows | Web |
+|---|---|---|---|
+| 系统提醒 | fln 定时/即时显示，按 `exactAlarms` 分精确/非精确闹钟 | Toast 直发；非 MSIX 撤销降级为 no-op | 不支持 |
+| 今日任务小组件 | AppWidget 三档 RemoteViews（Bar/Small/Medium） | 无 | 无 |
+| 使用统计小组件 | AppWidget 三档 + JobScheduler 刷新 | 无 | 无 |
+| 应用使用感知 | `UsageStatsManager` + 前台服务采集 JSONL | `GetForegroundWindow` 后台线程采集 | 不支持 |
+| 跨应用悬浮助手 | `AssistantOverlayService` 悬浮球 + 快照/语音 | `WindowsAssistantOverlay` 悬浮窗 | 无 |
+| 离线语音 | SenseVoice（sherpa-onnx，支持包内安装/下载） | SenseVoice（sherpa-onnx） | 不支持 |
+| 系统托盘 | 无 | `WindowsSystemTray` | 无 |
+
+## 文件地图
+
+按子领域分组（Flutter 侧统一在 `missionbook-flutter/lib` 下）：
+
+| 文件 | 职责 |
+|---|---|
+| **通知与提醒** | |
+| [notification_ports.dart](../../../missionbook-flutter/lib/application/notifications/notification_ports.dart) | 分发器/主动通知端口契约，`executionReminder` 执行通知投影 |
+| [app_notification_service.dart](../../../missionbook-flutter/lib/application/notifications/app_notification_service.dart) | 提醒对账编排、通知动作执行、UI 有界队列 |
+| [proactive_notifications.dart](../../../missionbook-flutter/lib/application/notifications/proactive_notifications.dart) | 主动通知投递策略与 `ProactiveNotifier` |
+| [notification_models.dart](../../../missionbook-flutter/lib/domain/notifications/notification_models.dart) | `ReminderRequest` / `ReminderKind` / `ProactiveNotification` 投影与 payload |
+| [reminder_store.dart](../../../missionbook-flutter/lib/data/notifications/reminder_store.dart) | 送达偏好与稳定通知编号的 JSON 持久化 |
+| [android_notification_dispatcher.dart](../../../missionbook-flutter/lib/data/notifications/android_notification_dispatcher.dart) | fln 调度/显示/撤销、澎湃 OS 3 计时模板、主动通知通道 |
+| [windows_notification_dispatcher.dart](../../../missionbook-flutter/lib/data/notifications/windows_notification_dispatcher.dart) | C++/WinRT Toast 直发与撤销降级 |
+| [android_planned_mission_background.dart](../../../missionbook-flutter/lib/data/notifications/android_planned_mission_background.dart) | Android 无界面计划任务后台引擎装配 |
+| [close_resources.dart](../../../missionbook-flutter/lib/application/lifecycle/close_resources.dart) | 按声明顺序释放全部资源、逐项吸收失败 |
+| **桌面小组件** | |
+| [today_widget_bridge.dart](../../../missionbook-flutter/lib/data/notifications/today_widget_bridge.dart) | 今日任务只读快照协议与外观通道转发 |
+| [android_widget_bridges.dart](../../../missionbook-flutter/lib/data/notifications/android_widget_bridges.dart) | 计划闹钟桥、今日/使用统计小组件无界面入口与使用组件通道 |
+| [TodayWidgetProvider.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/TodayWidgetProvider.kt) | 三种 `AppWidgetProvider`、RemoteViews 渲染、缓存、日期轮换、通道 |
+| [TodayWidgetLayoutPlanner.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/TodayWidgetLayoutPlanner.kt) | 不依赖 View 的纯布局规划器与预览回执 |
+| [TodayWidgetAppearance.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/TodayWidgetAppearance.kt) | 外观 v2 模型、校验、AtomicFile 持久化与 v1 迁移 |
+| [UsageWidgetProvider.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/UsageWidgetProvider.kt) | 使用统计三档 provider、缓存、预览与 JobScheduler 刷新 |
+| [UsageWidgetPlanner.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/UsageWidgetPlanner.kt) / [UsageChartRenderer.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/UsageChartRenderer.kt) | 使用统计纯排版规划器、24 小时 Canvas 位图 |
+| **使用感知** | |
+| [app_usage_service.dart](../../../missionbook-flutter/lib/application/usage/app_usage_service.dart) | 感知开关/授权校验与查询入口 |
+| [usage_widget_snapshot.dart](../../../missionbook-flutter/lib/application/usage/usage_widget_snapshot.dart) | 使用统计小组件快照生成 |
+| [file_app_usage_repository.dart](../../../missionbook-flutter/lib/data/usage/file_app_usage_repository.dart) | 只读 JSONL 区间合并/求交/聚合 |
+| [app_usage_platform.dart](../../../missionbook-flutter/lib/data/usage/app_usage_platform.dart) / [unsupported_app_usage_repository.dart](../../../missionbook-flutter/lib/data/usage/unsupported_app_usage_repository.dart) | 平台条件装配、Web/不支持平台降级 |
+| [AssistantUsageMonitorService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantUsageMonitorService.kt) / [UsageLogWriter.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/UsageLogWriter.kt) / [UsageRules.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/UsageRules.kt) | 原生采样、JSONL 写入、排除包集合与事件规则 |
+| **悬浮与语音** | |
+| [AssistantOverlayService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayService.kt) / [AssistantOverlayQuickMenu.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayQuickMenu.kt) / [AssistantOverlayPanel.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayPanel.kt) | Android 跨应用悬浮球、圆形动作层、聊天面板 |
+| [AssistantOverlayVoiceActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayVoiceActivity.kt) | 票据化录音面板与 beginVoice/voice/cancelVoice 调用 |
+| [AssistantScreenCaptureService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantScreenCaptureService.kt) / [OverlayGeometry.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/OverlayGeometry.kt) | 屏幕捕获与悬浮几何 |
+| [AssistantNativeTheme.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantNativeTheme.kt) | 原生自绘表面共用的设计令牌 |
+| [MainActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/MainActivity.kt) | 系统桥、外部入口、设备能力、通道注册 |
+| [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) | 语音控制器：录音会话、超时、watchdog、generation 隔离 |
+| [speech_model_store.dart](../../../missionbook-flutter/lib/data/speech/speech_model_store.dart) / [local_speech_io.dart](../../../missionbook-flutter/lib/data/speech/local_speech_io.dart) / [sherpa_speech_engine.dart](../../../missionbook-flutter/lib/data/speech/sherpa_speech_engine.dart) | 模型安装/下载、离线后端、常驻 worker isolate |
+| [windows_assistant_overlay.cpp](../../../missionbook-flutter/windows/runner/windows_assistant_overlay.cpp) / [windows_system_tray.cpp](../../../missionbook-flutter/windows/runner/windows_system_tray.cpp) / [windows_usage_monitor.cpp](../../../missionbook-flutter/windows/runner/windows_usage_monitor.cpp) | Windows 悬浮窗、系统托盘、使用监控 |
+
+## 数据流概览
+
+```
+任务事实（MissionService）
+  ├→ AppNotificationService ── 对账/动作 ──→ NotificationDispatcher ──→ Android fln / Windows Toast
+  ├→ TodayWidgetBridge ── 只读快照 ──→ TodayWidgetProvider(RemoteViews) ──→ Launcher
+  └→ 使用统计快照（复用 AppUsageService 只读 JSONL）──→ UsageWidgetProvider(RemoteViews)
+
+原生采集（UsageStatsManager / GetForegroundWindow）
+  └→ filesDir|APPDATA usage/*.jsonl ──只读聚合──→ FileAppUsageRepository
+       └→ usage_query 工具 / 应用使用页 / 今天页屏幕使用卡 / 使用统计小组件
+
+悬浮动作
+  └→ AssistantOverlayService ── beginVoice/voice/cancelVoice ──→ ConfiguredAssistantSpeech（离线/远程）
+
+设置/外观
+  └→ getAppearance / setAppearance / redrawWidgets / previewAppearance（今日任务与应用使用各自独立外观文件）
+```

@@ -1,0 +1,77 @@
+# 任务与材料架构
+
+> 应用服务表达意图，任务仓储在同一数据库连接内统一提供查询、命令、材料与排期能力，所有写入先取写锁、重读事实再原子提交。
+
+## 目录
+
+| 文档 | 内容 |
+| --- | --- |
+| [调度与执行事务](调度与执行事务.md) | 任务调度规则、阶段状态机与派生、执行/报告事务边界、失败恢复 |
+| [记录独立维护与材料快照](记录独立维护与材料快照.md) | 记录独立维护机制、材料快照的生成/绑定/引用与清理 |
+
+## 模块职责
+
+负责：任务的创建、编辑、取消、执行（开始/暂停/继续/延长/停止/结束）、补记、材料提交与修正、排期版本、批量维护与撤销归档，以及上述链路涉及的领域规则和持久化。任务的阶段是**派生结果**，由完整事实即时计算，不落库。
+
+不负责：目标/节点的树结构与导入（见目标相关文档）、独立记录的内容与归属管理本身（本模块只处理“记录作为任务材料”的引用与快照）、AI 总结的内容生成（只读取材料快照）、数据备份与远端同步（各自独立模块）。
+
+边界：表现层只调用 `MissionService` / `RecordService`；领域规则不依赖 Flutter 或 Drift；数据层 `DriftMissionRepository` 是唯一任务仓储外观，其协作者是同一 library 的 `part`，共用同一连接与写锁。
+
+## 文件地图
+
+**领域层（`lib/domain/`）**
+
+| 文件 | 职责 |
+| --- | --- |
+| [entities/mission_entities.dart](../../../missionbook-flutter/lib/domain/entities/mission_entities.dart) | `Mission`、`MissionScheduleRevision`、`MissionPhase` 枚举、`MissionDetail`、`ScheduleProposal`、`OperationReceiptInfo` 等 |
+| [entities/execution_entities.dart](../../../missionbook-flutter/lib/domain/entities/execution_entities.dart) | `ExecutionCommand`、`ExecutionEvent`、`ExecutionPlan`、`FailureRecord`、`UserExecutionReport` |
+| [entities/record_entities.dart](../../../missionbook-flutter/lib/domain/entities/record_entities.dart) | `RecordDraft`、`SavedRecord`、`Evidence`/`EvidenceDraft`/`EvidenceSubmission`、`AnalysisScope` |
+| [rules/execution_event_rules.dart](../../../missionbook-flutter/lib/domain/rules/execution_event_rules.dart) | 事件校验、时间线重放、`deriveMissionPhase`/`derivePreEndMissionPhase`、`calculateExecutionTimes` |
+| [rules/mission_misc_rules.dart](../../../missionbook-flutter/lib/domain/rules/mission_misc_rules.dart) | 创建/排期校验、计划冲突、`missionAttention`、`fixedTimeSlotEnd`、补记资格 |
+| [rules/mission_history_summary_rules.dart](../../../missionbook-flutter/lib/domain/rules/mission_history_summary_rules.dart) | 有效报告、完成日期、累计统计与活跃周汇总 |
+| [rules/record_rules.dart](../../../missionbook-flutter/lib/domain/rules/record_rules.dart) | 内容字段校验、材料要求校验、节点状态与目标进度 |
+| [repositories/repositories.dart](../../../missionbook-flutter/lib/domain/repositories/repositories.dart) | `MissionRepository`、`MissionEvidenceRepository`、`MissionQueryRepository` 等契约 |
+
+**应用层（`lib/application/`）**
+
+| 文件 | 职责 |
+| --- | --- |
+| [missions/mission_service.dart](../../../missionbook-flutter/lib/application/missions/mission_service.dart) | 任务业务入口：准备/执行命令、补记、编辑、取消、材料、查询与维护提案；纯查询与显式维护分名 |
+| [missions/mission_schedulers.dart](../../../missionbook-flutter/lib/application/missions/mission_schedulers.dart) | `PlannedMissionScheduler`（计划到点）与 `EvidenceDeadlineScheduler`（材料截止）及任务投影 |
+| [records/record_service.dart](../../../missionbook-flutter/lib/application/records/record_service.dart) | 记录内容与归属入口，委托材料提交；与任务共用附件协调器 |
+| [attachments/attachment_coordinator.dart](../../../missionbook-flutter/lib/application/attachments/attachment_coordinator.dart) | 记录与材料共用的附件准备、引用校验、草稿清理与提交互斥 |
+
+**数据层（`lib/data/`）**
+
+| 文件 | 职责 |
+| --- | --- |
+| [local/app_database.dart](../../../missionbook-flutter/lib/data/local/app_database.dart) | 连接、`schemaVersion = 21`、增量迁移（v19 基座起）、BUSY 重试事务包装 |
+| [local/tables/mission_tables.dart](../../../missionbook-flutter/lib/data/local/tables/mission_tables.dart) | 任务六表：`missions`、`mission_schedule_revisions`、`execution_plans`、`execution_events`、`failure_records`、`evidence_records` |
+| [repositories/drift_mission_repository.dart](../../../missionbook-flutter/lib/data/repositories/drift_mission_repository.dart) | 仓储外观：连接、`clock`、`_acquireWrite`/`_acquireGlobalWrite`，聚合各 `part` 协作者 |
+| [repositories/mission_queries.dart](../../../missionbook-flutter/lib/data/repositories/mission_queries.dart) | 查询装配、`findDetail`、分页、统计事实、候选筛选 |
+| [repositories/mission_commands.dart](../../../missionbook-flutter/lib/data/repositories/mission_commands.dart) | 创建、编辑、取消、归属与编辑回执 |
+| [repositories/mission_scheduling.dart](../../../missionbook-flutter/lib/data/repositories/mission_scheduling.dart) | 自动开始/停止、整份计划提案的事务提交 |
+| [repositories/mission_execution.dart](../../../missionbook-flutter/lib/data/repositories/mission_execution.dart) | 执行事件、历史补记、执行报告事务 |
+| [repositories/mission_evidence.dart](../../../missionbook-flutter/lib/data/repositories/mission_evidence.dart) | 材料提交、记录关联、修正与截止补算 |
+| [repositories/mission_maintenance.dart](../../../missionbook-flutter/lib/data/repositories/mission_maintenance.dart) | 取消/删除/重置与撤销归档事务 |
+| [repositories/mission_mapping.dart](../../../missionbook-flutter/lib/data/repositories/mission_mapping.dart) | 数据库行与领域对象的双向映射 |
+| [repositories/drift_record_repository.dart](../../../missionbook-flutter/lib/data/repositories/drift_record_repository.dart) | 独立记录的内容、归属与分页读取 |
+
+## 数据流概览
+
+```text
+MissionService.create / edit / cancel
+  → DriftMissionRepository(_commands) 事务：取写锁 → 重读/校验 → 写 missions + 排期 + 方案
+
+MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, schedule)
+  ├─ _replayExecutionHistory：校验并推演 start/pause/resume/extend/stop/end
+  └─ 结合失败 / 材料 / 放弃事实 → 七态 MissionPhase（不入库，每次查询重算）
+
+执行：ExecutionCommand → execute 事务 → execution_events(+failure_records / 超时材料失败)
+报告/补记：reconcileScheduledEnds（独立 STOP）→ reportExecution / completeHistory 事务
+
+材料：RecordService.useAsMaterial / submitEvidence
+  → evidence_records 内容快照（submissionId 批次、supersedes 修正链）→ 阶段与评价重算
+
+附件：AttachmentCoordinator 串行化准备/提交/清理，引用集合 = records ∪ evidence_records ∪ 撤销归档
+```
