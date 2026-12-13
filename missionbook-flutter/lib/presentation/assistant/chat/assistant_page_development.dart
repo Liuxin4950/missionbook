@@ -80,6 +80,25 @@ extension _AssistantPageDevelopment on _AssistantPageState {
           reasoningEfforts: _developmentReasoningEfforts(),
           reasoningEffort: _developmentReasoningEffort(),
           onSelectReasoningEffort: _selectDevelopmentReasoningEffort,
+          attachments: _developmentAttachments,
+          onPickCamera: () => _pickDevelopmentMedia(capture: true),
+          onPickImage: () => _pickDevelopmentMedia(capture: false),
+          onPickFile: _pickDevelopmentWorkspaceFiles,
+          onRemoveAttachment: (index) {
+            if (index < 0 || index >= _developmentAttachments.length) return;
+            _refresh(() => _developmentAttachments.removeAt(index));
+          },
+          onExportLog: _exportDevelopmentLog,
+          onNewSession: _newDevelopmentSession,
+          onOpenWorkbench: _openDevelopmentWorkbench,
+          voice: _voice,
+          recordingVoice: _recordingVoice,
+          voiceError: _voiceInputError,
+          onStartVoice: () => _startVoiceFor(
+            busy: _development.isRunning || _development.sending,
+          ),
+          onCancelVoice: _cancelVoiceInput,
+          onOpenSpeechSettings: _openSpeechSettings,
         ),
     ],
   );
@@ -225,6 +244,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     final session = _development.currentSessionId;
     if (session != _developmentDraftSession) {
       _developmentDraftSession = session;
+      _developmentAttachments.clear();
       _loadDevelopmentDraft();
       _developmentFollowOutput = true;
       _scrollDevelopmentToBottom();
@@ -376,20 +396,149 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     ).showSnackBar(SnackBar(content: Text('新开发会话将使用 ${workspace.path}')));
   }
 
+  String _imageMediaType(AssistantAttachment file) {
+    final block = file.block;
+    if (block is ImageBlock) {
+      final dataMime = Uri.tryParse(block.url)?.data?.mimeType;
+      if (dataMime != null && dataMime.isNotEmpty) return dataMime;
+    }
+    return switch (file.name.split('.').last.toLowerCase()) {
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      _ => 'image/jpeg',
+    };
+  }
+
+  DevelopmentPendingAttachment _toDevelopmentAttachment(
+    AssistantAttachment file,
+  ) => DevelopmentPendingAttachment(
+    name: file.name,
+    bytes: file.bytes,
+    isImage: file.isImage,
+    mediaType: file.isImage ? _imageMediaType(file) : 'application/octet-stream',
+  );
+
+  Future<void> _pickDevelopmentMedia({required bool capture}) async {
+    if (_picking) return;
+    _refresh(() => _picking = true);
+    try {
+      final remaining =
+          AssistantAttachment.maxCount - _developmentAttachments.length;
+      if (remaining <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('一次最多添加 ${AssistantAttachment.maxCount} 个附件'),
+            ),
+          );
+        }
+        return;
+      }
+      final files = capture
+          ? [?await _composer._captureImage()]
+          : await pickAssistantAttachments(
+              image: true,
+              maxCount: remaining,
+              onOversizedImage: _composer._compressImage,
+            );
+      if (!mounted || files.isEmpty) return;
+      _refresh(() {
+        _developmentAttachments.addAll(files.map(_toDevelopmentAttachment));
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(userErrorMessage(error, fallback: '图片未能加入'))),
+        );
+      }
+    } finally {
+      if (mounted) _refresh(() => _picking = false);
+    }
+  }
+
+  Future<void> _pickDevelopmentWorkspaceFiles() async {
+    if (_picking) return;
+    _refresh(() => _picking = true);
+    try {
+      final remaining =
+          AssistantAttachment.maxCount - _developmentAttachments.length;
+      if (remaining <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('一次最多添加 ${AssistantAttachment.maxCount} 个附件'),
+            ),
+          );
+        }
+        return;
+      }
+      final picked = await pickDevelopmentFiles(maxCount: remaining);
+      if (!mounted || picked.isEmpty) return;
+      _refresh(() {
+        for (final file in picked) {
+          _developmentAttachments.add(
+            DevelopmentPendingAttachment(
+              name: file.name,
+              bytes: file.bytes,
+              isImage: false,
+            ),
+          );
+        }
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(userErrorMessage(error, fallback: '文件未能加入'))),
+        );
+      }
+    } finally {
+      if (mounted) _refresh(() => _picking = false);
+    }
+  }
+
+  Future<void> _exportDevelopmentLog() async {
+    try {
+      final exported = await _development.exportCurrentSessionLog();
+      if (!mounted) return;
+      final saved = await AssistantScope.maybeOf(
+        context,
+      )?.device?.saveBackup(exported.bytes, exported.fileName);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved == null ? '已取消导出会话日志' : '已导出会话日志 ${exported.fileName}',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_development.describeError(error))),
+        );
+      }
+    }
+  }
+
   Future<void> _sendDevelopment() async {
     final text = _input.text.trim();
-    if (text.isEmpty ||
+    if ((text.isEmpty && _developmentAttachments.isEmpty) ||
         !_development.connected ||
         _development.isRunning ||
         _development.sending ||
         _development.syncingModels) {
       return;
     }
+    final attachments = List<DevelopmentPendingAttachment>.of(
+      _developmentAttachments,
+    );
     _input.clear();
+    _refresh(() => _developmentAttachments.clear());
     _development.saveDraft('');
     _developmentFollowOutput = true;
     try {
-      await _development.send(text);
+      await _development.send(text, attachments: attachments);
     } catch (_) {
       if (!mounted) return;
       if (_input.text.isEmpty) {
@@ -398,6 +547,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
           selection: TextSelection.collapsed(offset: text.length),
         );
         _development.saveDraft(text);
+      }
+      if (_developmentAttachments.isEmpty && attachments.isNotEmpty) {
+        _refresh(() => _developmentAttachments.addAll(attachments));
       }
     }
     if (mounted) _scrollDevelopmentToBottom();

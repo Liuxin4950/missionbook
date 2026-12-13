@@ -284,7 +284,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     busy: false,
     error: _error,
     onSave: _submit,
-    maxContentWidth: AppLayout.settingsMaxWidth,
+    maxContentWidth: AppLayout.settingsFormMaxWidth,
     saveLabel: '确定',
     saveKey: const Key('assistant-model-save'),
     child: Column(

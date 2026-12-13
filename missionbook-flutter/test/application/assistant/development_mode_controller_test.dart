@@ -181,6 +181,9 @@ class _FakeClient extends DshClient {
       Stream.value(const WorkspaceBaseline([], [], []));
 
   @override
+  Stream<SessionControlUpdate> watchSessionControl() => const Stream.empty();
+
+  @override
   Future<
     ({
       List<({String value, String name, String? description})> options,
@@ -306,6 +309,7 @@ class _ModelCarrier extends _FakeCarrier {
           'value': 'fictional-local-fixture',
         });
         return const RpcOk(null);
+      case 'models/catalog':
       case 'session/modelCatalog':
         return RpcOk({
           'groups': [
@@ -2270,7 +2274,9 @@ class _CountingModelCarrier extends _ModelCarrier {
     Duration? timeout,
   }) {
     if (endpoint == 'settings/describe') settingsDescribeCalls++;
-    if (endpoint == 'session/modelCatalog') modelCatalogCalls++;
+    if (endpoint == 'models/catalog' || endpoint == 'session/modelCatalog') {
+      modelCatalogCalls++;
+    }
     return super.call(endpoint, args, timeout: timeout);
   }
 }

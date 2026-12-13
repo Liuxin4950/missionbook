@@ -7,6 +7,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../application/notifications/proactive_notifications.dart';
 import '../../widgets/app_chrome.dart';
+import '../../widgets/app_inputs.dart';
 
 /// 主动助手提醒的渠道与安静时段；其余频率参数沿用默认策略。
 class AssistantProactiveSettings extends StatefulWidget {
@@ -176,25 +177,18 @@ class _HourDropdown extends StatelessWidget {
   static String _hourLabel(int hour) => '${hour.toString().padLeft(2, '0')}:00';
 
   @override
-  Widget build(BuildContext context) {
-    return InputDecorator(
-      decoration: InputDecoration(labelText: label, isDense: true),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<int>(
-          value: value,
-          isDense: true,
-          isExpanded: true,
-          onChanged: enabled
-              ? (hour) {
-                  if (hour != null) onChanged(hour);
-                }
-              : null,
-          items: [
-            for (var hour = 0; hour < 24; hour++)
-              DropdownMenuItem(value: hour, child: Text(_hourLabel(hour))),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppDropdownFormField<int>(
+    key: ValueKey(value),
+    initialValue: value,
+    decoration: InputDecoration(labelText: label, isDense: true),
+    onChanged: enabled
+        ? (hour) {
+            if (hour != null) onChanged(hour);
+          }
+        : null,
+    items: [
+      for (var hour = 0; hour < 24; hour++)
+        DropdownMenuItem(value: hour, child: Text(_hourLabel(hour))),
+    ],
+  );
 }

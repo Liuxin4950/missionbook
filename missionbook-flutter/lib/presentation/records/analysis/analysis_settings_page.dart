@@ -128,7 +128,7 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
     child: Scaffold(
       appBar: AppTopBar(
         title: '自动总结',
-        maxContentWidth: AppLayout.settingsMaxWidth,
+        maxContentWidth: AppLayout.settingsFormMaxWidth,
         useDashboardWidthWhenFullScreen: false,
         canGoBack: !_saving,
         onBack: back,
@@ -148,8 +148,8 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: double.infinity,
+            constraints: const BoxConstraints(
+              maxWidth: AppLayout.settingsFormMaxWidth,
             ),
             child: Column(
               children: [
@@ -237,6 +237,7 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
                         ),
                 ),
                 PageFooterBar(
+                  maxContentWidth: AppLayout.settingsFormMaxWidth,
                   useDashboardWidthWhenFullScreen: false,
                   child: AppSettingsFooterAction(
                     child: FilledButton(

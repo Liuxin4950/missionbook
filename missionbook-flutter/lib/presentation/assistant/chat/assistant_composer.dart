@@ -3,8 +3,6 @@ part of 'assistant_page.dart';
 /// 助手输入区；页面状态仍由拥有它的 State 统一释放。
 class _AssistantComposer {
   _AssistantComposer(this._page);
-  // 输入框在短窗时的行数折叠门槛；本页私有布局值。
-  static const _compactComposerHeight = 480.0;
   final _AssistantPageState _page;
   BuildContext get context => _page.context;
   AssistantPage get widget => _page.widget;
@@ -14,12 +12,8 @@ class _AssistantComposer {
   ) => ValueListenableBuilder<TextEditingValue>(
     valueListenable: _page._input,
     builder: (context, value, _) {
-      final desktopKeyboard =
-          defaultTargetPlatform == TargetPlatform.windows ||
-          defaultTargetPlatform == TargetPlatform.macOS ||
-          defaultTargetPlatform == TargetPlatform.linux;
+      final desktopKeyboard = isDesktopKeyboardPlatform;
       final colors = Theme.of(context).colorScheme;
-      final factor = UiScaleScope.factorOf(context);
       final canSend =
           (value.text.trim().isNotEmpty || _page._attachments.isNotEmpty) &&
           !controller.isBusy &&
@@ -36,28 +30,12 @@ class _AssistantComposer {
           : canSubmit
           ? () => unawaited(_send())
           : null;
-      final padding = AppLayout.assistantReadingPadding(context);
-      return Padding(
-        key: const Key('assistant-composer'),
-        padding: EdgeInsets.fromLTRB(padding, 8, padding, 12),
-        child: Material(
-          color: colors.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
-            side: BorderSide(color: context.appColors.hairline),
-          ),
-          child: Padding(
-            // 输入区内部留白随比例调整；外层水平边距已由 AppLayout 处理。
-            padding: EdgeInsets.fromLTRB(
-              AppMetrics.spaceMd * factor,
-              AppMetrics.spaceXs * factor,
-              AppMetrics.spaceMd * factor,
-              AppMetrics.spaceSm * factor,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+      return ChatComposerSurface(
+        outerKey: const Key('assistant-composer'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
                 if (controller.unsentDrafts.isNotEmpty)
                   Row(
                     children: [
@@ -191,14 +169,7 @@ class _AssistantComposer {
                       controller.saveDraft(_page._draftSession, text);
                     },
                     minLines: 1,
-                    maxLines:
-                        MediaQuery.sizeOf(context).height -
-                                MediaQuery.viewInsetsOf(context).bottom <
-                            _compactComposerHeight
-                        ? 1
-                        : MediaQuery.textScalerOf(context).scale(1) >= 1.5
-                        ? 2
-                        : 5,
+                    maxLines: chatComposerMaxLines(context),
                     textInputAction: desktopKeyboard
                         ? TextInputAction.newline
                         : TextInputAction.send,
@@ -208,10 +179,7 @@ class _AssistantComposer {
                     decoration: InputDecoration(
                       hintText: '发消息给${controller.persona.name}…',
                       filled: false,
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: AppMetrics.spaceXs * factor,
-                        vertical: AppMetrics.spaceMd * factor,
-                      ),
+                      contentPadding: chatComposerInputPadding(context),
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
@@ -260,8 +228,6 @@ class _AssistantComposer {
                   _composerTools(controller, canStop: canStop, action: action),
               ],
             ),
-          ),
-        ),
       );
     },
   );
@@ -293,12 +259,7 @@ class _AssistantComposer {
   }
 
   /// 工具行图标按钮的局部样式：48dp 触控、20dp 图标，不改全局 IconButton 主题。
-  ButtonStyle get _toolStyle => IconButton.styleFrom(
-    minimumSize: const Size.square(AppMetrics.touchTargetMin),
-    iconSize: AppMetrics.iconMd,
-    foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-    disabledForegroundColor: context.appColors.onDisabled,
-  );
+  ButtonStyle get _toolStyle => chatComposerToolStyle(context);
 
   Widget _composerTools(
     AssistantController controller, {
@@ -559,21 +520,8 @@ class _AssistantComposer {
     if (mounted && _page._followOutput) _page._scrollToBottom();
   }
 
-  Future<void> _toggleVoice() async {
-    final voice = _page._voice!;
-    if (voice.busy || voice.listening || widget.controller.isBusy) return;
-    final before = _page._input.value;
-    final selection = before.selection;
-    final start = selection.isValid ? selection.start : before.text.length;
-    final end = selection.isValid ? selection.end : before.text.length;
-    _page._voiceDraftBefore = before;
-    _page._voicePrefix = before.text.substring(0, start);
-    _page._voiceSuffix = before.text.substring(end);
-    _page._voiceInputError = null;
-    _page._inputFocus.unfocus();
-    _page._recordingVoice = true;
-    await voice.start();
-  }
+  Future<void> _toggleVoice() =>
+      _page._startVoiceFor(busy: widget.controller.isBusy);
 
   Future<AssistantAttachment?> _compressImage(
     String name,

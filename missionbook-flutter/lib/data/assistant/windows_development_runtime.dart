@@ -262,14 +262,21 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   }) async {
     final abi = _detectAbi();
     final nodePath = await _locateNode();
-    final nodeVersion = nodePath == null
-        ? null
-        : await _readNodeVersion(nodePath);
+    final nodeFuture = nodePath == null
+        ? Future<String?>.value(null)
+        : _readNodeVersion(nodePath);
     final runtimeDir = await _runtimeDirResolver();
-    final dsh = await _locateDsh(runtimeDir: runtimeDir, nodePath: nodePath);
+    final dshFuture = _locateDsh(runtimeDir: runtimeDir, nodePath: nodePath);
+    final toolchainFuture = _probeToolchain(nodePath: nodePath);
+    final nodeVersion = await nodeFuture;
+    final dsh = await dshFuture;
     final dshVersion = dsh == null
         ? null
         : await _readDshVersion(dsh, nodePath: nodePath);
+    final toolchain = await toolchainFuture;
+    if (nodeVersion != null && nodeVersion.isNotEmpty) {
+      toolchain['node'] = nodeVersion;
+    }
     final installed =
         nodePath != null &&
         dsh != null &&
@@ -283,6 +290,10 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
         ? 'windows-dsh$dshVersion'
               '${nodeVersion == null || nodeVersion.isEmpty ? '' : '-node$nodeVersion'}'
         : null;
+    final runtimeWarning = _nodeCompatibilityWarning(
+      dshVersion: dshVersion,
+      nodeVersion: nodeVersion,
+    );
     return DevelopmentRuntimeStatus(
       abi: abi,
       backend: DevelopmentBackend.proot,
@@ -291,11 +302,35 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       runtimeVersion: runtimeVersion,
       dshVersion: dshVersion,
       nodeVersion: nodeVersion,
+      toolchain: Map.unmodifiable(toolchain),
+      runtimeWarning: runtimeWarning,
       running: running,
       launchUrl: running ? _launchUrl : null,
       bundledAvailable: true,
       signature: 'verified',
     );
+  }
+
+  /// 检查 DSH 0.3.0+ 是否运行在低于官方 engines 要求（^24.22.3 || >=26.13.1）的 Node 上。
+  static String? _nodeCompatibilityWarning({
+    required String? dshVersion,
+    required String? nodeVersion,
+  }) {
+    if (dshVersion == null ||
+        dshVersion.isEmpty ||
+        nodeVersion == null ||
+        nodeVersion.isEmpty) {
+      return null;
+    }
+    if (_compareSemverLike(dshVersion, '0.3.0-alpha.0') < 0) return null;
+    final major = int.tryParse(nodeVersion.split('.').firstOrNull ?? '');
+    if (major == null) return null;
+    final ok = major >= 26
+        ? _compareSemverLike(nodeVersion, '26.13.1') >= 0
+        : major == 25 ||
+              (major == 24 && _compareSemverLike(nodeVersion, '24.22.3') >= 0);
+    if (ok) return null;
+    return '当前 Node $nodeVersion 低于 DSH 0.3.0 推荐版本（24.22.3+ 或 26.13.1+），建议升级 Node.js。';
   }
 
   @override
@@ -324,13 +359,24 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     await Directory(runtimeDir).create(recursive: true);
     _emitProgress(phase: 'downloading', received: 0, total: 0);
 
+    var packageSpec = '@deepseek-ai/dsh@next';
+    try {
+      final resolved = await _resolveRemoteDshTarget(npmPath);
+      if (resolved != null && resolved.isNotEmpty) {
+        packageSpec = '@deepseek-ai/dsh@$resolved';
+      }
+    } catch (_) {
+      // 无法提前解析 dist-tags 时回退到 next，确保拉取最新 3.0 通道。
+    }
+
     final command = _buildCommandInvocation(npmPath, [
       'install',
       '--prefix',
       runtimeDir,
       '--no-audit',
       '--no-fund',
-      '@deepseek-ai/dsh@latest',
+      '--engine-strict=false',
+      packageSpec,
     ]);
     final process = await _startProcess(
       command.executable,
@@ -401,14 +447,74 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
         message: '未检测到 Node.js 或 npm，请先安装 Node.js 20+ 后重试。',
       );
     }
-    final command = _buildCommandInvocation(npmPath, [
+    final remote = await _resolveRemoteDshTarget(npmPath);
+    final installed = current.dshVersion?.trim();
+    final updateAvailable =
+        remote != null &&
+        remote.isNotEmpty &&
+        (installed == null ||
+            installed.isEmpty ||
+            _compareSemverLike(remote, installed) > 0);
+    return DevelopmentRuntimeUpdate(
+      abi: current.abi,
+      installedVersion: installed,
+      remoteVersion: remote == null || remote.isEmpty ? null : remote,
+      updateAvailable: updateAvailable,
+    );
+  }
+
+  /// 查询 `@deepseek-ai/dsh` 的 `dist-tags`，在 `latest` 与 `next` 之间取更高语义化版本；
+  /// 若远端只返回纯版本号或失败则回退 `npm view @deepseek-ai/dsh version`。
+  Future<String?> _resolveRemoteDshTarget(String npmPath) async {
+    final distCommand = _buildCommandInvocation(npmPath, [
+      'view',
+      '@deepseek-ai/dsh',
+      'dist-tags',
+      '--json',
+    ]);
+    try {
+      final result = await _runProcess(
+        distCommand.executable,
+        distCommand.arguments,
+        environment: _childEnvironment(),
+      ).timeout(_checkUpdateTimeout);
+      if (result.exitCode == 0) {
+        final raw = '${result.stdout}'.trim();
+        if (raw.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(raw);
+            if (decoded is Map) {
+              final candidates = <String>[
+                for (final tag in const ['latest', 'next'])
+                  if (decoded[tag] case final value?
+                      when '$value'.trim().isNotEmpty)
+                    '$value'.trim(),
+              ];
+              if (candidates.isNotEmpty) {
+                candidates.sort((a, b) => _compareSemverLike(b, a));
+                return candidates.first;
+              }
+            } else if (decoded is String && decoded.trim().isNotEmpty) {
+              return decoded.trim();
+            }
+          } on FormatException {
+            // 兼容仅返回单个纯版本号字符串的环境。
+            if (!raw.contains('{')) return raw;
+          }
+        }
+      }
+    } catch (_) {
+      // 回退到旧版 `npm view @deepseek-ai/dsh version`。
+    }
+
+    final fallback = _buildCommandInvocation(npmPath, [
       'view',
       '@deepseek-ai/dsh',
       'version',
     ]);
     final result = await _runProcess(
-      command.executable,
-      command.arguments,
+      fallback.executable,
+      fallback.arguments,
       environment: _childEnvironment(),
     ).timeout(_checkUpdateTimeout);
     if (result.exitCode != 0) {
@@ -419,18 +525,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       );
     }
     final remote = '${result.stdout}'.trim();
-    final installed = current.dshVersion?.trim();
-    final updateAvailable =
-        remote.isNotEmpty &&
-        (installed == null ||
-            installed.isEmpty ||
-            _compareSemverLike(remote, installed) > 0);
-    return DevelopmentRuntimeUpdate(
-      abi: current.abi,
-      installedVersion: installed,
-      remoteVersion: remote.isEmpty ? null : remote,
-      updateAvailable: updateAvailable,
-    );
+    return remote.isEmpty ? null : remote;
   }
 
   @override
@@ -618,6 +713,84 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   }
 
   Map<String, String> _childEnvironment() => Map<String, String>.from(_environment);
+
+  Future<Map<String, String>> _probeToolchain({
+    required String? nodePath,
+  }) async {
+    final results = await Future.wait([
+      _probeToolVersion(
+        key: 'git',
+        names: const ['git.exe', 'git'],
+        args: const ['--version'],
+        parser: (out) =>
+            RegExp(r'git version\s+([0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+      ),
+      _probeToolVersion(
+        key: 'python',
+        names: const ['python.exe', 'python3.exe', 'py.exe'],
+        args: const ['--version'],
+        parser: (out) =>
+            RegExp(r'Python\s+([0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+      ),
+      _probeToolVersion(
+        key: 'npm',
+        names: const ['npm.cmd', 'npm'],
+        args: const ['--version'],
+        parser: (out) =>
+            RegExp(r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+      ),
+      _probeToolVersion(
+        key: 'pnpm',
+        names: const ['pnpm.cmd', 'pnpm'],
+        args: const ['--version'],
+        parser: (out) =>
+            RegExp(r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+      ),
+      _probeToolVersion(
+        key: 'curl',
+        names: const ['curl.exe', 'curl'],
+        args: const ['--version'],
+        parser: (out) =>
+            RegExp(r'curl\s+([0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+      ),
+      _probeToolVersion(
+        key: 'rg',
+        names: const ['rg.exe', 'rg'],
+        args: const ['--version'],
+        parser: (out) =>
+            RegExp(r'ripgrep\s+([0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+      ),
+    ]);
+    return {
+      for (final entry in results)
+        if (entry != null) entry.key: entry.value,
+    };
+  }
+
+  Future<MapEntry<String, String>?> _probeToolVersion({
+    required String key,
+    required List<String> names,
+    required List<String> args,
+    required String? Function(String output) parser,
+  }) async {
+    try {
+      final path = await _whereFirst(names);
+      if (path == null) return null;
+      final cmd = _buildCommandInvocation(path, args);
+      final result = await _runProcess(
+        cmd.executable,
+        cmd.arguments,
+        environment: _childEnvironment(),
+      ).timeout(const Duration(seconds: 2));
+      if (result.exitCode != 0) return null;
+      final combined = '${result.stdout}\n${result.stderr}'.trim();
+      final version = parser(combined);
+      if (version == null || version.trim().isEmpty) return null;
+      return MapEntry(key, version.trim());
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<String?> _locateNode() async {
     final fromWhere = await _whereFirst(['node.exe', 'node']);

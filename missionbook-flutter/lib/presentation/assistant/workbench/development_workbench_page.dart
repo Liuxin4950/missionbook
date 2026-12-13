@@ -107,8 +107,8 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: double.infinity,
+            constraints: const BoxConstraints(
+              maxWidth: AppLayout.settingsMaxWidth,
             ),
             child: ListenableBuilder(
               listenable: _controller,

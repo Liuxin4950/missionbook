@@ -277,7 +277,7 @@ class _GoalFormPageState extends State<GoalFormPage> {
                           maxLines: 6,
                         ),
                         const SizedBox(height: AppMetrics.sectionGap),
-                        DropdownButtonFormField<int>(
+                        AppDropdownFormField<int>(
                           initialValue: _desire ?? 0,
                           decoration: const InputDecoration(labelText: '希望程度'),
                           items: [

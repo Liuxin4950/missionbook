@@ -72,9 +72,53 @@ internal object DevelopmentRuntime {
         val nodeVersion: String?,
         val ubuntuVersion: String?,
         val bridgeVersion: String?,
+        val pythonVersion: String?,
+        val gitVersion: String?,
+        val pnpmVersion: String?,
+        val manifestToolchain: Map<String, String>,
         val signature: String?,
         val keyId: String?,
     )
+
+    private fun probeRootfsToolchain(rootfs: File, manifest: Manifest?): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        if (manifest != null) {
+            result.putAll(manifest.manifestToolchain)
+        }
+        fun existsAny(vararg relativePaths: String): Boolean =
+            relativePaths.any { path ->
+                val f = File(rootfs, path)
+                f.isFile || runCatching { f.exists() }.getOrDefault(false)
+            }
+        fun mark(tool: String, explicitVersion: String?, vararg paths: String) {
+            if (existsAny(*paths)) {
+                val version = explicitVersion?.trim()?.takeIf { it.isNotEmpty() }
+                if (version != null) {
+                    result[tool] = version
+                } else {
+                    result.putIfAbsent(tool, "已安装")
+                }
+            }
+        }
+        if (rootfs.isDirectory) {
+            mark("node", manifest?.nodeVersion, "opt/node/bin/node", "usr/local/bin/node")
+            mark("npm", null, "opt/node/bin/npm", "usr/local/bin/npm")
+            mark("pnpm", manifest?.pnpmVersion, "usr/local/bin/pnpm", "opt/pnpm/pnpm", "opt/node/bin/pnpm")
+            mark("git", manifest?.gitVersion, "usr/bin/git", "usr/local/bin/git")
+            mark("python", manifest?.pythonVersion, "usr/local/bin/python3", "opt/python/bin/python3", "usr/bin/python3")
+            mark("curl", null, "usr/bin/curl", "usr/local/bin/curl")
+            mark("ssh", null, "usr/bin/ssh")
+            mark(
+                "rg",
+                null,
+                "usr/local/bin/rg",
+                "usr/bin/rg",
+                "opt/dsh/node_modules/@vscode/ripgrep-linux-arm64/bin/rg",
+                "opt/dsh/node_modules/@vscode/ripgrep-linux-x64/bin/rg",
+            )
+        }
+        return result
+    }
 
     fun status(context: Context, backend: String = DevelopmentBackend.PROOT.wire): Map<String, Any?> {
         val selected = DevelopmentBackend.parse(backend)
@@ -107,6 +151,7 @@ internal object DevelopmentRuntime {
             DevelopmentBackend.PROOT -> processRef.get()?.isAlive.orFalse()
             DevelopmentBackend.CHROOT -> chrootGuestRunning(root)
         }
+        val toolchain = if (installed) probeRootfsToolchain(rootfs, manifest) else emptyMap()
         return mapOf(
             "abi" to abi,
             "backend" to selected.wire,
@@ -117,6 +162,7 @@ internal object DevelopmentRuntime {
             "nodeVersion" to manifest?.nodeVersion,
             "ubuntuVersion" to manifest?.ubuntuVersion,
             "bridgeVersion" to manifest?.bridgeVersion,
+            "toolchain" to toolchain,
             "running" to running,
             "launchUrl" to launchUrl,
             "bundledAvailable" to bundledRuntimeAvailable(context, abi),
@@ -738,6 +784,14 @@ internal object DevelopmentRuntime {
         val uncompressed = json.optLong("uncompressedBytes", 0L).takeIf { it > 0 }
             ?: bytes * 3
         val upgrade = json.optJSONObject("upgrade")
+        val toolchainObj = json.optJSONObject("toolchain")
+        val manifestToolchain = linkedMapOf<String, String>()
+        if (toolchainObj != null) {
+            toolchainObj.keys().forEach { key ->
+                val v = toolchainObj.optString(key).trim()
+                if (v.isNotEmpty()) manifestToolchain[key.lowercase()] = v
+            }
+        }
         return Manifest(
             abi,
             version,
@@ -755,6 +809,10 @@ internal object DevelopmentRuntime {
                 ?: upgrade?.optString("ubuntuVersion")?.trim()?.takeIf { it.isNotEmpty() }),
             json.optJSONObject("dshGoBridge")
                 ?.optString("version")?.trim()?.takeIf { it.isNotEmpty() },
+            json.optString("pythonVersion").trim().takeIf { it.isNotEmpty() },
+            json.optString("gitVersion").trim().takeIf { it.isNotEmpty() },
+            json.optString("pnpmVersion").trim().takeIf { it.isNotEmpty() },
+            manifestToolchain,
             json.optString("signature").trim().takeIf { it.isNotEmpty() },
             json.optString("keyId").trim().takeIf { it.isNotEmpty() },
         )

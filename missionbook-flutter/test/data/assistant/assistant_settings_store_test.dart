@@ -157,12 +157,16 @@ void main() {
     );
     expect((await store.load()).persona.customRole, persona.customRole);
     await store.savePersona(
-      const AssistantPersona(role: AssistantRole.writing),
+      const AssistantPersona(role: AssistantRole.strict),
     );
     expect((await store.load()).persona.customRole, isNull);
     expect(
       (await store.load()).persona.roleInstruction,
-      AssistantRole.writing.instruction,
+      AssistantRole.strict.instruction,
+    );
+    expect(
+      AssistantPersona.fromJson({'role': 'writing'}).role,
+      AssistantRole.assistant,
     );
   });
 

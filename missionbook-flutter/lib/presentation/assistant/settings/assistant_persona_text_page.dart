@@ -35,17 +35,17 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
   bool get _isRole => widget.kind == AssistantPersonaTextKind.role;
   String get _title => _isRole ? '角色定位' : '回答风格';
   String get _example => _isRole
-      ? '你是我的学习教练，帮助我理解知识并完成练习。先了解我的基础，再用小例子解释难点，每次给出一个可执行的练习。'
-      : '先用一句话给结论，再列出最多三条要点。语言直接、具体，遇到复杂问题用一个简短例子说明。';
+      ? '你是我的目标督促伙伴，重点盯住我每天的核心计划和关键截止时间。如果我出现拖延或任务过载，直接提醒并帮我砍掉低价值项，给出今天立刻能开始的一步。'
+      : '先给一句直截了当的结论，再列出最多三条可执行要点。不绕弯子、不堆客套话；如有风险或偏差，直接点明并给出调整动作。';
   String get _generationPrompt => _isRole
-      ? '请帮我编写可直接粘贴到 MissionBook 的角色定位。\n'
-            '我的使用场景是【填写学习、工作或生活场景】。\n'
-            '我希望助手重点帮助【填写具体事项】，采用【填写协作方式】。\n'
-            '用三至五句话写清职责、关注重点和关键取舍。优先利用已知信息自主拆解与估算，只问影响决策的问题。只输出定位正文，保留实际工具权限与事实约束。'
+      ? '请帮我编写可直接粘贴到 MissionBook 的助手角色定位。\n'
+            '我的核心目标是【填写考试、工作、健身或长期目标】。\n'
+            '我希望助手重点督促【填写需要盯住的事项】，并在我偷懒或偏离计划时采取【严格追责 / 温和陪伴 / 务实拆解】的方式。\n'
+            '用三至五句话写清职责重点、监督方式与取舍原则。优先根据已知信息自主拆解与估时，只问影响方向和期限的问题。只输出定位正文。'
       : '请帮我编写可直接粘贴到 MissionBook 的回答风格。\n'
-            '我希望语气【填写偏好】，回答长度【填写偏好】，优先使用【段落、清单、表格或例子】。\n'
-            '我不喜欢【填写需要避免的表达】。\n'
-            '用三至五句话说明语气、结构、详细程度和解释方式。风格不改变主动规划职责，也不增加字段追问或改变操作权限。只输出风格正文。';
+            '我希望回复语气【填写偏好，例如：直接严格 / 克制温和】，篇幅【填写偏好，例如：简短精炼 / 条理清晰】，常用【填写：短清单 / 对话反馈】结构。\n'
+            '我不喜欢【填写需要避免的表达，例如：空洞鼓励 / 长篇说教】。\n'
+            '用三至五句话说明语气、篇幅与结构要求，风格不得削弱主动监督与规划职责。只输出风格正文。';
   List<({String label, String text})> get _presets => _isRole
       ? [
           for (final value in AssistantRole.values)
@@ -174,7 +174,7 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
     child: Scaffold(
       appBar: AppTopBar(
         title: _title,
-        maxContentWidth: AppLayout.settingsMaxWidth,
+        maxContentWidth: AppLayout.settingsFormMaxWidth,
         useDashboardWidthWhenFullScreen: false,
         onBack: _back,
         actions: [
@@ -191,8 +191,8 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
         child: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: double.infinity,
+            constraints: const BoxConstraints(
+              maxWidth: AppLayout.settingsFormMaxWidth,
             ),
             child: ListView(
               padding: AppLayout.pagePadding(context),
@@ -261,7 +261,7 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
         child: SafeArea(
           top: false,
           child: PageFooterBar(
-            maxContentWidth: AppLayout.settingsMaxWidth,
+            maxContentWidth: AppLayout.settingsFormMaxWidth,
             useDashboardWidthWhenFullScreen: false,
             child: AppSettingsFooterAction(
               child: FilledButton(

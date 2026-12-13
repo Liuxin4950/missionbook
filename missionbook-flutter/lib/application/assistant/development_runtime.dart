@@ -419,6 +419,8 @@ class DevelopmentRuntimeStatus {
     this.nodeVersion,
     this.ubuntuVersion,
     this.bridgeVersion,
+    this.toolchain = const {},
+    this.runtimeWarning,
     this.running = false,
     this.launchUrl,
     this.bundledAvailable = false,
@@ -439,6 +441,12 @@ class DevelopmentRuntimeStatus {
   final String? nodeVersion;
   final String? ubuntuVersion;
   final String? bridgeVersion;
+
+  /// 运行环境中基础开发工具链的可用状态与版本（键：`node`/`npm`/`pnpm`/`git`/`python`/`curl`/`ssh`/`rg`）。
+  final Map<String, String> toolchain;
+
+  /// 非致命的运行环境提示（如 Node.js 版本低于 DSH 0.3.0 推荐值）。
+  final String? runtimeWarning;
   final bool running;
 
   /// 仅用于同一进程内的状态查询，不展示、不写日志。
@@ -453,6 +461,18 @@ class DevelopmentRuntimeStatus {
   /// 未配置公钥等可读告警；正常校验通过时为 null。
   final String? signatureWarning;
 
+  String? get gitVersion => toolchain['git'];
+  String? get pythonVersion => toolchain['python'];
+  String? get pnpmVersion => toolchain['pnpm'];
+
+  /// 核心基础工具缺失列表（未检测到 node / git / python）。
+  List<String> get missingCoreTools => [
+    for (final tool in const ['node', 'git', 'python'])
+      if ((toolchain[tool] ?? '').trim().isEmpty &&
+          !(tool == 'node' && (nodeVersion?.trim().isNotEmpty ?? false)))
+        tool,
+  ];
+
   DevelopmentRuntimeStatus copyWith({
     String? abi,
     DevelopmentBackend? backend,
@@ -463,6 +483,8 @@ class DevelopmentRuntimeStatus {
     String? nodeVersion,
     String? ubuntuVersion,
     String? bridgeVersion,
+    Map<String, String>? toolchain,
+    String? runtimeWarning,
     bool? running,
     String? launchUrl,
     bool? bundledAvailable,
@@ -478,6 +500,8 @@ class DevelopmentRuntimeStatus {
     nodeVersion: nodeVersion ?? this.nodeVersion,
     ubuntuVersion: ubuntuVersion ?? this.ubuntuVersion,
     bridgeVersion: bridgeVersion ?? this.bridgeVersion,
+    toolchain: toolchain ?? this.toolchain,
+    runtimeWarning: runtimeWarning ?? this.runtimeWarning,
     running: running ?? this.running,
     launchUrl: launchUrl ?? this.launchUrl,
     bundledAvailable: bundledAvailable ?? this.bundledAvailable,
@@ -485,23 +509,37 @@ class DevelopmentRuntimeStatus {
     signatureWarning: signatureWarning ?? this.signatureWarning,
   );
 
-  factory DevelopmentRuntimeStatus.fromMap(Map<String, Object?> value) =>
-      DevelopmentRuntimeStatus(
-        abi: value['abi'] as String? ?? '',
-        backend: DevelopmentBackend.parse(value['backend'] as String?),
-        installed: value['installed'] as bool? ?? false,
-        corrupt: value['corrupt'] as bool? ?? false,
-        runtimeVersion: value['runtimeVersion'] as String?,
-        dshVersion: value['dshVersion'] as String?,
-        nodeVersion: value['nodeVersion'] as String?,
-        ubuntuVersion: value['ubuntuVersion'] as String?,
-        bridgeVersion: value['bridgeVersion'] as String?,
-        running: value['running'] as bool? ?? false,
-        launchUrl: value['launchUrl'] as String?,
-        bundledAvailable: value['bundledAvailable'] as bool? ?? false,
-        signature: value['signature'] as String? ?? 'unverified',
-        signatureWarning: value['signatureWarning'] as String?,
-      );
+  factory DevelopmentRuntimeStatus.fromMap(Map<String, Object?> value) {
+    final rawToolchain = value['toolchain'];
+    final parsedToolchain = <String, String>{};
+    if (rawToolchain is Map) {
+      for (final entry in rawToolchain.entries) {
+        final key = '${entry.key}'.trim().toLowerCase();
+        final text = '${entry.value ?? ''}'.trim();
+        if (key.isNotEmpty && text.isNotEmpty) parsedToolchain[key] = text;
+      }
+    }
+    return DevelopmentRuntimeStatus(
+      abi: value['abi'] as String? ?? '',
+      backend: DevelopmentBackend.parse(value['backend'] as String?),
+      installed: value['installed'] as bool? ?? false,
+      corrupt: value['corrupt'] as bool? ?? false,
+      runtimeVersion: value['runtimeVersion'] as String?,
+      dshVersion: value['dshVersion'] as String?,
+      nodeVersion: value['nodeVersion'] as String?,
+      ubuntuVersion: value['ubuntuVersion'] as String?,
+      bridgeVersion: value['bridgeVersion'] as String?,
+      toolchain: Map.unmodifiable(parsedToolchain),
+      runtimeWarning: (value['runtimeWarning'] as String?)?.trim().isEmpty == true
+          ? null
+          : value['runtimeWarning'] as String?,
+      running: value['running'] as bool? ?? false,
+      launchUrl: value['launchUrl'] as String?,
+      bundledAvailable: value['bundledAvailable'] as bool? ?? false,
+      signature: value['signature'] as String? ?? 'unverified',
+      signatureWarning: value['signatureWarning'] as String?,
+    );
+  }
 }
 
 /// 远端清单与已安装版本的比较结果。

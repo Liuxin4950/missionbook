@@ -236,7 +236,7 @@ await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('1440 宽下应用使用页内容铺满可用宽度', (tester) async {
+  testWidgets('1440 宽下应用使用页保持单栏阅读限宽 760 居中', (tester) async {
     tester.view.physicalSize = const Size(1440, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -255,8 +255,8 @@ await tester.pumpAndSettle();
     final list = tester.getSize(find.byType(ListView).first);
     expect(
       list.width,
-      greaterThan(1200),
-      reason: '1440 宽下应用使用页应铺满可用宽度',
+      760.0,
+      reason: '1440 宽下应用使用页应收敛到单栏阅读宽度 760dp',
     );
     expect(tester.takeException(), isNull);
   });

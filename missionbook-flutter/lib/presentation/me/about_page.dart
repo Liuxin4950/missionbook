@@ -26,15 +26,15 @@ class AboutPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: const AppTopBar(
       title: '关于 MissionBook',
-      maxContentWidth: AppLayout.settingsMaxWidth,
+      maxContentWidth: AppLayout.settingsFormMaxWidth,
       useDashboardWidthWhenFullScreen: false,
     ),
     body: SafeArea(
       top: false,
       child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: double.infinity,
+          constraints: const BoxConstraints(
+            maxWidth: AppLayout.settingsFormMaxWidth,
           ),
           child: ListView(
             padding: AppLayout.pagePadding(context),

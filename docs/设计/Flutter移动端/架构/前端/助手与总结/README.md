@@ -2,16 +2,9 @@
 
 > 控制器拥有状态与生命周期，具体协作者负责会话、配置、操作确认和模型请求；工具仍调用既有业务服务。2026-11-13 已接续完善记忆召回、版本变化后的回答/摘要失效、读取提示和工具结果上限。实现见[长期记忆](长期记忆.md)，本轮结果见[本机复验](../../../审查/2026-11-13-长期记忆本机复验.md)。
 
-2026-12-07 开发模式演进为移动工作站：PRoot/chroot 两种运行方式、三档响应式、分层消息、DSH 版本/能力兼容与插件/技能工作台已落地。chroot 真机与 Android 16/17 设备尚未验收。
+2026-12-13 开发模式与助手设置完成深度统一：vendored `dsh_client` 同步至 DSH 3.0 (`0.3.0-rc.1`，`ccch1mneyyy/dsh-Go` `v1.9.0-run.1` `7d5a22520`)，补齐 `+` 分组面板、`/` 指令与技能补全、`@` 文件/会话引用、`Plan` 模式、长期目标交互、上下文用量环、ZIP 日志导出、语音输入与图片/文件附件，Windows/Android 运行环境新增 `git`/`python`/`pnpm` 等工具链探测；规划模式角色重对齐为“目标督促与执行监督”，全局设置页收敛为 1160dp/760dp 响应式分栏并统一 `AppDropdownFormField`，合并 5 个过碎微文件。
 
-升级状态见[Agent 能力升级实施计划](../../../设计/Agent能力升级/README.md)。M01 模型目录与 B01 消息分支已有生产入口，2026-11-14 审查后的修复、验证与待验收项见[模型与分支修复记录](../../../审查/2026-11-14-助手模型与分支修复.md)。结构化问答、执行步骤、队列、技能和后台协作按计划分别推进。
-
-## 文件地图
-
-近期会话接续与工具回包预算见[上下文与工具预算](上下文与工具预算.md)。
-主动规划、PLAN/EXECUTE 提案控制与六种回答风格见[主动规划与表达策略](主动规划与表达策略.md)。
-
-`lib/presentation/assistant/` 按职责分目录，与任务页面一致：`chat/` 放主对话页及其 6 个 part 文件（`part` 必须与主 library 同目录）、`entry/` 放应用内气泡入口与共享 Scope、`history/` 放会话历史页、`settings/` 放设置入口与各子页、`shared/` 放 Markdown、思考、轮次投影、头像和语音状态等通用展示组件、`operations/` 放工具操作确认与排期、大纲预览。文件名保留 `assistant_` 前缀，业务行为与数据流不变。
+`lib/presentation/assistant/` 按职责分目录，与任务页面一致：`chat/` 放主对话页及其 5 个 part 文件（`part` 必须与主 library 同目录）、`entry/` 放应用内气泡入口与共享 Scope、`history/` 放会话历史页、`settings/` 放设置入口与各子页、`shared/` 放 Markdown、思考、轮次投影、头像和语音状态等通用展示组件、`operations/` 放工具操作确认与排期、大纲预览。文件名保留 `assistant_` 前缀，业务行为与数据流不变。
 
 | 入口与协作者 | 职责 |
 | --- | --- |
@@ -33,14 +26,16 @@
 | [assistant_tools.dart](../../../../lib/application/assistant/assistant_tools.dart) | 工具外观；catalog / preparation / queries / execution 分担职责 |
 | [assistant_tool_result.dart](../../../../lib/application/assistant/assistant_tool_result.dart) | 模型结果边界统一时刻与查询时间上下文，不更改持久化事实 |
 | [assistant_persona_text_page.dart](../../../../lib/presentation/assistant/settings/assistant_persona_text_page.dart) | 定位和风格预设、自定义正文、写法参考及复制 |
-| [assistant_settings_page.dart](../../../../lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置入口、角色与权限草稿 |
+| [assistant_settings_page.dart](../../../../lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置入口、角色与权限草稿及应用使用授权监督区（宽屏双列分栏） |
 | [assistant_model_settings_page.dart](../../../../lib/presentation/assistant/settings/assistant_model_settings_page.dart) | 服务目录总览、默认/摘要/当前会话模型入口 |
 | [assistant_provider_edit_page.dart](../../../../lib/presentation/assistant/settings/assistant_provider_edit_page.dart) | 单个服务的地址、协议、Key、模型列表与停用 |
 | [assistant_model_edit_page.dart](../../../../lib/presentation/assistant/settings/assistant_model_edit_page.dart) | 单个模型的参数页：思考档位声明、额度、协议兼容 |
 | [assistant_model_picker.dart](../../../../lib/presentation/assistant/settings/assistant_model_picker.dart) | 服务分组选择与远端模型搜索，共用受可用高度约束的滚动弹窗 |
-| [assistant_speech_settings_page.dart](../../../../lib/presentation/assistant/settings/assistant_speech_settings_page.dart) | 语音方式、转写配置与离线模型 |
-| [assistant_settings_form.dart](../../../../lib/presentation/assistant/settings/assistant_settings_form.dart) | 设置加载、主设置与子页的草稿保护、键盘避让、反馈与保存布局 |
-| [assistant_speech_test_page.dart](../../../../lib/presentation/assistant/settings/assistant_speech_test_page.dart) | 独立语音试用，不使用聊天的语音草稿 |
+| [assistant_speech_settings_page.dart](../../../../lib/presentation/assistant/settings/assistant_speech_settings_page.dart) | 语音方式、转写配置、离线模型下载与独立语音试用页 |
+| [assistant_settings_form.dart](../../../../lib/presentation/assistant/settings/assistant_settings_form.dart) | 设置加载、主设置与子页的草稿保护、阅读限宽（760/1160）、键盘避让与保存布局 |
+| [development_session_features.dart](../../../../lib/application/assistant/development_session_features.dart) | 开发模式 `/` 指令与技能解析合并、`@` 引用触发替换、上下文用量模型与待发附件 |
+| [development_composer_overlays.dart](../../../../lib/presentation/assistant/chat/development_composer_overlays.dart) | 开发模式 `+` 菜单、`/` 补全浮层、`@` 引用浮层、上下文环面板与长期目标/反馈弹层 |
+| [chat_composer_tools.dart](../../../../lib/presentation/assistant/chat/chat_composer_tools.dart) | 规划与开发模式共用的输入区外框 `ChatComposerSurface`、模型切换胶囊与发送按钮 |
 | [data_backup_page.dart](../../../../lib/presentation/me/data_backup_page.dart) | 两处设置打开相同完整备份页 |
 | [unified_reader.dart](../../../../lib/application/assistant/unified_reader.dart) | 目标、任务、日程及材料片段的唯一读取契约 |
 | [drift_unified_reader.dart](../../../../lib/data/assistant/drift_unified_reader.dart) | 组合有界查询与真实任务事实，结果在工具层使用 |
@@ -64,7 +59,7 @@
 | [assistant_thinking.dart](../../../../lib/presentation/assistant/shared/assistant_thinking.dart) | 主对话和浮窗共用的过程分组及思考预览/展开 |
 | [assistant_turn_content.dart](../../../../lib/presentation/assistant/shared/assistant_turn_content.dart) | 主聊天与浮窗共用的连续请求/内容块时间线及中断展示 |
 | [assistant_turn_display.dart](../../../../lib/presentation/assistant/shared/assistant_turn_display.dart) | 按原消息与内容块顺序投影单轮过程，保留消息编号及块索引 |
-| [assistant_turn.dart](../../../../lib/presentation/assistant/chat/assistant_turn.dart) | 页面 part：一轮思考、工具、中间说明与最终回答的布局 |
+| [assistant_message_bubble.dart](../../../../lib/presentation/assistant/chat/assistant_message_bubble.dart) | 页面 part：用户/助手消息气泡、单轮过程装配（原 `assistant_turn`）与媒体预览 |
 | [assistant_markdown.dart](../../../../lib/presentation/assistant/shared/assistant_markdown.dart) | GFM 回复块渲染；长回复以有界视口和惰性列表显示；选择由调用方 SelectionArea 统一承载 |
 | [assistant_markdown_cache.dart](../../../../lib/presentation/assistant/shared/assistant_markdown_cache.dart) | Markdown AST 有界 LRU 缓存；注册行内公式语法并提升图表、流程图与块级公式节点，不缓存样式或 Widget 状态 |
 | [assistant_markdown_chart.dart](../../../../lib/presentation/assistant/shared/assistant_markdown_chart.dart) | 校验图表 JSON 并绘制原生柱状图或折线图 |
@@ -94,7 +89,7 @@
 ### 三档响应式与阅读宽度
 
 - 统一分档：compact（<600dp 或高度 <480dp）、medium（600–839dp）、expanded（≥840dp）；开发最终回复阅读上限 820dp，工作台分栏门槛 1000dp。
-- compact / medium 使用会话与工作区模态抽屉（`DevelopmentSidebarDrawer`）；expanded 且高度 ≥480、宽度达到门槛时保留常驻侧栏，否则退回抽屉（独立历史页已移除）。开发设置页 1080 限宽并用 AdaptiveColumns 分栏。
+- compact / medium 使用会话与工作区模态抽屉（`DevelopmentSidebarDrawer`）；expanded 且高度 ≥480、宽度达到门槛时保留常驻侧栏，否则退回抽屉（独立历史页已移除）。多栏设置页统一限宽 1160dp（`AppLayout.settingsMaxWidth`）并用 `AppSettingsGrid` 双列瀑布流排布，单栏表单页统一限宽 760dp（`AppLayout.settingsFormMaxWidth`）。
 - 正文、输入区和空态复用同一阅读列，窄屏边距 16、其余 24；技能页窄屏用弹层详情、宽屏用列表加详情分栏。
 
 ### 会话目录与模型选择

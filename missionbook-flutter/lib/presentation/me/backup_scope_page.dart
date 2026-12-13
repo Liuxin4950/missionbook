@@ -145,7 +145,7 @@ class _BackupScopePageState extends State<BackupScopePage> {
     return Scaffold(
       appBar: const AppTopBar(
         title: '选择导出范围',
-        maxContentWidth: AppLayout.settingsMaxWidth,
+        maxContentWidth: AppLayout.settingsFormMaxWidth,
         useDashboardWidthWhenFullScreen: false,
       ),
       body: SafeArea(
@@ -155,8 +155,8 @@ class _BackupScopePageState extends State<BackupScopePage> {
             Expanded(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: double.infinity,
+                  constraints: const BoxConstraints(
+                    maxWidth: AppLayout.settingsFormMaxWidth,
                   ),
                   child: ListView(
                     padding: AppLayout.pagePadding(context),

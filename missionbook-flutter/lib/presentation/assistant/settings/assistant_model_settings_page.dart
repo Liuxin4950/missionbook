@@ -115,8 +115,8 @@ class _ModelOverviewState extends State<_ModelOverview> {
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: double.infinity,
+            constraints: const BoxConstraints(
+              maxWidth: AppLayout.settingsMaxWidth,
             ),
             child: ListView(
               padding: AppLayout.pagePadding(context),

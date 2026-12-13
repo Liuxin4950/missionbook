@@ -3,7 +3,7 @@ import 'package:mission_book/application/assistant/development_compatibility.dar
 
 void main() {
   group('DSH 版本兼容分类', () {
-    test('已验证范围包含 0.2.x 与其预发布版本', () {
+    test('已验证范围包含 0.2.x 与 0.3.x 及其预发布版本', () {
       expect(
         classifyDshVersion('0.2.0'),
         DevelopmentCompatibilityState.verified,
@@ -20,6 +20,18 @@ void main() {
         classifyDshVersion('0.2.5+build.7'),
         DevelopmentCompatibilityState.verified,
       );
+      expect(
+        classifyDshVersion('0.3.0-rc.1'),
+        DevelopmentCompatibilityState.verified,
+      );
+      expect(
+        classifyDshVersion('0.3.0'),
+        DevelopmentCompatibilityState.verified,
+      );
+      expect(
+        classifyDshVersion('0.3.5'),
+        DevelopmentCompatibilityState.verified,
+      );
     });
 
     test('低于 0.2.0 视为较旧，0.2.x 预发布仍属已验证', () {
@@ -34,10 +46,10 @@ void main() {
       );
     });
 
-    test('达到或高于 0.3.0 视为较新', () {
-      expect(classifyDshVersion('0.3.0'), DevelopmentCompatibilityState.newer);
+    test('达到或高于 0.4.0 视为较新', () {
+      expect(classifyDshVersion('0.4.0'), DevelopmentCompatibilityState.newer);
       expect(
-        classifyDshVersion('0.3.0-rc.1'),
+        classifyDshVersion('0.4.0-rc.1'),
         DevelopmentCompatibilityState.newer,
       );
       expect(classifyDshVersion('1.0.0'), DevelopmentCompatibilityState.newer);

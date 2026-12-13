@@ -12,6 +12,7 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_model_sync.dart';
 import '../../../application/assistant/development_runtime.dart';
+import '../../../application/assistant/development_session_features.dart';
 import '../../../application/assistant/assistant_media.dart';
 import '../../attachments/photo_capture_panel.dart';
 import '../../widgets/app_sheets.dart';
@@ -46,11 +47,9 @@ import 'development_mode_view.dart';
 import 'development_web_pill.dart';
 import 'development_web_surface.dart';
 part 'assistant_conversation_banners.dart';
-part 'assistant_welcome.dart';
 part 'assistant_message_bubble.dart';
 part 'assistant_composer.dart';
 part 'assistant_context_sheet.dart';
-part 'assistant_turn.dart';
 part 'assistant_page_development.dart';
 
 class AssistantPage extends StatefulWidget {
@@ -147,6 +146,7 @@ class _AssistantPageState extends State<AssistantPage> {
   // Windows 吸附短窗专属门槛：比全局 compactHeight 更严，低于它就收起侧栏。
   static const _overlayCompactHeight = 440.0;
   final _attachments = <AssistantAttachment>[];
+  final _developmentAttachments = <DevelopmentPendingAttachment>[];
   bool _picking = false;
   AssistantVoiceController? _voice;
   bool _recordingVoice = false;
@@ -355,6 +355,30 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
+  void _saveActiveVoiceDraft(String text) {
+    if (_developmentModeSelected) {
+      _development.saveDraft(text);
+    } else {
+      widget.controller.saveDraft(_draftSession, text);
+    }
+  }
+
+  Future<void> _startVoiceFor({required bool busy}) async {
+    final voice = _voice;
+    if (voice == null || voice.busy || voice.listening || busy) return;
+    final before = _input.value;
+    final selection = before.selection;
+    final start = selection.isValid ? selection.start : before.text.length;
+    final end = selection.isValid ? selection.end : before.text.length;
+    _voiceDraftBefore = before;
+    _voicePrefix = before.text.substring(0, start);
+    _voiceSuffix = before.text.substring(end);
+    _voiceInputError = null;
+    _inputFocus.unfocus();
+    _recordingVoice = true;
+    await voice.start();
+  }
+
   void _voiceChanged() {
     if (!mounted) return;
     final voice = _voice!;
@@ -367,7 +391,7 @@ class _AssistantPageState extends State<AssistantPage> {
             offset: _voicePrefix.length + text.length,
           ),
         );
-        widget.controller.saveDraft(_draftSession, _input.text);
+        _saveActiveVoiceDraft(_input.text);
       }
       if (!voice.listening && !voice.busy) {
         _recordingVoice = false;
@@ -376,7 +400,7 @@ class _AssistantPageState extends State<AssistantPage> {
           _input.value = _voiceDraftBefore ?? _input.value;
         }
         _voiceDraftBefore = null;
-        widget.controller.saveDraft(_draftSession, _input.text);
+        _saveActiveVoiceDraft(_input.text);
       }
     }
     setState(() {});
@@ -389,7 +413,7 @@ class _AssistantPageState extends State<AssistantPage> {
     _input.value = _voiceDraftBefore ?? _input.value;
     _voiceDraftBefore = null;
     _voiceInputError = null;
-    widget.controller.saveDraft(_draftSession, _input.text);
+    _saveActiveVoiceDraft(_input.text);
     setState(() {});
     await _voice?.cancel();
   }
@@ -410,7 +434,7 @@ class _AssistantPageState extends State<AssistantPage> {
     // 控制器属于应用组合根：页面关闭只保存草稿，不停止聊天页共享的 DSH。
     _developmentScroll.dispose();
     if (_recordingVoice && _voiceDraftBefore != null) {
-      widget.controller.saveDraft(_draftSession, _voiceDraftBefore!.text);
+      _saveActiveVoiceDraft(_voiceDraftBefore!.text);
     }
     _voice?.removeListener(_voiceChanged);
     if (_recordingVoice) unawaited(_voice?.cancel());
@@ -1033,6 +1057,7 @@ class _AssistantPageState extends State<AssistantPage> {
         _developmentFollowOutput = true;
         _lastDevelopmentStructure = '';
       } else {
+        _developmentAttachments.clear();
         _draftSession = widget.controller.draftKey;
         _input.value = TextEditingValue(
           text: widget.controller.draftFor(_draftSession),

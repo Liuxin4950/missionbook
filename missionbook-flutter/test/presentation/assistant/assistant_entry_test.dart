@@ -1244,7 +1244,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('assistant-reply-style')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('耐心讲解').last);
+    await tester.tap(find.text('耐心理顺').last);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('persona-text-done')));
     await tester.pumpAndSettle();
@@ -1305,7 +1305,7 @@ void main() {
         '小书',
       );
       await tester.pump();
-      expect(find.text('小书 · 效率助理 · 简洁直接'), findsOneWidget);
+      expect(find.text('小书 · 目标督促伙伴 · 直接利落'), findsOneWidget);
       FocusManager.instance.primaryFocus?.unfocus();
       final choice = find.byKey(const Key('assistant-avatar-book'));
       await Scrollable.ensureVisible(tester.element(choice), alignment: 0.5);

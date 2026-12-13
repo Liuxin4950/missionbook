@@ -196,7 +196,7 @@ void main() {
       },
       startProcess: (exe, args, {environment, workingDirectory}) async {
         expect(exe, 'cmd.exe');
-        expect(args, contains('@deepseek-ai/dsh@latest'));
+        expect(args.last, startsWith('@deepseek-ai/dsh@'));
         Future<void>.delayed(const Duration(milliseconds: 10), () {
           installedOnDisk = true;
           installProc.complete(0);
@@ -404,6 +404,68 @@ void main() {
     expect(update.installedVersion, '0.2.2-rc.5');
     expect(update.remoteVersion, '0.2.3');
     expect(update.updateAvailable, isTrue);
+  });
+
+  test('checkUpdate 优先解析 dist-tags 中的 DSH 3.0 通道并探测基础工具链', () async {
+    final managedBin = r'C:\runtime\node_modules\@deepseek-ai\dsh\lib\bin.js';
+    final runtime = WindowsDevelopmentRuntime(
+      runtimeDirResolver: () async => r'C:\runtime',
+      environment: const {'PROCESSOR_ARCHITECTURE': 'AMD64'},
+      fileExists: (path) => path == managedBin,
+      runProcess: (exe, args, {environment, workingDirectory}) async {
+        if (exe == 'where.exe' && args.first == 'node.exe') {
+          return ProcessResult(1, 0, 'C:\\nodejs\\node.exe\r\n', '');
+        }
+        if (exe == 'where.exe' && args.first == 'npm.cmd') {
+          return ProcessResult(2, 0, 'C:\\nodejs\\npm.cmd\r\n', '');
+        }
+        if (exe == 'where.exe' && args.first == 'git.exe') {
+          return ProcessResult(3, 0, 'C:\\Git\\cmd\\git.exe\r\n', '');
+        }
+        if (exe == 'where.exe' && args.first == 'python.exe') {
+          return ProcessResult(4, 0, 'C:\\Python312\\python.exe\r\n', '');
+        }
+        if (exe == 'where.exe' && args.first == 'pnpm.cmd') {
+          return ProcessResult(5, 0, 'C:\\nodejs\\pnpm.cmd\r\n', '');
+        }
+        if (exe == r'C:\nodejs\node.exe' && args.first == '--version') {
+          return ProcessResult(6, 0, 'v24.21.0\r\n', '');
+        }
+        if (exe == r'C:\nodejs\node.exe' && args.first == managedBin) {
+          return ProcessResult(7, 0, '0.3.0-rc.1\r\n', '');
+        }
+        if (exe == r'C:\Git\cmd\git.exe' && args.first == '--version') {
+          return ProcessResult(8, 0, 'git version 2.54.0.windows.1\r\n', '');
+        }
+        if (exe == r'C:\Python312\python.exe' && args.first == '--version') {
+          return ProcessResult(9, 0, 'Python 3.12.15\r\n', '');
+        }
+        if (exe == 'cmd.exe' && args.contains(r'C:\nodejs\pnpm.cmd')) {
+          return ProcessResult(10, 0, '11.28.5\r\n', '');
+        }
+        if (exe == 'cmd.exe' && args.contains('dist-tags')) {
+          return ProcessResult(
+            11,
+            0,
+            '{"latest":"0.2.2-rc.5","next":"0.3.0-rc.1"}\r\n',
+            '',
+          );
+        }
+        return ProcessResult(12, 1, '', '');
+      },
+    );
+
+    final status = await runtime.status();
+    expect(status.dshVersion, '0.3.0-rc.1');
+    expect(status.gitVersion, '2.54.0.windows.1');
+    expect(status.pythonVersion, '3.12.15');
+    expect(status.pnpmVersion, '11.28.5');
+    expect(status.runtimeWarning, contains('24.22.3'));
+    expect(status.missingCoreTools, isEmpty);
+
+    final update = await runtime.checkUpdate();
+    expect(update.remoteVersion, '0.3.0-rc.1');
+    expect(update.updateAvailable, isFalse);
   });
 
   test('preparePatchFileAt 复用已有相同补丁并在主目录不可写时回退临时目录', () async {

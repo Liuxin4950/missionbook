@@ -228,15 +228,15 @@ class _AppUsagePageState extends State<AppUsagePage>
   Widget build(BuildContext context) => Scaffold(
     appBar: const AppTopBar(
       title: '应用使用',
-      maxContentWidth: AppLayout.settingsMaxWidth,
+      maxContentWidth: AppLayout.settingsFormMaxWidth,
       useDashboardWidthWhenFullScreen: false,
     ),
     body: SafeArea(
       top: false,
       child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: double.infinity,
+          constraints: const BoxConstraints(
+            maxWidth: AppLayout.settingsFormMaxWidth,
           ),
           child: RefreshIndicator(
             onRefresh: _load,

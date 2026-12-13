@@ -245,3 +245,96 @@ class _LocalScheduleCard extends StatelessWidget {
     );
   }
 }
+
+class _Welcome extends StatelessWidget {
+  const _Welcome({required this.onLocalSchedule, required this.onPrompt});
+  final Future<void> Function() onLocalSchedule;
+  final ValueChanged<String> onPrompt;
+  @override
+  Widget build(BuildContext context) {
+    final prompts = [
+      (
+        const Key('assistant-local-today'),
+        Icons.today_outlined,
+        '查看今天安排',
+        () {
+          onLocalSchedule();
+        },
+      ),
+      (
+        null,
+        Icons.event_available_outlined,
+        '帮我安排今天',
+        () => onPrompt('结合我的目标与已有安排，为今天制定可执行计划。'),
+      ),
+      (null, Icons.add_task, '创建一个任务', () => onPrompt('创建一个任务：')),
+      (
+        const Key('assistant-outline-prompt'),
+        Icons.account_tree_outlined,
+        '拆解学习目标',
+        () => onPrompt('我想创建一个目标并拆成阶段大纲：\n目标：\n目前基础：\n预期达成：'),
+      ),
+      (
+        const Key('assistant-retry-prompt'),
+        Icons.replay_outlined,
+        '复盘并重新安排',
+        () => onPrompt('帮我复盘已结束或未完成的任务，分析原因并重新安排。\n任务名称：\n新安排：'),
+      ),
+      (
+        const Key('assistant-adjust-prompt'),
+        Icons.edit_calendar_outlined,
+        '调整一组安排',
+        () => onPrompt('请先核对相关任务和日期，用计划卡集中调整。\n需要调整的任务：\n可用时间：'),
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, box) {
+        final padding = AppLayout.assistantReadingPadding(context);
+        final textScale = MediaQuery.textScalerOf(context).scale(1);
+        final innerWidth = (box.maxWidth - 2 * padding).clamp(0.0, 580.0);
+        final columns = textScale <= 1.25
+            ? (innerWidth >= 500
+                  ? 3
+                  : innerWidth >= 340
+                  ? 2
+                  : 0)
+            : 0;
+        final buttonWidth = columns > 0
+            ? (innerWidth - (columns - 1) * AppMetrics.spaceSm) / columns
+            : null;
+        return ChatWelcome(
+          leading: const AppIllustration(
+            asset: 'assets/illustrations/assistant-notebook.png',
+            width: 64,
+            height: 64,
+          ),
+          title: '今天要推进什么？',
+          actions: [
+            for (final item in prompts)
+              if (buttonWidth != null)
+                SizedBox(
+                  width: buttonWidth,
+                  child: OutlinedButton.icon(
+                    key: item.$1,
+                    onPressed: item.$4,
+                    icon: Icon(item.$2, size: AppMetrics.iconSm),
+                    label: Text(
+                      item.$3,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                )
+              else
+                OutlinedButton.icon(
+                  key: item.$1,
+                  onPressed: item.$4,
+                  icon: Icon(item.$2, size: AppMetrics.iconSm),
+                  label: Text(item.$3),
+                ),
+          ],
+        );
+      },
+    );
+  }
+}

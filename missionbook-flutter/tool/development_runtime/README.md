@@ -23,15 +23,27 @@ powershell -ExecutionPolicy Bypass -File new_keypair.ps1 -OutDir ..\keys
 - 输出的 `keyId` 是公钥 SPKI DER 的 SHA-256 前 16 位小写十六进制；运行时用同一规则核对清单里的
   `keyId`。
 
+## 构造 rootfs 压缩包（Linux / WSL2）
+
+项目随附了可复现的 `r16` 构建脚本：
+
+```bash
+chmod +x build_rootfs_r16.sh
+./build_rootfs_r16.sh ./out arm64   # 或 x64
+```
+
+脚本会在 `arm64`/`x64`（可选）Ubuntu 24.04.5 rootfs 中安装 Node.js 24.x、`@deepseek-ai/dsh@0.3.0-rc.1` 以及 `git`、`python3`（含 `pip`/`venv` + `python` 软链）、`curl`、`ca-certificates`、`ripgrep`、`openssh-client`、`build-essential`、`pnpm`、`MissionBook` 桥接脚本与 `git`/`node`/`python`/`pnpm` 工具链清单。
+
 ## 第二步：生成清单
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build_manifest.ps1 `
   -Archive ..\release\rootfs-arm64-v8a.tar.gz `
-  -Version r16-dsh0.2.2-node24.22.1 `
+  -Version r16-dsh0.3.0-rc.1-node24.22.3 `
   -Abi arm64-v8a `
   -OutFile ..\release\manifest-arm64-v8a.json `
-  -DshVersion 0.2.2 -NodeVersion 24.22.1 -UbuntuVersion 24.04.5
+  -DshVersion 0.3.0-rc.1 -NodeVersion 24.22.3 -UbuntuVersion 24.04.5 `
+  -GitVersion 2.43.0 -PythonVersion 3.12.3 -PnpmVersion 10.0.0
 ```
 
 - `-ArgvTemplate` 省略时读取脚本目录的 `launch-argv.json`（PRoot 启动参数模板）；也可传文件路径或

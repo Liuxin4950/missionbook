@@ -20,7 +20,7 @@ import 'assistant_model_settings_page.dart';
 import 'assistant_settings_form.dart';
 import 'assistant_proactive_settings.dart';
 import 'assistant_speech_settings_page.dart';
-import 'assistant_supervision_settings.dart';
+import '../../../application/settings/device_settings_ports.dart';
 import '../../assistant/settings/development_mode_settings_page.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 
@@ -286,20 +286,23 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
   @override
   Widget build(BuildContext context) {
     if (!_ready) return _buildPrepareState(context);
+    final scope = AssistantScope.maybeOf(context);
+    final hasBackup = scope?.backup != null && scope?.device != null;
+    final records = RecordScope.maybeOf(context);
     return AssistantSettingsForm(
       title: '助手设置',
+      maxContentWidth: AppLayout.settingsMaxWidth,
       changed: _changed,
       busy: _saving || _pickingAvatar,
       error: _error ?? (_changed ? _validationError : null),
       message: _result,
       onSave: widget.controller.isBusy || !_changed || !_valid ? null : _save,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: AppSettingsGrid(
         children: [
           _buildPersonaSection(),
-          const SizedBox(height: AppMetrics.spaceXl),
-          _section(
-            'AI 能力',
+          AppSettingsSection(
+            title: 'AI 能力',
+            padding: EdgeInsets.zero,
             child: Column(
               children: [
                 AppSettingsRow(
@@ -333,13 +336,11 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                           label: '语音输入',
                           builder: (_) => AssistantSpeechSettingsPage(
                             controller: widget.controller,
-                            createVoiceTest: AssistantScope.maybeOf(
-                              context,
-                            )?.createVoiceTest,
+                            createVoiceTest: scope?.createVoiceTest,
                           ),
                         ),
                 ),
-                if (RecordScope.maybeOf(context) != null) ...[
+                if (records != null) ...[
                   _rowDivider,
                   AppSettingsRow(
                     key: const Key('assistant-memory-entry'),
@@ -351,7 +352,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                       builder: (_) => const MemoryPage(),
                     ),
                   ),
-                  if (RecordScope.maybeOf(context)?.web != null) ...[
+                  if (records.web != null) ...[
                     _rowDivider,
                     AppSettingsRow(
                       key: const Key('assistant-web-settings-entry'),
@@ -380,101 +381,97 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
               ],
             ),
           ),
-          _section(
-            '权限与设备',
-            card: false,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildPermissionSection(),
-                if (!kIsWeb &&
-                    defaultTargetPlatform == TargetPlatform.android) ...[
-                  const SizedBox(height: AppMetrics.spaceLg),
-                  const AssistantSupervisionSettings(),
-                ],
-                if (_overlaySupported) ...[
-                  const SizedBox(height: AppMetrics.spaceLg),
-                  AppSectionCard(
-                    padding: EdgeInsets.zero,
-                    child: AppSettingsRow(
-                      icon: Icons.open_in_new_rounded,
-                      title: '跨应用悬浮窗',
-                      subtitle: _overlayEnabled == null
-                          ? '正在读取悬浮窗状态…'
-                          : _overlayBusy
-                          ? '正在切换悬浮窗…'
-                          : defaultTargetPlatform == TargetPlatform.windows
-                          ? '桌面快捷截图与提问'
-                          : '离开应用后显示 AI 悬浮入口',
-                      trailing: Semantics(
-                        container: true,
-                        label: '跨应用悬浮窗',
-                        toggled: _overlayEnabled,
-                        enabled: _overlayEnabled != null && !_overlayBusy,
-                        excludeSemantics: true,
-                        onTap: _overlayEnabled == null || _overlayBusy
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppSectionHeader('权限与设备', subtle: true),
+              const SizedBox(height: AppMetrics.spaceSm),
+              _buildPermissionSection(),
+              if (!kIsWeb &&
+                  defaultTargetPlatform == TargetPlatform.android) ...[
+                const SizedBox(height: AppMetrics.spaceLg),
+                const _AssistantSupervisionSettings(),
+              ],
+              if (_overlaySupported) ...[
+                const SizedBox(height: AppMetrics.spaceLg),
+                AppSectionCard(
+                  padding: EdgeInsets.zero,
+                  child: AppSettingsRow(
+                    icon: Icons.open_in_new_rounded,
+                    title: '跨应用悬浮窗',
+                    subtitle: _overlayEnabled == null
+                        ? '正在读取悬浮窗状态…'
+                        : _overlayBusy
+                        ? '正在切换悬浮窗…'
+                        : defaultTargetPlatform == TargetPlatform.windows
+                        ? '桌面快捷截图与提问'
+                        : '离开应用后显示 AI 悬浮入口',
+                    trailing: Semantics(
+                      container: true,
+                      label: '跨应用悬浮窗',
+                      toggled: _overlayEnabled,
+                      enabled: _overlayEnabled != null && !_overlayBusy,
+                      excludeSemantics: true,
+                      onTap: _overlayEnabled == null || _overlayBusy
+                          ? null
+                          : _toggleOverlay,
+                      child: Switch(
+                        value: _overlayEnabled ?? false,
+                        onChanged: _overlayEnabled == null || _overlayBusy
                             ? null
-                            : _toggleOverlay,
-                        child: Switch(
-                          value: _overlayEnabled ?? false,
-                          onChanged: _overlayEnabled == null || _overlayBusy
-                              ? null
-                              : (_) => _toggleOverlay(),
-                        ),
+                            : (_) => _toggleOverlay(),
                       ),
                     ),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
           if (widget.controller.proactivePolicy case final policy?)
-            _section(
-              '主动助手',
-              card: false,
-              child: AssistantProactiveSettings(preferences: policy.preferences),
-            ),
-          _section(
-            '数据与隐私',
-            child: Column(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (AssistantScope.maybeOf(context) case final scope?)
-                  if (scope.backup != null && scope.device != null) ...[
-                    AppSettingsRow(
-                      key: const Key('assistant-backup-entry'),
-                      icon: Icons.archive_outlined,
-                      title: '数据备份',
-                      onTap: () => openDetailPane<void>(
-                        context,
-                        label: '数据备份',
-                        builder: (_) => DataBackupPage(
-                          backup: scope.backup!,
-                          device: scope.device!,
-                        ),
-                      ),
-                    ),
-                  ],
+                AppSectionHeader('主动助手', subtle: true),
+                const SizedBox(height: AppMetrics.spaceSm),
+                AssistantProactiveSettings(preferences: policy.preferences),
               ],
             ),
-          ),
+          if (hasBackup)
+            AppSettingsSection(
+              title: '数据与隐私',
+              padding: EdgeInsets.zero,
+              child: AppSettingsRow(
+                key: const Key('assistant-backup-entry'),
+                icon: Icons.archive_outlined,
+                title: '数据备份',
+                onTap: () => openDetailPane<void>(
+                  context,
+                  label: '数据备份',
+                  builder: (_) => DataBackupPage(
+                    backup: scope!.backup!,
+                    device: scope.device!,
+                  ),
+                ),
+              ),
+            ),
           if (widget.development != null)
-            _section(
-              '开发',
-              child: AppSectionCard(
-                padding: EdgeInsets.zero,
-                child: AppSettingsRow(
-                  key: const Key('assistant-development-mode-settings'),
-                  icon: Icons.code_rounded,
-                  title: '开发模式',
-                  subtitle: widget.development!.isWindowsNative
-                      ? '本机 DSH 环境'
-                      : '本机 Linux 环境',
-                  onTap: () => openDetailPane<void>(
-                    context,
-                    label: '开发模式',
-                    builder: (_) => DevelopmentModeSettingsPage(
-                      controller: widget.development!,
-                    ),
+            AppSettingsSection(
+              title: '开发',
+              padding: EdgeInsets.zero,
+              child: AppSettingsRow(
+                key: const Key('assistant-development-mode-settings'),
+                icon: Icons.code_rounded,
+                title: '开发模式',
+                subtitle: widget.development!.isWindowsNative
+                    ? '本机 DSH 环境'
+                    : '本机 Linux 环境',
+                onTap: () => openDetailPane<void>(
+                  context,
+                  label: '开发模式',
+                  builder: (_) => DevelopmentModeSettingsPage(
+                    controller: widget.development!,
                   ),
                 ),
               ),
@@ -483,21 +480,6 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
       ),
     );
   }
-
-  /// 统一分区节奏：标签 → 8 → 卡片 → 20，与应用设置页一致。
-  Widget _section(String title, {required Widget child, bool card = true}) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AppSectionHeader(title, subtle: true),
-          const SizedBox(height: AppMetrics.spaceSm),
-          if (card)
-            AppSectionCard(padding: EdgeInsets.zero, child: child)
-          else
-            child,
-          const SizedBox(height: AppMetrics.spaceXl),
-        ],
-      );
 
   Future<void> _editPersonaText(AssistantPersonaTextKind kind) async {
     final persona = _readPersona();
@@ -854,5 +836,175 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+}
+
+/// 管理本机的应用使用授权和运行状态，不配置模型。
+class _AssistantSupervisionSettings extends StatefulWidget {
+  const _AssistantSupervisionSettings();
+
+  @override
+  State<_AssistantSupervisionSettings> createState() =>
+      _AssistantSupervisionSettingsState();
+}
+
+class _AssistantSupervisionSettingsState
+    extends State<_AssistantSupervisionSettings>
+    with WidgetsBindingObserver {
+  static const _device = MethodChannel('mission_book/device');
+  Map<String, Object?>? _state;
+  String? _error;
+  bool _busy = false;
+  int _revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ObservationController.instance.addListener(_onObservation);
+    unawaited(_read());
+    unawaited(ObservationController.instance.refresh());
+  }
+
+  void _onObservation() {
+    if (!mounted) return;
+    _revision++;
+    setState(() => _state = ObservationController.instance.status);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_read());
+  }
+
+  Future<void> _read() async {
+    final revision = ++_revision;
+    try {
+      final state = await _device.invokeMapMethod<String, Object?>(
+        'observationStatus',
+      );
+      if (state != null) ObservationController.instance.update(state);
+      if (mounted && revision == _revision) setState(() => _state = state);
+    } catch (error) {
+      if (mounted && revision == _revision && _state == null) {
+        setState(() => _error = userErrorMessage(error, fallback: '无法读取授权状态'));
+      }
+    }
+  }
+
+  Future<void> _apply({
+    bool? enabled,
+    bool? paused,
+    bool authorize = false,
+  }) async {
+    if (_busy) return;
+    _revision++;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (enabled != null || paused != null) {
+        final state = await _device.invokeMapMethod<String, Object?>(
+          'configureObservation',
+          {'enabled': ?enabled, 'paused': ?paused},
+        );
+        if (mounted) setState(() => _state = state);
+      }
+      if (mounted && authorize && _state?['granted'] != true) {
+        await _device.invokeMethod<void>('requestUsageAccess');
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = userErrorMessage(error, fallback: '应用感知设置未生效'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        unawaited(_read());
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = _state?['enabled'] == true;
+    final granted = _state?['granted'] == true;
+    final paused = _state?['paused'] == true;
+    final running = _state?['running'] == true;
+    final starting = _state?['starting'] == true;
+    final error = _state?['error'] as String?;
+    final ready = !_busy && _state != null;
+    return AppSectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceLg,
+            ),
+            secondary: const Icon(Icons.query_stats_rounded),
+            title: const Text('应用使用情况'),
+            subtitle: Text(
+              !enabled
+                  ? '记录前台应用与屏幕时长，供悬浮助手参考'
+                  : paused
+                  ? '已暂停记录'
+                  : !granted
+                  ? '等待系统授权'
+                  : starting
+                  ? '正在启动…'
+                  : !running
+                  ? '未运行，点击重试'
+                  : '记录中',
+            ),
+            value: enabled,
+            onChanged: ready
+                ? (value) => _apply(enabled: value, authorize: value)
+                : null,
+          ),
+          if (enabled)
+            TextButton.icon(
+              icon: Icon(
+                !granted
+                    ? Icons.lock_open
+                    : paused
+                    ? Icons.play_arrow_rounded
+                    : Icons.pause,
+              ),
+              label: Text(
+                !granted
+                    ? '授权应用使用情况'
+                    : paused
+                    ? '恢复应用感知'
+                    : '暂停应用感知',
+              ),
+              onPressed: ready
+                  ? () => _apply(
+                      authorize: !granted,
+                      paused: granted ? !paused : null,
+                    )
+                  : null,
+            ),
+          if (error != null)
+            Text(
+              '启动失败：$error',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          if (_error case final error?)
+            Text(
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    ObservationController.instance.removeListener(_onObservation);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 }

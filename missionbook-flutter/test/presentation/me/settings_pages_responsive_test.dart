@@ -56,10 +56,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       final list = tester.getSize(find.byType(ListView).first);
+      final expectedWidth = entry.key == '数据备份' ? 1160.0 : 760.0;
       expect(
         list.width,
-        greaterThan(1200),
-        reason: '${entry.key} 1440 宽应铺满可用宽度',
+        expectedWidth,
+        reason: '${entry.key} 1440 宽应遵循对应设置容器限宽 $expectedWidth',
       );
       expect(tester.takeException(), isNull);
     });

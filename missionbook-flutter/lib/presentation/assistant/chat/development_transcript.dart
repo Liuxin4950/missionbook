@@ -435,14 +435,18 @@ class DevelopmentTranscript extends StatelessWidget {
   }
 }
 
-/// 用户消息：右对齐气泡，最多 760dp。
+/// 用户消息：右对齐气泡，最多 760dp，兼容纯文本、图片与文件附件。
 class DevelopmentUserBubble extends StatelessWidget {
   const DevelopmentUserBubble({super.key, required this.item});
   final UserChatItem item;
 
   @override
   Widget build(BuildContext context) {
-    if (item.text.trim().isEmpty) return const SizedBox.shrink();
+    final hasText = item.text.trim().isNotEmpty;
+    if (!hasText && item.images.isEmpty && item.files.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final colors = Theme.of(context).colorScheme;
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
@@ -451,10 +455,83 @@ class DevelopmentUserBubble extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: AppMetrics.spaceMd),
         padding: const EdgeInsets.all(AppMetrics.spaceMd),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primaryContainer,
+          color: colors.primaryContainer,
           borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
         ),
-        child: SelectableText(item.text),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (item.images.isNotEmpty || item.files.isNotEmpty)
+              Padding(
+                padding: EdgeInsets.only(bottom: hasText ? AppMetrics.spaceSm : 0),
+                child: Wrap(
+                  spacing: AppMetrics.spaceXs,
+                  runSpacing: AppMetrics.spaceXs,
+                  children: [
+                    for (final image in item.images)
+                      _AttachmentBadge(
+                        icon: Icons.image_outlined,
+                        label: image.name?.trim().isNotEmpty == true
+                            ? image.name!
+                            : '图片附件',
+                      ),
+                    for (final file in item.files)
+                      _AttachmentBadge(
+                        icon: Icons.attach_file_rounded,
+                        label: _fileLabel(file),
+                      ),
+                  ],
+                ),
+              ),
+            if (hasText) SelectableText(item.text),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _fileLabel(FileAttachment file) {
+    final name = file.name?.trim().isNotEmpty == true ? file.name! : '文件';
+    final bytes = file.bytes;
+    if (bytes == null || bytes <= 0) return name;
+    final size = bytes < 1024
+        ? '${bytes}B'
+        : bytes < 1024 * 1024
+        ? '${(bytes / 1024).toStringAsFixed(0)}KB'
+        : '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB';
+    return '$name · $size';
+  }
+}
+
+class _AttachmentBadge extends StatelessWidget {
+  const _AttachmentBadge({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: .72),
+        borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: colors.onSurfaceVariant),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
       ),
     );
   }

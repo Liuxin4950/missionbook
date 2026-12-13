@@ -3,17 +3,22 @@ import 'dart:math' as math;
 
 import 'package:agent_core/agent_core.dart';
 import 'package:dsh_client/dsh_client.dart' hide ReasoningEffort;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../application/assistant/development_mode_controller.dart';
+import '../../../application/assistant/development_session_features.dart';
+import '../../../application/assistant/assistant_speech.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import 'assistant_chat_helpers.dart';
 import '../../widgets/app_chrome.dart';
 import 'chat_composer_tools.dart';
+import '../shared/assistant_display_widgets.dart';
 import '../shared/assistant_session_list.dart';
+import 'development_composer_overlays.dart';
 import 'development_dock.dart';
 import 'development_question_card.dart';
 import 'development_transcript.dart';
@@ -251,6 +256,8 @@ class _DevelopmentConversation extends StatelessWidget {
                     unawaited(controller.steerQueuedPrompt(prompt)),
                 onWithdrawQueued: (prompt) =>
                     unawaited(controller.withdrawQueuedPrompt(prompt)),
+                onTapGoal: () =>
+                    unawaited(showDevelopmentGoalSheet(context, controller)),
               ),
             ),
           ),
@@ -309,13 +316,13 @@ class _EnvironmentSetup extends StatelessWidget {
         ? (corrupt
               ? '本机 DSH 安装不完整。重新安装不会影响你的 Windows 项目目录。'
               : installed
-              ? '启动后会在本机运行 DSH，可直接访问你选择的 Windows 项目目录。'
-              : 'MissionBook 会自动检测本机 Node.js 并通过 npm 安装 @deepseek-ai/dsh，直接读写你选择的 Windows 项目目录。')
+              ? '启动后可在所选 Windows 项目目录中直接运行 DSH。'
+              : '自动检测本机 Node.js 并安装 @deepseek-ai/dsh，直接操作你选择的项目目录。')
         : (corrupt
-              ? '运行环境缺少 DSH 或 Node.js。重新下载会保留 /root 下的项目文件与开发会话。'
+              ? '运行环境缺少 DSH 或 Node.js。重新安装会保留 /root 下的项目与会话。'
               : installed
-              ? '启动后会在本机运行 DSH，开发会话使用自己的项目目录和 DSH 历史。'
-              : 'MissionBook 会在应用私有目录下载并安装 Linux、Node.js 与 DSH。首次下载约 $totalMiB MiB，解压后占用约 740 MiB，不需要安装其他应用或填写远程地址。');
+              ? '启动后将在本机独立 Linux 环境中运行 DSH。'
+              : '将在应用私有目录下载安装 Linux、Node.js、Python、Git 与 DSH（约 $totalMiB MiB）。');
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -772,7 +779,7 @@ class DevelopmentSidebarDrawer extends StatelessWidget {
 /// 轮次运行中的发送方式：插话并入当前轮次、排队进入下一轮，或直接中断。
 enum DevelopmentSendMode { steer, queue, interrupt }
 
-/// 共用助手输入区外观的开发模式版本；文本仍由页面唯一的输入控制器持有。
+/// 共用助手输入区外观的开发模式版本；完整支持 + 面板、/ 指令与技能、@ 引用、计划模式、语音与附件。
 class DevelopmentComposer extends StatefulWidget {
   const DevelopmentComposer({
     super.key,
@@ -790,6 +797,20 @@ class DevelopmentComposer extends StatefulWidget {
     this.reasoningEfforts = const [],
     this.reasoningEffort,
     this.onSelectReasoningEffort,
+    this.attachments = const [],
+    this.onPickCamera,
+    this.onPickImage,
+    this.onPickFile,
+    this.onRemoveAttachment,
+    this.onExportLog,
+    this.onNewSession,
+    this.onOpenWorkbench,
+    this.voice,
+    this.recordingVoice = false,
+    this.voiceError,
+    this.onStartVoice,
+    this.onCancelVoice,
+    this.onOpenSpeechSettings,
   });
 
   final DevelopmentModeController controller;
@@ -811,13 +832,419 @@ class DevelopmentComposer extends StatefulWidget {
   final ReasoningEffort? reasoningEffort;
   final ValueChanged<ReasoningEffort>? onSelectReasoningEffort;
 
+  /// 待发附件与页面级交互能力（由 AssistantPage 注入，独立测试可省略）。
+  final List<DevelopmentPendingAttachment> attachments;
+  final Future<void> Function()? onPickCamera;
+  final Future<void> Function()? onPickImage;
+  final Future<void> Function()? onPickFile;
+  final ValueChanged<int>? onRemoveAttachment;
+  final Future<void> Function()? onExportLog;
+  final Future<void> Function()? onNewSession;
+  final VoidCallback? onOpenWorkbench;
+
+  final AssistantVoiceController? voice;
+  final bool recordingVoice;
+  final String? voiceError;
+  final Future<void> Function()? onStartVoice;
+  final Future<void> Function()? onCancelVoice;
+  final VoidCallback? onOpenSpeechSettings;
+
   @override
   State<DevelopmentComposer> createState() => _DevelopmentComposerState();
 }
 
 class _DevelopmentComposerState extends State<DevelopmentComposer> {
+  final _modelMenu = MenuController();
+  final _permissionMenuKey = GlobalKey<PopupMenuButtonState<String>>();
+
   DevelopmentSendMode _mode = DevelopmentSendMode.steer;
   bool _sendingDuringRun = false;
+  bool _plusOpen = false;
+  String? _dismissedSlashText;
+  String? _dismissedMentionKey;
+  int _slashHighlight = 0;
+
+  Timer? _mentionDebounce;
+  int _mentionRequestId = 0;
+  bool _mentionLoading = false;
+  DevelopmentMentionTrigger? _activeMention;
+  List<FileReferenceCandidate> _mentionFiles = const [];
+  List<SessionReferenceCandidate> _mentionSessions = const [];
+  int _mentionHighlight = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.input.addListener(_onInputChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant DevelopmentComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.input, widget.input)) {
+      oldWidget.input.removeListener(_onInputChanged);
+      widget.input.addListener(_onInputChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.input.removeListener(_onInputChanged);
+    _mentionDebounce?.cancel();
+    super.dispose();
+  }
+
+  void _onInputChanged() {
+    final value = widget.input.value;
+    if (_plusOpen && value.text.isNotEmpty) {
+      _plusOpen = false;
+    }
+    if (_dismissedSlashText != null && value.text != _dismissedSlashText) {
+      _dismissedSlashText = null;
+    }
+    final slash = parseDevelopmentSlashInput(value.text);
+    if (slash != null && !slash.hasArgs) {
+      _slashHighlight = 0;
+    }
+
+    final mention = detectDevelopmentMention(value);
+    if (mention == null) {
+      _mentionDebounce?.cancel();
+      if (_activeMention != null ||
+          _mentionFiles.isNotEmpty ||
+          _mentionSessions.isNotEmpty ||
+          _mentionLoading) {
+        setState(() {
+          _activeMention = null;
+          _mentionFiles = const [];
+          _mentionSessions = const [];
+          _mentionLoading = false;
+          _mentionHighlight = 0;
+          _dismissedMentionKey = null;
+        });
+      }
+      return;
+    }
+    final key = '${mention.start}:${mention.query}';
+    if (_dismissedMentionKey == key) return;
+    _dismissedMentionKey = null;
+    if (_activeMention?.query == mention.query &&
+        _activeMention?.start == mention.start) {
+      return;
+    }
+    setState(() {
+      _activeMention = mention;
+      _mentionLoading = true;
+      _mentionHighlight = 0;
+    });
+    _mentionDebounce?.cancel();
+    final requestId = ++_mentionRequestId;
+    _mentionDebounce = Timer(
+      const Duration(milliseconds: 150),
+      () => unawaited(_fetchMentions(mention.query, requestId)),
+    );
+  }
+
+  Future<void> _fetchMentions(String query, int requestId) async {
+    try {
+      final results = await Future.wait([
+        widget.controller.searchFileReferences(query),
+        widget.controller.searchSessionReferences(query),
+      ]);
+      if (!mounted || requestId != _mentionRequestId) return;
+      setState(() {
+        _mentionFiles = results[0] as List<FileReferenceCandidate>;
+        _mentionSessions = results[1] as List<SessionReferenceCandidate>;
+        _mentionLoading = false;
+        _mentionHighlight = 0;
+      });
+    } catch (_) {
+      if (!mounted || requestId != _mentionRequestId) return;
+      setState(() => _mentionLoading = false);
+    }
+  }
+
+  bool get _slashPaletteOpen {
+    if (!widget.controller.connected || widget.recordingVoice || _plusOpen) {
+      return false;
+    }
+    final text = widget.input.text;
+    if (_dismissedSlashText == text) return false;
+    final parsed = parseDevelopmentSlashInput(text);
+    return parsed != null && !parsed.hasArgs;
+  }
+
+  bool get _mentionPickerOpen {
+    if (!widget.controller.connected ||
+        widget.recordingVoice ||
+        _plusOpen ||
+        _slashPaletteOpen) {
+      return false;
+    }
+    return _activeMention != null;
+  }
+
+  List<DevelopmentSlashCommand> _filteredSlashCommands() {
+    final parsed = parseDevelopmentSlashInput(widget.input.text);
+    return filterDevelopmentSlashCommands(
+      widget.controller.slashCommands,
+      parsed?.token ?? '',
+    );
+  }
+
+  Future<void> _submitSlashOrPrompt() async {
+    final raw = widget.input.text.trim();
+    final parsed = parseDevelopmentSlashInput(raw);
+    if (parsed == null || raw.contains('\n')) {
+      await widget.onSend();
+      return;
+    }
+    final resolved = resolveDevelopmentSlashCommand(
+      widget.controller.slashCommands,
+      parsed.token,
+    );
+    if (resolved == null) {
+      await widget.onSend();
+      return;
+    }
+    if (resolved.kind == DevelopmentSlashCommandKind.skill) {
+      await widget.onSend();
+      return;
+    }
+    if (resolved.kind == DevelopmentSlashCommandKind.app) {
+      widget.input.clear();
+      widget.controller.saveDraft('');
+      await _runAppSlashCommand(resolved.name);
+      return;
+    }
+    final args = parsed.rest?.trim() ?? '';
+    if (resolved.name == 'goal' && args.isEmpty) {
+      widget.input.clear();
+      widget.controller.saveDraft('');
+      if (mounted) await showDevelopmentGoalSheet(context, widget.controller);
+      return;
+    }
+    if (resolved.name == 'feedback' && args.isEmpty) {
+      widget.input.clear();
+      widget.controller.saveDraft('');
+      if (mounted) {
+        await showDevelopmentFeedbackDialog(context, widget.controller);
+      }
+      return;
+    }
+    widget.input.clear();
+    widget.controller.saveDraft('');
+    try {
+      final result = await widget.controller.executeSlashCommand(
+        args.isEmpty ? '/${resolved.name}' : '/${resolved.name} $args',
+      );
+      if (mounted && (result.text?.trim().isNotEmpty ?? false)) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(result.text!.trim())));
+      }
+    } catch (error) {
+      if (mounted) {
+        if (widget.input.text.isEmpty) {
+          widget.input.value = TextEditingValue(
+            text: raw,
+            selection: TextSelection.collapsed(offset: raw.length),
+          );
+          widget.controller.saveDraft(raw);
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(widget.controller.describeError(error))),
+        );
+      }
+    }
+  }
+
+  Future<void> _runAppSlashCommand(String name) async {
+    switch (name) {
+      case 'new':
+        if (widget.onNewSession != null) {
+          await widget.onNewSession!();
+        } else {
+          await widget.controller.startNewSession();
+        }
+      case 'model':
+        _openModelSelector();
+      case 'export':
+        await _exportLog();
+      case 'workbench':
+        widget.onOpenWorkbench?.call();
+    }
+  }
+
+  void _openModelSelector() {
+    if (_modelMenu.isOpen) {
+      _modelMenu.close();
+    } else if (widget.modelOptions.isNotEmpty ||
+        widget.reasoningEfforts.length > 1) {
+      _modelMenu.open();
+    } else {
+      widget.onPickModel?.call();
+    }
+  }
+
+  Future<void> _exportLog() async {
+    if (widget.onExportLog != null) {
+      await widget.onExportLog!();
+      return;
+    }
+    try {
+      final exported = await widget.controller.exportCurrentSessionLog();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已生成会话日志 ${exported.fileName}')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(widget.controller.describeError(error))),
+        );
+      }
+    }
+  }
+
+  Future<void> _selectSlashCommand(DevelopmentSlashCommand command) async {
+    if (command.takesInput) {
+      final nextText = '/${command.name} ';
+      widget.input.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: nextText.length),
+      );
+      widget.controller.saveDraft(nextText);
+      widget.focusNode.requestFocus();
+      return;
+    }
+    widget.input.clear();
+    widget.controller.saveDraft('');
+    if (command.kind == DevelopmentSlashCommandKind.app) {
+      await _runAppSlashCommand(command.name);
+      return;
+    }
+    try {
+      final result = await widget.controller.executeSlashCommand(
+        '/${command.name}',
+      );
+      if (mounted && (result.text?.trim().isNotEmpty ?? false)) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(result.text!.trim())));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(widget.controller.describeError(error))),
+        );
+      }
+    }
+  }
+
+  void _applyMentionText(String text, {bool keepPicker = false}) {
+    final trigger = _activeMention;
+    if (trigger == null) return;
+    final next = keepPicker
+        ? TextEditingValue(
+            text: widget.input.value.text.replaceRange(
+              trigger.start,
+              trigger.end,
+              text,
+            ),
+            selection: TextSelection.collapsed(
+              offset: trigger.start + text.length,
+            ),
+          )
+        : applyDevelopmentMention(widget.input.value, trigger, text);
+    if (!keepPicker) {
+      setState(() {
+        _activeMention = null;
+        _mentionFiles = const [];
+        _mentionSessions = const [];
+      });
+    }
+    widget.input.value = next;
+    widget.controller.saveDraft(next.text);
+    widget.focusNode.requestFocus();
+  }
+
+  void _selectFileMention(FileReferenceCandidate file) {
+    final mention = formatFileMention(file.path, directory: file.isDirectory);
+    if (mention == null) return;
+    _applyMentionText(mention);
+  }
+
+  void _drillDirectory(FileReferenceCandidate dir) {
+    final mention = formatFileMention(dir.path, directory: true);
+    if (mention == null) return;
+    _applyMentionText(mention, keepPicker: true);
+  }
+
+  void _selectSessionMention(SessionReferenceCandidate session) {
+    _applyMentionText(session.mention);
+  }
+
+  Future<void> _handlePlusAction(DevelopmentPlusAction action) async {
+    switch (action) {
+      case DevelopmentPlusAction.camera:
+        await widget.onPickCamera?.call();
+      case DevelopmentPlusAction.image:
+        await widget.onPickImage?.call();
+      case DevelopmentPlusAction.file:
+        await widget.onPickFile?.call();
+      case DevelopmentPlusAction.mention:
+        final value = widget.input.value;
+        final cursor = value.selection.isValid
+            ? value.selection.baseOffset
+            : value.text.length;
+        final prefix = value.text.substring(0, cursor);
+        final needsSpace = prefix.isNotEmpty && !RegExp(r'\s$').hasMatch(prefix);
+        final insert = needsSpace ? ' @' : '@';
+        final nextText = value.text.replaceRange(cursor, cursor, insert);
+        widget.input.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection.collapsed(offset: cursor + insert.length),
+        );
+        widget.controller.saveDraft(nextText);
+        widget.focusNode.requestFocus();
+      case DevelopmentPlusAction.goal:
+        if (mounted) await showDevelopmentGoalSheet(context, widget.controller);
+      case DevelopmentPlusAction.plan:
+        try {
+          await widget.controller.togglePlanMode();
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(widget.controller.describeError(error))),
+            );
+          }
+        }
+      case DevelopmentPlusAction.feedback:
+        if (mounted) {
+          await showDevelopmentFeedbackDialog(context, widget.controller);
+        }
+      case DevelopmentPlusAction.compact:
+        try {
+          await widget.controller.executeSlashCommand('/compact');
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(widget.controller.describeError(error))),
+            );
+          }
+        }
+      case DevelopmentPlusAction.permission:
+        _permissionMenuKey.currentState?.showButtonMenu();
+      case DevelopmentPlusAction.model:
+        _openModelSelector();
+      case DevelopmentPlusAction.exportLog:
+        await _exportLog();
+      case DevelopmentPlusAction.workbench:
+        widget.onOpenWorkbench?.call();
+    }
+  }
 
   /// 运行中按当前模式插话或排队；成功后清空输入与草稿，防重复提交。
   Future<void> _sendDuringRun() async {
@@ -854,163 +1281,529 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       builder: (context, value, _) {
         final controller = widget.controller;
         final running = controller.isRunning;
+        final desktopKeyboard = isDesktopKeyboardPlatform;
         final hasText =
-            value.text.trim().isNotEmpty && value.composing.isCollapsed;
-        final canSend = controller.canChangeModel && hasText;
+            (value.text.trim().isNotEmpty || widget.attachments.isNotEmpty) &&
+            value.composing.isCollapsed;
+        final canSend =
+            controller.canChangeModel &&
+            !controller.runningCommand &&
+            hasText &&
+            !(widget.voice?.busy ?? false) &&
+            !(widget.voice?.listening ?? false);
         final canSendDuringRun =
             running &&
             controller.connected &&
             _mode != DevelopmentSendMode.interrupt &&
-            hasText &&
+            value.text.trim().isNotEmpty &&
+            value.composing.isCollapsed &&
             !_sendingDuringRun;
         final submitAction = canSendDuringRun
             ? _sendDuringRun
             : canSend
-            ? widget.onSend
+            ? _submitSlashOrPrompt
             : null;
-        final colors = Theme.of(context).colorScheme;
-        return Padding(
-          key: const Key('development-composer'),
-          padding: EdgeInsets.fromLTRB(
-            AppLayout.assistantReadingPadding(context),
-            8,
-            AppLayout.assistantReadingPadding(context),
-            12,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AppLayout.assistantReadingMaxWidth,
-              ),
-              child: Material(
-                color: colors.surfaceContainerLow,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
-                  side: BorderSide(color: context.appColors.hairline),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppMetrics.spaceMd,
-                    AppMetrics.spaceXs,
-                    AppMetrics.spaceMd,
-                    AppMetrics.spaceSm,
+
+        final showSlash = _slashPaletteOpen;
+        final slashCommands = showSlash
+            ? _filteredSlashCommands()
+            : const <DevelopmentSlashCommand>[];
+        final slashQuery = showSlash
+            ? (parseDevelopmentSlashInput(value.text)?.token ?? '')
+            : '';
+        final showMention = _mentionPickerOpen;
+        final mentionTotal = _mentionFiles.length + _mentionSessions.length;
+
+        final parsedSlash = parseDevelopmentSlashInput(value.text);
+        final activeSlashHint = parsedSlash != null && parsedSlash.hasArgs
+            ? resolveDevelopmentSlashCommand(
+                controller.slashCommands,
+                parsedSlash.token,
+              )
+            : null;
+
+        Widget? header;
+        if (_plusOpen && controller.connected) {
+          header = TapRegion(
+            onTapOutside: (_) {
+              if (_plusOpen) setState(() => _plusOpen = false);
+            },
+            child: DevelopmentPlusPanel(
+              showCamera:
+                  kIsWeb || defaultTargetPlatform == TargetPlatform.android,
+              planModeActive: controller.planModeActive,
+              hasGoal: controller.transcript.goal != null,
+              canExport: controller.canExportSessionLog,
+              canChangeModel: controller.canChangeModel,
+              onSelect: (action) => unawaited(_handlePlusAction(action)),
+              onClose: () => setState(() => _plusOpen = false),
+            ),
+          );
+        } else if (showSlash) {
+          final safeIndex = slashCommands.isEmpty
+              ? 0
+              : _slashHighlight.clamp(0, slashCommands.length - 1);
+          header = DevelopmentSlashPalette(
+            commands: slashCommands,
+            query: slashQuery,
+            highlightedIndex: safeIndex,
+            onSelect: (command) => unawaited(_selectSlashCommand(command)),
+          );
+        } else if (showMention) {
+          final safeIndex = mentionTotal == 0
+              ? 0
+              : _mentionHighlight.clamp(0, mentionTotal - 1);
+          header = DevelopmentMentionPicker(
+            loading: _mentionLoading,
+            files: _mentionFiles,
+            sessions: _mentionSessions,
+            highlightedIndex: safeIndex,
+            onSelectFile: _selectFileMention,
+            onDrillDirectory: _drillDirectory,
+            onSelectSession: _selectSessionMention,
+          );
+        }
+
+        final Map<ShortcutActivator, VoidCallback> shortcuts;
+        if (showSlash && slashCommands.isNotEmpty) {
+          shortcuts = {
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () => setState(
+              () =>
+                  _slashHighlight = (_slashHighlight + 1) % slashCommands.length,
+            ),
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () => setState(
+              () => _slashHighlight =
+                  (_slashHighlight - 1 + slashCommands.length) %
+                  slashCommands.length,
+            ),
+            const SingleActivator(LogicalKeyboardKey.tab): () {
+              final idx = _slashHighlight.clamp(0, slashCommands.length - 1);
+              unawaited(_selectSlashCommand(slashCommands[idx]));
+            },
+            const SingleActivator(LogicalKeyboardKey.enter): () {
+              final idx = _slashHighlight.clamp(0, slashCommands.length - 1);
+              unawaited(_selectSlashCommand(slashCommands[idx]));
+            },
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                setState(() => _dismissedSlashText = value.text),
+          };
+        } else if (showMention && mentionTotal > 0) {
+          shortcuts = {
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () => setState(
+              () => _mentionHighlight = (_mentionHighlight + 1) % mentionTotal,
+            ),
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () => setState(
+              () => _mentionHighlight =
+                  (_mentionHighlight - 1 + mentionTotal) % mentionTotal,
+            ),
+            const SingleActivator(LogicalKeyboardKey.tab): () =>
+                _acceptHighlightedMention(),
+            const SingleActivator(LogicalKeyboardKey.enter): () =>
+                _acceptHighlightedMention(),
+            const SingleActivator(LogicalKeyboardKey.escape): () => setState(() {
+              _dismissedMentionKey =
+                  '${_activeMention!.start}:${_activeMention!.query}';
+              _activeMention = null;
+            }),
+          };
+        } else if (submitAction != null) {
+          shortcuts = {
+            const SingleActivator(LogicalKeyboardKey.enter): () {
+              if (widget.input.value.composing.isCollapsed) {
+                unawaited(submitAction());
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+              if (widget.input.value.composing.isCollapsed) {
+                unawaited(submitAction());
+              }
+            },
+          };
+        } else {
+          shortcuts = const {};
+        }
+
+        return ChatComposerSurface(
+          outerKey: const Key('development-composer'),
+          maxWidth: AppLayout.assistantReadingMaxWidth,
+          header: header,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (controller.planModeActive)
+                _planModeBanner(context, controller),
+              if (activeSlashHint != null &&
+                  (activeSlashHint.hint?.trim().isNotEmpty ?? false))
+                Padding(
+                  padding: const EdgeInsets.only(
+                    top: AppMetrics.spaceXs,
+                    bottom: AppMetrics.spaceXs,
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  child: Row(
                     children: [
-                      if (running) _modeSelector(context),
-                      // 硬件键盘：回车发送（含运行中插话/排队），Shift+回车保留换行。
-                      CallbackShortcuts(
-                        bindings: submitAction != null
-                            ? {
-                                const SingleActivator(
-                                  LogicalKeyboardKey.enter,
-                                ): () {
-                                  if (widget.input.value.composing.isCollapsed) {
-                                    unawaited(submitAction());
-                                  }
-                                },
-                              }
-                            : const {},
-                        child: TextField(
-                          key: const Key('development-input'),
-                          controller: widget.input,
-                          focusNode: widget.focusNode,
-                          minLines: 1,
-                          maxLines:
-                              MediaQuery.sizeOf(context).height -
-                                      MediaQuery.viewInsetsOf(context).bottom <
-                                  AppLayout.compactHeight
-                              ? 1
-                              : 5,
-                          textInputAction: TextInputAction.send,
-                          onChanged: controller.saveDraft,
-                          onSubmitted: submitAction != null
-                              ? (_) => unawaited(submitAction())
-                              : null,
-                          decoration: InputDecoration(
-                            hintText: !controller.connected
-                                ? '先安装并启动本机开发环境'
-                                : running &&
-                                      _mode == DevelopmentSendMode.queue
-                                ? '输入下一条要排队发送的任务…'
-                                : running &&
-                                      _mode == DevelopmentSendMode.steer
-                                ? '输入要补充给当前轮次的指示…'
-                                : '描述要在项目中完成的工作…',
-                            filled: false,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: AppMetrics.spaceXs,
-                              vertical: AppMetrics.spaceMd,
-                            ),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                          ),
-                        ),
+                      Icon(
+                        Icons.terminal_rounded,
+                        size: 14,
+                        color: context.appColors.primary,
                       ),
-                      ChatComposerTools(
-                        leading: [
-                          IconButton(
-                            key: const Key('development-pick-workspace'),
-                            tooltip: controller.workspacePath.isEmpty
-                                ? '选择项目目录'
-                                : controller.workspacePath,
-                            onPressed: controller.connected
-                                ? widget.onPickWorkspace
-                                : null,
-                            icon: const Icon(
-                              Icons.folder_open_rounded,
-                              size: AppMetrics.iconMd,
-                            ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '/${activeSlashHint.name} · ${activeSlashHint.hint}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: context.appColors.textSecondary,
                           ),
-                          if (controller.connected &&
-                              controller.permissionOptions.length > 1)
-                            _permissionChip(context, controller),
-                        ],
-                        model: controller.connected
-                            ? ChatModelControl(
-                                key: ValueKey((
-                                  'development',
-                                  controller.currentSessionId,
-                                  controller.selectedProfileId,
-                                )),
-                                modelName: controller.modelDisplayName,
-                                efforts: widget.reasoningEfforts,
-                                current: widget.reasoningEffort,
-                                modelOptions: widget.modelOptions,
-                                selectedProfileId: widget.selectedProfileId,
-                                onSelectModel: controller.canChangeModel
-                                    ? widget.onSelectModel
-                                    : null,
-                                onPickModel: controller.canChangeModel
-                                    ? widget.onPickModel
-                                    : null,
-                                onSelect: controller.canChangeModel
-                                    ? widget.onSelectReasoningEffort
-                                    : null,
-                              )
-                            : TextButton(
-                                onPressed: widget.onOpenSettings,
-                                child: const Text('环境设置'),
-                              ),
-                        send: _sendButton(
-                          running: running,
-                          canSend: canSend,
-                          canSendDuringRun: canSendDuringRun,
                         ),
                       ),
                     ],
                   ),
                 ),
+              if (widget.attachments.isNotEmpty) _attachmentsTray(context),
+              if (widget.recordingVoice && widget.voice != null) ...[
+                const SizedBox(height: AppMetrics.spaceSm),
+                AssistantVoiceStatus(voice: widget.voice!),
+              ],
+              if (running) _modeSelector(context),
+              CallbackShortcuts(
+                bindings: shortcuts,
+                child: TextField(
+                  key: const Key('development-input'),
+                  controller: widget.input,
+                  focusNode: widget.focusNode,
+                  readOnly:
+                      (widget.voice?.listening ?? false) ||
+                      (widget.voice?.busy ?? false),
+                  minLines: 1,
+                  maxLines: chatComposerMaxLines(context),
+                  textInputAction: desktopKeyboard
+                      ? TextInputAction.newline
+                      : TextInputAction.send,
+                  onChanged: controller.saveDraft,
+                  onSubmitted: !desktopKeyboard && submitAction != null
+                      ? (_) => unawaited(submitAction())
+                      : null,
+                  decoration: InputDecoration(
+                    hintText: !controller.connected
+                        ? '先安装并启动本机开发环境'
+                        : running && _mode == DevelopmentSendMode.queue
+                        ? '输入下一条要排队发送的任务…'
+                        : running && _mode == DevelopmentSendMode.steer
+                        ? '输入要补充给当前轮次的指示…'
+                        : '描述要在项目中完成的工作，/ 调用指令，@ 文件或对话',
+                    filled: false,
+                    contentPadding: chatComposerInputPadding(context),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                  ),
+                ),
               ),
-            ),
+              if (widget.voiceError != null) _voiceErrorRow(context),
+              if (widget.recordingVoice && widget.voice != null)
+                _voiceActions(context)
+              else
+                _toolsRow(
+                  context,
+                  controller,
+                  running: running,
+                  canSend: canSend,
+                  canSendDuringRun: canSendDuringRun,
+                ),
+            ],
           ),
         );
       },
     ),
   );
+
+  void _acceptHighlightedMention() {
+    final total = _mentionFiles.length + _mentionSessions.length;
+    if (total == 0) return;
+    final idx = _mentionHighlight.clamp(0, total - 1);
+    if (idx < _mentionFiles.length) {
+      _selectFileMention(_mentionFiles[idx]);
+    } else {
+      _selectSessionMention(_mentionSessions[idx - _mentionFiles.length]);
+    }
+  }
+
+  Widget _planModeBanner(
+    BuildContext context,
+    DevelopmentModeController controller,
+  ) => Container(
+    key: const Key('development-plan-banner'),
+    margin: const EdgeInsets.only(top: AppMetrics.spaceXs),
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppMetrics.spaceSm,
+      vertical: 4,
+    ),
+    decoration: BoxDecoration(
+      color: context.appColors.primarySoft,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+    ),
+    child: Row(
+      children: [
+        Icon(
+          Icons.edit_note_rounded,
+          size: AppMetrics.iconSm,
+          color: context.appColors.primary,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            '计划模式 · 只读调研与方案设计',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: context.appColors.primary),
+          ),
+        ),
+        TextButton(
+          onPressed: controller.runningCommand
+              ? null
+              : () => unawaited(controller.togglePlanMode()),
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(0, 28),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text('退出'),
+        ),
+      ],
+    ),
+  );
+
+  Widget _attachmentsTray(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: AppMetrics.touchTargetMin,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: widget.attachments.length,
+        separatorBuilder: (_, _) => const SizedBox(width: AppMetrics.spaceSm),
+        itemBuilder: (context, index) {
+          final file = widget.attachments[index];
+          return InputChip(
+            avatar: Icon(
+              file.isImage
+                  ? Icons.image_outlined
+                  : Icons.description_outlined,
+              size: AppMetrics.iconMd,
+              color: colors.primary,
+            ),
+            label: SizedBox(
+              width: 108,
+              child: Text(file.name, overflow: TextOverflow.ellipsis),
+            ),
+            onDeleted:
+                (widget.controller.isRunning || widget.controller.sending) ||
+                    widget.onRemoveAttachment == null
+                ? null
+                : () => widget.onRemoveAttachment!(index),
+            deleteButtonTooltipMessage: '移除 ${file.name}',
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _voiceErrorRow(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+    child: Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppMetrics.spaceSm,
+      runSpacing: AppMetrics.spaceXs,
+      children: [
+        Text(
+          widget.voiceError!,
+          style: TextStyle(color: context.appColors.error),
+        ),
+        if (widget.onOpenSpeechSettings != null)
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceSm,
+              ),
+            ),
+            onPressed: widget.onOpenSpeechSettings,
+            icon: Icon(
+              widget.voiceError!.contains('下载')
+                  ? Icons.download_outlined
+                  : Icons.settings_voice_outlined,
+              size: AppMetrics.iconSm,
+            ),
+            label: Text(widget.voiceError!.contains('下载') ? '去下载模型' : '语音设置'),
+          ),
+      ],
+    ),
+  );
+
+  Widget _voiceActions(BuildContext context) {
+    final voice = widget.voice!;
+    return Row(
+      children: [
+        Tooltip(
+          message: '取消本次语音',
+          child: TextButton.icon(
+            key: const Key('development-composer-voice'),
+            onPressed: widget.onCancelVoice,
+            icon: const Icon(Icons.close_rounded, size: AppMetrics.iconMd),
+            label: const Text('取消'),
+          ),
+        ),
+        const Spacer(),
+        Tooltip(
+          message: '结束录音并转文字',
+          child: FilledButton.icon(
+            key: const Key('development-send'),
+            onPressed: voice.listening ? voice.stop : null,
+            icon: const Icon(Icons.check_rounded, size: AppMetrics.iconMd),
+            label: const Text('完成'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _toolsRow(
+    BuildContext context,
+    DevelopmentModeController controller, {
+    required bool running,
+    required bool canSend,
+    required bool canSendDuringRun,
+  }) {
+    final toolStyle = chatComposerToolStyle(context);
+    final colors = Theme.of(context).colorScheme;
+    final usage = controller.sessionUsage;
+    final ratio = usage.contextFraction ?? 0.0;
+    final wideTools = MediaQuery.sizeOf(context).width >= 560;
+
+    return ChatComposerTools(
+      leading: [
+        IconButton(
+          key: const Key('development-plus-button'),
+          tooltip: '添加与指令',
+          style: toolStyle,
+          onPressed: controller.connected && !controller.runningCommand
+              ? () => setState(() => _plusOpen = !_plusOpen)
+              : null,
+          icon: controller.runningCommand
+              ? const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(
+                  _plusOpen ? Icons.close_rounded : Icons.add_rounded,
+                  size: AppMetrics.iconMd,
+                ),
+        ),
+        if (widget.voice != null)
+          IconButton(
+            key: const Key('development-composer-voice'),
+            tooltip: '语音输入',
+            style: toolStyle,
+            onPressed:
+                !controller.connected ||
+                    running ||
+                    controller.sending ||
+                    (widget.voice?.busy ?? false) ||
+                    (widget.voice?.listening ?? false)
+                ? null
+                : widget.onStartVoice,
+            icon: const Icon(Icons.mic_none_rounded, size: AppMetrics.iconMd),
+          ),
+        if (controller.connected)
+          IconButton(
+            key: const Key('development-context-usage'),
+            tooltip: '查看上下文用量',
+            style: toolStyle,
+            onPressed: () => showModalBottomSheet<void>(
+              context: context,
+              sheetAnimationStyle: AppMotion.overlayStyle(context),
+              isScrollControlled: true,
+              useSafeArea: true,
+              backgroundColor: colors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(AppMetrics.radiusXxl),
+                ),
+              ),
+              builder: (_) => DevelopmentContextSheet(controller: controller),
+            ),
+            icon: SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(
+                value: ratio,
+                strokeWidth: 3,
+                backgroundColor: colors.surfaceContainerHighest,
+                color: ratio >= .9
+                    ? colors.error
+                    : ratio >= .75
+                    ? context.appColors.warning
+                    : colors.primary,
+              ),
+            ),
+          ),
+        IconButton(
+          key: const Key('development-pick-workspace'),
+          tooltip: controller.workspacePath.isEmpty
+              ? '选择项目目录'
+              : controller.workspacePath,
+          style: toolStyle,
+          onPressed: controller.connected ? widget.onPickWorkspace : null,
+          icon: const Icon(
+            Icons.folder_open_rounded,
+            size: AppMetrics.iconMd,
+          ),
+        ),
+        if (controller.connected && controller.permissionOptions.length > 1)
+          _permissionChip(
+            context,
+            controller,
+            toolStyle: toolStyle,
+            showLabel: wideTools,
+          ),
+      ],
+      model: controller.connected
+          ? ChatModelControl(
+              key: ValueKey((
+                'development',
+                controller.currentSessionId,
+                controller.selectedProfileId,
+              )),
+              menuController: _modelMenu,
+              modelName: controller.modelDisplayName,
+              efforts: widget.reasoningEfforts,
+              current: widget.reasoningEffort,
+              modelOptions: widget.modelOptions,
+              selectedProfileId: widget.selectedProfileId,
+              onSelectModel: controller.canChangeModel
+                  ? widget.onSelectModel
+                  : null,
+              onPickModel: controller.canChangeModel
+                  ? widget.onPickModel
+                  : null,
+              onSelect: controller.canChangeModel
+                  ? widget.onSelectReasoningEffort
+                  : null,
+            )
+          : TextButton(
+              onPressed: widget.onOpenSettings,
+              child: const Text('环境设置'),
+            ),
+      send: _sendButton(
+        running: running,
+        canSend: canSend,
+        canSendDuringRun: canSendDuringRun,
+      ),
+    );
+  }
 
   Widget _modeSelector(BuildContext context) {
     final options = [
@@ -1077,15 +1870,17 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       buttonKey: const Key('development-send'),
       surfaceKey: const Key('development-send-surface'),
       running: false,
-      onPressed: canSend ? () => unawaited(widget.onSend()) : null,
+      onPressed: canSend ? () => unawaited(_submitSlashOrPrompt()) : null,
     );
   }
 
-  /// 权限入口放在输入框工具行，不再占用侧栏底部的大下拉框。
+  /// 权限预设入口：宽屏显示“盾牌 + 预设名称”药丸，窄屏自动收敛为盾牌图标。
   Widget _permissionChip(
     BuildContext context,
-    DevelopmentModeController controller,
-  ) {
+    DevelopmentModeController controller, {
+    required ButtonStyle toolStyle,
+    required bool showLabel,
+  }) {
     final options = controller.permissionOptions;
     String? currentName;
     for (final option in options) {
@@ -1093,19 +1888,79 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
         currentName = option.name;
       }
     }
-    return PopupMenuButton<String>(
+    final label = developmentPermissionLabel(
+      controller.permissionPreset,
+      currentName,
+    );
+    final colors = Theme.of(context).colorScheme;
+    return KeyedSubtree(
       key: const Key('development-permission-menu'),
-      tooltip:
-          '开发权限 · ${developmentPermissionLabel(controller.permissionPreset, currentName)}',
-      onSelected: (value) => unawaited(controller.setPermissionPreset(value)),
+      child: PopupMenuButton<String>(
+        key: _permissionMenuKey,
+        popUpAnimationStyle: AppMotion.overlayStyle(context),
+        tooltip: '开发权限 · $label',
+        style: toolStyle,
+        onSelected: (value) => unawaited(controller.setPermissionPreset(value)),
       itemBuilder: (_) => [
         for (final option in options)
           PopupMenuItem(
             value: option.value,
-            child: Text(developmentPermissionLabel(option.value, option.name)),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    developmentPermissionLabel(option.value, option.name),
+                  ),
+                ),
+                if (option.value == controller.permissionPreset) ...[
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Icon(
+                    Icons.check_rounded,
+                    size: AppMetrics.iconSm,
+                    color: context.appColors.primary,
+                  ),
+                ],
+              ],
+            ),
           ),
       ],
-      icon: const Icon(Icons.shield_outlined, size: AppMetrics.iconMd),
+      child: showLabel
+          ? Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.shield_outlined,
+                    size: 18,
+                    color: colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    label,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  Icon(
+                    Icons.expand_more,
+                    size: 14,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            )
+          : SizedBox.square(
+              dimension: AppMetrics.touchTargetMin,
+              child: Center(
+                child: Icon(
+                  Icons.shield_outlined,
+                  size: AppMetrics.iconMd,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+      ),
     );
   }
 }

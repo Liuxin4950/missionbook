@@ -146,7 +146,7 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
       child: Scaffold(
         appBar: AppTopBar(
           title: '联网搜索',
-          maxContentWidth: AppLayout.settingsMaxWidth,
+          maxContentWidth: AppLayout.settingsFormMaxWidth,
           useDashboardWidthWhenFullScreen: false,
           canGoBack: !_busy,
           onBack: back,
@@ -166,8 +166,8 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
           top: false,
           child: Center(
             child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: double.infinity,
+              constraints: const BoxConstraints(
+                maxWidth: AppLayout.settingsFormMaxWidth,
               ),
               child: Column(
                 children: [
@@ -301,6 +301,7 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
                           ),
                   ),
                   PageFooterBar(
+                    maxContentWidth: AppLayout.settingsFormMaxWidth,
                     useDashboardWidthWhenFullScreen: false,
                     child: AppSettingsFooterAction(
                       child: FilledButton(

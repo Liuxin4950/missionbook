@@ -84,6 +84,9 @@ class _FakeClient extends DshClient {
       Stream.value(const WorkspaceBaseline([], [], []));
 
   @override
+  Stream<SessionControlUpdate> watchSessionControl() => const Stream.empty();
+
+  @override
   Future<
     ({
       List<({String value, String name, String? description})> options,

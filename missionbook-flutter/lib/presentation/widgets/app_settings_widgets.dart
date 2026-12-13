@@ -4,6 +4,8 @@ import '../../core/layout/app_layout.dart';
 import '../../core/layout/ui_scale_scope.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
+import 'adaptive_columns.dart';
+import 'app_chrome.dart';
 
 /// 设置类页面的统一行：56 高、图标、标题、短说明与尾部动作。
 /// 行所在卡片负责圆角与裁剪，按压反馈不再使用原生长条底。
@@ -127,5 +129,55 @@ class AppSettingsFooterAction extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+/// 带有轻标题的设置分区卡片；宽屏下作为网格单元自适应分栏。
+class AppSettingsSection extends StatelessWidget {
+  const AppSettingsSection({
+    super.key,
+    required this.title,
+    required this.child,
+    this.padding = const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+  });
+
+  final String title;
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      AppSectionHeader(title, subtle: true),
+      const SizedBox(height: AppMetrics.spaceSm),
+      AppSectionCard(padding: padding, child: child),
+    ],
+  );
+}
+
+/// 响应式设置分区网格：手机端单列纵向排布，平板/桌面宽屏自动双列瀑布流分栏。
+class AppSettingsGrid extends StatelessWidget {
+  const AppSettingsGrid({
+    super.key,
+    required this.children,
+    this.maxColumns = 2,
+    this.minColumnWidth = 380,
+    this.spacing = AppMetrics.sectionGap,
+  });
+
+  final List<Widget> children;
+  final int maxColumns;
+  final double minColumnWidth;
+  final double spacing;
+
+  @override
+  Widget build(BuildContext context) => AdaptiveColumns(
+    minColumnWidth: minColumnWidth,
+    maxColumns: maxColumns,
+    spacing: spacing,
+    flow: AdaptiveColumnsFlow.masonry,
+    children: children,
   );
 }

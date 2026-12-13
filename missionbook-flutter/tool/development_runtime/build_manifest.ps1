@@ -12,6 +12,10 @@ param(
     [string]$DshVersion = '',
     [string]$NodeVersion = '',
     [string]$UbuntuVersion = '',
+    [string]$PythonVersion = '',
+    [string]$GitVersion = '',
+    [string]$PnpmVersion = '',
+    [string]$ToolchainJson = '',
     [long]$UncompressedBytes = 0
 )
 
@@ -89,6 +93,16 @@ if ($UncompressedBytes -gt 0) { $manifest.uncompressedBytes = $UncompressedBytes
 if (-not [string]::IsNullOrWhiteSpace($DshVersion)) { $manifest.dshVersion = $DshVersion }
 if (-not [string]::IsNullOrWhiteSpace($NodeVersion)) { $manifest.nodeVersion = $NodeVersion }
 if (-not [string]::IsNullOrWhiteSpace($UbuntuVersion)) { $manifest.ubuntuVersion = $UbuntuVersion }
+if (-not [string]::IsNullOrWhiteSpace($PythonVersion)) { $manifest.pythonVersion = $PythonVersion }
+if (-not [string]::IsNullOrWhiteSpace($GitVersion)) { $manifest.gitVersion = $GitVersion }
+if (-not [string]::IsNullOrWhiteSpace($PnpmVersion)) { $manifest.pnpmVersion = $PnpmVersion }
+if (-not [string]::IsNullOrWhiteSpace($ToolchainJson)) {
+    try {
+        $manifest.toolchain = $ToolchainJson | ConvertFrom-Json
+    } catch {
+        Fail "ToolchainJson is not valid JSON: $($_.Exception.Message)"
+    }
+}
 
 $json = $manifest | ConvertTo-Json -Depth 20
 [System.IO.File]::WriteAllText(

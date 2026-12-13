@@ -8,6 +8,7 @@ import 'assistant_provider_catalog.dart' show ProviderConfig, ProviderModel;
 import 'development_compatibility.dart';
 import 'development_model_sync.dart';
 import 'development_runtime.dart';
+import 'development_session_features.dart';
 import 'development_workbench.dart';
 
 part 'development_mode_controller_model_sync.dart';
@@ -90,6 +91,7 @@ class DevelopmentModeController extends ChangeNotifier {
   DshClient? _client;
   StreamSubscription<DshEvent>? _sessionEvents;
   StreamSubscription<WorkspaceUpdate>? _workspaceEvents;
+  StreamSubscription<SessionControlUpdate>? _sessionControlEvents;
   Completer<void>? _workspaceReady;
   Completer<void>? _sessionReady;
   Timer? _refreshDebounce;
@@ -119,6 +121,19 @@ class DevelopmentModeController extends ChangeNotifier {
   String? _workbenchError;
   bool _workbenchNeedsRestart = false;
   int _workbenchGeneration = 0;
+
+  List<DevelopmentSlashCommand> _hostCommands = const [];
+  List<SkillInfo> _sessionSkills = const [];
+  List<DevelopmentSlashCommand> _slashCommands = appDevelopmentSlashCommands();
+  bool _runningCommand = false;
+  bool _planModeActive = false;
+  bool _updatingGoal = false;
+  DevelopmentSessionUsage _sessionUsage = DevelopmentSessionUsage.empty;
+  Map<String, Object?> _usageProjectionValues = const {};
+  final Map<String, int> _usageKeySeq = {};
+  int _usageSeedTicket = 0;
+  bool _hasUsageControlCut = false;
+  int _commandsGeneration = 0;
 
   String? _currentSessionId;
   String? _launchUrl;
@@ -253,6 +268,22 @@ class DevelopmentModeController extends ChangeNotifier {
   String get ubuntuVersion => _runtimeStatus.ubuntuVersion ?? '';
   String get bridgeVersion => _runtimeStatus.bridgeVersion ?? '';
   String get deviceAbi => _runtimeStatus.abi;
+  Map<String, String> get toolchain => _runtimeStatus.toolchain;
+  String get gitVersion => _runtimeStatus.gitVersion ?? '';
+  String get pythonVersion => _runtimeStatus.pythonVersion ?? '';
+  String get pnpmVersion => _runtimeStatus.pnpmVersion ?? '';
+  String? get runtimeWarning => _runtimeStatus.runtimeWarning;
+
+  /// 当前开发会话可用的 `/` 指令与技能列表。
+  List<DevelopmentSlashCommand> get slashCommands => _slashCommands;
+  List<SkillInfo> get sessionSkills => _sessionSkills;
+  bool get runningCommand => _runningCommand;
+  bool get planModeActive => _planModeActive;
+  bool get updatingGoal => _updatingGoal;
+  DevelopmentSessionUsage get sessionUsage => _sessionUsage;
+  bool get canExportSessionLog => _client?.canExportSessionLog ?? false;
+  bool get canListReferences => _client?.canListReferences ?? false;
+  bool get canManageGoal => _client?.canChangeGoal ?? false;
 
   /// 连接后读取的本机能力快照；断开时恢复为全部不可用。
   DevelopmentFeatureSupport get featureSupport => _featureSupport;
@@ -294,6 +325,9 @@ class DevelopmentModeController extends ChangeNotifier {
       'bridgeVersion: ${_orUnknown(bridgeVersion)}',
       'platform: ${_orUnknown(_runtimePlatform)}',
       'arch: ${_orUnknown(deviceAbi.isNotEmpty ? deviceAbi : _runtimeArch)}',
+      if (toolchain.isNotEmpty)
+        'toolchain: ${toolchain.entries.map((e) => '${e.key}=${e.value}').join(', ')}',
+      if (runtimeWarning != null) 'runtimeWarning: $runtimeWarning',
       'compatibility: ${compatibility.name}',
       'featureSupport: pluginBundles=${support.canReadPluginBundles}, '
           'pluginEntries=${support.canReadPluginEntries}, '
@@ -867,6 +901,7 @@ class DevelopmentModeController extends ChangeNotifier {
       // 能力探测独立进行：失败只降低功能可用性，不阻断聊天与会话建立。
       unawaited(_loadConnectionCapabilities(client, generation));
       _subscribeToWorkspaces(client);
+      _subscribeToSessionControl(client);
       await _waitForWorkspaces();
       if (generation != _connectionGeneration || _disposed) return;
       await _loadSettings();
@@ -1423,6 +1458,13 @@ class DevelopmentModeController extends ChangeNotifier {
     _transcript = ChatTranscript();
     _activeModelSelection = null;
     _sandboxUnavailable = false;
+    _planModeActive = false;
+    _sessionUsage = DevelopmentSessionUsage.empty;
+    _usageProjectionValues = const {};
+    _usageKeySeq.clear();
+    _hostCommands = const [];
+    _sessionSkills = const [];
+    _slashCommands = appDevelopmentSlashCommands();
     _sessionSequence = -1;
     _sandboxNoticeAfterSequence = -1;
     _awaitingRestoredModel = restoreSelection;
@@ -1466,6 +1508,8 @@ class DevelopmentModeController extends ChangeNotifier {
     if (resubscribe && snapshotArrived) _error = null;
     await _syncModels();
     if (generation != _sessionGeneration || _disposed) return;
+    unawaited(_refreshSessionCommandsAndSkills(client, sessionId, generation));
+    unawaited(_seedSessionUsage(client, sessionId, generation));
     // 技能跟随会话目录；工作台已经打开过时按新会话重新读取。
     if (reloadWorkbench) unawaited(loadWorkbench());
     _notify();
@@ -1480,6 +1524,32 @@ class DevelopmentModeController extends ChangeNotifier {
   );
 
   void _onSessionEvent(DshEvent event) {
+    if (event is HostReadyEvent) {
+      final client = _client;
+      final sessionId = _currentSessionId;
+      if (client != null && sessionId != null) {
+        unawaited(
+          _refreshSessionCommandsAndSkills(client, sessionId, _sessionGeneration),
+        );
+      }
+    }
+    if (event case UnknownEvent(:final type, :final data)) {
+      if (type == 'plan/mode') {
+        _planModeActive = data['active'] == true;
+      } else if (type == 'commands/change' || type == 'agent-preset/selected') {
+        final client = _client;
+        final sessionId = _currentSessionId;
+        if (client != null && sessionId != null) {
+          unawaited(
+            _refreshSessionCommandsAndSkills(
+              client,
+              sessionId,
+              _sessionGeneration,
+            ),
+          );
+        }
+      }
+    }
     if (!_transcript.apply(event)) return;
     if (event case ConnectionStateEvent(:final state)) {
       final wasReconnecting = _sessionReconnecting;
@@ -1491,6 +1561,13 @@ class DevelopmentModeController extends ChangeNotifier {
     _observeSandboxFailure(event);
     if (event is SessionSnapshotEvent) {
       _sessionReconnecting = false;
+      final planValue = _transcript.projections.values['plan'];
+      _planModeActive = planValue is Map && planValue['active'] == true;
+      if (!_hasUsageControlCut && _usageProjectionValues.isEmpty) {
+        _sessionUsage = DevelopmentSessionUsage.fromProjections(
+          _transcript.projections.values,
+        );
+      }
       if (_awaitingRestoredModel) {
         _activeModelSelection = _transcript.projections.nextModel;
         _awaitingRestoredModel = false;
@@ -1627,14 +1704,17 @@ class DevelopmentModeController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> send(String text) async {
+  Future<void> send(
+    String text, {
+    List<DevelopmentPendingAttachment> attachments = const [],
+  }) async {
     final client = _client;
     final sessionId = _currentSessionId;
     if (client == null || sessionId == null) {
       throw StateError('本地开发环境尚未连接');
     }
     final value = text.trim();
-    if (value.isEmpty) return;
+    if (value.isEmpty && attachments.isEmpty) return;
     if (_changingModel || _openingSession) throw StateError('开发会话正在切换，请稍后发送');
     if (_sending || _transcript.running) return;
     final generation = ++_sendGeneration;
@@ -1646,12 +1726,33 @@ class DevelopmentModeController extends ChangeNotifier {
       if (!ready) {
         throw StateError(_modelWarning ?? '开发环境没有可用的模型');
       }
+      final images = <PromptImage>[];
+      final receiptIds = <String>[];
+      for (final attachment in attachments) {
+        if (attachment.isImage) {
+          images.add(attachment.toPromptImage());
+        } else {
+          final receipt = await client.uploadFile(
+            sessionId,
+            attachment.bytes,
+            name: attachment.name,
+          );
+          if (receipt.receiptId.isNotEmpty) {
+            receiptIds.add(receipt.receiptId);
+          }
+        }
+      }
       if (generation != _sendGeneration ||
           !identical(client, _client) ||
           sessionId != _currentSessionId) {
         throw StateError('开发会话已切换，请重新发送这条消息');
       }
-      await client.prompt(sessionId, value);
+      await client.prompt(
+        sessionId,
+        value,
+        images: images,
+        fileReceiptIds: receiptIds,
+      );
       _scheduleRefreshSessions();
     } catch (error) {
       if (generation == _sendGeneration) {
@@ -1665,6 +1766,308 @@ class DevelopmentModeController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  static const _usageKeys = {
+    'tokenUsage',
+    'contextPressure',
+    'contextBreakdown',
+    'sessionStats',
+  };
+
+  void _subscribeToSessionControl(DshClient client) {
+    _sessionControlEvents?.cancel();
+    _hasUsageControlCut = false;
+    try {
+      _sessionControlEvents = client.watchSessionControl().listen(
+        (update) => _onSessionControlUpdate(update, client),
+        onError: (Object _) {},
+      );
+    } catch (_) {
+      // 不支持多路复用订阅的测试桩通道忽略控制流。
+    }
+  }
+
+  Future<void> _seedSessionUsage(
+    DshClient client,
+    String sessionId,
+    int generation,
+  ) async {
+    final ticket = ++_usageSeedTicket;
+    final readyGeneration = client.mux.lastReadyGenerationNumber;
+    try {
+      final projections = await client.projections(sessionId);
+      if (_disposed ||
+          !identical(client, _client) ||
+          generation != _sessionGeneration ||
+          sessionId != _currentSessionId ||
+          ticket != _usageSeedTicket ||
+          client.mux.lastReadyGenerationNumber != readyGeneration ||
+          projections == null) {
+        return;
+      }
+      _mergeUsageProjections(projections);
+    } catch (_) {
+      // 投影读取失败静默忽略，等待控制流补充。
+    }
+  }
+
+  void _onSessionControlUpdate(SessionControlUpdate update, DshClient client) {
+    final sessionId = _currentSessionId;
+    if (_disposed || !identical(client, _client) || sessionId == null) return;
+    switch (update) {
+      case SessionControlBaseline(:final projections):
+        if (_hasUsageControlCut) ++_usageSeedTicket;
+        _hasUsageControlCut = true;
+        final mine = projections[sessionId];
+        if (mine != null) {
+          _replaceUsageProjections(mine);
+        } else {
+          _usageKeySeq.clear();
+          unawaited(_seedSessionUsage(client, sessionId, _sessionGeneration));
+        }
+      case SessionControlProjection(
+        sessionId: final id,
+        :final key,
+        :final value,
+        :final seq,
+      ) when id == sessionId && _usageKeys.contains(key):
+        if (seq <= (_usageKeySeq[key] ?? -1)) return;
+        _usageKeySeq[key] = seq;
+        _usageProjectionValues = {..._usageProjectionValues, key: value};
+        _sessionUsage = DevelopmentSessionUsage.fromProjections(
+          _usageProjectionValues,
+        );
+        _notify();
+      default:
+        break;
+    }
+  }
+
+  void _replaceUsageProjections(SessionProjections projections) {
+    for (final key in _usageKeys) {
+      _usageKeySeq[key] = projections.asOfSeq;
+    }
+    _usageProjectionValues = {
+      for (final key in _usageKeys)
+        if (projections.values.containsKey(key)) key: projections.values[key],
+    };
+    _sessionUsage = DevelopmentSessionUsage.fromProjections(
+      _usageProjectionValues,
+    );
+    _notify();
+  }
+
+  void _mergeUsageProjections(SessionProjections projections) {
+    var next = Map<String, Object?>.of(_usageProjectionValues);
+    var changed = false;
+    for (final key in _usageKeys) {
+      final seen = _usageKeySeq[key] ?? -1;
+      if (projections.asOfSeq < seen) continue;
+      _usageKeySeq[key] = projections.asOfSeq;
+      if (projections.values.containsKey(key)) {
+        next[key] = projections.values[key];
+      } else {
+        next.remove(key);
+      }
+      changed = true;
+    }
+    if (!changed) return;
+    _usageProjectionValues = next;
+    _sessionUsage = DevelopmentSessionUsage.fromProjections(next);
+    _notify();
+  }
+
+  Future<void> _refreshSessionCommandsAndSkills(
+    DshClient client,
+    String sessionId,
+    int sessionGeneration,
+  ) async {
+    final generation = ++_commandsGeneration;
+    List<DevelopmentSlashCommand> hostCommands = _hostCommands;
+    List<SkillInfo> skills = _sessionSkills;
+    await Future.wait([
+      () async {
+        try {
+          final raw = await client.rpc.call('commands/list', {
+            'agentId': sessionId,
+          });
+          hostCommands = parseDevelopmentCommandList(raw);
+        } catch (_) {
+          // 端点不可用时保留应用内置指令。
+        }
+      }(),
+      () async {
+        try {
+          if (client.supportsEndpoint('skills/list')) {
+            skills = await client.listSkills(sessionId);
+          }
+        } catch (_) {
+          // 技能读取失败时不影响指令列表。
+        }
+      }(),
+    ]);
+    if (_disposed ||
+        !identical(client, _client) ||
+        generation != _commandsGeneration ||
+        sessionGeneration != _sessionGeneration ||
+        sessionId != _currentSessionId) {
+      return;
+    }
+    _hostCommands = hostCommands;
+    _sessionSkills = skills;
+    _slashCommands = mergeDevelopmentSlashCommands(
+      hostCommands,
+      skills: skills,
+    );
+    _notify();
+  }
+
+  /// 执行 DSH `/` 指令（例如 `/compact`、`/plan`、`/goal ...`、`/feedback ...`）。
+  Future<CommandResult> executeSlashCommand(String line) async {
+    final client = _client;
+    final sessionId = _currentSessionId;
+    if (client == null || sessionId == null) {
+      throw StateError('本地开发环境尚未连接');
+    }
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('指令不能为空');
+    }
+    if (_runningCommand) {
+      throw StateError('上一条指令仍在执行，请稍候');
+    }
+    _runningCommand = true;
+    _error = null;
+    _notify();
+    try {
+      final result = await client.executeCommand(sessionId, trimmed);
+      if (trimmed == '/plan' || trimmed.startsWith('/plan ')) {
+        if (trimmed == '/plan off') {
+          _planModeActive = false;
+        } else if (result.success) {
+          _planModeActive = true;
+        }
+      }
+      _scheduleRefreshSessions();
+      return result;
+    } catch (error) {
+      _error = describeError(error);
+      rethrow;
+    } finally {
+      _runningCommand = false;
+      _notify();
+    }
+  }
+
+  Future<void> togglePlanMode() async {
+    await executeSlashCommand(_planModeActive ? '/plan off' : '/plan');
+  }
+
+  /// `@` 引用：检索工作区文件与目录。
+  Future<List<FileReferenceCandidate>> searchFileReferences(String query) async {
+    final client = _client;
+    final sessionId = _currentSessionId;
+    if (client == null ||
+        sessionId == null ||
+        !client.supportsEndpoint('fileReferences/list')) {
+      return const [];
+    }
+    return client.fileReferences(sessionId, query);
+  }
+
+  /// `@` 引用：检索历史会话与子代理。
+  Future<List<SessionReferenceCandidate>> searchSessionReferences(
+    String query,
+  ) async {
+    final client = _client;
+    final sessionId = _currentSessionId;
+    if (client == null ||
+        sessionId == null ||
+        !client.supportsEndpoint('sessionReferenceResolver/candidates')) {
+      return const [];
+    }
+    return client.sessionReferences(sessionId, query);
+  }
+
+  /// 目标管理（创建/编辑/暂停/继续/完成/清除）。
+  Future<void> createGoal(String objective, {int? maxGoalRounds}) =>
+      _runGoalAction((client, sessionId) async {
+        await client.createGoal(
+          sessionId,
+          objective,
+          maxGoalRounds: maxGoalRounds,
+        );
+      });
+
+  Future<void> editGoal(String objective, {int? maxGoalRounds}) =>
+      _runGoalAction((client, sessionId) async {
+        final goal = _transcript.goal?.goal;
+        if (goal == null) throw StateError('当前会话还没有设定目标');
+        await client.editGoal(
+          sessionId,
+          goal.ref,
+          objective: objective,
+          maxGoalRounds: maxGoalRounds,
+        );
+      });
+
+  Future<void> pauseGoal() => _runGoalAction((client, sessionId) async {
+    final goal = _transcript.goal?.goal;
+    if (goal == null) throw StateError('当前会话还没有设定目标');
+    await client.pauseGoal(sessionId, goal.ref);
+  });
+
+  Future<void> resumeGoal() => _runGoalAction((client, sessionId) async {
+    final goal = _transcript.goal?.goal;
+    if (goal == null) throw StateError('当前会话还没有设定目标');
+    await client.resumeGoal(sessionId, goal.ref);
+  });
+
+  Future<void> completeGoal() => _runGoalAction((client, sessionId) async {
+    final goal = _transcript.goal?.goal;
+    if (goal == null) throw StateError('当前会话还没有设定目标');
+    await client.completeGoal(sessionId, goal.ref);
+  });
+
+  Future<void> clearGoal() => _runGoalAction((client, sessionId) async {
+    final goal = _transcript.goal?.goal;
+    if (goal == null) throw StateError('当前会话还没有设定目标');
+    await client.clearGoal(sessionId, goal.ref);
+  });
+
+  Future<void> _runGoalAction(
+    Future<void> Function(DshClient client, String sessionId) action,
+  ) async {
+    final client = _client;
+    final sessionId = _currentSessionId;
+    if (client == null || sessionId == null) {
+      throw StateError('本地开发环境尚未连接');
+    }
+    if (_updatingGoal) return;
+    _updatingGoal = true;
+    _error = null;
+    _notify();
+    try {
+      await action(client, sessionId);
+    } catch (error) {
+      _error = describeError(error);
+      rethrow;
+    } finally {
+      _updatingGoal = false;
+      _notify();
+    }
+  }
+
+  /// 导出当前开发会话完整 ZIP 日志。
+  Future<({Uint8List bytes, String fileName})> exportCurrentSessionLog() async {
+    final client = _client;
+    final sessionId = _currentSessionId;
+    if (client == null || sessionId == null) {
+      throw StateError('本地开发环境尚未连接');
+    }
+    final bytes = await client.exportSessionLog(sessionId);
+    return (bytes: bytes, fileName: sessionLogZipName(sessionId));
   }
 
   Future<void> stop() async {
@@ -2018,6 +2421,8 @@ class DevelopmentModeController extends ChangeNotifier {
     _sessionEvents = null;
     await _workspaceEvents?.cancel();
     _workspaceEvents = null;
+    await _sessionControlEvents?.cancel();
+    _sessionControlEvents = null;
     _workspaceReady = null;
     if (_sessionReady case final ready? when !ready.isCompleted) {
       ready.complete();
@@ -2041,6 +2446,15 @@ class DevelopmentModeController extends ChangeNotifier {
     _transcript = ChatTranscript();
     _activeModelSelection = null;
     _hostModels = null;
+    _hostCommands = const [];
+    _sessionSkills = const [];
+    _slashCommands = appDevelopmentSlashCommands();
+    _planModeActive = false;
+    _runningCommand = false;
+    _sessionUsage = DevelopmentSessionUsage.empty;
+    _usageProjectionValues = const {};
+    _usageKeySeq.clear();
+    _hasUsageControlCut = false;
     _modelsDirty = true;
     _providersSynced = false;
     if (client != null) {
@@ -2184,6 +2598,7 @@ class DevelopmentModeController extends ChangeNotifier {
     unawaited(_progressEvents?.cancel());
     unawaited(_sessionEvents?.cancel());
     unawaited(_workspaceEvents?.cancel());
+    unawaited(_sessionControlEvents?.cancel());
     _workbenchLoader = null;
     _workbenchGeneration++;
     _workbench = null;

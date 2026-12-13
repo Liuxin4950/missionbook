@@ -13,6 +13,7 @@ class DevelopmentDock extends StatelessWidget {
     required this.queued,
     required this.onSteerQueued,
     required this.onWithdrawQueued,
+    this.onTapGoal,
   });
 
   final List<TodoItem> todos;
@@ -20,6 +21,7 @@ class DevelopmentDock extends StatelessWidget {
   final List<QueuedPrompt> queued;
   final ValueChanged<QueuedPrompt> onSteerQueued;
   final ValueChanged<QueuedPrompt> onWithdrawQueued;
+  final VoidCallback? onTapGoal;
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +34,7 @@ class DevelopmentDock extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (todos.isNotEmpty) _TodoBar(todos: todos),
-        if (goal != null) _GoalBar(goal: goal),
+        if (goal != null) _GoalBar(goal: goal, onTap: onTapGoal),
         if (queued.isNotEmpty)
           _QueueBar(
             queued: queued,
@@ -206,9 +208,10 @@ class _TodoTile extends StatelessWidget {
 }
 
 class _GoalBar extends StatelessWidget {
-  const _GoalBar({required this.goal});
+  const _GoalBar({required this.goal, this.onTap});
 
   final GoalProjection goal;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -219,59 +222,68 @@ class _GoalBar extends StatelessWidget {
         snapshot.phase == GoalPhase.blocked ||
         (blockedReason != null && blockedReason.isNotEmpty);
     final foreground = blocked ? colors.error : colors.textPrimary;
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceMd,
+        vertical: AppMetrics.spaceSm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(
+                blocked ? Icons.warning_amber_rounded : Icons.flag_outlined,
+                size: AppMetrics.iconSm,
+                color: blocked ? colors.error : colors.primary,
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
+                child: Text(
+                  snapshot.objective,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium?.copyWith(color: foreground),
+                ),
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Text(
+                '${_goalPhaseLabel(snapshot.phase)} · 第 ${goal.roundsStarted} 轮',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: blocked ? colors.error : colors.textSecondary,
+                ),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: AppMetrics.iconSm,
+                  color: blocked ? colors.error : colors.textSecondary,
+                ),
+              ],
+            ],
+          ),
+          if (blockedReason != null && blockedReason.isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceXs),
+            Text(
+              blockedReason,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: colors.error),
+            ),
+          ],
+        ],
+      ),
+    );
     return _DockSection(
       sectionKey: const Key('development-goal-bar'),
       color: blocked ? colors.errorSoft : colors.card,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: AppMetrics.spaceSm,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  blocked ? Icons.warning_amber_rounded : Icons.flag_outlined,
-                  size: AppMetrics.iconSm,
-                  color: blocked ? colors.error : colors.primary,
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                Expanded(
-                  child: Text(
-                    snapshot.objective,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodyMedium?.copyWith(color: foreground),
-                  ),
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                Text(
-                  '${_goalPhaseLabel(snapshot.phase)} · 第 ${goal.roundsStarted} 轮',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: blocked ? colors.error : colors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-            if (blockedReason != null && blockedReason.isNotEmpty) ...[
-              const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                blockedReason,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: colors.error),
-              ),
-            ],
-          ],
-        ),
-      ),
+      child: onTap == null ? content : InkWell(onTap: onTap, child: content),
     );
   }
 }

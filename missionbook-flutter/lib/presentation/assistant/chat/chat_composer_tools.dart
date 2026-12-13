@@ -1,12 +1,107 @@
 import 'dart:math' as math;
 
 import 'package:agent_core/agent_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/layout/app_layout.dart';
+import '../../../core/layout/ui_scale_scope.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../shared/assistant_display_widgets.dart';
+
+bool get isDesktopKeyboardPlatform =>
+    defaultTargetPlatform == TargetPlatform.windows ||
+    defaultTargetPlatform == TargetPlatform.macOS ||
+    defaultTargetPlatform == TargetPlatform.linux;
+
+/// 两种对话模式共用的输入区外壳：统一边距、圆角、描边、阅读限宽与界⾯比例。
+class ChatComposerSurface extends StatelessWidget {
+  const ChatComposerSurface({
+    super.key,
+    this.outerKey,
+    this.maxWidth,
+    this.header,
+    required this.child,
+  });
+
+  final Key? outerKey;
+  final double? maxWidth;
+  final Widget? header;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final factor = UiScaleScope.factorOf(context);
+    final padding = AppLayout.assistantReadingPadding(context);
+    Widget card = Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
+        side: BorderSide(color: context.appColors.hairline),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppMetrics.spaceMd * factor,
+          AppMetrics.spaceXs * factor,
+          AppMetrics.spaceMd * factor,
+          AppMetrics.spaceSm * factor,
+        ),
+        child: child,
+      ),
+    );
+    if (header != null) {
+      card = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header!,
+          const SizedBox(height: AppMetrics.spaceSm),
+          card,
+        ],
+      );
+    }
+    if (maxWidth != null) {
+      card = Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth!),
+          child: card,
+        ),
+      );
+    }
+    return Padding(
+      key: outerKey,
+      padding: EdgeInsets.fromLTRB(padding, 8, padding, 12),
+      child: card,
+    );
+  }
+}
+
+/// 输入区工具行图标按钮的统一样式：48dp 触控、20dp 图标，对齐规划与开发模式。
+ButtonStyle chatComposerToolStyle(BuildContext context) => IconButton.styleFrom(
+  minimumSize: const Size.square(AppMetrics.touchTargetMin),
+  iconSize: AppMetrics.iconMd,
+  foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+  disabledForegroundColor: context.appColors.onDisabled,
+);
+
+EdgeInsets chatComposerInputPadding(BuildContext context) {
+  final factor = UiScaleScope.factorOf(context);
+  return EdgeInsets.symmetric(
+    horizontal: AppMetrics.spaceXs * factor,
+    vertical: AppMetrics.spaceMd * factor,
+  );
+}
+
+int chatComposerMaxLines(BuildContext context) {
+  final height =
+      MediaQuery.sizeOf(context).height -
+      MediaQuery.viewInsetsOf(context).bottom;
+  if (height < AppLayout.compactHeight) return 1;
+  return MediaQuery.textScalerOf(context).scale(1) >= 1.5 ? 2 : 5;
+}
 
 /// 模型浮层列表的轻量选项，按服务名分组展示。
 typedef ChatModelOption = ({
@@ -107,6 +202,7 @@ class ChatModelControl extends StatefulWidget {
     this.modelOptions = const [],
     this.selectedProfileId,
     this.onSelectModel,
+    this.menuController,
   });
 
   final String modelName;
@@ -119,13 +215,15 @@ class ChatModelControl extends StatefulWidget {
   final List<ChatModelOption> modelOptions;
   final String? selectedProfileId;
   final ValueChanged<String>? onSelectModel;
+  final MenuController? menuController;
 
   @override
   State<ChatModelControl> createState() => _ChatModelControlState();
 }
 
 class _ChatModelControlState extends State<ChatModelControl> {
-  final _menu = MenuController();
+  late final MenuController _ownMenu = MenuController();
+  MenuController get _menu => widget.menuController ?? _ownMenu;
 
   @override
   Widget build(BuildContext context) {

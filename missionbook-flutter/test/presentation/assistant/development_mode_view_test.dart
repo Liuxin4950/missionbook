@@ -3,8 +3,10 @@ import 'package:dsh_client/dsh_client.dart' hide ReasoningEffort;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
+import 'package:mission_book/application/assistant/development_session_features.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/development_mode_view.dart';
+import 'package:mission_book/presentation/assistant/chat/development_transcript.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 class _ComposerController extends DevelopmentModeController {
@@ -451,6 +453,124 @@ void main() {
     expect(find.byKey(const Key('development-todo-bar')), findsOneWidget);
     expect(find.byKey(const Key('development-queue-bar')), findsOneWidget);
   });
+
+  testWidgets('开发输入区在窄屏与宽屏下支持 + 菜单、/ 指令、计划横幅、上下文环及附件气泡', (
+    tester,
+  ) async {
+    for (final size in const [Size(320, 640), Size(1280, 800)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final controller = _RichComposerController();
+      final input = TextEditingController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(input.dispose);
+      addTearDown(focus.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    children: [
+                      DevelopmentUserBubble(
+                        item: UserChatItem(
+                          seq: 1,
+                          time: DateTime(2026, 12, 13, 12),
+                          text: '',
+                          images: const [
+                            ImageAttachment(
+                              attachmentId: 'img-1',
+                              mediaType: 'image/png',
+                              name: 'screen.png',
+                            ),
+                          ],
+                          files: const [
+                            FileAttachment(
+                              attachmentId: 'file-1',
+                              name: 'spec.md',
+                              bytes: 2048,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                DevelopmentComposer(
+                  controller: controller,
+                  input: input,
+                  focusNode: focus,
+                  onSend: () async {},
+                  onStop: () {},
+                  onOpenSettings: () {},
+                  onPickWorkspace: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('development-plan-banner')), findsOneWidget);
+      expect(
+        find.byKey(const Key('development-context-usage')),
+        findsOneWidget,
+      );
+      expect(find.text('screen.png'), findsOneWidget);
+      expect(find.text('spec.md · 2KB'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('development-plus-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('development-plus-panel')), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('development-input')), '/pl');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('development-slash-palette')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('development-slash-item-plan')),
+        findsOneWidget,
+      );
+    }
+  });
+}
+
+class _RichComposerController extends _ComposerController {
+  @override
+  bool get planModeActive => true;
+
+  @override
+  DevelopmentSessionUsage get sessionUsage => const DevelopmentSessionUsage(
+    uncachedInput: 1000,
+    output: 300,
+    projectedTokens: 16000,
+    contextWindow: 64000,
+    turns: 2,
+  );
+
+  @override
+  List<DevelopmentSlashCommand> get slashCommands => const [
+    DevelopmentSlashCommand(
+      name: 'plan',
+      label: '计划',
+      description: '进入或退出计划模式',
+      hint: '输入规划任务',
+    ),
+    DevelopmentSlashCommand(
+      name: 'compact',
+      label: '压缩',
+      description: '压缩以上对话内容',
+    ),
+  ];
 }
 
 class _RunningComposerController extends _ComposerController {

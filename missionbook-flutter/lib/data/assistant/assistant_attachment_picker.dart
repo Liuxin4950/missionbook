@@ -67,3 +67,39 @@ Future<List<AssistantAttachment>> pickAssistantAttachments({
   }
   return result;
 }
+
+/// 开发模式选择任意文件（不限扩展名，单个上限 20 MiB，总上限 24 MiB）。
+Future<List<({String name, Uint8List bytes})>> pickDevelopmentFiles({
+  int maxCount = AssistantAttachment.maxCount,
+  int maxFileBytes = 20 * 1024 * 1024,
+  String confirmButtonText = '添加到对话',
+}) async {
+  final files = await pickPlatformFiles(
+    label: '所有文件',
+    extensions: const [],
+    mimeTypes: const [],
+    confirmButtonText: confirmButtonText,
+    allowMultiple: maxCount > 1,
+  );
+  if (files.length > maxCount) {
+    throw FormatException('本次最多还能添加 $maxCount 个文件');
+  }
+  final result = <({String name, Uint8List bytes})>[];
+  var total = 0;
+  for (final file in files) {
+    if (file.length > maxFileBytes) {
+      throw FormatException('单个文件不能超过 ${(maxFileBytes / (1024 * 1024)).round()} MiB');
+    }
+    final bytes = await readPickedFileBytes(
+      file,
+      maxBytes: maxFileBytes,
+      overflowMessage: '文件超过 ${(maxFileBytes / (1024 * 1024)).round()} MiB 限制',
+    );
+    total += bytes.length;
+    if (total > AssistantAttachment.maxTotalBytes) {
+      throw const FormatException('本条消息附件合计不能超过 24 MiB');
+    }
+    result.add((name: file.name, bytes: bytes));
+  }
+  return result;
+}

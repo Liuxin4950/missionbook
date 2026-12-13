@@ -9,13 +9,15 @@ Future<List<PickedFileSource>> pickPlatformFiles({
   String? confirmButtonText,
   bool allowMultiple = false,
 }) async {
-  final groups = [
-    XTypeGroup(
-      label: label,
-      extensions: extensions,
-      mimeTypes: mimeTypes.isEmpty ? null : mimeTypes,
-    ),
-  ];
+  final groups = extensions.isEmpty && mimeTypes.isEmpty
+      ? const <XTypeGroup>[]
+      : [
+          XTypeGroup(
+            label: label,
+            extensions: extensions,
+            mimeTypes: mimeTypes.isEmpty ? null : mimeTypes,
+          ),
+        ];
   final List<XFile> files;
   if (allowMultiple) {
     files = await FileSelectorPlatform.instance.openFiles(

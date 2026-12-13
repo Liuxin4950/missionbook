@@ -3,15 +3,15 @@ import 'package:dsh_client/dsh_client.dart';
 /// DSH 版本相对已验证范围的位置；未知版本不阻断基本聊天，只降级功能。
 enum DevelopmentCompatibilityState { verified, newer, older, unknown }
 
-/// 已验证的 DSH 版本范围：`>=0.2.0 <0.3.0`。
+/// 已验证的 DSH 版本范围：`>=0.2.0 <0.4.0`。
 const _dshVerifiedMinimum = _SemanticVersion(0, 2, 0, []);
-const _dshVerifiedMaximumExclusive = _SemanticVersion(0, 3, 0, []);
+const _dshVerifiedMaximumExclusive = _SemanticVersion(0, 4, 0, []);
 
 /// 对 DSH 版本做语义化比较并分类。
 ///
 /// 空值、缺少完整 `major.minor.patch` 或非法文本返回 [unknown]。支持
 /// `-rc.N` 等预发布标识；兼容范围按 `major.minor.patch` 判断，因此
-/// `0.2.2-rc.1` 落在已验证范围内，`0.3.0-rc.1` 归为未验证的较新版本。
+/// `0.2.2-rc.1` 与 `0.3.0-rc.1` 均落在已验证范围内，`0.4.0` 归为未验证的较新版本。
 DevelopmentCompatibilityState classifyDshVersion(String? version) {
   final parsed = _SemanticVersion.tryParse(version);
   if (parsed == null) return DevelopmentCompatibilityState.unknown;
@@ -36,7 +36,7 @@ extension DevelopmentCompatibilityStateText on DevelopmentCompatibilityState {
 
   /// 兼容状态说明；未知或较新时明确说明只按实际能力降级。
   String get description => switch (this) {
-    DevelopmentCompatibilityState.verified => 'DSH 版本在已验证范围（0.2.x）内。',
+    DevelopmentCompatibilityState.verified => 'DSH 版本在已验证范围（0.2.x–0.3.x）内。',
     DevelopmentCompatibilityState.newer => 'DSH 版本高于已验证范围，功能按实际能力降级，基本聊天仍可使用。',
     DevelopmentCompatibilityState.older => 'DSH 版本低于已验证范围，部分功能可能缺失。',
     DevelopmentCompatibilityState.unknown => '无法解析 DSH 版本，功能按实际能力降级。',

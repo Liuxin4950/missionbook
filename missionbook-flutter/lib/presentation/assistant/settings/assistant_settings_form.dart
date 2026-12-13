@@ -90,7 +90,7 @@ class AssistantSettingsForm extends StatefulWidget {
     this.error,
     this.message,
     this.onSave,
-    this.maxContentWidth = AppLayout.settingsMaxWidth,
+    this.maxContentWidth = AppLayout.settingsFormMaxWidth,
     this.saveLabel = '保存设置',
     this.saveKey = const Key('assistant-save-settings'),
     this.actions,
@@ -163,7 +163,11 @@ class _AssistantSettingsFormState extends State<AssistantSettingsForm> {
             child: Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxWidth: double.infinity,
+                  maxWidth: pageContentMaxWidth(
+                    context,
+                    widget.maxContentWidth,
+                    useDashboardWidthWhenFullScreen: false,
+                  ),
                 ),
                 child: ListView(
                   keyboardDismissBehavior:

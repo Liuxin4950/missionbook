@@ -22,8 +22,11 @@ abstract final class AppLayout {
   static const assistantPaneMaxWidth = 1180.0;
   static const formMaxWidth = 1080.0;
 
-  /// 设置页与子页面铺满可用内容宽度，不再保留固定限宽。
-  static const settingsMaxWidth = double.infinity;
+  /// 设置首页与多栏设置页的居中最大宽度；宽屏下配合双栏卡片铺展，避免大屏单栏过度拉伸。
+  static const settingsMaxWidth = 1160.0;
+
+  /// 单栏表单与明细设置子页的最大阅读/编辑宽度。
+  static const settingsFormMaxWidth = 760.0;
   static const dashboardSplitWidth = 840.0; // 已扣除侧栏和页面边距。
 
   // 断点（语义化常量）：compact < mediumBreakpoint ≤ medium < expandedBreakpoint。

@@ -241,7 +241,9 @@ class _SettingsPageState extends State<SettingsPage>
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: double.infinity),
+            constraints: const BoxConstraints(
+              maxWidth: AppLayout.settingsMaxWidth,
+            ),
             child: ListView(
               padding: AppLayout.pagePadding(context),
               children: [

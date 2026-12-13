@@ -80,7 +80,7 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
     return Scaffold(
       appBar: const AppTopBar(
         title: '选择恢复分区',
-        maxContentWidth: AppLayout.settingsMaxWidth,
+        maxContentWidth: AppLayout.settingsFormMaxWidth,
         useDashboardWidthWhenFullScreen: false,
       ),
       body: SafeArea(
@@ -90,8 +90,8 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
             Expanded(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: double.infinity,
+                  constraints: const BoxConstraints(
+                    maxWidth: AppLayout.settingsFormMaxWidth,
                   ),
                   child: ListView(
                     padding: AppLayout.pagePadding(context),

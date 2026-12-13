@@ -9,8 +9,8 @@ import '../../../application/assistant/development_runtime.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_chrome.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
@@ -49,8 +49,8 @@ class _DevelopmentModeSettingsPageState
       top: false,
       child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: double.infinity,
+          constraints: const BoxConstraints(
+            maxWidth: AppLayout.settingsMaxWidth,
           ),
           child: ListenableBuilder(
             listenable: _controller,
@@ -100,20 +100,45 @@ class _DevelopmentModeSettingsPageState
                   AppMetrics.spaceXl,
                 ),
                 children: [
-                  AdaptiveColumns(
+                  AppSettingsGrid(
                     minColumnWidth: 420,
-                    maxColumns: 2,
-                    // 卡片高度差异大（环境版本远高于工作台），按最短列优先避免留白。
-                    flow: AdaptiveColumnsFlow.masonry,
                     children: [
                       if (_controller.supportsBackendSelection)
-                        _section(context, '运行方式', _runtimeCard(context)),
-                      _section(context, '本机环境', _environmentCard(context)),
-                      _section(context, '界面与模型同步', _modelAndViewCard(context)),
-                      _section(context, '开发工作台', _workbenchCard(context)),
-                      _section(context, '环境版本', _versionCard(context)),
-                      _section(context, '开发权限', _permissionCard(context)),
-                      _section(context, '工作区', _workspaceCard(context)),
+                        AppSettingsSection(
+                          title: '运行方式',
+                          padding: EdgeInsets.zero,
+                          child: _runtimeCard(context),
+                        ),
+                      AppSettingsSection(
+                        title: '本机环境',
+                        padding: EdgeInsets.zero,
+                        child: _environmentCard(context),
+                      ),
+                      AppSettingsSection(
+                        title: '界面与模型同步',
+                        padding: EdgeInsets.zero,
+                        child: _modelAndViewCard(context),
+                      ),
+                      AppSettingsSection(
+                        title: '开发工作台',
+                        padding: EdgeInsets.zero,
+                        child: _workbenchCard(context),
+                      ),
+                      AppSettingsSection(
+                        title: '环境版本与工具链',
+                        padding: EdgeInsets.zero,
+                        child: _versionCard(context),
+                      ),
+                      AppSettingsSection(
+                        title: '开发权限',
+                        padding: EdgeInsets.zero,
+                        child: _permissionCard(context),
+                      ),
+                      AppSettingsSection(
+                        title: '工作区',
+                        padding: EdgeInsets.zero,
+                        child: _workspaceCard(context),
+                      ),
                     ],
                   ),
                 ],
@@ -125,21 +150,6 @@ class _DevelopmentModeSettingsPageState
     ),
   );
 
-  Widget _section(BuildContext context, String title, Widget card) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text(
-        title,
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-          color: context.appColors.textSecondary,
-        ),
-      ),
-      const SizedBox(height: AppMetrics.spaceSm),
-      card,
-    ],
-  );
-
   Widget _runtimeCard(BuildContext context) {
     final root = _controller.rootStatus;
     final probing = _controller.probingRoot;
@@ -149,11 +159,9 @@ class _DevelopmentModeSettingsPageState
         _controller.connecting ||
         _controller.activating;
     final chrootReady = root.checked && root.available;
-    return AppSectionCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
           AppSettingsRow(
             icon: Icons.terminal_rounded,
             title: DevelopmentBackend.proot.label,
@@ -258,22 +266,16 @@ class _DevelopmentModeSettingsPageState
               ],
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 
-  Widget _workbenchCard(BuildContext context) => AppSectionCard(
-    padding: EdgeInsets.zero,
-    child: AppSettingsRow(
-      key: const Key('development-settings-workbench'),
-      icon: Icons.dashboard_customize_outlined,
-title: '插件与技能工作台',
-      subtitle: _controller.connected
-          ? '管理 DSH 插件与技能'
-          : '连接后可查看插件与技能',
-      onTap: () => unawaited(_openWorkbench(context)),
-    ),
+  Widget _workbenchCard(BuildContext context) => AppSettingsRow(
+    key: const Key('development-settings-workbench'),
+    icon: Icons.dashboard_customize_outlined,
+    title: '插件与技能工作台',
+    subtitle: _controller.connected ? '管理 DSH 插件与技能' : '连接后可查看插件与技能',
+    onTap: () => unawaited(_openWorkbench(context)),
   );
 
   Future<void> _openWorkbench(BuildContext context) => openDetailPane<void>(
@@ -284,72 +286,113 @@ title: '插件与技能工作台',
 
   Widget _versionCard(BuildContext context) {
     final compatibility = _controller.compatibility;
-    return AppSectionCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: [
+    final warning = _controller.runtimeWarning;
+    final toolchainSummary = [
+      if (_controller.gitVersion.isNotEmpty) 'Git ${_controller.gitVersion}',
+      if (_controller.pythonVersion.isNotEmpty)
+        'Python ${_controller.pythonVersion}',
+      if (_controller.pnpmVersion.isNotEmpty) 'pnpm ${_controller.pnpmVersion}',
+      for (final entry in _controller.toolchain.entries)
+        if (!const {'node', 'git', 'python', 'pnpm'}.contains(entry.key) &&
+            entry.value.trim().isNotEmpty)
+          '${entry.key} ${entry.value}',
+    ];
+    return Column(
+      children: [
+        AppSettingsRow(
+          icon: Icons.memory_rounded,
+          title: '运行环境',
+          subtitle: _displayVersion(_controller.runtimeVersion),
+        ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          icon: Icons.hub_rounded,
+          title: 'DSH',
+          subtitle: _displayVersion(_controller.dshVersion),
+        ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          icon: Icons.data_object_rounded,
+          title: 'Node',
+          subtitle: _displayVersion(_controller.nodeVersion),
+        ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          icon: Icons.build_circle_outlined,
+          title: '基础工具链',
+          subtitle: toolchainSummary.isEmpty
+              ? '未检测到 Git / Python'
+              : toolchainSummary.join(' · '),
+        ),
+        if (!_controller.isWindowsNative) ...[
+          const Divider(height: 1),
           AppSettingsRow(
-            icon: Icons.memory_rounded,
-            title: '运行环境',
-            subtitle: _displayVersion(_controller.runtimeVersion),
+            icon: Icons.dns_rounded,
+            title: 'Ubuntu',
+            subtitle: _displayVersion(_controller.ubuntuVersion),
           ),
           const Divider(height: 1),
           AppSettingsRow(
-            icon: Icons.hub_rounded,
-            title: 'DSH',
-            subtitle: _displayVersion(_controller.dshVersion),
-          ),
-          const Divider(height: 1),
-          AppSettingsRow(
-            icon: Icons.data_object_rounded,
-            title: 'Node',
-            subtitle: _displayVersion(_controller.nodeVersion),
-          ),
-          if (!_controller.isWindowsNative) ...[
-            const Divider(height: 1),
-            AppSettingsRow(
-              icon: Icons.dns_rounded,
-              title: 'Ubuntu',
-              subtitle: _displayVersion(_controller.ubuntuVersion),
-            ),
-            const Divider(height: 1),
-            AppSettingsRow(
-              icon: Icons.cable_rounded,
-              title: '桥接版本',
-              subtitle: _displayVersion(_controller.bridgeVersion),
-            ),
-          ],
-          const Divider(height: 1),
-          AppSettingsRow(
-            icon: Icons.developer_board_rounded,
-            title: '架构',
-            subtitle: _displayVersion(_controller.deviceAbi),
-          ),
-          const Divider(height: 1),
-          AppSettingsRow(
-            icon: compatibility == DevelopmentCompatibilityState.verified
-                ? Icons.verified_outlined
-                : Icons.info_outline_rounded,
-            title: '兼容性',
-            subtitle: compatibility.label,
-            trailing: Icon(
-              compatibility == DevelopmentCompatibilityState.verified
-                  ? Icons.check_circle_outline_rounded
-                  : Icons.warning_amber_rounded,
-              color: compatibility == DevelopmentCompatibilityState.verified
-                  ? context.appColors.primary
-                  : context.appColors.warning,
-            ),
-          ),
-          const Divider(height: 1),
-          AppSettingsRow(
-            icon: Icons.copy_all_rounded,
-            title: '复制诊断信息',
-            subtitle: '复制版本、能力与错误码（已脱敏）',
-            onTap: () => unawaited(_copyDiagnostics(context)),
+            icon: Icons.cable_rounded,
+            title: '桥接版本',
+            subtitle: _displayVersion(_controller.bridgeVersion),
           ),
         ],
-      ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          icon: Icons.developer_board_rounded,
+          title: '架构',
+          subtitle: _displayVersion(_controller.deviceAbi),
+        ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          icon: compatibility == DevelopmentCompatibilityState.verified
+              ? Icons.verified_outlined
+              : Icons.info_outline_rounded,
+          title: '兼容性',
+          subtitle: compatibility.label,
+          trailing: Icon(
+            compatibility == DevelopmentCompatibilityState.verified
+                ? Icons.check_circle_outline_rounded
+                : Icons.warning_amber_rounded,
+            color: compatibility == DevelopmentCompatibilityState.verified
+                ? context.appColors.primary
+                : context.appColors.warning,
+          ),
+        ),
+        if (warning != null && warning.trim().isNotEmpty) ...[
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.all(AppMetrics.spaceMd),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: AppMetrics.iconSm,
+                  color: context.appColors.warning,
+                ),
+                const SizedBox(width: AppMetrics.spaceSm),
+                Expanded(
+                  child: Text(
+                    warning,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.appColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const Divider(height: 1),
+        AppSettingsRow(
+          icon: Icons.copy_all_rounded,
+          title: '复制诊断信息',
+          subtitle: '复制版本、工具链与错误码（已脱敏）',
+          onTap: () => unawaited(_copyDiagnostics(context)),
+        ),
+      ],
     );
   }
 
@@ -357,17 +400,15 @@ title: '插件与技能工作台',
     final progress = _controller.progress;
     final installed = _controller.isInstalled;
     final corrupt = _controller.runtimeCorrupt;
+    final running = _controller.runtimeRunning;
     final busy =
         _controller.installing ||
         _controller.starting ||
         _controller.connecting;
     final update = _controller.update;
-    return AppSectionCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        // 错误提示与操作按钮按整行宽度排布，与上方设置行保持左对齐。
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
           AppSettingsRow(
             icon: Icons.memory_rounded,
             title: _controller.isWindowsNative ? '本机 DSH 运行环境' : '本机 Linux 运行环境',
@@ -485,27 +526,30 @@ title: '插件与技能工作台',
                     ),
                   )
                 else ...[
-                  FilledButton.tonalIcon(
-                    onPressed: busy
-                        ? null
-                        : () => unawaited(_controller.startRuntimeOnly()),
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: Text(_controller.starting ? '启动中' : '启动环境'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: busy
-                        ? null
-                        : () => unawaited(_controller.stopEnvironment()),
-                    icon: const Icon(Icons.stop_rounded),
-                    label: const Text('停止环境'),
-                  ),
-                  TextButton.icon(
-                    onPressed: busy
-                        ? null
-                        : () => unawaited(_controller.restart()),
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('重启'),
-                  ),
+                  if (!running)
+                    FilledButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => unawaited(_controller.startRuntimeOnly()),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(_controller.starting ? '启动中' : '启动环境'),
+                    )
+                  else ...[
+                    OutlinedButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => unawaited(_controller.stopEnvironment()),
+                      icon: const Icon(Icons.stop_rounded),
+                      label: const Text('停止环境'),
+                    ),
+                    TextButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => unawaited(_controller.restart()),
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('重启'),
+                    ),
+                  ],
                   TextButton.icon(
                     onPressed: busy
                         ? null
@@ -514,7 +558,7 @@ title: '插件与技能工作台',
                     label: Text(_controller.checkingUpdate ? '检查中' : '检查更新'),
                   ),
                   if (update?.updateAvailable == true)
-                    FilledButton.icon(
+                    FilledButton.tonalIcon(
                       onPressed: busy
                           ? null
                           : () => unawaited(_controller.upgrade()),
@@ -526,8 +570,7 @@ title: '插件与技能工作台',
             ),
           ),
         ],
-      ),
-    );
+      );
   }
 
   Widget _permissionCard(BuildContext context) {
@@ -535,13 +578,13 @@ title: '插件与技能工作台',
     final selected = options
         .where((option) => option.value == _controller.permissionPreset)
         .firstOrNull;
-    return AppSectionCard(
+    return Padding(
       padding: const EdgeInsets.all(AppMetrics.spaceMd),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (options.length > 1)
-            DropdownButtonFormField<String>(
+            AppDropdownFormField<String>(
               key: ValueKey(
                 'development-settings-permission-${_controller.permissionPreset}',
               ),
@@ -593,94 +636,87 @@ title: '插件与技能工作台',
 
   Widget _workspaceCard(BuildContext context) {
     final workspaces = _controller.workspaces;
-    return AppSectionCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (workspaces.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(AppMetrics.spaceMd),
-              child: Text('连接后在聊天页左侧选择或新建项目目录。'),
-            )
-          else
-            for (var index = 0; index < workspaces.length; index++) ...[
-              if (index > 0) const Divider(height: 1),
-              AppSettingsRow(
-                icon: Icons.folder_outlined,
-                title: workspaces[index].title,
-                subtitle: workspaces[index].path,
-              ),
-            ],
-        ],
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (workspaces.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(AppMetrics.spaceMd),
+            child: Text('连接后在聊天页左侧选择或新建项目目录。'),
+          )
+        else
+          for (var index = 0; index < workspaces.length; index++) ...[
+            if (index > 0) const Divider(height: 1),
+            AppSettingsRow(
+              icon: Icons.folder_outlined,
+              title: workspaces[index].title,
+              subtitle: workspaces[index].path,
+            ),
+          ],
+      ],
     );
   }
 
   Widget _modelAndViewCard(BuildContext context) {
     final syncEnabled = _controller.syncModelsToDsh;
     final viewMode = _controller.viewMode;
-    return AppSectionCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AppSettingsRow(
-            key: const Key('development-sync-models-row'),
-            icon: Icons.sync_rounded,
-            title: '自动同步助手模型到 DSH',
-            subtitle: syncEnabled
-                ? '同步助手模型与密钥到 DSH'
-                : '关闭后由 DSH 独立管理模型',
-            trailing: Switch.adaptive(
-              key: const Key('development-sync-models-switch'),
-              value: syncEnabled,
-              onChanged: (value) =>
-                  unawaited(_controller.setSyncModelsToDsh(value)),
-            ),
-            onTap: () =>
-                unawaited(_controller.setSyncModelsToDsh(!syncEnabled)),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppSettingsRow(
+          key: const Key('development-sync-models-row'),
+          icon: Icons.sync_rounded,
+          title: '自动同步助手模型到 DSH',
+          subtitle: syncEnabled
+              ? '同步助手模型与密钥到 DSH'
+              : '关闭后由 DSH 独立管理模型',
+          trailing: Switch.adaptive(
+            key: const Key('development-sync-models-switch'),
+            value: syncEnabled,
+            onChanged: (value) =>
+                unawaited(_controller.setSyncModelsToDsh(value)),
           ),
-          const Divider(height: 1),
-          AppSettingsRow(
-            key: const Key('development-view-mode-native'),
-            icon: Icons.view_compact_alt_outlined,
-            title: DevelopmentViewMode.native.label,
-            subtitle: DevelopmentViewMode.native.description,
-            trailing: viewMode == DevelopmentViewMode.native
-                ? Icon(
-                    Icons.check_circle_rounded,
-                    color: context.appColors.primary,
-                  )
-                : null,
-            onTap: viewMode == DevelopmentViewMode.native
-                ? null
-                : () => unawaited(
-                    _controller.setViewMode(DevelopmentViewMode.native),
-                  ),
-          ),
-          const Divider(height: 1),
-          AppSettingsRow(
-            key: const Key('development-view-mode-web'),
-            icon: Icons.web_asset_rounded,
-            title: DevelopmentViewMode.web.label,
-            subtitle: _controller.supportsEmbeddedWebView
-                ? DevelopmentViewMode.web.description
-                : '${DevelopmentViewMode.web.description}（当前平台将通过系统浏览器打开）',
-            trailing: viewMode == DevelopmentViewMode.web
-                ? Icon(
-                    Icons.check_circle_rounded,
-                    color: context.appColors.primary,
-                  )
-                : null,
-            onTap: viewMode == DevelopmentViewMode.web
-                ? null
-                : () => unawaited(
-                    _controller.setViewMode(DevelopmentViewMode.web),
-                  ),
-          ),
-        ],
-      ),
+          onTap: () => unawaited(_controller.setSyncModelsToDsh(!syncEnabled)),
+        ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          key: const Key('development-view-mode-native'),
+          icon: Icons.view_compact_alt_outlined,
+          title: DevelopmentViewMode.native.label,
+          subtitle: DevelopmentViewMode.native.description,
+          trailing: viewMode == DevelopmentViewMode.native
+              ? Icon(
+                  Icons.check_circle_rounded,
+                  color: context.appColors.primary,
+                )
+              : null,
+          onTap: viewMode == DevelopmentViewMode.native
+              ? null
+              : () => unawaited(
+                  _controller.setViewMode(DevelopmentViewMode.native),
+                ),
+        ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          key: const Key('development-view-mode-web'),
+          icon: Icons.web_asset_rounded,
+          title: DevelopmentViewMode.web.label,
+          subtitle: _controller.supportsEmbeddedWebView
+              ? DevelopmentViewMode.web.description
+              : '${DevelopmentViewMode.web.description}（当前平台将通过系统浏览器打开）',
+          trailing: viewMode == DevelopmentViewMode.web
+              ? Icon(
+                  Icons.check_circle_rounded,
+                  color: context.appColors.primary,
+                )
+              : null,
+          onTap: viewMode == DevelopmentViewMode.web
+              ? null
+              : () => unawaited(
+                  _controller.setViewMode(DevelopmentViewMode.web),
+                ),
+        ),
+      ],
     );
   }
 
