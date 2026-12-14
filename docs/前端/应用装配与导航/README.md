@@ -70,7 +70,7 @@ _AppHostState.build: ValueListenableBuilder(runtime) → _AppWorkspace(_AppState
       → 未完成引导: OnboardingPage → 完成
       → AppShell(IndexedStack 四页 + DetailPane 右栏)  ← 备份恢复时 runtime.reload() 以新库重建整个 _AppServices
 
-备份恢复: _runRestore → _stopForRestore 释放后台服务 → DatabaseBackupRestorer
+备份恢复: _runRestore → _stopForRestore 先停止主动编排并释放后台服务 → DatabaseBackupRestorer
   → onRestoreFinished(LaunchNotice 提示) → _AppHostState 调 runtime.reload()
 
 生命周期: WidgetsBindingObserver.didChangeAppLifecycleState
@@ -83,3 +83,4 @@ _AppHostState.build: ValueListenableBuilder(runtime) → _AppWorkspace(_AppState
 2. `_AppRuntime` 构造即装配 `_AppServices`（生产不传库，由 `AppDatabase` 按平台选择文件或浏览器存储；测试注入内存库）。
 3. `_AppHostState` 以 `ValueListenableBuilder` 监听 runtime，非空时挂载 `_AppWorkspace`（`key: ObjectKey(services)` 保证重建换新）。
 4. `_AppState.initState` 装配外观/引导/计划任务/通知，首帧后 `_prepareLaunch` 等外观与引导读取完成后由 `LaunchPage` 进入；`_completeLaunch` 后按引导状态进 `OnboardingPage` 或 `AppShell`。
+关闭工作区时等待整次备份恢复，包括已提交后的资源写回。测试工作区如需重建，应通过 `App.forTesting(reopen: ...)` 提供隔离数据库工厂。

@@ -121,11 +121,8 @@ class _AppServices {
       model: _assistant.analyze,
       mainBusy: () => _assistant.isRunning,
       missionChanges: _missionService.changes,
-      onPublished: (work) {
-        if (work.scope.name == 'mission') {
-          unawaited(_proactiveOrchestrator.onAnalysisPublished(work));
-        }
-      },
+      onPublished: (work) =>
+          unawaited(_proactiveOrchestrator.onAnalysisPublished(work)),
     );
     final planningProfile = UserPlanningProfileBuilder(
       missions: _missionService,
@@ -148,8 +145,7 @@ class _AppServices {
             planningProfile.build(goalId: goalId, topic: topic),
       ),
       tryAutoApply: _assistant.tryAutoApplyProactivePlan,
-      mainBusy: () =>
-          _assistant.isRunning || _assistant.needsOutcomeResolution,
+      mainBusy: () => _assistant.isRunning || _assistant.needsOutcomeResolution,
     );
     final speech = ConfiguredAssistantSpeech(
       const SecureAssistantSettingsStore(),
@@ -257,10 +253,7 @@ class _AppServices {
         (name: 'today widget', close: () async => _todayWidget?.close()),
         (name: 'voice', close: _assistantVoice.close),
         // 主动编排先停止写入，再释放它依赖的任务/目标订阅与数据库。
-        (
-          name: 'proactive orchestrator',
-          close: _proactiveOrchestrator.dispose,
-        ),
+        (name: 'proactive orchestrator', close: _proactiveOrchestrator.dispose),
         (name: 'proactive inbox', close: _proactiveInboxStore.close),
         // 聊天页与设置页共享这个控制器；只在这里停止本机 DSH 并释放订阅。
         (name: 'development', close: _development.dispose),
@@ -273,10 +266,7 @@ class _AppServices {
         (name: 'missions', close: _missionService.dispose),
         (name: 'goals', close: _goalService.dispose),
         (name: 'assistant listeners', close: _assistant.dispose),
-        (
-          name: 'proactive notifications',
-          close: () => _proactiveOpen.close(),
-        ),
+        (name: 'proactive notifications', close: () => _proactiveOpen.close()),
         (name: 'voice listeners', close: _assistantVoice.dispose),
         (name: 'database', close: _database.close),
       ],
@@ -290,15 +280,18 @@ class _AppServices {
 /// Android 引擎没有 View 时仍可启动/关闭唯一的助手工作区。
 class _AppRuntime extends ValueNotifier<_AppServices?> {
   _AppRuntime({ProactivePreferencesStore? proactivePreferences})
-    : _proactivePreferences = proactivePreferences,
+    : _open = (() => _AppServices(proactivePreferences: proactivePreferences)),
       super(_AppServices(proactivePreferences: proactivePreferences));
 
-  /// 测试注入：首个工作区使用独立数据库；后续重建走生产默认装配。
-  _AppRuntime.forTesting(AppDatabase database)
-    : _proactivePreferences = null,
+  /// 重建测试工作区仍须使用注入的隔离数据库，禁止退回用户默认库。
+  _AppRuntime.forTesting(AppDatabase database, AppDatabase Function()? reopen)
+    : _open = (() {
+        if (reopen == null) throw StateError('测试工作区重建需要隔离数据库工厂');
+        return _AppServices(database: reopen());
+      }),
       super(_AppServices(database: database));
 
-  final ProactivePreferencesStore? _proactivePreferences;
+  final _AppServices Function() _open;
   static const _lifecycle = MethodChannel('mission_book/workspace_lifecycle');
   Future<void>? _closing;
 
@@ -309,9 +302,7 @@ class _AppRuntime extends ValueNotifier<_AppServices?> {
         await closeWorkspace();
       } else if (call.method == 'open') {
         await _closing;
-        value ??= _AppServices(
-          proactivePreferences: _proactivePreferences,
-        );
+        value ??= _open();
       } else {
         throw MissingPluginException(call.method);
       }
@@ -330,6 +321,6 @@ class _AppRuntime extends ValueNotifier<_AppServices?> {
   Future<void> reload(_AppServices previous) async {
     if (!identical(value, previous)) return;
     await closeWorkspace();
-    value ??= _AppServices(proactivePreferences: _proactivePreferences);
+    value ??= _open();
   }
 }

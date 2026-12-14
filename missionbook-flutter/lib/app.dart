@@ -133,8 +133,10 @@ class App extends StatefulWidget {
   final _AppRuntime? _runtime;
 
   @visibleForTesting
-  factory App.forTesting({required AppDatabase database}) =>
-      App._(_AppRuntime.forTesting(database));
+  factory App.forTesting({
+    required AppDatabase database,
+    AppDatabase Function()? reopen,
+  }) => App._(_AppRuntime.forTesting(database, reopen));
 
   @override
   State<App> createState() => _AppHostState();
@@ -327,9 +329,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   static const _deviceEventChannel = MethodChannel('mission_book/device');
   static const _launchHold = Duration(milliseconds: 2600);
 
-  bool _restoring = false;
+  bool get _restoring => _restore != null;
   Future<void>? _notificationInitialization;
-  Future<void>? _restoreShutdown;
+  Future<BackupRestoreResult>? _restore;
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   bool _launchComplete = false; // 应用启动完成标志
   bool _launchReady = false;
@@ -369,7 +371,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   AndroidNotificationDispatcher? _androidDispatcher; // Android 通知分发器，负责发送通知。
   final _pendingNotificationResponses = <NotificationResponse>[]; // 待处理的通知响应队列。
   final _pendingProactiveInboxIds =
-      <({String inboxId, String? actionId, List<String> quickReplies})>[]; // 启动未完成时暂存的主动待办点击。
+      <
+        ({String inboxId, String? actionId, List<String> quickReplies})
+      >[]; // 启动未完成时暂存的主动待办点击。
   ProactiveNotifier? _proactiveNotifier; // 主动助手系统通知；复用提醒插件的直发能力。
   EvidenceDeadlineScheduler? _evidenceDeadlines; // 前台材料截止维护，独立拥有订阅与定时器。
 
@@ -381,20 +385,23 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     final attachments = widget.services._attachments;
     final attachmentStore = widget.services._attachmentStore;
     unawaited(_analysis.start());
+    final localResources = createLocalResourceStore();
     _backupService = ManagedBackupService(
       exporter: DatabaseBackupService(
         database: _database,
         readAttachment: _missionService.readEvidenceImage,
         attachments: attachments,
-        localResources: createLocalResourceStore(),
+        localResources: localResources,
         development: DevelopmentBackupExporter(),
-        developmentSource: DevelopmentSessionSourceAdapter(() => _development.client),
+        developmentSource: DevelopmentSessionSourceAdapter(
+          () => _development.client,
+        ),
       ),
       restorer: DatabaseBackupRestorer(
         database: _database,
         files: attachmentStore,
         attachments: attachments,
-        localResources: createLocalResourceStore(),
+        localResources: localResources,
       ),
       runRestore: _runRestore,
     );
@@ -721,7 +728,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       port = dispatcher.proactivePort;
     } else {
       if (defaultTargetPlatform == TargetPlatform.windows) {
-        debugPrint('[notifications] Windows 主动通知暂不可用：$windowsNotificationUnavailableStatus');
+        debugPrint(
+          '[notifications] Windows 主动通知暂不可用：$windowsNotificationUnavailableStatus',
+        );
       }
       return;
     }
@@ -759,7 +768,10 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       (() async {
         try {
           await _notificationInitialization;
-          if (!mounted || _frontendClosed || _restoring || _notificationsReady) {
+          if (!mounted ||
+              _frontendClosed ||
+              _restoring ||
+              _notificationsReady) {
             return;
           }
           await _notifications?.dispose();
@@ -776,9 +788,11 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       onError: _logCloseFailure,
     )!;
     _notificationRetry = retry;
-    unawaited(retry.whenComplete(() {
-      if (identical(_notificationRetry, retry)) _notificationRetry = null;
-    }));
+    unawaited(
+      retry.whenComplete(() {
+        if (identical(_notificationRetry, retry)) _notificationRetry = null;
+      }),
+    );
     return retry;
   }
 
@@ -929,19 +943,23 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         _goalService.packages?.busy == true) {
       throw StateError('请先结束助手或目标导入操作，再恢复备份');
     }
-    setState(() => _restoring = true);
+    // 关闭工作区须等待整次恢复，包括资源写回。发布结果后旧工作区不再接收写入。
+    setState(() {
+      _restore = _stopForRestore().then((_) => restore());
+    });
     try {
-      _restoreShutdown = _stopForRestore();
-      await _restoreShutdown;
-      final result = await restore();
-      if (mounted) {
+      final result = await _restore!;
+      if (mounted && !_frontendClosed) {
+        final counts = result.counts;
         widget.onRestoreFinished(
-          '备份已恢复：${result.counts['missions'] ?? 0} 项任务，${result.counts['records'] ?? 0} 条记录；若备份包含助手设置与 Key，会覆盖本机模型配置',
+          counts.containsKey('missions')
+              ? '备份已恢复：${counts['missions']} 项任务，${counts['records'] ?? 0} 条记录'
+              : '已恢复所选分区',
         );
       }
       return result;
     } catch (error) {
-      if (mounted) {
+      if (mounted && !_frontendClosed) {
         // 已提交后只有本机资源失败，不能再提示“当前数据已保留”。
         widget.onRestoreFinished(
           error is BackupRestoreCommittedException
@@ -959,6 +977,10 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     await widget.services._overlay?.resetObservation();
     widget.services.stopExternalEntry();
     final stopped = await closeResources([
+      (
+        name: 'proactive orchestrator',
+        close: widget.services._proactiveOrchestrator.dispose,
+      ),
       (
         name: 'mission sync',
         close: () async => widget.services._missionSync?.close(),
@@ -1004,11 +1026,16 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     _deviceEventChannel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     _launchTimer?.cancel();
-    if (_restoreShutdown == null) _plannedBridge?.dispose();
+    if (!_restoring) _plannedBridge?.dispose();
     unawaited(_notificationInitialization ?? Future<void>.value());
     unawaited(_notificationRetry ?? Future<void>.value());
     await closeResources([
-      (name: 'restore', close: () async => _restoreShutdown),
+      (
+        name: 'restore',
+        close: () async {
+          await _restore;
+        },
+      ),
       (name: 'deadlines', close: () async => _evidenceDeadlines?.dispose()),
       (
         name: 'planned missions',
