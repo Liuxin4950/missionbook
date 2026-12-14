@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import '../../domain/rules/mission_edit.dart';
 import '../errors/user_error_message.dart';
 import '../../domain/entities/mission_entities.dart';
@@ -164,7 +165,7 @@ class AssistantTools {
 
   String _today() {
     final now = tz.TZDateTime.from(_clock(), _location);
-    return '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    return calendarDate(now);
   }
 
   static String? _preview(String? value, int limit) =>

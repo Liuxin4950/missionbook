@@ -1,3 +1,4 @@
+import '../calendar_date.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -53,7 +54,7 @@ MissionAttention missionAttention(
   }
   final local = tz.TZDateTime.from(now, tz.getLocation(schedule.timeZone));
   final today =
-      '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+      calendarDate(local);
   return schedule.scheduledDate.compareTo(today) < 0
       ? MissionAttention.overdue
       : MissionAttention.none;
@@ -315,7 +316,7 @@ void validateMissionScheduleFields({
     }
     final local = tz.TZDateTime.from(fixedStartAt, zone);
     final date =
-        '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+        calendarDate(local);
     if (date != scheduledDate) throw ArgumentError('固定开始时刻必须属于所选计划日期');
   } else if (fixedStartAt != null) {
     throw ArgumentError('自选任务不能包含固定开始时刻');

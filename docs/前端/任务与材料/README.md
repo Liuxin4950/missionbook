@@ -84,3 +84,5 @@ MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, sc
 今天页把已加载日期、分组与跨日待补材料一起替换。新请求使旧结果失效，切换日期期间旧卡片不可操作。历史分页统一处理刷新与追加，失败保留上次成功的数据。详情和列表按任务阶段决定是否进入执行页。
 
 批量维护按任务编号排序，每 200 个编号分表读取快照，表内按行编号排序。执行时在写锁内重算指纹，撤销归档直接采用本次复核快照。
+
+表单、计划包和同步下载通过 MissionCreation 绑定任务、首版排期与方案。表单检查保存结果与仓储幂等重试共用 matchesSavedCreation。助手恢复没有首次提交时刻，使用 matchesCreation 核对业务内容。单任务和列表复用任务详情装配，联表已读取的排期与方案直接复用。日期键由 calendarDate 生成，调用方先选择业务时区。

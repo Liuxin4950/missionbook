@@ -1,6 +1,5 @@
 import 'package:timezone/timezone.dart' as tz;
 
-import '../entities/execution_entities.dart';
 import '../entities/goal_entities.dart';
 import '../entities/mission_entities.dart';
 import 'mission_misc_rules.dart';
@@ -244,19 +243,16 @@ abstract final class GoalPackageRules {
       why: values['why'] as String?,
       goalId: goalId,
       goalNodeId: values['goalNodeId'] as String?,
-      verificationPolicy: switch (values['verificationPolicy']) {
-        'SELF_REPORT' => VerificationPolicy.selfReport,
-        'OPTIONAL_EVIDENCE' => VerificationPolicy.optionalEvidence,
-        'REQUIRED_EVIDENCE' => VerificationPolicy.requiredEvidence,
-        _ => throw const FormatException('未知材料策略'),
-      },
+      verificationPolicy: VerificationPolicy.fromCode(
+        values['verificationPolicy'],
+      ),
       createdAt: createdAt,
       updatedAt: createdAt,
     );
-    final schedule = MissionScheduleRevision(
-      id: entry.scheduleId!,
-      missionId: entry.id,
-      revisionNumber: 1,
+    final request = MissionCreation(
+      mission: mission,
+      scheduleId: entry.scheduleId!,
+      planId: entry.planId!,
       scheduledDate: values['scheduledDate']! as String,
       timeZone: values['timeZone']! as String,
       timePolicy: values['timePolicy'] == 'FIXED'
@@ -265,22 +261,10 @@ abstract final class GoalPackageRules {
       plannedDurationMinutes: values['plannedDurationMinutes']! as int,
       fixedStartAt: _utc(values['fixedStartAt']),
       evidenceDeadlineAt: _utc(values['evidenceDeadlineAt']),
-      changedAt: createdAt,
-    );
-    final plan = ExecutionPlan(
-      id: entry.planId!,
-      missionId: entry.id,
       objective: values['objective']! as String,
       steps: (values['steps']! as List).cast<String>(),
       verificationCriteria: values['verificationCriteria'] as String?,
       notes: values['notes'] as String?,
-      createdAt: createdAt,
-      updatedAt: createdAt,
-    );
-    final request = MissionCreation(
-      mission: mission,
-      schedule: schedule,
-      plan: plan,
     );
     validateMissionCreation(request);
     return request;

@@ -17,7 +17,7 @@ MissionsCompanion missionToCompanion(Mission mission) {
     goalNodeId: Value(mission.goalNodeId),
     // 业务对象使用枚举，数据库约定保存下面这些文本。
     // switch 按任务的实际策略选出字符串，再包装成 Value 传给该列。
-    verificationPolicy: Value(_policyName(mission.verificationPolicy)),
+    verificationPolicy: Value(mission.verificationPolicy.code),
     // 时间列接收整数，所以把任务原有的 DateTime 转成毫秒时间戳。
     createdAt: mission.createdAt.millisecondsSinceEpoch,
     updatedAt: mission.updatedAt.millisecondsSinceEpoch,
@@ -52,14 +52,7 @@ Mission missionFromRow(MissionRow row) {
       _ => throw FormatException('未知任务关系：${row.relationType}'),
     },
     // 数据库存的是字符串，业务对象使用枚举。
-    verificationPolicy: switch (row.verificationPolicy) {
-      'SELF_REPORT' => VerificationPolicy.selfReport,
-      'OPTIONAL_EVIDENCE' => VerificationPolicy.optionalEvidence,
-      'REQUIRED_EVIDENCE' => VerificationPolicy.requiredEvidence,
-      // _ 接住其他所有值。
-      // 遇到不认识的存储值时明确报错，避免默默解释为另一种策略。
-      _ => throw FormatException('未知的验证策略：${row.verificationPolicy}'),
-    },
+    verificationPolicy: VerificationPolicy.fromCode(row.verificationPolicy),
     // 将数据库中的整数毫秒数还原成 UTC 时间对象。
     // 第一个参数来自当前这行记录，isUtc 指定结果使用 UTC。
     createdAt: DateTime.fromMillisecondsSinceEpoch(row.createdAt, isUtc: true),
@@ -181,9 +174,3 @@ ExecutionPlan executionPlanFromRow(ExecutionPlanRow row) {
     updatedAt: DateTime.fromMillisecondsSinceEpoch(row.updatedAt, isUtc: true),
   );
 }
-
-String _policyName(VerificationPolicy policy) => switch (policy) {
-  VerificationPolicy.selfReport => 'SELF_REPORT',
-  VerificationPolicy.optionalEvidence => 'OPTIONAL_EVIDENCE',
-  VerificationPolicy.requiredEvidence => 'REQUIRED_EVIDENCE',
-};

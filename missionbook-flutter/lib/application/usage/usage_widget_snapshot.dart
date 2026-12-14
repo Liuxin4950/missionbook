@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import 'dart:convert';
 
 import 'app_usage_service.dart';
@@ -17,7 +18,7 @@ Future<Map<String, Object?>?> buildUsageWidgetSnapshot({
   if (status['granted'] != true) return null;
   if (status['enabled'] != true || status['paused'] == true) return null;
 
-  final date = _dateKey(now);
+  final date = calendarDate(now);
   final appsResult = await service.query(
     range: 'custom',
     start: date,
@@ -76,10 +77,6 @@ String _boundedLabel(String value) {
   return String.fromCharCodes(safe.runes.take(80));
 }
 
-String _dateKey(DateTime value) =>
-    '${value.year.toString().padLeft(4, '0')}-'
-    '${value.month.toString().padLeft(2, '0')}-'
-    '${value.day.toString().padLeft(2, '0')}';
 
 /// 让快照可被日志/测试识别的编码入口；发布前不再二次包装。
 String encodeUsageWidgetSnapshot(Map<String, Object?> snapshot) =>

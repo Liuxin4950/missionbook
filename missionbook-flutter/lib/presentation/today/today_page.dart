@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import '../records/list/records_page.dart';
 import '../records/shared/record_shared.dart';
 import '../widgets/app_date_picker.dart';
@@ -196,7 +197,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
       // 此前的所有提交都会进入下面的读取。读取期间的新通知另起请求。
       _lastHandledRevision = service.changeRevision;
       final scheduled = await service.findScheduledOn(
-        scheduledDate: display.scheduleDateKey(date),
+        scheduledDate: calendarDate(date),
       );
       if (!current()) return;
       final groups = display.groupMissionsForDisplay(
@@ -263,7 +264,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           '新建任务',
           (context) => MissionFormPage(
             missionService: widget.missionService,
-            initialScheduledDate: display.scheduleDateKey(_selectedDate),
+            initialScheduledDate: calendarDate(_selectedDate),
             initialTimePolicy: initialTimePolicy,
           ),
         );
@@ -478,7 +479,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                           ),
                           child: KeyedSubtree(
                             key: ValueKey(
-                              'today-content-${_day == null ? 'unloaded-' : ''}${display.scheduleDateKey(_day?.date ?? _selectedDate)}',
+                              'today-content-${_day == null ? 'unloaded-' : ''}${calendarDate(_day?.date ?? _selectedDate)}',
                             ),
                             child: _buildContent(
                               visibleHeight: box.maxHeight,
@@ -564,7 +565,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
             const SizedBox(height: AppMetrics.sectionGap),
             TodayUsageCard(
               key: ValueKey(
-                'today-usage-${display.scheduleDateKey(selectedDate)}',
+                'today-usage-${calendarDate(selectedDate)}',
               ),
               service: widget.usage!,
               date: selectedDate,

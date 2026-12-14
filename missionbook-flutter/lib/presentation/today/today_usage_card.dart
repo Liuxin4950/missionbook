@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -82,7 +83,7 @@ class _TodayUsageCardState extends State<TodayUsageCard>
         });
         return;
       }
-      final dateKey = _dateKey(widget.date);
+      final dateKey = calendarDate(widget.date);
       final result = await widget.service.query(
         range: 'custom',
         start: dateKey,
@@ -321,10 +322,6 @@ class _HourlyUsageBars extends StatelessWidget {
   }
 }
 
-String _dateKey(DateTime date) =>
-    '${date.year.toString().padLeft(4, '0')}-'
-    '${date.month.toString().padLeft(2, '0')}-'
-    '${date.day.toString().padLeft(2, '0')}';
 
 String _duration(int seconds) {
   final minutes = seconds ~/ 60;

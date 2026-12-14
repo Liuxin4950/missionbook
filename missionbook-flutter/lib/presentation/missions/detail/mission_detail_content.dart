@@ -1,3 +1,4 @@
+import '../../../domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 import '../../widgets/app_chrome.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -451,9 +452,7 @@ bool _hasText(String? text) => text != null && text.trim().isNotEmpty;
 String _localTimeLabel(DateTime instant, String timeZone) {
   final local = tz.TZDateTime.from(instant, tz.getLocation(timeZone));
   String twoDigits(int value) => value.toString().padLeft(2, '0');
-  return '${local.year.toString().padLeft(4, '0')}-'
-      '${twoDigits(local.month)}-${twoDigits(local.day)} '
-      '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
+  return '${calendarDate(local)} ${twoDigits(local.hour)}:${twoDigits(local.minute)}';
 }
 
 class _ScheduleCard extends StatelessWidget {

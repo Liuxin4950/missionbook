@@ -34,7 +34,7 @@ mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
       missionId: current.mission.id,
       revisionNumber: current.schedule.revisionNumber + 1,
       scheduledDate:
-          '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}',
+          calendarDate(local),
       timeZone: current.schedule.timeZone,
       plannedDurationMinutes: current.schedule.plannedDurationMinutes,
       evidenceDeadlineAt: deadline,
@@ -350,7 +350,7 @@ mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
           tz.getLocation(detail.schedule.timeZone),
         );
         final today =
-            '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+            calendarDate(local);
         if (command.scheduleRevisionId != detail.schedule.id ||
             detail.schedule.scheduledDate.compareTo(today) > 0) {
           throw const ExecutionConflict('补记不能处理未来排期');

@@ -95,7 +95,7 @@ mixin _MissionCommands on _MissionStore {
             location: Value(values.location),
             why: Value(values.why),
             updatedAt: Value(updated.millisecondsSinceEpoch),
-            verificationPolicy: Value(_policyName(values.policy)),
+            verificationPolicy: Value(values.policy.code),
           ),
         );
         if (previous.objective != values.objective ||
@@ -243,7 +243,7 @@ mixin _MissionCommands on _MissionStore {
       if (existing != null) {
         final saved = (await findDetail(mission.id))!;
         // 先识别原请求是否已提交，之后才判断目标归档和截止变化；成功重试不再创建。
-        if (!_sameCreation(saved, request)) {
+        if (!saved.matchesSavedCreation(request)) {
           throw StateError('这个创建请求已保存为其他内容，请先检查任务记录');
         }
         return;
@@ -274,25 +274,5 @@ mixin _MissionCommands on _MissionStore {
           .into(database.executionPlans)
           .insert(executionPlanToCompanion(plan));
     });
-  }
-
-  bool _sameCreation(MissionDetail saved, MissionCreation request) {
-    final MissionCreation(:mission, :schedule, :plan) = request;
-    bool sameTime(DateTime a, DateTime b) =>
-        a.millisecondsSinceEpoch == b.millisecondsSinceEpoch;
-    final old = saved.mission;
-    final oldPlan = saved.executionPlan;
-    return saved.matchesCreation(request) &&
-        sameTime(old.createdAt, mission.createdAt) &&
-        sameTime(old.updatedAt, mission.updatedAt) &&
-        old.cancelledAt == mission.cancelledAt &&
-        old.evidenceWaivedAt == mission.evidenceWaivedAt &&
-        saved.schedule.id == schedule.id &&
-        saved.schedule.revisionNumber == schedule.revisionNumber &&
-        sameTime(saved.schedule.changedAt, schedule.changedAt) &&
-        saved.schedule.changeReason == schedule.changeReason &&
-        oldPlan.id == plan.id &&
-        sameTime(oldPlan.createdAt, plan.createdAt) &&
-        sameTime(oldPlan.updatedAt, plan.updatedAt);
   }
 }

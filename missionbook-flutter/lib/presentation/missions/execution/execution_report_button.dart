@@ -1,3 +1,4 @@
+import '../../../domain/calendar_date.dart';
 import '../../../application/errors/user_error_message.dart';
 import 'package:flutter/material.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -213,7 +214,7 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
       _end.text =
           '${b.hour.toString().padLeft(2, '0')}:${b.minute.toString().padLeft(2, '0')}';
       _endDate.text =
-          '${b.year.toString().padLeft(4, '0')}-${b.month.toString().padLeft(2, '0')}-${b.day.toString().padLeft(2, '0')}';
+          calendarDate(b);
     }
     if (ended) _completed = d.endReportedCompleted;
   }

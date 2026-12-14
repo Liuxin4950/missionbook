@@ -1,3 +1,4 @@
+import '../../../domain/calendar_date.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -91,7 +92,7 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
             padding: const EdgeInsets.all(AppMetrics.spaceXxl),
             children: [
               Text(
-                '${timetableDateKey(day.date)} · ${timetableWeekdays[day.date.weekday - 1]}',
+                '${calendarDate(day.date)} · ${timetableWeekdays[day.date.weekday - 1]}',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               if (day.layout.slots.isEmpty && day.other.isEmpty)
@@ -331,7 +332,7 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                       width: dayWidth,
                       child: Semantics(
                         label:
-                            '${timetableDateKey(day.date)}，${timetableWeekdays[day.date.weekday - 1]}，'
+                            '${calendarDate(day.date)}，${timetableWeekdays[day.date.weekday - 1]}，'
                             '${DateUtils.isSameDay(day.date, now) ? '今天，' : ''}'
                             '查看当天全部安排',
                         button: true,
@@ -339,7 +340,7 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                         excludeSemantics: true,
                         onTap: day.supported ? () => _showDay(day) : null,
                         child: InkWell(
-                          key: Key('week-day-${timetableDateKey(day.date)}'),
+                          key: Key('week-day-${calendarDate(day.date)}'),
                           onTap: day.supported ? () => _showDay(day) : null,
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(
@@ -368,7 +369,7 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                                     ),
                                     child: DecoratedBox(
                                       key: Key(
-                                        'week-date-background-${timetableDateKey(day.date)}',
+                                        'week-date-background-${calendarDate(day.date)}',
                                       ),
                                       decoration: BoxDecoration(
                                         color:
@@ -395,7 +396,7 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                                               ? '${day.date.day}'
                                               : '—',
                                           key: Key(
-                                            'week-date-label-${timetableDateKey(day.date)}',
+                                            'week-date-label-${calendarDate(day.date)}',
                                           ),
                                           textAlign: TextAlign.center,
                                           style: headerStyle?.copyWith(
@@ -470,7 +471,7 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                       ))
                         Positioned(
                           key: Key(
-                            'week-block-${timetableDateKey(week.days[index].date)}-${block.slots.first.id}',
+                            'week-block-${calendarDate(week.days[index].date)}-${block.slots.first.id}',
                           ),
                           left: gutter + index * dayWidth + 2,
                           top:

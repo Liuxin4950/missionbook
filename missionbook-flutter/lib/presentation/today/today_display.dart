@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -9,10 +10,6 @@ const _weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '
 DateTime todayInScheduleTimeZone() =>
     tz.TZDateTime.now(tz.getLocation(defaultScheduleTimeZone));
 
-String scheduleDateKey(DateTime date) =>
-    '${date.year.toString().padLeft(4, '0')}-'
-    '${date.month.toString().padLeft(2, '0')}-'
-    '${date.day.toString().padLeft(2, '0')}';
 
 String scheduleDateLabel(DateTime date) =>
     '${date.month}月${date.day}日 · ${_weekdays[date.weekday - 1]}';
@@ -165,9 +162,9 @@ String scheduleTimeRangeLabel(TodayMissionItem item) {
       '${value.hour.toString().padLeft(2, '0')}:'
       '${value.minute.toString().padLeft(2, '0')}';
 
-  final startDate = scheduleDateKey(localStart);
-  final endDate = scheduleDateKey(localEnd);
-  final nextDate = scheduleDateKey(
+  final startDate = calendarDate(localStart);
+  final endDate = calendarDate(localEnd);
+  final nextDate = calendarDate(
     DateTime.utc(localStart.year, localStart.month, localStart.day + 1),
   );
   final endLabel = endDate == startDate

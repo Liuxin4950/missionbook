@@ -83,22 +83,28 @@ mixin _MissionQueries on _MissionStore {
   }
 
   /// 在一个一致快照内分块读取关联事实；归属按目标复用，避免逐任务查库。
-  Future<List<MissionDetail>> _detailsForRows(List<MissionRow> rows) async {
+  Future<List<MissionDetail>> _detailsForRows(
+    List<MissionRow> rows, {
+    Map<String, MissionScheduleRevisionRow>? schedules,
+    Map<String, ExecutionPlanRow>? plans,
+  }) async {
     final result = <MissionDetail>[];
     final ownership = <String, MissionGoalChoices>{};
     final paths = <MissionOwnership, MissionOwnershipInfo>{};
     final goals = DriftGoalRepository(database);
     for (final page in _pages(rows)) {
       final ids = page.map((row) => row.id).toList();
-      final scheduleByMission = {
-        for (final row in await _latestSchedules(ids)) row.missionId: row,
-      };
-      final planByMission = {
-        for (final row in await (database.select(
-          database.executionPlans,
-        )..where((row) => row.missionId.isIn(ids))).get())
-          row.missionId: row,
-      };
+      final scheduleByMission =
+          schedules ??
+          {for (final row in await _latestSchedules(ids)) row.missionId: row};
+      final planByMission =
+          plans ??
+          {
+            for (final row in await (database.select(
+              database.executionPlans,
+            )..where((row) => row.missionId.isIn(ids))).get())
+              row.missionId: row,
+          };
       final events = await _eventsByMission(ids);
       final failures = await _failuresByMission(ids);
       final evidence = await _evidenceByMission(ids);
@@ -120,6 +126,7 @@ mixin _MissionQueries on _MissionStore {
           throw const FormatException('任务缺少排期或执行方案');
         }
         final mission = missionFromRow(row);
+        final owner = mission.ownership..validate();
         final schedule = scheduleFromRow(scheduleRow);
         final plan = executionPlanFromRow(planRow);
         validateEvidenceRequirement(
@@ -139,8 +146,8 @@ mixin _MissionQueries on _MissionStore {
             ownershipInfo: goalId == null
                 ? null
                 : paths.putIfAbsent(
-                    mission.ownership,
-                    () => ownership[goalId]!.resolve(mission.ownership),
+                    owner,
+                    () => ownership[goalId]!.resolve(owner),
                   ),
           ),
         );
@@ -497,9 +504,6 @@ LEFT JOIN execution_events stop_event
       localNow.month,
       localNow.day + 1,
     );
-    String date(tz.TZDateTime value) =>
-        '${value.year.toString().padLeft(4, '0')}-'
-        '${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
     final rows = await database
         .customSelect(
           '$_historyCtes'
@@ -512,8 +516,8 @@ LEFT JOIN execution_events stop_event
           variables: [
             Variable.withInt(firstDay.millisecondsSinceEpoch),
             Variable.withInt(nextDay.millisecondsSinceEpoch),
-            Variable.withString(date(firstDay)),
-            Variable.withString(date(localNow)),
+            Variable.withString(calendarDate(firstDay)),
+            Variable.withString(calendarDate(localNow)),
             Variable.withInt(firstDay.millisecondsSinceEpoch),
             Variable.withInt(nextDay.millisecondsSinceEpoch),
             Variable.withInt(firstDay.millisecondsSinceEpoch),
@@ -680,26 +684,12 @@ LEFT JOIN execution_events stop_event
         if (scheduleRow == null || planRow == null) {
           throw const FormatException('任务缺少排期或执行方案');
         }
-        final mission = missionFromRow(joinedRow.readTable(missions));
-        final schedule = scheduleFromRow(scheduleRow);
-        final executionPlan = executionPlanFromRow(planRow);
-        // 单任务和批量读取共享事件、失败、材料、报告的排序及映射。
-        final ids = [missionId];
-        validateEvidenceRequirement(
-          policy: mission.verificationPolicy,
-          criteria: executionPlan.verificationCriteria,
-          schedule: schedule,
+        final details = await _detailsForRows(
+          [joinedRow.readTable(missions)],
+          schedules: {missionId: scheduleRow},
+          plans: {missionId: planRow},
         );
-        return MissionDetail(
-          userReports: (await _reportsByMission(ids))[missionId] ?? const [],
-          mission: mission,
-          schedule: schedule,
-          executionPlan: executionPlan,
-          events: (await _eventsByMission(ids))[missionId] ?? const [],
-          failures: (await _failuresByMission(ids))[missionId] ?? const [],
-          evidence: (await _evidenceByMission(ids))[missionId] ?? const [],
-          ownershipInfo: await findOwnershipInfo(mission.ownership),
-        );
+        return details.single;
       });
 
   @override
@@ -735,9 +725,13 @@ LEFT JOIN execution_events stop_event
             OrderingTerm.asc(missions.id),
           ]);
         final rows = await query.get();
-        final details = await _detailsForRows([
-          for (final row in rows) row.readTable(missions),
-        ]);
+        final details = await _detailsForRows(
+          [for (final row in rows) row.readTable(missions)],
+          schedules: {
+            for (final row in rows)
+              row.readTable(missions).id: row.readTable(schedules),
+          },
+        );
         return [
           for (final detail in details)
             ScheduledMission(

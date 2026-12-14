@@ -31,6 +31,24 @@ extension MissionValues on MissionDetail {
       schedule.sameTiming(request.schedule) &&
       editable == _values(request.mission, request.plan);
 
+  /// 表单和仓储持有首次请求，除内容外还要核对原始编号和时间。
+  bool matchesSavedCreation(MissionCreation request) {
+    final created = request.mission.createdAt.millisecondsSinceEpoch;
+    return matchesCreation(request) &&
+        mission.createdAt.millisecondsSinceEpoch == created &&
+        mission.updatedAt.millisecondsSinceEpoch ==
+            request.mission.updatedAt.millisecondsSinceEpoch &&
+        mission.cancelledAt == request.mission.cancelledAt &&
+        mission.evidenceWaivedAt == request.mission.evidenceWaivedAt &&
+        schedule.id == request.schedule.id &&
+        schedule.revisionNumber == request.schedule.revisionNumber &&
+        schedule.changedAt.millisecondsSinceEpoch == created &&
+        schedule.changeReason == request.schedule.changeReason &&
+        executionPlan.id == request.plan.id &&
+        executionPlan.createdAt.millisecondsSinceEpoch == created &&
+        executionPlan.updatedAt.millisecondsSinceEpoch == created;
+  }
+
   String get editBase => missionDigest([
     schedule.id,
     mission.updatedAt.millisecondsSinceEpoch,

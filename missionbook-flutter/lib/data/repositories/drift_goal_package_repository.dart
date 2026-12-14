@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -139,7 +140,7 @@ class DriftGoalPackageRepository implements GoalPackageRepository {
           final zone = tz.getLocation(value['timeZone']! as String);
           final local = tz.TZDateTime.from(now, zone);
           final today =
-              '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+              calendarDate(local);
           if ((value['scheduledDate']! as String).compareTo(today) < 0) {
             throw GoalImportException(
               'PAST_SCHEDULE',

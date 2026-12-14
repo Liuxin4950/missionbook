@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/entities/execution_entities.dart';
 import '../repositories/drift_repository_support.dart';
@@ -642,9 +643,7 @@ class DriftUnifiedReader implements UnifiedReader {
       parts[1],
       parts[2] + 6,
     );
-    return '${local.year.toString().padLeft(4, '0')}-'
-        '${local.month.toString().padLeft(2, '0')}-'
-        '${local.day.toString().padLeft(2, '0')}';
+    return calendarDate(local);
   }
 
   String _today() {
@@ -652,7 +651,7 @@ class DriftUnifiedReader implements UnifiedReader {
       DateTime.now(),
       tz.getLocation(defaultScheduleTimeZone),
     );
-    return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    return calendarDate(d);
   }
 
   @override

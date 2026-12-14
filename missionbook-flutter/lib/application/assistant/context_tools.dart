@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import '../../domain/entities/record_entities.dart';
 import '../../domain/repositories/repositories.dart';
 import '../memory/memory_service.dart';
@@ -662,8 +663,8 @@ List<AgentTool> contextTools({
             return {
               'ok': true,
               'range': {
-                'start': _usageDate(result.start),
-                'end': _usageDate(lastDay),
+                'start': calendarDate(result.start),
+                'end': calendarDate(lastDay),
                 'days':
                     lastDay
                         .difference(
@@ -686,8 +687,3 @@ List<AgentTool> contextTools({
       ),
   ];
 }
-
-String _usageDate(DateTime value) =>
-    '${value.year.toString().padLeft(4, '0')}-'
-    '${value.month.toString().padLeft(2, '0')}-'
-    '${value.day.toString().padLeft(2, '0')}';

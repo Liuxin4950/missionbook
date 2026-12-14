@@ -1,3 +1,4 @@
+import '../../../domain/calendar_date.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import '../../../application/missions/mission_service.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/mission_entities.dart';
+import '../../../domain/rules/mission_edit.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
@@ -86,20 +88,17 @@ class MissionFormPage extends StatefulWidget {
   }
 }
 
+enum _FormPhase { editing, saving, saved, closing }
+
 class _MissionFormPageState extends State<MissionFormPage> {
   String get _timeZone =>
       widget.original?.schedule.timeZone ??
       widget.retrySource?.schedule.timeZone ??
       defaultScheduleTimeZone;
   bool get _isEditing => widget.original != null;
-  bool get _isRetry => widget.retrySource != null && !_continuing;
-  bool _continuing = false;
+  bool get _isRetry => widget.retrySource != null && !_createdAny;
   bool _createdAny = false;
-
-  bool _isSaving = false;
-  bool _isCreated = false;
-  // 防止快速返回时重复打开丢弃确认框。
-  bool _isClosing = false;
+  _FormPhase _phase = _FormPhase.editing;
 
   String? _errorText;
   final _formScroll = ScrollController();
@@ -129,12 +128,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
 
   late DateTime _scheduledDate;
 
-  String get _dateText {
-    final year = _scheduledDate.year.toString().padLeft(4, '0');
-    final month = _scheduledDate.month.toString().padLeft(2, '0');
-    final day = _scheduledDate.day.toString().padLeft(2, '0');
-    return '$year-$month-$day';
-  }
+  String get _dateText => calendarDate(_scheduledDate);
 
   List<String> _planSteps(_Draft draft) {
     final seed = widget.original ?? (_isRetry ? widget.retrySource : null);
@@ -149,21 +143,17 @@ class _MissionFormPageState extends State<MissionFormPage> {
         .toList();
   }
 
-  bool get _canEdit =>
-      !_isSaving && !_isCreated && !_isClosing && _pendingCreation == null;
+  bool get _canEdit => _phase == _FormPhase.editing && _pendingCreation == null;
 
   @override
   void initState() {
     super.initState();
     final today = tz.TZDateTime.from(widget.clock(), tz.getLocation(_timeZone));
-    final year = today.year.toString().padLeft(4, '0');
-    final month = today.month.toString().padLeft(2, '0');
-    final day = today.day.toString().padLeft(2, '0');
     final original = widget.original;
     final initialDateText =
         original?.schedule.scheduledDate ??
         widget.initialScheduledDate ??
-        '$year-$month-$day';
+        calendarDate(today);
     validateScheduledDate(initialDateText);
     final parts = initialDateText.split('-');
     _scheduledDate = DateTime.utc(
@@ -247,7 +237,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
   }
 
   Future<void> _save() async {
-    if (_isSaving || _isCreated || _isClosing) return;
+    if (_phase != _FormPhase.editing) return;
     FocusScope.of(context).unfocus();
     final draft = _snapshot();
     final minutes = int.tryParse(draft.duration);
@@ -258,7 +248,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
       return;
     }
     setState(() {
-      _isSaving = true;
+      _phase = _FormPhase.saving;
       _errorText = null;
     });
     try {
@@ -342,7 +332,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
       }
       if (!mounted) return;
       setState(() {
-        _isCreated = true;
+        _phase = _FormPhase.saved;
       });
       if (_isEditing) {
         Navigator.of(context).pop(true);
@@ -367,26 +357,29 @@ class _MissionFormPageState extends State<MissionFormPage> {
         _errorText = '保存失败，输入已保留，请重试';
       });
     } finally {
-      // 成功或失败都解除等待状态；页面已销毁时不能再调用 setState。
-      if (mounted) {
-        setState(() {
-          _isSaving = false;
-        });
-      }
+      _finishSaving();
+    }
+  }
+
+  void _finishSaving() {
+    if (mounted && _phase == _FormPhase.saving) {
+      setState(() => _phase = _FormPhase.editing);
     }
   }
 
   Future<void> _checkCreation() async {
     final request = _pendingCreation;
-    if (request == null || _isSaving) return;
-    setState(() => _isSaving = true);
+    if (request == null || _phase != _FormPhase.editing) return;
+    setState(() => _phase = _FormPhase.saving);
     try {
       final saved = await widget.missionService.findDetailAndReconcile(
         missionId: request.mission.id,
       );
       if (!mounted) return;
-      if (saved != null) {
-        setState(() => _isCreated = true);
+      if (saved != null && !saved.matchesSavedCreation(request)) {
+        setState(() => _errorText = '同编号任务内容已变化，请先检查任务记录');
+      } else if (saved != null) {
+        setState(() => _phase = _FormPhase.saved);
         await _afterCreation();
       } else {
         setState(() {
@@ -397,7 +390,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
     } catch (_) {
       if (mounted) setState(() => _errorText = '暂时无法确认，请保留当前请求，稍后重试或检查保存结果');
     } finally {
-      if (mounted) setState(() => _isSaving = false);
+      _finishSaving();
     }
   }
 
@@ -417,9 +410,8 @@ class _MissionFormPageState extends State<MissionFormPage> {
       return;
     }
     setState(() {
-      _continuing = true;
       _pendingCreation = null;
-      _isCreated = false;
+      _phase = _FormPhase.editing;
       _objectiveEdited = false;
       for (final field in _fields) {
         field.clear();
@@ -524,15 +516,11 @@ class _MissionFormPageState extends State<MissionFormPage> {
 
   // 只回答“现在能不能离开”：不负责关闭，由调用方决定怎么离开。
   Future<bool> _mayLeave() async {
-    if (_isSaving || _isClosing) return false;
-    if (_isCreated || !_hasChanges) return true;
+    if (_phase == _FormPhase.saved) return true;
+    if (_phase != _FormPhase.editing) return false;
     FocusScope.of(context).unfocus();
-    return _confirmDiscard();
-  }
-
-  // 未保存输入的丢弃确认；await 等待用户选择：明确放弃返回 true，其余 false。
-  Future<bool> _confirmDiscard() async {
-    _isClosing = true;
+    if (!_hasChanges) return true;
+    setState(() => _phase = _FormPhase.closing);
     try {
       return await AppConfirmDialog.show(
         context: context,
@@ -547,27 +535,14 @@ class _MissionFormPageState extends State<MissionFormPage> {
       );
     } finally {
       // 无论用户怎样关闭确认框，都允许后续再次处理返回。
-      _isClosing = false;
+      if (mounted) setState(() => _phase = _FormPhase.editing);
     }
   }
 
   Future<void> _requestClose() async {
-    // 保存期间不离开，确认框已打开时也不重复弹框。
-    if (_isSaving || _isClosing) return;
-    if (_isCreated) {
+    if (await _mayLeave() && mounted) {
       Navigator.of(context).pop(_createdAny ? true : null);
-      return;
     }
-    FocusScope.of(context).unfocus();
-    // 日期默认就有内容，因此与初始值比较；只修改或清空日期也需要确认丢弃。
-    if (_hasChanges) {
-      final discard = await _confirmDiscard();
-      if (!mounted || discard != true) return;
-    }
-
-    if (!mounted) return;
-
-    Navigator.of(context).pop(_createdAny ? true : null);
   }
 
   Widget _field(
@@ -596,9 +571,9 @@ class _MissionFormPageState extends State<MissionFormPage> {
   @override
   Widget build(BuildContext context) {
     String createButtonLabel = _isEditing ? '保存修改' : '创建任务';
-    if (_isCreated) {
+    if (_phase == _FormPhase.saved) {
       createButtonLabel = _isEditing ? '已保存' : '已创建';
-    } else if (_isSaving) {
+    } else if (_phase == _FormPhase.saving) {
       createButtonLabel = _isEditing ? '正在保存…' : '正在创建…';
     }
     final colors = Theme.of(context).colorScheme;
@@ -619,7 +594,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
             title: _isEditing ? '编辑任务' : (_isRetry ? '再次尝试' : '新建任务'),
             // 公共组件只负责点击分发，丢弃确认仍使用本页原来的方法。
             onBack: _requestClose,
-            canGoBack: !_isSaving,
+            canGoBack: _phase == _FormPhase.editing,
           ),
           body: SafeArea(
             bottom: false,
@@ -861,9 +836,11 @@ class _MissionFormPageState extends State<MissionFormPage> {
                     ),
                     const SizedBox(height: AppMetrics.spaceMd),
                   ],
-                  if (_pendingCreation != null && !_isCreated)
+                  if (_pendingCreation != null && _phase != _FormPhase.saved)
                     TextButton(
-                      onPressed: _isSaving ? null : _checkCreation,
+                      onPressed: _phase == _FormPhase.editing
+                          ? _checkCreation
+                          : null,
                       child: const Text('检查保存结果'),
                     ),
                   FilledButton(
@@ -878,9 +855,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
                       ),
                       textStyle: Theme.of(context).textTheme.labelLarge,
                     ),
-                    onPressed: (!_isSaving && !_isCreated && !_isClosing)
-                        ? _save
-                        : null,
+                    onPressed: (_phase == _FormPhase.editing) ? _save : null,
                     child: Text(createButtonLabel),
                   ),
                 ],

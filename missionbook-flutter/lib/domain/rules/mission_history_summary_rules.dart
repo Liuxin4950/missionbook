@@ -1,3 +1,4 @@
+import '../calendar_date.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../entities/execution_entities.dart';
@@ -53,9 +54,7 @@ String? effectiveOccurrenceDateOf({
           ?.occurredAt ??
       events.last.occurredAt;
   final local = instant.toLocal();
-  return '${local.year.toString().padLeft(4, '0')}-'
-      '${local.month.toString().padLeft(2, '0')}-'
-      '${local.day.toString().padLeft(2, '0')}';
+  return calendarDate(local);
 }
 
 /// 累计统计：与原先页面逐条累计的口径一致，只统计以 END 收尾的已结束任务。
@@ -100,7 +99,7 @@ MissionActivityWeek summarizeActivityWeek(
     final date = missionActivityDate(item, end, location);
     if (date.isBefore(firstDay) || date.isAfter(today)) continue;
 
-    final dateKey = _dateKey(date);
+    final dateKey = calendarDate(date);
     final focus = calculateExecutionTimes(
       item.events,
       end.occurredAt,
@@ -119,7 +118,7 @@ MissionActivityWeek summarizeActivityWeek(
   var activeDays = 0;
   for (var offset = 0; offset < 7; offset++) {
     final date = firstDay.add(Duration(days: offset));
-    final dateKey = _dateKey(date);
+    final dateKey = calendarDate(date);
     final seconds = focusSeconds[dateKey] ?? 0;
     final endedCount = endedCounts[dateKey] ?? 0;
     totalFocusSeconds += seconds;
@@ -165,8 +164,3 @@ DateTime _parseDate(String value) {
   final fields = value.split('-').map(int.parse).toList(growable: false);
   return DateTime.utc(fields[0], fields[1], fields[2]);
 }
-
-String _dateKey(DateTime date) =>
-    '${date.year.toString().padLeft(4, '0')}-'
-    '${date.month.toString().padLeft(2, '0')}-'
-    '${date.day.toString().padLeft(2, '0')}';

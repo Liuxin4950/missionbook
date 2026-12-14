@@ -1,3 +1,4 @@
+import '../../../domain/calendar_date.dart';
 import '../../../core/theme/app_tokens.dart';
 import 'dart:convert';
 
@@ -783,7 +784,7 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
                             );
                             if (selected != null && mounted) {
                               _date.text =
-                                  '${selected.year.toString().padLeft(4, '0')}-${AssistantScheduleCard._two(selected.month)}-${AssistantScheduleCard._two(selected.day)}';
+                                  calendarDate(selected);
                             }
                           },
                   ),

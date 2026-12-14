@@ -1,3 +1,4 @@
+import '../../../domain/calendar_date.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -33,7 +34,7 @@ Future<void> showTimetableConflicts(
               if (entry.layout.conflicts.isNotEmpty) ...[
                 const SizedBox(height: AppMetrics.spaceLg),
                 Text(
-                  timetableDateKey(entry.day),
+                  calendarDate(entry.day),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 for (final conflict
@@ -198,8 +199,8 @@ bool timetableOverlapsRange(
   final span = _displaySpan(_scheduled(detail), now);
   if (detail.schedule.fixedStartAt == null || span == null) {
     final date = detail.schedule.scheduledDate;
-    final firstKey = timetableDateKey(from);
-    final lastKey = timetableDateKey(
+    final firstKey = calendarDate(from);
+    final lastKey = calendarDate(
       DateTime.utc(until.year, until.month, until.day - 1),
     );
     if (date.compareTo(firstKey) >= 0 && date.compareTo(lastKey) <= 0) {
@@ -216,10 +217,6 @@ bool timetableOverlapsRange(
           : span.until.isAfter(start));
 }
 
-String timetableDateKey(DateTime day) =>
-    '${day.year.toString().padLeft(4, '0')}-'
-    '${day.month.toString().padLeft(2, '0')}-'
-    '${day.day.toString().padLeft(2, '0')}';
 
 Iterable<String> timetableDateKeys(MissionDetail detail, DateTime now) sync* {
   final span = _displaySpan(_scheduled(detail), now);
@@ -236,9 +233,7 @@ Iterable<String> timetableDateKeys(MissionDetail detail, DateTime now) sync* {
   var day = DateTime.utc(from.year, from.month, from.day);
   final last = DateTime.utc(until.year, until.month, until.day);
   while (!day.isAfter(last)) {
-    yield '${day.year.toString().padLeft(4, '0')}-'
-        '${day.month.toString().padLeft(2, '0')}-'
-        '${day.day.toString().padLeft(2, '0')}';
+    yield calendarDate(day);
     day = DateTime.utc(day.year, day.month, day.day + 1);
   }
 }
@@ -428,7 +423,7 @@ class TimetableWeek {
                 .where(
                   (detail) =>
                       visible(detail) &&
-                      detail.schedule.scheduledDate == timetableDateKey(date) &&
+                      detail.schedule.scheduledDate == calendarDate(date) &&
                       (detail.schedule.fixedStartAt == null ||
                           detail.phase == MissionPhase.cancelled),
                 )

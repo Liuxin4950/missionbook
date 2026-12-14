@@ -188,7 +188,7 @@ class _WeekStrip extends StatelessWidget {
                             excludeSemantics: true,
                             child: Material(
                               key: ValueKey(
-                                'today-week-day-${display.scheduleDateKey(date)}',
+                                'today-week-day-${calendarDate(date)}',
                               ),
                               color: Colors.transparent,
                               borderRadius: BorderRadius.circular(

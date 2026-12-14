@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -154,7 +155,7 @@ class FileAppUsageRepository implements AppUsageRepository {
     final dayKeys = <String>[];
     var cursor = first;
     while (cursor.isBefore(last)) {
-      dayKeys.add(_dateKey(cursor));
+      dayKeys.add(calendarDate(cursor));
       cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
     }
 
@@ -406,7 +407,7 @@ class FileAppUsageRepository implements AppUsageRepository {
     var day = DateTime(start.year, start.month, start.day - 1);
     final last = DateTime(end.year, end.month, end.day);
     while (!day.isAfter(last)) {
-      final file = File('$path/segments-${_dateKey(day)}.jsonl');
+      final file = File('$path/segments-${calendarDate(day)}.jsonl');
       if (await file.exists()) files.add(file);
       day = DateTime(day.year, day.month, day.day + 1);
     }
@@ -498,7 +499,7 @@ Map<String, List<_Interval>> _splitByDay(List<_Interval> intervals) {
       final next = DateTime(local.year, local.month, local.day + 1)
           .millisecondsSinceEpoch;
       final end = math.min(interval.end, next);
-      result.putIfAbsent(_dateKey(local), () => []).add(_Interval(cursor, end));
+      result.putIfAbsent(calendarDate(local), () => []).add(_Interval(cursor, end));
       cursor = end;
     }
   }
@@ -573,8 +574,3 @@ void _addByHour(List<int> hours, _Interval interval) {
     cursor = end;
   }
 }
-
-String _dateKey(DateTime date) =>
-    '${date.year.toString().padLeft(4, '0')}-'
-    '${date.month.toString().padLeft(2, '0')}-'
-    '${date.day.toString().padLeft(2, '0')}';

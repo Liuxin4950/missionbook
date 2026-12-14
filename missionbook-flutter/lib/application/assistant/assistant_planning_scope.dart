@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 /// 目标规划入口的宿主范围：
@@ -79,8 +80,8 @@ class AssistantPlanningScope {
       goalId: goalId,
       nodeId: nodeId,
       mode: mode,
-      windowStartDate: _ymd(start),
-      windowEndDate: _ymd(end),
+      windowStartDate: calendarDate(start),
+      windowEndDate: calendarDate(end),
       timeZone: timeZone,
     );
   }
@@ -102,8 +103,8 @@ class AssistantPlanningScope {
       goalId: goalId,
       nodeId: nodeId,
       mode: mode,
-      windowStartDate: _ymd(start),
-      windowEndDate: _ymd(end),
+      windowStartDate: calendarDate(start),
+      windowEndDate: calendarDate(end),
       timeZone: timeZone,
     );
   }
@@ -112,7 +113,7 @@ class AssistantPlanningScope {
   static String addDays(String date, int days, String timeZone) {
     final location = tz.getLocation(timeZone);
     final parsed = _parseDate(date);
-    return _ymd(
+    return calendarDate(
       tz.TZDateTime(location, parsed.year, parsed.month, parsed.day + days),
     );
   }
@@ -137,8 +138,4 @@ class AssistantPlanningScope {
   static tz.TZDateTime _addDays(tz.TZDateTime value, int days) =>
       tz.TZDateTime.utc(value.year, value.month, value.day + days);
 
-  static String _ymd(tz.TZDateTime value) =>
-      '${value.year.toString().padLeft(4, '0')}-'
-      '${value.month.toString().padLeft(2, '0')}-'
-      '${value.day.toString().padLeft(2, '0')}';
 }

@@ -25,9 +25,17 @@ enum MissionPhase {
 
 /// 用枚举列出合法策略，避免在业务代码中随意拼写字符串。
 enum VerificationPolicy {
-  selfReport, // 用户自报
-  optionalEvidence, // 可选材料
-  requiredEvidence, // 强制材料
+  selfReport('SELF_REPORT'),
+  optionalEvidence('OPTIONAL_EVIDENCE'),
+  requiredEvidence('REQUIRED_EVIDENCE');
+
+  const VerificationPolicy(this.code);
+  final String code;
+
+  static VerificationPolicy fromCode(Object? code) => values.firstWhere(
+    (policy) => policy.code == code,
+    orElse: () => throw FormatException('未知材料策略：$code'),
+  );
 }
 
 /// 当前只开放“再次尝试”：新任务关联来源，原任务的执行历史保持不变。
@@ -99,11 +107,44 @@ class Mission {
 
 /// 表单保存的一整份创建请求，失败重试时复用编号和内容，避免重复创建任务。
 class MissionCreation {
-  const MissionCreation({
+  // 三条创建路径共用任务归属、首版排期和创建时刻。
+  MissionCreation({
     required this.mission,
-    required this.schedule,
-    required this.plan,
-  });
+    required String scheduleId,
+    required String planId,
+    required String scheduledDate,
+    required String timeZone,
+    required int plannedDurationMinutes,
+    TimePolicy timePolicy = TimePolicy.flexible,
+    DateTime? fixedStartAt,
+    DateTime? evidenceDeadlineAt,
+    required String objective,
+    required List<String> steps,
+    String? verificationCriteria,
+    String? notes,
+  }) : schedule = MissionScheduleRevision(
+         id: scheduleId,
+         missionId: mission.id,
+         revisionNumber: 1,
+         scheduledDate: scheduledDate,
+         timeZone: timeZone,
+         timePolicy: timePolicy,
+         fixedStartAt: fixedStartAt?.toUtc(),
+         evidenceDeadlineAt: evidenceDeadlineAt?.toUtc(),
+         plannedDurationMinutes: plannedDurationMinutes,
+         changedAt: mission.createdAt,
+       ),
+       plan = ExecutionPlan(
+         id: planId,
+         missionId: mission.id,
+         objective: objective,
+         steps: steps,
+         verificationCriteria: verificationCriteria,
+         notes: notes,
+         createdAt: mission.createdAt,
+         updatedAt: mission.createdAt,
+       );
+
   final Mission mission;
   final MissionScheduleRevision schedule;
   final ExecutionPlan plan;

@@ -51,7 +51,7 @@
   → MissionSyncService.sync(token)
     → MissionSyncRemote.listMissions 分页拉取同账号快照
     → MissionSyncReplica.bind(account)（首次绑定服务+账号）
-    → 逐条比对：本机快照 / 已确认基线 / 未确认写入 / 云端版本与摘要
+    → 每批最多 100 个编号，同一事务读任务和同步进度，按原顺序比对基线、未确认写入与云端版本
         → 本机新改：PUT 提交 baseRevision + 摘要 → 记录回执（acknowledge）
         → 云端新版本：事务内重读本机版本 → 校验一致后 apply → onCommitted 通知页面重查
         → 两端都改 / 版本落后：计入 conflicts，保留本机，不静默覆盖
@@ -87,3 +87,4 @@
 | 运行期关闭 | `close()` 等待在途操作结束，避免半途释放数据库 |
 
 同步幂等与一致性：写入远端前在 `app_settings` 的 `cloud.missionSync.v1.` 命名空间记录提交内容摘要（`pending`），响应丢失后按基线摘要识别已提交更新；应用远端版本与保存基线在同一事务提交（`DriftMissionSyncReplica.apply`）。远端删除遇本机存在依赖（来源任务、助手会话、撤销归档）时保留本机任务。备份文件过滤同步状态，恢复后需用户主动重新连接比对（见[数据备份与恢复](../数据备份与恢复/README.md)）。
+已关联目标或已有执行事件的任务在初筛时保留存在标记，跳过详情装配。写入意图和下载应用均在锁内复查当前任务与进度。上传确认只读进度，保留其他未确认意图。

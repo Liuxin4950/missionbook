@@ -473,36 +473,22 @@ class MissionService {
       updatedAt: now,
     );
 
-    final schedule = MissionScheduleRevision(
-      id: newId('schedule'),
-      missionId: missionId, // 但所属任务编号与上面相同。
-      revisionNumber: 1,
+    final request = MissionCreation(
+      mission: mission,
+      scheduleId: newId('schedule'),
+      planId: newId('plan'),
       scheduledDate: scheduledDate,
       timeZone: timeZone,
       timePolicy: timePolicy,
-      fixedStartAt: fixedStartAt?.toUtc(),
-      evidenceDeadlineAt: evidenceDeadlineAt?.toUtc(),
+      fixedStartAt: fixedStartAt,
+      evidenceDeadlineAt: evidenceDeadlineAt,
       plannedDurationMinutes: plannedDurationMinutes,
-      changedAt: now,
-    );
-
-    final plan = ExecutionPlan(
-      id: newId('plan'),
-      missionId: missionId,
-      objective: cleanObjective, // 普通创建默认标题；再次尝试允许调整具体目标。
+      objective: cleanObjective,
       steps: (steps ?? retrySource?.executionPlan.steps ?? const [])
           .map((step) => step.trim())
           .toList(),
       verificationCriteria: missionText(verificationCriteria),
       notes: missionText(notes ?? retrySource?.executionPlan.notes),
-      createdAt: now,
-      updatedAt: now,
-    );
-
-    final request = MissionCreation(
-      mission: mission,
-      schedule: schedule,
-      plan: plan,
     );
     validateMissionCreation(request);
     return request;

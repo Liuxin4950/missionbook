@@ -1,3 +1,4 @@
+import '../../../domain/calendar_date.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/app_date_picker.dart';
@@ -200,7 +201,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
       (!_pastUnstarted ||
           (detail.phase == MissionPhase.notStarted &&
               detail.schedule.scheduledDate.compareTo(
-                    timetableDateKey(timetableNow(now)),
+                    calendarDate(timetableNow(now)),
                   ) <
                   0));
 
@@ -477,7 +478,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                   _pastUnstarted = false;
                 }),
                 child: Text(
-                  timetableDateKey(day),
+                  calendarDate(day),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
@@ -575,7 +576,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
     DateTime today,
   ) {
     final theme = Theme.of(context);
-    final todayKey = timetableDateKey(today);
+    final todayKey = calendarDate(today);
     final selectedDay = _weekStart;
     final customDay =
         selectedDay != null &&
@@ -804,10 +805,10 @@ class _AllMissionsPageState extends State<AllMissionsPage>
     DateTime today,
   ) {
     final theme = Theme.of(context);
-    final sevenStart = timetableDateKey(
+    final sevenStart = calendarDate(
       DateTime(today.year, today.month, today.day - 6),
     );
-    final todayKey = timetableDateKey(today);
+    final todayKey = calendarDate(today);
     final planned = all
         .where(
           (item) =>
@@ -820,7 +821,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
     for (final item in all) {
       final day = _completionDay(item);
       if (day != null) {
-        final key = timetableDateKey(day);
+        final key = calendarDate(day);
         completedDays[key] = (completedDays[key] ?? 0) + 1;
       }
     }
@@ -867,16 +868,16 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                       for (final day in days)
                         Tooltip(
                           message:
-                              '${timetableDateKey(day)} · 报告完成 ${completedDays[timetableDateKey(day)] ?? 0} 项',
+                              '${calendarDate(day)} · 报告完成 ${completedDays[calendarDate(day)] ?? 0} 项',
                           child: Semantics(
                             label:
-                                '${timetableDateKey(day)} 报告完成 ${completedDays[timetableDateKey(day)] ?? 0} 项',
+                                '${calendarDate(day)} 报告完成 ${completedDays[calendarDate(day)] ?? 0} 项',
                             child: Container(
                               width: cell,
                               height: cell,
                               decoration: BoxDecoration(
                                 color:
-                                    (completedDays[timetableDateKey(day)] ??
+                                    (completedDays[calendarDate(day)] ??
                                             0) >
                                         0
                                     ? context.appColors.primary

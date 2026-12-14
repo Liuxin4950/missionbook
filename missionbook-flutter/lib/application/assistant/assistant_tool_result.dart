@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import 'dart:convert';
 
 import 'package:agent_core/agent_core.dart';
@@ -31,7 +32,7 @@ class AssistantToolResultFormatter {
         'timeZone': _location.name,
         'now': _instant(now, _location),
         'today':
-            '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
+            calendarDate(now),
       };
     }
     return ToolOutput.success(jsonEncode(formatted)).bounded();

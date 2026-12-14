@@ -1,7 +1,4 @@
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart';
-
+import '../../domain/rules/mission_edit.dart';
 import '../../domain/entities/mission_entities.dart';
 
 /// 同步协议 v1 只描述可独立导入的自选任务计划。
@@ -11,11 +8,9 @@ class MissionSyncTask {
       description = json['description'] as String?,
       location = json['location'] as String?,
       why = json['why'] as String?,
-      verificationPolicy = switch (json['verificationPolicy']) {
-        'SELF_REPORT' => VerificationPolicy.selfReport,
-        'OPTIONAL_EVIDENCE' => VerificationPolicy.optionalEvidence,
-        _ => throw const FormatException('不支持的同步任务验证策略'),
-      },
+      verificationPolicy = VerificationPolicy.fromCode(
+        json['verificationPolicy'],
+      ),
       scheduledDate = json['scheduledDate'] as String,
       timeZone = json['timeZone'] as String,
       plannedDurationMinutes = json['plannedDurationMinutes'] as int,
@@ -53,7 +48,6 @@ class MissionSyncTask {
         mission.goalId != null ||
         mission.sourceMissionId != null ||
         mission.evidenceWaivedAt != null ||
-        mission.verificationPolicy == VerificationPolicy.requiredEvidence ||
         detail.schedule.timePolicy != TimePolicy.flexible ||
         detail.events.isNotEmpty ||
         detail.evidence.isNotEmpty ||
@@ -84,7 +78,8 @@ class MissionSyncTask {
     bool bounded(String? text, int length) =>
         text == null || !text.contains('\u0000') && text.runes.length <= length;
     bool timestamp(int value) => value >= 0 && value <= 253402300799999;
-    return bounded(title, 2000) &&
+    return verificationPolicy != VerificationPolicy.requiredEvidence &&
+        bounded(title, 2000) &&
         title.trim().isNotEmpty &&
         bounded(description, 20000) &&
         bounded(location, 200) &&
@@ -107,11 +102,7 @@ class MissionSyncTask {
     'description': description,
     'location': location,
     'why': why,
-    'verificationPolicy': switch (verificationPolicy) {
-      VerificationPolicy.selfReport => 'SELF_REPORT',
-      VerificationPolicy.optionalEvidence => 'OPTIONAL_EVIDENCE',
-      VerificationPolicy.requiredEvidence => throw StateError('不支持的同步任务验证策略'),
-    },
+    'verificationPolicy': verificationPolicy.code,
     'scheduledDate': scheduledDate,
     'timeZone': timeZone,
     'plannedDurationMinutes': plannedDurationMinutes,
@@ -123,7 +114,5 @@ class MissionSyncTask {
     'cancelledAt': cancelledAt,
   };
 
-  late final String fingerprint = sha256
-      .convert(utf8.encode(jsonEncode(toJson())))
-      .toString();
+  late final String fingerprint = missionDigest(toJson());
 }

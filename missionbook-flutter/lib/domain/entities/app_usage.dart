@@ -1,3 +1,4 @@
+import '../calendar_date.dart';
 /// 亮屏数据覆盖程度：missing 表示没有 screen 段，partial 表示只覆盖部分区间。
 enum AppUsageScreenCoverage {
   full('full'),
@@ -69,9 +70,7 @@ class AppUsageDay {
 
   Map<String, Object?> toJson() => {
     'date':
-        '${date.year.toString().padLeft(4, '0')}-'
-        '${date.month.toString().padLeft(2, '0')}-'
-        '${date.day.toString().padLeft(2, '0')}',
+        calendarDate(date),
     'total_seconds': appSeconds,
     'screen_on_seconds': screenSeconds,
   };

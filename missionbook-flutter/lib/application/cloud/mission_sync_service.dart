@@ -51,7 +51,7 @@ abstract interface class MissionSyncRemote {
 abstract interface class MissionSyncReplica {
   Future<void> bind(String account);
   Future<Set<String>> localIds();
-  Future<LocalMissionSyncState> read(String id);
+  Future<Map<String, LocalMissionSyncState>> readBatch(List<String> ids);
   Future<bool> markPending(
     String id,
     int baseRevision,
@@ -111,17 +111,18 @@ class MissionSyncService {
     do {
       _ensureOpen();
       if (page.account != account) throw const MissionSyncException('同步账号已变化');
-      for (final cloud in page.missions) {
-        _ensureOpen();
-        remaining.remove(cloud.id);
-        var local = await _local.read(cloud.id);
+      final remote = {for (final cloud in page.missions) cloud.id: cloud};
+      remaining.removeAll(remote.keys);
+      await for (final entry in _states(remote.keys)) {
+        final cloud = remote[entry.key]!;
+        var local = entry.value;
         final pending = local.pending;
         // 已发出的请求可能在响应丢失前提交。先认领其版本，再比较此后的本机编辑或删除。
         if (pending != null &&
             cloud.revision > pending.revision &&
             cloud.fingerprint == pending.fingerprint) {
           await _local.acknowledge(cloud);
-          local = await _local.read(cloud.id);
+          local = (await _local.readBatch([cloud.id]))[cloud.id]!;
         }
         final task = local.task;
         final label = task?.title ?? cloud.task?.title ?? cloud.id;
@@ -161,9 +162,9 @@ class MissionSyncService {
       page = await _remote.listMissions(token, after: next);
     } while (true);
 
-    for (final id in remaining) {
-      _ensureOpen();
-      final local = await _local.read(id);
+    await for (final entry in _states(remaining)) {
+      final id = entry.key;
+      final local = entry.value;
       final task = local.task;
       if (task == null) {
         if (local.exists) skipped++;
@@ -185,6 +186,25 @@ class MissionSyncService {
       skipped: skipped,
       conflicts: List<String>.unmodifiable(conflicts),
     );
+  }
+
+  // 只在读取一批本机快照时持有事务，网络往返期间允许用户继续编辑。
+  Stream<MapEntry<String, LocalMissionSyncState>> _states(
+    Iterable<String> ids,
+  ) async* {
+    final ordered = ids.toList(growable: false);
+    for (var start = 0; start < ordered.length; start += 100) {
+      _ensureOpen();
+      final batch = ordered.sublist(
+        start,
+        (start + 100).clamp(0, ordered.length),
+      );
+      final states = await _local.readBatch(batch);
+      for (final id in batch) {
+        _ensureOpen();
+        yield MapEntry(id, states[id]!);
+      }
+    }
   }
 
   Future<bool> _upload(

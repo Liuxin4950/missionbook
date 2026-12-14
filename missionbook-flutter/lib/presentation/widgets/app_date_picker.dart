@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/colors.dart';
@@ -202,7 +203,7 @@ class _DatePickerContentState extends State<_DatePickerContent> {
                             _typing = !_typing;
                             _inputError = null;
                             _input.text =
-                                '${_selected.year.toString().padLeft(4, '0')}-${_selected.month.toString().padLeft(2, '0')}-${_selected.day.toString().padLeft(2, '0')}';
+                                calendarDate(_selected);
                           }),
                           icon: Icon(
                             _typing

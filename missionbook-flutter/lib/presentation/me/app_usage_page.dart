@@ -1,3 +1,4 @@
+import '../../domain/calendar_date.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -13,7 +14,6 @@ import '../widgets/app_common_widgets.dart';
 import '../widgets/app_chrome.dart';
 import '../widgets/app_inputs.dart';
 import '../widgets/app_top_bar.dart';
-
 
 /// 本机应用前台/亮屏：只读日/周/月聚合，不接触第三方应用内容。
 class AppUsagePage extends StatefulWidget {
@@ -76,22 +76,18 @@ class _AppUsagePageState extends State<AppUsagePage>
   (String, String?, String?) _previousArgs() {
     final now = widget.clock();
     final today = DateTime(now.year, now.month, now.day);
-    String date(DateTime value) =>
-        '${value.year.toString().padLeft(4, '0')}-'
-        '${value.month.toString().padLeft(2, '0')}-'
-        '${value.day.toString().padLeft(2, '0')}';
     switch (_range) {
       case 'week':
         return (
           'custom',
-          date(today.subtract(const Duration(days: 13))),
-          date(today.subtract(const Duration(days: 7))),
+          calendarDate(today.subtract(const Duration(days: 13))),
+          calendarDate(today.subtract(const Duration(days: 7))),
         );
       case 'month':
         return (
           'custom',
-          date(today.subtract(const Duration(days: 59))),
-          date(today.subtract(const Duration(days: 30))),
+          calendarDate(today.subtract(const Duration(days: 59))),
+          calendarDate(today.subtract(const Duration(days: 30))),
         );
       default:
         return ('yesterday', null, null);

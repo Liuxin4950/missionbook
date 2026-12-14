@@ -50,15 +50,40 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
   }
 
   @override
-  Future<LocalMissionSyncState> read(String id) => _db.transaction(
-    () async => _readState(id, await _repository.findDetail(id)),
-  );
+  Future<Map<String, LocalMissionSyncState>> readBatch(List<String> ids) =>
+      _db.transaction(() async {
+        // 已执行和关联目标的任务仍然存在。跳过详情装配，绝不能当成本机删除。
+        final rows = await _support.rows('''
+          SELECT m.id, m.goal_id IS NULL AND NOT EXISTS (
+            SELECT 1 FROM execution_events e WHERE e.mission_id = m.id
+          ) AS candidate
+          FROM missions m WHERE m.id IN (${List.filled(ids.length, '?').join(',')})
+        ''', ids);
+        final existing = {for (final row in rows) row['id'] as String};
+        final candidates = [
+          for (final row in rows)
+            if (row['candidate'] == 1) row['id'] as String,
+        ];
+        final details = {
+          for (final detail in await _repository.findDetailsByIds(candidates))
+            detail.mission.id: detail,
+        };
+        final settings = await (_db.select(
+          _db.appSettings,
+        )..where((row) => row.key.isIn(ids.map(_taskKey)))).get();
+        final progress = {for (final row in settings) row.key: row.value};
+        return {
+          for (final id in ids)
+            id: _state(
+              details[id],
+              progress[_taskKey(id)],
+              exists: existing.contains(id),
+            ),
+        };
+      });
 
-  Future<LocalMissionSyncState> _readState(
-    String id,
-    MissionDetail? detail,
-  ) async {
-    final progress = await _setting(_taskKey(id));
+  static ({MissionSyncBaseline? baseline, MissionSyncBaseline? pending})
+  _progress(String? progress) {
     final saved = progress == null
         ? null
         : jsonDecode(progress) as Map<String, dynamic>;
@@ -73,11 +98,20 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
             );
     }
 
+    return (baseline: decode('baseline'), pending: decode('pending'));
+  }
+
+  static LocalMissionSyncState _state(
+    MissionDetail? detail,
+    String? saved, {
+    bool? exists,
+  }) {
+    final progress = _progress(saved);
     return (
-      exists: detail != null,
+      exists: exists ?? (detail != null),
       task: detail == null ? null : MissionSyncTask.tryFromDetail(detail),
-      baseline: decode('baseline'),
-      pending: decode('pending'),
+      baseline: progress.baseline,
+      pending: progress.pending,
     );
   }
 
@@ -88,7 +122,10 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
     LocalMissionSyncState expected,
   ) => _db.transaction(() async {
     await _support.lock();
-    final current = await read(id);
+    final current = _state(
+      await _repository.findDetail(id),
+      await _setting(_taskKey(id)),
+    );
     if (!_sameState(expected, current)) return false;
     await _saveProgress(id, current.baseline, (
       revision: baseRevision,
@@ -101,7 +138,7 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
   Future<void> acknowledge(RemoteMissionSnapshot snapshot) =>
       _db.transaction(() async {
         await _support.lock();
-        final current = await read(snapshot.id);
+        final current = _progress(await _setting(_taskKey(snapshot.id)));
         if ((current.baseline?.revision ?? 0) > snapshot.revision) return;
         final pending = current.pending;
         // 保留同工作区另一条还未确认的写入意图。
@@ -124,7 +161,7 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
       await _support.lock();
       final id = snapshot.id;
       final original = await _repository.findDetail(id);
-      final current = await _readState(id, original);
+      final current = _state(original, await _setting(_taskKey(id)));
       if (!_sameState(expected, current)) return false;
       if ((current.baseline?.revision ?? 0) > snapshot.revision) return false;
       if (current.baseline?.revision == snapshot.revision) {
@@ -145,24 +182,14 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
       } else {
         final created = _utc(task.createdAt);
 
-        final previous = original?.schedule;
         if (original != null &&
             (original.mission.createdAt != created ||
-                previous!.timeZone != task.timeZone ||
+                original.schedule.timeZone != task.timeZone ||
                 (original.mission.cancelledAt != null &&
                     current.task?.fingerprint != task.fingerprint))) {
           return false;
         }
         if (original == null) {
-          final schedule = MissionScheduleRevision(
-            id: _uuid.v4(),
-            missionId: id,
-            revisionNumber: 1,
-            scheduledDate: task.scheduledDate,
-            timeZone: task.timeZone,
-            plannedDurationMinutes: task.plannedDurationMinutes,
-            changedAt: created,
-          );
           await _repository.create(
             MissionCreation(
               mission: Mission(
@@ -175,17 +202,15 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
                 createdAt: created,
                 updatedAt: created,
               ),
-              schedule: schedule,
-              plan: ExecutionPlan(
-                id: _uuid.v4(),
-                missionId: id,
-                objective: task.objective,
-                steps: task.steps,
-                notes: task.notes,
-                verificationCriteria: task.verificationCriteria,
-                createdAt: created,
-                updatedAt: created,
-              ),
+              scheduleId: _uuid.v4(),
+              planId: _uuid.v4(),
+              scheduledDate: task.scheduledDate,
+              timeZone: task.timeZone,
+              plannedDurationMinutes: task.plannedDurationMinutes,
+              objective: task.objective,
+              steps: task.steps,
+              notes: task.notes,
+              verificationCriteria: task.verificationCriteria,
             ),
           );
         } else if (original.mission.cancelledAt == null) {
