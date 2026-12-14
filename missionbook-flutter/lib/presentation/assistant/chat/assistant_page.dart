@@ -224,15 +224,9 @@ class _AssistantPageState extends State<AssistantPage> {
 
   int _chromeSignature() {
     final controller = widget.controller;
-    final conversations = Object.hashAll(
-      controller.conversations.map(
-        (item) =>
-            Object.hash(item.id, item.title, item.folderName, item.updatedAt),
-      ),
-    );
     return Object.hash(
       controller.currentSessionId,
-      conversations,
+      controller.conversations,
       controller.isBusy,
       controller.isRunning,
       controller.persona.name,

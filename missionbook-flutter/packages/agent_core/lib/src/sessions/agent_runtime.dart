@@ -62,37 +62,45 @@ final class AgentRuntime {
     String systemPrompt = '你是一个可靠的助理，依据真实工具结果回答，并区分事实与推测。',
     String? modelProfileId,
     String? summaryProfileId,
+    Map<String, Object?>? metadata,
   }) async {
     _checkOpen();
     // 未指定模型时使用配置的默认编号；摘要模型同理。
     final selected = modelProfileId ?? configuration.defaultModelProfile;
     final summary = summaryProfileId ?? configuration.summaryModelProfile;
-    configuration.profile(selected);
-    configuration.profile(summary);
-    // 没有指定编号时生成 UUID；store 创建日志，handle 负责访问该会话存储。
-    final handle = await store.create(id ?? const Uuid().v4());
-    try {
-      await handle.append('session_created', {
-        'id': handle.id,
+    final sessionId = id ?? const Uuid().v4();
+    final now = DateTime.now().toUtc();
+    final created = SessionRecord(
+      sequence: 0,
+      timestamp: now,
+      type: 'session_created',
+      data: {
+        ...?metadata,
+        'id': sessionId,
         'title': title,
-        'createdAt': DateTime.now().toUtc().toIso8601String(),
+        'createdAt': now.toIso8601String(),
         'systemPrompt': systemPrompt,
         'modelProfileId': selected,
         'summaryProfileId': summary,
         'modelProfile': configuration.profile(selected).toJson(),
         'summaryProfile': configuration.profile(summary).toJson(),
-      });
-      return await _attach(handle);
-    } catch (error) {
-      await handle.close();
-      rethrow;
-    }
+      },
+    );
+    return _create(sessionId, [created]);
+  }
+
+  // 新建和导入都在创建存储时提交完整初始日志。
+  Future<AgentSession> _create(String id, List<SessionRecord> records) async {
+    return _openHandle(await store.create(id, initialRecords: records));
   }
 
   Future<AgentSession> openSession(String id) async {
     _checkOpen();
     if (_sessions.containsKey(id)) throw StateError('这个会话已经打开');
-    final handle = await store.open(id);
+    return _openHandle(await store.open(id));
+  }
+
+  Future<AgentSession> _openHandle(SessionHandle handle) async {
     try {
       return await _attach(handle);
     } catch (error) {
@@ -180,13 +188,7 @@ final class AgentRuntime {
       ),
       ...records.skip(1),
     ];
-    final handle = await store.create(nextId, initialRecords: initial);
-    try {
-      return await _attach(handle);
-    } catch (error) {
-      await handle.close();
-      rethrow;
-    }
+    return _create(nextId, initial);
   }
 
   void _checkOpen() {

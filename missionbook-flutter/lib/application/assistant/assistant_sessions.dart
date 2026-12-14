@@ -183,21 +183,12 @@ class _AssistantSessions {
     if (_controller.isRunning) {
       throw StateError('本轮结束后才能切换任务或目标会话');
     }
-    final matching = _conversations
-        .where((item) => item.folderName == null)
-        .where(
-          (item) => switch (reference.type) {
-            AssistantReferenceType.mission => item.missionId == reference.id,
-            AssistantReferenceType.goal =>
-              item.goalId == reference.id && item.nodeId == null,
-            AssistantReferenceType.node => item.nodeId == reference.id,
-          },
-        );
+    final matching = _matchingConversation(reference);
     await _closeSession();
     _reference = reference;
     _unavailableReference = null;
-    if (matching.isNotEmpty) {
-      await _openSession(matching.first.id);
+    if (matching != null) {
+      await _openSession(matching.id, reference: reference);
     } else {
       _showEmptyConversation();
     }
@@ -284,39 +275,12 @@ class _AssistantSessions {
     _controller._notifyListeners();
   }
 
-  Future<void> renameCurrentSession(String title) =>
-      _navigate(() => _renameCurrentSession(title));
-
-  Future<void> _renameCurrentSession(String title) async {
-    final session = _requireSession();
-    if (_controller.isRunning) {
-      throw StateError('本轮结束后才能修改会话名称');
-    }
-    await session.rename(title);
-    await _refreshConversations();
-    _refreshSnapshot();
-  }
-
   Future<void> renameConversation(String id, String title) =>
-      _navigate(() => _renameConversation(id, title));
-
-  Future<void> _renameConversation(String id, String title) async {
-    if (_controller.isRunning) {
-      throw StateError('本轮结束后才能修改会话名称');
-    }
-    if (id == _controller.currentSessionId) {
-      await _renameCurrentSession(title);
-      return;
-    }
-    final session = await _controller._runtime!.openSession(id);
-    try {
-      await session.rename(title);
-    } finally {
-      await session.close();
-    }
-    await _refreshConversations();
-    _controller._notifyListeners();
-  }
+      _navigate(() async {
+        if (_controller.isRunning) throw StateError('本轮结束后才能修改会话名称');
+        await _withSession(id, (session) => session.rename(title));
+        await _refreshConversations();
+      });
 
   void _beginTurn({required bool confirmWrites}) {
     _controller._resumeWatchdog?.cancel();
@@ -466,7 +430,6 @@ class _AssistantSessions {
         includeTools: !greeting,
       );
       await _finishTurn(result);
-      _refreshSnapshot();
       return result;
     } catch (error) {
       _controller._setError(userErrorMessage(error, fallback: '会话操作未完成，请重试'));
@@ -519,41 +482,23 @@ class _AssistantSessions {
     _controller._notifyListeners();
   }
 
-  Future<void> _createSession() async {
+  Future<AgentSession> _newConversation(
+    AssistantReference? reference, {
+    String? folderName,
+  }) {
     final runtime = _controller._runtime ?? (throw StateError('助手尚未初始化'));
-    final reference = _reference;
-    final title = reference == null
-        ? '新会话'
-        : '${reference.label} · ${reference.title}';
-    final session = await runtime.createSession(
-      title: title,
+    return runtime.createSession(
+      title: reference == null
+          ? '新会话'
+          : '${reference.label} · ${reference.title}',
       systemPrompt: _controller._effectiveSystemPrompt,
-      modelProfileId: _controller._configuration.defaultModelProfile,
-      summaryProfileId: _controller._configuration.summaryModelProfile,
+      metadata: _metadata(reference, folderName),
     );
+  }
+
+  Future<void> _createSession() async {
+    final session = await _newConversation(_reference, folderName: _folderName);
     try {
-      if (_folderName case final folder?) {
-        await _controller._sessionStore.moveConversationToFolder(
-          session.id,
-          folder,
-        );
-      }
-      if (reference != null) {
-        await _controller._sessionStore.attachReference(
-          session.id,
-          missionId: reference.type == AssistantReferenceType.mission
-              ? reference.id
-              : null,
-          goalId: reference.type == AssistantReferenceType.goal
-              ? reference.id
-              : reference.type == AssistantReferenceType.node
-              ? reference.goalId
-              : null,
-          nodeId: reference.type == AssistantReferenceType.node
-              ? reference.id
-              : null,
-        );
-      }
       await _attachSession(session);
       await _refreshConversations();
     } catch (_) {
@@ -599,6 +544,20 @@ class _AssistantSessions {
     return session.id;
   }
 
+  AssistantConversationSummary? _matchingConversation(
+    AssistantReference reference,
+  ) => _conversations
+      .where((item) => item.folderName == null)
+      .where(
+        (item) => switch (reference.type) {
+          AssistantReferenceType.mission => item.missionId == reference.id,
+          AssistantReferenceType.goal =>
+            item.goalId == reference.id && item.nodeId == null,
+          AssistantReferenceType.node => item.nodeId == reference.id,
+        },
+      )
+      .firstOrNull;
+
   Future<String> ensureReferenceConversation(
     AssistantReference reference,
   ) async {
@@ -610,48 +569,14 @@ class _AssistantSessions {
         activeReference.id == reference.id) {
       return activeId;
     }
-    final matching = _conversations
-        .where((item) => item.folderName == null)
-        .where(
-          (item) => switch (reference.type) {
-            AssistantReferenceType.mission => item.missionId == reference.id,
-            AssistantReferenceType.goal =>
-              item.goalId == reference.id && item.nodeId == null,
-            AssistantReferenceType.node => item.nodeId == reference.id,
-          },
-        )
-        .firstOrNull;
+    final matching = _matchingConversation(reference);
     final runtime = _controller._runtime ?? (throw StateError('助手尚未初始化'));
     if (matching != null) {
       final probe = await runtime.openSession(matching.id);
       await probe.close();
       return matching.id;
     }
-    final session = await runtime.createSession(
-      title: '${reference.label} · ${reference.title}',
-      systemPrompt: _controller._effectiveSystemPrompt,
-      modelProfileId: _controller._configuration.defaultModelProfile,
-      summaryProfileId: _controller._configuration.summaryModelProfile,
-    );
-    try {
-      await _controller._sessionStore.attachReference(
-        session.id,
-        missionId: reference.type == AssistantReferenceType.mission
-            ? reference.id
-            : null,
-        goalId: reference.type == AssistantReferenceType.goal
-            ? reference.id
-            : reference.type == AssistantReferenceType.node
-            ? reference.goalId
-            : null,
-        nodeId: reference.type == AssistantReferenceType.node
-            ? reference.id
-            : null,
-      );
-    } catch (_) {
-      await session.close();
-      rethrow;
-    }
+    final session = await _newConversation(reference);
     await session.close();
     await _refreshConversations();
     return session.id;
@@ -808,28 +733,31 @@ class _AssistantSessions {
   }
 
   Map<String, Object?> _fallbackBranchMetadata() {
-    final reference = _reference;
-    final folderName = _folderName;
-    if (reference == null && folderName == null) {
+    if (_reference == null && _folderName == null) {
       throw StateError('会话列表尚未刷新，请稍后重试');
     }
-    return {
-      'folderName': folderName,
-      'missionId': reference?.type == AssistantReferenceType.mission
-          ? reference!.id
-          : null,
-      'goalId': switch (reference?.type) {
-        AssistantReferenceType.goal => reference!.id,
-        AssistantReferenceType.node => reference!.goalId,
-        _ => null,
-      },
-      'nodeId': reference?.type == AssistantReferenceType.node
-          ? reference!.id
-          : null,
-    };
+    return _metadata(_reference, _folderName);
   }
 
-  Future<void> _openSession(String id) async {
+  Map<String, Object?> _metadata(
+    AssistantReference? reference,
+    String? folderName,
+  ) => {
+    'folderName': folderName,
+    'missionId': reference?.type == AssistantReferenceType.mission
+        ? reference!.id
+        : null,
+    'goalId': switch (reference?.type) {
+      AssistantReferenceType.goal => reference!.id,
+      AssistantReferenceType.node => reference!.goalId,
+      _ => null,
+    },
+    'nodeId': reference?.type == AssistantReferenceType.node
+        ? reference!.id
+        : null,
+  };
+
+  Future<void> _openSession(String id, {AssistantReference? reference}) async {
     final runtime = _controller._runtime ?? (throw StateError('助手尚未初始化'));
     final session = await runtime.openSession(id);
     try {
@@ -840,7 +768,9 @@ class _AssistantSessions {
       _resetSchedule();
       final summary = _conversations.where((item) => item.id == id).firstOrNull;
       _folderName = summary?.folderName;
-      if (summary?.nodeId != null) {
+      if (reference != null) {
+        _reference = reference;
+      } else if (summary?.nodeId != null) {
         final node = await _controller._goals.reader.findNodeById(
           summary!.nodeId!,
         );
@@ -1028,7 +958,9 @@ class _AssistantSessions {
   }
 
   Future<void> _refreshConversations() async {
-    _conversations = await _controller._sessionStore.listConversations();
+    _conversations = List.unmodifiable(
+      await _controller._sessionStore.listConversations(),
+    );
     final id = _controller.currentSessionId;
     if (id != null) {
       _folderName = _conversations

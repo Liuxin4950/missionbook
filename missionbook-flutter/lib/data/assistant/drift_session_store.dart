@@ -43,7 +43,6 @@ class DriftSessionStore implements AssistantConversationStore {
   final bool _reclaimStaleOnStart;
   Future<void>? _startupReclaim;
 
-
   final _uuid = const Uuid();
 
   static const _folderPrefix = 'assistant.sessionFolder.';
@@ -111,12 +110,14 @@ class DriftSessionStore implements AssistantConversationStore {
   /// 任何租约（即尚未 create/open 任何会话），否则会清掉正在使用的写租约。
   /// 因此本方法只供启动/恢复流程使用，运行期不要调用。
   Future<void> reclaimStaleWriterLeases() async {
-    await _database.update(_database.assistantSessions).write(
-      const AssistantSessionsCompanion(
-        writerToken: Value(null),
-        writerLeaseUntil: Value(null),
-      ),
-    );
+    await _database
+        .update(_database.assistantSessions)
+        .write(
+          const AssistantSessionsCompanion(
+            writerToken: Value(null),
+            writerLeaseUntil: Value(null),
+          ),
+        );
   }
 
   /// 首次写入前执行一次启动回收；由 [DriftSessionStore] 构造参数决定是否启用。
@@ -150,6 +151,9 @@ class DriftSessionStore implements AssistantConversationStore {
         : initialRecords.last.timestamp.toUtc().millisecondsSinceEpoch;
     final title = _initialTitle(initialRecords);
     final metadata = initialRecords.firstOrNull?.data;
+    if (metadata?['missionId'] != null && metadata?['goalId'] != null) {
+      throw ArgumentError('一个会话只关联一个任务或一个目标');
+    }
     await _database.transaction(() async {
       await _database
           .into(_database.assistantSessions)
@@ -297,28 +301,6 @@ class DriftSessionStore implements AssistantConversationStore {
           updatedAt: _nowMilliseconds,
         ),
       );
-
-  @override
-  Future<void> attachReference(
-    String id, {
-    String? missionId,
-    String? goalId,
-    String? nodeId,
-  }) async {
-    if (missionId != null && goalId != null) {
-      throw ArgumentError('一个会话只关联一个任务或一个目标');
-    }
-    final update = _database.update(_database.assistantSessions);
-    update.where((table) => table.id.equals(id));
-    final changed = await update.write(
-      AssistantSessionsCompanion(
-        missionId: Value(missionId),
-        goalId: Value(goalId),
-        nodeId: Value(nodeId),
-      ),
-    );
-    if (changed != 1) throw StateError('会话不存在：$id');
-  }
 
   @override
   Future<void> delete(String id) async {

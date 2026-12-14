@@ -673,7 +673,7 @@ class AssistantController extends ChangeNotifier {
   String? get localScheduleDate => _sessions._schedule?.date;
   List<ScheduledMission>? get localSchedule => _sessions._schedule?.items;
   List<AssistantConversationSummary> get conversations =>
-      List.unmodifiable(_sessions._conversations);
+      _sessions._conversations;
   List<AgentMessage> get transcript => _sessions._transcript;
   SessionActivity get activity => liveActivity.value;
   List<InterruptedModelAttempt> get interruptedAttempts =>
@@ -729,29 +729,20 @@ class AssistantController extends ChangeNotifier {
     int? windowDays,
   }) async {
     _planningScope = null;
-    final goal = await _goals.reader.findById(goalId);
-    if (goal == null) {
-      throw StateError('目标不存在或已删除');
-    }
     await _sessions.openGoalReference(goalId);
     final days =
         windowDays ?? (mode == AssistantPlanningMode.adaptive ? 14 : 7);
-    if (mode == AssistantPlanningMode.rolling) {
-      final start = windowStartDate ?? await _nextPlanStart(goalId);
+    final start =
+        windowStartDate ??
+        (mode == AssistantPlanningMode.rolling
+            ? await _nextPlanStart(goalId)
+            : null);
+    if (start != null) {
       _planningScope = AssistantPlanningScope.forWindow(
         goalId: goalId,
         nodeId: nodeId,
         mode: mode,
         startDate: start,
-        timeZone: planningTimeZone,
-        days: days,
-      );
-    } else if (windowStartDate != null) {
-      _planningScope = AssistantPlanningScope.forWindow(
-        goalId: goalId,
-        nodeId: nodeId,
-        mode: mode,
-        startDate: windowStartDate,
         timeZone: planningTimeZone,
         days: days,
       );
@@ -1652,9 +1643,6 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> deleteConversation(String id) =>
       _sessions.deleteConversation(id);
-
-  Future<void> renameCurrentSession(String title) =>
-      _sessions.renameCurrentSession(title);
 
   Future<void> renameConversation(String id, String title) =>
       _sessions.renameConversation(id, title);

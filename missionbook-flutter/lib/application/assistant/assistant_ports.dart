@@ -40,12 +40,6 @@ abstract interface class AssistantConversationStore implements SessionStore {
   Future<void> moveConversationToFolder(String id, String? folderName);
   Future<String?> readRecentBrief(String id, String revision);
   Future<void> saveRecentBrief(String id, String revision, String brief);
-  Future<void> attachReference(
-    String id, {
-    String? missionId,
-    String? goalId,
-    String? nodeId,
-  });
 }
 
 /// 主动待办队列契约；调用方只看到领域实体，不接触 SQLite 行或 Companion。
