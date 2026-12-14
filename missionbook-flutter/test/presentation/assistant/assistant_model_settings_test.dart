@@ -198,7 +198,8 @@ void main() {
     expect(find.textContaining('默认模型'), findsOneWidget);
     expect(store.catalog.providerOf('deepseek-api').archived, isFalse);
     expect(store.catalog.selection.defaultProfileId, 'deepseek-chat');
-    expect(find.text('编辑服务'), findsOneWidget);
+    // 保存被拒绝后仍停留在编辑页，且保留用户刚做的停用开关，便于改回再提交。
+    expect(find.text('编辑服务 · 已停用'), findsOneWidget);
   });
 
   testWidgets('已停用服务在总览与编辑页显示停用态', (tester) async {

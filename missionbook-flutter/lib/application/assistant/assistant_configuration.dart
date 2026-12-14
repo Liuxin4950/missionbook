@@ -273,6 +273,8 @@ extension AssistantConfiguration on AssistantController {
           ),
         );
         await _reloadSettings();
+        // 默认模型属于运行时配置：不重建运行时，新会话仍会用旧模型。
+        await _rebuildRuntime(reopenSessionId: currentSessionId);
       });
 
   Future<void> selectSessionModel(String profileId) =>

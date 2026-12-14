@@ -382,6 +382,8 @@ void main() {
       isTrue,
     );
     await pumpEventQueue();
+    // 悬浮球附件状态按 140ms 去抖推送，截图完成后需等这次推送落地。
+    await Future<void>.delayed(const Duration(milliseconds: 180));
     final published = calls.where((call) => call.method == 'attachmentState');
     expect(published, isNotEmpty);
     expect((published.last.arguments as Map)['count'], 1);
