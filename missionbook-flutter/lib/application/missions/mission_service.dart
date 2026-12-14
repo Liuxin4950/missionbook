@@ -1,3 +1,4 @@
+import '../../domain/rules/mission_edit.dart';
 import '../../domain/rules/record_rules.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/entities/record_entities.dart';
@@ -554,109 +555,13 @@ class MissionService {
     _notify();
   }
 
-  /// 开始前编辑任务、材料要求和排期；原快照用于事务内的冲突检查。
-  /// 页面只提供可编辑值，任务身份和已经发生的执行事实不能修改。
-  /// 旧入口省略 verificationPolicy 时保留原材料配置；新表单传完整配置，空说明表示清空。
+  /// 只在仓储确认提交后通知。排期和同步也会直接走仓储，编辑规则放在共同入口。
   Future<void> edit({
     required MissionDetail original,
-    required String title,
-    required String objective,
-    required String scheduledDate,
-    required int plannedDurationMinutes,
-    required TimePolicy timePolicy,
-    ExecutionPlanContent? content,
-    DateTime? fixedStartAt,
-    VerificationPolicy? verificationPolicy,
-    String? verificationCriteria,
-    MissionOwnership? ownership,
-    String? description,
-    String? location,
-    String? why,
-    bool updateContext = false,
-    bool updateLocation = false,
-    DateTime? evidenceDeadlineAt,
-    String? operationId,
+    required MissionEditInput input,
   }) async {
-    final cleanTitle = title.trim();
-    final cleanObjective = objective.trim();
-    if (original.mission.id.trim().isEmpty || cleanTitle.isEmpty) {
-      throw ArgumentError('任务编号和任务名称不能为空');
-    }
-    if (cleanObjective.isEmpty) {
-      throw ArgumentError('具体目标不能为空');
-    }
-    _validateSchedule(
-      scheduledDate: scheduledDate,
-      timeZone: original.schedule.timeZone,
-      plannedDurationMinutes: plannedDurationMinutes,
-      timePolicy: timePolicy,
-      fixedStartAt: fixedStartAt,
-      unchangedExistingDurationMinutes:
-          original.schedule.plannedDurationMinutes,
-    );
-    // 这里构造提案，不代表已经增加版本；仓储比较最新事实后才决定是否追加。
-    final proposedSchedule = MissionScheduleRevision(
-      id: uuid.v4(),
-      missionId: original.mission.id,
-      revisionNumber: original.schedule.revisionNumber + 1,
-      scheduledDate: scheduledDate,
-      timeZone: original.schedule.timeZone,
-      plannedDurationMinutes: plannedDurationMinutes,
-      timePolicy: timePolicy,
-      fixedStartAt: fixedStartAt?.toUtc(),
-      evidenceDeadlineAt: verificationPolicy == null
-          ? original.schedule.evidenceDeadlineAt
-          : evidenceDeadlineAt?.toUtc(),
-      // 编辑时刻取服务注入时钟；执行事件时刻由仓储时钟在事务内提供。
-      changedAt: _clock().toUtc(),
-    );
-    validateMissionScheduleForWrite(
-      proposedSchedule,
-      unchangedExistingDurationMinutes:
-          original.schedule.plannedDurationMinutes,
-    );
-    if (content != null) {
-      validateExecutionPlanContent(content.steps, content.notes);
-    }
-    await repository.edit(
-      original: original,
-      title: cleanTitle,
-      objective: cleanObjective,
-      schedule: proposedSchedule,
-      content: content,
-      verificationPolicy: verificationPolicy,
-      verificationCriteria: _clean(verificationCriteria),
-      ownership: ownership,
-      description: _clean(description),
-      location: updateLocation ? normalizeMissionLocation(location) : null,
-      updateLocation: updateLocation,
-      why: _clean(why),
-      updateContext: updateContext,
-      operationId: operationId,
-    );
+    await repository.edit(original: original, input: input);
     _notify();
-  }
-
-  // 创建和编辑共用领域规则；时区与固定时刻只在规则文件维护一次。
-  void _validateSchedule({
-    required String scheduledDate,
-    required String timeZone,
-    required int plannedDurationMinutes,
-    required TimePolicy timePolicy,
-    required DateTime? fixedStartAt,
-    int? unchangedExistingDurationMinutes,
-  }) {
-    validateMissionScheduleFields(
-      scheduledDate: scheduledDate,
-      timeZone: timeZone,
-      plannedDurationMinutes: plannedDurationMinutes,
-      timePolicy: timePolicy,
-      fixedStartAt: fixedStartAt?.toUtc(),
-    );
-    validatePlannedDurationForWrite(
-      plannedDurationMinutes,
-      unchangedExistingDurationMinutes: unchangedExistingDurationMinutes,
-    );
   }
 
   /// 详情页传入当前任务编号；等待仓储事务完成，页面才能显示取消结果。
@@ -747,14 +652,6 @@ class MissionService {
     }
     if (cleanObjective.isEmpty) throw ArgumentError('具体目标不能为空');
 
-    _validateSchedule(
-      scheduledDate: scheduledDate,
-      timeZone: timeZone,
-      plannedDurationMinutes: plannedDurationMinutes,
-      timePolicy: timePolicy,
-      fixedStartAt: fixedStartAt,
-    );
-
     // 外部固定请求用确定性编号核对未知结果；普通表单仍使用随机 UUID。
     final missionId = requestId == null
         ? uuid.v4()
@@ -774,11 +671,11 @@ class MissionService {
     final mission = Mission(
       id: missionId,
       title: cleanTitle,
-      description: _clean(description ?? retrySource?.mission.description),
+      description: missionText(description ?? retrySource?.mission.description),
       location: normalizeMissionLocation(
         location ?? retrySource?.mission.location,
       ),
-      why: _clean(why ?? retrySource?.mission.why),
+      why: missionText(why ?? retrySource?.mission.why),
       goalId: ownership.goalId,
       goalNodeId: ownership.goalNodeId,
       sourceMissionId: retrySource?.mission.id,
@@ -808,18 +705,12 @@ class MissionService {
       steps: (steps ?? retrySource?.executionPlan.steps ?? const [])
           .map((step) => step.trim())
           .toList(),
-      verificationCriteria: _clean(verificationCriteria),
-      notes: _clean(notes ?? retrySource?.executionPlan.notes),
+      verificationCriteria: missionText(verificationCriteria),
+      notes: missionText(notes ?? retrySource?.executionPlan.notes),
       createdAt: now,
       updatedAt: now,
     );
 
-    // 三个业务对象准备完毕，先检查材料配置，再把完整请求交回表单保留。
-    validateEvidenceRequirement(
-      policy: verificationPolicy,
-      criteria: plan.verificationCriteria,
-      schedule: schedule,
-    );
     final request = MissionCreation(
       mission: mission,
       schedule: schedule,
@@ -831,7 +722,6 @@ class MissionService {
 
   /// 使用表单保留的请求保存；重复提交同一请求由仓储识别，成功后通知页面重读。
   Future<void> createPrepared(MissionCreation request) async {
-    validateMissionCreation(request);
     await repository.create(
       mission: request.mission,
       initialSchedule: request.schedule,
@@ -932,10 +822,5 @@ class MissionService {
       throw ArgumentError('任务编号不能为空');
     }
     return repository.findDetail(missionId);
-  }
-
-  String? _clean(String? value) {
-    final text = value?.trim();
-    return text == null || text.isEmpty ? null : text;
   }
 }

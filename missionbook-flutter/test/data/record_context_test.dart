@@ -204,12 +204,14 @@ void main() {
     final d = (await repo.findDetail(id))!;
     await missions.edit(
       original: d,
-      title: d.mission.title,
-      objective: d.executionPlan.objective,
-      scheduledDate: d.schedule.scheduledDate,
-      plannedDurationMinutes: 30,
-      timePolicy: TimePolicy.flexible,
-      ownership: MissionOwnership(goalId: b.id),
+      input: MissionEditInput(
+        title: d.mission.title,
+        objective: d.executionPlan.objective,
+        scheduledDate: d.schedule.scheduledDate,
+        plannedDurationMinutes: 30,
+        timePolicy: TimePolicy.flexible,
+        ownership: EditValue.set(MissionOwnership(goalId: b.id)),
+      ),
     );
     expect((await db.select(db.records).get()).single.goalId, a.id);
     expect((await repo.findDetail(id))!.evidence.single.content, '先收集材料');

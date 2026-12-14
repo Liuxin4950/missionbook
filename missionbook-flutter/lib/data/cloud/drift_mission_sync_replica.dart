@@ -50,8 +50,14 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
   }
 
   @override
-  Future<LocalMissionSyncState> read(String id) => _db.transaction(() async {
-    final detail = await _repository.findDetail(id);
+  Future<LocalMissionSyncState> read(String id) => _db.transaction(
+    () async => _readState(id, await _repository.findDetail(id)),
+  );
+
+  Future<LocalMissionSyncState> _readState(
+    String id,
+    MissionDetail? detail,
+  ) async {
     final progress = await _setting(_taskKey(id));
     final saved = progress == null
         ? null
@@ -73,7 +79,7 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
       baseline: decode('baseline'),
       pending: decode('pending'),
     );
-  });
+  }
 
   @override
   Future<bool> markPending(
@@ -113,11 +119,18 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
     RemoteMissionSnapshot snapshot,
     LocalMissionSyncState expected,
   ) async {
+    var changed = false;
     final applied = await _db.transaction(() async {
       await _support.lock();
       final id = snapshot.id;
-      final current = await read(id);
+      final original = await _repository.findDetail(id);
+      final current = await _readState(id, original);
       if (!_sameState(expected, current)) return false;
+      if ((current.baseline?.revision ?? 0) > snapshot.revision) return false;
+      if (current.baseline?.revision == snapshot.revision) {
+        return current.baseline == _baseline(snapshot) &&
+            current.task?.fingerprint == snapshot.fingerprint;
+      }
       if (current.exists && current.task == null) return false;
       final task = snapshot.task;
       if (task == null) {
@@ -130,9 +143,8 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
           await _repository.applyMaintenance(proposal, _uuid.v4());
         }
       } else {
-        final original = await _repository.findDetail(id);
         final created = _utc(task.createdAt);
-        final now = _repository.clock().toUtc();
+
         final previous = original?.schedule;
         if (original != null &&
             (original.mission.createdAt != created ||
@@ -141,16 +153,16 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
                     current.task?.fingerprint != task.fingerprint))) {
           return false;
         }
-        final schedule = MissionScheduleRevision(
-          id: _uuid.v4(),
-          missionId: id,
-          revisionNumber: (previous?.revisionNumber ?? 0) + 1,
-          scheduledDate: task.scheduledDate,
-          timeZone: task.timeZone,
-          plannedDurationMinutes: task.plannedDurationMinutes,
-          changedAt: original == null ? created : now,
-        );
         if (original == null) {
+          final schedule = MissionScheduleRevision(
+            id: _uuid.v4(),
+            missionId: id,
+            revisionNumber: 1,
+            scheduledDate: task.scheduledDate,
+            timeZone: task.timeZone,
+            plannedDurationMinutes: task.plannedDurationMinutes,
+            changedAt: created,
+          );
           await _repository.create(
             mission: Mission(
               id: id,
@@ -177,17 +189,25 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
         } else if (original.mission.cancelledAt == null) {
           await _repository.edit(
             original: original,
-            title: task.title,
-            objective: task.objective,
-            schedule: schedule,
-            content: ExecutionPlanContent(steps: task.steps, notes: task.notes),
-            verificationPolicy: task.verificationPolicy,
-            verificationCriteria: task.verificationCriteria,
-            description: task.description,
-            why: task.why,
-            location: task.location,
-            updateContext: true,
-            updateLocation: true,
+            input: MissionEditInput(
+              title: task.title,
+              objective: task.objective,
+              scheduledDate: task.scheduledDate,
+              plannedDurationMinutes: task.plannedDurationMinutes,
+              timePolicy: TimePolicy.flexible,
+              content: ExecutionPlanContent(
+                steps: task.steps,
+                notes: task.notes,
+              ),
+              verificationPolicy: task.verificationPolicy,
+              verificationCriteria: EditValue.replace(
+                task.verificationCriteria,
+              ),
+              description: EditValue.replace(task.description),
+              location: EditValue.replace(task.location),
+              why: EditValue.replace(task.why),
+              operationId: 'sync:$id:${snapshot.revision}',
+            ),
           );
         }
         if (task.cancelledAt case final cancelled?) {
@@ -195,9 +215,10 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
         }
       }
       await _saveProgress(id, _baseline(snapshot), null);
+      changed = true;
       return true;
     });
-    if (applied) onCommitted();
+    if (changed) onCommitted();
     return applied;
   }
 

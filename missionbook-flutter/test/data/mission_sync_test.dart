@@ -143,19 +143,14 @@ class _Replica {
     final original = (await repository.findDetail(id))!;
     await repository.edit(
       original: original,
-      title: title,
-      objective: original.executionPlan.objective,
-      schedule: date == null
-          ? original.schedule
-          : MissionScheduleRevision(
-              id: const Uuid().v4(),
-              missionId: id,
-              revisionNumber: original.schedule.revisionNumber + 1,
-              scheduledDate: date,
-              timeZone: original.schedule.timeZone,
-              plannedDurationMinutes: original.schedule.plannedDurationMinutes,
-              changedAt: now,
-            ),
+      input: MissionEditInput(
+        title: title,
+        objective: original.executionPlan.objective,
+        scheduledDate: date ?? original.schedule.scheduledDate,
+        plannedDurationMinutes: original.schedule.plannedDurationMinutes,
+        timePolicy: original.schedule.timePolicy,
+        fixedStartAt: original.schedule.fixedStartAt,
+      ),
     );
   }
 

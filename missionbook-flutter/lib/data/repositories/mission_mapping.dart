@@ -17,11 +17,7 @@ MissionsCompanion missionToCompanion(Mission mission) {
     goalNodeId: Value(mission.goalNodeId),
     // 业务对象使用枚举，数据库约定保存下面这些文本。
     // switch 按任务的实际策略选出字符串，再包装成 Value 传给该列。
-    verificationPolicy: Value(switch (mission.verificationPolicy) {
-      VerificationPolicy.selfReport => 'SELF_REPORT',
-      VerificationPolicy.optionalEvidence => 'OPTIONAL_EVIDENCE',
-      VerificationPolicy.requiredEvidence => 'REQUIRED_EVIDENCE',
-    }),
+    verificationPolicy: Value(_policyName(mission.verificationPolicy)),
     // 时间列接收整数，所以把任务原有的 DateTime 转成毫秒时间戳。
     createdAt: mission.createdAt.millisecondsSinceEpoch,
     updatedAt: mission.updatedAt.millisecondsSinceEpoch,
@@ -185,3 +181,9 @@ ExecutionPlan executionPlanFromRow(ExecutionPlanRow row) {
     updatedAt: DateTime.fromMillisecondsSinceEpoch(row.updatedAt, isUtc: true),
   );
 }
+
+String _policyName(VerificationPolicy policy) => switch (policy) {
+  VerificationPolicy.selfReport => 'SELF_REPORT',
+  VerificationPolicy.optionalEvidence => 'OPTIONAL_EVIDENCE',
+  VerificationPolicy.requiredEvidence => 'REQUIRED_EVIDENCE',
+};

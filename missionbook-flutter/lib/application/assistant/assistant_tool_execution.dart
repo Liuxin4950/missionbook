@@ -5,6 +5,99 @@ class _AssistantToolExecution {
   _AssistantToolExecution(this._tools);
   final AssistantTools _tools;
   List<AgentTool> get tools => _tools.tools;
+  Future<OperationReceiptInfo?> _receipt(String id) =>
+      _tools._missions.findOperationReceipt(id);
+  Map<String, Object?> _receiptMap(OperationReceiptInfo receipt) =>
+      Map<String, Object?>.from(jsonDecode(receipt.resultJson) as Map);
+  Future<ToolOutput?> _receiptPage(
+    String id,
+    String kind,
+    Map<String, Object?> Function(Map<String, Object?> result) page, {
+    Object? entityId,
+  }) async {
+    final receipt = await _receipt(id);
+    if (receipt?.kind != kind) return null;
+    if (entityId != null && receipt?.entityId != entityId) return null;
+    return ToolOutput.success(jsonEncode(page(_receiptMap(receipt!))));
+  }
+
+  /// 回执身份核对：区分“没有回执（结果未知）”“回执属于本次调用”和
+  /// “同一操作编号已用于其他工具或实体（身份冲突）”。
+  Future<_ReceiptStatus> _receiptMatches({
+    required String operationId,
+    required String kind,
+    String? entityId,
+  }) async {
+    final receipt = await _receipt(operationId);
+    if (receipt == null) {
+      return const _ReceiptStatus(_ReceiptMatch.absent, null);
+    }
+    if (receipt.kind != kind ||
+        (entityId != null && receipt.entityId != entityId)) {
+      return _ReceiptStatus(_ReceiptMatch.conflict, receipt);
+    }
+    return _ReceiptStatus(_ReceiptMatch.matched, receipt);
+  }
+
+  // 原始参数来自授权日志。按键排序，避免 JSON 键序影响恢复。
+  String _editDigest(String operation, Map<String, Object?> input) =>
+      missionDigest([
+        operation,
+        {
+          for (final key in input.keys.toList()..sort())
+            key: switch (key) {
+              'location' => normalizeMissionLocation(input[key] as String?),
+              'notes' ||
+              'description' ||
+              'why' ||
+              'title' ||
+              'objective' => missionText(input[key] as String?),
+              _ => input[key],
+            },
+        },
+      ]);
+
+  Future<ToolOutput?> _receiptDetail(
+    OperationReceiptInfo? receipt,
+    Map<String, Object?> input,
+    String operation, {
+    MissionDetail? original,
+  }) async {
+    final missionId = input['missionId'];
+    if (receipt == null) return null;
+    if (missionId is! String ||
+        receipt.entityId != missionId ||
+        receipt.kind != 'mission_edit') {
+      return null;
+    }
+    final base = _receiptMap(receipt)['base'];
+    if (base is! String || original != null && base != original.editBase) {
+      return null;
+    }
+    final saved = await _tools._missions.findDetail(missionId: missionId);
+    if (saved == null) return null;
+    final proof = editFingerprint(
+      missionId,
+      base,
+      _editDigest(operation, input),
+      saved.editable,
+      saved.schedule,
+    );
+    return proof == receipt.fingerprint
+        ? _missionResult(operation, saved)
+        : null;
+  }
+
+  Future<bool> _cancelled(String id, String missionId) async {
+    final receipt = await _receipt(id);
+    return receipt?.kind == 'cancelMission' &&
+        receipt?.entityId == missionId &&
+        receipt?.fingerprint == cancellationFingerprint(missionId) &&
+        (await _tools._missions.findDetail(
+              missionId: missionId,
+            ))?.mission.cancelledAt !=
+            null;
+  }
 
   Future<ToolOutput?> recoverOutcome({
     required String toolName,
@@ -13,21 +106,11 @@ class _AssistantToolExecution {
   }) async {
     const uuid = Uuid();
     if (toolName == 'manageMissions') {
-      final receipt = await _tools._missions.findOperationReceipt(
+      return _receiptPage(
         idempotencyKey,
+        'missions_${input['action']}',
+        (result) => maintenanceOperationPage(result, 0),
       );
-      return receipt?.kind == 'missions_${input['action']}'
-          ? ToolOutput.success(
-              jsonEncode(
-                maintenanceOperationPage(
-                  Map<String, Object?>.from(
-                    jsonDecode(receipt!.resultJson) as Map,
-                  ),
-                  0,
-                ),
-              ),
-            )
-          : null;
     }
     if (toolName == 'startMakeup') {
       final detail = await _tools._missions.findDetail(
@@ -58,7 +141,7 @@ class _AssistantToolExecution {
       _ => null,
     };
     if (receiptTarget != null) {
-      final receipt = await _tools._missions.findOperationReceipt(commandId);
+      final receipt = await _receipt(commandId);
       if (receipt?.kind != receiptTarget.$1 ||
           receipt?.entityId != receiptTarget.$2) {
         return null;
@@ -110,46 +193,20 @@ class _AssistantToolExecution {
     }
     switch (toolName) {
       case 'completeHistory':
-        final receipt = await _tools._missions.findOperationReceipt(
+        return _receiptPage(
           idempotencyKey,
+          toolName,
+          (result) => historyOperationPage(result, 0),
         );
-        return receipt?.kind == toolName
-            ? ToolOutput.success(
-                jsonEncode(
-                  historyOperationPage(
-                    Map<String, Object?>.from(
-                      jsonDecode(receipt!.resultJson) as Map,
-                    ),
-                    0,
-                  ),
-                ),
-              )
-            : null;
       case 'planMissions':
-        final receipt = await _tools._missions.findOperationReceipt(
+        return _receiptPage(
           idempotencyKey,
+          toolName,
+          (result) => planOperationPage(result, 0),
         );
-        return receipt?.kind == toolName
-            ? ToolOutput.success(
-                jsonEncode(
-                  planOperationPage(
-                    Map<String, Object?>.from(
-                      jsonDecode(receipt!.resultJson) as Map,
-                    ),
-                    0,
-                  ),
-                ),
-              )
-            : null;
       case 'updateGoal':
       case 'updateGoalNode':
-        final receipt = await _tools._missions.findOperationReceipt(
-          idempotencyKey,
-        );
-        final entityId = input[toolName == 'updateGoal' ? 'goalId' : 'nodeId'];
-        return receipt?.kind == toolName && receipt?.entityId == entityId
-            ? ToolOutput.success(receipt!.resultJson)
-            : null;
+        return _goalReceiptOutcome(idempotencyKey, toolName, input);
       case 'createMission':
       case 'retryMission':
         final missionId = uuid.v5(
@@ -157,45 +214,58 @@ class _AssistantToolExecution {
           '$idempotencyKey:mission',
         );
         final detail = await _tools._missions.findDetail(missionId: missionId);
-        return detail == null ? null : _missionResult(toolName, detail);
+        return detail != null &&
+                _creationInputApplied(detail, input, idempotencyKey)
+            ? _missionResult(toolName, detail)
+            : null;
       case 'rescheduleMission':
       case 'updateMission':
-        final receipt = await _tools._missions.findOperationReceipt(
-          idempotencyKey,
-        );
-        if (receipt?.kind != 'mission_edit' ||
-            receipt?.entityId != input['missionId']) {
+        return _receiptDetail(await _receipt(idempotencyKey), input, toolName);
+      case 'executeMission':
+        final rawType = input['type'];
+        final missionId = input['missionId'];
+        if (missionId is! String || rawType is! String) return null;
+        final ExecutionEventType type;
+        try {
+          type = AssistantTools._executionType(rawType);
+        } on ToolRejected {
           return null;
         }
-        final detail = await _tools._missions.findDetail(
-          missionId: input['missionId'] as String,
-        );
-        return detail == null ? null : _missionResult(toolName, detail);
-      case 'executeMission':
-        final missionId = input['missionId'] as String;
+        final report = switch (input['report']) {
+          'COMPLETED' => UserReportedResult.completed,
+          'NOT_COMPLETED' => UserReportedResult.notCompleted,
+          _ => null,
+        };
         final detail = await _tools._missions.findDetail(missionId: missionId);
         final event = detail?.events
             .where((item) => item.id == idempotencyKey)
             .firstOrNull;
-        return event == null ? null : _eventResult(event, missionId);
-      case 'cancelMission':
-        final receipt = await _tools._missions.findOperationReceipt(
-          idempotencyKey,
-        );
-        if (receipt?.kind != 'cancelMission' ||
-            receipt?.entityId != input['missionId']) {
+        if (event == null ||
+            event.type != type ||
+            event.userReportedResult != report ||
+            event.reason !=
+                (type == ExecutionEventType.end
+                    ? input['basis']
+                    : input['reason'])) {
           return null;
         }
-        return AssistantTools._success({
-          'ok': true,
-          'operation': toolName,
-          'missionId': receipt!.entityId,
-        });
+        return _eventResult(event, missionId);
+      case 'cancelMission':
+        final missionId = input['missionId'];
+        if (missionId is! String ||
+            !await _cancelled(idempotencyKey, missionId)) {
+          return null;
+        }
+        return AssistantTools._success(_cancelResult(missionId));
       case 'createGoal':
       case 'createGoalOutline':
         final goalId = uuid.v5(Namespace.url.value, '$idempotencyKey:goal');
         final goal = await _tools._goals.findById(goalId);
-        if (goal == null) return null;
+        if (goal == null ||
+            goal.title != _trimmedText(input['title']) ||
+            !_goalUpdateApplied(goal, input)) {
+          return null;
+        }
         return AssistantTools._success({
           'ok': true,
           'operation': toolName,
@@ -208,7 +278,13 @@ class _AssistantToolExecution {
       case 'createGoalNode':
         final nodeId = uuid.v5(Namespace.url.value, '$idempotencyKey:node');
         final node = await _tools._goals.findNodeById(nodeId);
-        if (node == null) return null;
+        if (node == null ||
+            node.goalId != input['goalId'] ||
+            (input.containsKey('parentNodeId') &&
+                node.parentNodeId != input['parentNodeId']) ||
+            !_nodeUpdateApplied(node, input)) {
+          return null;
+        }
         return AssistantTools._success({
           'ok': true,
           'operation': toolName,
@@ -221,7 +297,6 @@ class _AssistantToolExecution {
   }
 
   /// 提交前重查规划依据：任务仍已结束、仍在范围内、评价仍是准备时的版本。
-  /// 编辑后确认可能跨过评价重新分析，只在准备阶段检查不足以保证旧评价不落库。
   Future<void> _verifyPlanningBasis(PreparedToolCall prepared) async {
     final basis = prepared.snapshot['planningBasis'];
     final scope = prepared.snapshot['planningScope'];
@@ -240,8 +315,7 @@ class _AssistantToolExecution {
           (nodeId != null && mission['nodeId'] != nodeId)) {
         throw ToolRejected(
           'planning_basis_stale',
-          '任务 $raw 不存在或不属于当前规划目标，计划未保存；'
-          '请重新调用 getPlanningReview 后再提出计划',
+          '任务 $raw 不存在或不属于当前规划目标，计划未保存；请重新调用 getPlanningReview 后再提出计划',
         );
       }
       final detail = await _tools._missions.findDetail(missionId: raw);
@@ -262,8 +336,7 @@ class _AssistantToolExecution {
           analysis['source_version'] != expected) {
         throw ToolRejected(
           'planning_basis_stale',
-          '任务 $raw 的评价已更新或尚不可用，计划未保存；'
-          '请重新调用 getPlanningReview 后再提出计划',
+          '任务 $raw 的评价已更新或尚不可用，计划未保存；请重新调用 getPlanningReview 后再提出计划',
         );
       }
     }
@@ -286,20 +359,18 @@ class _AssistantToolExecution {
           context.idempotencyKey;
       final plan = _tools._plans.build(prepared.input, originals, operationId);
       final receipt = await _tools._missions.applyPlan(plan);
-      final page = planOperationPage(
-        Map<String, Object?>.from(jsonDecode(receipt.resultJson) as Map),
-        0,
-      );
+      final page = planOperationPage(_receiptMap(receipt), 0);
+      final scope = prepared.snapshot['planningScope'];
       return ToolOutput.success(
         jsonEncode({
           ...page,
           if (prepared.snapshot['planningBasis'] != null)
             'planningBasis': prepared.snapshot['planningBasis'],
-          if (prepared.snapshot['planningScope'] is Map)
+          if (scope is Map)
             'planningWindow': {
-              'startDate': (prepared.snapshot['planningScope'] as Map)['windowStartDate'],
-              'endDate': (prepared.snapshot['planningScope'] as Map)['windowEndDate'],
-              'timeZone': (prepared.snapshot['planningScope'] as Map)['timeZone'],
+              'startDate': scope['windowStartDate'],
+              'endDate': scope['windowEndDate'],
+              'timeZone': scope['timeZone'],
             },
         }),
       );
@@ -340,12 +411,7 @@ class _AssistantToolExecution {
         ),
       );
       return ToolOutput.success(
-        jsonEncode(
-          historyOperationPage(
-            Map<String, Object?>.from(jsonDecode(receipt.resultJson) as Map),
-            0,
-          ),
-        ),
+        jsonEncode(historyOperationPage(_receiptMap(receipt), 0)),
       );
     } on ExecutionConflict catch (error) {
       throw ToolRejected(
@@ -367,9 +433,31 @@ class _AssistantToolExecution {
     final prepared = _call(context, input);
     final goal = prepared.snapshot['goal'] as Goal;
     final values = prepared.input;
+    final updateDesire = values.containsKey('desireLevel');
+    final expectedTitle = (values['title'] as String? ?? goal.title).trim();
+    final expectedDescription = values.containsKey('description')
+        ? _trimmedText(values['description'])
+        : goal.description;
+    final expectedWhy = values.containsKey('why')
+        ? _trimmedText(values['why'])
+        : goal.why;
+    final expectedDesire = updateDesire
+        ? values['desireLevel'] as int?
+        : goal.desireLevel;
     return _updateWithReceipt(
       context,
-      () => _tools._goals.updateGoal(
+      kind: 'updateGoal',
+      entityId: goal.id,
+      rejectedCode: 'edit_rejected',
+      applied: () async {
+        final saved = await _tools._goals.findById(goal.id);
+        return saved != null &&
+            saved.title == expectedTitle &&
+            saved.description == expectedDescription &&
+            saved.why == expectedWhy &&
+            saved.desireLevel == expectedDesire;
+      },
+      write: () => _tools._goals.updateGoal(
         goal,
         title: values['title'] as String? ?? goal.title,
         description: values.containsKey('description')
@@ -377,7 +465,7 @@ class _AssistantToolExecution {
             : goal.description,
         why: values.containsKey('why') ? values['why'] as String? : goal.why,
         desireLevel: values['desireLevel'] as int?,
-        updateDesire: values.containsKey('desireLevel'),
+        updateDesire: updateDesire,
         operationId: context.idempotencyKey,
       ),
     );
@@ -390,9 +478,22 @@ class _AssistantToolExecution {
     final prepared = _call(context, input);
     final node = prepared.snapshot['node'] as GoalNode;
     final values = prepared.input;
+    final expectedTitle = (values['title'] as String? ?? node.title).trim();
+    final expectedDescription = values.containsKey('description')
+        ? _trimmedText(values['description'])
+        : node.description;
     return _updateWithReceipt(
       context,
-      () => _tools._goals.updateNode(
+      kind: 'updateGoalNode',
+      entityId: node.id,
+      rejectedCode: 'edit_rejected',
+      applied: () async {
+        final saved = await _tools._goals.findNodeById(node.id);
+        return saved != null &&
+            saved.title == expectedTitle &&
+            saved.description == expectedDescription;
+      },
+      write: () => _tools._goals.updateNode(
         node,
         title: values['title'] as String? ?? node.title,
         description: values.containsKey('description')
@@ -403,30 +504,86 @@ class _AssistantToolExecution {
     );
   }
 
+  /// 目标/节点更新的未知结果恢复：回执 kind、entity 与权威内容三者一致才算成功。
   Future<ToolOutput> _updateWithReceipt(
-    ToolContext context,
-    Future<void> Function() write,
-  ) async {
+    ToolContext context, {
+    required String kind,
+    required String entityId,
+    required Future<bool> Function() applied,
+    required Future<void> Function() write,
+    required String rejectedCode,
+  }) async {
     try {
       await write();
     } catch (error) {
-      final receipt = await _tools._missions.findOperationReceipt(
-        context.idempotencyKey,
+      final receipt = await _receiptMatches(
+        operationId: context.idempotencyKey,
+        kind: kind,
+        entityId: entityId,
       );
-      if (receipt != null) return ToolOutput.success(receipt.resultJson);
+      if (receipt.match == _ReceiptMatch.matched && await applied()) {
+        return ToolOutput.success(receipt.receipt!.resultJson);
+      }
+      if (receipt.match == _ReceiptMatch.matched) {
+        // 回执确实属于本次身份，但权威内容不是本次请求写入的结果。
+        throw ToolRejected(
+          rejectedCode,
+          '同一操作编号已用于其他内容，或目标已在其他入口修改，请读取最新内容后重试',
+        );
+      }
       if (error is ArgumentError || error is StateError) {
         throw ToolRejected(
-          'edit_rejected',
+          rejectedCode,
           userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
         );
       }
       rethrow;
     }
-    final receipt = await _tools._missions.findOperationReceipt(
-      context.idempotencyKey,
+    final receipt = await _receiptMatches(
+      operationId: context.idempotencyKey,
+      kind: kind,
+      entityId: entityId,
     );
-    if (receipt == null) throw StateError('写入后未找到操作回执');
-    return ToolOutput.success(receipt.resultJson);
+    if (receipt.match != _ReceiptMatch.matched) {
+      throw StateError('写入后未找到匹配的操作回执');
+    }
+    return ToolOutput.success(receipt.receipt!.resultJson);
+  }
+
+  /// 创建类工具的共同提交与未知结果恢复：提交后读取任务作为最终回执。
+  /// 恢复时任务编号必须由本次操作编号派生，且关键内容与本次请求一致。
+  Future<ToolOutput> _saveCreation(
+    MissionCreation request,
+    String operation,
+    String rejectedCode,
+    String missingMessage, {
+    required String operationId,
+  }) async {
+    try {
+      await _tools._missions.createPrepared(request);
+    } catch (error) {
+      final saved = await _tools._missions.findDetail(
+        missionId: request.mission.id,
+      );
+      if (saved != null) {
+        if (_creationApplied(saved, request, operationId)) {
+          return _missionResult(operation, saved);
+        }
+        throw ToolRejected(rejectedCode, '同一操作编号已保存为其他内容，或任务已被再次修改，请核对任务记录');
+      }
+      if (error is ArgumentError || error is StateError) {
+        throw ToolRejected(
+          rejectedCode,
+          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
+        );
+      }
+      rethrow;
+    }
+    final saved = await _tools._missions.findDetail(
+      missionId: request.mission.id,
+    );
+    if (saved == null) throw StateError(missingMessage);
+    return _missionResult(operation, saved);
   }
 
   Future<ToolOutput> _createMission(
@@ -458,26 +615,13 @@ class _AssistantToolExecution {
         requestId: context.idempotencyKey,
       ),
     );
-    try {
-      await _tools._missions.createPrepared(request);
-    } catch (error) {
-      final saved = await _tools._missions.findDetail(
-        missionId: request.mission.id,
-      );
-      if (saved != null) return _missionResult('createMission', saved);
-      if (error is ArgumentError || error is StateError) {
-        throw ToolRejected(
-          'create_rejected',
-          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
-        );
-      }
-      rethrow;
-    }
-    final saved = await _tools._missions.findDetail(
-      missionId: request.mission.id,
+    return _saveCreation(
+      request,
+      'createMission',
+      'create_rejected',
+      '创建提交后未能读取任务',
+      operationId: context.idempotencyKey,
     );
-    if (saved == null) throw StateError('创建提交后未能读取任务');
-    return _missionResult('createMission', saved);
   }
 
   Future<ToolOutput> _createGoalOutline(
@@ -569,26 +713,13 @@ class _AssistantToolExecution {
         requestId: context.idempotencyKey,
       ),
     );
-    try {
-      await _tools._missions.createPrepared(request);
-    } catch (error) {
-      final saved = await _tools._missions.findDetail(
-        missionId: request.mission.id,
-      );
-      if (saved != null) return _missionResult('retryMission', saved);
-      if (error is ArgumentError || error is StateError) {
-        throw ToolRejected(
-          'retry_rejected',
-          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
-        );
-      }
-      rethrow;
-    }
-    final saved = await _tools._missions.findDetail(
-      missionId: request.mission.id,
+    return _saveCreation(
+      request,
+      'retryMission',
+      'retry_rejected',
+      '新尝试保存后未能读取，请核对结果',
+      operationId: context.idempotencyKey,
     );
-    if (saved == null) throw StateError('新尝试保存后未能读取，请核对结果');
-    return _missionResult('retryMission', saved);
   }
 
   Future<ToolOutput> _rescheduleMission(
@@ -604,57 +735,54 @@ class _AssistantToolExecution {
       'FLEXIBLE' => TimePolicy.flexible,
       _ => original.schedule.timePolicy,
     };
+    final editInput = MissionEditInput(
+      title: values['title'] as String? ?? original.mission.title,
+      objective:
+          values['objective'] as String? ?? original.executionPlan.objective,
+      scheduledDate: values['scheduledDate'] as String,
+      plannedDurationMinutes:
+          values['plannedMinutes'] as int? ??
+          original.schedule.plannedDurationMinutes,
+      timePolicy: timePolicy,
+      fixedStartAt: timePolicy == TimePolicy.fixed
+          ? _tools._fixedStart(values, timeZone: original.schedule.timeZone)
+          : null,
+      content: values.containsKey('steps') || values.containsKey('notes')
+          ? ExecutionPlanContent(
+              steps:
+                  AssistantTools._stringList(values['steps']) ??
+                  original.executionPlan.steps,
+              notes: values.containsKey('notes')
+                  ? values['notes'] as String?
+                  : original.executionPlan.notes,
+            )
+          : null,
+      description: _textEdit(values, 'description'),
+      location: _textEdit(values, 'location'),
+      why: _textEdit(values, 'why'),
+      operationId: context.idempotencyKey,
+      requestDigest: _editDigest(operation, values),
+    );
     try {
-      await _tools._missions.edit(
-        original: original,
-        title: values['title'] as String? ?? original.mission.title,
-        objective:
-            values['objective'] as String? ?? original.executionPlan.objective,
-        content: values.containsKey('steps') || values.containsKey('notes')
-            ? ExecutionPlanContent(
-                steps:
-                    AssistantTools._stringList(values['steps']) ??
-                    original.executionPlan.steps,
-                notes: values.containsKey('notes')
-                    ? values['notes'] as String?
-                    : original.executionPlan.notes,
-              )
-            : null,
-        updateContext:
-            values.containsKey('description') || values.containsKey('why'),
-        description: values.containsKey('description')
-            ? values['description'] as String?
-            : original.mission.description,
-        why: values.containsKey('why')
-            ? values['why'] as String?
-            : original.mission.why,
-        location: values['location'] as String?,
-        updateLocation: values.containsKey('location'),
-        ownership: original.mission.ownership,
-        scheduledDate: values['scheduledDate'] as String,
-        plannedDurationMinutes:
-            values['plannedMinutes'] as int? ??
-            original.schedule.plannedDurationMinutes,
-        timePolicy: timePolicy,
-        fixedStartAt: timePolicy == TimePolicy.fixed
-            ? _tools._fixedStart(values, timeZone: original.schedule.timeZone)
-            : null,
-        operationId: context.idempotencyKey,
-      );
+      await _tools._missions.edit(original: original, input: editInput);
     } catch (error) {
-      final receipt = await _tools._missions.findOperationReceipt(
-        context.idempotencyKey,
+      final receipt = await _receipt(context.idempotencyKey);
+      final result = await _receiptDetail(
+        receipt,
+        values,
+        operation,
+        original: original,
       );
-      if (receipt != null) {
-        final saved = await _tools._missions.findDetail(
-          missionId: original.mission.id,
-        );
-        if (saved != null) return _missionResult(operation, saved);
+      if (result != null) {
+        _tools._missions.refreshAfterExternalCommit();
+        return result;
       }
-      if (error is ArgumentError || error is MissionEditConflict) {
+      if (error is ArgumentError ||
+          error is MissionEditConflict ||
+          receipt != null) {
         throw ToolRejected(
           'edit_rejected',
-          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
+          userErrorMessage(error, fallback: '未能确认本次修改，请核对最新任务'),
         );
       }
       rethrow;
@@ -729,7 +857,18 @@ class _AssistantToolExecution {
       final existing = current?.events
           .where((event) => event.id == command.id)
           .firstOrNull;
-      if (existing != null) return _eventResult(existing, detail.mission.id);
+      if (existing != null) {
+        final matches =
+            existing.type == command.type &&
+            existing.userReportedResult == command.userReportedResult &&
+            existing.reason == command.reason &&
+            existing.grantedDurationMinutes == command.grantedDurationMinutes;
+        if (matches) return _eventResult(existing, detail.mission.id);
+        throw const ToolRejected(
+          'execution_rejected',
+          '同一操作编号已记录为其他执行动作，请核对任务执行记录',
+        );
+      }
       if (error is ExecutionConflict || error is ArgumentError) {
         throw ToolRejected(
           'execution_rejected',
@@ -740,27 +879,25 @@ class _AssistantToolExecution {
     }
   }
 
+  Map<String, Object?> _cancelResult(String missionId) => {
+    'ok': true,
+    'operation': 'cancelMission',
+    'missionId': missionId,
+  };
   Future<ToolOutput> _cancelMission(
     Map<String, Object?> input,
     ToolContext context,
   ) async {
-    final prepared = _call(context, input).input;
-    final missionId = prepared['missionId'] as String;
+    final missionId = _call(context, input).input['missionId'] as String;
     try {
       await _tools._missions.cancel(
         missionId: missionId,
         operationId: context.idempotencyKey,
       );
     } catch (error) {
-      final receipt = await _tools._missions.findOperationReceipt(
-        context.idempotencyKey,
-      );
-      if (receipt?.kind == 'cancelMission' && receipt?.entityId == missionId) {
-        return AssistantTools._success({
-          'ok': true,
-          'operation': 'cancelMission',
-          'missionId': missionId,
-        });
+      if (await _cancelled(context.idempotencyKey, missionId)) {
+        _tools._missions.refreshAfterExternalCommit();
+        return AssistantTools._success(_cancelResult(missionId));
       }
       if (error is ExecutionConflict ||
           error is ArgumentError ||
@@ -772,11 +909,7 @@ class _AssistantToolExecution {
       }
       rethrow;
     }
-    return AssistantTools._success({
-      'ok': true,
-      'operation': 'cancelMission',
-      'missionId': missionId,
-    });
+    return AssistantTools._success(_cancelResult(missionId));
   }
 
   Future<ToolOutput> _createGoal(
@@ -793,17 +926,27 @@ class _AssistantToolExecution {
         requestId: context.idempotencyKey,
       ),
     );
+    final expectedId = const Uuid().v5(
+      Namespace.url.value,
+      '${context.idempotencyKey}:goal',
+    );
     try {
       await _tools._goals.create(goal);
     } catch (error) {
       final saved = await _tools._goals.findById(goal.id);
       if (saved != null) {
-        return AssistantTools._success({
-          'ok': true,
-          'operation': 'createGoal',
-          'goalId': saved.id,
-          'title': saved.title,
-        });
+        if (_goalCreationApplied(saved, goal, expectedId)) {
+          return AssistantTools._success({
+            'ok': true,
+            'operation': 'createGoal',
+            'goalId': saved.id,
+            'title': saved.title,
+          });
+        }
+        throw const ToolRejected(
+          'createGoal_rejected',
+          '同一操作编号已保存为其他目标，或目标已被再次修改，请核对目标记录',
+        );
       }
       if (error is ArgumentError || error is StateError) {
         throw ToolRejected(
@@ -835,17 +978,27 @@ class _AssistantToolExecution {
         requestId: context.idempotencyKey,
       ),
     );
+    final expectedId = const Uuid().v5(
+      Namespace.url.value,
+      '${context.idempotencyKey}:node',
+    );
     try {
       await _tools._goals.createNode(request);
     } catch (error) {
       final saved = await _tools._goals.findNodeById(request.id);
       if (saved != null) {
-        return AssistantTools._success({
-          'ok': true,
-          'operation': 'createGoalNode',
-          'goalId': saved.goalId,
-          'nodeId': saved.id,
-        });
+        if (_nodeCreationApplied(saved, request, expectedId)) {
+          return AssistantTools._success({
+            'ok': true,
+            'operation': 'createGoalNode',
+            'goalId': saved.goalId,
+            'nodeId': saved.id,
+          });
+        }
+        throw const ToolRejected(
+          'node_create_rejected',
+          '同一操作编号已保存为其他节点，或节点已被再次修改，请核对目标大纲',
+        );
       }
       if (error is ArgumentError || error is StateError) {
         throw ToolRejected(
@@ -871,6 +1024,175 @@ class _AssistantToolExecution {
     }
   }
 
+  EditValue<String> _textEdit(Map<String, Object?> input, String key) =>
+      input.containsKey(key)
+      ? EditValue.replace(input[key] as String?)
+      : const KeepValue();
+
+  /// 创建任务恢复：任务编号由本次操作身份派生，且关键内容与固定请求一致。
+  bool _creationApplied(
+    MissionDetail saved,
+    MissionCreation request,
+    String operationId,
+  ) {
+    final expectedId = const Uuid().v5(
+      Namespace.url.value,
+      '$operationId:mission',
+    );
+    if (request.mission.id != expectedId || saved.mission.id != expectedId) {
+      return false;
+    }
+    return saved.mission.sourceMissionId == request.mission.sourceMissionId &&
+        saved.mission.relationType == request.mission.relationType &&
+        saved.schedule.sameTiming(request.schedule) &&
+        saved.editable == creationValues(request);
+  }
+
+  /// 重启后恢复创建：只核对输入中实际提供的字段与权威任务。
+  bool _creationInputApplied(
+    MissionDetail detail,
+    Map<String, Object?> input,
+    String operationId,
+  ) {
+    final expectedId = const Uuid().v5(
+      Namespace.url.value,
+      '$operationId:mission',
+    );
+    if (detail.mission.id != expectedId) return false;
+    final title = _trimmedText(input['title']);
+    if (title == null || detail.mission.title != title) return false;
+    if (detail.executionPlan.objective !=
+        (_trimmedText(input['objective']) ?? title)) {
+      return false;
+    }
+    final scheduledDate = input['scheduledDate'];
+    if (scheduledDate is! String ||
+        detail.schedule.scheduledDate != scheduledDate) {
+      return false;
+    }
+    final plannedMinutes = input['plannedMinutes'];
+    if (plannedMinutes is! int ||
+        detail.schedule.plannedDurationMinutes != plannedMinutes) {
+      return false;
+    }
+    final policy = input['fixedStartLocal'] == null
+        ? TimePolicy.flexible
+        : TimePolicy.fixed;
+    if (detail.schedule.timePolicy != policy) return false;
+    if (policy == TimePolicy.fixed) {
+      final expected = _tools._fixedStart(
+        input,
+        timeZone: detail.schedule.timeZone,
+      );
+      if (!_sameInstant(detail.schedule.fixedStartAt, expected)) return false;
+    } else if (detail.schedule.fixedStartAt != null) {
+      return false;
+    }
+    if (detail.schedule.timeZone != _tools._location.name) return false;
+    final mission = detail.mission;
+    if (mission.sourceMissionId != input['missionId']) return false;
+    if (input.containsKey('goalId') && mission.goalId != input['goalId']) {
+      return false;
+    }
+    if (input.containsKey('goalNodeId') &&
+        mission.goalNodeId != input['goalNodeId']) {
+      return false;
+    }
+    if (input.containsKey('location') &&
+        mission.location !=
+            normalizeMissionLocation(input['location'] as String?)) {
+      return false;
+    }
+    if (input.containsKey('description') &&
+        mission.description != _trimmedText(input['description'])) {
+      return false;
+    }
+    if (input.containsKey('why') && mission.why != _trimmedText(input['why'])) {
+      return false;
+    }
+    if (input.containsKey('notes') &&
+        detail.executionPlan.notes != _trimmedText(input['notes'])) {
+      return false;
+    }
+    final steps = AssistantTools._stringList(input['steps']);
+    return steps == null || _sameStrings(detail.executionPlan.steps, steps);
+  }
+
+  bool _goalCreationApplied(Goal saved, Goal expected, String expectedId) =>
+      expected.id == expectedId &&
+      saved.id == expectedId &&
+      saved.title == expected.title &&
+      saved.description == expected.description &&
+      saved.why == expected.why &&
+      saved.desireLevel == expected.desireLevel;
+
+  bool _nodeCreationApplied(
+    GoalNode saved,
+    GoalNodeCreation request,
+    String expectedId,
+  ) =>
+      request.id == expectedId &&
+      saved.id == expectedId &&
+      saved.goalId == request.goalId &&
+      saved.parentNodeId == request.parentNodeId &&
+      saved.title == request.title &&
+      saved.description == request.description;
+
+  /// 目标/节点更新的未知结果恢复：回执身份与权威内容同时吻合才返回成功。
+  Future<ToolOutput?> _goalReceiptOutcome(
+    String operationId,
+    String toolName,
+    Map<String, Object?> input,
+  ) async {
+    final entityId = input[toolName == 'updateGoal' ? 'goalId' : 'nodeId'];
+    if (entityId is! String) return null;
+    final receipt = await _receiptMatches(
+      operationId: operationId,
+      kind: toolName,
+      entityId: entityId,
+    );
+    if (receipt.match != _ReceiptMatch.matched) return null;
+    if (toolName == 'updateGoal') {
+      final goal = await _tools._goals.findById(entityId);
+      if (goal == null || !_goalUpdateApplied(goal, input)) return null;
+    } else {
+      final node = await _tools._goals.findNodeById(entityId);
+      if (node == null || !_nodeUpdateApplied(node, input)) return null;
+    }
+    return ToolOutput.success(receipt.receipt!.resultJson);
+  }
+
+  bool _goalUpdateApplied(Goal goal, Map<String, Object?> input) {
+    if (input.containsKey('title') &&
+        goal.title != _trimmedText(input['title'])) {
+      return false;
+    }
+    if (input.containsKey('description') &&
+        goal.description != _trimmedText(input['description'])) {
+      return false;
+    }
+    if (input.containsKey('why') && goal.why != _trimmedText(input['why'])) {
+      return false;
+    }
+    if (input.containsKey('desireLevel') &&
+        goal.desireLevel != input['desireLevel']) {
+      return false;
+    }
+    return true;
+  }
+
+  bool _nodeUpdateApplied(GoalNode node, Map<String, Object?> input) {
+    if (input.containsKey('title') &&
+        node.title != _trimmedText(input['title'])) {
+      return false;
+    }
+    if (input.containsKey('description') &&
+        node.description != _trimmedText(input['description'])) {
+      return false;
+    }
+    return true;
+  }
+
   ToolOutput _missionResult(String operation, MissionDetail detail) =>
       AssistantTools._success({
         'ok': true,
@@ -881,7 +1203,6 @@ class _AssistantToolExecution {
           _tools._reference(detail.mission.id, detail.mission.title),
         ],
       });
-
   ToolOutput _eventResult(ExecutionEvent event, String missionId) =>
       AssistantTools._success({
         'ok': true,
@@ -897,3 +1218,29 @@ class _AssistantToolExecution {
         'references': [_tools._reference(missionId, '查看任务')],
       });
 }
+
+/// 回执身份核对结果：未找到、身份一致或身份冲突。
+enum _ReceiptMatch { absent, matched, conflict }
+
+class _ReceiptStatus {
+  const _ReceiptStatus(this.match, this.receipt);
+
+  final _ReceiptMatch match;
+  final OperationReceiptInfo? receipt;
+}
+
+String? _trimmedText(Object? value) {
+  final text = (value as String?)?.trim();
+  return text == null || text.isEmpty ? null : text;
+}
+
+bool _sameStrings(List<String> left, List<String> right) {
+  if (left.length != right.length) return false;
+  for (var index = 0; index < left.length; index++) {
+    if (left[index] != right[index]) return false;
+  }
+  return true;
+}
+
+bool _sameInstant(DateTime? left, DateTime? right) =>
+    left?.toUtc() == right?.toUtc();

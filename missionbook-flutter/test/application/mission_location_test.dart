@@ -44,14 +44,17 @@ void main() {
     String? date,
   }) => service.edit(
     original: original,
-    title: original.mission.title,
-    objective: original.executionPlan.objective,
-    scheduledDate: date ?? original.schedule.scheduledDate,
-    plannedDurationMinutes: original.schedule.plannedDurationMinutes,
-    timePolicy: original.schedule.timePolicy,
-    fixedStartAt: original.schedule.fixedStartAt,
-    location: location,
-    updateLocation: updateLocation,
+    input: MissionEditInput(
+      title: original.mission.title,
+      objective: original.executionPlan.objective,
+      scheduledDate: date ?? original.schedule.scheduledDate,
+      plannedDurationMinutes: original.schedule.plannedDurationMinutes,
+      timePolicy: original.schedule.timePolicy,
+      fixedStartAt: original.schedule.fixedStartAt,
+      location: updateLocation
+          ? SetValue<String>(location ?? '')
+          : const KeepValue<String>(),
+    ),
   );
 
   test('地点独立于固定和自选排期，统一空白和长度约束', () async {
@@ -95,14 +98,15 @@ void main() {
     final original = await create(location: '二教 A203');
     Future<void> save() => service.edit(
       original: original,
-      title: original.mission.title,
-      objective: original.executionPlan.objective,
-      scheduledDate: original.schedule.scheduledDate,
-      plannedDurationMinutes: 90,
-      timePolicy: TimePolicy.flexible,
-      location: '图书馆',
-      updateLocation: true,
-      operationId: 'location-edit',
+      input: MissionEditInput(
+        title: original.mission.title,
+        objective: original.executionPlan.objective,
+        scheduledDate: original.schedule.scheduledDate,
+        plannedDurationMinutes: 90,
+        timePolicy: TimePolicy.flexible,
+        location: const SetValue<String>('图书馆'),
+        operationId: 'location-edit',
+      ),
     );
     await save();
     await save();

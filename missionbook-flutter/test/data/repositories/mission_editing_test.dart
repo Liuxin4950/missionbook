@@ -47,12 +47,14 @@ void main() {
       DateTime? start,
     }) => service.edit(
       original: baseline ?? original,
-      title: title ?? original.mission.title,
-      objective: objective ?? original.executionPlan.objective,
-      scheduledDate: date,
-      plannedDurationMinutes: minutes,
-      timePolicy: policy,
-      fixedStartAt: start,
+      input: MissionEditInput(
+        title: title ?? original.mission.title,
+        objective: objective ?? original.executionPlan.objective,
+        scheduledDate: date,
+        plannedDurationMinutes: minutes,
+        timePolicy: policy,
+        fixedStartAt: start,
+      ),
     );
 
     test('无改动不写入；纯元数据编辑保留排期、其他字段与其他任务', () async {
@@ -228,11 +230,13 @@ void main() {
         final original = (await repository.findDetail('persistent'))!;
         await MissionService(repository).edit(
           original: original,
-          title: '重开后的任务',
-          objective: '重开后的目标',
-          scheduledDate: '2026-10-24',
-          plannedDurationMinutes: 35,
-          timePolicy: TimePolicy.flexible,
+          input: MissionEditInput(
+            title: '重开后的任务',
+            objective: '重开后的目标',
+            scheduledDate: '2026-10-24',
+            plannedDurationMinutes: 35,
+            timePolicy: TimePolicy.flexible,
+          ),
         );
       } finally {
         await first.close();

@@ -67,12 +67,14 @@ void main() {
     String? title,
   }) => missions.edit(
     original: original,
-    title: title ?? original.mission.title,
-    objective: original.executionPlan.objective,
-    scheduledDate: original.schedule.scheduledDate,
-    plannedDurationMinutes: original.schedule.plannedDurationMinutes,
-    timePolicy: original.schedule.timePolicy,
-    ownership: ownership,
+    input: MissionEditInput(
+      title: title ?? original.mission.title,
+      objective: original.executionPlan.objective,
+      scheduledDate: original.schedule.scheduledDate,
+      plannedDurationMinutes: original.schedule.plannedDurationMinutes,
+      timePolicy: original.schedule.timePolicy,
+      ownership: SetValue<MissionOwnership>(ownership),
+    ),
   );
 
   test('独立、仅目标、目标加节点均可创建，列表详情共用真实归属', () async {
@@ -204,15 +206,18 @@ void main() {
     await expectLater(
       missions.edit(
         original: original,
-        title: '新名称',
-        objective: '新目标',
-        scheduledDate: '2026-10-26',
-        plannedDurationMinutes: 30,
-        timePolicy: original.schedule.timePolicy,
-        ownership: MissionOwnership(goalId: goalId, goalNodeId: nodeId),
-        description: '说明',
-        why: '原因',
-        updateContext: true,
+        input: MissionEditInput(
+          title: '新名称',
+          objective: '新目标',
+          scheduledDate: '2026-10-26',
+          plannedDurationMinutes: 30,
+          timePolicy: original.schedule.timePolicy,
+          ownership: SetValue<MissionOwnership>(
+            MissionOwnership(goalId: goalId, goalNodeId: nodeId),
+          ),
+          description: const SetValue<String>('说明'),
+          why: const SetValue<String>('原因'),
+        ),
       ),
       throwsA(isA<SqliteException>()),
     );

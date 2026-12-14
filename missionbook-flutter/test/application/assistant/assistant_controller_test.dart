@@ -989,11 +989,13 @@ void main() {
 
     await missions.edit(
       original: original,
-      title: original.mission.title,
-      objective: original.executionPlan.objective,
-      scheduledDate: '2026-11-02',
-      plannedDurationMinutes: 30,
-      timePolicy: original.schedule.timePolicy,
+      input: MissionEditInput(
+        title: original.mission.title,
+        objective: original.executionPlan.objective,
+        scheduledDate: '2026-11-02',
+        plannedDurationMinutes: 30,
+        timePolicy: original.schedule.timePolicy,
+      ),
     );
     expect(assistant.confirmProposal(operation.callId), isNull);
     await sending;

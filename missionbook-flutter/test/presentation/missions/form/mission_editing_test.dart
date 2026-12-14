@@ -1,4 +1,5 @@
-import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/rules/mission_edit.dart';
+
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'dart:async';
 
@@ -18,34 +19,32 @@ import 'create_mission_page_test.dart' show PendingRepository;
 import '../detail/mission_detail_page_test.dart' show exampleDetail;
 
 class EditingRepository extends PendingRepository {
+  final operationIds = <String?>[];
   final edits = <MissionScheduleRevision>[];
   final titles = <String>[];
   final objectives = <String>[];
   final locations = <String?>[];
   final locationUpdates = <bool>[];
+  final evidenceDeadlines = <DateTime?>[];
+  final policies = <VerificationPolicy>[];
+  final notes = <String?>[];
   Completer<void> saving = Completer<void>();
   @override
   Future<void> edit({
     required MissionDetail original,
-    required String title,
-    required String objective,
-    required MissionScheduleRevision schedule,
-    ExecutionPlanContent? content,
-    VerificationPolicy? verificationPolicy,
-    String? verificationCriteria,
-    MissionOwnership? ownership,
-    String? description,
-    String? why,
-    bool updateContext = false,
-    String? location,
-    bool updateLocation = false,
-    String? operationId,
+    required MissionEditInput input,
   }) {
-    locations.add(location);
-    locationUpdates.add(updateLocation);
+    final schedule = input.scheduleFor(original, DateTime.utc(2026, 10, 20));
+    final values = input.resolve(original);
+    locations.add(values.location);
+    locationUpdates.add(input.location is! KeepValue);
     edits.add(schedule);
-    titles.add(title);
-    objectives.add(objective);
+    titles.add(values.title);
+    objectives.add(values.objective);
+    evidenceDeadlines.add(schedule.evidenceDeadlineAt);
+    policies.add(values.policy);
+    notes.add(values.content.notes);
+    operationIds.add(input.operationId);
     return saving.future;
   }
 }
@@ -186,6 +185,55 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('只改标题不改变备注/材料截止', (tester) async {
+    final repository = EditingRepository();
+    final detail = exampleDetail(full: true);
+    await openEditor(tester, repository, detail: detail);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('mission-title')),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await enter(tester, 'mission-title', '只改标题');
+    await tester.tap(find.text('保存修改'));
+    await tester.pump();
+    expect(
+      repository.edits.single.evidenceDeadlineAt,
+      detail.schedule.evidenceDeadlineAt,
+    );
+    expect(
+      repository.evidenceDeadlines.single,
+      detail.schedule.evidenceDeadlineAt,
+    );
+    expect(repository.policies.single, detail.mission.verificationPolicy);
+    expect(repository.notes.single, detail.executionPlan.notes);
+    repository.saving.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('required→optional 清空截止', (tester) async {
+    final repository = EditingRepository();
+    final detail = exampleDetail(full: true);
+    await openEditor(tester, repository, detail: detail);
+    final optionalOption = find.byKey(
+      const ValueKey('mission-evidence-policy-optionalEvidence'),
+    );
+    await tester.scrollUntilVisible(
+      optionalOption,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(optionalOption);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存修改'));
+    await tester.pump();
+    expect(repository.edits.single.evidenceDeadlineAt, isNull);
+    expect(repository.evidenceDeadlines.single, isNull);
+    expect(repository.policies.single, VerificationPolicy.optionalEvidence);
+    repository.saving.complete();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('原值带入，未修改直接返回，不误报有未保存输入', (tester) async {
     final repository = EditingRepository();
     await openEditor(tester, repository);
@@ -262,6 +310,8 @@ void main() {
     repository.saving.complete();
     await tester.pumpAndSettle();
     expect(repository.edits, hasLength(2));
+    expect(repository.operationIds.first, isNotNull);
+    expect(repository.operationIds.last, repository.operationIds.first);
     expect(find.byType(MissionFormPage), findsNothing);
     expect(find.text('打开编辑'), findsOneWidget);
   });

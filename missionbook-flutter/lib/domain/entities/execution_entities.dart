@@ -118,10 +118,28 @@ class ExecutionEvent {
 /// 每个任务恰好有一个方案；任务开始后不再直接修改。
 /// 本类的 steps 是文字列表，存储时才由仓储转换为 JSON；表结构在 data/local/tables/。
 class ExecutionPlanContent {
-  ExecutionPlanContent({required List<String> steps, this.notes})
-    : steps = List.unmodifiable(steps);
+  ExecutionPlanContent({required List<String> steps, String? notes})
+    : steps = List.unmodifiable(steps),
+      notes = notes == null || notes.trim().isEmpty ? null : notes.trim();
+
   final List<String> steps;
   final String? notes;
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! ExecutionPlanContent ||
+        notes != other.notes ||
+        steps.length != other.steps.length) {
+      return false;
+    }
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i] != other.steps[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(notes, Object.hashAll(steps));
 }
 
 class ExecutionPlan {

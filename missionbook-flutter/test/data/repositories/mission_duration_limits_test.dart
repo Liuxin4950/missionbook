@@ -60,11 +60,13 @@ void main() {
     await expectLater(
       service.edit(
         original: detail,
-        title: detail.mission.title,
-        objective: detail.executionPlan.objective,
-        scheduledDate: '2026-11-10',
-        plannedDurationMinutes: maxPlannedDurationMinutes + 1,
-        timePolicy: TimePolicy.flexible,
+        input: MissionEditInput(
+          title: detail.mission.title,
+          objective: detail.executionPlan.objective,
+          scheduledDate: '2026-11-10',
+          plannedDurationMinutes: maxPlannedDurationMinutes + 1,
+          timePolicy: TimePolicy.flexible,
+        ),
       ),
       throwsArgumentError,
     );
@@ -99,12 +101,14 @@ void main() {
     );
     await service.edit(
       original: legacy,
-      title: '既有排期可编辑其他字段',
-      objective: legacy.executionPlan.objective,
-      scheduledDate: legacy.schedule.scheduledDate,
-      plannedDurationMinutes: legacy.schedule.plannedDurationMinutes,
-      timePolicy: legacy.schedule.timePolicy,
-      fixedStartAt: legacy.schedule.fixedStartAt,
+      input: MissionEditInput(
+        title: '既有排期可编辑其他字段',
+        objective: legacy.executionPlan.objective,
+        scheduledDate: legacy.schedule.scheduledDate,
+        plannedDurationMinutes: legacy.schedule.plannedDurationMinutes,
+        timePolicy: legacy.schedule.timePolicy,
+        fixedStartAt: legacy.schedule.fixedStartAt,
+      ),
     );
     final afterEdit = (await repo.findDetail(creation.mission.id))!;
     expect(afterEdit.mission.title, '既有排期可编辑其他字段');
@@ -116,12 +120,14 @@ void main() {
     await expectLater(
       service.edit(
         original: afterEdit,
-        title: afterEdit.mission.title,
-        objective: afterEdit.executionPlan.objective,
-        scheduledDate: afterEdit.schedule.scheduledDate,
-        plannedDurationMinutes: maxPlannedDurationMinutes + 2,
-        timePolicy: afterEdit.schedule.timePolicy,
-        fixedStartAt: afterEdit.schedule.fixedStartAt,
+        input: MissionEditInput(
+          title: afterEdit.mission.title,
+          objective: afterEdit.executionPlan.objective,
+          scheduledDate: afterEdit.schedule.scheduledDate,
+          plannedDurationMinutes: maxPlannedDurationMinutes + 2,
+          timePolicy: afterEdit.schedule.timePolicy,
+          fixedStartAt: afterEdit.schedule.fixedStartAt,
+        ),
       ),
       throwsArgumentError,
     );

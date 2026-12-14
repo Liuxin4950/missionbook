@@ -43,14 +43,7 @@ class _MissionExecution {
       changedAt: now,
       changeReason: '用户现在补做；保留原排期 ${current.schedule.id}',
     );
-    await _repository.edit(
-      original: current,
-      title: current.mission.title,
-      objective: current.executionPlan.objective,
-      schedule: schedule,
-      verificationPolicy: current.mission.verificationPolicy,
-      verificationCriteria: current.executionPlan.verificationCriteria,
-    );
+    await _repository._commands.edit(current, current.editable, schedule);
     return execute(
       ExecutionCommand(
         id: commandId,

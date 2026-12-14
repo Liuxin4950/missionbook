@@ -220,6 +220,10 @@ void validateMissionCreation(MissionCreation request) {
   final mission = request.mission;
   final schedule = request.schedule;
   final plan = request.plan;
+  if ((mission.sourceMissionId == null) != (mission.relationType == null) ||
+      mission.sourceMissionId == mission.id) {
+    throw ArgumentError('再次尝试必须关联另一个来源任务');
+  }
   validateMissionLocation(mission.location);
   for (final id in [mission.id, schedule.id, plan.id]) {
     if (id.isEmpty || id != id.trim()) throw ArgumentError('创建编号无效');

@@ -132,24 +132,20 @@ class _MissionScheduling {
               initialSchedule: creation.schedule,
               executionPlan: creation.plan,
             );
-          } else if (item.isUpdate) {
-            final original = item.original!;
-            await _repository.edit(
-              original: original,
-              title: item.updatedTitle ?? original.mission.title,
-              objective:
-                  item.updatedObjective ?? original.executionPlan.objective,
-              schedule: item.schedule,
-              content: item.updatedContent,
-            );
           } else {
             final original = item.original!;
-            await _repository.edit(
-              original: original,
-              title: original.mission.title,
-              objective: original.executionPlan.objective,
-              schedule: item.schedule,
-            );
+            final old = original.editable;
+            await _repository._commands.edit(original, (
+              title: item.updatedTitle?.trim() ?? old.title,
+              objective: item.updatedObjective?.trim() ?? old.objective,
+              content: item.updatedContent ?? old.content,
+              criteria: old.criteria,
+              ownership: old.ownership,
+              policy: old.policy,
+              description: old.description,
+              location: old.location,
+              why: old.why,
+            ), item.schedule);
           }
         }
         final now = _repository._now();

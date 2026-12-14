@@ -135,16 +135,20 @@ void main() {
       final current = await detail('switch-policy');
       await service.edit(
         original: current,
-        title: current.mission.title,
-        objective: current.executionPlan.objective,
-        scheduledDate: current.schedule.scheduledDate,
-        plannedDurationMinutes: current.schedule.plannedDurationMinutes,
-        timePolicy: current.schedule.timePolicy,
-        verificationPolicy: policy,
-        verificationCriteria: policy == VerificationPolicy.requiredEvidence
-            ? '提交运行结果'
-            : null,
-        evidenceDeadlineAt: cutoff,
+        input: MissionEditInput(
+          title: current.mission.title,
+          objective: current.executionPlan.objective,
+          scheduledDate: current.schedule.scheduledDate,
+          plannedDurationMinutes: current.schedule.plannedDurationMinutes,
+          timePolicy: current.schedule.timePolicy,
+          verificationPolicy: policy,
+          verificationCriteria: policy == VerificationPolicy.requiredEvidence
+              ? const SetValue<String>('提交运行结果')
+              : const ClearValue<String>(),
+          evidenceDeadlineAt: cutoff == null
+              ? const ClearValue<DateTime>()
+              : SetValue<DateTime>(cutoff),
+        ),
       );
     }
 

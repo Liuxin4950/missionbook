@@ -302,11 +302,13 @@ void main() {
     await expectLater(
       service.edit(
         original: original,
-        title: '不可修改',
-        objective: '新目标',
-        scheduledDate: '2026-10-23',
-        plannedDurationMinutes: 20,
-        timePolicy: original.schedule.timePolicy,
+        input: MissionEditInput(
+          title: '不可修改',
+          objective: '新目标',
+          scheduledDate: '2026-10-23',
+          plannedDurationMinutes: 20,
+          timePolicy: original.schedule.timePolicy,
+        ),
       ),
       throwsA(anything),
     );

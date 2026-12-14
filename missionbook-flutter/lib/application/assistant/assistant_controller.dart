@@ -131,7 +131,11 @@ class AssistantOperation {
 }
 
 class _PendingAuthorization {
-  _PendingAuthorization(this.prepared, this.operation, {this.proactive = false});
+  _PendingAuthorization(
+    this.prepared,
+    this.operation, {
+    this.proactive = false,
+  });
 
   final PreparedToolCall prepared;
   final AssistantOperation operation;
@@ -274,8 +278,9 @@ class AssistantController extends ChangeNotifier {
   final _preparedCalls = <String, PreparedToolCall>{};
   final _pending = <String, _PendingAuthorization>{};
   final _operations = <String, AssistantOperation>{};
-  final _proactiveInboxListenable =
-      ValueNotifier<List<ProactiveInboxItem>>(const []);
+  final _proactiveInboxListenable = ValueNotifier<List<ProactiveInboxItem>>(
+    const [],
+  );
   // ignore: cancel_subscriptions
   StreamSubscription<void>? _proactiveInboxChanges;
   bool _proactiveInboxSubscribed = false;
@@ -793,11 +798,7 @@ class AssistantController extends ChangeNotifier {
       if (maxDate == null || date.compareTo(maxDate) > 0) maxDate = date;
     }
     if (maxDate == null) return today;
-    final next = AssistantPlanningScope.addDays(
-      maxDate,
-      1,
-      planningTimeZone,
-    );
+    final next = AssistantPlanningScope.addDays(maxDate, 1, planningTimeZone);
     return next.compareTo(today) < 0 ? today : next;
   }
 
@@ -911,9 +912,7 @@ class AssistantController extends ChangeNotifier {
       );
     }
     final isAutoReceipt = _isAutoAppliedReceipt(item.draftPlanJson);
-    if (quickReply != null &&
-        quickReply.trim() == '撤销本次调整' &&
-        isAutoReceipt) {
+    if (quickReply != null && quickReply.trim() == '撤销本次调整' && isAutoReceipt) {
       final undoMsg = await undoProactiveAutoApply(id);
       final ref = await _proactiveReference(item);
       if (ref != null) {
@@ -1399,9 +1398,7 @@ class AssistantController extends ChangeNotifier {
         sessionId,
         AssistantMessage(
           content: [
-            TextBlock(
-              text: '完全权限下已自动应用排期调整（可随时撤销）。',
-            ),
+            TextBlock(text: '完全权限下已自动应用排期调整（可随时撤销）。'),
             ToolCallBlock(
               id: callId,
               name: 'planMissions',
@@ -1486,22 +1483,25 @@ class AssistantController extends ChangeNotifier {
         final fixedStr = rawEntry['fixedStartAt'] as String?;
         await _missions.edit(
           original: detail,
-          title: rawEntry['title'] as String? ?? detail.mission.title,
-          objective:
-              rawEntry['objective'] as String? ?? detail.executionPlan.objective,
-          scheduledDate:
-              rawEntry['scheduledDate'] as String? ??
-              detail.schedule.scheduledDate,
-          plannedDurationMinutes:
-              rawEntry['plannedMinutes'] as int? ??
-              detail.schedule.plannedDurationMinutes,
-          timePolicy: policy,
-          fixedStartAt: fixedStr == null ? null : DateTime.tryParse(fixedStr),
-          content: ExecutionPlanContent(
-            steps:
-                (rawEntry['steps'] as List?)?.cast<String>() ??
-                detail.executionPlan.steps,
-            notes: rawEntry['notes'] as String?,
+          input: MissionEditInput(
+            title: rawEntry['title'] as String? ?? detail.mission.title,
+            objective:
+                rawEntry['objective'] as String? ??
+                detail.executionPlan.objective,
+            scheduledDate:
+                rawEntry['scheduledDate'] as String? ??
+                detail.schedule.scheduledDate,
+            plannedDurationMinutes:
+                rawEntry['plannedMinutes'] as int? ??
+                detail.schedule.plannedDurationMinutes,
+            timePolicy: policy,
+            fixedStartAt: fixedStr == null ? null : DateTime.tryParse(fixedStr),
+            content: ExecutionPlanContent(
+              steps:
+                  (rawEntry['steps'] as List?)?.cast<String>() ??
+                  detail.executionPlan.steps,
+              notes: rawEntry['notes'] as String?,
+            ),
           ),
         );
       }

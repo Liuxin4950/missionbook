@@ -9,7 +9,6 @@ import 'dart:io';
 import 'dart:ui' show ImageByteFormat, SemanticsAction, Tristate;
 import 'package:flutter/rendering.dart';
 
-
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -82,19 +81,7 @@ class ControlledQueryRepository
   @override
   Future<void> edit({
     required MissionDetail original,
-    required String title,
-    required String objective,
-    required MissionScheduleRevision schedule,
-    ExecutionPlanContent? content,
-    VerificationPolicy? verificationPolicy,
-    String? verificationCriteria,
-    MissionOwnership? ownership,
-    String? description,
-    String? why,
-    bool updateContext = false,
-    String? location,
-    bool updateLocation = false,
-    String? operationId,
+    required MissionEditInput input,
   }) => throw UnsupportedError('本测试不编辑任务');
 
   @override
@@ -128,6 +115,14 @@ class ControlledQueryRepository
     required MissionScheduleRevision initialSchedule,
     required ExecutionPlan executionPlan,
   }) => throw UnsupportedError('查询状态测试不保存任务');
+}
+
+// 首次进入页面时模拟一次材料补算：补算会经服务通知 revision 增长一次。
+class _OneDeadlineRepository extends ControlledQueryRepository {
+  int checks = 0;
+
+  @override
+  Future<int> reconcileEvidenceDeadlines() async => ++checks == 1 ? 1 : 0;
 }
 
 // 重建组件时仍复用同一服务，与 App 的实际装配一致；换仓储才是换数据源。
@@ -377,7 +372,10 @@ void main() {
     expect(find.byType(MissionDetailPage), findsOneWidget);
     expect(find.text('真实阅读任务'), findsOneWidget);
     expect(find.text('20 分'), findsOneWidget);
-    expect(find.byKey(const ValueKey('navigation-item-0')), findsNothing); // 子页不复制底部导航。
+    expect(
+      find.byKey(const ValueKey('navigation-item-0')),
+      findsNothing,
+    ); // 子页不复制底部导航。
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('真实阅读任务'), findsOneWidget);
@@ -1571,26 +1569,162 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-// 临时视觉核对：把宽屏空态渲染成 PNG，人工确认两卡等高与插画效果。
-testWidgets('TEMP 视觉核对', (tester) async {
-  tester.view.physicalSize = const Size(1200, 1000);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
-  final boundaryKey = GlobalKey();
-  final repository = ControlledQueryRepository();
-  await tester.pumpWidget(
-    RepaintBoundary(key: boundaryKey, child: testApp(repository)),
-  );
-  repository.requests.single.complete([]);
-  await tester.pumpAndSettle();
-  final boundary =
-      boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-  final image = await boundary.toImage(pixelRatio: 1);
-  final bytes = await image.toByteData(format: ImageByteFormat.png);
-  File('vibe_images/today_wide_empty.png').writeAsBytesSync(
-    bytes!.buffer.asUint8List(),
-  );
-  await tester.pumpWidget(const SizedBox.shrink());
-}, skip: true);
+  testWidgets('首次补算有一次变更，无外部提交时只发起一次当日读取', (tester) async {
+    final repository = _OneDeadlineRepository();
+    await tester.pumpWidget(testApp(repository));
+    await tester.pump();
+    // 补算自身的通知不能把刚发起的读取再触发一遍。
+    expect(
+      repository.requests,
+      hasLength(1),
+      reason: '补算 ${repository.checks} 次',
+    );
+    repository.requests.single.complete([example('完成补算')]);
+    await tester.pumpAndSettle();
+    expect(find.text('完成补算'), findsOneWidget);
+    expect(repository.requests, hasLength(1));
+    expect(repository.dates, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('替换 MissionService 后第一次外部变更仍会重读并更新列表', (tester) async {
+    final first = ControlledQueryRepository();
+    final previous = MissionService(first, clock: _todayClock);
+    addTearDown(previous.dispose);
+    final second = ControlledQueryRepository();
+    final replacement = MissionService(second, clock: _todayClock);
+    addTearDown(replacement.dispose);
+
+    Widget build(MissionService service) => MaterialApp(
+      theme: AppTheme.light,
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const [Locale('zh', 'CN')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: Scaffold(
+        body: TodayPage(missionService: service, clock: _todayClock),
+      ),
+    );
+
+    await tester.pumpWidget(build(previous));
+    first.requests.single.complete([example('旧服务任务')]);
+    await tester.pumpAndSettle();
+    // 把旧服务的 revision 抬到 1，新服务替换后 revision 从 0 起，不大于旧值。
+    previous.refreshAfterExternalCommit();
+    await tester.pump();
+    first.requests.last.complete([example('旧服务任务')]);
+    await tester.pumpAndSettle();
+    expect(find.text('旧服务任务'), findsOneWidget);
+
+    await tester.pumpWidget(build(replacement));
+    // 替换触发的首次加载尚未返回时，新服务发出第一次变更。
+    replacement.refreshAfterExternalCommit();
+    await tester.pump();
+    expect(second.requests, hasLength(2), reason: '替换后的第一次变更不能被当成重复通知吞掉');
+    second.requests.first.complete([example('新服务旧快照')]);
+    second.requests.last.complete([example('新服务新快照')]);
+    await tester.pumpAndSettle();
+    expect(find.text('新服务新快照'), findsOneWidget);
+    expect(find.text('新服务旧快照'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('后台期间直接改库，恢复前台后重读并显示新数据', (tester) async {
+    final repository = ControlledQueryRepository();
+    await tester.pumpWidget(testApp(repository));
+    final service = tester
+        .widget<TodayPage>(find.byType(TodayPage))
+        .missionService;
+    repository.requests.single.complete([example('后台前任务')]);
+    await tester.pumpAndSettle();
+    // 先处理一次正常变更，把服务 revision 抬到已处理值，模拟“没有新通知”的前台状态。
+    service.refreshAfterExternalCommit();
+    await tester.pump();
+    repository.requests.last.complete([example('后台前任务')]);
+    await tester.pumpAndSettle();
+    expect(repository.requests, hasLength(2));
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    // 后台期间外部直接写库，不经 MissionService 的变更通知。
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(repository.requests, hasLength(3), reason: '没有通知也必须重读事实');
+    repository.requests.last.complete([example('后台写入任务')]);
+    await tester.pumpAndSettle();
+    expect(find.text('后台写入任务'), findsOneWidget);
+    expect(find.text('后台前任务'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('同日自选任务从 51 项缩至 3 项，已展开的第二页仍显示全部剩余任务', (tester) async {
+    final repository = ControlledQueryRepository();
+    await tester.pumpWidget(testApp(repository));
+    repository.requests.single.complete([
+      for (var index = 1; index <= 51; index++)
+        example('任务${index.toString().padLeft(2, '0')}'),
+    ]);
+    await tester.pumpAndSettle();
+    for (final button in [
+      find.byKey(const Key('flexible-missions-toggle')),
+      find.text('下一页自选任务'),
+    ]) {
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('任务51'), findsOneWidget);
+    expect(find.text('任务01'), findsNothing);
+
+    tester
+        .widget<TodayPage>(find.byType(TodayPage))
+        .missionService
+        .refreshAfterExternalCommit();
+    await tester.pump();
+    repository.requests.last.complete([
+      example('任务01'),
+      example('任务02'),
+      example('任务03'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('任务51'), findsNothing);
+    expect(
+      [
+        for (final title in ['任务01', '任务02', '任务03'])
+          find.text(title).evaluate().length,
+      ],
+      [1, 1, 1],
+      reason: '刷新后的三项任务各应可见一次',
+    );
+    // 只剩三项：分页与展开控件都应退出，折叠预览直接完整呈现。
+    expect(find.text('上一页自选任务'), findsNothing);
+    expect(find.text('下一页自选任务'), findsNothing);
+    expect(find.byKey(const Key('flexible-missions-toggle')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  // 临时视觉核对：把宽屏空态渲染成 PNG，人工确认两卡等高与插画效果。
+  testWidgets('TEMP 视觉核对', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final boundaryKey = GlobalKey();
+    final repository = ControlledQueryRepository();
+    await tester.pumpWidget(
+      RepaintBoundary(key: boundaryKey, child: testApp(repository)),
+    );
+    repository.requests.single.complete([]);
+    await tester.pumpAndSettle();
+    final boundary =
+        boundaryKey.currentContext!.findRenderObject()!
+            as RenderRepaintBoundary;
+    final image = await boundary.toImage(pixelRatio: 1);
+    final bytes = await image.toByteData(format: ImageByteFormat.png);
+    File(
+      'vibe_images/today_wide_empty.png',
+    ).writeAsBytesSync(bytes!.buffer.asUint8List());
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, skip: true);
 }

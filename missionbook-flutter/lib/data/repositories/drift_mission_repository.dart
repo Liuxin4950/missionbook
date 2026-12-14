@@ -1,3 +1,4 @@
+import '../../domain/rules/mission_edit.dart';
 import '../../domain/rules/record_rules.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/rules/mission_misc_rules.dart';
@@ -246,35 +247,15 @@ WHERE m.cancelled_at IS NULL AND r.time_policy='FIXED'
   @override
   Future<void> edit({
     required MissionDetail original,
-    required String title,
-    required String objective,
-    required MissionScheduleRevision schedule,
-    ExecutionPlanContent? content,
-    VerificationPolicy? verificationPolicy,
-    String? verificationCriteria,
-    MissionOwnership? ownership,
-    String? description,
-    String? why,
-    bool updateContext = false,
-    String? location,
-    bool updateLocation = false,
-    String? operationId,
+    required MissionEditInput input,
   }) => _commands.edit(
-    original: original,
-    title: title,
-    objective: objective,
-    schedule: schedule,
-    content: content,
-    verificationPolicy: verificationPolicy,
-    verificationCriteria: verificationCriteria,
-    ownership: ownership,
-    description: description,
-    why: why,
-    updateContext: updateContext,
-    location: location,
-    updateLocation: updateLocation,
-    operationId: operationId,
+    original,
+    input.resolve(original),
+    input.scheduleFor(original, _now()),
+    operationId: input.operationId,
+    request: input.requestDigest,
   );
+
   @override
   Future<OperationReceiptInfo?> findOperationReceipt(String operationId) =>
       _queries.findOperationReceipt(operationId);
@@ -283,6 +264,7 @@ WHERE m.cancelled_at IS NULL AND r.time_policy='FIXED'
     required String missionId,
     required String? fingerprint,
     String kind = 'mission_edit',
+    String? base,
   }) async {
     if (operationId == null) return;
     await database
@@ -293,7 +275,7 @@ WHERE m.cancelled_at IS NULL AND r.time_policy='FIXED'
             kind: kind,
             fingerprint: fingerprint!,
             entityId: missionId,
-            resultJson: jsonEncode({'missionId': missionId}),
+            resultJson: jsonEncode({'missionId': missionId, 'base': ?base}),
             createdAt: _now().millisecondsSinceEpoch,
           ),
         );
@@ -370,58 +352,6 @@ String _planFingerprint(ScheduleProposal plan) {
       },
   ];
   return sha256.convert(utf8.encode(jsonEncode(values))).toString();
-}
-
-String _editFingerprint({
-  required MissionDetail original,
-  required String title,
-  required String objective,
-  required MissionScheduleRevision schedule,
-  ExecutionPlanContent? content,
-  VerificationPolicy? verificationPolicy,
-  String? verificationCriteria,
-  MissionOwnership? ownership,
-  String? description,
-  String? why,
-  required bool updateContext,
-  String? location,
-  required bool updateLocation,
-}) {
-  final input = {
-    'missionId': original.mission.id,
-    'originalScheduleId': original.schedule.id,
-    'originalMissionUpdatedAt': original.mission.updatedAt
-        .toUtc()
-        .toIso8601String(),
-    'originalPlanUpdatedAt': original.executionPlan.updatedAt
-        .toUtc()
-        .toIso8601String(),
-    'title': title,
-    'objective': objective,
-    'schedule': {
-      'date': schedule.scheduledDate,
-      'timeZone': schedule.timeZone,
-      'minutes': schedule.plannedDurationMinutes,
-      'timePolicy': schedule.timePolicy.name,
-      'fixedStartAt': schedule.fixedStartAt?.toUtc().toIso8601String(),
-      'evidenceDeadlineAt': schedule.evidenceDeadlineAt
-          ?.toUtc()
-          .toIso8601String(),
-    },
-    'steps': content?.steps ?? original.executionPlan.steps,
-    'notes': content == null ? original.executionPlan.notes : content.notes,
-    'verificationPolicy': verificationPolicy?.name,
-    'verificationCriteria': verificationCriteria,
-    'ownership': ownership == null
-        ? null
-        : {'goalId': ownership.goalId, 'goalNodeId': ownership.goalNodeId},
-    'description': description,
-    'why': why,
-    'updateContext': updateContext,
-    'location': location,
-    'updateLocation': updateLocation,
-  };
-  return sha256.convert(utf8.encode(jsonEncode(input))).toString();
 }
 
 UserExecutionReport userReportFromRow(UserExecutionReportRow r) =>
