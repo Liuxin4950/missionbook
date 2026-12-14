@@ -3,3 +3,27 @@ String calendarDate(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-'
     '${date.month.toString().padLeft(2, '0')}-'
     '${date.day.toString().padLeft(2, '0')}';
+
+/// 日历日期用 UTC 零点表示，避开设备时区的跳日和夏令时。
+DateTime validateScheduledDate(String value) {
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) {
+    throw ArgumentError('日期格式必须为 YYYY-MM-DD');
+  }
+  final date = DateTime.tryParse('${value}T00:00:00Z');
+  if (date == null || calendarDate(date) != value) throw ArgumentError('日期不存在');
+  return date;
+}
+
+/// 不接受无时区或会被 DateTime.parse 自动顺延的时刻。
+DateTime parseZonedInstant(String value, String label) {
+  final match = RegExp(
+    r'^(\d{4})-?(\d{2})-?(\d{2})[Tt ]([01]\d|2[0-3])'
+    r'(?::?[0-5]\d(?::?[0-5]\d(?:[.,]\d+)?)?)? ?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$',
+  ).firstMatch(value);
+  if (match != null) {
+    validateScheduledDate('${match[1]}-${match[2]}-${match[3]}');
+    final instant = DateTime.tryParse(value);
+    if (instant != null) return instant.toUtc();
+  }
+  throw ArgumentError('$label必须是含时区的有效 ISO8601 时刻');
+}

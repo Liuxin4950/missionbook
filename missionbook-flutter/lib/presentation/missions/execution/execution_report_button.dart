@@ -32,7 +32,7 @@ class ExecutionReportButton extends StatelessWidget {
     if (detail.phase == MissionPhase.cancelled) {
       return const SizedBox.shrink();
     }
-    final ended = detail.events.any((e) => e.type == ExecutionEventType.end);
+    final ended = detail.endEvent != null;
     final overdue =
         missionAttention(detail.phase, detail.schedule, service.currentTime) ==
         MissionAttention.overdue;
@@ -88,57 +88,48 @@ class _MakeupButtonState extends State<MakeupExecutionButton> {
   Future<void> start() async {
     if (_busy || !widget.enabled) return;
     final service = widget.service;
-    DateTime? deadline;
-    if (widget.detail.mission.verificationPolicy ==
-            VerificationPolicy.requiredEvidence &&
-        !(widget.detail.schedule.evidenceDeadlineAt?.isAfter(
-              service.currentTime,
-            ) ??
-            false)) {
-      final input = TextEditingController();
-      final route = DialogRoute<String>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('确认补做的材料截止'),
-          content: TextField(
-            controller: input,
-            decoration: const InputDecoration(labelText: '新的截止时间，含时区的ISO8601'),
-          ),
-          actions: [
-            OutlinedButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, input.text),
-              child: const Text('确认'),
-            ),
-          ],
-        ),
-      );
-      final value = await Navigator.of(context).push<String>(route);
-      await route.completed;
-      input.dispose();
-      if (value == null) return;
-      try {
-        deadline = DateTime.parse(value).toUtc();
-      } catch (_) {
-        if (mounted) setState(() => _error = '截止时间格式无效');
-        return;
-      }
-    }
-    if (!mounted) return;
-    setState(() => _busy = true);
+    final detail = widget.detail;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
-      await service.startMakeup(
-        widget.detail,
-        _id,
-        evidenceDeadlineAt: deadline,
-      );
+      DateTime? deadline;
+      if (detail.mission.verificationPolicy ==
+              VerificationPolicy.requiredEvidence &&
+          !(detail.schedule.evidenceDeadlineAt?.isAfter(service.currentTime) ??
+              false)) {
+        var input = '';
+        final value = await showDialog<String>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('确认补做的材料截止'),
+            content: TextField(
+              onChanged: (value) => input = value,
+              decoration: const InputDecoration(
+                labelText: '新的截止时间，含时区的ISO8601',
+              ),
+            ),
+            actions: [
+              OutlinedButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, input),
+                child: const Text('确认'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || value == null) return;
+        deadline = parseZonedInstant(value.trim(), '材料截止时刻');
+      }
+      await service.startMakeup(detail, _id, evidenceDeadlineAt: deadline);
     } catch (e) {
       if (mounted) {
         setState(
-          () => _error = userErrorMessage(e, fallback: '执行报告未保存，请检查输入后重试'),
+          () => _error = userErrorMessage(e, fallback: '补做未开始，请检查输入后重试'),
         );
       }
     } finally {
@@ -190,8 +181,7 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
       _basis = TextEditingController();
   bool _unknown = true, _completed = true, _optional = false, _saving = false;
   String? _error;
-  bool get ended =>
-      widget.detail.events.any((e) => e.type == ExecutionEventType.end);
+  bool get ended => widget.detail.endEvent != null;
   @override
   void initState() {
     super.initState();
@@ -213,35 +203,37 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
           '${a.hour.toString().padLeft(2, '0')}:${a.minute.toString().padLeft(2, '0')}';
       _end.text =
           '${b.hour.toString().padLeft(2, '0')}:${b.minute.toString().padLeft(2, '0')}';
-      _endDate.text =
-          calendarDate(b);
+      _endDate.text = calendarDate(b);
     }
     if (ended) _completed = d.endReportedCompleted;
   }
 
-  DateTime parse(String date, String time) {
-    final d = DateTime.parse(date);
-    final parts = time.split(':');
+  DateTime _instant(
+    String date,
+    String time,
+    DateTime? previous,
+    String label,
+  ) {
+    final parts = time.trim().split(':');
     if (parts.length != 2) throw ArgumentError('时刻格式为 HH:mm');
-    final h = int.parse(parts[0]), m = int.parse(parts[1]);
-    if (h < 0 || h > 23 || m < 0 || m > 59) throw ArgumentError('时刻无效');
-    return tz.TZDateTime(
-      tz.getLocation(widget.detail.schedule.timeZone),
-      d.year,
-      d.month,
-      d.day,
-      h,
-      m,
-    ).toUtc();
+    return missionInstant(
+      widget.detail.schedule.timeZone,
+      validateScheduledDate(date.trim()),
+      (hour: parts.first, minute: parts.last),
+      previous,
+      label,
+    );
   }
 
   Future<void> save() async {
+    if (_saving) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
       final d = widget.detail;
+      final previous = d.effectiveUserReport;
       final report = UserExecutionReport(
         id: _id,
         missionId: d.mission.id,
@@ -255,9 +247,13 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
             : _completed
             ? '用户确认已完成，并确认本次显示的实际日期及${_unknown ? '具体时段未知' : '起止时段'}'
             : '用户确认未执行 / 未完成',
-        supersedesId: d.effectiveUserReport?.id,
-        actualStart: _unknown ? null : parse(_date.text, _start.text),
-        actualEnd: _unknown ? null : parse(_endDate.text, _end.text),
+        supersedesId: previous?.id,
+        actualStart: _unknown
+            ? null
+            : _instant(_date.text, _start.text, previous?.actualStart, '开始时刻'),
+        actualEnd: _unknown
+            ? null
+            : _instant(_endDate.text, _end.text, previous?.actualEnd, '结束时刻'),
       );
       await widget.service.reportExecution(
         report,

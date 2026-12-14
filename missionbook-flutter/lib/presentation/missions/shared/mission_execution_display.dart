@@ -284,7 +284,7 @@ class MissionEventTimeline extends StatelessWidget {
                         '增加 ${event.grantedDurationMinutes} 分钟',
                       ExecutionEventType.end =>
                         event.isRetrospective
-                            ? '补记已完成'
+                            ? (detail.endReportedCompleted ? '补记已完成' : '补记未完成')
                             : detail.events.any(
                                 (e) => e.type == ExecutionEventType.stop,
                               )

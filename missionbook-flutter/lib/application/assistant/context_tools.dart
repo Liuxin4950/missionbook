@@ -69,14 +69,6 @@ List<AgentTool> contextTools({
   final usage = usageRecorder ?? MemoryUsageRecorder(memory);
   String commandId(ToolContext c) =>
       const Uuid().v5(Namespace.url.value, c.idempotencyKey);
-  DateTime instant(String value, String label) {
-    final parsed = DateTime.tryParse(value);
-    if (parsed == null || !RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(value)) {
-      throw ArgumentError('$label必须是含时区的 ISO8601 时刻');
-    }
-    return parsed.toUtc();
-  }
-
   void explicitBasis(
     String basis, {
     bool memoryBasis = false,
@@ -262,33 +254,34 @@ List<AgentTool> contextTools({
               snapshot?.call(c.callId)['detail'] as MissionDetail? ??
               await missions.findDetail(missionId: i['missionId'] as String);
           if (d == null) throw ArgumentError('任务不存在');
-          final ended = d.events.any((e) => e.type == ExecutionEventType.end);
+          final ended = d.endEvent != null;
           if (name == 'correctExecutionTime' && !ended) {
             throw ArgumentError('此任务尚未结束');
           }
           DateTime? time(String key, String label) {
             final v = i[key] as String?;
             if (v == null) return null;
-            return instant(v, label);
+            return parseZonedInstant(v, label);
           }
 
           if (!ended && i['completed'] == null) {
             throw ArgumentError('必须明确提供完成结果');
           }
+          final id = commandId(c);
+          final previous = d.userReports.where((r) => r.id == id).firstOrNull;
           await missions.reportExecution(
             UserExecutionReport(
-              id: commandId(c),
+              id: id,
               missionId: d.mission.id,
               occurrenceDate: i['occurrenceDate'] as String,
               timeZoneId: d.schedule.timeZone,
               basis: basis,
               actualStart: time('actualStart', '实际开始时刻'),
               actualEnd: time('actualEnd', '实际结束时刻'),
-              supersedesId: d.userReports.any((r) => r.id == commandId(c))
-                  ? d.userReports
-                        .firstWhere((r) => r.id == commandId(c))
-                        .supersedesId
-                  : d.effectiveUserReport?.id,
+              // 重试首份声明时，原 supersedesId 就是 null。
+              supersedesId: previous == null
+                  ? d.effectiveUserReport?.id
+                  : previous.supersedesId,
             ),
             expectedSequence: d.lastSequence,
             scheduleId: d.schedule.id,
@@ -299,7 +292,7 @@ List<AgentTool> contextTools({
                 : UserReportedResult.notCompleted,
             submitOptionalEvidence: i['submitOptionalEvidence'] as bool?,
           );
-          return {'saved': true, 'reportId': commandId(c)};
+          return {'saved': true, 'reportId': id};
         },
         write: true,
         required: ['missionId', 'occurrenceDate', 'basis'],
@@ -404,7 +397,7 @@ List<AgentTool> contextTools({
           commandId(c),
           evidenceDeadlineAt: i['evidenceDeadlineAt'] == null
               ? null
-              : instant(i['evidenceDeadlineAt'] as String, '材料截止时刻'),
+              : parseZonedInstant(i['evidenceDeadlineAt'] as String, '材料截止时刻'),
         );
         return {'saved': true, 'missionId': d.mission.id};
       },
@@ -498,7 +491,10 @@ List<AgentTool> contextTools({
         final id = entryId ?? commandId(c);
         final expiresAt = i['expiresAt'] == null
             ? (version?['expires_at'])
-            : instant(i['expiresAt'] as String, '记忆期限').millisecondsSinceEpoch;
+            : parseZonedInstant(
+                i['expiresAt'] as String,
+                '记忆期限',
+              ).millisecondsSinceEpoch;
         return memory.saveMemory(
           {
             'id': id,

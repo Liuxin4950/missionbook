@@ -108,9 +108,7 @@ mixin _MissionMaintenance on _MissionStore, _MissionCommands {
           ..sort((a, b) => a.mission.id.compareTo(b.mission.id));
     if (items.length > 10000) throw ArgumentError('单次操作最多 10000 项，请缩小范围');
     if (action == MissionMaintenanceAction.reset) {
-      final unfinished = items
-          .where((d) => !d.events.any((e) => e.type == ExecutionEventType.end))
-          .toList();
+      final unfinished = items.where((d) => d.endEvent == null).toList();
       if (unfinished.isNotEmpty) {
         throw ArgumentError(
           '只有已结束任务可以撤销执行；以下任务尚未结束：${unfinished.take(20).map((d) => '${d.mission.id}（${d.mission.title}）').join('、')}${unfinished.length > 20 ? ' 等' : ''}',

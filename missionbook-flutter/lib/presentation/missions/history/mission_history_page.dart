@@ -412,13 +412,9 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
         : completed
         ? '报告完成'
         : '报告未完成';
-    final focus =
-        _cancelled ||
-            !detail.events.any((e) => e.type == ExecutionEventType.start)
+    final focus = _cancelled || !detail.hasStarted
         ? null
-        : focusDuration(
-            detail.timesAt(detail.events.last.occurredAt).focus,
-          );
+        : focusDuration(detail.timesAt(detail.events.last.occurredAt).focus);
     final evidence = _cancelled ? '' : evidenceStatusLabel(detail);
     final secondary = [
       if (focus != null) 'Focus $focus',

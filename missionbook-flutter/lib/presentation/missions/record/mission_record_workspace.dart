@@ -283,16 +283,12 @@ class _MissionRecordWorkspaceState extends State<MissionRecordWorkspace>
                   Text(
                     report.actualStart == null
                         ? '具体时段未记录'
-                        : '${missionLocalTime(report.actualStart!, report.timeZoneId, includeDate: false)} – ${missionLocalTime(report.actualEnd!, report.timeZoneId, includeDate: false)}',
+                        : '${missionLocalTime(report.actualStart!, report.timeZoneId, includeDate: false)} – ${missionLocalTime(report.actualEnd!, report.timeZoneId, includeDate: report.crossesMidnight)}',
                   ),
-                  if (detail.events.any(
-                    (e) => e.type == ExecutionEventType.start,
-                  ))
+                  if (detail.hasStarted)
                     const SizedBox(height: AppMetrics.spaceLg),
                 ],
-                if (detail.events.any(
-                  (e) => e.type == ExecutionEventType.start,
-                )) ...[
+                if (detail.hasStarted) ...[
                   Text('应用计时', style: theme.textTheme.bodyMedium),
                   const SizedBox(height: AppMetrics.spaceSm),
                   Text(

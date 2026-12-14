@@ -1,3 +1,4 @@
+import 'package:uuid/uuid.dart';
 import '../calendar_date.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -49,6 +50,27 @@ DateTime missionInstant(
   );
   if (!matches(local)) throw ArgumentError('所选$label在任务时区不存在，请重新填写');
   return local.toUtc();
+}
+
+String makeupScheduleId(String commandId) =>
+    const Uuid().v5(Namespace.url.value, 'makeup:$commandId');
+
+/// 只有绑定补做排期的 START 才能证明原请求已提交。
+ExecutionEvent? savedMakeup(
+  MissionDetail detail,
+  String commandId,
+  DateTime? deadline,
+) {
+  final start = detail.events.firstOrNull;
+  if (start?.id != commandId ||
+      !detail.hasStarted ||
+      start!.scheduleRevisionId != makeupScheduleId(commandId) ||
+      (deadline != null &&
+          detail.schedule.evidenceDeadlineAt?.millisecondsSinceEpoch !=
+              deadline.millisecondsSinceEpoch)) {
+    return null;
+  }
+  return start;
 }
 
 /// 地点是任务的可选单行文字，和固定/自选时间策略相互独立。

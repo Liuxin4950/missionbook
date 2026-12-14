@@ -249,10 +249,7 @@ extension _AssistantToolPreparation on AssistantTools {
               );
             }
             final detail = await _missions.findDetail(missionId: id);
-            if (detail == null ||
-                !detail.events.any(
-                  (event) => event.type == ExecutionEventType.end,
-                )) {
+            if (detail == null || detail.endEvent == null) {
               throw ToolRejected(
                 'planning_basis_stale',
                 '任务 $id 尚未结束，不能作为下一步依据，请重新读取',

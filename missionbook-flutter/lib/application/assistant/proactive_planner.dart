@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/proactive_inbox.dart';
 import '../goals/goal_service.dart';
 import '../missions/mission_service.dart';
@@ -96,9 +95,7 @@ class ProactivePlanner {
     }
     final mission = await _unifiedReader.getMission(mission: item.missionId);
     final times = detail.timesAt(_clock().toUtc());
-    final endEvent = detail.events
-        .where((event) => event.type == ExecutionEventType.end)
-        .lastOrNull;
+    final endEvent = detail.endEvent;
     final today = _today();
     final horizonEnd = AssistantPlanningScope.addDays(
       today,

@@ -48,39 +48,10 @@ class DriftRepositorySupport {
     Map<String, Object?> result,
     Future<void> Function() write,
   ) async {
-    if (operationId == null) {
+    if (operationId == null) return write();
+    await commandResult(operationId, kind, entityId, input, () async {
       await write();
-      return;
-    }
-    final fingerprint = sha256
-        .convert(utf8.encode(jsonEncode(input)))
-        .toString();
-    await db.transaction(() async {
-      await lock();
-      final saved = await (db.select(
-        db.operationReceipts,
-      )..where((t) => t.id.equals(operationId))).getSingleOrNull();
-      if (saved != null) {
-        if (saved.kind != kind ||
-            saved.fingerprint != fingerprint ||
-            saved.entityId != entityId) {
-          throw const EvidenceConflict('操作编号已用于不同请求');
-        }
-        return;
-      }
-      await write();
-      await db
-          .into(db.operationReceipts)
-          .insert(
-            OperationReceiptsCompanion.insert(
-              id: operationId,
-              kind: kind,
-              fingerprint: fingerprint,
-              entityId: entityId,
-              resultJson: jsonEncode(result),
-              createdAt: clock().millisecondsSinceEpoch,
-            ),
-          );
+      return result;
     });
   }
 

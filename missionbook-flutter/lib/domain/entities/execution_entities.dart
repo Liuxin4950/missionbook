@@ -1,8 +1,6 @@
 import '../calendar_date.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-import 'mission_entities.dart';
-
 /// 一次执行动作的“意图”，不是已保存事件。
 /// 页面先固定 id 和看到的序号，失败重试沿用同一个对象；时间和新序号由仓储决定。
 class ExecutionCommand {
@@ -255,6 +253,14 @@ class UserExecutionReport {
   final String? supersedesId;
   Duration? get duration =>
       actualStart == null ? null : actualEnd!.difference(actualStart!);
+
+  bool get crossesMidnight =>
+      actualEnd != null &&
+      calendarDate(
+            tz.TZDateTime.from(actualEnd!, tz.getLocation(timeZoneId)),
+          ) !=
+          occurrenceDate;
+
   void validate(DateTime now) {
     validateScheduledDate(occurrenceDate);
     final location = tz.getLocation(timeZoneId);

@@ -15,17 +15,6 @@ UserExecutionReport? effectiveUserReportOf(List<UserExecutionReport> reports) {
   return reports.where((report) => !replaced.contains(report.id)).firstOrNull;
 }
 
-/// 用户报告“已完成”的 END 事件；每个任务最多一条 END。
-ExecutionEvent? completionReportOf(List<ExecutionEvent> events) {
-  for (final event in events) {
-    if (event.type == ExecutionEventType.end &&
-        event.userReportedResult == UserReportedResult.completed) {
-      return event;
-    }
-  }
-  return null;
-}
-
 /// 历史展示按报告日期、补记计划日、设备本地执行日依次取值。
 String? effectiveOccurrenceDateOf({
   required MissionScheduleRevision schedule,

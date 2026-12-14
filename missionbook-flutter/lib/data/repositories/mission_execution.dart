@@ -10,8 +10,9 @@ mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
     DateTime? evidenceDeadlineAt,
   }) => database.transaction(() async {
     await _acquireWrite(original.mission.id);
-    final current = (await findDetail(original.mission.id))!;
-    final saved = current.events.where((e) => e.id == commandId).firstOrNull;
+    final current = await findDetail(original.mission.id);
+    if (current == null) throw const ExecutionConflict('任务已不存在');
+    final saved = savedMakeup(current, commandId, evidenceDeadlineAt);
     if (saved != null) return saved;
     if (current.phase != MissionPhase.notStarted ||
         current.lastSequence != original.lastSequence ||
@@ -30,11 +31,10 @@ mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
       throw ArgumentError('现在补做需要确认新的材料截止时间');
     }
     final schedule = MissionScheduleRevision(
-      id: const Uuid().v5(Namespace.url.value, 'makeup:$commandId'),
+      id: makeupScheduleId(commandId),
       missionId: current.mission.id,
       revisionNumber: current.schedule.revisionNumber + 1,
-      scheduledDate:
-          calendarDate(local),
+      scheduledDate: calendarDate(local),
       timeZone: current.schedule.timeZone,
       plannedDurationMinutes: current.schedule.plannedDurationMinutes,
       evidenceDeadlineAt: deadline,
@@ -349,8 +349,7 @@ mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
           now,
           tz.getLocation(detail.schedule.timeZone),
         );
-        final today =
-            calendarDate(local);
+        final today = calendarDate(local);
         if (command.scheduleRevisionId != detail.schedule.id ||
             detail.schedule.scheduledDate.compareTo(today) > 0) {
           throw const ExecutionConflict('补记不能处理未来排期');
@@ -433,92 +432,76 @@ mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
       'optional': submitOptionalEvidence,
     },
     {'saved': true, 'reportId': report.id},
-    () => _reportExecution(
-      report,
-      expectedSequence: expectedSequence,
-      scheduleId: scheduleId,
-      result: result,
-      submitOptionalEvidence: submitOptionalEvidence,
-    ),
-  );
-
-  Future<void> _reportExecution(
-    UserExecutionReport report, {
-    required int expectedSequence,
-    required String scheduleId,
-    UserReportedResult? result,
-    bool? submitOptionalEvidence,
-  }) => database.transaction(() async {
-    await _acquireGlobalWrite();
-    final previous = await _support.rows(
-      'SELECT * FROM user_execution_reports WHERE id=?',
-      [report.id],
-    );
-    if (previous.isNotEmpty) {
-      final p = previous.single;
-      if (p['mission_id'] != report.missionId ||
-          p['occurrence_date'] != report.occurrenceDate ||
-          p['time_zone_id'] != report.timeZoneId ||
-          p['actual_start'] != report.actualStart?.millisecondsSinceEpoch ||
-          p['actual_end'] != report.actualEnd?.millisecondsSinceEpoch ||
-          p['basis'] != report.basis ||
-          p['supersedes_id'] != report.supersedesId) {
-        throw const EvidenceConflict('补记编号已用于不同内容');
-      }
-      return;
-    }
-    report.validate(clock().toUtc());
-    final detail = await findDetail(report.missionId);
-    if (detail == null ||
-        detail.lastSequence != expectedSequence ||
-        detail.schedule.id != scheduleId) {
-      throw const EvidenceConflict('任务已变化，请刷新后重试');
-    }
-    if (detail.phase == MissionPhase.cancelled) {
-      throw ArgumentError('已取消任务不改写执行结果');
-    }
-    // 更正当前替代链的尾项；时钟回拨不能把较早保存的旧声明重新选成最新。
-    final latest = detail.effectiveUserReport;
-    if (report.supersedesId != latest?.id) {
-      throw const EvidenceConflict('时间声明已被更正，请刷新');
-    }
-    final ended = detail.events.any((e) => e.type == ExecutionEventType.end);
-    if (!ended) {
-      if (result == null) throw ArgumentError('请明确完成或未执行的结果');
-      await execute(
-        ExecutionCommand(
-          id: 'report:${report.id}',
-          missionId: report.missionId,
-          expectedSequence: expectedSequence,
-          type: ExecutionEventType.end,
-          scheduleRevisionId: detail.events.isEmpty ? scheduleId : null,
-          isRetrospective: detail.events.isEmpty,
-          reason: detail.events.isEmpty ? report.basis : null,
-          userReportedResult: result,
-          submitOptionalEvidence: submitOptionalEvidence,
-          userReasonText: result == UserReportedResult.notCompleted
-              ? report.basis
-              : null,
-        ),
+    () async {
+      final previous = await _support.rows(
+        'SELECT * FROM user_execution_reports WHERE id=?',
+        [report.id],
       );
-    } else if (result != null &&
-        result != detail.events.last.userReportedResult) {
-      throw ArgumentError('时间更正不改写原完成报告');
-    }
-    await database
-        .into(database.userExecutionReports)
-        .insert(
-          UserExecutionReportsCompanion.insert(
-            id: report.id,
+      if (previous.isNotEmpty) {
+        final p = previous.single;
+        if (p['mission_id'] != report.missionId ||
+            p['occurrence_date'] != report.occurrenceDate ||
+            p['time_zone_id'] != report.timeZoneId ||
+            p['actual_start'] != report.actualStart?.millisecondsSinceEpoch ||
+            p['actual_end'] != report.actualEnd?.millisecondsSinceEpoch ||
+            p['basis'] != report.basis ||
+            p['supersedes_id'] != report.supersedesId) {
+          throw const EvidenceConflict('补记编号已用于不同内容');
+        }
+        return;
+      }
+      report.validate(clock().toUtc());
+      final detail = await findDetail(report.missionId);
+      if (detail == null ||
+          detail.lastSequence != expectedSequence ||
+          detail.schedule.id != scheduleId) {
+        throw const EvidenceConflict('任务已变化，请刷新后重试');
+      }
+      if (detail.phase == MissionPhase.cancelled) {
+        throw ArgumentError('已取消任务不改写执行结果');
+      }
+      // 更正当前替代链的尾项；时钟回拨不能把较早保存的旧声明重新选成最新。
+      final latest = detail.effectiveUserReport;
+      if (report.supersedesId != latest?.id) {
+        throw const EvidenceConflict('时间声明已被更正，请刷新');
+      }
+      final end = detail.endEvent;
+      if (end == null) {
+        if (result == null) throw ArgumentError('请明确完成或未执行的结果');
+        await execute(
+          ExecutionCommand(
+            id: 'report:${report.id}',
             missionId: report.missionId,
-            occurrenceDate: report.occurrenceDate,
-            timeZoneId: report.timeZoneId,
-            actualStart: Value(report.actualStart?.millisecondsSinceEpoch),
-            actualEnd: Value(report.actualEnd?.millisecondsSinceEpoch),
-            reportedAt: clock().toUtc().millisecondsSinceEpoch,
-            basis: report.basis,
-            supersedesId: Value(report.supersedesId),
+            expectedSequence: expectedSequence,
+            type: ExecutionEventType.end,
+            scheduleRevisionId: detail.events.isEmpty ? scheduleId : null,
+            isRetrospective: detail.events.isEmpty,
+            reason: detail.events.isEmpty ? report.basis : null,
+            userReportedResult: result,
+            submitOptionalEvidence: submitOptionalEvidence,
+            userReasonText: result == UserReportedResult.notCompleted
+                ? report.basis
+                : null,
           ),
         );
-  });
+      } else if (result != null && result != end.userReportedResult) {
+        throw ArgumentError('时间更正不改写原完成报告');
+      }
+      await database
+          .into(database.userExecutionReports)
+          .insert(
+            UserExecutionReportsCompanion.insert(
+              id: report.id,
+              missionId: report.missionId,
+              occurrenceDate: report.occurrenceDate,
+              timeZoneId: report.timeZoneId,
+              actualStart: Value(report.actualStart?.millisecondsSinceEpoch),
+              actualEnd: Value(report.actualEnd?.millisecondsSinceEpoch),
+              reportedAt: clock().toUtc().millisecondsSinceEpoch,
+              basis: report.basis,
+              supersedesId: Value(report.supersedesId),
+            ),
+          );
+    },
+  );
 }

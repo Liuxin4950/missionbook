@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import 'mission_service.dart';
@@ -45,10 +44,7 @@ Map<String, Object?> missionProjection(MissionDetail d, DateTime now) {
     'why': short(d.mission.why),
     'criteria': short(d.executionPlan.verificationCriteria),
     'lastSequence': d.lastSequence,
-    'measuredFocusSeconds':
-        d.events.any((e) => e.type == ExecutionEventType.start)
-        ? times.focus.inSeconds
-        : null,
+    'measuredFocusSeconds': d.hasStarted ? times.focus.inSeconds : null,
     'completion': d.completionReport == null
         ? null
         : {
@@ -205,6 +201,7 @@ class EvidenceDeadlineScheduler {
   final MissionService missions;
   final DateTime Function() now;
   final void Function(Object error)? onError;
+
   /// 材料截止进入临近窗口时回调一次；不修改任务事实。
   final void Function(String missionId, DateTime deadlineAt)? onNearDeadline;
   final Duration retryDelay; // 失败及异常快照的恢复间隔。
@@ -272,9 +269,10 @@ class EvidenceDeadlineScheduler {
         if (nearest == null || deadline.isBefore(nearest)) nearest = deadline;
         final remaining = deadline.difference(current);
         if (remaining > Duration.zero && remaining <= nearDeadlineWindow) {
-          final key =
-              '${detail.mission.id}:${deadline.millisecondsSinceEpoch}';
-          if (_nearNotified.add(key)) _notifyNearDeadline(detail.mission.id, deadline);
+          final key = '${detail.mission.id}:${deadline.millisecondsSinceEpoch}';
+          if (_nearNotified.add(key)) {
+            _notifyNearDeadline(detail.mission.id, deadline);
+          }
         } else if (remaining > nearDeadlineWindow) {
           final wake = deadline.subtract(nearDeadlineWindow);
           if (wakeAtWindow == null || wake.isBefore(wakeAtWindow)) {

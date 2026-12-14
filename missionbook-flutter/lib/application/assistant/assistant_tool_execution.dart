@@ -109,20 +109,20 @@ extension _AssistantToolExecution on AssistantTools {
         (result) => maintenanceOperationPage(result, 0),
       );
     }
+    final commandId = uuid.v5(Namespace.url.value, idempotencyKey);
     if (toolName == 'startMakeup') {
       final detail = await _missions.findDetail(
         missionId: input['missionId'] as String,
       );
-      return detail?.events.any(
-                (e) => e.id == uuid.v5(Namespace.url.value, idempotencyKey),
-              ) ==
-              true
-          ? ToolOutput.success(
-              jsonEncode({'saved': true, 'missionId': input['missionId']}),
-            )
-          : null;
+      final raw = input['evidenceDeadlineAt'] as String?;
+      final deadline = raw == null ? null : parseZonedInstant(raw, '材料截止时刻');
+      if (detail == null || savedMakeup(detail, commandId, deadline) == null) {
+        return null;
+      }
+      return ToolOutput.success(
+        jsonEncode({'saved': true, 'missionId': detail.mission.id}),
+      );
     }
-    final commandId = uuid.v5(Namespace.url.value, idempotencyKey);
     final receiptTarget = switch (toolName) {
       'saveRecord' => ('record_save', commandId),
       'setRecordOwnership' => ('record_ownership', input['recordId']),
@@ -332,8 +332,7 @@ extension _AssistantToolExecution on AssistantTools {
         );
       }
       final detail = await _missions.findDetail(missionId: raw);
-      if (detail == null ||
-          !detail.events.any((event) => event.type == ExecutionEventType.end)) {
+      if (detail == null || detail.endEvent == null) {
         throw ToolRejected(
           'planning_basis_stale',
           '任务 $raw 尚未结束，计划未保存；请重新读取后再提出计划',

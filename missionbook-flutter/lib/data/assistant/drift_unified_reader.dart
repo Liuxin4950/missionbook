@@ -1,6 +1,5 @@
 import '../../domain/calendar_date.dart';
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/entities/execution_entities.dart';
 import '../repositories/drift_repository_support.dart';
 import 'dart:convert';
 import '../../domain/entities/record_entities.dart';
@@ -466,15 +465,10 @@ class DriftUnifiedReader implements UnifiedReader {
     );
     // 按 goal/node 取全部任务：分页索引页会把第 21 个及以后任务的 END 事实漏掉。
     final byId = await _details(candidates);
-    final ended = {
+    final analyses = await recordRepository.analyses(AnalysisScope.mission, [
       for (final detail in byId.values)
-        for (final event in detail.events)
-          if (event.type == ExecutionEventType.end) detail.mission.id: event,
-    };
-    final analyses = await recordRepository.analyses(
-      AnalysisScope.mission,
-      ended.keys.toList(),
-    );
+        if (detail.endEvent != null) detail.mission.id,
+    ]);
     final start = windowStartDate ?? _today();
     final end = windowEndDate ?? _windowEnd(start);
     String boundedText(String? value, [int limit = 500]) =>
@@ -492,7 +486,7 @@ class DriftUnifiedReader implements UnifiedReader {
     };
     for (final detail in byId.values) {
       final id = detail.mission.id;
-      final endEvent = ended[id];
+      final endEvent = detail.endEvent;
       if (endEvent == null) {
         if (detail.phase != MissionPhase.cancelled &&
             detail.schedule.scheduledDate.compareTo(start) >= 0) {

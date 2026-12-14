@@ -1,3 +1,4 @@
+export '../calendar_date.dart' show validateScheduledDate;
 import '../rules/execution_event_rules.dart';
 import '../rules/mission_history_summary_rules.dart';
 import 'execution_entities.dart';
@@ -208,33 +209,6 @@ class MissionOwnershipInfo {
       path.every((node) => node.archivedAt == null);
   String get label =>
       [goal.title, ...path.map((node) => node.title)].join(' / ');
-}
-
-/// 检查排期日期的格式及年月日；无效时抛出 [ArgumentError]。
-///
-/// 创建和查询共用此规则。这里只验证日历日期，不查询时区或写入数据库。
-DateTime validateScheduledDate(String scheduledDate) {
-  final dateFormat = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-  if (scheduledDate.length != 10 || !dateFormat.hasMatch(scheduledDate)) {
-    throw ArgumentError('日期格式必须为 YYYY-MM-DD');
-  }
-
-  // 格式通过后再取出年月日，因此三个字符串都可以安全转换为整数。
-  final dateParts = scheduledDate.split('-');
-  final year = int.parse(dateParts[0]);
-  final month = int.parse(dateParts[1]);
-  final day = int.parse(dateParts[2]);
-
-  // 借用 UTC 日历核对年月日，避开设备本地时区的跳日与夏令时规则。
-  // 这里的 DateTime 只用于校验；保存和查询仍使用原来的日期字符串。
-  // DateTime 会把“2 月 30 日”顺延，因此还要分别比较三个日历字段。
-  final calendarDate = DateTime.utc(year, month, day);
-  if (calendarDate.year != year ||
-      calendarDate.month != month ||
-      calendarDate.day != day) {
-    throw ArgumentError('计划日期不存在');
-  }
-  return calendarDate;
 }
 
 /// 产品默认排期时区；表单、今天页、时间轴和助手上下文共用，避免各自写字面量。
@@ -508,17 +482,17 @@ class MissionDetail implements ScheduledMission {
     schedule,
   );
 
-  /// 用户报告“已完成”的那条 END 事件；没有报告完成时为 null。
-  ///
-  /// 每个任务最多一条 END（时间线核心保证），所以找到的第一条就是唯一一条。
-  /// 注意：这只是用户的完成自报，不代表材料已提交、验证通过或技能掌握。
-  late final ExecutionEvent? completionReport = completionReportOf(events);
+  // 时间线已在构造时校验。纯补记可只有 END，不能凭结束事实推断应用计时。
+  bool get hasStarted => events.firstOrNull?.type == ExecutionEventType.start;
+  ExecutionEvent? get endEvent =>
+      events.lastOrNull?.type == ExecutionEventType.end ? events.last : null;
 
-  /// 是否有 END 事件报告“已完成”。
-  ///
-  /// 全站“完成记录/完成日期”判定统一走这两个属性，页面不再各自
-  /// 重写“END 且 COMPLETED”的比较逻辑，防止口径分叉。
-  bool get endReportedCompleted => completionReport != null;
+  /// 用户自报完成不代表已提交材料或验证通过。
+  bool get endReportedCompleted =>
+      endEvent?.userReportedResult == UserReportedResult.completed;
+  ExecutionEvent? get completionReport =>
+      endReportedCompleted ? endEvent : null;
+
   // 每份不可变快照只经唯一核心推导一次；查询到新事实时创建新快照，阶段不写回库。
   @override
   final MissionPhase phase;

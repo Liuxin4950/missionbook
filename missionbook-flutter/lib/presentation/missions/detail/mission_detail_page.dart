@@ -516,10 +516,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                 const PopupMenuItem(value: 'refresh', child: Text('刷新任务')),
                 const PopupMenuItem(value: 'delete', child: Text('永久删除任务')),
                 const PopupMenuItem(value: 'archives', child: Text('查看撤销历史')),
-                if (_action?.detail.events.any(
-                      (e) => e.type == ExecutionEventType.end,
-                    ) ==
-                    true) ...[
+                if (_action?.detail.endEvent != null) ...[
                   const PopupMenuItem(
                     value: 'reset',
                     child: Text('撤销执行结果并重新安排'),
@@ -613,7 +610,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     final notStarted = detail.phase == MissionPhase.notStarted;
     final overdue = _isOverdue(detail);
     final showMakeup = overdue && RecordScope.maybeOf(context) != null;
-    final ended = detail.events.any((e) => e.type == ExecutionEventType.end);
+    final ended = detail.endEvent != null;
     final analysisSection = MissionReviewSection.forEndedMission(
       context,
       detail,

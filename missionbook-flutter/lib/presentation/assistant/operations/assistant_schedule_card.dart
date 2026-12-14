@@ -9,7 +9,6 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_schedule.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/mission_entities.dart';
 import '../../missions/shared/mission_display_widgets.dart';
 import '../../widgets/app_expansion.dart';
 
@@ -783,8 +782,7 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
                               lastDate: DateTime(9999, 12, 31),
                             );
                             if (selected != null && mounted) {
-                              _date.text =
-                                  calendarDate(selected);
+                              _date.text = calendarDate(selected);
                             }
                           },
                   ),

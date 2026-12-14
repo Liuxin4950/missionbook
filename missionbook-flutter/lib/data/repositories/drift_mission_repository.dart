@@ -6,7 +6,6 @@ import '../../domain/entities/mission_entities.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import 'drift_repository_support.dart';
 import '../../domain/entities/execution_entities.dart';
-import 'package:uuid/uuid.dart';
 import 'dart:convert';
 import 'drift_goal_repository.dart';
 import 'package:crypto/crypto.dart';
