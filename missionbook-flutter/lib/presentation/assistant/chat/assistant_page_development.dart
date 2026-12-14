@@ -46,12 +46,15 @@ extension _AssistantPageDevelopment on _AssistantPageState {
   Widget _buildDevelopmentNativeConversation() => Column(
     children: [
       Expanded(
-        child: DevelopmentModeView(
-          controller: _development,
-          scrollController: _developmentScroll,
-          onUsePrompt: _useDevelopmentPrompt,
-          onOpenSettings: _openSettings,
-          onPickWorkspace: _pickDevelopmentWorkspace,
+        child: NotificationListener<UserScrollNotification>(
+          onNotification: _developmentScroll.userScrolled,
+          child: DevelopmentModeView(
+            controller: _development,
+            scrollController: _developmentScroll,
+            onUsePrompt: _useDevelopmentPrompt,
+            onOpenSettings: _openSettings,
+            onPickWorkspace: _pickDevelopmentWorkspace,
+          ),
         ),
       ),
       if (_development.connected) ...[
@@ -225,24 +228,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       _developmentDraftSession = session;
       _developmentAttachments.clear();
       _loadDevelopmentDraft();
-      _developmentFollowOutput = true;
-      _scrollDevelopmentToBottom();
+      _developmentScroll.select(session);
     }
-    final structure = [
-      _development.connected,
-      _development.webReady,
-      _development.viewMode.wireName,
-      _development.currentSessionId,
-      _development.isRunning,
-      _development.pendingApprovals.length,
-      _development.transcript.items.map((item) => item.key).join(','),
-      _development.modelDisplayName,
-      _development.error,
-      _development.modelWarning,
-    ].join('|');
-    final changed = structure != _lastDevelopmentStructure;
-    _lastDevelopmentStructure = structure;
-    if (changed && _developmentFollowOutput) _scrollDevelopmentToBottom();
+    _developmentScroll.output(changed: false);
     _refresh();
   }
 
@@ -256,29 +244,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     }
   }
 
-  void _developmentScrollChanged() {
-    if (!mounted || !_developmentScroll.hasClients) return;
-    final position = _developmentScroll.position;
-    final atLatest = position.maxScrollExtent - position.pixels < 80;
-    if (atLatest != _developmentFollowOutput) {
-      _refresh(() => _developmentFollowOutput = atLatest);
-    }
-  }
-
-  void _scrollDevelopmentToBottom() {
-    if (_developmentScrollScheduled) return;
-    _developmentScrollScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _developmentScrollScheduled = false;
-      if (!mounted ||
-          !_developmentScroll.hasClients ||
-          !_developmentFollowOutput) {
-        return;
-      }
-      _developmentScroll.jumpTo(_developmentScroll.position.maxScrollExtent);
-    });
-  }
-
   void _useDevelopmentPrompt(String prompt) {
     _input.value = TextEditingValue(
       text: prompt,
@@ -290,8 +255,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
 
   void _afterDevelopmentSessionSwitch() {
     _loadDevelopmentDraft();
-    _developmentFollowOutput = true;
-    _scrollDevelopmentToBottom();
+    _developmentScroll.restore();
   }
 
   void _showDevelopmentError(Object error) {
@@ -494,7 +458,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     _input.clear();
     _refresh(() => _developmentAttachments.clear());
     _development.saveDraft('');
-    _developmentFollowOutput = true;
+    _developmentScroll.follow();
     try {
       await _development.send(text, attachments: attachments);
     } catch (_) {
@@ -510,7 +474,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         _refresh(() => _developmentAttachments.addAll(attachments));
       }
     }
-    if (mounted) _scrollDevelopmentToBottom();
+    if (mounted) _developmentScroll.output(changed: false);
   }
 
   Future<void> _openDevelopmentWorkbench() async {
@@ -526,7 +490,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     );
     if (mounted) {
       _loadDevelopmentDraft();
-      _scrollDevelopmentToBottom();
+      _developmentScroll.output(changed: false);
     }
   }
 

@@ -64,7 +64,10 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
 
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
-  final _scroll = ScrollController();
+  late final _scroll = AssistantOutputScroll(
+    () => setState(() {}),
+    reverse: true,
+  );
   _Fields _layout = {};
   _Fields _snapshot = {};
   _Fields _persona = {};
@@ -76,18 +79,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   bool _dragged = false;
   bool _closingTools = false;
   Timer? _closeToolsTimer;
-  bool _followOutput = true;
-  bool _hasNewOutput = false;
-  bool get _showJumpToLatest => AssistantOutputScroll.shouldShowJumpToLatest(
-    following: _followOutput,
-    hasNewOutput: _hasNewOutput,
-  );
-  String _outputVersion = '';
-  final _readingPositions =
-      <
-        String,
-        ({double offset, bool follow, bool hasNewOutput, String outputVersion})
-      >{};
   bool _focusAfterLayout = false;
   bool _draftConflict = false;
   Timer? _draftTimer;
@@ -147,7 +138,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           unawaited(_call('painted'));
-          if (_hasChat) _restoreOutputPosition();
+          if (_hasChat) _scroll.restore();
           if (_hasChat && _focusAfterLayout) {
             _focusAfterLayout = false;
             _inputFocus.requestFocus();
@@ -165,10 +156,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         setState(() => _error = call.arguments as String?);
       case 'reset':
         _draftTimer?.cancel();
-        _readingPositions.clear();
-        _outputVersion = '';
-        _followOutput = true;
-        _hasNewOutput = false;
+        _scroll.reset();
         setState(() {
           _snapshot = {};
           _preview = null;
@@ -190,29 +178,14 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     final changed =
         _key != data['key'] || _snapshot['generation'] != data['generation'];
     final outputVersion = _outputVersionFor(data);
-    final reading = changed ? _readingPositions[_text(data, 'key')] : null;
-    if (changed && _key.isNotEmpty && _scroll.hasClients) {
-      _readingPositions[_key] = (
-        offset: _scroll.offset,
-        follow: _followOutput,
-        hasNewOutput: _hasNewOutput,
-        outputVersion: _outputVersion,
-      );
-    }
-    var followOutput = changed ? reading?.follow ?? true : _followOutput;
-    var hasNewOutput = changed ? reading?.hasNewOutput ?? false : _hasNewOutput;
-    if (!followOutput &&
-        ((changed &&
-                reading != null &&
-                reading.outputVersion != outputVersion) ||
-            (!changed && _outputVersion != outputVersion))) {
-      hasNewOutput = true;
+    if (changed) {
+      _scroll.select(_text(data, 'key'), version: outputVersion);
+    } else {
+      _scroll.output(version: outputVersion);
     }
     final draft = _text(data, 'draft');
     setState(() {
       _snapshot = data;
-      _followOutput = followOutput;
-      _hasNewOutput = hasNewOutput;
       if (changed) {
         _draftTimer?.cancel();
         _preview = null;
@@ -234,21 +207,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       }
       _syncedDraft = draft;
     });
-    _outputVersion = outputVersion;
-    if (_key.isNotEmpty) {
-      final savedOffset = _readingPositions[_key]?.offset ?? 0;
-      _readingPositions[_key] = (
-        offset: changed
-            ? reading?.offset ?? 0
-            : _scroll.hasClients
-            ? _scroll.offset
-            : savedOffset,
-        follow: _followOutput,
-        hasNewOutput: _hasNewOutput,
-        outputVersion: _outputVersion,
-      );
-    }
-    if (changed || _followOutput) _restoreOutputPosition();
   }
 
   String _outputVersionFor(_Fields data) {
@@ -268,57 +226,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     final partial = _text(data, 'partial');
     final error = _text(data, 'error');
     return '$messages/$operations/${partial.length}:${partial.hashCode}/${error.length}:${error.hashCode}';
-  }
-
-  void _restoreOutputPosition() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_hasChat || !_scroll.hasClients) return;
-      final reading = _readingPositions[_key];
-      final double? target = _followOutput
-          ? _scroll.position.minScrollExtent
-          : reading?.offset
-                .clamp(
-                  _scroll.position.minScrollExtent,
-                  _scroll.position.maxScrollExtent,
-                )
-                .toDouble();
-      if (target != null && (_scroll.offset - target).abs() > 0.5) {
-        _scroll.jumpTo(target);
-      }
-    });
-  }
-
-  void _jumpToLatest() {
-    if (!mounted) return;
-    setState(() {
-      _followOutput = true;
-      _hasNewOutput = false;
-    });
-    if (_key.isNotEmpty) {
-      _readingPositions[_key] = (
-        offset: _scroll.hasClients ? _scroll.position.minScrollExtent : 0,
-        follow: true,
-        hasNewOutput: false,
-        outputVersion: _outputVersion,
-      );
-    }
-    if (_scroll.hasClients) {
-      _scroll.animateTo(
-        _scroll.position.minScrollExtent,
-        duration: AppMotion.quick,
-        curve: AppMotion.curve,
-      );
-    }
-  }
-
-  void _applyOutputFollowState({
-    required bool following,
-    required bool hasNewOutput,
-  }) {
-    setState(() {
-      _followOutput = following;
-      _hasNewOutput = hasNewOutput;
-    });
   }
 
   Future<void> _call(String name, [Object? args]) async {

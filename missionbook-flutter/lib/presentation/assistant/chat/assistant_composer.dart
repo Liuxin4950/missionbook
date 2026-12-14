@@ -454,12 +454,8 @@ extension _AssistantComposer on _AssistantPageState {
     }
     widget.controller.saveDraft(_draftSession, _input.text);
     _recordingVoice = false;
-    _followOutput = true;
-    _hasNewOutput = false;
+    _scroll.follow(animateIn: context);
     await widget.controller.sendDraft();
-    if (mounted && _followOutput) {
-      _scrollToBottom();
-    }
   }
 
   Future<void> _toggleVoice() => _startVoiceFor(busy: widget.controller.isBusy);

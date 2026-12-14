@@ -181,28 +181,7 @@ class _WindowsOverlayChat extends StatelessWidget {
         ),
     ];
     return NotificationListener<UserScrollNotification>(
-      onNotification: (event) {
-        if (AssistantOutputScroll.isUserScroll(event)) {
-          final atLatest = AssistantOutputScroll.isAtLatest(event.metrics);
-          final hasNewOutput = atLatest ? false : host._hasNewOutput;
-          if (host._followOutput != atLatest ||
-              host._hasNewOutput != hasNewOutput) {
-            host._applyOutputFollowState(
-              following: atLatest,
-              hasNewOutput: hasNewOutput,
-            );
-          }
-          if (host._key.isNotEmpty) {
-            host._readingPositions[host._key] = (
-              offset: event.metrics.pixels,
-              follow: atLatest,
-              hasNewOutput: hasNewOutput,
-              outputVersion: host._outputVersion,
-            );
-          }
-        }
-        return false;
-      },
+      onNotification: host._scroll.userScrolled,
       child: Stack(
         children: [
           SelectionArea(
@@ -219,7 +198,7 @@ class _WindowsOverlayChat extends StatelessWidget {
               itemCount: content.length,
             ),
           ),
-          if (host._showJumpToLatest)
+          if (host._scroll.showJump)
             Positioned(
               right: AppMetrics.spaceSm,
               bottom: AppMetrics.spaceSm,
@@ -228,7 +207,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                 child: _circleAction(
                   label: '回到最新消息',
                   icon: Icons.south_rounded,
-                  action: host._jumpToLatest,
+                  action: () => host._scroll.follow(animateIn: context),
                 ),
               ),
             ),
@@ -557,8 +536,7 @@ class _WindowsOverlayChat extends StatelessWidget {
         host._draftTimer?.cancel();
         if (host._draftSaving case final pending?) await pending;
         if (!host.mounted || host._draftConflict) return;
-        host._followOutput = true;
-        host._hasNewOutput = false;
+        host._scroll.follow();
         final state = await host._workspace('send', {
           'previous': host._syncedDraft,
           'text': host._input.text,

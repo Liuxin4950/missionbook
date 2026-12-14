@@ -10,21 +10,161 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/proactive_inbox.dart';
 
-abstract final class AssistantOutputScroll {
-  static const latestThreshold = 24.0;
+/// 聊天列表共享阅读位置。每帧最多执行一次定位，用户离开末尾后暂停跟随。
+class AssistantOutputScroll extends ScrollController {
+  AssistantOutputScroll(
+    this.onChanged, {
+    this.reverse = false,
+    this.threshold = 24,
+  }) : super(keepScrollOffset: false);
 
-  static bool isAtLatest(ScrollMetrics metrics, {bool reverse = true}) {
-    final latest = reverse ? metrics.minScrollExtent : metrics.maxScrollExtent;
-    return (metrics.pixels - latest).abs() <= latestThreshold;
+  final VoidCallback onChanged;
+  final bool reverse;
+  final double threshold;
+  final _positions =
+      <String?, ({double offset, bool unread, String? version})>{};
+  String? _key;
+  String? _version;
+  bool _following = true;
+  bool _unread = false;
+  bool _scheduled = false;
+  bool _disposed = false;
+  double? _restore;
+  bool get showJump => !_following && _unread;
+
+  double _latest(ScrollMetrics m) =>
+      reverse ? m.minScrollExtent : m.maxScrollExtent;
+  bool _atLatest(ScrollMetrics m) => (m.pixels - _latest(m)).abs() <= threshold;
+
+  void reset() {
+    _positions.clear();
+    _key = _version = null;
+    _following = true;
+    _unread = false;
+    _restore = null;
   }
 
-  static bool shouldShowJumpToLatest({
-    required bool following,
-    required bool hasNewOutput,
-  }) => !following && hasNewOutput;
+  void select(String? key, {String? version}) {
+    if (_following) {
+      _positions.remove(_key);
+    } else {
+      _positions[_key] = (
+        offset:
+            _restore ?? (hasClients ? offset : _positions[_key]?.offset ?? 0),
+        unread: _unread,
+        version: _version,
+      );
+    }
+    _key = key;
+    _version = version;
+    final saved = _positions[key];
+    _following = saved == null;
+    _unread = saved != null && (saved.unread || saved.version != version);
+    _restore = saved?.offset;
+    restore();
+  }
 
-  static bool isUserScroll(ScrollNotification notification) =>
-      notification.depth == 0 && notification is UserScrollNotification;
+  @override
+  void detach(ScrollPosition position) {
+    if (!_following && _restore == null && position.hasPixels) {
+      _positions[_key] = (
+        offset: position.pixels,
+        unread: _unread,
+        version: _version,
+      );
+    }
+    super.detach(position);
+  }
+
+  void restore() {
+    if (!_following) _restore ??= _positions[_key]?.offset;
+    _schedule();
+  }
+
+  void output({bool changed = true, String? version}) {
+    if (version != null) {
+      changed = version != _version;
+      _version = version;
+    }
+    if (_following) {
+      _schedule();
+    } else if (changed && !_unread) {
+      _unread = true;
+      onChanged();
+    }
+  }
+
+  bool userScrolled(UserScrollNotification event) {
+    if (event.depth != 0) return false;
+    final visible = showJump;
+    _restore = null;
+    _following = _atLatest(event.metrics);
+    if (_following) {
+      _unread = false;
+      _positions.remove(_key);
+    } else {
+      _positions[_key] = (
+        offset: event.metrics.pixels,
+        unread: _unread,
+        version: _version,
+      );
+    }
+    if (visible != showJump) onChanged();
+    return false;
+  }
+
+  void expansionChanged(bool expanded) {
+    if (expanded) {
+      _following = false;
+      _restore = null;
+      return;
+    }
+    final key = _key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed && key == _key && hasClients && _atLatest(position)) {
+        follow();
+      }
+    });
+  }
+
+  void follow({BuildContext? animateIn}) {
+    final visible = showJump;
+    _following = true;
+    _unread = false;
+    _restore = null;
+    _positions.remove(_key);
+    if (visible) onChanged();
+    _schedule(animateIn);
+  }
+
+  void _schedule([BuildContext? animateIn]) {
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (_disposed || !hasClients || (!_following && _restore == null)) return;
+      final p = position;
+      final target = _following
+          ? _latest(p)
+          : _restore!.clamp(p.minScrollExtent, p.maxScrollExtent).toDouble();
+      _restore = null;
+      if ((p.pixels - target).abs() < 0.5) return;
+      if (animateIn != null &&
+          animateIn.mounted &&
+          _following &&
+          !MediaQuery.disableAnimationsOf(animateIn)) {
+        p.animateTo(target, duration: AppMotion.quick, curve: AppMotion.curve);
+      } else {
+        p.jumpTo(target);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 }
 
 String assistantReasoningLabel(ReasoningEffort effort) => switch (effort) {

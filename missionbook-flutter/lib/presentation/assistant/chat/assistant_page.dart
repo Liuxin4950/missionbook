@@ -83,57 +83,22 @@ class _AssistantPageState extends State<AssistantPage> {
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
   final _sidebarSearch = TextEditingController();
-  final _scroll = ScrollController(keepScrollOffset: false);
+  late final _scroll = AssistantOutputScroll(_refresh);
   String? _draftSession;
-  bool _followOutput = true;
-  bool _hasNewOutput = false;
-  bool get _showJumpToLatest => AssistantOutputScroll.shouldShowJumpToLatest(
-    following: _followOutput,
-    hasNewOutput: _hasNewOutput,
-  );
-  bool _scrollScheduled = false;
   bool _developmentModeSelected = false;
   bool _sidebarCollapsed = false;
   late final DevelopmentModeController _development = widget.development;
-  final _developmentScroll = ScrollController();
+  late final _developmentScroll = AssistantOutputScroll(
+    _refresh,
+    threshold: 80,
+  );
   final _developmentWebController = DevelopmentWebSurfaceController();
   String? _developmentWebMountedUrl;
   String? _developmentDraftSession;
-  String _lastDevelopmentStructure = '';
-  bool _developmentFollowOutput = true;
-  bool _developmentScrollScheduled = false;
-  final _readingPositions =
-      <String?, ({double offset, bool follow, bool hasNewOutput})>{};
   SessionActivity? _lastActivity;
   late int _lastOutputRevision;
 
   late int _lastChromeSignature;
-
-  void _pauseFollowing() {
-    if (_followOutput && mounted) {
-      setState(() {
-        _followOutput = false;
-      });
-    }
-  }
-
-  void _resumeFollowingIfAtLatest() {
-    if (_followOutput || !mounted) {
-      return;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _followOutput || !_scroll.hasClients) {
-        return;
-      }
-      if (!AssistantOutputScroll.isAtLatest(_scroll.position, reverse: false)) {
-        return;
-      }
-      setState(() {
-        _followOutput = true;
-        _hasNewOutput = false;
-      });
-    });
-  }
 
   static const _contentWidth = AppLayout.assistantPaneMaxWidth;
   static const _overlayCompactHeight = 440.0;
@@ -154,13 +119,7 @@ class _AssistantPageState extends State<AssistantPage> {
     final id = widget.controller.draftKey;
     final sessionChanged = id != _draftSession;
     if (sessionChanged) {
-      if (_scroll.hasClients) {
-        _readingPositions[_draftSession] = (
-          offset: _scroll.offset,
-          follow: _followOutput,
-          hasNewOutput: _hasNewOutput,
-        );
-      }
+      _scroll.select(id);
       if (_recordingVoice) {
         unawaited(_cancelVoiceInput());
       }
@@ -168,41 +127,14 @@ class _AssistantPageState extends State<AssistantPage> {
       _voiceInputError = null;
       _input.text = widget.controller.draftFor(id);
       _attachments = widget.controller.attachmentsFor(id);
-      final reading = _readingPositions[id];
-      _followOutput = reading?.follow ?? true;
-      _hasNewOutput = reading?.hasNewOutput ?? false;
-      if (!_followOutput && reading != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted ||
-              widget.controller.draftKey != id ||
-              !_scroll.hasClients) {
-            return;
-          }
-          _scroll.jumpTo(
-            reading.offset
-                .clamp(
-                  _scroll.position.minScrollExtent,
-                  _scroll.position.maxScrollExtent,
-                )
-                .toDouble(),
-          );
-        });
-      }
     }
     final outputStructure = widget.controller.outputRevision;
     final outputChanged =
         !sessionChanged && outputStructure != _lastOutputRevision;
     _lastOutputRevision = outputStructure;
     _lastActivity = widget.controller.activity;
-    if (outputChanged && !_followOutput && !_hasNewOutput) {
-      setState(() {
-        _hasNewOutput = true;
-      });
-    }
     _syncDraft();
-    if (_followOutput) {
-      _scrollToBottom(animate: false);
-    }
+    _scroll.output(changed: outputChanged);
     _syncChrome();
   }
 
@@ -269,21 +201,17 @@ class _AssistantPageState extends State<AssistantPage> {
     final activity = widget.controller.activity;
     final previous = _lastActivity;
     _lastActivity = activity;
-    if (_followOutput) {
-      _scrollToBottom(animate: false);
-    } else if (!_hasNewOutput &&
-        widget.controller.draftKey == _draftSession &&
-        previous != null &&
-        ((activity.text != previous.text && activity.text.isNotEmpty) ||
-            (activity.thinking != previous.thinking &&
-                activity.thinking.isNotEmpty) ||
-            (activity.toolName != previous.toolName &&
-                activity.toolName != null) ||
-            activity.attempt > previous.attempt)) {
-      setState(() {
-        _hasNewOutput = true;
-      });
-    }
+    _scroll.output(
+      changed:
+          widget.controller.draftKey == _draftSession &&
+          previous != null &&
+          ((activity.text != previous.text && activity.text.isNotEmpty) ||
+              (activity.thinking != previous.thinking &&
+                  activity.thinking.isNotEmpty) ||
+              (activity.toolName != previous.toolName &&
+                  activity.toolName != null) ||
+              activity.attempt > previous.attempt),
+    );
   }
 
   @override
@@ -297,7 +225,7 @@ class _AssistantPageState extends State<AssistantPage> {
     widget.controller.liveActivity.addListener(_liveActivityChanged);
     _development.addListener(_developmentChanged);
     _development.updateModelConfig(widget.controller.providerCatalog);
-    _developmentScroll.addListener(_developmentScrollChanged);
+    _scroll.select(_draftSession);
     _input.text = widget.initialText ?? widget.controller.draft;
     if (widget.initialText != null) {
       widget.controller.saveDraft(_draftSession, _input.text);
@@ -395,7 +323,6 @@ class _AssistantPageState extends State<AssistantPage> {
       _development.saveDraft(_input.text);
     }
     _development.removeListener(_developmentChanged);
-    _developmentScroll.removeListener(_developmentScrollChanged);
     _developmentWebController.dispose();
     _developmentScroll.dispose();
     if (_recordingVoice && _voiceDraftBefore != null) {
@@ -1012,8 +939,7 @@ class _AssistantPageState extends State<AssistantPage> {
         _developmentDraftSession = _development.currentSessionId;
         _loadDevelopmentDraft();
         _development.updateModelConfig(widget.controller.providerCatalog);
-        _developmentFollowOutput = true;
-        _lastDevelopmentStructure = '';
+        _developmentScroll.select(_developmentDraftSession);
       } else {
         _developmentAttachments.clear();
         _draftSession = widget.controller.draftKey;
@@ -1030,9 +956,9 @@ class _AssistantPageState extends State<AssistantPage> {
       unawaited(
         _development.activate(config: widget.controller.providerCatalog),
       );
-      _scrollDevelopmentToBottom();
+      _developmentScroll.restore();
     } else {
-      _scrollToBottom(animate: false);
+      _scroll.select(_draftSession);
     }
   }
 
@@ -1554,36 +1480,11 @@ class _AssistantPageState extends State<AssistantPage> {
     }
     return NotificationListener<AssistantExpansionNotification>(
       onNotification: (notification) {
-        if (notification.expanded) {
-          _pauseFollowing();
-        } else {
-          _resumeFollowingIfAtLatest();
-        }
+        _scroll.expansionChanged(notification.expanded);
         return false;
       },
       child: NotificationListener<UserScrollNotification>(
-        onNotification: (notification) {
-          if (AssistantOutputScroll.isUserScroll(notification) &&
-              _scroll.hasClients) {
-            final atLatest = AssistantOutputScroll.isAtLatest(
-              notification.metrics,
-              reverse: false,
-            );
-            final hasNewOutput = atLatest ? false : _hasNewOutput;
-            if (_followOutput != atLatest || _hasNewOutput != hasNewOutput) {
-              setState(() {
-                _followOutput = atLatest;
-                _hasNewOutput = hasNewOutput;
-              });
-            }
-            _readingPositions[_draftSession] = (
-              offset: notification.metrics.pixels,
-              follow: atLatest,
-              hasNewOutput: hasNewOutput,
-            );
-          }
-          return false;
-        },
+        onNotification: _scroll.userScrolled,
         child: Stack(
           children: [
             SelectionArea(
@@ -1610,7 +1511,7 @@ class _AssistantPageState extends State<AssistantPage> {
                     entries[index].builder(context),
               ),
             ),
-            if (_showJumpToLatest)
+            if (_scroll.showJump)
               Positioned(
                 right: padding,
                 bottom: AppMetrics.spaceMd,
@@ -1620,7 +1521,7 @@ class _AssistantPageState extends State<AssistantPage> {
                   child: IconButton.filledTonal(
                     key: const Key('assistant-jump-to-latest'),
                     tooltip: '回到最新消息',
-                    onPressed: _jumpToLatest,
+                    onPressed: () => _scroll.follow(animateIn: context),
                     icon: const Icon(Icons.south_rounded),
                   ),
                 ),
@@ -1629,44 +1530,6 @@ class _AssistantPageState extends State<AssistantPage> {
         ),
       ),
     );
-  }
-
-  void _jumpToLatest() {
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _followOutput = true;
-      _hasNewOutput = false;
-    });
-    _scrollToBottom();
-  }
-
-  void _scrollToBottom({bool animate = true}) {
-    if (_scrollScheduled) {
-      return;
-    }
-    _scrollScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollScheduled = false;
-      if (!mounted || !_scroll.hasClients || !_followOutput) {
-        return;
-      }
-      final position = _scroll.position;
-      final target = position.maxScrollExtent;
-      if ((position.pixels - target).abs() < 0.5) {
-        return;
-      }
-      if (!animate || MediaQuery.disableAnimationsOf(context)) {
-        position.jumpTo(target);
-      } else {
-        _scroll.animateTo(
-          target,
-          duration: AppMotion.quick,
-          curve: AppMotion.curve,
-        );
-      }
-    });
   }
 
   void _usePrompt(String prompt) {
