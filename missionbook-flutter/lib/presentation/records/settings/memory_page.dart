@@ -67,7 +67,7 @@ class _MemoryPageState extends State<MemoryPage> {
     if (!mounted) return;
     setState(() {
       if (reset) _offset = 0;
-      _data = RecordScope.maybeOf(context)!.memory!.query(
+      _data = RecordScope.maybeOf(context)!.memory!.queryMemory(
         offset: _offset,
         goalId: _goalId,
         includeExpired: _showExpired,
@@ -132,7 +132,9 @@ class _MemoryPageState extends State<MemoryPage> {
     if (!yes || !mounted) return;
     setState(() => _error = null);
     try {
-      await RecordScope.maybeOf(context)!.memory!.forget(entry['id'] as String);
+      await RecordScope.maybeOf(
+        context,
+      )!.memory!.forgetMemory(entry['id'] as String);
       if (mounted) load();
     } catch (error) {
       if (mounted) {
@@ -682,7 +684,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
       _error = null;
     });
     try {
-      await RecordScope.maybeOf(context)!.memory!.save({
+      await RecordScope.maybeOf(context)!.memory!.saveMemory({
         'id': widget.entry?['id'] ?? _id,
         'goalId': widget.entry?['goal_id'],
         'content': _content.text.trim(),

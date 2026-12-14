@@ -1,7 +1,7 @@
 import '../../domain/rules/mission_edit.dart';
 import '../errors/user_error_message.dart';
 import '../../domain/entities/mission_entities.dart';
-import '../memory/memory_service.dart';
+import '../../domain/repositories/repositories.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -45,7 +45,7 @@ class AssistantTools {
     required GoalService goals,
     required AssistantCallResolver resolveCall,
     List<AgentTool> extraTools = const [],
-    MemoryService? memory,
+    MemoryRepository? memory,
     String Function()? userStatement,
     DateTime Function()? clock,
     String timeZone = defaultScheduleTimeZone,
@@ -78,7 +78,7 @@ class AssistantTools {
     }
   }
   final UnifiedReader _unifiedReader;
-  final MemoryService? _memory;
+  final MemoryRepository? _memory;
   // 本轮最后一条真实用户消息；END 依据逐字校验用，与 contextTools 同一来源。
   final String Function() _userStatement;
   static const _offsetSchema = {

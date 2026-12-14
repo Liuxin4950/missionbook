@@ -49,8 +49,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     with AutomaticKeepAliveClientMixin<MissionEvidenceSection> {
   late MissionDetail _detail;
   late bool _expanded;
-  final _drafts = <EvidenceDraft>[];
-  final _controllers = <String, TextEditingController>{};
+  final _drafts = <EvidenceDraft, TextEditingController>{};
   final _images = <String, Future<Uint8List>>{};
   final _formalKey = GlobalKey<FormalEvidenceSectionState>();
   EvidenceSubmission? _pending;
@@ -118,7 +117,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     _imageError = null;
     try {
       // 提前完成存储恢复；之后用户点击“添加图片”即可直接打开系统选择器。
-      await widget.service.initializeEvidenceImages();
+      await widget.service.attachments.initialize();
       if (mounted) setState(() => _imagesReady = true);
     } catch (error) {
       if (mounted) {
@@ -139,65 +138,38 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     return _confirmDiscard(leave: true);
   }
 
-  void _addText([ContentType type = ContentType.text]) {
-    final draft = widget.service.createTextEvidence('', type: type);
+  void _addText([ContentType type = ContentType.text]) =>
+      _addDraft(widget.service.createTextEvidence('', type: type));
+
+  void _addDraft(EvidenceDraft draft) {
     setState(() {
-      _drafts.add(draft);
-      _controllers[draft.id] = TextEditingController();
+      _drafts[draft] = TextEditingController(text: draft.content);
+      _cameraOpen = false;
       _error = null;
     });
   }
 
-  Future<void> _addImage() async {
+  Future<void> _addAttachment({bool file = false}) async {
+    final service = widget.service;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       // 等待系统选择、真实解码与私有副本准备完成，再把相对引用放入草稿。
-      final draft = await widget.service.pickEvidenceImage(_detail.mission.id);
+      final draft = await service.pickEvidence(_detail.mission.id, file: file);
       if (!mounted) {
-        if (draft != null) await widget.service.discardEvidenceDrafts([draft]);
+        if (draft != null) await service.attachments.discard([draft]);
         return;
       }
-      if (draft != null) {
-        setState(() {
-          _drafts.add(draft);
-          _controllers[draft.id] = TextEditingController(text: draft.content);
-        });
-      }
+      if (draft != null) _addDraft(draft);
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = userErrorMessage(error, fallback: '图片添加失败，请重新选择'),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _addFile() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final draft = await widget.service.pickEvidenceFile(_detail.mission.id);
-      if (!mounted) {
-        if (draft != null) await widget.service.discardEvidenceDrafts([draft]);
-        return;
-      }
-      if (draft != null) {
-        setState(() {
-          _drafts.add(draft);
-          _controllers[draft.id] = TextEditingController();
-        });
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () => _error = userErrorMessage(error, fallback: '文件添加失败，请重新选择'),
+          () => _error = userErrorMessage(
+            error,
+            fallback: file ? '文件添加失败，请重新选择' : '图片添加失败，请重新选择',
+          ),
         );
       }
     } finally {
@@ -206,35 +178,26 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
   }
 
   Future<void> _confirmCameraImage(Uint8List bytes, DateTime capturedAt) async {
-    final draft = await widget.service.prepareEvidenceCameraImage(
+    final service = widget.service;
+    final draft = await service.prepareEvidenceCameraImage(
       _detail.mission.id,
       bytes,
       capturedAt: capturedAt,
     );
     if (!mounted) {
-      await widget.service.discardEvidenceDrafts([draft]);
+      await service.attachments.discard([draft]);
       return;
     }
-    setState(() {
-      _drafts.add(draft);
-      _controllers[draft.id] = TextEditingController();
-      _cameraOpen = false;
-    });
-  }
-
-  void _updateContent(String id, String content) {
-    final index = _drafts.indexWhere((draft) => draft.id == id);
-    if (index >= 0) _drafts[index] = _drafts[index].copyWithContent(content);
+    _addDraft(draft);
   }
 
   Future<void> _remove(EvidenceDraft draft) async {
     setState(() => _busy = true);
     try {
-      await widget.service.discardEvidenceDrafts([draft]);
+      await widget.service.attachments.discard([draft]);
       if (!mounted) return;
       setState(() {
-        _drafts.removeWhere((item) => item.id == draft.id);
-        _controllers.remove(draft.id)?.dispose();
+        _drafts.remove(draft)?.dispose();
       });
     } catch (error) {
       if (mounted) {
@@ -246,22 +209,12 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
   }
 
   void _clearDrafts() {
-    for (final controller in _controllers.values) {
+    for (final controller in _drafts.values) {
       controller.dispose();
     }
-    _controllers.clear();
     _drafts.clear();
     _cameraOpen = false;
     _pending = null;
-  }
-
-  EvidenceDraft _draftWithCurrentInput(EvidenceDraft draft) {
-    final text = _controllers[draft.id]?.text ?? draft.content;
-    if ((draft.type == ContentType.image || draft.type == ContentType.file) &&
-        (text?.trim().isEmpty ?? true)) {
-      return draft.copyWithContent(null); // 没填写图片说明时保持“未提供”。
-    }
-    return draft.copyWithContent(text);
   }
 
   Future<void> _submit() async {
@@ -276,7 +229,10 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
         detail: _detail,
         // Controller 是输入的当前值；辅助输入可能直接更新它而不触发 onChanged。
         // 只在首次提交时读取，结果未知后的重试仍使用已固定的 _pending。
-        items: [for (final draft in _drafts) _draftWithCurrentInput(draft)],
+        items: [
+          for (final entry in _drafts.entries)
+            entry.key.withEditorText(entry.value.text),
+        ],
       );
       final result = await widget.service.submitEvidence(_pending!);
       if (!mounted) return;
@@ -363,7 +319,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     _confirming = false;
     if (!mounted || !confirmed) return false;
     try {
-      await widget.service.discardEvidenceDrafts(List.of(_drafts));
+      await widget.service.attachments.discard(_drafts.keys);
       if (!mounted) return false;
       setState(_clearDrafts);
       return true;
@@ -396,7 +352,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
       // 先等用户决定正式保存；写入失败时草稿仍然保留。
       await widget.service.skipOptionalEvidence(_detail.mission.id);
       try {
-        await widget.service.discardEvidenceDrafts(List.of(_drafts));
+        await widget.service.attachments.discard(_drafts.keys);
         if (mounted) setState(_clearDrafts);
       } catch (error) {
         if (mounted) setState(() => _error = '任务已结束，草稿副本清理失败，可稍后明确丢弃。');
@@ -428,7 +384,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     // Future 按键缓存，输入说明或重绘时不重新读取图片文件。
     final image = _images.putIfAbsent(
       key,
-      () => widget.service.readEvidenceImage(key),
+      () => widget.service.attachments.read(key),
     );
     return AttachmentImageLoader(
       future: image,
@@ -450,9 +406,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
   );
   @override
   void dispose() {
-    for (final controller in _controllers.values) {
-      controller.dispose();
-    }
+    _clearDrafts();
     // 非正常销毁不猜测保存结果，也不删除文件；下次启动按正式引用安全清理。
     super.dispose();
   }
@@ -552,7 +506,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
               const SizedBox(height: AppMetrics.spaceLg),
               const Text('草稿（未提交）'),
               const SizedBox(height: AppMetrics.spaceMd),
-              for (final draft in _drafts) ...[
+              for (final draft in _drafts.keys) ...[
                 Row(
                   children: [
                     Expanded(
@@ -581,7 +535,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                   explicitChildNodes: true,
                   child: TextField(
                     key: Key('evidence-content-${draft.id}'),
-                    controller: _controllers[draft.id],
+                    controller: _drafts[draft],
                     enabled: !_locked && _canSubmit,
                     minLines: draft.attachmentStorageKey == null ? 3 : 1,
                     maxLines: draft.attachmentStorageKey == null ? 10 : 4,
@@ -593,7 +547,6 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                           : '附件说明（选填）',
                       alignLabelWithHint: true,
                     ),
-                    onChanged: (value) => _updateContent(draft.id, value),
                   ),
                 ),
                 const SizedBox(height: AppMetrics.spaceXl),
@@ -627,13 +580,17 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                     ),
                     OutlinedButton.icon(
                       key: const Key('evidence-add-image'),
-                      onPressed: _locked || !_imagesReady ? null : _addImage,
+                      onPressed: _locked || !_imagesReady
+                          ? null
+                          : _addAttachment,
                       icon: const Icon(Icons.add_photo_alternate_outlined),
                       label: Text(_preparingImages ? '图片准备中' : '添加图片'),
                     ),
                     OutlinedButton.icon(
                       key: const Key('evidence-add-file'),
-                      onPressed: _locked || !_imagesReady ? null : _addFile,
+                      onPressed: _locked || !_imagesReady
+                          ? null
+                          : () => _addAttachment(file: true),
                       icon: const Icon(Icons.attach_file_rounded),
                       label: const Text('添加文件'),
                     ),
@@ -655,13 +612,16 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                   onConfirmed: _confirmCameraImage,
                   onChooseFile: () {
                     setState(() => _cameraOpen = false);
-                    unawaited(_addImage());
+                    unawaited(_addAttachment());
                   },
                   onCancel: () => setState(() => _cameraOpen = false),
                 ),
               ],
               if (_imageError != null) ...[
-                Text(_imageError!, style: TextStyle(color: context.appColors.error)),
+                Text(
+                  _imageError!,
+                  style: TextStyle(color: context.appColors.error),
+                ),
                 const SizedBox(height: AppMetrics.spaceSm),
                 OutlinedButton(
                   onPressed: _prepareImages,
@@ -706,7 +666,10 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
               const SizedBox(height: AppMetrics.spaceMd),
               Semantics(
                 liveRegion: true,
-                child: Text(_error!, style: TextStyle(color: context.appColors.error)),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: context.appColors.error),
+                ),
               ),
               OutlinedButton(
                 onPressed: _busy ? null : _readLatest,

@@ -122,7 +122,7 @@ class _AssistantModelGateway {
       run: (registry, token) async {
         final blocks = <ContentBlock>[TextBlock(text: prompt)];
         if (imageKey != null) {
-          final bytes = await _controller._missions.readEvidenceImage(imageKey);
+          final bytes = await _controller._missions.attachments.read(imageKey);
           token.throwIfCancelled();
           blocks.add(
             ImageBlock(

@@ -348,26 +348,12 @@ class MissionService {
   });
 
   /// 为任务材料选择附件并绑定修正身份。
-  Future<void> initializeEvidenceImages() => attachments.initialize();
-
-  Future<EvidenceDraft?> pickEvidenceImage(
+  Future<EvidenceDraft?> pickEvidence(
     String missionId, {
+    required bool file,
     String? supersedesEvidenceId,
   }) async {
-    final content = await attachments.pickImage(missionId);
-    return content == null
-        ? null
-        : EvidenceDraft.fromContent(
-            content,
-            supersedesEvidenceId: supersedesEvidenceId,
-          );
-  }
-
-  Future<EvidenceDraft?> pickEvidenceFile(
-    String missionId, {
-    String? supersedesEvidenceId,
-  }) async {
-    final content = await attachments.pickFile(missionId);
+    final content = await attachments.pick(missionId, file: file);
     return content == null
         ? null
         : EvidenceDraft.fromContent(
@@ -383,10 +369,6 @@ class MissionService {
   }) async => EvidenceDraft.fromContent(
     await attachments.captureImage(missionId, bytes, capturedAt: capturedAt),
   );
-
-  Future<Uint8List> readEvidenceImage(String key) => attachments.read(key);
-  Future<void> discardEvidenceDrafts(List<EvidenceDraft> items) =>
-      attachments.discard(items);
 
   EvidenceSubmission prepareEvidenceSubmission({
     required MissionDetail detail,

@@ -109,7 +109,7 @@ const memoryVersionFields = [
   'goal_id',
 ];
 
-/// 记忆维护独立于生活记录，页面与 AI 通过 MemoryService 共用此事务入口。
+/// 记忆维护独立于生活记录，页面与 AI 共用此事务入口。
 abstract interface class MemoryRepository {
   /// 更正、墓碑与已到期条目的事实版本；使用统计与新增不会使旧回答失效。
   Future<String> contextRevision();
@@ -331,7 +331,7 @@ abstract interface class MissionEvidenceRepository {
 
 /// 独立记录的内容与归属入口；任务材料保存自己的快照。
 /// 执行报告由任务命令保存，长期记忆由 MemoryRepository 保存。
-abstract interface class RecordRepository {
+abstract interface class RecordRepository implements RecordReader {
   /// 删除来源记录；已经提交的任务材料继续保留。
   Future<void> deleteRecord(String id);
 
@@ -351,6 +351,16 @@ abstract interface class RecordRepository {
     String? operationId,
   });
 
+  /// 对照编辑时读取的正文更正；并发变化拒绝覆盖。
+  Future<void> updateRecordContent(
+    String id,
+    String? expectedContent,
+    String? content,
+  );
+}
+
+/// 页面和助手只能通过此接口查询记录，写入由 RecordService 协调。
+abstract interface class RecordReader {
   /// 页面和助手共用有界记录投影，正文可按需分段。
   Future<RecordPage> readRecords({
     String? id,
@@ -365,12 +375,6 @@ abstract interface class RecordRepository {
 
   Future<RecordDraft> readDraft(String id);
 
-  /// 对照编辑时读取的正文更正；并发变化拒绝覆盖。
-  Future<void> updateRecordContent(
-    String id,
-    String? expectedContent,
-    String? content,
-  );
   Future<Map<String, Object?>> analysis(AnalysisScope scope, String id);
   Future<Map<String, Object?>> associationChoices(
     String kind, {

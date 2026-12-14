@@ -179,7 +179,7 @@ extension _AssistantToolExecution on AssistantTools {
       if (toolName == 'manageMemory' && _memory != null) {
         return ToolOutput.success(
           jsonEncode(
-            await _memory.operation(
+            await _memory.memoryOperation(
               sessionId: receiptTarget.$2 as String,
               operationId: commandId,
             ),

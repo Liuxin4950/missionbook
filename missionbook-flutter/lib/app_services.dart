@@ -65,9 +65,9 @@ class _AppServices {
       _database,
       materials: repository,
     );
-    _memory = MemoryService(DriftMemoryRepository(_database));
+    _memory = DriftMemoryRepository(_database);
     _usage = AppUsageService(createAppUsageRepository());
-    _records = RecordService(recordRepository, _missionService, _attachments);
+    _records = RecordService(recordRepository, _missionService);
     final analysisStore = DriftAnalysisStore(_database);
     _web = WebService(
       settings: const SecureWebSettings(),
@@ -177,7 +177,7 @@ class _AppServices {
   late final MissionBookApi? _cloudApi;
   late final MissionSyncService? _missionSync;
   late final GoalService _goalService;
-  late final MemoryService _memory;
+  late final MemoryRepository _memory;
   late final AppUsageService _usage;
   late final RecordService _records;
   late final WebService _web;

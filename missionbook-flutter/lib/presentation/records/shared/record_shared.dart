@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../application/analysis/analysis_service.dart';
 import '../../../application/goals/goal_service.dart';
-import '../../../application/memory/memory_service.dart';
+import '../../../domain/repositories/repositories.dart';
 import '../../../application/records/record_service.dart';
 import '../../../application/web/web_service.dart';
 import '../../../domain/entities/record_entities.dart';
@@ -20,7 +20,7 @@ class RecordScope extends InheritedWidget {
     required super.child,
   });
   final RecordService service;
-  final MemoryService? memory;
+  final MemoryRepository? memory;
   final AnalysisService analysis;
   final WebService? web;
   final GoalService? goals;
@@ -48,7 +48,7 @@ class _MaterialRecordSourceState extends State<MaterialRecordSource> {
   void _load() {
     final service = RecordScope.maybeOf(context)?.service;
     if (service != null) {
-      setState(() => _source = service.readRecords(id: widget.recordId));
+      setState(() => _source = service.reader.readRecords(id: widget.recordId));
     }
   }
 
@@ -57,7 +57,7 @@ class _MaterialRecordSourceState extends State<MaterialRecordSource> {
     super.didChangeDependencies();
     _source ??= RecordScope.maybeOf(
       context,
-    )?.service.readRecords(id: widget.recordId);
+    )?.service.reader.readRecords(id: widget.recordId);
   }
 
   @override

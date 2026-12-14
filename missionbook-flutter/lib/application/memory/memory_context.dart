@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import '../missions/mission_service.dart';
-import 'memory_service.dart';
+import '../../domain/repositories/repositories.dart';
 
 /// 本轮注入的记忆与原因；供后续用户控制面展示，不参与事实判断。
 class MemoryContextResult {
@@ -21,7 +21,7 @@ class MemoryContextResult {
 /// 五层数据装配成稳定、目标、话题与观察块：纯读、按 token 预算截断、失败返回空块。
 class MemoryContextAssembler {
   MemoryContextAssembler({required this.memory, this.missions});
-  final MemoryService memory;
+  final MemoryRepository memory;
   final MissionService? missions;
 
   static const tokenBudget = 800;
@@ -41,38 +41,23 @@ class MemoryContextAssembler {
     try {
       final revision = await memory.contextRevision();
       final keyword = topic?.trim() ?? '';
-      // 空目标键只匹配全局行，避免其他目标挤满稳定块的有界候选。
-      final stableResult = await memory.query(
-        goalId: '',
-        limit: 12,
-        candidateLimit: 12,
+      final scope = goalId ?? '';
+      final identities = await _candidates(
         layer: 'identity',
         certainty: 'stated',
+        limit: 12,
       );
-      final semanticResult = await memory.query(
-        goalId: '',
-        limit: candidateLimit,
-        candidateLimit: candidateLimit,
+      final semantics = await _candidates(
         layer: 'semantic',
         certainty: 'stated',
       );
-      final goalResult = goalId == null
-          ? const <String, Object?>{'items': <Map<String, Object?>>[]}
-          : await memory.query(
-              goalId: goalId,
-              limit: candidateLimit,
-              candidateLimit: candidateLimit,
-            );
-      final observationResult = await memory.query(
-        goalId: goalId ?? '',
-        limit: candidateLimit,
-        candidateLimit: candidateLimit,
+      final goalItems = goalId == null
+          ? const <Map<String, Object?>>[]
+          : await _candidates(goalId: goalId);
+      final observationItems = await _candidates(
+        goalId: scope,
         certainty: 'unverified',
       );
-      final identities = (stableResult['items'] as List)
-          .cast<Map<String, Object?>>();
-      final semantics = (semanticResult['items'] as List)
-          .cast<Map<String, Object?>>();
       // 交错供给，避免身份候选长期占满稳定预算、语义事实再次饿死。
       final items = <Map<String, Object?>>[
         for (
@@ -84,19 +69,24 @@ class MemoryContextAssembler {
           if (index < semantics.length) semantics[index],
         ],
       ];
-      final goalItems = (goalResult['items'] as List)
-          .cast<Map<String, Object?>>();
-      final observationItems = (observationResult['items'] as List)
-          .cast<Map<String, Object?>>();
       final used = <String>{};
       final injected = <Map<String, Object?>>[];
       final blocks = <String, Object?>{};
+      // 预留省略标记，按未取整权重累计，避免每次都编码整个上下文。
+      var remaining = tokenBudget * 10 - _weight('{"omitted":true}');
       var omitted = false;
+      bool reserve(String block, bool first, int weight) {
+        final extra = weight + _weight(first ? ',"$block":[]' : ',');
+        if (extra > remaining) return false;
+        remaining -= extra;
+        return true;
+      }
+
       bool inScope(Map<String, Object?> item) =>
           item['goal_id'] == null ||
           (goalId != null && item['goal_id'] == goalId);
 
-      List<Map<String, Object?>> fill(
+      void fill(
         Iterable<Map<String, Object?>> candidates,
         int budget,
         String block,
@@ -107,18 +97,9 @@ class MemoryContextAssembler {
         for (final item in candidates) {
           if (!inScope(item) || used.contains(item['id'])) continue;
           final entry = _entry(item);
-          final cost = estimateTokens(jsonEncode(entry)) + 1;
-          if (spent + cost > budget) {
-            omitted = true;
-            continue;
-          }
-          final proposed = {
-            ...blocks,
-            block: [...out, entry],
-            // 始终预留省略标记，后续块不会使已接受的条目超预算。
-            'omitted': true,
-          };
-          if (estimateTokens(jsonEncode(proposed)) > tokenBudget) {
+          final weight = _weight(jsonEncode(entry));
+          final cost = (weight + 9) ~/ 10 + 1;
+          if (spent + cost > budget || !reserve(block, out.isEmpty, weight)) {
             omitted = true;
             continue;
           }
@@ -134,37 +115,26 @@ class MemoryContextAssembler {
             'reason': reason,
           });
         }
-        return out;
       }
 
       bool confirmed(Map<String, Object?> item) =>
           item['certainty'] == 'stated' && item['layer'] != 'observation';
-      final episodes = await memory.episodes(
-        goalId: goalId ?? '',
+      final episodes = await memory.memoryEpisodes(
+        goalId: scope,
         search: keyword,
-        limit: 20,
       );
-      final procedures = await memory.procedures(
-        goalId: goalId ?? '',
+      final procedures = await memory.memoryProcedures(
+        goalId: scope,
         search: keyword,
-        limit: 20,
       );
-      final derived = {
-        for (final item in [...episodes, ...procedures]) item['id']: item,
-      };
-      // 话题块直接用检索入口，并补齐流程步骤，避免去重后丢失派生字段。
       final topicItems = keyword.isEmpty
           ? const <Map<String, Object?>>[]
-          : ((await memory.query(
-                      search: keyword,
-                      goalId: goalId ?? '',
-                      limit: candidateLimit,
-                      candidateLimit: candidateLimit,
-                    ))['items']
-                    as List)
-                .cast<Map<String, Object?>>();
-      // 先消耗话题命中，再供给每轮可用的全局事实，避免无关事实挤掉命中。
-      if (keyword.isNotEmpty) {
+          : await _candidates(goalId: scope, search: keyword);
+      // 话题优先，补齐派生字段后再按编号去重。
+      if (topicItems.isNotEmpty) {
+        final derived = {
+          for (final item in episodes.followedBy(procedures)) item['id']: item,
+        };
         fill(
           topicItems
               .where(confirmed)
@@ -227,26 +197,25 @@ class MemoryContextAssembler {
         'unverified',
         'unverified_observation',
       );
-      final brief = <Map<String, Object?>>[];
       if (goalId != null) {
+        final brief = <Map<String, Object?>>[];
+        var available = goalBriefTokenBudget * 10 - _weight('[]');
         for (final entry in await _brief(goalId)) {
-          final proposed = [...brief, entry];
-          if (brief.length >= briefMissionLimit ||
-              estimateTokens(jsonEncode(proposed)) > goalBriefTokenBudget ||
-              estimateTokens(
-                    jsonEncode({
-                      ...blocks,
-                      'goalBrief': proposed,
-                      'omitted': true,
-                    }),
-                  ) >
-                  tokenBudget) {
+          if (brief.length >= briefMissionLimit) {
+            omitted = true;
+            break;
+          }
+          final weight = _weight(jsonEncode(entry));
+          final cost = weight + (brief.isEmpty ? 0 : _weight(','));
+          if (cost > available ||
+              !reserve('goalBrief', brief.isEmpty, weight)) {
             omitted = true;
             continue;
           }
+          available -= cost;
           brief.add(entry);
-          blocks['goalBrief'] = brief;
         }
+        if (brief.isNotEmpty) blocks['goalBrief'] = brief;
       }
       if (revision != await memory.contextRevision()) {
         return const MemoryContextResult('', [], warning: readWarning);
@@ -263,6 +232,26 @@ class MemoryContextAssembler {
     } catch (_) {
       return const MemoryContextResult('', [], warning: readWarning);
     }
+  }
+
+  // 空目标只取全局候选，装配阶段不加载来源正文。
+  Future<List<Map<String, Object?>>> _candidates({
+    String goalId = '',
+    String? layer,
+    String? certainty,
+    String? search,
+    int limit = candidateLimit,
+  }) async {
+    final page = await memory.queryMemory(
+      goalId: goalId,
+      layer: layer,
+      certainty: certainty,
+      search: search,
+      limit: limit,
+      candidateLimit: limit,
+      includeSourceText: false,
+    );
+    return (page['items'] as List).cast<Map<String, Object?>>();
   }
 
   /// 目标 brief 只读任务事实；findForGoal 不触发材料截止补算或其他写入。
@@ -288,7 +277,7 @@ class MemoryContextAssembler {
 
   static Map<String, Object?> _entry(Map<String, Object?> item) {
     final content = item['content'] as String;
-    final runes = content.runes.toList();
+    final runes = content.runes.take(entryMaxRunes + 1).toList();
     final truncated = runes.length > entryMaxRunes;
     return {
       'id': item['id'],
@@ -310,7 +299,9 @@ class MemoryContextAssembler {
   }
 
   /// 与装配预算一致的加权估算，包含 JSON 结构、中文及非 BMP 字符。
-  static int estimateTokens(String value) {
+  static int estimateTokens(String value) => (_weight(value) + 9) ~/ 10;
+
+  static int _weight(String value) {
     var weight = 0;
     for (final rune in value.runes) {
       weight += rune < 128
@@ -321,6 +312,6 @@ class MemoryContextAssembler {
           ? 30
           : 15;
     }
-    return (weight + 9) ~/ 10;
+    return weight;
   }
 }

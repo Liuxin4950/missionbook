@@ -430,7 +430,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                               if (evidence['type'] == 'IMAGE')
                                 AttachmentImageLoader(
                                   future: widget.missionService
-                                      .readEvidenceImage(
+                                      .attachments.read(
                                         evidence['attachment_storage_key']
                                             as String,
                                       ),

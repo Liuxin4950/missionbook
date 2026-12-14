@@ -98,7 +98,7 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
     if (_preparingAttachments) return;
     _preparingAttachments = true;
     try {
-      await widget.service.initializeEvidenceImages();
+      await widget.service.attachments.initialize();
       if (mounted) setState(() => _attachmentsReady = true);
     } catch (error) {
       if (mounted) {
@@ -143,7 +143,7 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
     _confirming = false;
     if (!mounted || !accepted) return false;
     try {
-      await widget.service.discardEvidenceDrafts([_draft!]);
+      await widget.service.attachments.discard([_draft!]);
       if (!mounted) return false;
       setState(_clearDraft);
       return true;
@@ -184,30 +184,24 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
       _busy = true;
       _error = null;
     });
+    final service = widget.service;
     try {
-      final picked = original.type == ContentType.image
-          ? await widget.service.pickEvidenceImage(
-              _detail.mission.id,
-              supersedesEvidenceId: original.id,
-            )
-          : await widget.service.pickEvidenceFile(
-              _detail.mission.id,
-              supersedesEvidenceId: original.id,
-            );
+      final picked = await service.pickEvidence(
+        _detail.mission.id,
+        file: original.type != ContentType.image,
+        supersedesEvidenceId: original.id,
+      );
       if (!mounted) {
         if (picked != null) {
-          await widget.service.discardEvidenceDrafts([picked]);
+          await service.attachments.discard([picked]);
         }
         return;
       }
       if (picked == null) return;
-      final content = _content?.text;
       setState(() {
-        _draft = picked.copyWithContent(
-          content == null || content.trim().isEmpty ? null : content,
-        );
+        _draft = picked;
       });
-      await widget.service.discardEvidenceDrafts([previous]);
+      await service.attachments.discard([previous]);
     } catch (error) {
       if (mounted) {
         setState(
@@ -229,12 +223,7 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
       _pending ??= widget.service.prepareEvidenceCorrection(
         detail: _detail,
         original: _original!,
-        draft: _draft!.copyWithContent(
-          _draft!.attachmentStorageKey != null &&
-                  (_content?.text.trim().isEmpty ?? true)
-              ? null
-              : _content?.text,
-        ),
+        draft: _draft!.withEditorText(_content?.text),
       );
       await widget.service.correctEvidence(_pending!);
       if (!mounted) return;
@@ -302,7 +291,7 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
   Widget _image(String key, String name) {
     final future = _images.putIfAbsent(
       key,
-      () => widget.service.readEvidenceImage(key),
+      () => widget.service.attachments.read(key),
     );
     return AttachmentImageLoader(
       future: future,
@@ -318,7 +307,7 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
     final key = item.attachmentStorageKey!;
     final future = _images.putIfAbsent(
       key,
-      () => widget.service.readEvidenceImage(key),
+      () => widget.service.attachments.read(key),
     );
     return FutureBuilder<Uint8List>(
       future: future,

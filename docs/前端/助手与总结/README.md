@@ -15,7 +15,7 @@
 
 - **负责**：助手对话主流程（上下文组装 → 模型请求 → 工具执行 → 会话提交 → 记忆/总结）、主动规划与提醒编排、长期记忆的存取与注入、开发模式（DSH）会话与工作台、助手设置与模型目录。
 - **不负责**：任务/目标/记录的领域规则与事务持久（属 `mission`/`goal`/`record` 服务）、模型协议编解码与 Agent 主循环、会话日志的 SQLite 细节（属 `data/` 层）。
-- **边界**：应用层（`application/assistant`）装配 `agent_core` 的 `AgentRuntime`/`AgentSession`，所有业务写入统一调用 `MissionService`/`GoalService`/`RecordService`，不由模型直接改库；记忆与总结分别走 `MemoryService` 与 `AnalysisService`；`agent_core` 与 `dsh_client` 两本地内核包详见[智能体内核](../智能体内核/README.md)。
+- **边界**：应用层（`application/assistant`）装配 `agent_core` 的 `AgentRuntime`/`AgentSession`，所有业务写入统一调用 `MissionService`/`GoalService`/`RecordService`，不由模型直接改库；记忆与总结分别走 `MemoryRepository` 与 `AnalysisService`；`agent_core` 与 `dsh_client` 两本地内核包详见[智能体内核](../智能体内核/README.md)。
 - **涉及端**：Flutter 移动端/桌面端，另含 Windows 悬浮小窗；后端为本地 SQLite（Drift）。
 
 ## 文件地图
@@ -70,7 +70,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| [memory_service.dart](../../../missionbook-flutter/lib/application/memory/memory_service.dart) | `MemoryService` 仓储门面、`MemoryUsageRecorder` 注入计数、抽取开关接口 |
+| [memory_service.dart](../../../missionbook-flutter/lib/application/memory/memory_service.dart) | `MemoryUsageRecorder` 注入计数、抽取开关接口 |
 | [memory_context.dart](../../../missionbook-flutter/lib/application/memory/memory_context.dart) | `MemoryContextAssembler` 五层记忆按 token 预算装配注入块 |
 | [analysis_service.dart](../../../missionbook-flutter/lib/application/analysis/analysis_service.dart) | 分层自动总结队列：任务/目标/记忆抽取/反思考 |
 | [analysis_preferences.dart](../../../missionbook-flutter/lib/application/analysis/analysis_preferences.dart) | 自动总结层级偏好 |

@@ -68,7 +68,7 @@ class _RecordsPageState extends State<RecordsPage> {
 
   void _load() {
     setState(() {
-      _data = service.readRecords(
+      _data = service.reader.readRecords(
         goalId: widget.goalId,
         nodeId: widget.nodeId,
         missionId: widget.missionId,

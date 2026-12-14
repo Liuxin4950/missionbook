@@ -2,6 +2,7 @@ import 'assistant_ports.dart';
 import 'assistant_model_catalog.dart';
 import '../errors/user_error_message.dart';
 import '../memory/memory_context.dart';
+import '../../domain/repositories/repositories.dart';
 import '../memory/memory_service.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -185,7 +186,7 @@ class AssistantController extends ChangeNotifier {
     required MissionService missions,
     required GoalService goals,
     RecordService? records,
-    MemoryService? memory,
+    MemoryRepository? memory,
     AnalysisStore? analysis,
     required UnifiedReader unifiedReader,
     WebService? web,

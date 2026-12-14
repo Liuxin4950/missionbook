@@ -16,7 +16,7 @@ class _RelatedRecordsEntryState extends State<RelatedRecordsEntry> {
   StreamSubscription<void>? _changes;
 
   void _load() {
-    _records = _service?.readRecords(
+    _records = _service?.reader.readRecords(
       goalId: widget.goalId,
       nodeId: widget.nodeId,
     );
@@ -159,7 +159,7 @@ class _RecordImage extends StatefulWidget {
 
 class _RecordImageState extends State<_RecordImage> {
   late Future<Uint8List> _image;
-  Future<Uint8List> _read() => widget.service.readAttachment(widget.storageKey);
+  Future<Uint8List> _read() => widget.service.attachments.read(widget.storageKey);
 
   @override
   void initState() {
@@ -208,7 +208,7 @@ class _DailyRecordsStripState extends State<DailyRecordsStrip> {
       setState(() {
         _data = RecordScope.maybeOf(
           context,
-        )?.service.readRecords(date: widget.date);
+        )?.service.reader.readRecords(date: widget.date);
       });
     }
   }

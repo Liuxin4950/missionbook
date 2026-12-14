@@ -548,8 +548,8 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
     final future =
         _thumbnails.remove(key) ??
         () async {
-          await widget.service.initializeEvidenceImages();
-          return widget.service.readEvidenceImage(key);
+          await widget.service.attachments.initialize();
+          return widget.service.attachments.read(key);
         }();
     _thumbnails[key] = future;
     while (_thumbnails.length > 36) {

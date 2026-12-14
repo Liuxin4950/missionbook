@@ -61,7 +61,7 @@ main() → bootstrapMissionBook
 
 _AppServices 构造（单工作区装配，按依赖序）：
   AppDatabase → Drift 仓储 → AttachmentCoordinator/MissionService/GoalService/RecordService
-  /MemoryService/AppUsageService/WebService/MissionSyncService
+  /MemoryRepository/AppUsageService/WebService/MissionSyncService
   → AssistantController(+DevelopmentModeController) → AnalysisService → ProactiveOrchestrator
   → AssistantVoiceController → 平台: TodayWidgetBridge / AssistantWorkspaceBridge → orchestrator.start()
 

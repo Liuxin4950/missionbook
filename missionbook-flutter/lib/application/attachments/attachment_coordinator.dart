@@ -54,52 +54,41 @@ class AttachmentCoordinator {
     }
   }
 
-  Future<ContentDraft?> pickImage(String ownerId) async {
+  Future<RecordDraft?> pick(String ownerId, {required bool file}) async {
     await initialize();
-    final prepared = await _store.pickAndPrepare(ownerId);
+    final prepared = file
+        ? await _store.pickFileAndPrepare(ownerId)
+        : await _store.pickAndPrepare(ownerId);
     if (prepared == null) return null;
-    _preparedKeys.add(prepared.storageKey);
-    return ContentDraft(
-      id: _uuid.v4(),
-      type: ContentType.image,
-      source: ContentSource.fileSystem,
-      attachmentStorageKey: prepared.storageKey,
-      attachmentFileName: prepared.fileName,
-      attachmentMimeType: prepared.mimeType,
-    );
+    return _draft(prepared, file ? ContentType.file : ContentType.image);
   }
 
-  Future<ContentDraft?> pickFile(String ownerId) async {
-    await initialize();
-    final prepared = await _store.pickFileAndPrepare(ownerId);
-    if (prepared == null) return null;
-    _preparedKeys.add(prepared.storageKey);
-    return ContentDraft(
-      id: _uuid.v4(),
-      type: ContentType.file,
-      source: ContentSource.fileSystem,
-      attachmentStorageKey: prepared.storageKey,
-      attachmentFileName: prepared.fileName,
-      attachmentMimeType: prepared.mimeType,
-    );
-  }
-
-  Future<ContentDraft> captureImage(
+  Future<RecordDraft> captureImage(
     String ownerId,
     Uint8List bytes, {
     required DateTime capturedAt,
   }) async {
     await initialize();
     final prepared = await _store.prepareCapturedImage(ownerId, bytes);
+    return _draft(prepared, ContentType.image, capturedAt: capturedAt);
+  }
+
+  RecordDraft _draft(
+    PreparedAttachment prepared,
+    ContentType type, {
+    DateTime? capturedAt,
+  }) {
     _preparedKeys.add(prepared.storageKey);
-    return ContentDraft(
+    return RecordDraft(
       id: _uuid.v4(),
-      type: ContentType.image,
-      source: ContentSource.camera,
+      type: type,
+      source: capturedAt == null
+          ? ContentSource.fileSystem
+          : ContentSource.camera,
       attachmentStorageKey: prepared.storageKey,
       attachmentFileName: prepared.fileName,
       attachmentMimeType: prepared.mimeType,
-      capturedAt: capturedAt.toUtc(),
+      capturedAt: capturedAt?.toUtc(),
     );
   }
 
@@ -123,16 +112,21 @@ class AttachmentCoordinator {
     }
   }
 
-  Future<void> discard(Iterable<ContentDraft> items) => synchronized(() async {
-    final referenced = await _referencedKeys();
-    for (final item in items) {
-      final key = item.attachmentStorageKey;
-      if (key != null &&
-          _preparedKeys.contains(key) &&
-          !referenced.contains(key)) {
+  Future<void> discard(Iterable<ContentDraft> items) {
+    // 入队时固定本批附件，页面可能在查询期间释放草稿。
+    final keys = items
+        .map((item) => item.attachmentStorageKey)
+        .whereType<String>()
+        .toSet();
+    if (keys.isEmpty) return Future.value();
+    return synchronized(() async {
+      keys.retainAll(_preparedKeys);
+      if (keys.isEmpty) return;
+      keys.removeAll(await _referencedKeys());
+      for (final key in keys) {
         await _store.delete(key);
         _preparedKeys.remove(key);
       }
-    }
-  });
+    });
+  }
 }

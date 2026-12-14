@@ -64,40 +64,24 @@ class _RecordEditorState extends State<RecordEditor> {
     await _pick();
   }
 
-  Future<void> _pick({bool file = false}) async {
-    setState(() => _busy = true);
-    try {
-      await service.initializeAttachments();
-      final draft = file
-          ? await service.pickFile(_id)
-          : await service.pickImage(_id);
-      if (draft != null) {
-        if (!mounted) {
-          await service.discardDrafts([draft]);
-          return;
-        }
-        final old = _attachment;
-        setState(() => _setAttachment(draft));
-        if (old != null) await service.discardDrafts([old]);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(
-          () => _error = userErrorMessage(e, fallback: '记录未保存，请检查输入后重试'),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  Future<void> _pick({bool file = false}) =>
+      _replaceAttachment(service.attachments.pick(_id, file: file));
 
-  Future<void> _capture(Uint8List bytes, DateTime at) async {
+  Future<void> _capture(Uint8List bytes, DateTime at) => _replaceAttachment(
+    service.attachments.captureImage(_id, bytes, capturedAt: at),
+    camera: true,
+  );
+
+  Future<void> _replaceAttachment(
+    Future<RecordDraft?> pending, {
+    bool camera = false,
+  }) async {
     setState(() => _busy = true);
     try {
-      await service.initializeAttachments();
-      final draft = await service.captureImage(_id, bytes, capturedAt: at);
+      final draft = await pending;
+      if (draft == null) return;
       if (!mounted) {
-        await service.discardDrafts([draft]);
+        await service.attachments.discard([draft]);
         return;
       }
       final old = _attachment;
@@ -105,14 +89,14 @@ class _RecordEditorState extends State<RecordEditor> {
         _setAttachment(draft);
         _camera = false;
       });
-      if (old != null) await service.discardDrafts([old]);
+      if (old != null) await service.attachments.discard([old]);
     } catch (e) {
       if (mounted) {
         setState(
           () => _error = userErrorMessage(e, fallback: '记录未保存，请检查输入后重试'),
         );
       }
-      rethrow;
+      if (camera) rethrow;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -190,7 +174,7 @@ class _RecordEditorState extends State<RecordEditor> {
         draft != null &&
             draft.type == ContentType.image &&
             draft.attachmentStorageKey != null
-        ? service.readAttachment(draft.attachmentStorageKey!)
+        ? service.attachments.read(draft.attachmentStorageKey!)
         : null;
   }
 
@@ -199,7 +183,7 @@ class _RecordEditorState extends State<RecordEditor> {
     if (attachment == null || _busy) return;
     setState(() => _setAttachment(null));
     try {
-      await service.discardDrafts([attachment]);
+      await service.attachments.discard([attachment]);
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -303,7 +287,7 @@ class _RecordEditorState extends State<RecordEditor> {
             onRetry: () => setState(() {
               _attachmentImage = RecordScope.maybeOf(
                 context,
-              )!.service.readAttachment(attachment.attachmentStorageKey!);
+              )!.service.attachments.read(attachment.attachmentStorageKey!);
             }),
           ),
         ],
@@ -414,7 +398,7 @@ class _RecordEditorState extends State<RecordEditor> {
   @override
   void dispose() {
     if (!_saved && _attachment != null) {
-      unawaited(service.discardDrafts([_attachment!]));
+      unawaited(service.attachments.discard([_attachment!]));
     }
     _text.dispose();
     super.dispose();

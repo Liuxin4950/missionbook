@@ -3,7 +3,7 @@ import 'application/missions/mission_schedulers.dart';
 import 'application/lifecycle/close_resources.dart';
 import 'application/errors/user_error_message.dart';
 import 'data/repositories/drift_memory_repository.dart';
-import 'application/memory/memory_service.dart';
+import 'domain/repositories/repositories.dart';
 import 'application/usage/app_usage_service.dart';
 import 'data/usage/app_usage_platform.dart';
 import 'application/records/record_service.dart';
@@ -347,7 +347,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   AssistantController get _assistant => widget.services._assistant;
   DevelopmentModeController get _development => widget.services._development;
   RecordService get _records => widget.services._records;
-  MemoryService get _memory => widget.services._memory;
+  MemoryRepository get _memory => widget.services._memory;
   AnalysisService get _analysis => widget.services._analysis;
   WebService get _web => widget.services._web;
   AssistantVoiceController get _assistantVoice =>
@@ -389,7 +389,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     _backupService = ManagedBackupService(
       exporter: DatabaseBackupService(
         database: _database,
-        readAttachment: _missionService.readEvidenceImage,
+        readAttachment: _missionService.attachments.read,
         attachments: attachments,
         localResources: localResources,
         development: DevelopmentBackupExporter(),

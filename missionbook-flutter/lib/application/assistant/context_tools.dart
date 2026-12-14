@@ -1,4 +1,5 @@
 import '../../domain/entities/record_entities.dart';
+import '../../domain/repositories/repositories.dart';
 import '../memory/memory_service.dart';
 import 'assistant_ports.dart';
 import '../../domain/entities/mission_entities.dart';
@@ -17,7 +18,7 @@ import '../../domain/entities/app_usage.dart';
 List<AgentTool> contextTools({
   required RecordService records,
   required MissionService missions,
-  required MemoryService memory,
+  required MemoryRepository memory,
   required AnalysisStore analysis,
   required AnalysisModel analyze,
   required WebService web,
@@ -108,7 +109,7 @@ List<AgentTool> contextTools({
         'imageQuestion': s('需要查看单张原图时的具体问题'),
       },
       (i, c) async {
-        final page = await records.readRecords(
+        final page = await records.reader.readRecords(
           id: i['record'] as String?,
           goalId: i['goalId'] as String?,
           nodeId: i['nodeId'] as String?,
@@ -332,7 +333,7 @@ List<AgentTool> contextTools({
       },
       (i, c) async {
         if (c.sessionId == null) throw ArgumentError('记忆查询需要当前会话');
-        final page = await memory.select(
+        final page = await memory.selectMemory(
           sessionId: c.sessionId!,
           selectionId: 'memory-selection:${commandId(c)}',
           goalId: i['goalId'] as String?,
@@ -378,7 +379,7 @@ List<AgentTool> contextTools({
             );
           }
         }
-        return memory.operation(
+        return memory.memoryOperation(
           sessionId: c.sessionId!,
           operationId: operationId,
           offset: offset,
@@ -495,7 +496,7 @@ List<AgentTool> contextTools({
         final expiresAt = i['expiresAt'] == null
             ? (version?['expires_at'])
             : instant(i['expiresAt'] as String, '记忆期限').millisecondsSinceEpoch;
-        return memory.save(
+        return memory.saveMemory(
           {
             'id': id,
             'expectedVersion': ?version,

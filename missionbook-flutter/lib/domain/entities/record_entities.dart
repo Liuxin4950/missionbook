@@ -39,19 +39,6 @@ class RecordDraft extends ContentDraft {
     super.capturedAt,
   });
 
-  /// 附件选择器只提供内容；记录保存时不继承材料修正身份。
-  RecordDraft.fromContent(ContentDraft value)
-    : super(
-        id: value.id,
-        type: value.type,
-        source: value.source,
-        content: value.content,
-        attachmentStorageKey: value.attachmentStorageKey,
-        attachmentFileName: value.attachmentFileName,
-        attachmentMimeType: value.attachmentMimeType,
-        capturedAt: value.capturedAt,
-      );
-
   /// 更新正文或附件说明，保留草稿身份和附件。
   RecordDraft copyWithContent(String? content) => RecordDraft(
     id: id,
@@ -144,6 +131,14 @@ class EvidenceDraft extends ContentDraft {
         supersedesEvidenceId: supersedesEvidenceId,
       );
   final String? supersedesEvidenceId; // 修正指向旧正式材料；首次提交为空。
+
+  /// 附件说明留空时保存为 null，纯文本内容交给提交规则校验。
+  EvidenceDraft withEditorText(String? text) {
+    final attachment = type == ContentType.image || type == ContentType.file;
+    return copyWithContent(
+      attachment && (text?.trim().isEmpty ?? true) ? null : text,
+    );
+  }
 
   /// 文本框提供新的内容，其他身份及附件引用保持不变。
   EvidenceDraft copyWithContent(String? content) => EvidenceDraft(

@@ -68,7 +68,7 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
       setState(() {
         _data = RecordScope.maybeOf(
           context,
-        )?.service.analysis(widget.scope, widget.id);
+        )?.service.reader.analysis(widget.scope, widget.id);
       });
     }
   }

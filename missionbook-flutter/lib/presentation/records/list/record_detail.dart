@@ -14,7 +14,7 @@ class _RecordDetailState extends State<RecordDetail> {
   void load() {
     if (!mounted) return;
     setState(() {
-      _data = RecordScope.maybeOf(context)!.service.readRecords(
+      _data = RecordScope.maybeOf(context)!.service.reader.readRecords(
         id: widget.id,
         content: true,
         contentOffset: _contentOffset,
@@ -31,7 +31,7 @@ class _RecordDetailState extends State<RecordDetail> {
   Future<void> _editRecord(RecordService service) async {
     RecordDraft draft;
     try {
-      draft = await service.readDraft(widget.id);
+      draft = await service.reader.readDraft(widget.id);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -100,7 +100,7 @@ class _RecordDetailState extends State<RecordDetail> {
     final choice = await chooseRecordMaterialTask(context);
     if (choice == null || !mounted) return;
     try {
-      final draft = await service.readDraft(widget.id);
+      final draft = await service.reader.readDraft(widget.id);
       if (!mounted) return;
       final confirmed = await AppConfirmDialog.show(
         context: context,
