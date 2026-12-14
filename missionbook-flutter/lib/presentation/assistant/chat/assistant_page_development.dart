@@ -10,16 +10,14 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     final launchUrl = _development.webLaunchUrl;
     final showWeb = _developmentWebViewActive && launchUrl != null;
     if (!_development.webReady || launchUrl == null) {
-      _developmentWebSurfaceMounted = false;
       _developmentWebMountedUrl = null;
     } else if (showWeb) {
-      _developmentWebSurfaceMounted = true;
       _developmentWebMountedUrl = launchUrl;
     }
     final activeNativeOrPlanning = _developmentModeSelected
         ? _buildDevelopmentNativeConversation()
         : _buildPlanningConversation(controller);
-    if (!_developmentWebSurfaceMounted || _developmentWebMountedUrl == null) {
+    if (_developmentWebMountedUrl == null) {
       return activeNativeOrPlanning;
     }
     return IndexedStack(
@@ -59,8 +57,8 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       if (_development.connected) ...[
         DevelopmentAttachmentStrip(
           attachments: _developmentAttachments,
-          onPickCamera: (kIsWeb ||
-                  defaultTargetPlatform == TargetPlatform.android)
+          onPickCamera:
+              (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
               ? () => _pickDevelopmentMedia(capture: true)
               : null,
           onPickImage: () => _pickDevelopmentMedia(capture: false),
@@ -440,11 +438,11 @@ extension _AssistantPageDevelopment on _AssistantPageState {
   Future<void> _pickDevelopmentMedia({required bool capture}) =>
       _pickDevelopmentAttachments((remaining) async {
         final files = capture
-            ? [?await _composer._captureImage()]
+            ? [?await _captureImage()]
             : await PlatformPortsScope.of(context).attachments.pickAttachments(
                 image: true,
                 maxCount: remaining,
-                onOversizedImage: _composer._compressImage,
+                onOversizedImage: _compressImage,
               );
         return files.map(_toDevelopmentAttachment).toList();
       });

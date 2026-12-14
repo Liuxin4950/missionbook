@@ -76,9 +76,7 @@ class AssistantPage extends StatefulWidget {
   State<AssistantPage> createState() => _AssistantPageState();
 }
 
-class _AssistantPageState extends State<AssistantPage>
-    implements AssistantComposerHost {
-  late final _composer = _AssistantComposer(this);
+class _AssistantPageState extends State<AssistantPage> {
   void _update(VoidCallback update) {
     setState(update);
     widget.controller.saveAttachments(_draftSession, _attachments);
@@ -95,14 +93,16 @@ class _AssistantPageState extends State<AssistantPage>
   String? _draftSession;
   bool _followOutput = true;
   bool _hasNewOutput = false;
-  bool _showJumpToLatest = false;
+  bool get _showJumpToLatest => AssistantOutputScroll.shouldShowJumpToLatest(
+    following: _followOutput,
+    hasNewOutput: _hasNewOutput,
+  );
   bool _scrollScheduled = false;
   bool _developmentModeSelected = false;
   bool _sidebarCollapsed = false;
   late final DevelopmentModeController _development = widget.development;
   final _developmentScroll = ScrollController();
   final _developmentWebController = DevelopmentWebSurfaceController();
-  bool _developmentWebSurfaceMounted = false;
   String? _developmentWebMountedUrl;
   String? _developmentDraftSession;
   String _lastDevelopmentStructure = '';
@@ -111,19 +111,14 @@ class _AssistantPageState extends State<AssistantPage>
   final _readingPositions =
       <String?, ({double offset, bool follow, bool hasNewOutput})>{};
   SessionActivity? _lastActivity;
-  String _lastOutputStructure = '';
-  bool _hasOutputStructure = false;
+  late int _lastOutputStructure;
 
-  String _lastChromeSignature = '';
+  late int _lastChromeSignature;
 
   void _pauseFollowing() {
     if (_followOutput && mounted) {
       setState(() {
         _followOutput = false;
-        _showJumpToLatest = AssistantOutputScroll.shouldShowJumpToLatest(
-          following: _followOutput,
-          hasNewOutput: _hasNewOutput,
-        );
       });
     }
   }
@@ -142,7 +137,6 @@ class _AssistantPageState extends State<AssistantPage>
       setState(() {
         _followOutput = true;
         _hasNewOutput = false;
-        _showJumpToLatest = false;
       });
     });
   }
@@ -185,10 +179,6 @@ class _AssistantPageState extends State<AssistantPage>
       final reading = _readingPositions[id];
       _followOutput = reading?.follow ?? true;
       _hasNewOutput = reading?.hasNewOutput ?? false;
-      _showJumpToLatest = AssistantOutputScroll.shouldShowJumpToLatest(
-        following: _followOutput,
-        hasNewOutput: _hasNewOutput,
-      );
       if (!_followOutput && reading != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted ||
@@ -209,16 +199,12 @@ class _AssistantPageState extends State<AssistantPage>
     }
     final outputStructure = _currentOutputStructure();
     final outputChanged =
-        _hasOutputStructure &&
-        !sessionChanged &&
-        outputStructure != _lastOutputStructure;
+        !sessionChanged && outputStructure != _lastOutputStructure;
     _lastOutputStructure = outputStructure;
-    _hasOutputStructure = true;
     _lastActivity = widget.controller.activity;
     if (outputChanged && !_followOutput && !_hasNewOutput) {
       setState(() {
         _hasNewOutput = true;
-        _showJumpToLatest = true;
       });
     }
     _syncDraft();
@@ -237,7 +223,7 @@ class _AssistantPageState extends State<AssistantPage>
     setState(() {});
   }
 
-  String _chromeSignature() {
+  int _chromeSignature() {
     final controller = widget.controller;
     final conversations = Object.hashAll(
       controller.conversations.map(
@@ -268,21 +254,31 @@ class _AssistantPageState extends State<AssistantPage>
       controller.compacting,
       controller.initializing,
       controller.unsentDrafts.length,
-    ).toString();
+    );
   }
 
-  String _currentOutputStructure() {
-    final messages = widget.controller.transcript
-        .map((message) => '${message.runtimeType}:${message.id}')
-        .join('|');
-    final operations = widget.controller.operations
-        .map(
-          (operation) =>
-              '${operation.callId}:${operation.status.name}:${operation.output?.hashCode}:${operation.error?.hashCode}:${operation.planChecking}:${operation.planPreviewReady}:${operation.planPreviewError?.hashCode}:${operation.planConflicts.length}:${operation.historyMissions.length}',
-        )
-        .join('|');
-    return '$messages/$operations';
-  }
+  int _currentOutputStructure() => Object.hash(
+    Object.hashAll(
+      widget.controller.transcript.map(
+        (message) => Object.hash(message.runtimeType, message.id),
+      ),
+    ),
+    Object.hashAll(
+      widget.controller.operations.map(
+        (operation) => Object.hash(
+          operation.callId,
+          operation.status,
+          operation.output,
+          operation.error,
+          operation.planChecking,
+          operation.planPreviewReady,
+          operation.planPreviewError,
+          operation.planConflicts.length,
+          operation.historyMissions.length,
+        ),
+      ),
+    ),
+  );
 
   void _syncDraft() {
     if (_developmentModeSelected) {
@@ -329,7 +325,6 @@ class _AssistantPageState extends State<AssistantPage>
             activity.attempt > previous.attempt)) {
       setState(() {
         _hasNewOutput = true;
-        _showJumpToLatest = true;
       });
     }
   }
@@ -340,7 +335,6 @@ class _AssistantPageState extends State<AssistantPage>
     _draftSession = widget.controller.draftKey;
     _lastActivity = widget.controller.activity;
     _lastOutputStructure = _currentOutputStructure();
-    _hasOutputStructure = true;
     _lastChromeSignature = _chromeSignature();
     widget.controller.addListener(_controllerChanged);
     widget.controller.liveActivity.addListener(_liveActivityChanged);
@@ -1654,17 +1648,10 @@ class _AssistantPageState extends State<AssistantPage>
               reverse: false,
             );
             final hasNewOutput = atLatest ? false : _hasNewOutput;
-            final showJump = AssistantOutputScroll.shouldShowJumpToLatest(
-              following: atLatest,
-              hasNewOutput: hasNewOutput,
-            );
-            if (_followOutput != atLatest ||
-                _hasNewOutput != hasNewOutput ||
-                _showJumpToLatest != showJump) {
+            if (_followOutput != atLatest || _hasNewOutput != hasNewOutput) {
               setState(() {
                 _followOutput = atLatest;
                 _hasNewOutput = hasNewOutput;
-                _showJumpToLatest = showJump;
               });
             }
             _readingPositions[_draftSession] = (
@@ -1722,9 +1709,6 @@ class _AssistantPageState extends State<AssistantPage>
     );
   }
 
-  Widget _buildComposer(AssistantController controller) =>
-      _composer._buildComposer(controller);
-
   void _jumpToLatest() {
     if (!mounted) {
       return;
@@ -1732,7 +1716,6 @@ class _AssistantPageState extends State<AssistantPage>
     setState(() {
       _followOutput = true;
       _hasNewOutput = false;
-      _showJumpToLatest = false;
     });
     _scrollToBottom();
   }
@@ -1750,7 +1733,6 @@ class _AssistantPageState extends State<AssistantPage>
       final position = _scroll.position;
       final target = position.maxScrollExtent;
       if ((position.pixels - target).abs() < 0.5) {
-        if (_showJumpToLatest) setState(() => _showJumpToLatest = false);
         return;
       }
       if (!animate || MediaQuery.disableAnimationsOf(context)) {
@@ -1762,7 +1744,6 @@ class _AssistantPageState extends State<AssistantPage>
           curve: AppMotion.curve,
         );
       }
-      if (_showJumpToLatest) setState(() => _showJumpToLatest = false);
     });
   }
 
@@ -1860,88 +1841,6 @@ class _AssistantPageState extends State<AssistantPage>
       unawaited(openAssistantMission(context, id));
     }
   }
-
-  @override
-  TextEditingController get composerInput => _input;
-
-  @override
-  FocusNode get composerInputFocus => _inputFocus;
-
-  @override
-  List<AssistantAttachment> get composerAttachments => _attachments;
-
-  @override
-  String? get composerDraftSession => _draftSession;
-
-  @override
-  bool get composerPicking => _picking;
-
-  @override
-  void composerSetPicking(bool value) => setState(() => _picking = value);
-
-  @override
-  AssistantVoiceController? get composerVoice => _voice;
-
-  @override
-  bool get composerRecordingVoice => _recordingVoice;
-
-  @override
-  void composerSetRecordingVoice(bool value) => _recordingVoice = value;
-
-  @override
-  String? get composerVoiceInputError => _voiceInputError;
-
-  @override
-  void composerSetVoiceInputError(String? value) => _voiceInputError = value;
-
-  @override
-  bool get composerFollowOutput => _followOutput;
-
-  @override
-  void composerSetFollowOutput(bool value) => _followOutput = value;
-
-  @override
-  bool get composerHasNewOutput => _hasNewOutput;
-
-  @override
-  void composerSetHasNewOutput(bool value) => _hasNewOutput = value;
-
-  @override
-  bool get composerShowJumpToLatest => _showJumpToLatest;
-
-  @override
-  void composerSetShowJumpToLatest(bool value) => _showJumpToLatest = value;
-
-  @override
-  void composerUpdate(VoidCallback update) => _update(update);
-
-  @override
-  void composerScrollToBottom({bool animate = true}) =>
-      _scrollToBottom(animate: animate);
-
-  @override
-  Future<void> composerOpenSpeechSettings() => _openSpeechSettings();
-
-  @override
-  Future<void> composerOpenModelSettings() => _openModelSettings();
-
-  @override
-  Future<void> composerSelectPlanningModel(String profileId) =>
-      _selectPlanningModel(profileId);
-
-  @override
-  Future<void> composerSwitchModel() => _switchModel();
-
-  @override
-  Future<void> composerCancelVoiceInput() => _cancelVoiceInput();
-
-  @override
-  Future<void> composerStartVoiceFor({required bool busy}) =>
-      _startVoiceFor(busy: busy);
-
-  @override
-  List<ChatModelOption> composerSelectableModelOptions() =>
-      _selectableModelOptions();
 }
 
 class _EditMessageDialog extends StatefulWidget {

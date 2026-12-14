@@ -1,65 +1,23 @@
 part of 'assistant_page.dart';
 
-abstract interface class AssistantComposerHost {
-  BuildContext get context;
-  bool get mounted;
-  AssistantPage get widget;
-
-  TextEditingController get composerInput;
-  FocusNode get composerInputFocus;
-  List<AssistantAttachment> get composerAttachments;
-  String? get composerDraftSession;
-
-  bool get composerPicking;
-  void composerSetPicking(bool value);
-
-  AssistantVoiceController? get composerVoice;
-  bool get composerRecordingVoice;
-  void composerSetRecordingVoice(bool value);
-  String? get composerVoiceInputError;
-  void composerSetVoiceInputError(String? value);
-
-  bool get composerFollowOutput;
-  void composerSetFollowOutput(bool value);
-  bool get composerHasNewOutput;
-  void composerSetHasNewOutput(bool value);
-  bool get composerShowJumpToLatest;
-  void composerSetShowJumpToLatest(bool value);
-
-  void composerUpdate(VoidCallback update);
-  void composerScrollToBottom({bool animate = true});
-  Future<void> composerOpenSpeechSettings();
-  Future<void> composerOpenModelSettings();
-  Future<void> composerSelectPlanningModel(String profileId);
-  Future<void> composerSwitchModel();
-  Future<void> composerCancelVoiceInput();
-  Future<void> composerStartVoiceFor({required bool busy});
-  List<ChatModelOption> composerSelectableModelOptions();
-}
-
-class _AssistantComposer {
-  _AssistantComposer(this._host);
-  final AssistantComposerHost _host;
-  BuildContext get context => _host.context;
-  AssistantPage get widget => _host.widget;
-  bool get mounted => _host.mounted;
+/// 输入区与会话页面共用同一份草稿、焦点和语音状态。
+extension _AssistantComposer on _AssistantPageState {
   Widget _buildComposer(
     AssistantController controller,
   ) => ValueListenableBuilder<TextEditingValue>(
-    valueListenable: _host.composerInput,
+    valueListenable: _input,
     builder: (context, value, _) {
       final desktopKeyboard = isDesktopKeyboardPlatform;
       final colors = Theme.of(context).colorScheme;
       final canSend =
-          (value.text.trim().isNotEmpty ||
-              _host.composerAttachments.isNotEmpty) &&
+          (value.text.trim().isNotEmpty || _attachments.isNotEmpty) &&
           !controller.isBusy &&
           !controller.needsOutcomeResolution &&
           !controller.compacting &&
           !controller.initializing &&
-          !_host.composerPicking &&
-          !(_host.composerVoice?.busy ?? false) &&
-          !(_host.composerVoice?.listening ?? false);
+          !_picking &&
+          !(_voice?.busy ?? false) &&
+          !(_voice?.listening ?? false);
       final canStop = controller.isRunning;
       final canSubmit = canSend && value.composing.isCollapsed;
       final action = canStop
@@ -79,8 +37,7 @@ class _AssistantComposer {
                   const Expanded(child: Text('有未发送成功的内容，已保留')),
                   TextButton(
                     onPressed: () {
-                      if (_host.composerInput.text.isNotEmpty ||
-                          _host.composerAttachments.isNotEmpty) {
+                      if (_input.text.isNotEmpty || _attachments.isNotEmpty) {
                         _showNotice('请先发送或保存当前草稿，再恢复未发送内容');
                         return;
                       }
@@ -88,30 +45,24 @@ class _AssistantComposer {
                       if (draft == null) {
                         return;
                       }
-                      _host.composerInput.text = draft.text;
-                      controller.saveDraft(
-                        _host.composerDraftSession,
-                        draft.text,
-                      );
-                      _host.composerUpdate(
-                        () =>
-                            _host.composerAttachments.addAll(draft.attachments),
-                      );
+                      _input.text = draft.text;
+                      controller.saveDraft(_draftSession, draft.text);
+                      _update(() => _attachments.addAll(draft.attachments));
                     },
                     child: const Text('恢复'),
                   ),
                 ],
               ),
-            if (_host.composerAttachments.isNotEmpty)
+            if (_attachments.isNotEmpty)
               SizedBox(
                 height: AppMetrics.touchTargetMin,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  itemCount: _host.composerAttachments.length,
+                  itemCount: _attachments.length,
                   separatorBuilder: (_, index) =>
                       const SizedBox(width: AppMetrics.spaceSm),
                   itemBuilder: (context, index) {
-                    final file = _host.composerAttachments[index];
+                    final file = _attachments[index];
                     if (file.isImage) {
                       return Material(
                         color: colors.surface,
@@ -163,24 +114,21 @@ class _AssistantComposer {
                       onPressed: () => _previewAttachment(file),
                       onDeleted: controller.isBusy
                           ? null
-                          : () => _host.composerUpdate(
-                              () => _host.composerAttachments.removeAt(index),
-                            ),
+                          : () => _update(() => _attachments.removeAt(index)),
                       deleteButtonTooltipMessage: '移除 ${file.name}',
                     );
                   },
                 ),
               ),
-            if (_host.composerRecordingVoice &&
-                _host.composerVoice != null) ...[
+            if (_recordingVoice && _voice != null) ...[
               const SizedBox(height: AppMetrics.spaceSm),
-              AssistantVoiceStatus(voice: _host.composerVoice!),
+              AssistantVoiceStatus(voice: _voice!),
             ],
             CallbackShortcuts(
               bindings: canSubmit
                   ? {
                       const SingleActivator(LogicalKeyboardKey.enter): () {
-                        if (_host.composerInput.value.composing.isCollapsed) {
+                        if (_input.value.composing.isCollapsed) {
                           unawaited(_send());
                         }
                       },
@@ -188,7 +136,7 @@ class _AssistantComposer {
                         LogicalKeyboardKey.enter,
                         control: true,
                       ): () {
-                        if (_host.composerInput.value.composing.isCollapsed) {
+                        if (_input.value.composing.isCollapsed) {
                           unawaited(_send());
                         }
                       },
@@ -196,17 +144,16 @@ class _AssistantComposer {
                   : const {},
               child: TextField(
                 key: const Key('assistant-input'),
-                controller: _host.composerInput,
+                controller: _input,
                 autofocus:
                     widget.showBack &&
                     AppLayout.windowClassOf(context) == WindowClass.compact,
-                focusNode: _host.composerInputFocus,
+                focusNode: _inputFocus,
                 readOnly:
-                    (_host.composerVoice?.listening ?? false) ||
-                    (_host.composerVoice?.busy ?? false),
+                    (_voice?.listening ?? false) || (_voice?.busy ?? false),
                 onChanged: (text) {
-                  _host.composerSetVoiceInputError(null);
-                  controller.saveDraft(_host.composerDraftSession, text);
+                  _voiceInputError = null;
+                  controller.saveDraft(_draftSession, text);
                 },
                 minLines: 1,
                 maxLines: chatComposerMaxLines(context),
@@ -226,7 +173,7 @@ class _AssistantComposer {
                 ),
               ),
             ),
-            if (_host.composerVoiceInputError != null)
+            if (_voiceInputError != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
                 child: Wrap(
@@ -235,7 +182,7 @@ class _AssistantComposer {
                   runSpacing: AppMetrics.spaceXs,
                   children: [
                     Text(
-                      _host.composerVoiceInputError!,
+                      _voiceInputError!,
                       style: TextStyle(color: context.appColors.error),
                     ),
                     TextButton.icon(
@@ -246,23 +193,21 @@ class _AssistantComposer {
                           horizontal: AppMetrics.spaceSm,
                         ),
                       ),
-                      onPressed: _host.composerOpenSpeechSettings,
+                      onPressed: _openSpeechSettings,
                       icon: Icon(
-                        _host.composerVoiceInputError!.contains('下载')
+                        _voiceInputError!.contains('下载')
                             ? Icons.download_outlined
                             : Icons.settings_voice_outlined,
                         size: AppMetrics.iconSm,
                       ),
                       label: Text(
-                        _host.composerVoiceInputError!.contains('下载')
-                            ? '去下载模型'
-                            : '语音设置',
+                        _voiceInputError!.contains('下载') ? '去下载模型' : '语音设置',
                       ),
                     ),
                   ],
                 ),
               ),
-            if (_host.composerRecordingVoice)
+            if (_recordingVoice)
               _voiceActions()
             else
               _composerTools(controller, canStop: canStop, action: action),
@@ -272,14 +217,14 @@ class _AssistantComposer {
     },
   );
   Widget _voiceActions() {
-    final voice = _host.composerVoice!;
+    final voice = _voice!;
     return Row(
       children: [
         Tooltip(
           message: '取消本次语音',
           child: TextButton.icon(
             key: const Key('assistant-composer-voice'),
-            onPressed: _host.composerCancelVoiceInput,
+            onPressed: _cancelVoiceInput,
             icon: const Icon(Icons.close_rounded, size: AppMetrics.iconMd),
             label: const Text('取消'),
           ),
@@ -309,7 +254,7 @@ class _AssistantComposer {
     return ChatComposerTools(
       leading: [
         _attachmentMenu(controller),
-        if (_host.composerVoice != null) _voiceButton(controller),
+        if (_voice != null) _voiceButton(controller),
       ],
 
       trailing: [_contextIndicator(controller)],
@@ -326,12 +271,12 @@ class _AssistantComposer {
         onSelect: enabled
             ? (effort) => _selectReasoning(controller, effort)
             : null,
-        modelOptions: _host.composerSelectableModelOptions(),
+        modelOptions: _selectableModelOptions(),
         selectedProfileId: controller.modelProfileId,
         onSelectModel: enabled
-            ? (id) => unawaited(_host.composerSelectPlanningModel(id))
+            ? (id) => unawaited(_selectPlanningModel(id))
             : null,
-        onPickModel: enabled ? _host.composerSwitchModel : null,
+        onPickModel: enabled ? _switchModel : null,
       ),
 
       send: ChatSendButton(
@@ -356,11 +301,11 @@ class _AssistantComposer {
         enabled:
             !controller.isBusy &&
             !controller.compacting &&
-            !_host.composerPicking &&
-            !(_host.composerVoice?.busy ?? false) &&
-            !(_host.composerVoice?.listening ?? false),
+            !_picking &&
+            !(_voice?.busy ?? false) &&
+            !(_voice?.listening ?? false),
         onSelected: _composerAction,
-        icon: _host.composerPicking
+        icon: _picking
             ? const SizedBox.square(
                 dimension: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
@@ -372,23 +317,19 @@ class _AssistantComposer {
               'camera',
               Icons.photo_camera_outlined,
               '拍照',
-              enabled:
-                  _host.composerAttachments.length <
-                  AssistantAttachment.maxCount,
+              enabled: _attachments.length < AssistantAttachment.maxCount,
             ),
           _composerMenuItem(
             'image',
             Icons.image_outlined,
             '添加图片',
-            enabled:
-                _host.composerAttachments.length < AssistantAttachment.maxCount,
+            enabled: _attachments.length < AssistantAttachment.maxCount,
           ),
           _composerMenuItem(
             'file',
             Icons.attach_file,
             '添加文件',
-            enabled:
-                _host.composerAttachments.length < AssistantAttachment.maxCount,
+            enabled: _attachments.length < AssistantAttachment.maxCount,
           ),
         ],
       );
@@ -402,9 +343,9 @@ class _AssistantComposer {
             controller.compacting ||
             controller.initializing ||
             controller.needsOutcomeResolution ||
-            _host.composerPicking ||
-            _host.composerVoice!.busy ||
-            _host.composerVoice!.listening
+            _picking ||
+            _voice!.busy ||
+            _voice!.listening
         ? null
         : _toggleVoice,
     icon: const Icon(Icons.mic_none_rounded, size: AppMetrics.iconMd),
@@ -519,41 +460,39 @@ class _AssistantComposer {
       );
 
   Future<void> _send() async {
-    final text = _host.composerInput.text.trim();
-    if ((text.isEmpty && _host.composerAttachments.isEmpty) ||
+    final text = _input.text.trim();
+    if ((text.isEmpty && _attachments.isEmpty) ||
         widget.controller.isBusy ||
         widget.controller.needsOutcomeResolution) {
       return;
     }
     if (!widget.controller.hasCredential) {
-      await _host.composerOpenModelSettings();
+      await _openModelSettings();
       return;
     }
     final sourceDraft = widget.controller.draftKey;
-    final files = List<AssistantAttachment>.of(_host.composerAttachments);
+    final files = List<AssistantAttachment>.of(_attachments);
     final message = UserMessage.withContent(
       content: [
         if (text.isNotEmpty) TextBlock(text: text),
         ...files.map((file) => file.block),
       ],
     );
-    _host.composerInput.clear();
-    _host.composerUpdate(() => _host.composerAttachments.clear());
-    _host.composerSetRecordingVoice(false);
+    _input.clear();
+    _update(() => _attachments.clear());
+    _recordingVoice = false;
     widget.controller.draft = '';
-    widget.controller.saveAttachments(_host.composerDraftSession, []);
-    _host.composerSetFollowOutput(true);
-    _host.composerSetHasNewOutput(false);
-    _host.composerSetShowJumpToLatest(false);
+    _followOutput = true;
+    _hasNewOutput = false;
     await widget.controller.sendMessage(message);
     if (!widget.controller.transcript.any((item) => item.id == message.id)) {
       if (mounted &&
           widget.controller.draftKey == sourceDraft &&
-          _host.composerInput.text.isEmpty &&
-          _host.composerAttachments.isEmpty) {
-        _host.composerInput.text = text;
+          _input.text.isEmpty &&
+          _attachments.isEmpty) {
+        _input.text = text;
         widget.controller.saveDraft(sourceDraft, text);
-        _host.composerUpdate(() => _host.composerAttachments.addAll(files));
+        _update(() => _attachments.addAll(files));
       } else {
         widget.controller.retainUnsentDraft(
           sourceDraft,
@@ -561,13 +500,12 @@ class _AssistantComposer {
         );
       }
     }
-    if (mounted && _host.composerFollowOutput) {
-      _host.composerScrollToBottom();
+    if (mounted && _followOutput) {
+      _scrollToBottom();
     }
   }
 
-  Future<void> _toggleVoice() =>
-      _host.composerStartVoiceFor(busy: widget.controller.isBusy);
+  Future<void> _toggleVoice() => _startVoiceFor(busy: widget.controller.isBusy);
 
   Future<AssistantAttachment?> _compressImage(
     String name,
@@ -638,16 +576,14 @@ class _AssistantComposer {
     }
     final draftKey = widget.controller.draftKey;
     final attachmentsPort = PlatformPortsScope.of(context).attachments;
-    _host.composerSetPicking(true);
+    _refresh(() => _picking = true);
     try {
       final captured = capture ? await _captureImage() : null;
       final files = capture
           ? [?captured]
           : await attachmentsPort.pickAttachments(
               image: image,
-              maxCount:
-                  AssistantAttachment.maxCount -
-                  _host.composerAttachments.length,
+              maxCount: AssistantAttachment.maxCount - _attachments.length,
               onOversizedImage: _compressImage,
             );
       if (files.isEmpty) {
@@ -655,7 +591,7 @@ class _AssistantComposer {
       }
       final current = mounted && draftKey == widget.controller.draftKey;
       final target = current
-          ? _host.composerAttachments
+          ? _attachments
           : widget.controller.attachmentsFor(draftKey);
       if (target.length + files.length > AssistantAttachment.maxCount) {
         throw const FormatException('每条消息最多添加 12 个附件');
@@ -682,7 +618,7 @@ class _AssistantComposer {
         throw const FormatException('本条消息文本附件合计不能超过 32000 字符');
       }
       if (current) {
-        _host.composerUpdate(() => _host.composerAttachments.addAll(files));
+        _update(() => _attachments.addAll(files));
       } else {
         widget.controller.saveAttachments(draftKey, [...target, ...files]);
         if (mounted) {
@@ -695,7 +631,7 @@ class _AssistantComposer {
       }
     } finally {
       if (mounted) {
-        _host.composerSetPicking(false);
+        _refresh(() => _picking = false);
       }
     }
   }
@@ -722,9 +658,7 @@ class _AssistantComposer {
                       onPressed: widget.controller.isBusy
                           ? null
                           : () {
-                              _host.composerUpdate(
-                                () => _host.composerAttachments.remove(file),
-                              );
+                              _update(() => _attachments.remove(file));
                               Navigator.pop(context);
                             },
                       icon: const Icon(Icons.delete_outline_rounded),

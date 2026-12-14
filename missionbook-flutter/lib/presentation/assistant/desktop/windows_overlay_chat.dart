@@ -185,17 +185,11 @@ class _WindowsOverlayChat extends StatelessWidget {
         if (AssistantOutputScroll.isUserScroll(event)) {
           final atLatest = AssistantOutputScroll.isAtLatest(event.metrics);
           final hasNewOutput = atLatest ? false : host._hasNewOutput;
-          final showJump = AssistantOutputScroll.shouldShowJumpToLatest(
-            following: atLatest,
-            hasNewOutput: hasNewOutput,
-          );
           if (host._followOutput != atLatest ||
-              host._hasNewOutput != hasNewOutput ||
-              host._showJumpToLatest != showJump) {
+              host._hasNewOutput != hasNewOutput) {
             host._applyOutputFollowState(
               following: atLatest,
               hasNewOutput: hasNewOutput,
-              showJump: showJump,
             );
           }
           if (host._key.isNotEmpty) {
@@ -565,7 +559,6 @@ class _WindowsOverlayChat extends StatelessWidget {
         if (!host.mounted || host._draftConflict) return;
         host._followOutput = true;
         host._hasNewOutput = false;
-        host._showJumpToLatest = false;
         final state = await host._workspace('send', {
           'previous': host._syncedDraft,
           'text': host._input.text,

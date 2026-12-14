@@ -78,7 +78,10 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Timer? _closeToolsTimer;
   bool _followOutput = true;
   bool _hasNewOutput = false;
-  bool _showJumpToLatest = false;
+  bool get _showJumpToLatest => AssistantOutputScroll.shouldShowJumpToLatest(
+    following: _followOutput,
+    hasNewOutput: _hasNewOutput,
+  );
   String _outputVersion = '';
   final _readingPositions =
       <
@@ -166,7 +169,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         _outputVersion = '';
         _followOutput = true;
         _hasNewOutput = false;
-        _showJumpToLatest = false;
         setState(() {
           _snapshot = {};
           _preview = null;
@@ -211,10 +213,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       _snapshot = data;
       _followOutput = followOutput;
       _hasNewOutput = hasNewOutput;
-      _showJumpToLatest = AssistantOutputScroll.shouldShowJumpToLatest(
-        following: followOutput,
-        hasNewOutput: hasNewOutput,
-      );
       if (changed) {
         _draftTimer?.cancel();
         _preview = null;
@@ -295,7 +293,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     setState(() {
       _followOutput = true;
       _hasNewOutput = false;
-      _showJumpToLatest = false;
     });
     if (_key.isNotEmpty) {
       _readingPositions[_key] = (
@@ -317,12 +314,10 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   void _applyOutputFollowState({
     required bool following,
     required bool hasNewOutput,
-    required bool showJump,
   }) {
     setState(() {
       _followOutput = following;
       _hasNewOutput = hasNewOutput;
-      _showJumpToLatest = showJump;
     });
   }
 

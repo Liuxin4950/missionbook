@@ -139,7 +139,10 @@ class AssistantTools {
       idempotencyKey: idempotencyKey,
       input: input,
     );
-    return result == null ? null : _resultFormatter.format(result);
+    // 恢复写入回执必须与首次执行返回相同内容，不能加入恢复时刻。
+    return result == null
+        ? null
+        : _resultFormatter.format(result, includeTimeContext: false);
   }
 
   Future<List<ScheduleConflict>> previewPlan(PreparedToolCall prepared) =>

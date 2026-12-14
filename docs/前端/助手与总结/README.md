@@ -113,3 +113,4 @@
   → 记忆/总结：MemoryContextAssembler 注入；AnalysisService 分层总结 + 抽取记忆
   → UI 快照刷新（transcript / 操作卡 / 会话列表）
 ```
+输入区通过 `assistant_composer.dart` 中的页面私有扩展复用页面持有的焦点、草稿和语音状态。聊天页面与桌面浮窗都从跟随状态和未读输出推导跳转按钮。
