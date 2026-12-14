@@ -131,11 +131,13 @@ class ProviderModel {
     this.outputTokenLimit,
     this.supportsImages = true,
     this.reasoningEffort = ReasoningEffort.off,
-    this.reasoningEfforts,
+    Map<ReasoningEffort, String?>? reasoningEfforts,
     this.temperature,
     this.outputLimitField = OutputLimitField.maxTokens,
     this.archived = false,
-  }) {
+  }) : reasoningEfforts = reasoningEfforts == null
+           ? null
+           : Map.unmodifiable(reasoningEfforts) {
     if (!RegExp(r'^[A-Za-z0-9_.:-]{1,64}$').hasMatch(profileId)) {
       throw ArgumentError('模型编号只能是字母、数字或 _ . : -');
     }
@@ -353,27 +355,27 @@ class ProviderCatalog {
     this.version = currentVersion,
   }) : providers = List.unmodifiable(providers),
        models = List.unmodifiable(models) {
-    final providerIds = <String>{};
     for (final provider in providers) {
-      if (!providerIds.add(provider.providerId)) {
+      if (_providers.containsKey(provider.providerId)) {
         throw ArgumentError('服务编号重复：${provider.providerId}');
       }
+      _providers[provider.providerId] = provider;
     }
-    final profileIds = <String>{};
     for (final model in models) {
-      if (!profileIds.add(model.profileId)) {
+      if (_profiles.containsKey(model.profileId)) {
         throw ArgumentError('模型编号重复：${model.profileId}');
       }
-      if (!providerIds.contains(model.providerId)) {
+      if (!_providers.containsKey(model.providerId)) {
         throw ArgumentError('模型 ${model.profileId} 引用了不存在的服务');
       }
+      _profiles[model.profileId] = model;
     }
     if (selection.defaultProfileId != null &&
-        !profileIds.contains(selection.defaultProfileId)) {
+        !_profiles.containsKey(selection.defaultProfileId)) {
       throw ArgumentError('默认模型引用了不存在的配置');
     }
     if (selection.summaryProfileId != null &&
-        !profileIds.contains(selection.summaryProfileId)) {
+        !_profiles.containsKey(selection.summaryProfileId)) {
       throw ArgumentError('摘要模型引用了不存在的配置');
     }
   }
@@ -395,32 +397,36 @@ class ProviderCatalog {
   final List<ProviderModel> models;
   final ModelSelection selection;
 
-  ProviderConfig providerOf(String providerId) => providers.firstWhere(
-    (provider) => provider.providerId == providerId,
-    orElse: () => throw ArgumentError('不存在服务：$providerId'),
-  );
+  final _providers = <String, ProviderConfig>{};
+  final _profiles = <String, ProviderModel>{};
 
-  ProviderModel? modelOfProfile(String? profileId) =>
-      models.where((model) => model.profileId == profileId).firstOrNull;
+  ProviderConfig providerOf(String providerId) =>
+      _providers[providerId] ?? (throw ArgumentError('不存在服务：$providerId'));
 
-  ProviderConfig? providerForProfile(String? profileId) {
-    final model = modelOfProfile(profileId);
-    if (model == null) return null;
-    return providers
-        .where((provider) => provider.providerId == model.providerId)
-        .firstOrNull;
+  ProviderModel? modelOfProfile(String? profileId) => _profiles[profileId];
+
+  ProviderConfig? providerForProfile(String? profileId) =>
+      _providers[_profiles[profileId]?.providerId];
+
+  /// 历史会话仍能查到停用配置，所有新选择只使用可用目录。
+  ProviderModel? selectableModel(String? profileId) {
+    final model = _profiles[profileId];
+    if (model == null ||
+        model.archived ||
+        providerOf(model.providerId).archived) {
+      return null;
+    }
+    return model;
   }
 
-  /// 一个模型能否被新会话或当前会话选用：自身与服务都未停用。
-  bool isSelectable(String? profileId) {
-    final model = modelOfProfile(profileId);
-    if (model == null || model.archived) return false;
-    final provider = providerForProfile(profileId);
-    return provider != null && !provider.archived;
-  }
+  bool isSelectable(String? profileId) => selectableModel(profileId) != null;
 
-  List<ProviderModel> get selectableModels =>
-      models.where((model) => isSelectable(model.profileId)).toList();
+  late final List<({ProviderConfig provider, ProviderModel model})> choices =
+      List.unmodifiable([
+        for (final model in models)
+          if (isSelectable(model.profileId))
+            (provider: providerOf(model.providerId), model: model),
+      ]);
 
   List<ProviderModel> modelsOfProvider(
     String providerId, {
@@ -437,67 +443,54 @@ class ProviderCatalog {
   ///
   /// 停用的服务与模型仍保留在配置里，让历史会话可以打开；是否允许发送由
   /// 应用层根据 [isSelectable] 判断，而不是让运行时找不到配置直接抛错。
-  List<ModelProfile> compileProfiles() {
-    final providerById = {
-      for (final provider in providers) provider.providerId: provider,
-    };
-    return [
-      for (final model in models)
-        if (providerById[model.providerId] case final provider?)
-          ModelProfile(
-            id: model.profileId,
-            provider: provider.modelProvider,
-            model: model.modelId,
-            endpoint: AssistantModelCatalog.requestEndpoint(
-              provider.baseAddress,
-              provider.protocol,
-            ),
-            protocol: provider.protocol,
-            credentialKey: provider.credentialRef,
-            contextWindowTokens: model.contextWindowTokens,
-            maxOutputTokens: model.maxOutputTokens,
-            outputTokenLimit: model.outputTokenLimit,
-            supportsImages: model.supportsImages,
-            requiresCredential: provider.requiresCredential,
-            reasoningEffort: model.reasoningEffort,
-            reasoningEfforts: model.reasoningEfforts,
-            temperature: model.temperature,
-            // Messages 协议只有 max_tokens；目录里残留的其它写法不改变请求。
-            outputLimitField: provider.protocol == ModelProtocol.chatCompletions
-                ? model.outputLimitField
-                : OutputLimitField.maxTokens,
-          ),
-    ];
+  ModelProfile _compile(ProviderModel model, ReasoningEffort? effort) {
+    final provider = providerOf(model.providerId);
+    return ModelProfile(
+      id: model.profileId,
+      provider: provider.modelProvider,
+      model: model.modelId,
+      endpoint: AssistantModelCatalog.requestEndpoint(
+        provider.baseAddress,
+        provider.protocol,
+      ),
+      protocol: provider.protocol,
+      credentialKey: provider.credentialRef,
+      contextWindowTokens: model.contextWindowTokens,
+      maxOutputTokens: model.maxOutputTokens,
+      outputTokenLimit: model.outputTokenLimit,
+      supportsImages: model.supportsImages,
+      requiresCredential: provider.requiresCredential,
+      // 模型声明改变时，已失效的会话档位回退到模型默认值。
+      reasoningEffort:
+          effort != null &&
+              (model.reasoningEfforts?.containsKey(effort) ?? true)
+          ? effort
+          : model.reasoningEffort,
+      reasoningEfforts: model.reasoningEfforts,
+      temperature: model.temperature,
+      // Messages 协议只有 max_tokens；目录里残留的其它写法不改变请求。
+      outputLimitField: provider.protocol == ModelProtocol.chatCompletions
+          ? model.outputLimitField
+          : OutputLimitField.maxTokens,
+    );
   }
 
   AgentConfiguration compileConfiguration({
     required AgentConfiguration base,
     Map<String, ReasoningEffort> reasoningEfforts = const {},
   }) {
-    final compiled = compileProfiles();
     final requested = selection.defaultProfileId;
     final selected = requested != null && isSelectable(requested)
         ? requested
         : unconfiguredProfileId;
     final profiles = [
       if (selected == unconfiguredProfileId) _unconfiguredProfile,
-      for (final profile in compiled)
-        // 模型声明变更后，已保存的档位可能不再被提供；此时保留模型默认档位。
-        if (reasoningEfforts[profile.id] case final effort?
-            when profile.offeredEfforts?.contains(effort) ?? true)
-          ModelProfile.fromJson({
-            ...profile.toJson(),
-            'reasoningEffort': effort.name,
-          })
-        else
-          profile,
+      for (final model in models)
+        _compile(model, reasoningEfforts[model.profileId]),
     ];
     final summaryCandidate = selection.effectiveSummaryProfileId;
     // 摘要模型停用或所属服务停用时回退到主模型，避免后台总结静默失败。
-    final summary =
-        summaryCandidate != null &&
-            profiles.any((profile) => profile.id == summaryCandidate) &&
-            isSelectable(summaryCandidate)
+    final summary = summaryCandidate != null && isSelectable(summaryCandidate)
         ? summaryCandidate
         : selected;
     return AgentConfiguration(

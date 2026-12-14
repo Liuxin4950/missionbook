@@ -79,27 +79,15 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
         catalog = cachedCatalog;
       } else {
         final grouped = <ProviderConfig, List<ProviderModel>>{};
-        for (final model in config.models) {
-          final provider = config.providerOf(model);
-          if (provider == null || provider.archived || model.archived) continue;
+        for (final (:provider, :model) in config.choices) {
           (grouped[provider] ??= []).add(model);
         }
-        if (grouped.isEmpty) {
-          await _removeSharedProviders(client);
-          _models.modelWarning = '助手还没有可用的共享模型，请先在助手设置中配置模型与 Key';
-          _models.modelsDirty = true;
-          _models.providersSynced = false;
-          return false;
-        }
         final initial = await client.providerSettings();
-        if (initial == null) {
-          _models.modelWarning = '本机 DSH 没有提供模型服务适配器';
-          _models.modelsDirty = true;
-          _models.providersSynced = false;
-          return false;
+        if (!current()) return false;
+        if (initial == null && grouped.isNotEmpty) {
+          throw StateError('本机 DSH 没有提供模型服务适配器');
         }
         var settings = initial;
-        var revision = settings.revision;
         final activeRoutes = <String>{};
         for (final entry in grouped.entries) {
           final provider = entry.key;
@@ -108,42 +96,54 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
             entry.value,
           );
           activeRoutes.add(profile.route);
-          final existing = settings.byRoute(profile.route);
+          if (!current()) return false;
+          final existing = settings!.byRoute(profile.route);
           if (existing == null || !_providerMatches(existing, profile)) {
             settings = await client.saveProvider(
               profile,
-              expectedRevision: revision,
+              expectedRevision: settings.revision,
             );
-            revision = settings.revision;
+            if (!current()) return false;
           }
           final ref = developmentCredentialRef(provider);
           if (provider.requiresCredential) {
             final key = (await _resolveCredential(provider))?.trim();
+            if (!current()) return false;
             if (key == null || key.isEmpty) {
               missingCredentials.add(provider.providerId);
               await _clearCredentialIfConfigured(client, ref);
             } else if (_models.lastResolvedKeys[ref] != key) {
+              _models.lastResolvedKeys.remove(ref);
               await client.setProviderKey(key, ref: ref);
+              if (!current()) return false;
               _models.lastResolvedKeys[ref] = key;
             }
           } else {
             await _clearCredentialIfConfigured(client, ref);
           }
         }
-        for (final profile in settings.profiles) {
+        for (final profile in settings?.profiles ?? const <ProviderProfile>[]) {
+          if (!current()) return false;
           if (!profile.route.startsWith('mb-') ||
               activeRoutes.contains(profile.route)) {
             continue;
           }
           settings = await client.removeProvider(
             profile.route,
-            expectedRevision: revision,
+            expectedRevision: settings!.revision,
           );
-          revision = settings.revision;
+          if (!current()) return false;
           await _clearCredentialIfConfigured(
             client,
             deriveProviderKeyRef(profile.route),
           );
+        }
+        if (!current()) return false;
+        if (grouped.isEmpty) {
+          _models.modelWarning = '助手还没有可用的共享模型，请先在助手设置中配置模型与 Key';
+          _models.modelsDirty = true;
+          _models.providersSynced = false;
+          return false;
         }
         catalog = await client.listModels();
         if (!current()) return false;
@@ -165,12 +165,6 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
       }
       _models.providersSynced = missingCredentials.isEmpty;
       if (sessionIdAtStart != null) {
-        final provider = config.providerOf(target);
-        if (provider == null) {
-          _models.modelWarning = '模型的服务配置已失效';
-          _models.modelsDirty = true;
-          return false;
-        }
         final offered = _offeredEfforts(target, targetInfo);
         if (effort != null && !offered.contains(effort)) {
           throw StateError('当前模型不再提供该思考档位');
@@ -189,7 +183,7 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
           targetInfo.defaultEffort,
           ...offered,
         ];
-        final route = developmentProviderRoute(provider.providerId);
+        final route = developmentProviderRoute(target.providerId);
         final keepHostDefault =
             sameModel &&
             effort == null &&
@@ -207,12 +201,12 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
           reasoningEffort: selectedEffort,
         );
         if (!current()) return false;
-        _models.activeModelSelection = selection;
         if (selection.provider != route ||
             selection.model != target.modelId ||
             selection.reasoningEffort != selectedEffort) {
           throw StateError('DSH 返回的模型或思考档位与请求不一致');
         }
+        _models.activeModelSelection = selection;
       }
       _models.modelWarning = null;
       _models.modelsDirty = false;
@@ -250,33 +244,19 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
     DshClient client,
     String ref,
   ) async {
+    final generation = _models.modelSyncGeneration;
     _models.lastResolvedKeys.remove(ref);
     try {
       final statuses = await client.describeCredentials([ref]);
+      if (generation != _models.modelSyncGeneration ||
+          !identical(client, _conn.client) ||
+          _conn.disposed) {
+        return;
+      }
       final status = statuses[ref];
       if (status?.configured == true && status?.writable == true) {
         await client.clearProviderKey(ref: ref);
       }
     } catch (_) {}
-  }
-
-  Future<void> _removeSharedProviders(DshClient client) async {
-    final initial = await client.providerSettings();
-    if (initial == null) return;
-    var settings = initial;
-    while (true) {
-      final target = settings.profiles
-          .where((profile) => profile.route.startsWith('mb-'))
-          .firstOrNull;
-      if (target == null) return;
-      settings = await client.removeProvider(
-        target.route,
-        expectedRevision: settings.revision,
-      );
-      await _clearCredentialIfConfigured(
-        client,
-        deriveProviderKeyRef(target.route),
-      );
-    }
   }
 }

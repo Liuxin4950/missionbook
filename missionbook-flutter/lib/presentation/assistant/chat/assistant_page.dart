@@ -10,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart' as url_launcher;
 import '../../../application/assistant/assistant_controller.dart';
 
 import '../../../application/assistant/development_mode_controller.dart';
-import '../../../application/assistant/development_model_sync.dart';
 import '../../../application/assistant/development_runtime.dart';
 import '../../../application/assistant/development_session_features.dart';
 import '../../../application/assistant/assistant_media.dart';
@@ -154,7 +153,7 @@ class _AssistantPageState extends State<AssistantPage> {
   String? _voiceInputError;
   void _controllerChanged() {
     if (_developmentModeSelected) {
-      _development.updateModelConfig(_developmentModelConfig());
+      _development.updateModelConfig(widget.controller.providerCatalog);
       return;
     }
     final id = widget.controller.draftKey;
@@ -339,7 +338,7 @@ class _AssistantPageState extends State<AssistantPage> {
     widget.controller.addListener(_controllerChanged);
     widget.controller.liveActivity.addListener(_liveActivityChanged);
     _development.addListener(_developmentChanged);
-    _development.updateModelConfig(_developmentModelConfig());
+    _development.updateModelConfig(widget.controller.providerCatalog);
     _developmentScroll.addListener(_developmentScrollChanged);
     _input.text = widget.initialText ?? widget.controller.draft;
     if (widget.initialText != null) {
@@ -1056,7 +1055,7 @@ class _AssistantPageState extends State<AssistantPage> {
       if (selected) {
         _developmentDraftSession = _development.currentSessionId;
         _loadDevelopmentDraft();
-        _development.updateModelConfig(_developmentModelConfig());
+        _development.updateModelConfig(widget.controller.providerCatalog);
         _developmentFollowOutput = true;
         _lastDevelopmentStructure = '';
       } else {
@@ -1074,7 +1073,9 @@ class _AssistantPageState extends State<AssistantPage> {
       }
     });
     if (selected) {
-      unawaited(_development.activate(config: _developmentModelConfig()));
+      unawaited(
+        _development.activate(config: widget.controller.providerCatalog),
+      );
       _scrollDevelopmentToBottom();
     } else {
       _scrollToBottom(animate: false);
@@ -1284,15 +1285,13 @@ class _AssistantPageState extends State<AssistantPage> {
   List<ChatModelOption> _selectableModelOptions() {
     final catalog = widget.controller.providerCatalog;
     return [
-      for (final model in catalog.models)
-        if (catalog.isSelectable(model.profileId))
-          if (catalog.providerForProfile(model.profileId) case final provider?)
-            (
-              profileId: model.profileId,
-              label: model.label,
-              subtitle: model.label == model.modelId ? null : model.modelId,
-              groupName: provider.displayName,
-            ),
+      for (final (:model, :provider) in catalog.choices)
+        (
+          profileId: model.profileId,
+          label: model.label,
+          subtitle: model.label == model.modelId ? null : model.modelId,
+          groupName: provider.displayName,
+        ),
     ];
   }
 

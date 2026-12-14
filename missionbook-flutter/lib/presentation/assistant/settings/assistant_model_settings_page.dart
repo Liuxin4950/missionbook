@@ -68,16 +68,6 @@ class _ModelOverviewState extends State<_ModelOverview> {
     if (mounted) setState(() {});
   }
 
-  List<({ProviderConfig provider, ProviderModel model})> get _choices {
-    final catalog = _controller.providerCatalog;
-    return [
-      for (final model in catalog.models)
-        if (catalog.isSelectable(model.profileId))
-          if (catalog.providerForProfile(model.profileId) case final provider?)
-            (provider: provider, model: model),
-    ];
-  }
-
   String _describe(ProviderModel? model, ProviderConfig? provider) {
     if (model == null) return '未选择';
     final name = model.label;
@@ -451,7 +441,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
       animationStyle: AppMotion.overlayStyle(context),
       builder: (_) => AssistantModelChoicePicker(
         title: title,
-        choices: _choices,
+        choices: _controller.providerCatalog.choices,
         selectedProfileId: selectedProfileId,
         followDefaultLabel: followDefault ? '跟随默认模型' : null,
       ),

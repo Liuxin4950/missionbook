@@ -218,9 +218,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
             unawaited(_renameDevelopmentSession(session)),
       );
 
-  DevelopmentModelConfig _developmentModelConfig() =>
-      DevelopmentModelConfig.fromCatalog(widget.controller.providerCatalog);
-
   void _developmentChanged() {
     if (!mounted || !_developmentModeSelected) return;
     final session = _development.currentSessionId;
@@ -306,7 +303,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
 
   Future<void> _newDevelopmentSession() async {
     if (!_development.connected) {
-      await _development.activate(config: _developmentModelConfig());
+      await _development.activate(config: widget.controller.providerCatalog);
       return;
     }
     if (_development.isCurrentSessionBlank) {
@@ -359,7 +356,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
 
   Future<void> _pickDevelopmentWorkspace() async {
     if (!_development.connected) {
-      await _development.activate(config: _developmentModelConfig());
+      await _development.activate(config: widget.controller.providerCatalog);
       if (!mounted) return;
       if (!_development.connected) {
         ScaffoldMessenger.of(context).showSnackBar(

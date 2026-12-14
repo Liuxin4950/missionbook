@@ -2,7 +2,8 @@ import 'dart:async';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'assistant_provider_catalog.dart' show ProviderConfig, ProviderModel;
+import 'assistant_provider_catalog.dart'
+    show ProviderCatalog, ProviderConfig, ProviderModel;
 import 'development_compatibility.dart';
 import 'development_model_sync.dart';
 import 'development_runtime.dart';
@@ -79,7 +80,6 @@ class DevelopmentModeController extends ChangeNotifier {
   final _DevModelSync _models = _DevModelSync();
   final _DevWorkbench _wb = _DevWorkbench();
   final _DevSettings _st = _DevSettings();
-  final _DevApprovals _appr = _DevApprovals();
   @visibleForTesting
   Duration sessionSnapshotTimeout = const Duration(seconds: 12);
   bool get supported =>
@@ -228,9 +228,9 @@ class DevelopmentModeController extends ChangeNotifier {
       _sess.transcript.projections.permissionPreset ??
       _st.settings.permissionPreset;
   bool isAnsweringApproval(String eventId) =>
-      _appr.answeringApprovals.contains(eventId);
+      _sess.answeringApprovals.contains(eventId);
   bool isAnsweringQuestion(String eventId) =>
-      _appr.answeringQuestions.contains(eventId);
+      _sess.answeringQuestions.contains(eventId);
   SessionSummary? get currentSession {
     final id = _sess.currentSessionId;
     if (id == null) return null;
@@ -267,11 +267,11 @@ class DevelopmentModeController extends ChangeNotifier {
     return preferredWorkspace;
   }
 
-  ProviderModel? _targetModel(DevelopmentModelConfig config) =>
+  ProviderModel? _targetModel(ProviderCatalog config) =>
       missionBookModelForSelection(config, _models.activeModelSelection) ??
-      config.modelOfProfile(_st.settings.modelProfileId) ??
-      config.modelOfProfile(config.selectedProfileId) ??
-      config.models.firstOrNull;
+      config.selectableModel(_st.settings.modelProfileId) ??
+      config.selectableModel(config.selection.defaultProfileId) ??
+      config.choices.firstOrNull?.model;
   ProviderModel? get _selectedModel =>
       _models.modelConfig == null ? null : _targetModel(_models.modelConfig!);
   String get modelDisplayName {
@@ -300,7 +300,7 @@ class DevelopmentModeController extends ChangeNotifier {
       !connecting;
   List<String> _offeredEfforts(ProviderModel target, ModelInfo? info) => [
     for (final effort in target.offeredEfforts)
-      if (info != null && developmentReasoningEffort(info, effort.name) != null)
+      if (info?.efforts.any((option) => option.id == effort.name) ?? false)
         effort.name,
   ];
   List<String> get offeredReasoningEfforts {
@@ -365,8 +365,8 @@ class DevelopmentModeController extends ChangeNotifier {
     ];
   }
 
-  void updateModelConfig(DevelopmentModelConfig config) {
-    if (_models.modelConfig?.fingerprint == config.fingerprint) return;
+  void updateModelConfig(ProviderCatalog config) {
+    if (identical(_models.modelConfig, config)) return;
     _models.modelConfig = config;
     _models.modelSyncGeneration++;
     _models.modelsDirty = true;
@@ -435,7 +435,7 @@ class DevelopmentModeController extends ChangeNotifier {
     }
   }
 
-  Future<void> activate({DevelopmentModelConfig? config}) async {
+  Future<void> activate({ProviderCatalog? config}) async {
     if (config != null) updateModelConfig(config);
     if (!supported || _conn.disposed) {
       _conn.loading = false;
@@ -843,6 +843,11 @@ class DevelopmentModeController extends ChangeNotifier {
       return;
     }
     final connectionGeneration = _conn.connectionGeneration;
+    bool current() =>
+        !_conn.disposed &&
+        identical(client, _conn.client) &&
+        generation == _wb.workbenchGeneration &&
+        connectionGeneration == _conn.connectionGeneration;
     _wb.workbenchLoading = true;
     _wb.workbenchError = null;
     _notify();
@@ -852,25 +857,11 @@ class DevelopmentModeController extends ChangeNotifier {
         workspacePath: workspacePath,
         features: _conn.featureSupport,
       );
-      if (generation != _wb.workbenchGeneration ||
-          connectionGeneration != _conn.connectionGeneration ||
-          !identical(client, _conn.client) ||
-          _conn.disposed) {
-        return;
-      }
-      _wb.workbench = snapshot;
+      if (current()) _wb.workbench = snapshot;
     } catch (error) {
-      if (generation != _wb.workbenchGeneration ||
-          connectionGeneration != _conn.connectionGeneration ||
-          !identical(client, _conn.client) ||
-          _conn.disposed) {
-        return;
-      }
-      _wb.workbenchError = _describeWorkbenchError(error);
+      if (current()) _wb.workbenchError = _describeWorkbenchError(error);
     } finally {
-      if (generation == _wb.workbenchGeneration &&
-          connectionGeneration == _conn.connectionGeneration &&
-          !_conn.disposed) {
+      if (current()) {
         _wb.workbenchLoading = false;
         _notify();
       }
@@ -996,13 +987,18 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   void _resetSessionView() {
+    _sess.answeringQuestions.clear();
+    _sess.answeringApprovals.clear();
+    _sess.runningCommand = false;
+    _sess.updatingGoal = false;
     _sess.transcript = ChatTranscript();
     _sess.livePermissionPreset = null;
     _sess.permissionPresetSeq = -1;
     _models.activeModelSelection = null;
     _sess.planModeActive = false;
+    _sess.sending = false;
     _sess.sessionUsage = DevelopmentSessionUsage.empty;
-    _sess.usageProjectionValues = const {};
+    _sess.usageProjectionValues.clear();
     _sess.usageKeySeq.clear();
     _sess.hostCommands = const [];
     _sess.sessionSkills = const [];
@@ -1183,7 +1179,6 @@ class DevelopmentModeController extends ChangeNotifier {
     if (_sess.currentSessionId != sessionId) {
       _sess.sessionReconnecting = false;
     }
-    _appr.answeringQuestions.clear();
     _sess.currentSessionId = sessionId;
     _models.modelSyncGeneration++;
     final generation = ++_sess.sessionGeneration;
@@ -1229,42 +1224,21 @@ class DevelopmentModeController extends ChangeNotifier {
     if (resubscribe && snapshotArrived) _conn.error = null;
     await _syncModels();
     if (generation != _sess.sessionGeneration || _conn.disposed) return;
-    unawaited(_refreshSessionCommandsAndSkills(client, sessionId, generation));
+    unawaited(_refreshSessionCommandsAndSkills());
     unawaited(_seedSessionUsage(client, sessionId, generation));
     if (reloadWorkbench) unawaited(loadWorkbench());
     _notify();
   }
 
   void _onSessionEvent(DshEvent event) {
-    if (event is HostReadyEvent) {
-      final client = _conn.client;
-      final sessionId = _sess.currentSessionId;
-      if (client != null && sessionId != null) {
-        unawaited(
-          _refreshSessionCommandsAndSkills(
-            client,
-            sessionId,
-            _sess.sessionGeneration,
-          ),
-        );
-      }
-    }
-    if (event case UnknownEvent(:final type, :final data)) {
-      if (type == 'plan/mode') {
+    switch (event) {
+      case HostReadyEvent() ||
+          UnknownEvent(type: 'commands/change' || 'agent-preset/selected'):
+        unawaited(_refreshSessionCommandsAndSkills());
+      case UnknownEvent(type: 'plan/mode', :final data):
         _sess.planModeActive = data['active'] == true;
-      } else if (type == 'commands/change' || type == 'agent-preset/selected') {
-        final client = _conn.client;
-        final sessionId = _sess.currentSessionId;
-        if (client != null && sessionId != null) {
-          unawaited(
-            _refreshSessionCommandsAndSkills(
-              client,
-              sessionId,
-              _sess.sessionGeneration,
-            ),
-          );
-        }
-      }
+      default:
+        break;
     }
     if (event is PermissionPresetChangedEvent &&
         event.preset.isNotEmpty &&
@@ -1421,23 +1395,37 @@ class DevelopmentModeController extends ChangeNotifier {
     _notify();
   }
 
+  /// 同一编号重新订阅后，旧请求也不能改写新会话。
+  (DshClient, String, int)? get _activeSession {
+    final client = _conn.client;
+    final id = _sess.currentSessionId;
+    if (_conn.disposed || client == null || id == null) return null;
+    return (client, id, _sess.sessionGeneration);
+  }
+
+  (DshClient, String, int) get _requiredSession =>
+      _activeSession ?? (throw StateError('本地开发环境尚未连接'));
+
   Future<void> send(
     String text, {
     List<DevelopmentPendingAttachment> attachments = const [],
+    PromptMode? duringRun,
   }) async {
-    final client = _conn.client;
-    final sessionId = _sess.currentSessionId;
-    if (client == null || sessionId == null) {
-      throw StateError('本地开发环境尚未连接');
-    }
+    final session = _requiredSession;
+    final (client, sessionId, _) = session;
     final value = text.trim();
     if (value.isEmpty && attachments.isEmpty) return;
     if (_models.changingModel || _sess.openingSession) {
       throw StateError('开发会话正在切换，请稍后发送');
     }
-    if (_sess.sending || _sess.transcript.running) return;
-    final generation = ++_sess.sendGeneration;
-    _sess.sending = true;
+    final normal = duringRun == null;
+    if (normal && (sending || isRunning)) return;
+    bool current() => session == _activeSession;
+    void requireSession() {
+      if (!current()) throw StateError('开发会话已切换，请重新发送这条消息');
+    }
+
+    if (normal) _sess.sending = true;
     _conn.error = null;
     _notify();
     try {
@@ -1445,6 +1433,7 @@ class DevelopmentModeController extends ChangeNotifier {
       if (!ready) {
         throw StateError(_models.modelWarning ?? '开发环境没有可用的模型');
       }
+      requireSession();
       final images = <PromptImage>[];
       final receiptIds = <String>[];
       for (final attachment in attachments) {
@@ -1456,31 +1445,28 @@ class DevelopmentModeController extends ChangeNotifier {
             attachment.bytes,
             name: attachment.name,
           );
+          requireSession();
           if (receipt.receiptId.isNotEmpty) {
             receiptIds.add(receipt.receiptId);
           }
         }
-      }
-      if (generation != _sess.sendGeneration ||
-          !identical(client, _conn.client) ||
-          sessionId != _sess.currentSessionId) {
-        throw StateError('开发会话已切换，请重新发送这条消息');
       }
       await client.prompt(
         sessionId,
         value,
         images: images,
         fileReceiptIds: receiptIds,
+        mode: duringRun ?? PromptMode.queue,
       );
-      _scheduleRefreshSessions();
+      if (current()) _scheduleRefreshSessions();
     } catch (error) {
-      if (generation == _sess.sendGeneration) {
+      if (current()) {
         _conn.error = describeError(error);
-        _notify();
+        if (!normal) _notify();
       }
       rethrow;
     } finally {
-      if (generation == _sess.sendGeneration) {
+      if (normal && current()) {
         _sess.sending = false;
         _notify();
       }
@@ -1537,11 +1523,11 @@ class DevelopmentModeController extends ChangeNotifier {
       case SessionControlBaseline(:final projections):
         if (_sess.hasUsageControlCut) ++_sess.usageSeedTicket;
         _sess.hasUsageControlCut = true;
+        _sess.usageKeySeq.clear();
         final mine = projections[sessionId];
         if (mine != null) {
-          _replaceUsageProjections(mine);
+          _mergeUsageProjections(mine);
         } else {
-          _sess.usageKeySeq.clear();
           unawaited(
             _seedSessionUsage(client, sessionId, _sess.sessionGeneration),
           );
@@ -1555,14 +1541,8 @@ class DevelopmentModeController extends ChangeNotifier {
           when id == sessionId && _usageKeys.contains(key):
         if (seq <= (_sess.usageKeySeq[key] ?? -1)) return;
         _sess.usageKeySeq[key] = seq;
-        _sess.usageProjectionValues = {
-          ..._sess.usageProjectionValues,
-          key: value,
-        };
-        _sess.sessionUsage = DevelopmentSessionUsage.fromProjections(
-          _sess.usageProjectionValues,
-        );
-        _notify();
+        _sess.usageProjectionValues[key] = value;
+        _publishUsage();
       case SessionControlProjection(
             sessionId: final id,
             :final key,
@@ -1581,22 +1561,8 @@ class DevelopmentModeController extends ChangeNotifier {
     }
   }
 
-  void _replaceUsageProjections(SessionProjections projections) {
-    for (final key in _usageKeys) {
-      _sess.usageKeySeq[key] = projections.asOfSeq;
-    }
-    _sess.usageProjectionValues = {
-      for (final key in _usageKeys)
-        if (projections.values.containsKey(key)) key: projections.values[key],
-    };
-    _sess.sessionUsage = DevelopmentSessionUsage.fromProjections(
-      _sess.usageProjectionValues,
-    );
-    _notify();
-  }
-
   void _mergeUsageProjections(SessionProjections projections) {
-    var next = Map<String, Object?>.of(_sess.usageProjectionValues);
+    final next = _sess.usageProjectionValues;
     var changed = false;
     for (final key in _usageKeys) {
       final seen = _sess.usageKeySeq[key] ?? -1;
@@ -1609,17 +1575,20 @@ class DevelopmentModeController extends ChangeNotifier {
       }
       changed = true;
     }
-    if (!changed) return;
-    _sess.usageProjectionValues = next;
-    _sess.sessionUsage = DevelopmentSessionUsage.fromProjections(next);
+    if (changed) _publishUsage();
+  }
+
+  void _publishUsage() {
+    _sess.sessionUsage = DevelopmentSessionUsage.fromProjections(
+      _sess.usageProjectionValues,
+    );
     _notify();
   }
 
-  Future<void> _refreshSessionCommandsAndSkills(
-    DshClient client,
-    String sessionId,
-    int sessionGeneration,
-  ) async {
+  Future<void> _refreshSessionCommandsAndSkills() async {
+    final session = _activeSession;
+    if (session == null) return;
+    final (client, sessionId, _) = session;
     final generation = ++_sess.commandsGeneration;
     List<DevelopmentSlashCommand> hostCommands = _sess.hostCommands;
     List<SkillInfo> skills = _sess.sessionSkills;
@@ -1640,11 +1609,7 @@ class DevelopmentModeController extends ChangeNotifier {
         } catch (_) {}
       }(),
     ]);
-    if (_conn.disposed ||
-        !identical(client, _conn.client) ||
-        generation != _sess.commandsGeneration ||
-        sessionGeneration != _sess.sessionGeneration ||
-        sessionId != _sess.currentSessionId) {
+    if (generation != _sess.commandsGeneration || session != _activeSession) {
       return;
     }
     _sess.hostCommands = hostCommands;
@@ -1657,11 +1622,8 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<CommandResult> executeSlashCommand(String line) async {
-    final client = _conn.client;
-    final sessionId = _sess.currentSessionId;
-    if (client == null || sessionId == null) {
-      throw StateError('本地开发环境尚未连接');
-    }
+    final session = _requiredSession;
+    final (client, sessionId, _) = session;
     final trimmed = line.trim();
     if (trimmed.isEmpty) {
       throw ArgumentError('指令不能为空');
@@ -1674,6 +1636,7 @@ class DevelopmentModeController extends ChangeNotifier {
     _notify();
     try {
       final result = await client.executeCommand(sessionId, trimmed);
+      if (session != _activeSession) return result;
       if (trimmed == '/plan' || trimmed.startsWith('/plan ')) {
         if (trimmed == '/plan off') {
           _sess.planModeActive = false;
@@ -1684,11 +1647,13 @@ class DevelopmentModeController extends ChangeNotifier {
       _scheduleRefreshSessions();
       return result;
     } catch (error) {
-      _conn.error = describeError(error);
+      if (session == _activeSession) _conn.error = describeError(error);
       rethrow;
     } finally {
-      _sess.runningCommand = false;
-      _notify();
+      if (session == _activeSession) {
+        _sess.runningCommand = false;
+        _notify();
+      }
     }
   }
 
@@ -1722,53 +1687,36 @@ class DevelopmentModeController extends ChangeNotifier {
     return client.sessionReferences(sessionId, query);
   }
 
+  GoalRef get _goalRef =>
+      _sess.transcript.goal?.goal.ref ?? (throw StateError('当前会话还没有设定目标'));
+
   Future<void> createGoal(String objective, {int? maxGoalRounds}) =>
-      _runGoalAction((client, sessionId) async {
-        await client.createGoal(
-          sessionId,
-          objective,
-          maxGoalRounds: maxGoalRounds,
-        );
-      });
+      _runGoalAction(
+        (client, id) =>
+            client.createGoal(id, objective, maxGoalRounds: maxGoalRounds),
+      );
   Future<void> editGoal(String objective, {int? maxGoalRounds}) =>
-      _runGoalAction((client, sessionId) async {
-        final goal = _sess.transcript.goal?.goal;
-        if (goal == null) throw StateError('当前会话还没有设定目标');
-        await client.editGoal(
-          sessionId,
-          goal.ref,
+      _runGoalAction(
+        (client, id) => client.editGoal(
+          id,
+          _goalRef,
           objective: objective,
           maxGoalRounds: maxGoalRounds,
-        );
-      });
-  Future<void> pauseGoal() => _runGoalAction((client, sessionId) async {
-    final goal = _sess.transcript.goal?.goal;
-    if (goal == null) throw StateError('当前会话还没有设定目标');
-    await client.pauseGoal(sessionId, goal.ref);
-  });
-  Future<void> resumeGoal() => _runGoalAction((client, sessionId) async {
-    final goal = _sess.transcript.goal?.goal;
-    if (goal == null) throw StateError('当前会话还没有设定目标');
-    await client.resumeGoal(sessionId, goal.ref);
-  });
-  Future<void> completeGoal() => _runGoalAction((client, sessionId) async {
-    final goal = _sess.transcript.goal?.goal;
-    if (goal == null) throw StateError('当前会话还没有设定目标');
-    await client.completeGoal(sessionId, goal.ref);
-  });
-  Future<void> clearGoal() => _runGoalAction((client, sessionId) async {
-    final goal = _sess.transcript.goal?.goal;
-    if (goal == null) throw StateError('当前会话还没有设定目标');
-    await client.clearGoal(sessionId, goal.ref);
-  });
+        ),
+      );
+  Future<void> pauseGoal() =>
+      _runGoalAction((client, id) => client.pauseGoal(id, _goalRef));
+  Future<void> resumeGoal() =>
+      _runGoalAction((client, id) => client.resumeGoal(id, _goalRef));
+  Future<void> completeGoal() =>
+      _runGoalAction((client, id) => client.completeGoal(id, _goalRef));
+  Future<void> clearGoal() =>
+      _runGoalAction((client, id) => client.clearGoal(id, _goalRef));
   Future<void> _runGoalAction(
     Future<void> Function(DshClient client, String sessionId) action,
   ) async {
-    final client = _conn.client;
-    final sessionId = _sess.currentSessionId;
-    if (client == null || sessionId == null) {
-      throw StateError('本地开发环境尚未连接');
-    }
+    final session = _requiredSession;
+    final (client, sessionId, _) = session;
     if (_sess.updatingGoal) return;
     _sess.updatingGoal = true;
     _conn.error = null;
@@ -1776,31 +1724,31 @@ class DevelopmentModeController extends ChangeNotifier {
     try {
       await action(client, sessionId);
     } catch (error) {
-      _conn.error = describeError(error);
+      if (session == _activeSession) _conn.error = describeError(error);
       rethrow;
     } finally {
-      _sess.updatingGoal = false;
-      _notify();
+      if (session == _activeSession) {
+        _sess.updatingGoal = false;
+        _notify();
+      }
     }
   }
 
   Future<({Uint8List bytes, String fileName})> exportCurrentSessionLog() async {
-    final client = _conn.client;
-    final sessionId = _sess.currentSessionId;
-    if (client == null || sessionId == null) {
-      throw StateError('本地开发环境尚未连接');
-    }
+    final session = _requiredSession;
+    final (client, sessionId, _) = session;
     final bytes = await client.exportSessionLog(sessionId);
     return (bytes: bytes, fileName: sessionLogZipName(sessionId));
   }
 
   Future<void> stop() async {
-    final client = _conn.client;
-    final sessionId = _sess.currentSessionId;
-    if (client == null || sessionId == null) return;
+    final session = _activeSession;
+    if (session == null) return;
+    final (client, sessionId, _) = session;
     try {
       await client.cancel(sessionId);
     } catch (error) {
+      if (session != _activeSession) return;
       _conn.error = describeError(error);
       _notify();
     }
@@ -1809,93 +1757,44 @@ class DevelopmentModeController extends ChangeNotifier {
   Future<void> answerApproval(
     ApprovalRequest request,
     ApprovalDecision decision,
-  ) async {
-    final client = _conn.client;
-    if (client == null || _appr.answeringApprovals.contains(request.eventId)) {
-      return;
-    }
-    _appr.answeringApprovals.add(request.eventId);
-    _notify();
-    try {
-      await client.respondApproval(request, decision);
-    } catch (error) {
-      _conn.error = describeError(error);
-      _notify();
-    } finally {
-      _appr.answeringApprovals.remove(request.eventId);
-      _notify();
-    }
-  }
+  ) => _respond(
+    _sess.answeringApprovals,
+    request.eventId,
+    (client) => client.respondApproval(request, decision),
+  );
 
   Future<void> answerQuestion(
     UserQuestionRequest request,
     List<QuestionAnswer> answers,
-  ) => _respondQuestion(
-    request,
+  ) => _respond(
+    _sess.answeringQuestions,
+    request.eventId,
     (client) => client.answerQuestion(request, answers),
   );
-  Future<void> rejectQuestion(UserQuestionRequest request) =>
-      _respondQuestion(request, (client) => client.rejectQuestion(request));
-  Future<void> _respondQuestion(
-    UserQuestionRequest request,
-    Future<void> Function(DshClient client) action,
-  ) async {
-    final client = _conn.client;
-    if (client == null || _appr.answeringQuestions.contains(request.eventId)) {
-      return;
-    }
-    _appr.answeringQuestions.add(request.eventId);
-    _notify();
-    try {
-      await action(client);
-    } catch (error) {
-      _conn.error = describeError(error);
-      _notify();
-    } finally {
-      _appr.answeringQuestions.remove(request.eventId);
-      _notify();
-    }
-  }
 
-  Future<void> sendSteer(String text) => _sendWithMode(text, PromptMode.steer);
-  Future<void> sendQueued(String text) => _sendWithMode(text, PromptMode.queue);
-  Future<void> _sendWithMode(String text, PromptMode mode) async {
-    final client = _conn.client;
-    final sessionId = _sess.currentSessionId;
-    if (client == null || sessionId == null) {
-      throw StateError('本地开发环境尚未连接');
-    }
-    final value = text.trim();
-    if (value.isEmpty) return;
-    if (_models.changingModel || _sess.openingSession) {
-      throw StateError('开发会话正在切换，请稍后发送');
-    }
-    final connectionGeneration = _conn.connectionGeneration;
-    final sessionGeneration = _sess.sessionGeneration;
-    _conn.error = null;
+  Future<void> rejectQuestion(UserQuestionRequest request) => _respond(
+    _sess.answeringQuestions,
+    request.eventId,
+    (client) => client.rejectQuestion(request),
+  );
+
+  Future<void> _respond(
+    Set<String> pending,
+    String eventId,
+    Future<void> Function(DshClient) action,
+  ) async {
+    final session = _activeSession;
+    if (session == null || !pending.add(eventId)) return;
     _notify();
     try {
-      final ready = await _syncModels();
-      if (!ready) {
-        throw StateError(_models.modelWarning ?? '开发环境没有可用的模型');
-      }
-      if (_conn.disposed ||
-          !identical(client, _conn.client) ||
-          connectionGeneration != _conn.connectionGeneration ||
-          sessionGeneration != _sess.sessionGeneration ||
-          sessionId != _sess.currentSessionId) {
-        throw StateError('开发会话已切换，请重新发送这条消息');
-      }
-      await client.prompt(sessionId, value, mode: mode);
-      _scheduleRefreshSessions();
+      await action(session.$1);
     } catch (error) {
-      if (!_conn.disposed &&
-          connectionGeneration == _conn.connectionGeneration &&
-          sessionGeneration == _sess.sessionGeneration) {
-        _conn.error = describeError(error);
+      if (session == _activeSession) _conn.error = describeError(error);
+    } finally {
+      if (session == _activeSession) {
+        pending.remove(eventId);
         _notify();
       }
-      rethrow;
     }
   }
 
@@ -1908,9 +1807,9 @@ class DevelopmentModeController extends ChangeNotifier {
     required bool steer,
     bool remove = false,
   }) async {
-    final client = _conn.client;
-    final sessionId = _sess.currentSessionId;
-    if (client == null || sessionId == null) return;
+    final session = _activeSession;
+    if (session == null) return;
+    final (client, sessionId, _) = session;
     try {
       await client.updateQueue(
         sessionId,
@@ -1919,6 +1818,7 @@ class DevelopmentModeController extends ChangeNotifier {
         remove: remove,
       );
     } catch (error) {
+      if (session != _activeSession) return;
       _conn.error = describeError(error);
       _notify();
     }
@@ -1932,28 +1832,32 @@ class DevelopmentModeController extends ChangeNotifier {
     _conn.sandboxUnavailable = false;
     _sess.sandboxNoticeAfterSequence = _sess.sessionSequence;
     unawaited(_saveSettingsQuiet());
-    final client = _conn.client;
-    final sessionId = _sess.currentSessionId;
-    if (client != null && sessionId != null) {
+    final session = _activeSession;
+    _notify();
+    if (session != null) {
+      final (client, sessionId, _) = session;
+      bool current() =>
+          session == _activeSession && _sess.livePermissionPreset == value;
       try {
         final result = await client.setPermissionPreset(sessionId, value);
-        if (!result.success) {
-          _sess.livePermissionPreset = null;
-          final detail = result.text?.trim();
-          _conn.error = detail == null || detail.isEmpty
-              ? 'DSH 未接受权限预设「$value」，当前仍使用原预设。'
-              : 'DSH 未接受权限预设「$value」：$detail';
-        }
+        if (!current() || result.success) return;
+        _sess.livePermissionPreset = null;
+        final detail = result.text?.trim();
+        _conn.error = detail == null || detail.isEmpty
+            ? 'DSH 未接受权限预设「$value」，当前仍使用原预设。'
+            : 'DSH 未接受权限预设「$value」：$detail';
       } catch (error) {
+        if (!current()) return;
         _sess.livePermissionPreset = null;
         _conn.error = describeError(error);
       }
+      _notify();
     }
-    _notify();
   }
 
   Future<void> setSyncModelsToDsh(bool enabled) async {
     if (_conn.disposed || _st.settings.syncModelsToDsh == enabled) return;
+    _models.modelSyncGeneration++;
     _st.settings = _st.settings.copyWith(syncModelsToDsh: enabled);
     if (!enabled) {
       _models.modelWarning = null;
@@ -1990,7 +1894,7 @@ class DevelopmentModeController extends ChangeNotifier {
       throw StateError('已关闭自动同步模型到 DSH，请在完整 DSH 界面中切换模型，或在开发模式设置中开启同步');
     }
     if (!canChangeModel) throw StateError('请等待开发会话空闲后再切换模型或思考档位');
-    final model = _models.modelConfig?.modelOfProfile(profileId);
+    final model = _models.modelConfig?.selectableModel(profileId);
     if (model == null) throw StateError('模型不在当前共享配置中');
     _models.changingModel = true;
     _notify();
@@ -2073,7 +1977,6 @@ class DevelopmentModeController extends ChangeNotifier {
     _conn.activationGeneration++;
     _conn.connectionGeneration++;
     _sess.sessionGeneration++;
-    _sess.sendGeneration++;
     _conn.activating = false;
     _conn.starting = false;
     _conn.connecting = false;
@@ -2145,7 +2048,6 @@ class DevelopmentModeController extends ChangeNotifier {
     }
     _sess.sessionReady = null;
     _sess.sessionReconnecting = false;
-    _appr.answeringQuestions.clear();
     _sess.awaitingRestoredModel = false;
     _wb.workbenchLoader = null;
     _invalidateWorkbench();
@@ -2157,7 +2059,6 @@ class DevelopmentModeController extends ChangeNotifier {
     _sess.currentSessionId = null;
     _models.modelSyncGeneration++;
     _models.hostModels = null;
-    _sess.runningCommand = false;
     _sess.hasUsageControlCut = false;
     _resetSessionView();
     _models.modelsDirty = true;
@@ -2427,12 +2328,14 @@ class _DevSession {
   List<SkillInfo> sessionSkills = const [];
   List<DevelopmentSlashCommand> slashCommands = appDevelopmentSlashCommands();
   DevelopmentSessionUsage sessionUsage = DevelopmentSessionUsage.empty;
-  Map<String, Object?> usageProjectionValues = const {};
+  final usageProjectionValues = <String, Object?>{};
   final Map<String, int> usageKeySeq = {};
   final Map<String, String> drafts = {};
+  final answeringApprovals = <String>{};
+  final answeringQuestions = <String>{};
   int permissionPresetSeq = -1, sessionGeneration = 0;
   int sessionSequence = -1, sandboxNoticeAfterSequence = -1;
-  int usageSeedTicket = 0, commandsGeneration = 0, sendGeneration = 0;
+  int usageSeedTicket = 0, commandsGeneration = 0;
   bool openingSession = false, awaitingRestoredModel = false;
   bool sessionNeedsResubscribe = false, sessionReconnecting = false;
   bool runningCommand = false;
@@ -2441,7 +2344,7 @@ class _DevSession {
 }
 
 class _DevModelSync {
-  DevelopmentModelConfig? modelConfig;
+  ProviderCatalog? modelConfig;
   ModelSelection? activeModelSelection;
   ModelCatalog? hostModels;
   String? modelWarning;
@@ -2466,9 +2369,4 @@ class _DevSettings {
   Future<void>? settingsLoad;
   Future<void> settingsWrites = Future.value();
   int settingsSaveGeneration = 0;
-}
-
-class _DevApprovals {
-  final Set<String> answeringApprovals = {};
-  final Set<String> answeringQuestions = {};
 }

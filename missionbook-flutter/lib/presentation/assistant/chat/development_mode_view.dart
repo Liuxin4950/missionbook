@@ -970,7 +970,10 @@ class DevelopmentVoiceStrip extends StatelessWidget {
                 onPressed: (busy || onStartVoice == null)
                     ? null
                     : () => unawaited(onStartVoice!()),
-                icon: const Icon(Icons.mic_none_rounded, size: AppMetrics.iconMd),
+                icon: const Icon(
+                  Icons.mic_none_rounded,
+                  size: AppMetrics.iconMd,
+                ),
               ),
             ),
         ],
@@ -1224,7 +1227,6 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
 
   DevelopmentModeController get _controller => widget.controller;
 
-
   @override
   void initState() {
     super.initState();
@@ -1372,27 +1374,22 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       await widget.onSend();
       return;
     }
+    final session = _controller.currentSessionId;
+    widget.input.clear();
+    _controller.saveDraft('');
     if (resolved.kind == DevelopmentSlashCommandKind.app) {
-      widget.input.clear();
-      _controller.saveDraft('');
       await _runAppSlashCommand(resolved.name);
       return;
     }
     final args = parsed.rest?.trim() ?? '';
     if (resolved.name == 'goal' && args.isEmpty) {
-      widget.input.clear();
-      _controller.saveDraft('');
       if (mounted) await showDevelopmentGoalSheet(context, _controller);
       return;
     }
     if (resolved.name == 'feedback' && args.isEmpty) {
-      widget.input.clear();
-      _controller.saveDraft('');
       if (mounted) await showDevelopmentFeedbackDialog(context, _controller);
       return;
     }
-    widget.input.clear();
-    _controller.saveDraft('');
     try {
       final result = await _controller.executeSlashCommand(
         args.isEmpty ? '/${resolved.name}' : '/${resolved.name} $args',
@@ -1402,7 +1399,8 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       }
     } catch (error) {
       if (!mounted) return;
-      if (widget.input.text.isEmpty) {
+      if (session == _controller.currentSessionId &&
+          widget.input.text.isEmpty) {
         widget.input.value = TextEditingValue(
           text: raw,
           selection: TextSelection.collapsed(offset: raw.length),
@@ -1467,7 +1465,6 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
   }
 
   Future<void> _exportLog() async {
-
     try {
       final exported = await _controller.exportCurrentSessionLog();
       if (mounted) _showSnack('已生成会话日志 ${exported.fileName}');
@@ -1595,17 +1592,21 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
   }
 
   Future<void> _sendDuringRun() async {
-    if (_sendingDuringRun) return;
-    final text = widget.input.text.trim();
-    if (text.isEmpty) return;
+    if (_sendingDuringRun || _mode == DevelopmentSendMode.interrupt) return;
+    final text = widget.input.text;
+    if (text.trim().isEmpty) return;
+    final session = _controller.currentSessionId;
     setState(() => _sendingDuringRun = true);
     try {
-      if (_mode == DevelopmentSendMode.queue) {
-        await _controller.sendQueued(text);
-      } else {
-        await _controller.sendSteer(text);
-      }
-      if (mounted) {
+      await _controller.send(
+        text,
+        duringRun: _mode == DevelopmentSendMode.queue
+            ? PromptMode.queue
+            : PromptMode.steer,
+      );
+      if (mounted &&
+          session == _controller.currentSessionId &&
+          widget.input.text == text) {
         widget.input.clear();
         _controller.saveDraft('');
       }
@@ -1877,7 +1878,6 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       ],
     ),
   );
-
 
   Widget _toolsRow(
     BuildContext context, {
