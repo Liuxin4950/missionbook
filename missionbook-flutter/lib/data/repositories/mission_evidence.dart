@@ -388,7 +388,31 @@ mixin _MissionEvidence on _MissionStore {
   }
 
   @override
-  Future<Set<String>> referencedAttachmentKeys() async {
+  Future<Set<String>> referencedAttachmentKeys() async => {
+    ...await businessAttachmentKeys(),
+    ...await sessionAttachmentKeys(),
+  };
+
+  /// 普通内嵌图片无需解析。只读取会话记录顶层的文件键，忽略正文和工具参数。
+  Future<Set<String>> sessionAttachmentKeys() async {
+    final rows = await database
+        .customSelect(
+          r"""
+      SELECT DISTINCT json_extract(data, '$.attachment_storage_key') AS k
+      FROM assistant_session_records
+      WHERE (instr(data, '"attachment_storage_key"') OR instr(data, '\u'))
+        AND CASE WHEN json_valid(data) THEN json_type(data, '$.attachment_storage_key') = 'text' ELSE 0 END
+      """,
+          readsFrom: {database.assistantSessionRecords},
+        )
+        .get();
+    return rows
+        .map((row) => row.read<String>('k'))
+        .where((key) => key.isNotEmpty)
+        .toSet();
+  }
+
+  Future<Set<String>> businessAttachmentKeys() async {
     // 归档键同样在 SQL 内提取：不把整份撤销归档（含全部事件与记录）搬进 Dart 再解码。
     final rows = await database
         .customSelect(

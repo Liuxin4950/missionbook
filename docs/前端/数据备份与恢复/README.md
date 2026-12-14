@@ -103,3 +103,7 @@
 导出、会话细化与恢复共用 [范围页布局](../../../missionbook-flutter/lib/presentation/me/backup_scope_widgets.dart)。AssistantScope.includes 统一列表估算与快照内的会话筛选，最终以数据库快照为准。清单只保留实际分区。
 
 RestorePreview 从已校验分区推导可替换项，keptAfter 根据勾选即时计算保留项。可读日志只供查看，开发会话由恢复器单独归档。restoreSnapshot 在同一事务内统计当前行数并按表生成摘要，提交前在写锁内重新核对。摘要仅在当前恢复流程使用，不改变 ZIP v3 格式。
+
+### 附件范围
+
+记录、材料与执行归档的正式原件必须齐全。助手日志只认 data 根对象的 attachment_storage_key，消息内嵌图文随正文导出，不受独立文件开关影响。校验拒绝无引用文件，保留业务与会话各自的文件键集合。恢复按勾选分区取并集，共享文件只写一次。重映射只改正式引用位置，保留工具参数和正文。

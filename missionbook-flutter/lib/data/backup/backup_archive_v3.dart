@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
-import '../../application/attachments/attachment_file_service.dart';
 import '../../application/backup/backup_service.dart';
 import '../assistant/drift_session_store.dart';
 import '../cloud/drift_mission_sync_replica.dart';
@@ -58,6 +57,8 @@ typedef PreparedBackup = ({
   BackupArchiveV3 archive,
   RestorePreview preview,
   String fingerprint,
+  Set<String> businessFiles,
+  Set<String> sessionFiles,
 });
 
 /// 调用方持有事务。每表读取一次，预览计数与覆盖确认使用同一批数据。
@@ -277,11 +278,6 @@ BackupArchiveV3 decodeBackupArchiveV3(Uint8List bytes) {
   final attachments = <String, Uint8List>{};
   for (final BackupAttachmentInfo(:key, :bytes, sha256: digest)
       in manifest.attachments) {
-    try {
-      validateAttachmentKey(key);
-    } on ArgumentError {
-      throw const FormatException('附件清单包含无效路径');
-    }
     final content = entries.files[key];
     if (content == null || content.isEmpty) {
       throw const FormatException('备份缺少清单中的附件');
@@ -510,7 +506,7 @@ Future<PreparedBackup> prepareBackupArchive({
     }
   }
   _validateSessionSequences(rows);
-  await _validateWithIsolatedDatabase(rows, archive);
+  final files = await _validateWithIsolatedDatabase(rows, archive);
   final snapshot = await database.transaction(
     () => restoreSnapshot(database, preview: true),
   );
@@ -544,6 +540,8 @@ Future<PreparedBackup> prepareBackupArchive({
     archive: archive,
     preview: preview,
     fingerprint: snapshot.fingerprint,
+    businessFiles: files.business,
+    sessionFiles: files.sessions,
   );
 }
 
@@ -570,7 +568,8 @@ void _validateSessionSequences(Map<String, List<Map<String, Object?>>> rows) {
 }
 
 /// 在隔离库校验附件闭包与任务详情；分区包允许缺少未导出表。
-Future<void> _validateWithIsolatedDatabase(
+Future<({Set<String> business, Set<String> sessions})>
+_validateWithIsolatedDatabase(
   Map<String, List<Map<String, Object?>>> rows,
   BackupArchiveV3 archive,
 ) async {
@@ -578,14 +577,21 @@ Future<void> _validateWithIsolatedDatabase(
   try {
     await stage.transaction(() => replaceBackupRows(stage, rows));
     final missions = DriftMissionRepository(stage);
-    final referenced = await missions.referencedAttachmentKeys();
-    if (!setEquals(referenced, archive.attachments.keys.toSet())) {
+    final business = await missions.businessAttachmentKeys();
+    final sessions = await missions.sessionAttachmentKeys();
+    // 业务原件必须齐全。会话独占文件允许不导出，但包内每个文件必须有来源。
+    final included = archive.attachments.keys.toSet();
+    if (!included.containsAll(business) ||
+        included.any(
+          (key) => !business.contains(key) && !sessions.contains(key),
+        )) {
       throw const FormatException('备份附件缺失或引用与清单不一致');
     }
     final details = await missions.findAllDetails();
     if (details.length != (rows['missions']?.length ?? 0)) {
       throw const FormatException('任务方案或排期缺失');
     }
+    return (business: business, sessions: sessions.intersection(included));
   } finally {
     await stage.close();
   }

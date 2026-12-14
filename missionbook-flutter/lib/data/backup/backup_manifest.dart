@@ -1,3 +1,4 @@
+import '../../application/attachments/attachment_file_service.dart';
 import '../../application/backup/backup_models.dart';
 import 'local_resources_base.dart';
 
@@ -43,10 +44,6 @@ const _localResourceSections = {
   'localPreferences',
 };
 
-final _attachmentOwner = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$');
-final _attachmentFile = RegExp(
-  r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.[a-z0-9]{1,8}$',
-);
 final _sha256 = RegExp(r'^[a-fA-F0-9]{64}$');
 
 final class BackupManifestV3 {
@@ -122,14 +119,11 @@ int maxBackupEntryBytes(String entry) {
   return maxBackupMetadataEntryBytes;
 }
 
-/// 与 `attachment_file_service.validateAttachmentKey` 同一形状；清单校验
-/// 不能依赖界面侧图片服务，因此在这里独立表达。
+/// 沿用本机附件键规则，把无效键作为备份格式错误报告。
 void validateBackupAttachmentKey(String key) {
-  final parts = key.split('/');
-  if (parts.length != 3 ||
-      parts.first != 'attachments' ||
-      !_attachmentOwner.hasMatch(parts[1]) ||
-      !_attachmentFile.hasMatch(parts[2])) {
+  try {
+    validateAttachmentKey(key);
+  } on ArgumentError {
     throw FormatException('备份附件条目名称无效：$key');
   }
 }

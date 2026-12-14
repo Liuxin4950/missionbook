@@ -103,6 +103,7 @@ class DatabaseBackupService implements BackupExporter {
       final snapshot = await _captureSnapshot(scope);
       final infos = <BackupAttachmentInfo>[];
       for (final key in snapshot.references) {
+        validateBackupAttachmentKey(key);
         final bytes = await readAttachment(key);
         infos.add(_attachmentInfo(key, bytes));
         await write(key, bytes);
@@ -162,19 +163,18 @@ class DatabaseBackupService implements BackupExporter {
       }
       final sessionIds = {for (final row in sessions) row['id'] as String};
       settings.removeWhere((row) => !_keepSetting(row['key'], sessionIds));
-      final records = tables[recordTable] = await _sessionRecords(sessionIds);
+      tables[recordTable] = await _sessionRecords(sessionIds);
       // 业务材料必须完整。会话开关仅影响选中会话单独引用的附件。
-      final references = await DriftMissionRepository(
-        database,
-      ).referencedAttachmentKeys();
+      final repository = DriftMissionRepository(database);
       return _BackupSnapshot(
         tables: tables,
         sessionTable: sessionTable,
         recordTable: recordTable,
         references: {
-          ...references,
+          ...await repository.businessAttachmentKeys(),
           if (assistant.includeAttachments)
-            ..._referencedAttachmentKeys(records),
+            for (final row in tables[recordTable]!)
+              if (sessionFileReference(row) case final file?) file.key,
         },
         fingerprint: await schemaFingerprint(database),
         capturedAt: DateTime.now().toUtc(),
@@ -424,16 +424,6 @@ class DatabaseBackupService implements BackupExporter {
       return sessionIds.contains(key.substring(_folderKeyPrefix.length));
     }
     return true;
-  }
-
-  Set<String> _referencedAttachmentKeys(List<Map<String, Object?>> records) {
-    final keys = <String>{};
-    for (final record in records) {
-      final data = jsonDecode(record['data'] as String);
-      final key = data is Map ? data['attachment_storage_key'] : null;
-      if (key is String && key.isNotEmpty) keys.add(key);
-    }
-    return keys;
   }
 
   String _readme({

@@ -5,6 +5,20 @@ import 'package:crypto/crypto.dart';
 import '../local/app_database.dart';
 import '../local/database_schema_helpers.dart';
 
+/// 只识别日志顶层的独立附件。跳过不含键名的内嵌图文，兼容转义的 JSON 键。
+({String key, Map<String, Object?> data})? sessionFileReference(
+  Map<String, Object?> row,
+) {
+  final raw = row['data'] as String;
+  if (!raw.contains('"attachment_storage_key"') && !raw.contains(r'\u')) {
+    return null;
+  }
+  final data = jsonDecode(raw);
+  if (data is! Map<String, Object?>) return null;
+  final key = data['attachment_storage_key'];
+  return key is String && key.isNotEmpty ? (key: key, data: data) : null;
+}
+
 /// 当前版本只计算一份指纹，排除不参加备份的本机待办队列。
 Future<String> schemaFingerprint(AppDatabase db) async {
   final tables = [

@@ -133,6 +133,7 @@ class _BackupScopePageState extends State<BackupScopePage> {
               '包含会话附件',
               _assistant.includeAttachments,
               (value) => _assistant = _assistant.withFiles(attachments: value),
+              hint: '仅控制单独存储的会话文件。消息内嵌的图片和文本仍随会话导出。',
             ),
             _option(
               'assistant-readable',

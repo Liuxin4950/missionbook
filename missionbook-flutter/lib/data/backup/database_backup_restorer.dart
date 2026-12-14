@@ -77,7 +77,8 @@ class DatabaseBackupRestorer implements BackupRestorer {
         pending.used) {
       throw StateError('请重新选择备份并校验');
     }
-    final archive = pending.prepared.archive;
+    final prepared = pending.prepared;
+    final archive = prepared.archive;
     final targets = Set<BackupSection>.unmodifiable(selection);
     if (targets.isEmpty) throw StateError('请选择要恢复的分区');
     if (!preview.replaceable.containsAll(targets)) {
@@ -91,17 +92,21 @@ class DatabaseBackupRestorer implements BackupRestorer {
         // 同名原件也换新键，失败或断电不会覆盖当前数据库正在引用的文件。
         final remap = <String, String>{};
         final owner = 'restore-${const Uuid().v4()}';
-        for (final key in _referencedAttachmentKeys(archive.rows, targets)) {
-          final content = archive.attachments[key];
-          // 未导出或清单外的附件按“缺失附件”处理，保留原键交给上层提示。
-          if (content == null) continue;
+        final selectedKeys = {
+          if (targets.contains(BackupSection.business))
+            ...prepared.businessFiles,
+          if (targets.contains(BackupSection.assistant))
+            ...prepared.sessionFiles,
+        };
+        for (final key in selectedKeys) {
+          final content = archive.attachments[key]!;
           final extension = key.split('.').last;
           final newKey = 'attachments/$owner/${const Uuid().v4()}.$extension';
           await files.writeNew(newKey, content);
           written.add(newKey);
           remap[key] = newKey;
         }
-        final rows = _remapRows(archive.rows, targets, remap);
+        final rows = _remapRows(prepared, targets, remap);
         await database.transaction(() async {
           // 先写一次空更新，确保后续指纹比对与替换在同一写事务内。
           await database.customStatement(
@@ -153,141 +158,62 @@ class DatabaseBackupRestorer implements BackupRestorer {
     });
   }
 
-  /// 选中分区映射到的表名；`app_settings` 由分区键过滤单独处理，
-  /// `proactive_inbox` 是本机队列，不随任何分区覆盖。
-  Set<String> _targetTables(Set<BackupSection> targets) => {
-    for (final table in database.allTables)
-      if (table.actualTableName != _appSettingsTableName &&
-          table.actualTableName != proactiveInboxTableName &&
-          (_assistantTableNames.contains(table.actualTableName)
-              ? targets.contains(BackupSection.assistant)
-              : targets.contains(BackupSection.business)))
-        table.actualTableName,
-  };
-
-  /// 只写选中分区行实际引用的附件；未选行引用的原件保持原状。
-  Set<String> _referencedAttachmentKeys(
-    _Rows rows,
-    Set<BackupSection> targets,
-  ) {
-    final keys = <String>{};
-    void collect(Object? value) {
-      if (value is Map) {
-        for (final entry in value.entries) {
-          if (entry.key == 'attachment_storage_key' && entry.value is String) {
-            final key = entry.value as String;
-            if (key.isNotEmpty) keys.add(key);
-          } else {
-            collect(entry.value);
-          }
-        }
-      } else if (value is List) {
-        for (final item in value) {
-          collect(item);
-        }
-      }
-    }
-
-    for (final name in _targetTables(targets)) {
-      for (final row in rows[name] ?? const []) {
-        final storageKey = row['attachment_storage_key'];
-        if (storageKey is String && storageKey.isNotEmpty) keys.add(storageKey);
-        final result = row['result_json'];
-        if (result is String) {
-          try {
-            collect(jsonDecode(result));
-          } catch (_) {
-            /* 已由校验阶段拒绝非法 JSON；此处仅防御。 */
-          }
-        }
-        if (name == 'assistant_session_records') {
-          final data = row['data'];
-          if (data is String) {
-            try {
-              collect(jsonDecode(data));
-            } catch (_) {
-              /* 同上。 */
-            }
-          }
-        }
-      }
-    }
-    return keys;
-  }
-
+  /// 只复制需要替换字段的行。校验快照保持不变，失败重试重新分配新键。
   _Rows _remapRows(
-    _Rows source,
+    PreparedBackup prepared,
     Set<BackupSection> targets,
     Map<String, String> remap,
   ) {
-    final tableNames = _targetTables(targets);
-    final result = <String, List<Map<String, Object?>>>{};
-    for (final entry in source.entries) {
-      if (entry.key != _appSettingsTableName &&
-          !tableNames.contains(entry.key)) {
-        continue;
+    final business = targets.contains(BackupSection.business);
+    final assistant = targets.contains(BackupSection.assistant);
+    bool selected(String name) =>
+        _assistantTableNames.contains(name) ? assistant : business;
+
+    Map<String, Object?> rewrite(String table, Map<String, Object?> row) {
+      if (table == 'assistant_sessions') {
+        return {...row, 'writer_token': null, 'writer_lease_until': null};
       }
-      result[entry.key] = [
-        for (final row in entry.value)
-          if (entry.key != _appSettingsTableName ||
-              _restoreSetting(row['key'], targets))
-            {
-              for (final field in row.entries)
-                field.key: _remapField(row, entry.key, field, remap),
-            },
-      ];
+      if (remap.isEmpty) return row;
+      const key = 'attachment_storage_key';
+      if (remap[row[key]] case final replacement?) {
+        return {...row, key: replacement};
+      }
+      if (table == 'assistant_session_records' &&
+          prepared.sessionFiles.isNotEmpty) {
+        final file = sessionFileReference(row);
+        if (file != null && remap.containsKey(file.key)) {
+          file.data[key] = remap[file.key];
+          return {...row, 'data': jsonEncode(file.data)};
+        }
+      }
+      if (table == 'operation_receipts' &&
+          row['kind'] == 'missionExecutionArchive') {
+        final archive = jsonDecode(row['result_json'] as String) as Map;
+        var changed = false;
+        for (final item in archive['evidence_records'] as List? ?? const []) {
+          if (remap[item[key]] case final replacement?) {
+            item[key] = replacement;
+            changed = true;
+          }
+        }
+        if (changed) return {...row, 'result_json': jsonEncode(archive)};
+      }
+      return row;
     }
-    return result;
-  }
 
-  bool _restoreSetting(Object? key, Set<BackupSection> targets) {
-    if (_isFolderKey(key)) return targets.contains(BackupSection.assistant);
-    return targets.contains(BackupSection.business) && !_isAssistantKey(key);
-  }
-
-  Object? _remapField(
-    Map<String, Object?> row,
-    String table,
-    MapEntry<String, Object?> field,
-    Map<String, String> remap,
-  ) {
-    final value = field.value;
-    if (field.key == 'attachment_storage_key' && value is String) {
-      // 缺失附件保留原键，由上层按“来源附件不在本机”处理。
-      return remap[value] ?? value;
-    }
-    if (table == 'assistant_sessions' &&
-        {'writer_token', 'writer_lease_until'}.contains(field.key)) {
-      return null;
-    }
-    if (table == 'operation_receipts' &&
-        row['kind'] == 'missionExecutionArchive' &&
-        field.key == 'result_json' &&
-        value is String) {
-      return jsonEncode(_remapArchive(jsonDecode(value), remap));
-    }
-    if (table == 'assistant_session_records' &&
-        field.key == 'data' &&
-        value is String) {
-      return jsonEncode(_remapArchive(jsonDecode(value), remap));
-    }
-    return value;
-  }
-
-  Object? _remapArchive(Object? value, Map<String, String> remap) {
-    if (value is List) {
-      return [for (final item in value) _remapArchive(item, remap)];
-    }
-    if (value is Map) {
-      return {
-        for (final entry in value.entries)
-          entry.key:
-              entry.key == 'attachment_storage_key' && entry.value is String
-              ? remap[entry.value] ?? entry.value
-              : _remapArchive(entry.value, remap),
-      };
-    }
-    return value;
+    return {
+      for (final entry in prepared.archive.rows.entries)
+        if (entry.key == _appSettingsTableName)
+          entry.key: [
+            for (final row in entry.value)
+              if (_isFolderKey(row['key'])
+                  ? assistant
+                  : business && !_isAssistantKey(row['key']))
+                row,
+          ]
+        else if (entry.key != proactiveInboxTableName && selected(entry.key))
+          entry.key: [for (final row in entry.value) rewrite(entry.key, row)],
+    };
   }
 
   DevelopmentArchive _developmentArchive(BackupArchiveV3 archive) =>
