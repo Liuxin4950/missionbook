@@ -111,6 +111,15 @@ DateTime fixedTimeSlotEnd(
   return fixedStartAt.add(Duration(minutes: plannedDurationMinutes + extra));
 }
 
+extension FixedScheduleWindow on ScheduledMission {
+  DateTime? get fixedEnd {
+    final start = schedule.fixedStartAt;
+    return start == null
+        ? null
+        : fixedTimeSlotEnd(start, schedule.plannedDurationMinutes, events);
+  }
+}
+
 /// 正在执行的固定任务应停止的时刻；调度延迟和暂停不改变该边界。
 DateTime? scheduledExecutionEnd(
   MissionScheduleRevision schedule,

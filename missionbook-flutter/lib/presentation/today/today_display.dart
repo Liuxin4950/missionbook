@@ -10,7 +10,6 @@ const _weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '
 DateTime todayInScheduleTimeZone() =>
     tz.TZDateTime.now(tz.getLocation(defaultScheduleTimeZone));
 
-
 String scheduleDateLabel(DateTime date) =>
     '${date.month}月${date.day}日 · ${_weekdays[date.weekday - 1]}';
 
@@ -137,20 +136,9 @@ class TodayMissionItem {
       : source.schedule.timeZone;
 }
 
-DateTime? plannedTimeSlotEnd(TodayMissionItem item) {
-  final start = item.source.schedule.fixedStartAt;
-  return start == null
-      ? null
-      : fixedTimeSlotEnd(
-          start,
-          item.source.schedule.plannedDurationMinutes,
-          item.source.events,
-        );
-}
-
 String scheduleTimeRangeLabel(TodayMissionItem item) {
   final start = item.source.schedule.fixedStartAt;
-  final end = plannedTimeSlotEnd(item);
+  final end = item.source.fixedEnd;
   final schedule = item.source.schedule;
   if (start == null || end == null) {
     return item.plannedDurationLabel;
@@ -182,7 +170,7 @@ String scheduleRowStatus(TodayMissionItem item, DateTime now) {
   }
   if (item.isCancelled) return '已取消';
   if (isInPlannedTimeSlot(item, now)) return '当前时段';
-  final end = plannedTimeSlotEnd(item);
+  final end = item.source.fixedEnd;
   if (item.source.schedule.fixedStartAt != null &&
       end != null &&
       !now.isBefore(end)) {
@@ -192,7 +180,7 @@ String scheduleRowStatus(TodayMissionItem item, DateTime now) {
 }
 
 int plannedTimeSlotRemainingMinutes(TodayMissionItem item, DateTime now) {
-  final end = plannedTimeSlotEnd(item);
+  final end = item.source.fixedEnd;
   if (end == null || !isInPlannedTimeSlot(item, now)) return 0;
   return (end.difference(now).inMilliseconds / 60000).ceil();
 }
@@ -200,7 +188,7 @@ int plannedTimeSlotRemainingMinutes(TodayMissionItem item, DateTime now) {
 bool isInPlannedTimeSlot(TodayMissionItem item, DateTime now) {
   final start = item.source.schedule.fixedStartAt;
   if (!item.isFixed || item.isCancelled || start == null) return false;
-  final end = plannedTimeSlotEnd(item)!;
+  final end = item.source.fixedEnd!;
   return !now.isBefore(start) && now.isBefore(end);
 }
 
@@ -212,7 +200,7 @@ double plannedTimeSlotProgress(TodayMissionItem item, DateTime now) {
       item.source.schedule.plannedDurationMinutes <= 0) {
     return 0;
   }
-  return timelineSegmentProgress(start, plannedTimeSlotEnd(item)!, now);
+  return timelineSegmentProgress(start, item.source.fixedEnd!, now);
 }
 
 double timelineSegmentProgress(DateTime start, DateTime end, DateTime now) {

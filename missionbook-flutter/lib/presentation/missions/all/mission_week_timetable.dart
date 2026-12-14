@@ -1,5 +1,4 @@
 import '../../../domain/calendar_date.dart';
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -36,52 +35,13 @@ class MissionWeekTimetable extends StatefulWidget {
   State<MissionWeekTimetable> createState() => _MissionWeekTimetableState();
 }
 
-class _MissionWeekTimetableState extends State<MissionWeekTimetable>
-    with WidgetsBindingObserver {
-  Timer? _timer;
-  bool _appVisible = true;
-  bool _tickerEnabled = true;
-
+class _MissionWeekTimetableState
+    extends VisibleClockState<MissionWeekTimetable> {
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _appVisible = isAppVisible(WidgetsBinding.instance.lifecycleState);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
-    _configureTimer();
-  }
-
-  void _configureTimer() {
-    if (!_appVisible || !_tickerEnabled) {
-      _timer?.cancel();
-      _timer = null;
-    } else {
-      _timer ??= Timer.periodic(const Duration(seconds: 30), (_) {
-        if (mounted) setState(() {});
-      });
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appVisible = isAppVisible(state);
-    _configureTimer();
-    if (_appVisible && mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
+  Duration get interval => const Duration(seconds: 30);
 
   Future<void> _showDay(WeekTimetableDay day) async {
+    final scheduled = {for (final slot in day.layout.slots) slot.id};
     final target = await showAdaptiveSheet<String>(
       context: context,
       showDragHandle: true,
@@ -101,45 +61,42 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                   child: Text('这一天没有符合条件的任务。'),
                 ),
               for (final slot in day.layout.slots)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(slot.detail.mission.title),
-                  subtitle: _daySubtitle(
-                    context,
-                    '${phaseLabel(slot.detail.phase, schedule: slot.detail.schedule, now: widget.clock())}'
-                    '${slot.conflicts.isNotEmpty ? ' · 计划冲突 ${slot.conflictMinutes.ceil()} 分钟' : ''}',
-                    time: slot.timeLabel,
-                    location: slot.detail.mission.location,
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(context, slot.id),
-                ),
-              for (final detail in day.other.where(
-                (detail) => !day.layout.slots.any(
-                  (slot) => slot.id == detail.mission.id,
-                ),
-              ))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(detail.mission.title),
-                  subtitle: _daySubtitle(
-                    context,
-                    phaseLabel(
-                      detail.phase,
-                      schedule: detail.schedule,
-                      now: widget.clock(),
-                    ),
-                    location: detail.mission.location,
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(context, detail.mission.id),
-                ),
+                _dayRow(context, slot.detail, slot),
+              for (final detail in day.other)
+                if (!scheduled.contains(detail.mission.id))
+                  _dayRow(context, detail),
             ],
           ),
         ),
       ),
     );
     if (mounted && target != null) widget.onOpen(target);
+  }
+
+  Widget _dayRow(
+    BuildContext context,
+    ScheduledMission detail, [
+    TimetableSlot? slot,
+  ]) {
+    final status = phaseLabel(
+      detail.phase,
+      schedule: detail.schedule,
+      now: widget.clock(),
+    );
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(detail.mission.title),
+      subtitle: _daySubtitle(
+        context,
+        slot != null && slot.conflicts.isNotEmpty
+            ? '$status · 计划冲突 ${slot.conflictMinutes.ceil()} 分钟'
+            : status,
+        time: slot?.timeLabel,
+        location: detail.mission.location,
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.pop(context, detail.mission.id),
+    );
   }
 
   Widget _daySubtitle(
@@ -192,7 +149,9 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                 size: AppMetrics.iconSm,
               ),
               label: const Text('查看时间冲突'),
-              style: TextButton.styleFrom(foregroundColor: context.appColors.error),
+              style: TextButton.styleFrom(
+                foregroundColor: context.appColors.error,
+              ),
               onPressed: () => showTimetableConflicts(
                 context,
                 days: [
@@ -433,7 +392,9 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                         width: dayWidth,
                         height: height,
                         child: ColoredBox(
-                          color: context.appColors.primarySoft.withValues(alpha: .45),
+                          color: context.appColors.primarySoft.withValues(
+                            alpha: .45,
+                          ),
                         ),
                       ),
                     for (var index = 0; index <= 7; index++)
@@ -501,9 +462,7 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
                         width: dayWidth,
                         height: 2,
                         child: IgnorePointer(
-                          child: ColoredBox(
-                            color: context.appColors.primary,
-                          ),
+                          child: ColoredBox(color: context.appColors.primary),
                         ),
                       ),
                   ],

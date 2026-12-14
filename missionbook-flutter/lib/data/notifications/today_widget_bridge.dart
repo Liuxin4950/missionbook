@@ -34,7 +34,9 @@ Future<String> buildTodayWidgetSnapshot({
       'date': date,
       'total': missions.length,
       // 桌面卡可随高度展示更多行；20 条已覆盖平板一屏，仍是有界只读投影。
-      'rows': [for (final item in missions.take(_maxWidgetRows)) _widgetRow(item)],
+      'rows': [
+        for (final item in missions.take(_maxWidgetRows)) _widgetRow(item),
+      ],
       'completed': missions
           .where((item) => item.phase == MissionPhase.closed)
           .length,
@@ -86,15 +88,7 @@ Map<String, Object?> _widgetRow(ScheduledMission item) {
     'title': String.fromCharCodes(item.mission.title.runes.take(160)),
     'location': item.mission.location,
     'start': start == null ? null : formatTime(start),
-    'end': start == null
-        ? null
-        : formatTime(
-            fixedTimeSlotEnd(
-              start,
-              schedule.plannedDurationMinutes,
-              item.events,
-            ),
-          ),
+    'end': start == null ? null : formatTime(item.fixedEnd!),
     'phase': item.phase.name,
   };
 }
@@ -203,9 +197,7 @@ class TodayWidgetBridge {
       await inFlight.timeout(_closeTimeout);
     } on TimeoutException {
       // 已不可达的原生发布不应无限阻塞关闭路径；放弃等待并记录。
-      debugPrint(
-        '桌面任务快照关闭等待超时（${_closeTimeout.inMilliseconds} 毫秒）',
-      );
+      debugPrint('桌面任务快照关闭等待超时（${_closeTimeout.inMilliseconds} 毫秒）');
     }
   }
 

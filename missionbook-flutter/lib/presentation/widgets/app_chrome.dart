@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/layout/app_layout.dart';
@@ -9,6 +11,64 @@ bool isAppVisible(AppLifecycleState? state) =>
     state == null ||
     state == AppLifecycleState.resumed ||
     state == AppLifecycleState.inactive;
+
+/// 仅在应用和所在页面可见时走时。父级重建不重置下一次刷新。
+abstract class VisibleClockState<T extends StatefulWidget> extends State<T>
+    with WidgetsBindingObserver {
+  Timer? _timer;
+  bool _enabled = false;
+  bool _foreground = true;
+  bool get appVisible => _foreground;
+
+  Duration get interval;
+  bool get ticking => true;
+  bool get needsTick => true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _foreground = isAppVisible(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _enabled = TickerMode.valuesOf(context).enabled;
+    syncClock();
+  }
+
+  @override
+  void didUpdateWidget(covariant T oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    syncClock();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = isAppVisible(state);
+    syncClock();
+    if (_foreground && _enabled && ticking) setState(() {});
+  }
+
+  void syncClock() {
+    if (!_foreground || !_enabled || !ticking) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _timer ??= Timer.periodic(interval, (_) {
+      if (needsTick) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}
 
 /// 分区标题统一提供读屏标题语义；设置页可选择更轻的标签层级。
 class AppSectionHeader extends StatelessWidget {
@@ -163,7 +223,8 @@ double pageContentMaxWidth(
   bool useDashboardWidthWhenFullScreen = true,
 }) {
   if (!preferred.isFinite) return preferred;
-  return useDashboardWidthWhenFullScreen && PageSurfaceScope.fullWidthOf(context)
+  return useDashboardWidthWhenFullScreen &&
+          PageSurfaceScope.fullWidthOf(context)
       ? AppLayout.dashboardMaxWidth
       : preferred;
 }

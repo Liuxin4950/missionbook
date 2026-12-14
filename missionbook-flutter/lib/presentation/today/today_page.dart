@@ -32,7 +32,6 @@ import 'today_usage_card.dart';
 import 'schedule_section.dart';
 import 'empty_schedule.dart';
 import '../missions/all/mission_timetable.dart';
-import '../missions/all/timetable_layout.dart';
 import '../widgets/app_common_widgets.dart';
 import '../widgets/app_inputs.dart';
 import '../../domain/entities/mission_entities.dart';
@@ -564,9 +563,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           if (wide && widget.usage?.supported == true) ...[
             const SizedBox(height: AppMetrics.sectionGap),
             TodayUsageCard(
-              key: ValueKey(
-                'today-usage-${calendarDate(selectedDate)}',
-              ),
+              key: ValueKey('today-usage-${calendarDate(selectedDate)}'),
               service: widget.usage!,
               date: selectedDate,
               onOpen: _openUsage,
@@ -602,12 +599,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                 AppMetrics.spaceXs * 2 +
                 AppMetrics.spaceMd,
             onShowList: () => setState(() => _dayTimeline = false),
-            layoutBuilder: (now) => TimetableDay.fromScheduled(
-              missions.fixed.map((item) => item.source).toList(),
-              selectedDate,
-              now: now,
-              minimumDisplayMinutes: 13,
-            ),
+            records: missions.fixed.map((item) => item.source),
           );
         }
         if (wide) {
@@ -670,12 +662,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                         day: selectedDate,
                         clock: widget.clock,
                         onOpen: _openDetail,
-                        layoutBuilder: (now) => TimetableDay.fromScheduled(
-                          missions.fixed.map((item) => item.source).toList(),
-                          selectedDate,
-                          now: now,
-                          minimumDisplayMinutes: 26 / 1.2,
-                        ),
+                        records: missions.fixed.map((item) => item.source),
                       ),
                   ],
                 ),

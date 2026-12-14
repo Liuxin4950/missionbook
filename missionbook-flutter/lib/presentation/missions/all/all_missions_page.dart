@@ -315,25 +315,20 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                   ),
                 );
               }
-              final today = DateUtils.dateOnly(timetableNow(widget.clock()));
               final now = widget.clock();
+              final today = DateUtils.dateOnly(timetableNow(now));
               bool matches(MissionDetail detail) => _matches(detail, now);
-              final rangeStart = _weekStart;
-              final filtered = all
-                  .where(
-                    (detail) =>
-                        matches(detail) && _inSelectedRange(detail, now),
-                  )
-                  .toList();
-              final large = rangeStart == null && all.length > 250;
-              final dates =
-                  rangeStart != null || large
-                        ? <String>[]
-                        : <String>{
-                            for (final detail in filtered)
-                              ...timetableDateKeys(detail, now),
-                          }.toList()
-                    ..sort((a, b) => b.compareTo(a));
+              final large = _weekStart == null && all.length > 250;
+              final groups = <String, List<MissionDetail>>{};
+              if (_weekStart == null && !large) {
+                for (final detail in all.where(matches)) {
+                  for (final date in timetableDateKeys(detail, now)) {
+                    (groups[date] ??= []).add(detail);
+                  }
+                }
+              }
+              final dates = groups.keys.toList()
+                ..sort((a, b) => b.compareTo(a));
               return RefreshIndicator(
                 onRefresh: () async {
                   _refresh();
@@ -403,7 +398,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                         key: ValueKey(
                           '$_weekStart|$_phase|$_goalId|$_pastUnstarted',
                         ),
-                        records: filtered,
+                        records: all.where(matches).toList(),
                         buildRow: (detail) => _row(context, detail),
                       )
                     else if (dates.isEmpty)
@@ -412,9 +407,8 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                       for (final date in dates)
                         _tasksForDay(
                           context,
-                          all,
+                          groups[date]!,
                           DateTime.parse(date),
-                          matches,
                         ),
                     const SizedBox(height: AppMetrics.sectionGap),
                     AppSectionCard(
@@ -451,19 +445,9 @@ class _AllMissionsPageState extends State<AllMissionsPage>
 
   Widget _tasksForDay(
     BuildContext context,
-    List<MissionDetail> all,
+    List<MissionDetail> records,
     DateTime day,
-    bool Function(MissionDetail) matches,
   ) {
-    final until = DateTime.utc(day.year, day.month, day.day + 1);
-    final now = widget.clock();
-    final records = all
-        .where(
-          (detail) =>
-              matches(detail) &&
-              timetableOverlapsRange(detail, day, until, now),
-        )
-        .toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: AppMetrics.sectionGap),
       child: AppSectionCard(
@@ -877,9 +861,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                               height: cell,
                               decoration: BoxDecoration(
                                 color:
-                                    (completedDays[calendarDate(day)] ??
-                                            0) >
-                                        0
+                                    (completedDays[calendarDate(day)] ?? 0) > 0
                                     ? context.appColors.primary
                                     : context.appColors.primarySoft,
                                 borderRadius: BorderRadius.circular(

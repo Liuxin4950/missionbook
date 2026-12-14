@@ -135,11 +135,7 @@ class AssistantSupervision {
       }
       final start = item.schedule.fixedStartAt;
       if (start == null || start.isAfter(now)) continue;
-      final end = fixedTimeSlotEnd(
-        start,
-        item.schedule.plannedDurationMinutes,
-        item.events,
-      );
+      final end = item.fixedEnd!;
       if (now.isBefore(end)) {
         return (id: item.mission.id, title: item.mission.title, end: end);
       }

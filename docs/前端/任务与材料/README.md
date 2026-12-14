@@ -86,3 +86,7 @@ MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, sc
 批量维护按任务编号排序，每 200 个编号分表读取快照，表内按行编号排序。执行时在写锁内重算指纹，撤销归档直接采用本次复核快照。
 
 表单、计划包和同步下载通过 MissionCreation 绑定任务、首版排期与方案。表单检查保存结果与仓储幂等重试共用 matchesSavedCreation。助手恢复没有首次提交时刻，使用 matchesCreation 核对业务内容。单任务和列表复用任务详情装配，联表已读取的排期与方案直接复用。日期键由 calendarDate 生成，调用方先选择业务时区。
+
+[日周时间表](../../../missionbook-flutter/lib/presentation/missions/all/timetable_layout.dart) 共用时段裁切与重叠分组。固定任务计入已保存的加时，隐藏的固定任务仍可与可见任务冲突。自选任务实际时段仅参与排布。全部任务列表按日期一次分组，周视图先算区间再分配到各日。今天页的来源仍按排期日期查询。
+
+日周时间表、今天日程、实时状态和执行页共用 VisibleClockState 管理前后台与页面可见性。今天日程仅在分钟或时段边界变化时触发时钟重绘，执行页恢复时另外重读业务事实。

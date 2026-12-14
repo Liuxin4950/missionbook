@@ -44,15 +44,12 @@ class MissionExecutionPage extends StatefulWidget {
   State<MissionExecutionPage> createState() => _MissionExecutionPageState();
 }
 
-class _MissionExecutionPageState extends State<MissionExecutionPage>
-    with WidgetsBindingObserver {
+class _MissionExecutionPageState
+    extends VisibleClockState<MissionExecutionPage> {
   static const _executionRingGap = 40.0;
 
   late final MissionActionController _action;
-  Timer? _timer;
   StreamSubscription<void>? _changes;
-  bool _appVisible = true;
-  bool _tickerEnabled = true;
   bool _report = false;
   bool _extend = false;
   bool _openingReport = false;
@@ -96,8 +93,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
         unawaited(_refresh(acceptReportSequence: false));
       }
     });
-    WidgetsBinding.instance.addObserver(this);
-    _appVisible = isAppVisible(WidgetsBinding.instance.lifecycleState);
   }
 
   Duration _focusAt(MissionDetail detail) => calculateExecutionTimes(
@@ -120,7 +115,7 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
 
   void _changed() {
     if (mounted) {
-      _configureTimer(); // END 后停止无意义重绘，材料编辑不再每秒重建整块工作区。
+      syncClock(); // END 后停止无意义重绘，材料编辑不再每秒重建整块工作区。
       setState(() {});
     }
   }
@@ -131,33 +126,23 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
     DetailPaneScope.maybeOf(
       context,
     )?.registerTopGuard(_mayLeave, route: ModalRoute.of(context));
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
-    _configureTimer();
-  }
-
-  void _configureTimer() {
-    final phase = _action.detail.phase;
-    if (!_appVisible || !_tickerEnabled || phase != MissionPhase.running) {
-      _timer?.cancel();
-      _timer = null;
-      return;
-    }
-    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && !_report) setState(() {});
-    });
   }
 
   @override
+  Duration get interval => const Duration(seconds: 1);
+  @override
+  bool get ticking => _action.detail.phase == MissionPhase.running;
+  @override
+  bool get needsTick => !_report;
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final wasVisible = _appVisible;
-    _appVisible = isAppVisible(state);
-    _configureTimer();
-    if (_appVisible) {
-      setState(() {});
-      if ((!wasVisible || state == AppLifecycleState.resumed) &&
-          _action.pending == null) {
-        unawaited(_refresh());
-      }
+    final wasVisible = appVisible;
+    super.didChangeAppLifecycleState(state);
+    if (appVisible &&
+        (!wasVisible || state == AppLifecycleState.resumed) &&
+        _action.pending == null) {
+      unawaited(_refresh());
     }
   }
 
@@ -391,9 +376,7 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
 
   @override
   void dispose() {
-    _timer?.cancel();
     unawaited(_changes?.cancel());
-    WidgetsBinding.instance.removeObserver(this);
     _action.removeListener(_changed);
     _action.dispose();
     _minutes.dispose();
@@ -478,7 +461,8 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
           ),
           TextButton(
             key: const Key('mission-proactive-dismiss'),
-            onPressed: () => unawaited(controller.dismissProactiveInbox(item.id)),
+            onPressed: () =>
+                unawaited(controller.dismissProactiveInbox(item.id)),
             child: const Text('忽略'),
           ),
         ],
@@ -486,10 +470,8 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
     );
   }
 
-  Future<void> _openProactive(
-    ProactiveInboxItem item, {
-    String? quickReply,
-  }) => openProactiveInboxUi(context, item.id, quickReply: quickReply);
+  Future<void> _openProactive(ProactiveInboxItem item, {String? quickReply}) =>
+      openProactiveInboxUi(context, item.id, quickReply: quickReply);
 
   Widget _buildWorkspace(BuildContext context, BoxConstraints viewport) {
     final breathingSpace =
@@ -813,9 +795,7 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
               color: context.appColors.accentSoft,
               borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
             ),
-            child: const Text(
-              '需要帮助？AI 可以先结合这次执行记录帮你整理卡点与恢复选项，不会替你提交完成报告。',
-            ),
+            child: const Text('需要帮助？AI 可以先结合这次执行记录帮你整理卡点与恢复选项，不会替你提交完成报告。'),
           ),
           feedback,
         ] else ...[

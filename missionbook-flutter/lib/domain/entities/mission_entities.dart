@@ -442,7 +442,7 @@ class MissionEditInput {
 
 /// 【查询组合】一次任务详情查询的结果，供详情、执行和记录页共用。
 /// 仓储在同一读事务中组装，没有对应的独立数据库表。
-class MissionDetail {
+class MissionDetail implements ScheduledMission {
   MissionDetail({
     required this.mission, // 任务本身：编号、标题、取消时刻和验证策略。
     required this.schedule, // 最新排期：安排哪天、几点、计划多久。
@@ -464,10 +464,13 @@ class MissionDetail {
          schedule,
        );
 
+  @override
   final Mission mission;
+  @override
   final MissionScheduleRevision schedule;
   final ExecutionPlan executionPlan;
   // 仓储从同一次读事务取得完整时间线，不是某天或某页的片段。
+  @override
   final List<ExecutionEvent> events;
   final List<FailureRecord> failures;
   final List<Evidence> evidence;
@@ -511,6 +514,7 @@ class MissionDetail {
   /// 重写“END 且 COMPLETED”的比较逻辑，防止口径分叉。
   bool get endReportedCompleted => completionReport != null;
   // 每份不可变快照只经唯一核心推导一次；查询到新事实时创建新快照，阶段不写回库。
+  @override
   final MissionPhase phase;
 }
 

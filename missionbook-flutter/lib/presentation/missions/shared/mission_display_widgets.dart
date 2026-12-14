@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../../application/errors/user_error_message.dart';
@@ -159,7 +157,10 @@ Future<bool> maintainMissions(
     MissionMaintenanceAction.reset => '撤销执行结果',
   };
   try {
-    final proposal = await service.reader.prepareMaintenance(action: action, ids: ids);
+    final proposal = await service.reader.prepareMaintenance(
+      action: action,
+      ids: ids,
+    );
     if (!context.mounted) return false;
     final accepted = await AppConfirmDialog.show(
       context: context,
@@ -281,58 +282,11 @@ class MissionLiveStatus extends StatefulWidget {
   State<MissionLiveStatus> createState() => _MissionLiveStatusState();
 }
 
-class _MissionLiveStatusState extends State<MissionLiveStatus>
-    with WidgetsBindingObserver {
-  Timer? _timer;
-  bool _appVisible = true;
-  bool _tickerEnabled = true;
+class _MissionLiveStatusState extends VisibleClockState<MissionLiveStatus> {
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _appVisible = isAppVisible(WidgetsBinding.instance.lifecycleState);
-  }
-
+  Duration get interval => const Duration(seconds: 1);
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
-    _configure();
-  }
-
-  @override
-  void didUpdateWidget(covariant MissionLiveStatus oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _configure();
-  }
-
-  void _configure() {
-    if (!_appVisible ||
-        !_tickerEnabled ||
-        widget.phase != MissionPhase.running) {
-      _timer?.cancel();
-      _timer = null;
-      return;
-    }
-    // 父列表重建不重置下一次刷新，否则高频通知可能让标签一直等不到下一秒。
-    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appVisible = isAppVisible(state);
-    _configure();
-    if (mounted && _appVisible) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
+  bool get ticking => widget.phase == MissionPhase.running;
 
   @override
   Widget build(BuildContext context) {

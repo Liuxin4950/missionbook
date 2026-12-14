@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -14,21 +13,19 @@ class MissionTimetable extends StatefulWidget {
   const MissionTimetable({
     super.key,
     required this.day,
-    required this.layoutBuilder,
+    required this.records,
     required this.onOpen,
     required this.clock,
     this.pixelsPerMinute = 2,
-    this.filtered = false,
     this.showViewToggle = true,
     this.onShowList,
     this.additionalHeaderExtent = 0,
   });
   final DateTime day;
-  final TimetableDay Function(DateTime now) layoutBuilder;
+  final Iterable<ScheduledMission> records;
   final ValueChanged<String> onOpen;
   final DateTime Function() clock;
   final double pixelsPerMinute;
-  final bool filtered;
 
   final bool showViewToggle;
 
@@ -39,58 +36,11 @@ class MissionTimetable extends StatefulWidget {
   State<MissionTimetable> createState() => _MissionTimetableState();
 }
 
-class _MissionTimetableState extends State<MissionTimetable>
-    with WidgetsBindingObserver {
-  Timer? _timer;
+class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
+  @override
+  Duration get interval => const Duration(seconds: 30);
   bool _showTimeline = true;
-  bool _appVisible = true;
-  bool _tickerEnabled = true;
   late TimetableDay _layout;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _appVisible = isAppVisible(WidgetsBinding.instance.lifecycleState);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
-    _configureTimer();
-  }
-
-  @override
-  void didUpdateWidget(covariant MissionTimetable oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _configureTimer();
-  }
-
-  void _configureTimer() {
-    if (!_appVisible || !_tickerEnabled) {
-      _timer?.cancel();
-      _timer = null;
-    } else {
-      _timer ??= Timer.periodic(const Duration(seconds: 30), (_) {
-        if (mounted) setState(() {});
-      });
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appVisible = isAppVisible(state);
-    _configureTimer();
-    if (mounted && _appVisible) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
 
   Future<void> _showConflicts([TimetableSlot? selected]) =>
       showTimetableConflicts(
@@ -104,7 +54,12 @@ class _MissionTimetableState extends State<MissionTimetable>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final now = timetableNow(widget.clock());
-    _layout = widget.layoutBuilder(now);
+    _layout = TimetableDay.fromScheduled(
+      widget.records,
+      widget.day,
+      now: now,
+      minimumDisplayMinutes: 26 / widget.pixelsPerMinute,
+    );
     final slots = _layout.slots;
     final compact = !_showTimeline;
     final sameDay = DateUtils.isSameDay(now, widget.day);
@@ -197,9 +152,19 @@ class _MissionTimetableState extends State<MissionTimetable>
               runSpacing: AppMetrics.spaceXs,
               children: [
                 if (plannedCount > 0)
-                  _legend(context, '计划', context.appColors.primary, '按任务的固定计划时段绘制'),
+                  _legend(
+                    context,
+                    '计划',
+                    context.appColors.primary,
+                    '按任务的固定计划时段绘制',
+                  ),
                 if (actualCount > 0)
-                  _legend(context, '实际', context.appColors.warning, '按执行记录绘制，不占用计划时段'),
+                  _legend(
+                    context,
+                    '实际',
+                    context.appColors.warning,
+                    '按执行记录绘制，不占用计划时段',
+                  ),
               ],
             ),
           ],
@@ -207,10 +172,7 @@ class _MissionTimetableState extends State<MissionTimetable>
           if (slots.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceMd),
-              child: Text(
-                widget.filtered ? '这一天没有符合筛选条件的固定日程。' : '这一天没有固定日程。',
-                style: theme.textTheme.bodyMedium,
-              ),
+              child: Text('这一天没有固定日程。', style: theme.textTheme.bodyMedium),
             )
           else if (compact)
             _compactList(context, slots)
@@ -295,7 +257,9 @@ class _MissionTimetableState extends State<MissionTimetable>
                                             textAlign: TextAlign.center,
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
-                                                  color: context.appColors.onPrimary,
+                                                  color: context
+                                                      .appColors
+                                                      .onPrimary,
                                                 ),
                                           ),
                                         ),
@@ -623,10 +587,7 @@ class _ConflictPainter extends CustomPainter {
       final rect = Rect.fromLTRB(0, top, size.width, bottom);
       canvas.save();
       canvas.clipRect(rect);
-      canvas.drawRect(
-        rect,
-        Paint()..color = errorSoft.withValues(alpha: .8),
-      );
+      canvas.drawRect(rect, Paint()..color = errorSoft.withValues(alpha: .8));
       final paint = Paint()
         ..color = error.withValues(alpha: .09)
         ..strokeWidth = 4;

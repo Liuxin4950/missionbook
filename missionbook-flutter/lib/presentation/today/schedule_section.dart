@@ -1,4 +1,4 @@
-import 'dart:async';
+import '../../domain/rules/mission_misc_rules.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -54,27 +54,39 @@ class ScheduleSection extends StatefulWidget {
   State<ScheduleSection> createState() => _ScheduleSectionState();
 }
 
-class _ScheduleSectionState extends State<ScheduleSection>
-    with WidgetsBindingObserver {
+class _ScheduleSectionState extends VisibleClockState<ScheduleSection> {
+  @override
+  Duration get interval => const Duration(seconds: 1);
   late DateTime _now;
-  Timer? _timer;
-  bool _visible = false;
-  bool _appVisible = true;
+  late DateTime _nextChange;
   int _page = 0;
 
   @override
-  void initState() {
-    super.initState();
-    _now = widget.clock();
-    _appVisible = isAppVisible(WidgetsBinding.instance.lifecycleState);
-    WidgetsBinding.instance.addObserver(this);
-  }
+  bool get ticking => widget.items.isNotEmpty;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _visible = TickerMode.valuesOf(context).enabled;
-    _syncClock();
+  bool get needsTick {
+    final next = widget.clock();
+    return next.isBefore(_now) || !next.isBefore(_nextChange);
+  }
+
+  // 每次绘制只求一次下个分钟或时段边界，秒级检查无需遍历全部任务。
+  DateTime _nextBoundary(DateTime now) {
+    var next = now.add(
+      Duration(
+        minutes: 1,
+        seconds: -now.second,
+        milliseconds: -now.millisecond,
+        microseconds: -now.microsecond,
+      ),
+    );
+    for (final item in widget.items) {
+      final start = item.source.schedule.fixedStartAt;
+      if (!item.isFixed || item.isCancelled || start == null) continue;
+      final change = start.isAfter(now) ? start : item.source.fixedEnd!;
+      if (change.isAfter(now) && change.isBefore(next)) next = change;
+    }
+    return next;
   }
 
   @override
@@ -86,42 +98,6 @@ class _ScheduleSectionState extends State<ScheduleSection>
     } else if (_page > last) {
       _page = last;
     }
-    _syncClock();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appVisible = isAppVisible(state);
-    _syncClock();
-    if (mounted) setState(() {});
-  }
-
-  void _syncClock() {
-    if (!_visible || !_appVisible || widget.items.isEmpty) {
-      _timer?.cancel();
-      _timer = null;
-      return;
-    }
-    _now = widget.clock();
-    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      final next = widget.clock();
-      final changed =
-          next.millisecondsSinceEpoch ~/ 60000 !=
-              _now.millisecondsSinceEpoch ~/ 60000 ||
-          widget.items.any(
-            (item) =>
-                display.isInPlannedTimeSlot(item, next) !=
-                display.isInPlannedTimeSlot(item, _now),
-          );
-      if (changed) setState(() => _now = next);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
   }
 
   int _previewLimit(ThemeData theme) {
@@ -140,6 +116,8 @@ class _ScheduleSectionState extends State<ScheduleSection>
 
   @override
   Widget build(BuildContext context) {
+    _now = widget.clock();
+    _nextChange = _nextBoundary(_now);
     final theme = Theme.of(context);
     return LayoutBuilder(
       builder: (context, box) {

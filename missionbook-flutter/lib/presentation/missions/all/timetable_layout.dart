@@ -6,7 +6,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../../domain/entities/execution_entities.dart';
+import '../../../domain/rules/mission_misc_rules.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/rules/execution_event_rules.dart';
 import '../../widgets/app_sheets.dart';
@@ -43,9 +43,9 @@ Future<void> showTimetableConflicts(
                   Text(
                     '${timetableClock(conflict.start)}–${timetableClock(conflict.end)}'
                     ' · 重叠 ${(conflict.end - conflict.start).ceil()} 分钟',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodyMedium?.copyWith(color: context.appColors.error),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: context.appColors.error,
+                    ),
                   ),
                   for (final slot in [conflict.first, conflict.second])
                     ListTile(
@@ -53,7 +53,7 @@ Future<void> showTimetableConflicts(
                       title: Text(slot.detail.mission.title),
                       subtitle: Text(
                         '${slot.timeLabel} · ${phaseLabel(slot.detail.phase)}'
-                        '${entry.layout.slots.any((item) => item.id == slot.id) ? '' : ' · 已被筛选隐藏'}',
+                        '${slot.visible ? '' : ' · 已被筛选隐藏'}',
                       ),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => Navigator.pop(context, slot.id),
@@ -88,6 +88,7 @@ class TimetableSlot {
     this.continuesBefore = false,
     this.continuesAfter = false,
     this.actual = false,
+    this.visible = true,
   });
 
   final ScheduledMission detail;
@@ -96,23 +97,27 @@ class TimetableSlot {
   final bool continuesBefore; // 真实起点在前一天，当前只显示续入部分。
   final bool continuesAfter; // 真实终点在后一天。
   final bool actual;
+  final bool visible;
   int column = 0;
   int columns = 1;
   final conflicts = <TimetableConflict>[];
 
+  double displayEnd(double minimum) => math.max(end, start + minimum);
   String get id => detail.mission.id;
   String get timeLabel =>
       '${actual ? '实际 ' : ''}'
       '${timetableClock(start)}–${timetableClock(end)}'
       '${continuesBefore ? ' · 接前日' : ''}${continuesAfter ? ' · 续次日' : ''}';
 
-  double get conflictMinutes {
+  late final double conflictMinutes = _conflictMinutes();
+
+  double _conflictMinutes() {
     if (conflicts.isEmpty) return 0;
-    final sorted = [...conflicts]..sort((a, b) => a.start.compareTo(b.start));
-    var start = sorted.first.start;
-    var end = sorted.first.end;
+    // 冲突按较晚的起点依次加入，同一时段只计一次。
+    var start = conflicts.first.start;
+    var end = conflicts.first.end;
     var total = 0.0;
-    for (final conflict in sorted.skip(1)) {
+    for (final conflict in conflicts.skip(1)) {
       if (conflict.start <= end) {
         end = math.max(end, conflict.end);
       } else {
@@ -156,38 +161,15 @@ class TimetableConflict {
   return (start: start, end: end);
 }
 
-({DateTime from, DateTime until})? _actualSpan(
-  ScheduledMission detail,
-  DateTime? now,
-) {
-  if (detail.events.isEmpty) return null;
-  if (detail.events.first.isRetrospective) return null;
-  final from = detail.schedule.fixedStartAt ?? detail.events.first.occurredAt;
-  if (now == null && detail.events.last.type != ExecutionEventType.end) {
-    return null;
-  }
-  final times = calculateExecutionTimes(
-    detail.events,
-    now ?? from,
-    schedule: detail.schedule,
-  );
-  return (from: from, until: from.add(times.elapsed));
-}
-
-({DateTime from, DateTime until})? _displaySpan(
-  ScheduledMission detail,
-  DateTime? now,
-) {
+_Span? _displaySpan(ScheduledMission detail, DateTime now) {
   if (detail.phase == MissionPhase.cancelled) return null;
-  final fixedStart = detail.schedule.fixedStartAt;
-  return fixedStart == null
-      ? _actualSpan(detail, now)
-      : (
-          from: fixedStart,
-          until: fixedStart.add(
-            Duration(minutes: detail.schedule.plannedDurationMinutes),
-          ),
-        );
+  final fixed = detail.schedule.fixedStartAt;
+  if (fixed != null) return (from: fixed, until: detail.fixedEnd!);
+  final events = detail.events;
+  if (events.isEmpty || events.first.isRetrospective) return null;
+  final from = events.first.occurredAt;
+  final times = calculateExecutionTimes(events, now, schedule: detail.schedule);
+  return (from: from, until: from.add(times.elapsed));
 }
 
 bool timetableOverlapsRange(
@@ -196,7 +178,7 @@ bool timetableOverlapsRange(
   DateTime until,
   DateTime now,
 ) {
-  final span = _displaySpan(_scheduled(detail), now);
+  final span = _displaySpan(detail, now);
   if (detail.schedule.fixedStartAt == null || span == null) {
     final date = detail.schedule.scheduledDate;
     final firstKey = calendarDate(from);
@@ -208,21 +190,15 @@ bool timetableOverlapsRange(
     }
   }
   if (span == null) return false;
-  final zone = tz.getLocation(defaultScheduleTimeZone);
-  final start = tz.TZDateTime(zone, from.year, from.month, from.day);
-  final end = tz.TZDateTime(zone, until.year, until.month, until.day);
-  return span.from.isBefore(end) &&
-      (span.until == span.from
-          ? !span.from.isBefore(start)
-          : span.until.isAfter(start));
+  return span.overlaps(_midnight(from), _midnight(until));
 }
 
-
 Iterable<String> timetableDateKeys(MissionDetail detail, DateTime now) sync* {
-  final span = _displaySpan(_scheduled(detail), now);
-  if (detail.schedule.fixedStartAt == null || span == null) {
-    yield detail.schedule.scheduledDate;
-  }
+  final span = _displaySpan(detail, now);
+  final scheduled = detail.schedule.fixedStartAt == null || span == null
+      ? detail.schedule.scheduledDate
+      : null;
+  if (scheduled != null) yield scheduled;
   if (span == null) return;
   final from = timetableNow(span.from);
   final until = timetableNow(
@@ -233,87 +209,78 @@ Iterable<String> timetableDateKeys(MissionDetail detail, DateTime now) sync* {
   var day = DateTime.utc(from.year, from.month, from.day);
   final last = DateTime.utc(until.year, until.month, until.day);
   while (!day.isAfter(last)) {
-    yield calendarDate(day);
+    final key = calendarDate(day);
+    if (key != scheduled) yield key;
     day = DateTime.utc(day.year, day.month, day.day + 1);
   }
 }
 
+typedef _Span = ({DateTime from, DateTime until});
+
+DateTime _midnight(DateTime date, [int offset = 0]) => tz.TZDateTime(
+  tz.getLocation(defaultScheduleTimeZone),
+  date.year,
+  date.month,
+  date.day + offset,
+);
+
+extension on _Span {
+  bool overlaps(DateTime start, DateTime end) =>
+      from.isBefore(end) &&
+      (until == from ? !from.isBefore(start) : until.isAfter(start));
+
+  TimetableSlot clip(
+    ScheduledMission detail,
+    DateTime start,
+    DateTime end, {
+    bool visible = true,
+  }) => TimetableSlot(
+    detail,
+    math.max(0, from.difference(start).inMilliseconds / 60000),
+    math.min(1440, until.difference(start).inMilliseconds / 60000),
+    continuesBefore: from.isBefore(start),
+    continuesAfter: until.isAfter(end),
+    actual: detail.schedule.fixedStartAt == null,
+    visible: visible,
+  );
+}
+
 class TimetableDay {
-  const TimetableDay(this.slots, this.allSlots, this.conflicts);
+  const TimetableDay(this.slots, this.conflicts);
   final List<TimetableSlot> slots;
-  final List<TimetableSlot> allSlots;
   final List<TimetableConflict> conflicts;
 
-  factory TimetableDay.build(
-    List<MissionDetail> records,
+  factory TimetableDay.fromScheduled(
+    Iterable<ScheduledMission> records,
     DateTime day, {
-    bool Function(MissionDetail)? visible,
-    DateTime? now,
-    double minimumDisplayMinutes = 0,
+    required DateTime now,
+    required double minimumDisplayMinutes,
   }) {
-    final visibleIds = visible == null
-        ? null
-        : {
-            for (final detail in records)
-              if (visible(detail)) detail.mission.id,
-          };
-    return TimetableDay.fromScheduled(
-      records.map(_scheduled).toList(),
-      day,
-      visible: visibleIds == null
-          ? null
-          : (task) => visibleIds.contains(task.mission.id),
-      now: now,
-      minimumDisplayMinutes: minimumDisplayMinutes,
-    );
+    final start = _midnight(day);
+    final end = _midnight(day, 1);
+    return TimetableDay._layout([
+      for (final detail in records)
+        if (_displaySpan(detail, now) case final span?
+            when span.overlaps(start, end))
+          span.clip(detail, start, end),
+    ], minimumDisplayMinutes: minimumDisplayMinutes);
   }
 
-  factory TimetableDay.fromScheduled(
-    List<ScheduledMission> records,
-    DateTime day, {
-    bool Function(ScheduledMission)? visible,
-    DateTime? now,
-    double minimumDisplayMinutes = 0,
+  factory TimetableDay._layout(
+    List<TimetableSlot> slots, {
+    double? minimumDisplayMinutes,
   }) {
-    final zone = tz.getLocation(defaultScheduleTimeZone);
-    final start = tz.TZDateTime(zone, day.year, day.month, day.day);
-    final end = tz.TZDateTime(zone, day.year, day.month, day.day + 1);
-    final all = <TimetableSlot>[]; // 固定任务的计划时段：参与冲突检测。
-    final actual = <TimetableSlot>[]; // 自选任务的实际区间：只参与显示排布。
-    for (final detail in records) {
-      final span = _displaySpan(detail, now);
-      if (span == null) continue;
-      final from = detail.schedule.fixedStartAt;
-      final spanFrom = span.from;
-      final spanUntil = span.until;
-      if (!spanFrom.isBefore(end) ||
-          (spanUntil == spanFrom
-              ? spanFrom.isBefore(start)
-              : !spanUntil.isAfter(start))) {
-        continue;
-      }
-      final slot = TimetableSlot(
-        detail,
-        math.max(0, spanFrom.difference(start).inMilliseconds / 60000),
-        math.min(1440, spanUntil.difference(start).inMilliseconds / 60000),
-        continuesBefore: spanFrom.isBefore(start),
-        continuesAfter: spanUntil.isAfter(end),
-        actual: from == null,
-      );
-      (from == null ? actual : all).add(slot);
-    }
-    all.sort((a, b) {
+    slots.sort((a, b) {
       final order = a.start.compareTo(b.start);
       return order != 0 ? order : a.id.compareTo(b.id);
     });
-    actual.sort((a, b) {
-      final order = a.start.compareTo(b.start);
-      return order != 0 ? order : a.id.compareTo(b.id);
-    });
+    // 筛选隐藏的固定任务仍可导致冲突，自选任务实际用时只参与排布。
+    final all = slots.where((slot) => !slot.actual).toList();
     final conflicts = <TimetableConflict>[];
     for (var i = 0; i < all.length; i++) {
       for (var j = i + 1; j < all.length; j++) {
         if (all[j].start >= all[i].end) break;
+        if (!all[i].visible && !all[j].visible) continue;
         final conflict = TimetableConflict(
           all[i],
           all[j],
@@ -325,66 +292,47 @@ class TimetableDay {
         conflicts.add(conflict);
       }
     }
-    final shown =
-        [
-          ...all.where((slot) => visible?.call(slot.detail) ?? true),
-          ...actual.where((slot) => visible?.call(slot.detail) ?? true),
-        ]..sort((a, b) {
-          final order = a.start.compareTo(b.start);
-          return order != 0 ? order : a.id.compareTo(b.id);
-        });
-    var group = <TimetableSlot>[];
-    var groupEnd = 0.0;
-    double displayEnd(TimetableSlot slot) =>
-        math.max(slot.end, slot.start + minimumDisplayMinutes);
-    void placeGroup() {
-      final ends = <double>[];
-      for (final slot in group) {
-        var column = ends.indexWhere((end) => end <= slot.start);
-        if (column < 0) {
-          column = ends.length;
-          ends.add(displayEnd(slot));
-        } else {
-          ends[column] = displayEnd(slot);
+    if (minimumDisplayMinutes == null) {
+      slots.removeWhere((slot) => !slot.visible);
+    } else {
+      for (final group in _overlapping(slots, minimumDisplayMinutes)) {
+        final ends = <double>[];
+        for (final slot in group) {
+          final free = ends.indexWhere((end) => end <= slot.start);
+          slot.column = free < 0 ? ends.length : free;
+          final end = slot.displayEnd(minimumDisplayMinutes);
+          if (free < 0) {
+            ends.add(end);
+          } else {
+            ends[free] = end;
+          }
         }
-        slot.column = column;
-      }
-      for (final slot in group) {
-        slot.columns = ends.length;
+        for (final slot in group) {
+          slot.columns = ends.length;
+        }
       }
     }
-
-    for (final slot in shown) {
-      if (group.isNotEmpty && slot.start >= groupEnd) {
-        placeGroup();
-        group = [];
-      }
-      group.add(slot);
-      groupEnd = group.length == 1
-          ? displayEnd(slot)
-          : math.max(groupEnd, displayEnd(slot));
-    }
-    placeGroup();
-    final shownIds = shown.map((slot) => slot.id).toSet();
-    return TimetableDay(
-      shown,
-      all,
-      conflicts
-          .where(
-            (c) =>
-                shownIds.contains(c.first.id) || shownIds.contains(c.second.id),
-          )
-          .toList(),
-    );
+    return TimetableDay(slots, conflicts);
   }
 }
 
-ScheduledMission _scheduled(MissionDetail detail) => ScheduledMission(
-  mission: detail.mission,
-  schedule: detail.schedule,
-  phase: detail.phase,
-  events: detail.events,
-);
+/// 按起点有序，日视图预留最小点击高度，周视图按真实时段合并。
+Iterable<List<TimetableSlot>> _overlapping(
+  List<TimetableSlot> slots,
+  double minimum,
+) sync* {
+  var first = 0;
+  var end = 0.0;
+  for (var i = 0; i < slots.length; i++) {
+    final slot = slots[i];
+    if (i > first && slot.start >= end) {
+      yield slots.sublist(first, i);
+      first = i;
+    }
+    end = math.max(end, slot.displayEnd(minimum));
+  }
+  if (first < slots.length) yield slots.sublist(first);
+}
 
 /// 只取日历字段，使用 UTC 做日历加减，避免设备时区和夏令时改变周界。
 DateTime timetableWeekStart(DateTime day) =>
@@ -407,28 +355,41 @@ class TimetableWeek {
     required DateTime now,
     required bool Function(MissionDetail) visible,
   }) : start = timetableWeekStart(anchor) {
-    final until = DateTime.utc(start.year, start.month, start.day + 7);
-    final source = records
-        .where((detail) => timetableOverlapsRange(detail, start, until, now))
-        .toList();
+    final dates = List.generate(
+      7,
+      (i) => DateTime.utc(start.year, start.month, start.day + i),
+    );
+    final boundaries = List.generate(8, (i) => _midnight(start, i));
+    final byDate = {
+      for (final date in dates) calendarDate(date): <MissionDetail>[],
+    };
+    final slots = List.generate(7, (_) => <TimetableSlot>[]);
+    for (final detail in records) {
+      final span = _displaySpan(detail, now);
+      final other = detail.schedule.fixedStartAt == null || span == null
+          ? byDate[detail.schedule.scheduledDate]
+          : null;
+      final inWeek =
+          span != null && span.overlaps(boundaries.first, boundaries.last);
+      if (!inWeek && other == null) continue;
+      final show = visible(detail);
+      if (show) other?.add(detail);
+      if (!inWeek || (!show && detail.schedule.fixedStartAt == null)) continue;
+      for (var i = 0; i < 7; i++) {
+        if (span.overlaps(boundaries[i], boundaries[i + 1])) {
+          slots[i].add(
+            span.clip(detail, boundaries[i], boundaries[i + 1], visible: show),
+          );
+        }
+      }
+    }
     days = [
-      for (var offset = 0; offset < 7; offset++)
-        for (final date in [
-          DateTime.utc(start.year, start.month, start.day + offset),
-        ])
-          WeekTimetableDay(
-            date,
-            TimetableDay.build(source, date, now: now, visible: visible),
-            source
-                .where(
-                  (detail) =>
-                      visible(detail) &&
-                      detail.schedule.scheduledDate == calendarDate(date) &&
-                      (detail.schedule.fixedStartAt == null ||
-                          detail.phase == MissionPhase.cancelled),
-                )
-                .toList(),
-          ),
+      for (var i = 0; i < 7; i++)
+        WeekTimetableDay(
+          dates[i],
+          TimetableDay._layout(slots[i]),
+          byDate[calendarDate(dates[i])]!,
+        ),
     ];
   }
 
@@ -444,15 +405,5 @@ class WeekTimetableBlock {
   bool get hasConflict => slots.any((slot) => slot.conflicts.isNotEmpty);
 }
 
-List<WeekTimetableBlock> weekTimetableBlocks(List<TimetableSlot> slots) {
-  final sorted = [...slots]..sort((a, b) => a.start.compareTo(b.start));
-  final blocks = <WeekTimetableBlock>[];
-  for (final slot in sorted) {
-    if (blocks.isEmpty || slot.start >= blocks.last.end) {
-      blocks.add(WeekTimetableBlock([slot]));
-    } else {
-      blocks.last.slots.add(slot);
-    }
-  }
-  return blocks;
-}
+Iterable<WeekTimetableBlock> weekTimetableBlocks(List<TimetableSlot> slots) =>
+    _overlapping(slots, 0).map(WeekTimetableBlock.new);
