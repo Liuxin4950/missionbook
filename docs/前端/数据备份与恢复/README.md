@@ -29,12 +29,12 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| [database_backup_service.dart](../../../missionbook-flutter/lib/data/backup/database_backup_service.dart) | 导出：事务内捕获行/会话/附件引用，事务外编码 `database.json`、清单与 ZIP |
+| [database_backup_service.dart](../../../missionbook-flutter/lib/data/backup/database_backup_service.dart) | 导出：事务内捕获一致快照（行/会话/附件引用），附件逐项流式写入；内存路径编码 `database.json`、清单与 ZIP |
 | [database_backup_restorer.dart](../../../missionbook-flutter/lib/data/backup/database_backup_restorer.dart) | 恢复：隔离校验、目标快照指纹、附件换新键重映射、按分区事务替换 |
 | [backup_manifest.dart](../../../missionbook-flutter/lib/data/backup/backup_manifest.dart) | `BackupManifestV3`、包内条目白名单、单条目/总量大小与校验值约束 |
-| [backup_schema.dart](../../../missionbook-flutter/lib/data/backup/backup_schema.dart) | `schemaFingerprint` 结构指纹、`restoreSchemaFingerprint`、`upgradeBackupRows`、`replaceAllRows` |
-| [backup_archive.dart](../../../missionbook-flutter/lib/data/backup/backup_archive.dart) | v2 兼容解码入口（`backupFormatVersion = 2`） |
-| [backup_archive_v3.dart](../../../missionbook-flutter/lib/data/backup/backup_archive_v3.dart) | v3 分区解析与校验，产出恢复器使用的统一解码结果 |
+| [backup_schema.dart](../../../missionbook-flutter/lib/data/backup/backup_schema.dart) | `schemaFingerprint` 当前结构指纹、`replaceAllRows` 参数化写行 |
+| [backup_zip.dart](../../../missionbook-flutter/lib/data/backup/backup_zip.dart) | ZIP 中央目录/条目白名单校验与只读解析（`readBackupZipEntries`） |
+| [backup_archive_v3.dart](../../../missionbook-flutter/lib/data/backup/backup_archive_v3.dart) | v3 分区解析与校验，产出恢复器使用的统一解码结果（`prepareBackupArchive` 只接受 v3） |
 | [backup_writer.dart](../../../missionbook-flutter/lib/data/backup/backup_writer.dart) | 按平台分派的流式 ZIP 写入（`_native`/`_web`） |
 | [backup_file_picker.dart](../../../missionbook-flutter/lib/data/backup/backup_file_picker.dart) | 原生/Web 文件选择的编译期入口 |
 | [local_resources_base.dart](../../../missionbook-flutter/lib/data/backup/local_resources_base.dart) | 本机资源收集/写回契约与包内固定入口名 |
@@ -62,7 +62,7 @@
       读取附件原件与本机资源 → ZIP 流式写入系统保存接口
 
 导入恢复：选择 ZIP → prepareRestore（隔离内存库校验）
-  → 按 manifest sections 展示可替换/保留分区（v2 走全量替换预览）
+  → 按 manifest sections 展示可替换/保留分区
   → 外键 / JSON / 附件引用 / 完整任务阶段 / 会话序号校验 → RestorePreview + 目标快照指纹
   → 用户确认 → AttachmentCoordinator.synchronized
      → 附件写入全新键并重映射
@@ -73,11 +73,11 @@
 
 ## 格式与校验
 
-- 导出格式 `formatVersion = 3`（`BackupManifestV3`），仍可读取 v2 并按全量替换恢复。`manifest.json` 含：`format = mission-book-backup`、`formatVersion`、`databaseVersion`（= `schemaVersion`）、`schemaFingerprint`、`exportedAt`、`sections`、`attachments`（key/bytes/sha256）、`credentialPolicy = excluded`、`excludes`。
+- 导出格式 `formatVersion = 3`（`BackupManifestV3`，`backupFormatVersion = 3`）是唯一基线，非 v3 包在解析阶段明确拒绝，不写目标库。`manifest.json` 含：`format = mission-book-backup`、`formatVersion`、`databaseVersion`（= `schemaVersion`）、`schemaFingerprint`、`exportedAt`、`sections`、`attachments`（key/bytes/sha256）、`credentialPolicy = excluded`、`excludes`。
 - 分区 `BackupSection`：`business`（全部业务表行，写入 `database.json`，不含 DDL/SQL）、`assistant`、`assistantReadable`、`developmentSettings`、`developmentSessions`、`assistantSettings`、`localPreferences`、`speechModel`。
 - 排除：`proactive_inbox`（本机待办队列，不备份、恢复时清空）、未发送草稿、临时文件、通知元数据、凭据。
 - 上限：最多 20000 条目，单附件 20 MiB，数据库/会话日志 512 MiB，模型 512 MiB，展开总量原生 4 GiB、Web 768 MiB。
-- 校验：`schemaFingerprint` 由版本 + 表列集合 + 索引/触发器名称组成（非 SQL 全文哈希），只做同版本完整性校验；恢复接受当前 `schemaVersion = 21` 与前两代 v19/v20（`restoreSchemaFingerprint`），其余版本明确拒绝。v19 备份先经 `upgradeBackupRows` 升级行数据（补 `memory_items.content_hash`、清空 forgotten 正文、删其版本/派生行、脱敏记忆回执）。
+- 校验：`schemaFingerprint` 由版本 + 表列集合 + 索引/触发器名称组成（非 SQL 全文哈希）；恢复只接受当前 `schemaVersion = 21`，其余版本在准备阶段明确拒绝，目标库零写入。
 - 解码前先只读 ZIP 中央目录，拒绝目录项、符号链接、路径穿越与嵌套异常条目；附件逐项校验 sha256。
 
 ## 恢复冲突与失败边界

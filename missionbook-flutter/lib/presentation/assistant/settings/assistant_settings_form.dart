@@ -12,7 +12,6 @@ import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/app_chrome.dart';
 
-
 /// 等设置加载后再建立表单，避免默认值覆盖设备已保存配置。
 class AssistantSettingsLoader extends StatefulWidget {
   const AssistantSettingsLoader({

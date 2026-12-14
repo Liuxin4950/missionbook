@@ -103,14 +103,15 @@ class AssistantSupervision {
       ),
     ];
     // 正在执行的任务不限固定/灵活，按实际开始最早的先提醒。
-    final running = candidates.where((item) => item.phase == MissionPhase.running).toList()
-      ..sort((a, b) {
-        final left = _startedAt(a);
-        final right = _startedAt(b);
-        if (left == null) return right == null ? 0 : 1;
-        if (right == null) return -1;
-        return left.compareTo(right);
-      });
+    final running =
+        candidates.where((item) => item.phase == MissionPhase.running).toList()
+          ..sort((a, b) {
+            final left = _startedAt(a);
+            final right = _startedAt(b);
+            if (left == null) return right == null ? 0 : 1;
+            if (right == null) return -1;
+            return left.compareTo(right);
+          });
     for (final item in running) {
       final startedAt = _startedAt(item);
       if (startedAt == null || startedAt.isAfter(now)) continue;

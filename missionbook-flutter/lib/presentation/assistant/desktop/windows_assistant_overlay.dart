@@ -16,7 +16,6 @@ import '../shared/assistant_markdown.dart';
 
 part 'windows_overlay_chat.dart';
 
-/// 悬浮小窗读取与主应用相同的外观偏好；由根装配入口传入。
 class WindowsAssistantOverlayApp extends StatelessWidget {
   const WindowsAssistantOverlayApp({super.key, required this.themeSettings});
   final ThemeSettings themeSettings;
@@ -61,7 +60,6 @@ class _WindowsOverlay extends StatefulWidget {
 }
 
 class _WindowsOverlayState extends State<_WindowsOverlay> {
-  // 与 Windows 原生边缘把手的逻辑高度对齐。
   static const _edgeHandleHeight = 42.0;
 
   final _input = TextEditingController();
@@ -92,6 +90,8 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Timer? _draftTimer;
   Future<void>? _draftSaving;
   ({_Fields item, Uint8List bytes})? _preview;
+  bool _startVoiceWhenReady = false;
+
   String get _key => _text(_snapshot, 'key');
   bool get _busy => _snapshot['busy'] == true;
   bool get _running => _snapshot['running'] == true;
@@ -106,15 +106,13 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     unawaited(_announce());
   }
 
-  /// 原生宿主在创建窗口后才安装通道处理器；首条 ready 若早到会被丢弃。
-  /// 收到成功回执才停止，避免悬浮球因一次握手失败永久不显示。
   Future<void> _announce() async {
     for (var attempt = 0; attempt < 50 && mounted; attempt++) {
       try {
         await _channel.invokeMethod<void>('ready');
         return;
       } on PlatformException {
-        // 宿主尚未就绪，短暂等待后重试。
+        // 宿主尚未就绪，稍后重试。
       } on MissingPluginException {
         // 宿主引擎仍在装配。
       }
@@ -316,7 +314,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     }
   }
 
-  /// 聊天视图的滚动通知只通过状态自身更新，避免跨类调用受保护的 setState。
   void _applyOutputFollowState({
     required bool following,
     required bool hasNewOutput,
@@ -439,7 +436,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
 
   Future<void> _openVoice() async {
     await _mode('chat');
-    // Wait for the first workspace snapshot before addressing its draft.
     if (!mounted) return;
     if (_key.isEmpty || _snapshot['compact'] == true) {
       _startVoiceWhenReady = true;
@@ -448,7 +444,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     }
   }
 
-  bool _startVoiceWhenReady = false;
   Future<void> _startVoice() => _perform(() async {
     _inputFocus.unfocus();
     await _saveDraft();
@@ -461,25 +456,18 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     if (mounted) await _call('capture');
   }
 
-  Future<void> _openNotice() => _perform(() async {
-    final id = _text(_notice, 'sessionId');
+  Future<void> _noticeChat(String method, String idKey) => _perform(() async {
+    final id = _text(_notice, idKey);
     if (id.isEmpty) return;
     await _saveDraft();
     if (!mounted) return;
-    _acceptState(_fields(await _workspace('openNotice', {'sessionId': id})));
+    _acceptState(_fields(await _workspace(method, {idKey: id})));
     await _mode('chat', focus: true);
   });
 
-  Future<void> _helpStuck() => _perform(() async {
-    final missionId = _text(_notice, 'missionId');
-    if (missionId.isEmpty) return;
-    await _saveDraft();
-    if (!mounted) return;
-    _acceptState(
-      _fields(await _workspace('helpStuck', {'missionId': missionId})),
-    );
-    await _mode('chat', focus: true);
-  });
+  Future<void> _openNotice() => _noticeChat('openNotice', 'sessionId');
+
+  Future<void> _helpStuck() => _noticeChat('helpStuck', 'missionId');
 
   Future<void> _returnToTask() async {
     final missionId = _text(_notice, 'missionId');
@@ -487,17 +475,10 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     if (missionId.isNotEmpty) await _openMain(missionId: missionId);
   }
 
-  Future<void> _applyProactive() => _perform(() async {
+  Future<void> _noticeWorkspace(String method) => _perform(() async {
     final inboxId = _text(_notice, 'inboxId');
     if (inboxId.isEmpty) return;
-    await _workspace('applyProactivePlan', {'inboxId': inboxId});
-    if (mounted) setState(() => _notice = {});
-  });
-
-  Future<void> _undoProactive() => _perform(() async {
-    final inboxId = _text(_notice, 'inboxId');
-    if (inboxId.isEmpty) return;
-    await _workspace('undoProactivePlan', {'inboxId': inboxId});
+    await _workspace(method, {'inboxId': inboxId});
     if (mounted) setState(() => _notice = {});
   });
 
@@ -528,13 +509,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     );
     setState(() => _notice = {});
     await _mode('chat', focus: true);
-  });
-
-  Future<void> _dismissProactive() => _perform(() async {
-    final inboxId = _text(_notice, 'inboxId');
-    if (inboxId.isEmpty) return;
-    await _workspace('dismissProactive', {'inboxId': inboxId});
-    if (mounted) setState(() => _notice = {});
   });
 
   Widget _part(String id) => switch (id) {
@@ -775,8 +749,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   );
 
   Widget _noticeCard() {
-    final inboxId = _text(_notice, 'inboxId');
-    if (inboxId.isNotEmpty) return _proactiveNoticeCard();
+    if (_text(_notice, 'inboxId').isNotEmpty) return _proactiveNoticeCard();
     return Material(
       color: context.appColors.card,
       child: Padding(
@@ -896,12 +869,16 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
               children: [
                 if (canApply)
                   FilledButton.tonal(
-                    onPressed: _working ? null : _applyProactive,
+                    onPressed: _working
+                        ? null
+                        : () => _noticeWorkspace('applyProactivePlan'),
                     child: const Text('一键应用'),
                   ),
                 if (autoApplied)
                   TextButton(
-                    onPressed: _working ? null : _undoProactive,
+                    onPressed: _working
+                        ? null
+                        : () => _noticeWorkspace('undoProactivePlan'),
                     child: const Text('撤销调整'),
                   ),
                 TextButton(
@@ -909,7 +886,9 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                   child: Text(canApply ? '微调' : '查看'),
                 ),
                 TextButton(
-                  onPressed: _working ? null : _dismissProactive,
+                  onPressed: _working
+                      ? null
+                      : () => _noticeWorkspace('dismissProactive'),
                   child: const Text('忽略'),
                 ),
               ],

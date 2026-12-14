@@ -18,7 +18,8 @@ import '../../attachments/photo_capture_panel.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../domain/entities/proactive_inbox.dart';
-import '../../../application/platform/assistant_attachment_picker.dart';
+
+import '../../../application/platform/platform_ports.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/layout/ui_scale_scope.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -60,19 +61,23 @@ class AssistantPage extends StatefulWidget {
     this.showBack = false,
     this.initialText,
     this.initialOperationCallId,
+    this.imageCache,
   });
   final AssistantController controller;
 
-  /// 应用组合根创建的唯一开发模式状态所有者；页面只消费和发起动作。
   final DevelopmentModeController development;
   final bool showBack;
   final String? initialText;
   final String? initialOperationCallId;
+
+  /// 图片解码缓存；页面预览或性能测试可注入确定性解码器，生产使用默认解码。
+  final AssistantImageCache? imageCache;
   @override
   State<AssistantPage> createState() => _AssistantPageState();
 }
 
-class _AssistantPageState extends State<AssistantPage> {
+class _AssistantPageState extends State<AssistantPage>
+    implements AssistantComposerHost {
   late final _composer = _AssistantComposer(this);
   void _update(VoidCallback update) {
     setState(update);
@@ -82,8 +87,7 @@ class _AssistantPageState extends State<AssistantPage> {
   void _refresh([VoidCallback? update]) => setState(update ?? () {});
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
-  // 图片缓存属于本页：页面卸载后随之释放，不与其他助手页共享可变计数。
-  final _imageCache = AssistantImageCache();
+  late final _imageCache = widget.imageCache ?? AssistantImageCache();
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
   final _sidebarSearch = TextEditingController();
@@ -110,8 +114,6 @@ class _AssistantPageState extends State<AssistantPage> {
   String _lastOutputStructure = '';
   bool _hasOutputStructure = false;
 
-  /// 侧栏/顶栏/输入区依赖的结构性快照签名；仅在其变化时重建外壳，
-  /// 会话语流由会话区自身的 ListenableBuilder 每帧驱动，避免整页跟随通知重建。
   String _lastChromeSignature = '';
 
   void _pauseFollowing() {
@@ -126,11 +128,14 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
-  /// 折叠过程后若仍停在最新位置，恢复跟随输出。
   void _resumeFollowingIfAtLatest() {
-    if (_followOutput || !mounted) return;
+    if (_followOutput || !mounted) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _followOutput || !_scroll.hasClients) return;
+      if (!mounted || _followOutput || !_scroll.hasClients) {
+        return;
+      }
       if (!AssistantOutputScroll.isAtLatest(_scroll.position, reverse: false)) {
         return;
       }
@@ -143,7 +148,6 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   static const _contentWidth = AppLayout.assistantPaneMaxWidth;
-  // Windows 吸附短窗专属门槛：比全局 compactHeight 更严，低于它就收起侧栏。
   static const _overlayCompactHeight = 440.0;
   final _attachments = <AssistantAttachment>[];
   final _developmentAttachments = <DevelopmentPendingAttachment>[];
@@ -169,7 +173,9 @@ class _AssistantPageState extends State<AssistantPage> {
           hasNewOutput: _hasNewOutput,
         );
       }
-      if (_recordingVoice) unawaited(_cancelVoiceInput());
+      if (_recordingVoice) {
+        unawaited(_cancelVoiceInput());
+      }
       _draftSession = id;
       _voiceInputError = null;
       _input.text = widget.controller.draftFor(id);
@@ -216,19 +222,21 @@ class _AssistantPageState extends State<AssistantPage> {
       });
     }
     _syncDraft();
-    if (_followOutput) _scrollToBottom(animate: false);
+    if (_followOutput) {
+      _scrollToBottom(animate: false);
+    }
     _syncChrome();
   }
 
-  /// 侧栏/顶栏/输入区只在结构性快照变化时重建；会话区单独订阅 controller。
   void _syncChrome() {
     final signature = _chromeSignature();
-    if (signature == _lastChromeSignature) return;
+    if (signature == _lastChromeSignature) {
+      return;
+    }
     _lastChromeSignature = signature;
     setState(() {});
   }
 
-  /// 组合外壳（侧栏标题/选中态、顶栏标题、输入区忙碌态、顶部横幅）依赖的快照。
   String _chromeSignature() {
     final controller = widget.controller;
     final conversations = Object.hashAll(
@@ -277,9 +285,13 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   void _syncDraft() {
-    if (_developmentModeSelected) return;
+    if (_developmentModeSelected) {
+      return;
+    }
     final controller = widget.controller;
-    if (!mounted || _draftSession != controller.draftKey) return;
+    if (!mounted || _draftSession != controller.draftKey) {
+      return;
+    }
     final draft = controller.draftFor(_draftSession);
     if (!_recordingVoice && _input.text != draft) {
       _input.value = TextEditingValue(
@@ -297,9 +309,10 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
-  /// 流式增量不再触发整页重建，跟随输出需要在这里单独滚动。
   void _liveActivityChanged() {
-    if (!mounted || _developmentModeSelected) return;
+    if (!mounted || _developmentModeSelected) {
+      return;
+    }
     final activity = widget.controller.activity;
     final previous = _lastActivity;
     _lastActivity = activity;
@@ -351,7 +364,6 @@ class _AssistantPageState extends State<AssistantPage> {
       _voice?.removeListener(_voiceChanged);
       _voice = voice;
       _voice?.addListener(_voiceChanged);
-      // 进入文字聊天不加载语音模型；首次录音时由语音服务按需准备。
     }
   }
 
@@ -365,7 +377,9 @@ class _AssistantPageState extends State<AssistantPage> {
 
   Future<void> _startVoiceFor({required bool busy}) async {
     final voice = _voice;
-    if (voice == null || voice.busy || voice.listening || busy) return;
+    if (voice == null || voice.busy || voice.listening || busy) {
+      return;
+    }
     final before = _input.value;
     final selection = before.selection;
     final start = selection.isValid ? selection.start : before.text.length;
@@ -380,7 +394,9 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   void _voiceChanged() {
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     final voice = _voice!;
     if (_recordingVoice) {
       final text = voice.text;
@@ -407,8 +423,9 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   Future<void> _cancelVoiceInput() async {
-    if (!_recordingVoice) return;
-    // 先撤销页面对识别回调的所有权，再恢复录音前的文字与光标。
+    if (!_recordingVoice) {
+      return;
+    }
     _recordingVoice = false;
     _input.value = _voiceDraftBefore ?? _input.value;
     _voiceDraftBefore = null;
@@ -431,13 +448,14 @@ class _AssistantPageState extends State<AssistantPage> {
     _development.removeListener(_developmentChanged);
     _developmentScroll.removeListener(_developmentScrollChanged);
     _developmentWebController.dispose();
-    // 控制器属于应用组合根：页面关闭只保存草稿，不停止聊天页共享的 DSH。
     _developmentScroll.dispose();
     if (_recordingVoice && _voiceDraftBefore != null) {
       _saveActiveVoiceDraft(_voiceDraftBefore!.text);
     }
     _voice?.removeListener(_voiceChanged);
-    if (_recordingVoice) unawaited(_voice?.cancel());
+    if (_recordingVoice) {
+      unawaited(_voice?.cancel());
+    }
     _input.dispose();
     _inputFocus.dispose();
     _sidebarSearch.dispose();
@@ -451,7 +469,6 @@ class _AssistantPageState extends State<AssistantPage> {
     return Scaffold(
       key: _scaffoldKey,
       drawerEnableOpenDragGesture: false,
-      // 窄屏/手机端通过同一份侧栏抽屉呼出会话列表与模式切换。
       drawer: _buildSidebarDrawer(controller),
       body: SafeArea(
         top: false,
@@ -459,8 +476,6 @@ class _AssistantPageState extends State<AssistantPage> {
           child: ConstrainedBox(
             key: const Key('assistant-page-content'),
             constraints: BoxConstraints(maxWidth: _pageMaxWidth(context)),
-            // 侧栏、顶栏、输入区与布局断点不订阅 controller 的流式通知，
-            // 只在结构性变化（本页 setState）时重建；会话区单独订阅。
             child: LayoutBuilder(
               builder: (context, box) {
                 final webActive = _developmentWebViewActive;
@@ -491,8 +506,6 @@ class _AssistantPageState extends State<AssistantPage> {
                     Expanded(
                       child: Column(
                         children: [
-                          // 完整 DSH 不再占据整条顶栏，操作收进顶部居中的
-                          // 悬浮折叠药丸，网页区域铺满全部可用高度。
                           if (!webActive)
                             if (widget.showBack)
                               _buildTopBar(
@@ -532,9 +545,6 @@ class _AssistantPageState extends State<AssistantPage> {
                                 ),
                               ),
                           Expanded(
-                            // 始终保留 SafeArea + Stack 结构，避免 webActive 切换时
-                            // 改变元素树层级而卸载 _buildConversationSlot 内的 IndexedStack，
-                            // 从而真正保活完整 DSH WebView；同时在隐藏顶栏时避开状态栏。
                             child: SafeArea(
                               top: webActive,
                               left: false,
@@ -586,8 +596,6 @@ class _AssistantPageState extends State<AssistantPage> {
     );
   }
 
-  /// 顶栏只占正文列；侧栏因此从屏幕顶部贯通到底部，不再出现色块接缝。
-  /// 完整 DSH 视图不经过顶栏，由悬浮药丸提供操作入口。
   Widget _buildTopBar({required bool wide, required bool compactActions}) {
     return AppTopBar(
       title: _developmentModeSelected
@@ -595,14 +603,11 @@ class _AssistantPageState extends State<AssistantPage> {
           : widget.controller.currentSessionId == null
           ? widget.controller.persona.name
           : widget.controller.sessionTitle,
-      // 宽屏显示左侧栏时把返回放在侧栏左上角；窄屏留在顶栏。
       showBackButton: !wide,
-      // 顶栏返回与系统返回同义：手动折叠时先恢复两栏，再考虑离开。
       onBack: _handleBack,
       maxContentWidth: _pageMaxWidth(context),
       actions: [
         if (!wide) _buildSidebarDrawerButton(),
-        // 常驻侧栏已经包含模式切换；收起侧栏后通过顶栏保留切换入口。
         if (!wide || _sidebarCollapsed) _buildCompactModeMenu(),
         ..._activeHeaderActions(
           showNew: !wide || _sidebarCollapsed,
@@ -656,7 +661,6 @@ class _AssistantPageState extends State<AssistantPage> {
               ),
             ),
           ),
-        // 错误与凭据提示固定在列表上方，不会被滚动内容带走。
         if (controller.errorMessage != null)
           Padding(
             padding: EdgeInsets.fromLTRB(
@@ -685,8 +689,6 @@ class _AssistantPageState extends State<AssistantPage> {
               onPressed: _openModelSettings,
             ),
           ),
-        // 仅会话区订阅 controller 的每次结构性通知；上方横幅、结果提示与输入区
-        // 由 _syncChrome 的结构性快照驱动，长会话操作状态变化时不再重排整页。
         Expanded(
           child: ListenableBuilder(
             listenable: controller,
@@ -838,7 +840,9 @@ class _AssistantPageState extends State<AssistantPage> {
             onNew: controller.isBusy
                 ? null
                 : () {
-                    if (inDrawer) _closeSidebarDrawer();
+                    if (inDrawer) {
+                      _closeSidebarDrawer();
+                    }
                     unawaited(_newSession());
                   },
           ),
@@ -872,7 +876,9 @@ class _AssistantPageState extends State<AssistantPage> {
 
   void _closeSidebarDrawer() {
     final scaffold = _scaffoldKey.currentState;
-    if (scaffold != null && scaffold.isDrawerOpen) scaffold.closeDrawer();
+    if (scaffold != null && scaffold.isDrawerOpen) {
+      scaffold.closeDrawer();
+    }
   }
 
   Widget _buildModePill() {
@@ -959,7 +965,6 @@ class _AssistantPageState extends State<AssistantPage> {
                     ),
                   ),
                 ),
-                // 两个命中区各占一半。选中底色和焦点框在各自半区内左右留白。
                 Positioned.fill(
                   top: verticalInset,
                   bottom: verticalInset,
@@ -1039,8 +1044,12 @@ class _AssistantPageState extends State<AssistantPage> {
   );
 
   void _selectMode(bool selected) {
-    if (selected == _developmentModeSelected) return;
-    if (_recordingVoice) unawaited(_cancelVoiceInput());
+    if (selected == _developmentModeSelected) {
+      return;
+    }
+    if (_recordingVoice) {
+      unawaited(_cancelVoiceInput());
+    }
     if (_developmentModeSelected) {
       _development.saveDraft(_input.text);
     } else {
@@ -1102,7 +1111,9 @@ class _AssistantPageState extends State<AssistantPage> {
             onNew: group.key == null || controller.isBusy
                 ? null
                 : () {
-                    if (closeDrawer) _closeSidebarDrawer();
+                    if (closeDrawer) {
+                      _closeSidebarDrawer();
+                    }
                     unawaited(_newSession(folderName: group.key));
                   },
             entries: [
@@ -1116,7 +1127,9 @@ class _AssistantPageState extends State<AssistantPage> {
                   onTap: controller.isBusy
                       ? null
                       : () {
-                          if (closeDrawer) _closeSidebarDrawer();
+                          if (closeDrawer) {
+                            _closeSidebarDrawer();
+                          }
                           unawaited(_selectConversation(item.id));
                         },
                   onMove: () =>
@@ -1137,11 +1150,15 @@ class _AssistantPageState extends State<AssistantPage> {
       context,
       initialTitle: conversation.title,
     );
-    if (title == null || !mounted) return;
+    if (title == null || !mounted) {
+      return;
+    }
     try {
       await widget.controller.renameConversation(conversation.id, title);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(userErrorMessage(error, fallback: '会话操作未完成，请重试')),
@@ -1160,11 +1177,15 @@ class _AssistantPageState extends State<AssistantPage> {
       cancelText: '保留会话',
       confirmText: '删除会话',
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !mounted) {
+      return;
+    }
     try {
       await widget.controller.deleteConversation(conversation.id);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(userErrorMessage(error, fallback: '会话操作未完成，请重试')),
@@ -1188,7 +1209,6 @@ class _AssistantPageState extends State<AssistantPage> {
   bool _useSidebar(double width) {
     final size = MediaQuery.sizeOf(context);
     final textScale = MediaQuery.textScalerOf(context).scale(1);
-    // A snapped Windows window can be wide but too short for a usable sidebar.
     if (defaultTargetPlatform == TargetPlatform.windows &&
         size.height < _overlayCompactHeight) {
       return false;
@@ -1257,13 +1277,10 @@ class _AssistantPageState extends State<AssistantPage> {
     );
   }
 
-  /// 整窗呈现时与其他页面一样铺满工作区；并排右栏保留助手阅读限宽。
-  /// 完整 DSH 官方界面自带侧栏与工作区，始终占满可用宽度。
   double _pageMaxWidth(BuildContext context) => _developmentWebViewActive
       ? double.infinity
       : pageContentMaxWidth(context, _contentWidth);
 
-  /// 会话侧栏按页面宽度自适应；比例缩放最小/最大宽，但保留可用范围。
   double _sidebarWidth(double availableWidth) {
     final factor = UiScaleScope.factorOf(context);
     final scaled = (availableWidth * .18).clamp(248.0 * factor, 288.0 * factor);
@@ -1285,7 +1302,6 @@ class _AssistantPageState extends State<AssistantPage> {
     ];
   }
 
-  /// 空白页明确选择新会话默认模型，已有会话只切换当前模型。
   Future<void> _selectPlanningModel(String selected) async {
     final controller = widget.controller;
     final sessionId = controller.currentSessionId;
@@ -1342,18 +1358,21 @@ class _AssistantPageState extends State<AssistantPage> {
         : null,
   );
 
-  /// 当前最后一条助手消息；只有它可以“重新回答”。
   String? get _latestAssistantId {
     String? id;
     for (final message in widget.controller.transcript) {
-      if (message is AssistantMessage) id = message.id;
+      if (message is AssistantMessage) {
+        id = message.id;
+      }
     }
     return id;
   }
 
   Future<void> _showMessageActions(AgentMessage message) async {
     final controller = widget.controller;
-    if (controller.isBusy) return;
+    if (controller.isBusy) {
+      return;
+    }
     final isUser = message is UserMessage;
     final isLatestAssistant =
         message is AssistantMessage && message.id == _latestAssistantId;
@@ -1398,7 +1417,9 @@ class _AssistantPageState extends State<AssistantPage> {
         ),
       ),
     );
-    if (!mounted || choice == null) return;
+    if (!mounted || choice == null) {
+      return;
+    }
     if (choice == 'copy') {
       await _copyMessageText(message);
       return;
@@ -1420,14 +1441,18 @@ class _AssistantPageState extends State<AssistantPage> {
         .whereType<TextBlock>()
         .map((block) => block.text)
         .join('\n');
-    if (text.isEmpty) return;
+    if (text.isEmpty) {
+      return;
+    }
     var feedback = '已复制内容';
     try {
       await Clipboard.setData(ClipboardData(text: text));
     } catch (_) {
       feedback = '复制失败，请重试';
     }
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(feedback)));
@@ -1444,8 +1469,9 @@ class _AssistantPageState extends State<AssistantPage> {
       animationStyle: AppMotion.overlayStyle(context),
       builder: (_) => _EditMessageDialog(initialText: originalText),
     );
-    if (!mounted || text == null || text.trim().isEmpty) return;
-    // 文本附件也是 TextBlock，保留文件内容，仅替换用户输入的正文。
+    if (!mounted || text == null || text.trim().isEmpty) {
+      return;
+    }
     final blocks = <ContentBlock>[
       for (final block in message.content)
         if (block is! TextBlock || AssistantAttachment.textFile(block) != null)
@@ -1465,7 +1491,9 @@ class _AssistantPageState extends State<AssistantPage> {
   ) async {
     try {
       await action();
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       final error = widget.controller.errorMessage;
       if (error != null) {
         ScaffoldMessenger.of(
@@ -1473,7 +1501,9 @@ class _AssistantPageState extends State<AssistantPage> {
         ).showSnackBar(SnackBar(content: Text(error)));
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(userErrorMessage(error, fallback: '操作未完成，请重试'))),
       );
@@ -1531,14 +1561,15 @@ class _AssistantPageState extends State<AssistantPage> {
       final attempts = controller.interruptedAttempts
           .where((item) => item.userMessageId == turnKey)
           .toList();
-      if (messages.isEmpty && !active && attempts.isEmpty) return;
+      if (messages.isEmpty && !active && attempts.isEmpty) {
+        return;
+      }
       if (!active &&
           messages.any(
             (message) => message.content.whereType<TextBlock>().any(
               (block) => block.text.length >= 4000,
             ),
           )) {
-        // 超长回复按顶层块切片，逐片交给列表按可见范围构建。
         final sliced = AssistantTurnContent(
           identity: turnKey,
           messages: List.of(messages),
@@ -1558,7 +1589,6 @@ class _AssistantPageState extends State<AssistantPage> {
         messages = [];
         return;
       }
-      // 普通轮次只在进入可视范围时才构建，避免整页通知时重建全部气泡。
       final turnMessages = List.of(messages);
       final userMessageId = turnKey;
       entries.add(
@@ -1696,7 +1726,9 @@ class _AssistantPageState extends State<AssistantPage> {
       _composer._buildComposer(controller);
 
   void _jumpToLatest() {
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _followOutput = true;
       _hasNewOutput = false;
@@ -1706,11 +1738,15 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   void _scrollToBottom({bool animate = true}) {
-    if (_scrollScheduled) return;
+    if (_scrollScheduled) {
+      return;
+    }
     _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollScheduled = false;
-      if (!mounted || !_scroll.hasClients || !_followOutput) return;
+      if (!mounted || !_scroll.hasClients || !_followOutput) {
+        return;
+      }
       final position = _scroll.position;
       final target = position.maxScrollExtent;
       if ((position.pixels - target).abs() < 0.5) {
@@ -1755,10 +1791,6 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
-  /// 顶栏/药丸返回：先还原分栏再退出。
-  /// 完整 DSH 下不再优先网页后退：DSH 是单页应用，WebView 的 goBack
-  /// 可能只回退内部 history 而界面毫无变化，导致返回被静默吞掉；
-  /// 网页内部导航由 DSH 官方界面自身处理，返回键始终退出当前页。
   void _handleBack() {
     _performNativeBack();
   }
@@ -1778,7 +1810,9 @@ class _AssistantPageState extends State<AssistantPage> {
 
   Future<void> _openModelSettings() async {
     await _cancelVoiceInput();
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     await openDetailPane<void>(
       context,
       label: 'AI 模型',
@@ -1788,7 +1822,9 @@ class _AssistantPageState extends State<AssistantPage> {
 
   Future<void> _openSpeechSettings() async {
     await _cancelVoiceInput();
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() => _voiceInputError = null);
     await openDetailPane<void>(
       context,
@@ -1802,7 +1838,9 @@ class _AssistantPageState extends State<AssistantPage> {
 
   Future<void> _openSettings() async {
     await _cancelVoiceInput();
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     await openDetailPane<void>(
       context,
       label: _developmentModeSelected ? '开发模式' : '助手设置',
@@ -1822,9 +1860,90 @@ class _AssistantPageState extends State<AssistantPage> {
       unawaited(openAssistantMission(context, id));
     }
   }
+
+  @override
+  TextEditingController get composerInput => _input;
+
+  @override
+  FocusNode get composerInputFocus => _inputFocus;
+
+  @override
+  List<AssistantAttachment> get composerAttachments => _attachments;
+
+  @override
+  String? get composerDraftSession => _draftSession;
+
+  @override
+  bool get composerPicking => _picking;
+
+  @override
+  void composerSetPicking(bool value) => setState(() => _picking = value);
+
+  @override
+  AssistantVoiceController? get composerVoice => _voice;
+
+  @override
+  bool get composerRecordingVoice => _recordingVoice;
+
+  @override
+  void composerSetRecordingVoice(bool value) => _recordingVoice = value;
+
+  @override
+  String? get composerVoiceInputError => _voiceInputError;
+
+  @override
+  void composerSetVoiceInputError(String? value) => _voiceInputError = value;
+
+  @override
+  bool get composerFollowOutput => _followOutput;
+
+  @override
+  void composerSetFollowOutput(bool value) => _followOutput = value;
+
+  @override
+  bool get composerHasNewOutput => _hasNewOutput;
+
+  @override
+  void composerSetHasNewOutput(bool value) => _hasNewOutput = value;
+
+  @override
+  bool get composerShowJumpToLatest => _showJumpToLatest;
+
+  @override
+  void composerSetShowJumpToLatest(bool value) => _showJumpToLatest = value;
+
+  @override
+  void composerUpdate(VoidCallback update) => _update(update);
+
+  @override
+  void composerScrollToBottom({bool animate = true}) =>
+      _scrollToBottom(animate: animate);
+
+  @override
+  Future<void> composerOpenSpeechSettings() => _openSpeechSettings();
+
+  @override
+  Future<void> composerOpenModelSettings() => _openModelSettings();
+
+  @override
+  Future<void> composerSelectPlanningModel(String profileId) =>
+      _selectPlanningModel(profileId);
+
+  @override
+  Future<void> composerSwitchModel() => _switchModel();
+
+  @override
+  Future<void> composerCancelVoiceInput() => _cancelVoiceInput();
+
+  @override
+  Future<void> composerStartVoiceFor({required bool busy}) =>
+      _startVoiceFor(busy: busy);
+
+  @override
+  List<ChatModelOption> composerSelectableModelOptions() =>
+      _selectableModelOptions();
 }
 
-/// 编辑消息弹层由自身持有输入控制器，关闭动画期间也能安全重建。
 class _EditMessageDialog extends StatefulWidget {
   const _EditMessageDialog({required this.initialText});
   final String initialText;

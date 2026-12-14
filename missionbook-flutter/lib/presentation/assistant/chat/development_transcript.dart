@@ -15,63 +15,47 @@ import 'development_diff.dart';
 import 'development_file_preview.dart';
 import 'development_tool_summary.dart';
 
-/// 开发会话的一行：用户、过程、最终回复或通知。
-///
-/// 分组是纯函数（[groupDevelopmentChatItems]），列表只负责按行渲染；
-/// 因此消息层级可以单测，不需要启动 DSH 或原生环境。
 sealed class DevelopmentTranscriptRow {
   const DevelopmentTranscriptRow();
-
   String get key;
 }
 
-/// 用户消息：保持右对齐气泡。
 final class DevelopmentUserRow extends DevelopmentTranscriptRow {
   const DevelopmentUserRow(this.item);
   final UserChatItem item;
-
   @override
   String get key => 'user-${item.key}';
 }
 
-/// 一轮中的过程：思考、中间说明和工具调用。
 final class DevelopmentProcessRow extends DevelopmentTranscriptRow {
   const DevelopmentProcessRow({required this.entries, required this.key});
   final List<DevelopmentProcessEntry> entries;
-
   @override
   final String key;
 }
 
-/// 最终回复：无气泡裸排，单独渲染。
 final class DevelopmentFinalAnswerRow extends DevelopmentTranscriptRow {
   const DevelopmentFinalAnswerRow(this.item);
   final AssistantChatItem item;
-
   @override
   String get key => 'answer-${item.key}';
 }
 
-/// 轮次级通知：错误、取消、重试等，独立成行。
 final class DevelopmentNoticeRow extends DevelopmentTranscriptRow {
   const DevelopmentNoticeRow(this.item);
   final NoticeChatItem item;
-
   @override
   String get key => 'notice-${item.key}';
 }
 
-/// 过程里的一项。思考与中间说明共用 [AssistantChatItem]，但只各取一段。
 sealed class DevelopmentProcessEntry {
   const DevelopmentProcessEntry();
-
   String get key;
 }
 
 final class DevelopmentThoughtEntry extends DevelopmentProcessEntry {
   const DevelopmentThoughtEntry(this.item);
   final AssistantChatItem item;
-
   @override
   String get key => 'thought-${item.key}';
 }
@@ -79,7 +63,6 @@ final class DevelopmentThoughtEntry extends DevelopmentProcessEntry {
 final class DevelopmentNoteEntry extends DevelopmentProcessEntry {
   const DevelopmentNoteEntry(this.item);
   final AssistantChatItem item;
-
   @override
   String get key => 'note-${item.key}';
 }
@@ -87,22 +70,18 @@ final class DevelopmentNoteEntry extends DevelopmentProcessEntry {
 final class DevelopmentToolEntry extends DevelopmentProcessEntry {
   const DevelopmentToolEntry(this.item);
   final ToolChatItem item;
-
   @override
   String get key => 'tool-${item.key}';
 }
 
-/// 连续工具调用在过程区折叠为一段摘要。
 sealed class DevelopmentProcessBlock {
   const DevelopmentProcessBlock();
-
   String get key;
 }
 
 final class DevelopmentThoughtBlock extends DevelopmentProcessBlock {
   const DevelopmentThoughtBlock(this.entry);
   final DevelopmentThoughtEntry entry;
-
   @override
   String get key => entry.key;
 }
@@ -110,7 +89,6 @@ final class DevelopmentThoughtBlock extends DevelopmentProcessBlock {
 final class DevelopmentNoteBlock extends DevelopmentProcessBlock {
   const DevelopmentNoteBlock(this.entry);
   final DevelopmentNoteEntry entry;
-
   @override
   String get key => entry.key;
 }
@@ -118,16 +96,10 @@ final class DevelopmentNoteBlock extends DevelopmentProcessBlock {
 final class DevelopmentToolRunBlock extends DevelopmentProcessBlock {
   const DevelopmentToolRunBlock(this.tools);
   final List<DevelopmentToolEntry> tools;
-
   @override
   String get key => 'tools-${tools.first.key}';
 }
 
-/// 把聊天记录按轮分组：
-/// - 用户消息单独成行；
-/// - 优先使用 `isFinalAnswer` 标记，没有标记时把一轮最后一个 assistant 文本
-///   当作最终回复，其余 assistant 文本进入过程；
-/// - 工具和思考进入过程，通知保持独立顺序。
 List<DevelopmentTranscriptRow> groupDevelopmentChatItems(List<ChatItem> items) {
   final rows = <DevelopmentTranscriptRow>[];
   var turn = <ChatItem>[];
@@ -152,23 +124,18 @@ List<DevelopmentTranscriptRow> groupDevelopmentChatItems(List<ChatItem> items) {
 
     for (final item in turnItems) {
       if (item is AssistantChatItem) {
-        final isFinal = identical(item, finalAnswer);
         if (item.reasoning.trim().isNotEmpty) {
           entries.add(DevelopmentThoughtEntry(item));
         }
-        if (isFinal) {
+        if (identical(item, finalAnswer)) {
           flushProcess();
           rows.add(DevelopmentFinalAnswerRow(item));
         } else if (item.text.trim().isNotEmpty) {
           entries.add(DevelopmentNoteEntry(item));
         }
-        continue;
-      }
-      if (item is ToolChatItem) {
+      } else if (item is ToolChatItem) {
         entries.add(DevelopmentToolEntry(item));
-        continue;
-      }
-      if (item is NoticeChatItem) {
+      } else if (item is NoticeChatItem) {
         flushProcess();
         rows.add(DevelopmentNoticeRow(item));
       }
@@ -180,9 +147,9 @@ List<DevelopmentTranscriptRow> groupDevelopmentChatItems(List<ChatItem> items) {
     if (item is UserChatItem) {
       flushTurn();
       if (_userHasContent(item)) rows.add(DevelopmentUserRow(item));
-      continue;
+    } else {
+      turn.add(item);
     }
-    turn.add(item);
   }
   flushTurn();
   return rows;
@@ -204,7 +171,6 @@ AssistantChatItem? _finalAnswerOf(List<ChatItem> items) {
   return marked ?? lastText;
 }
 
-/// 把过程项按原顺序拆成思考、中间说明和连续工具段。
 List<DevelopmentProcessBlock> groupDevelopmentProcess(
   List<DevelopmentProcessEntry> entries,
 ) {
@@ -233,7 +199,6 @@ List<DevelopmentProcessBlock> groupDevelopmentProcess(
   return blocks;
 }
 
-/// 工具在摘要里的粗略分类。
 enum DevelopmentToolKind { command, read, edit, search, other }
 
 DevelopmentToolKind developmentToolKindOf(ToolChatItem tool) {
@@ -262,12 +227,11 @@ String? _jsonString(String raw, String key) {
     final value = jsonDecode(text);
     if (value is Map && value[key] is String) return value[key] as String;
   } on FormatException {
-    // 流式参数可能仍是半截 JSON，摘要只需忽略分类细节。
+    // 流式参数可能是半截 JSON。
   }
   return null;
 }
 
-/// 连续工具的计数摘要。
 class DevelopmentToolSummary {
   const DevelopmentToolSummary({
     this.commands = 0,
@@ -289,7 +253,6 @@ class DevelopmentToolSummary {
 
   bool get isEmpty => total == 0;
 
-  /// 失败或等待审批的工具需要用户注意，过程默认展开。
   bool get needsAttention => failed > 0;
 }
 
@@ -334,7 +297,6 @@ bool developmentToolsNeedAttention(Iterable<ToolChatItem> tools) => tools.any(
       tool.status == ToolStatus.awaitingApproval,
 );
 
-/// 「执行 2 条命令 · 修改 1 个文件 · 读取 3 个文件 · 1 个失败」。
 String developmentToolSummaryLabel(DevelopmentToolSummary summary) {
   final parts = <String>[
     if (summary.commands > 0) '执行 ${summary.commands} 条命令',
@@ -348,12 +310,10 @@ String developmentToolSummaryLabel(DevelopmentToolSummary summary) {
   return parts.join(' · ');
 }
 
-/// 过程行收起时的一行预览：有工具看工具摘要，否则看第一段思考。
 String developmentProcessLabel(DevelopmentProcessRow row) {
-  final tools = <ToolChatItem>[
-    for (final entry in row.entries)
-      if (entry is DevelopmentToolEntry) entry.item,
-  ];
+  final tools = row.entries.whereType<DevelopmentToolEntry>().map(
+    (entry) => entry.item,
+  );
   if (tools.isNotEmpty) {
     return developmentToolSummaryLabel(summarizeDevelopmentTools(tools));
   }
@@ -363,9 +323,7 @@ String developmentProcessLabel(DevelopmentProcessRow row) {
     }
   }
   for (final entry in row.entries) {
-    if (entry is DevelopmentNoteEntry) {
-      return _firstLine(entry.item.text);
-    }
+    if (entry is DevelopmentNoteEntry) return _firstLine(entry.item.text);
   }
   return '过程';
 }
@@ -385,7 +343,6 @@ String _firstLine(String text) {
   return (newline == -1 ? trimmed : trimmed.substring(0, newline)).trim();
 }
 
-/// 开发聊天正文的消息组；只消费 ChatItem，不持有环境或控制器。
 class DevelopmentTranscript extends StatelessWidget {
   const DevelopmentTranscript({
     super.key,
@@ -401,41 +358,33 @@ class DevelopmentTranscript extends StatelessWidget {
   final VoidCallback? onOpenSettings;
 
   @override
-  Widget build(BuildContext context) {
-    final rows = groupDevelopmentChatItems(items);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final row in rows)
-          switch (row) {
-            DevelopmentUserRow() => _ReadingRow(
-              child: DevelopmentUserBubble(item: row.item),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (final row in groupDevelopmentChatItems(items))
+        _ReadingRow(
+          child: switch (row) {
+            DevelopmentUserRow() => DevelopmentUserBubble(item: row.item),
+            DevelopmentProcessRow() => DevelopmentProcessView(
+              key: ValueKey('development-process-state-${row.key}'),
+              row: row,
+              running: running,
             ),
-            DevelopmentProcessRow() => _ReadingRow(
-              child: DevelopmentProcessView(
-                key: ValueKey('development-process-state-${row.key}'),
-                row: row,
-                running: running,
-              ),
+            DevelopmentFinalAnswerRow() => DevelopmentFinalAnswer(
+              item: row.item,
             ),
-            DevelopmentFinalAnswerRow() => _ReadingRow(
-              child: DevelopmentFinalAnswer(item: row.item),
-            ),
-            DevelopmentNoticeRow() => _ReadingRow(
-              child: DevelopmentNoticeRowView(
-                item: row.item,
-                onRetry: onRetry,
-                onOpenSettings: onOpenSettings,
-              ),
+            DevelopmentNoticeRow() => DevelopmentNoticeRowView(
+              item: row.item,
+              onRetry: onRetry,
+              onOpenSettings: onOpenSettings,
             ),
           },
-      ],
-    );
-  }
+        ),
+    ],
+  );
 }
 
-/// 用户消息：右对齐气泡，最多 760dp，兼容纯文本、图片与文件附件。
 class DevelopmentUserBubble extends StatelessWidget {
   const DevelopmentUserBubble({super.key, required this.item});
   final UserChatItem item;
@@ -464,7 +413,9 @@ class DevelopmentUserBubble extends StatelessWidget {
           children: [
             if (item.images.isNotEmpty || item.files.isNotEmpty)
               Padding(
-                padding: EdgeInsets.only(bottom: hasText ? AppMetrics.spaceSm : 0),
+                padding: EdgeInsets.only(
+                  bottom: hasText ? AppMetrics.spaceSm : 0,
+                ),
                 child: Wrap(
                   spacing: AppMetrics.spaceXs,
                   runSpacing: AppMetrics.spaceXs,
@@ -537,7 +488,6 @@ class _AttachmentBadge extends StatelessWidget {
   }
 }
 
-/// 过程行：默认收起，显示首行预览；展开后思考与工具在左侧细线内。
 class DevelopmentProcessView extends StatefulWidget {
   const DevelopmentProcessView({
     super.key,
@@ -556,13 +506,19 @@ class _DevelopmentProcessViewState extends State<DevelopmentProcessView> {
   late bool _expanded = _needsAttention;
   late bool _manuallyToggled = false;
 
-  bool get _needsAttention => widget.row.entries.any((entry) {
-    if (entry is DevelopmentToolEntry) {
-      return entry.item.status == ToolStatus.failed ||
-          entry.item.status == ToolStatus.awaitingApproval;
-    }
-    return false;
-  });
+  bool get _needsAttention => widget.row.entries.any(
+    (entry) =>
+        entry is DevelopmentToolEntry &&
+        (entry.item.status == ToolStatus.failed ||
+            entry.item.status == ToolStatus.awaitingApproval),
+  );
+
+  bool get _hasRunningTool => widget.row.entries.any(
+    (entry) =>
+        entry is DevelopmentToolEntry &&
+        (entry.item.status == ToolStatus.streaming ||
+            entry.item.status == ToolStatus.running),
+  );
 
   @override
   void didChangeDependencies() {
@@ -597,7 +553,6 @@ class _DevelopmentProcessViewState extends State<DevelopmentProcessView> {
 
   @override
   Widget build(BuildContext context) {
-    // 只有一段思考时直接复用思考行，收起态就是首行预览。
     final thoughts = widget.row.entries.whereType<DevelopmentThoughtEntry>();
     final hasTools = widget.row.entries.any(
       (entry) => entry is DevelopmentToolEntry,
@@ -613,10 +568,7 @@ class _DevelopmentProcessViewState extends State<DevelopmentProcessView> {
         ),
       );
     }
-
     final blocks = groupDevelopmentProcess(widget.row.entries);
-    final label = developmentProcessLabel(widget.row);
-    // 只有一段连续工具调用时，直接展开为工具卡，避免外层与内层出现两条完全相同的摘要标题。
     final singleToolRun =
         blocks.length == 1 && blocks.single is DevelopmentToolRunBlock
         ? blocks.single as DevelopmentToolRunBlock
@@ -627,47 +579,25 @@ class _DevelopmentProcessViewState extends State<DevelopmentProcessView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Semantics(
+          _CollapseHeader(
+            surfaceKey: ValueKey('development-process-${widget.row.key}'),
             expanded: _expanded,
-            child: AppInteractiveSurface(
-              key: ValueKey('development-process-${widget.row.key}'),
-              onTap: _toggle,
-              selected: _expanded,
-              child: Row(
-                children: [
-                  if (widget.running && _hasRunningTool)
-                    const SizedBox.square(
-                      dimension: AppMetrics.iconSm,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  else
-                    Icon(
-                      _needsAttention
-                          ? Icons.error_outline_rounded
-                          : Icons.toc_rounded,
-                      size: AppMetrics.iconSm,
-                      color: _needsAttention
-                          ? context.appColors.warning
-                          : context.appColors.textSecondary,
-                    ),
-                  const SizedBox(width: AppMetrics.spaceSm),
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: context.appColors.textSecondary,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
+            onTap: _toggle,
+            label: developmentProcessLabel(widget.row),
+            leading: widget.running && _hasRunningTool
+                ? const SizedBox.square(
+                    dimension: AppMetrics.iconSm,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    _needsAttention
+                        ? Icons.error_outline_rounded
+                        : Icons.toc_rounded,
                     size: AppMetrics.iconSm,
+                    color: _needsAttention
+                        ? context.appColors.warning
+                        : context.appColors.textSecondary,
                   ),
-                ],
-              ),
-            ),
           ),
           if (_expanded)
             Container(
@@ -690,41 +620,31 @@ class _DevelopmentProcessViewState extends State<DevelopmentProcessView> {
                       )
                   else
                     for (final block in blocks)
-                      switch (block) {
-                        DevelopmentThoughtBlock() => Padding(
-                          padding: const EdgeInsets.only(
-                            bottom: AppMetrics.spaceSm,
-                          ),
-                          child: AssistantThinking(
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: AppMetrics.spaceSm,
+                        ),
+                        child: switch (block) {
+                          DevelopmentThoughtBlock() => AssistantThinking(
                             key: ValueKey(block.key),
                             text: block.entry.item.reasoning,
                             streaming:
                                 block.entry.item.streaming && widget.running,
                           ),
-                        ),
-                        DevelopmentNoteBlock() => Padding(
-                          padding: const EdgeInsets.only(
-                            bottom: AppMetrics.spaceSm,
-                          ),
-                          child: AssistantMarkdown(
+                          DevelopmentNoteBlock() => AssistantMarkdown(
                             text: block.entry.item.text,
                             compact: true,
                             streaming:
                                 block.entry.item.streaming && widget.running,
                           ),
-                        ),
-                        DevelopmentToolRunBlock() => Padding(
-                          padding: const EdgeInsets.only(
-                            bottom: AppMetrics.spaceSm,
-                          ),
-                          child: DevelopmentToolRunView(
+                          DevelopmentToolRunBlock() => DevelopmentToolRunView(
                             key: ValueKey(
                               'development-tools-state-${block.key}',
                             ),
                             tools: block.tools,
                           ),
-                        ),
-                      },
+                        },
+                      ),
                 ],
               ),
             ),
@@ -732,15 +652,54 @@ class _DevelopmentProcessViewState extends State<DevelopmentProcessView> {
       ),
     );
   }
-
-  bool get _hasRunningTool => widget.row.entries.any((entry) {
-    if (entry is! DevelopmentToolEntry) return false;
-    return entry.item.status == ToolStatus.streaming ||
-        entry.item.status == ToolStatus.running;
-  });
 }
 
-/// 连续工具：一行摘要，展开后逐个显示参数、状态与结果。
+class _CollapseHeader extends StatelessWidget {
+  const _CollapseHeader({
+    required this.surfaceKey,
+    required this.label,
+    required this.leading,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  final Key surfaceKey;
+  final String label;
+  final Widget leading;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    expanded: expanded,
+    child: AppInteractiveSurface(
+      key: surfaceKey,
+      onTap: onTap,
+      selected: expanded,
+      child: Row(
+        children: [
+          leading,
+          const SizedBox(width: AppMetrics.spaceSm),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ),
+          ),
+          Icon(
+            expanded ? Icons.expand_less : Icons.expand_more,
+            size: AppMetrics.iconSm,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class DevelopmentToolRunView extends StatefulWidget {
   const DevelopmentToolRunView({super.key, required this.tools});
   final List<DevelopmentToolEntry> tools;
@@ -778,46 +737,22 @@ class _DevelopmentToolRunViewState extends State<DevelopmentToolRunView> {
     final summary = summarizeDevelopmentTools(
       widget.tools.map((entry) => entry.item),
     );
+    final failed = summary.failed > 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Semantics(
+        _CollapseHeader(
+          surfaceKey: ValueKey('development-tools-${widget.tools.first.key}'),
           expanded: _expanded,
-          child: AppInteractiveSurface(
-            key: ValueKey('development-tools-${widget.tools.first.key}'),
-            onTap: _toggle,
-            selected: _expanded,
-            child: Row(
-              children: [
-                Icon(
-                  summary.failed > 0
-                      ? Icons.error_outline_rounded
-                      : Icons.terminal_rounded,
-                  size: AppMetrics.iconSm,
-                  color: summary.failed > 0
-                      ? context.appColors.error
-                      : context.appColors.textSecondary,
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                Expanded(
-                  child: Text(
-                    developmentToolSummaryLabel(summary),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: summary.failed > 0
-                          ? context.appColors.error
-                          : context.appColors.textSecondary,
-                    ),
-                  ),
-                ),
-                Icon(
-                  _expanded ? Icons.expand_less : Icons.expand_more,
-                  size: AppMetrics.iconSm,
-                ),
-              ],
-            ),
+          onTap: _toggle,
+          label: developmentToolSummaryLabel(summary),
+          leading: Icon(
+            failed ? Icons.error_outline_rounded : Icons.terminal_rounded,
+            size: AppMetrics.iconSm,
+            color: failed
+                ? context.appColors.error
+                : context.appColors.textSecondary,
           ),
         ),
         if (_expanded)
@@ -837,7 +772,6 @@ class _DevelopmentToolRunViewState extends State<DevelopmentToolRunView> {
   }
 }
 
-/// 单个工具调用：标题、状态、可展开的参数与结果。
 class DevelopmentToolCard extends StatelessWidget {
   const DevelopmentToolCard({super.key, required this.item});
   final ToolChatItem item;
@@ -873,7 +807,7 @@ class DevelopmentToolCard extends StatelessWidget {
       child: ExpansionTile(
         initiallyExpanded: needsAttention,
         tilePadding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
-        childrenPadding: EdgeInsets.fromLTRB(
+        childrenPadding: const EdgeInsets.fromLTRB(
           AppMetrics.spaceMd,
           0,
           AppMetrics.spaceMd,
@@ -970,7 +904,6 @@ class DevelopmentToolCard extends StatelessWidget {
   }
 }
 
-/// 最终回复：裸排 Markdown，末尾提供复制与选择文字。
 class DevelopmentFinalAnswer extends StatefulWidget {
   const DevelopmentFinalAnswer({super.key, required this.item});
   final AssistantChatItem item;
@@ -1014,6 +947,21 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
     );
   }
 
+  Widget _statusRow(IconData icon, Color color, String text) => Padding(
+    padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: AppMetrics.iconSm, color: color),
+        const SizedBox(width: AppMetrics.spaceXs),
+        Text(
+          text,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final text = widget.item.text.trimRight();
@@ -1051,25 +999,10 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
               ),
             ),
           if (widget.item.interrupted)
-            Padding(
-              padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.stop_circle_outlined,
-                    size: AppMetrics.iconSm,
-                    color: context.appColors.warning,
-                  ),
-                  const SizedBox(width: AppMetrics.spaceXs),
-                  Text(
-                    '本次输出已中断',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: context.appColors.warning,
-                    ),
-                  ),
-                ],
-              ),
+            _statusRow(
+              Icons.stop_circle_outlined,
+              context.appColors.warning,
+              '本次输出已中断',
             ),
           if (!streaming && text.trim().isNotEmpty)
             Padding(
@@ -1112,7 +1045,6 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
   }
 }
 
-/// 轮次级通知：独立一行，错误/阻断时给出真实操作。
 class DevelopmentNoticeRowView extends StatelessWidget {
   const DevelopmentNoticeRowView({
     super.key,
@@ -1168,7 +1100,6 @@ class DevelopmentNoticeRowView extends StatelessWidget {
   }
 }
 
-/// 审批卡：独立警示边框，允许/拒绝只提交一次。
 class DevelopmentApprovalCard extends StatelessWidget {
   const DevelopmentApprovalCard({
     super.key,
@@ -1182,64 +1113,62 @@ class DevelopmentApprovalCard extends StatelessWidget {
   final ValueChanged<ApprovalDecision> onDecision;
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      key: ValueKey('development-approval-${request.eventId}'),
-      padding: const EdgeInsets.only(bottom: AppMetrics.spaceMd),
-      child: Container(
-        decoration: BoxDecoration(
-          color: context.appColors.warningSoft,
-          borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-          border: Border.all(color: context.appColors.warning),
-        ),
-        padding: const EdgeInsets.all(AppMetrics.spaceLg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.verified_user_outlined,
-                  size: AppMetrics.iconMd,
-                  color: context.appColors.warning,
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                Expanded(
-                  child: Text(
-                    '需要确认：${request.toolName}',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppMetrics.spaceXs),
-            Text(request.describe('zh')),
-            const SizedBox(height: AppMetrics.spaceSm),
-            Wrap(
-              spacing: AppMetrics.spaceSm,
-              runSpacing: AppMetrics.spaceXs,
-              children: [
-                FilledButton.tonal(
-                  key: const Key('development-approval-allow'),
-                  onPressed: answering
-                      ? null
-                      : () => onDecision(ApprovalDecision.allowOnce),
-                  child: Text(answering ? '提交中' : '本次允许'),
-                ),
-                TextButton(
-                  key: const Key('development-approval-reject'),
-                  onPressed: answering
-                      ? null
-                      : () => onDecision(ApprovalDecision.reject),
-                  child: const Text('拒绝'),
-                ),
-              ],
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => Padding(
+    key: ValueKey('development-approval-${request.eventId}'),
+    padding: const EdgeInsets.only(bottom: AppMetrics.spaceMd),
+    child: Container(
+      decoration: BoxDecoration(
+        color: context.appColors.warningSoft,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
+        border: Border.all(color: context.appColors.warning),
       ),
-    );
-  }
+      padding: const EdgeInsets.all(AppMetrics.spaceLg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.verified_user_outlined,
+                size: AppMetrics.iconMd,
+                color: context.appColors.warning,
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
+                child: Text(
+                  '需要确认：${request.toolName}',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppMetrics.spaceXs),
+          Text(request.describe('zh')),
+          const SizedBox(height: AppMetrics.spaceSm),
+          Wrap(
+            spacing: AppMetrics.spaceSm,
+            runSpacing: AppMetrics.spaceXs,
+            children: [
+              FilledButton.tonal(
+                key: const Key('development-approval-allow'),
+                onPressed: answering
+                    ? null
+                    : () => onDecision(ApprovalDecision.allowOnce),
+                child: Text(answering ? '提交中' : '本次允许'),
+              ),
+              TextButton(
+                key: const Key('development-approval-reject'),
+                onPressed: answering
+                    ? null
+                    : () => onDecision(ApprovalDecision.reject),
+                child: const Text('拒绝'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _ReadingRow extends StatelessWidget {

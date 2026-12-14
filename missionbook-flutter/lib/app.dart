@@ -20,6 +20,12 @@ import 'presentation/records/shared/record_shared.dart';
 import 'application/settings/appearance_settings.dart';
 import 'application/settings/device_settings_ports.dart';
 import 'data/settings/local_settings_stores.dart';
+import 'application/platform/platform_ports.dart';
+import 'data/assistant/assistant_attachment_picker.dart';
+import 'data/backup/backup_file_picker.dart';
+import 'data/speech/speech_model_store.dart';
+import 'data/settings/today_widget_appearance.dart';
+import 'data/settings/usage_widget_appearance.dart';
 import 'presentation/motion/app_motion_widgets.dart';
 import 'presentation/theme/app_settings_scopes.dart';
 import 'core/layout/ui_scale_scope.dart';
@@ -81,7 +87,6 @@ import 'application/notifications/proactive_notifications.dart';
 import 'data/notifications/android_notification_dispatcher.dart';
 import 'data/notifications/proactive_preferences_store.dart';
 import 'data/notifications/reminder_store.dart';
-import 'data/notifications/windows_notification_dispatcher.dart';
 import 'domain/notifications/notification_models.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
@@ -92,7 +97,6 @@ import 'presentation/onboarding/android_permission_gateway.dart';
 
 part 'app_services.dart';
 
-/// 确保后台入口共享一个工作区，并让 Windows 先呈现启动界面。
 void runMissionBook() {
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
     runApp(const App());
@@ -108,7 +112,6 @@ Future<void> _startMobileWorkspace() async {
   runApp(App._(runtime));
 }
 
-/// 主动提醒偏好先于工作区装配：投递策略要注入助手控制器。
 Future<ProactivePreferencesStore?> _loadProactivePreferences() async {
   if (kIsWeb) return null;
   try {
@@ -124,14 +127,11 @@ Future<ProactivePreferencesStore?> _loadProactivePreferences() async {
   }
 }
 
-/// 装配本地数据库、任务仓储和业务入口，并提供全局主题及中文界面。
 class App extends StatefulWidget {
   const App({super.key}) : _runtime = null;
   const App._(this._runtime);
   final _AppRuntime? _runtime;
 
-  /// 测试装配：只替换数据库，其余服务、页面与启动顺序保持真实。
-  /// 注入的内存库仍由工作区关闭流程释放，不打开用户数据库。
   @visibleForTesting
   factory App.forTesting({required AppDatabase database}) =>
       App._(_AppRuntime.forTesting(database));
@@ -140,7 +140,6 @@ class App extends StatefulWidget {
   State<App> createState() => _AppHostState();
 }
 
-/// 启动/恢复后只展示一次的提示；展示即清空，工作区重建不会重放旧提示。
 @visibleForTesting
 class LaunchNotice {
   String? _pending;
@@ -149,7 +148,6 @@ class LaunchNotice {
 
   void publish(String message) => _pending = message;
 
-  /// 展示并消费提示；已消费或宿主尚未挂载时返回 false，不重复弹出。
   bool show(ScaffoldMessengerState? messenger) {
     final message = _pending;
     if (message == null || messenger == null) return false;
@@ -159,7 +157,6 @@ class LaunchNotice {
   }
 }
 
-/// 恢复后用新身份重新装配整个工作区，旧页面与会话缓存不会跨库沿用。
 class _AppHostState extends State<App> {
   _AppRuntime? _runtime;
   Object? _startupError;
@@ -200,7 +197,6 @@ class _AppHostState extends State<App> {
     try {
       final proactivePreferences = await _loadProactivePreferences();
       if (!mounted) return;
-      // Release the first frame before synchronously assembling database and services.
       final runtime = _AppRuntime(proactivePreferences: proactivePreferences)
         ..install();
       if (!mounted) {
@@ -225,7 +221,6 @@ class _AppHostState extends State<App> {
     theme: AppTheme.light,
     darkTheme: AppTheme.dark,
     themeMode: ThemeMode.system,
-    // Builder 让启动页读取到本 MaterialApp 提供的主题色板。
     home: Builder(
       builder: (context) {
         final colors = context.appColors;
@@ -347,8 +342,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   bool _onboardingSaving = false;
   bool _onboardingPermissionSetupPending = false;
   bool _onboardingPermissionSetupSaving = false;
-  // late 表示这些属性稍后初始化。
-  // final 表示初始化后不再换成另一个对象。
   AssistantController get _assistant => widget.services._assistant;
   DevelopmentModeController get _development => widget.services._development;
   RecordService get _records => widget.services._records;
@@ -366,7 +359,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   late final UiScaleSettings _uiScaleSettings;
   late final Listenable _appearanceSettings;
   late final AppDevice _device; // 设备服务，负责平台能力。
-  // 系统提醒编排：装配层只负责创建与生命周期；业务规则在应用服务里。
   AppNotificationService? _notifications;
   bool _notificationsReady = false; // 通知服务是否初始化完成。
   Future<void>? _notificationRetry;
@@ -422,7 +414,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     _uiScaleSettings = createUiScaleSettings();
     final uiScaleLoaded = _uiScaleSettings.load();
     unawaited(uiScaleLoaded);
-    // 主题与比例共同决定整棵界面，合并成一个监听避免双重重建。
     _appearanceSettings = Listenable.merge([_themeSettings, _uiScaleSettings]);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       _plannedBridge = PlannedAlarmBridge()
@@ -435,8 +426,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         await _plannedBridge?.beginSync();
       },
       scheduleInSystem: (next) async {
-        // 后台复用的通知编号先持久化，再允许系统唤醒。
-        // 通知失败单独提示，仍安排系统自动执行；编号缺失只影响通知呈现。
         await _refreshNotifications();
         await _plannedBridge?.schedule(next);
       },
@@ -447,11 +436,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         );
       },
     );
-    // Windows 通知插件在初始化时会同步回调平台生命周期；放到首帧之后，
-    // 避免在 build/persistentCallbacks 阶段触发调度器断言。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      // 插件初始化可能永不返回；限时后按失败记录，恢复与退出才不会被拖住。
       _notificationInitialization = boundNotificationRuntime(
         _initNotifications(),
         name: 'notification initialization',
@@ -459,7 +445,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       );
       unawaited(_notificationInitialization!);
     });
-    // 首帧先呈现品牌页；短暂过渡后才装载四个主页面。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_prepareLaunch(motionLoaded, themeLoaded, uiScaleLoaded));
@@ -482,7 +467,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
           _motionSettings.preference.name,
         );
       } on MissingPluginException {
-        // Widget 测试可只装配 Flutter 界面。
+        // 测试或非 Windows 宿主没有悬浮球通道。
       } on PlatformException catch (error) {
         debugPrint('桌面悬浮球动效同步失败：${error.code}');
       }
@@ -513,7 +498,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       _completeLaunch(externalEntry: enteredFromOutside);
       return;
     }
-    // Web 预览在准备完成后直接进入，避免调试浏览器中的封面拦住首次交互。
     if (kIsWeb) {
       _completeLaunch();
       return;
@@ -539,7 +523,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
               .timeout(const Duration(milliseconds: 700)) ??
           false;
     } on MissingPluginException {
-      // Flutter 测试和非 Android 宿主没有 Android 启动来源通道。
+      // 测试和非 Android 宿主没有启动来源通道。
     } on PlatformException catch (error) {
       debugPrint('读取 Android 启动来源失败：${error.code}');
     } on TimeoutException {
@@ -596,7 +580,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         _onboardingLoaded = true;
       });
     } catch (error, stack) {
-      // 引导状态是 UI 偏好；读取失败时不阻断主工作区，避免用户被困在启动页。
       debugPrint('读取首次体验状态失败：$error\n$stack');
       if (!mounted) return;
       setState(() {
@@ -647,7 +630,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       debugPrint('保存首次体验状态失败：$error\n$stack');
       if (!mounted) return false;
       // 写盘失败不能把新用户困在引导页：本次先按已完成进入，
-      // 下次启动仍会重新展示引导并再尝试保存。
       setState(() {
         _onboardingCompleted = true;
         _onboardingPermissionSetupPending = false;
@@ -706,13 +688,11 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     if (foreground) {
       _analysis.wake();
       if (!_notificationsReady && !kIsWeb) unawaited(_retryNotifications());
-      // 回到前台对账一次提醒调度（§7.1：只整理提醒，不写业务事实）。
       unawaited(_refreshNotifications());
       unawaited(_plannedMissions?.refreshSafely());
     }
   }
 
-  /// 装配系统提醒：按平台选分发端，提醒偏好存应用支持目录（不进备份）。
   Future<void> _initNotifications() async {
     try {
       await _configureNotifications();
@@ -730,7 +710,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     }
   }
 
-  /// 主动通知是独立通道；无包标识的 Windows 应用暂不可用。
   Future<void> _startProactiveNotifications() async {
     if (kIsWeb || _proactiveNotifier != null) return;
     final policy = widget.services.proactivePolicy;
@@ -741,8 +720,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       if (dispatcher == null) return;
       port = dispatcher.proactivePort;
     } else {
-      // 无包标识的 Windows 应用调用插件会在原生层抛未捕获异常并 abort()，
-      // Dart 侧无法兜底，只能跳过。
       if (defaultTargetPlatform == TargetPlatform.windows) {
         debugPrint('[notifications] Windows 主动通知暂不可用：$windowsNotificationUnavailableStatus');
       }
@@ -778,11 +755,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   Future<void> _retryNotifications() {
     final running = _notificationRetry;
     if (running != null) return running;
-    // 整套重试（含关闭旧服务）都限时；恢复与退出不会等待不可信平台通道。
     final retry = boundNotificationRuntime(
       (() async {
         try {
-          // 首次初始化可能还在读取平台能力；它已限时，最多等到超时后继续。
           await _notificationInitialization;
           if (!mounted || _frontendClosed || _restoring || _notificationsReady) {
             return;
@@ -816,7 +791,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       return;
     }
     _completeLaunch(externalEntry: true);
-    // 主动通知先按独立 payload 分流，绝不进入任务提醒的 ID/动作链路。
     final proactive = ProactiveNotification.fromPayload(response.payload);
     if (proactive != null) {
       if (_pendingProactiveInboxIds.length >= 64) {
@@ -876,8 +850,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       return;
     }
     if (defaultTargetPlatform == TargetPlatform.windows) {
-      // Windows 当前版本未接入系统提醒：记录明确状态，设置页显示只读说明，
-      // 不再保留“初始化被临时跳过”的静默空入口。
       debugPrint('[notifications] $windowsNotificationUnavailableStatus');
       return;
     }
@@ -897,14 +869,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     if (defaultTargetPlatform == TargetPlatform.android) {
       dispatcher = _androidDispatcher = AndroidNotificationDispatcher(
         plugin: plugin,
-        // 精确提醒权限按 capabilities.exactAlarms 定档（N3.1 实测补全）。
         exactAlarmsAllowed: (await _device.capabilities()).exactAlarms ?? false,
-      );
-    } else if (defaultTargetPlatform == TargetPlatform.windows) {
-      // 当前 exe 直发形态无法撤销调度项，实测/MSIX 定档后再调整。
-      dispatcher = WindowsNotificationDispatcher(
-        plugin: plugin,
-        canCancelScheduled: false,
       );
     } else {
       dispatcher = const UnsupportedNotificationDispatcher();
@@ -914,7 +879,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     await store.load();
     final recovered = store.needsNotificationReset;
     if (recovered) {
-      // 编号表已损坏，先撤销旧通知再允许重新分配，避免旧编号误指向新任务。
       await plugin.cancelAll();
       await store.completeNotificationReset();
     }
@@ -940,7 +904,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       _notificationQueueOverflowed = false;
       notifications.reportFailure('提醒初始化期间操作过多，部分旧操作已丢弃，请核对当前任务');
     }
-    // 进程由通知启动时，初始化回调不会补发启动意图，必须显式读取。
     final launch = await plugin.getNotificationAppLaunchDetails();
     if (launch?.didNotificationLaunchApp == true &&
         launch?.notificationResponse != null) {
@@ -1042,8 +1005,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _launchTimer?.cancel();
     if (_restoreShutdown == null) _plannedBridge?.dispose();
-    // 关闭路径不等待不可信的平台 Future：初始化与重试已限时且记录失败，
-    // 这里脱离等待，避免插件通道无响应拖住退出。
     unawaited(_notificationInitialization ?? Future<void>.value());
     unawaited(_notificationRetry ?? Future<void>.value());
     await closeResources([
@@ -1068,14 +1029,11 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    // 外观与界面比例变化时重建 MaterialApp，主题与整体尺寸一起切换。
     return ListenableBuilder(
       listenable: _appearanceSettings,
       builder: (_, _) => MaterialApp(
         scaffoldMessengerKey: _messenger,
         title: 'MissionBook',
-        // 页面没有 AppBar 时也需要与底色相反的状态栏图标；页面内 AppBar 会覆盖此默认。
-        // 只声明状态栏字段，不改变系统导航栏原有配色。
         builder: (context, child) {
           final factor = _uiScaleSettings.factor;
           final content = AnnotatedRegion<SystemUiOverlayStyle>(
@@ -1145,15 +1103,18 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
               ),
             ),
           );
-          // 中档保持系统原生的非线性文字缩放；只有小/高档才线性改写。
-          if (factor == 1.0) return content;
+          final scoped = PlatformPortsScope(
+            ports: widget.services.platformPorts,
+            child: content,
+          );
+          if (factor == 1.0) return scoped;
           return MediaQuery(
             data: MediaQuery.of(context).copyWith(
               textScaler: TextScaler.linear(
                 MediaQuery.textScalerOf(context).scale(1) * factor,
               ),
             ),
-            child: content,
+            child: scoped,
           );
         },
         debugShowCheckedModeBanner: false,
@@ -1166,7 +1127,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         locale: const Locale('zh', 'CN'),
         supportedLocales: const [Locale('zh', 'CN')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        // build 可以重复执行，但这里始终传入已创建的同一个业务对象。
         home: Builder(
           builder: (context) => AnimatedSwitcher(
             duration: AppMotion.resolve(context, AppMotion.quick),

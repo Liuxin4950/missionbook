@@ -8,7 +8,6 @@ import 'package:markdown/markdown.dart' as md;
 import '../../../core/theme/app_tokens.dart';
 import 'assistant_display_widgets.dart';
 
-/// 只把助手明确标记的 JSON 数据转成原生图表，不执行模型提供的代码。
 class AssistantChartMarkdownElementBuilder extends MarkdownElementBuilder {
   @override
   bool isBlockElement() => true;
@@ -67,10 +66,14 @@ class AssistantChartData {
   final List<AssistantChartPoint> points;
 
   static AssistantChartData? tryParse(String raw) {
-    if (raw.length > 4096) return null;
+    if (raw.length > 4096) {
+      return null;
+    }
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded is! Map<String, dynamic>) {
+        return null;
+      }
       final type = switch (decoded['type']) {
         'bar' => AssistantChartType.bar,
         'line' => AssistantChartType.line,
@@ -92,7 +95,9 @@ class AssistantChartData {
       }
       final points = <AssistantChartPoint>[];
       for (final item in rawPoints) {
-        if (item is! Map<String, dynamic>) return null;
+        if (item is! Map<String, dynamic>) {
+          return null;
+        }
         final label = item['label'];
         final value = item['value'];
         if (label is! String ||

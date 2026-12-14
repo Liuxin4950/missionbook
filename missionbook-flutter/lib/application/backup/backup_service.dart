@@ -4,6 +4,9 @@ import 'backup_models.dart';
 
 import '../settings/device_settings_ports.dart';
 
+/// 1.0 备份格式基线：只接受当前 ZIP v3 备份。
+const backupFormatVersion = 3;
+
 /// 可勾选的本机资源。业务数据与材料原件是恢复必需的整体，始终一起导出，
 /// 因此不在此列；这里只表达用户可以选择要不要带走的部分。
 enum BackupResource {

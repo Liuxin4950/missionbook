@@ -5,13 +5,11 @@ import '../../../core/theme/colors.dart';
 import '../../widgets/app_common_widgets.dart';
 import 'assistant_markdown.dart';
 
-/// 用户正在主动阅读，外层聊天应暂停跟随新增内容。
 class AssistantExpansionNotification extends Notification {
   const AssistantExpansionNotification(this.expanded);
   final bool expanded;
 }
 
-/// 思考是处理过程中的一行；默认收起，预览与正文不共用回答卡片。
 class AssistantThinking extends StatefulWidget {
   const AssistantThinking({
     super.key,
@@ -121,7 +119,6 @@ class _AssistantThinkingState extends State<AssistantThinking> {
   }
 }
 
-/// 一次用户输入的思考、工具和中间说明，保持原消息顺序。
 class AssistantProcess extends StatefulWidget {
   const AssistantProcess({
     super.key,

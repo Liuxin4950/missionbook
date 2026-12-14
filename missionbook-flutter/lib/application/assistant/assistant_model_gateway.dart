@@ -1,6 +1,5 @@
 part of 'assistant_controller.dart';
 
-/// 助手控制器的独立职责；状态和生命周期由主控制器持有。
 class _AssistantModelGateway {
   _AssistantModelGateway(this._controller);
   final AssistantController _controller;
@@ -11,14 +10,12 @@ class _AssistantModelGateway {
   AgentConfiguration get _configuration => _controller._configuration;
   final _requests = <CancellationToken, _ModelRequestOwner>{};
 
-  /// 目录删除时停止仍持有旧配置的独立请求。
   void cancelIndependentRequests() {
     for (final token in _requests.keys) {
       token.cancel();
     }
   }
 
-  /// 主会话、停止和关闭由控制器直接通知，不靠周期轮询猜测请求是否仍有效。
   void interruptObsoleteRequests() {
     for (final entry in _requests.entries) {
       if (_controller._closed ||
@@ -49,7 +46,6 @@ class _AssistantModelGateway {
     try {
       interruptObsoleteRequests();
       token.throwIfCancelled();
-      // 包括读取图片在内的整条只读请求可中断；迟到成功或异常都由 wait 接住。
       final result = await token.wait(
         Future<T>.sync(() => run(registry, token)),
       );
@@ -76,7 +72,6 @@ class _AssistantModelGateway {
     }
   }
 
-  /// 独立分析请求不携带会话、记忆或工具；主会话开始时取消并让队列恢复。
   Future<String> analyze(
     String prompt, {
     String? imageKey,
@@ -109,7 +104,6 @@ class _AssistantModelGateway {
       throw const AnalysisInterrupted();
     }
     final configuration = _configuration;
-    // 文字分析与会话压缩共用全局摘要选择，图片理解使用当前会话主模型。
     final profileId = imageKey == null
         ? configuration.summaryModelProfile
         : modelProfileId;
@@ -196,7 +190,6 @@ class _AssistantModelGateway {
       response.message.toolCalls.isEmpty &&
       response.message.text.trim().isNotEmpty;
 
-  /// 新会话接续使用摘要模型，无工具，超时后让聊天正常继续。
   Future<String?> summarizeRecentConversation(String source) async {
     final configuration = _configuration;
     final id = configuration.summaryModelProfile;
@@ -218,7 +211,6 @@ class _AssistantModelGateway {
           messages: [UserMessage(text: source)],
           tools: const [],
           maxOutputTokens: profile.maxOutputTokens.clamp(1, 384),
-          // 摘要不需要思考；模型不提供「不思考」时沿用模型默认档位。
           reasoningEffort: profile.offersOff ? ReasoningEffort.off : null,
           purpose: ModelRequestPurpose.summary,
         );
@@ -243,7 +235,9 @@ class _AssistantModelGateway {
   }
 
   Future<void> loadLocalSchedule({String? date}) async {
-    if (_controller._localLoading) return;
+    if (_controller._localLoading) {
+      return;
+    }
     _controller._localLoading = true;
     _controller._errorMessage = null;
     _controller._notifyListeners();
@@ -263,7 +257,9 @@ class _AssistantModelGateway {
   }
 
   void clearLocalSchedule() {
-    if (_controller._localSchedule == null) return;
+    if (_controller._localSchedule == null) {
+      return;
+    }
     _controller._localSchedule = null;
     _controller._localScheduleDate = null;
     _controller._notifyListeners();

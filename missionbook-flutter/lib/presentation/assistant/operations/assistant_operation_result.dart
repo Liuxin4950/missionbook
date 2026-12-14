@@ -253,12 +253,14 @@ class _ResultDetails extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         ),
         child: _OperationRawData(
-          text: const JsonEncoder.withIndent('  ').convert(decoded),
+          text: const JsonEncoder.withIndent(' ').convert(decoded),
         ),
       );
 
   static Map<String, Object?>? _decode(String? output) {
-    if (output == null) return null;
+    if (output == null) {
+      return null;
+    }
     try {
       final value = jsonDecode(output);
       return value is Map<String, dynamic>

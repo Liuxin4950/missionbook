@@ -8,7 +8,6 @@ import '../../../domain/entities/goal_entities.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_inputs.dart';
 
-/// 在当前目标上方填写节点，创建、添加子节点与编辑共用这个编辑框。
 class GoalNodeEditor extends StatefulWidget {
   const GoalNodeEditor({
     super.key,
@@ -111,7 +110,6 @@ class _GoalNodeEditorState extends State<GoalNodeEditor> {
     }
   }
 
-  /// 根据固定编号查询上次保存结果，避免创建重复节点或用旧文字覆盖别人修改的内容。
   Future<void> _confirmResult() async {
     if (_saving) return;
     final id = _pending?.id ?? _expected?.id;

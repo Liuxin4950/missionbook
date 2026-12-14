@@ -1,6 +1,5 @@
 part of 'assistant_page.dart';
 
-/// 图表只使用控制器已有估算和供应商用量，不推测未记录的成本。
 class _AssistantContextSheet extends StatelessWidget {
   const _AssistantContextSheet({required this.controller});
   final AssistantController controller;

@@ -1,15 +1,11 @@
 import 'dart:typed_data';
 
+import '../../application/platform/file_source.dart';
 import 'file_picker_native.dart'
     if (dart.library.js_interop) 'file_picker_web.dart'
     as impl;
 
-/// 跨平台选中的只读文件流；大小先行返回，读取时由调用方按上限校验。
-typedef PickedFileSource = ({
-  String name,
-  int length,
-  Stream<List<int>> Function() openRead,
-});
+export '../../application/platform/file_source.dart';
 
 Future<List<PickedFileSource>> pickPlatformFiles({
   required String label,
@@ -37,7 +33,7 @@ Future<PickedFileSource?> pickPlatformFile({
     mimeTypes: mimeTypes,
     confirmButtonText: confirmButtonText,
   );
-  return files.firstOrNull;
+  return files.isEmpty ? null : files.first;
 }
 
 /// 按上限将选中文件流读入内存；超出上限立即抛出 [FormatException]。

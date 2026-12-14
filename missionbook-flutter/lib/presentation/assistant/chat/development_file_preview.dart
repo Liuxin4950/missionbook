@@ -9,7 +9,6 @@ import '../../../core/theme/colors.dart';
 
 const int _defaultMaxLines = 3000;
 
-/// 等宽、可选择、可复制的文件内容预览：带行号与超长截断。
 class DevelopmentFilePreview extends StatefulWidget {
   const DevelopmentFilePreview({
     super.key,
@@ -20,8 +19,6 @@ class DevelopmentFilePreview extends StatefulWidget {
 
   final String title;
   final String content;
-
-  /// 最多展示的行数；未指定时按 3000 行截断。
   final int? maxLines;
 
   @override
@@ -80,21 +77,20 @@ class _DevelopmentFilePreviewState extends State<DevelopmentFilePreview> {
       _copiedReset = Timer(const Duration(seconds: 2), () {
         if (mounted) setState(() => _copied = false);
       });
-    } catch (_) {
-      // 纯展示组件，复制失败静默忽略。
-    }
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
-    final codeStyle = textTheme.bodySmall?.copyWith(
+    final bodyStyle = textTheme.bodySmall;
+    final codeStyle = bodyStyle?.copyWith(
       fontFamily: 'monospace',
       color: colors.textPrimary,
       height: 1.5,
     );
-    final gutterStyle = textTheme.bodySmall?.copyWith(
+    final gutterStyle = bodyStyle?.copyWith(
       fontFamily: 'monospace',
       color: colors.textSecondary,
     );
@@ -199,55 +195,50 @@ class _PreviewLine extends StatelessWidget {
   final TextStyle? gutterStyle;
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
-        vertical: 1,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SelectionContainer.disabled(
-            child: SizedBox(
-              width: gutterWidth,
-              child: Text(
-                '$lineNumber',
-                textAlign: TextAlign.right,
-                softWrap: false,
-                style: gutterStyle,
-              ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppMetrics.spaceLg,
+      vertical: 1,
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SelectionContainer.disabled(
+          child: SizedBox(
+            width: gutterWidth,
+            child: Text(
+              '$lineNumber',
+              textAlign: TextAlign.right,
+              softWrap: false,
+              style: gutterStyle,
             ),
           ),
-          const SizedBox(width: AppMetrics.spaceMd),
-          Expanded(child: Text(text, style: codeStyle)),
-        ],
-      ),
-    );
-  }
+        ),
+        const SizedBox(width: AppMetrics.spaceMd),
+        Expanded(child: Text(text, style: codeStyle)),
+      ],
+    ),
+  );
 }
 
-/// 以底部弹层展示文件内容预览。
 Future<void> showDevelopmentFilePreview(
   BuildContext context, {
   required String title,
   required String content,
-}) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    useSafeArea: true,
-    sheetAnimationStyle: AppMotion.overlayStyle(context),
-    backgroundColor: Theme.of(context).colorScheme.surface,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(
-        top: Radius.circular(AppMetrics.radiusXxl),
-      ),
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  useSafeArea: true,
+  sheetAnimationStyle: AppMotion.overlayStyle(context),
+  backgroundColor: Theme.of(context).colorScheme.surface,
+  shape: RoundedRectangleBorder(
+    borderRadius: BorderRadius.vertical(
+      top: Radius.circular(AppMetrics.radiusXxl),
     ),
-    builder: (sheetContext) => SizedBox(
-      height: MediaQuery.sizeOf(sheetContext).height * 0.85,
-      child: DevelopmentFilePreview(title: title, content: content),
-    ),
-  );
-}
+  ),
+  builder: (sheetContext) => SizedBox(
+    height: MediaQuery.sizeOf(sheetContext).height * 0.85,
+    child: DevelopmentFilePreview(title: title, content: content),
+  ),
+);

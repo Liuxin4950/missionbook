@@ -11,7 +11,6 @@ import '../../widgets/app_chrome.dart';
 import '../shared/mission_display_widgets.dart';
 import 'timetable_layout.dart';
 
-/// 七天始终等分实际内容宽度；页面负责纵向滚动，不建立内部滚动窗口。
 class MissionWeekTimetable extends StatefulWidget {
   const MissionWeekTimetable({
     super.key,
@@ -61,7 +60,6 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
       _timer?.cancel();
       _timer = null;
     } else {
-      // 整周只使用一个时钟；刷新当前线和实际区间，不查询或写入业务事实。
       _timer ??= Timer.periodic(const Duration(seconds: 30), (_) {
         if (mounted) setState(() {});
       });
@@ -286,7 +284,6 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
       week.days.expand((day) => day.layout.slots),
       nowMinute: nowMinute,
     );
-    // 七天共用刻度和比例；保留通常的 8–20 点，并覆盖凌晨、夜间和跨日时段。
     final start = math.min(480.0, window.start);
     final end = math.max(1200.0, window.end);
     final pixelsPerMinute = .9 * scale;
@@ -522,7 +519,6 @@ class _MissionWeekTimetableState extends State<MissionWeekTimetable>
     BuildContext context,
     String title,
   ) {
-    // 不使用运行时 hashCode；相同名称跨会话、跨周和跨平台都取得同一配色。
     var hash = 0;
     for (final rune in title.trim().runes) {
       hash = (hash * 31 + rune) & 0x7fffffff;

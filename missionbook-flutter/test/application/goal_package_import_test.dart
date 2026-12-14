@@ -10,7 +10,7 @@ import 'package:mission_book/data/repositories/drift_goal_package_repository.dar
 import 'package:mission_book/domain/entities/goal_entities.dart';
 
 Future<String> sample() =>
-    File('docs/设计/目标计划导入/examples/课标试运行.goal-package.v1.json').readAsString();
+    File('test/fixtures/goal_import/课标试运行.goal-package.v1.json').readAsString();
 
 void main() {
   late AppDatabase db;
@@ -149,7 +149,7 @@ BEGIN SELECT RAISE(ABORT, 'research import failure'); END
 
   test('旧大纲仍创建目标和节点，不生成任务', () async {
     final text = await File(
-      'docs/设计/目标计划导入/examples/仅大纲.goal-outline.v1.json',
+      'test/fixtures/goal_import/仅大纲.goal-outline.v1.json',
     ).readAsString();
     final preview = await service.prepare(GoalImportSource.text(text));
     expect(preview.isOutline, isTrue);

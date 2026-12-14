@@ -8,17 +8,14 @@ import '../../application/backup/backup_service.dart';
 import '../assistant/drift_session_store.dart';
 import '../cloud/drift_mission_sync_replica.dart';
 import '../local/app_database.dart';
-import '../local/database_schema_helpers.dart';
+
 import '../repositories/drift_mission_repository.dart';
-import 'backup_archive.dart' hide developmentManifestEntry;
 import 'backup_manifest.dart' hide backupManifestEntry;
 import 'backup_schema.dart';
 import 'backup_writer.dart';
+import 'backup_zip.dart' hide developmentManifestEntry;
 import 'development_backup.dart';
 import 'local_resources_base.dart';
-
-/// v20 备份无行数据变化，只需在期望指纹中排除 v21 新增的本机队列。
-const _tombstoneBackupVersion = 20;
 
 /// 开发会话归档元数据；ZIP 本身只保存字节，绝不解压执行。
 final class BackupDevelopmentSession {
@@ -126,9 +123,7 @@ BackupArchiveV3 decodeBackupArchiveV3(Uint8List bytes) {
     throw const FormatException('不是支持的 MissionBook 备份');
   }
   final formatVersion = manifestJson['formatVersion'];
-  if (formatVersion == backupFormatVersion) {
-    return _fromV2(decodeBackupArchiveV2FromEntries(entries));
-  }
+
   if (formatVersion != BackupManifestV3.formatVersion) {
     throw const FormatException('不是受支持的备份格式版本');
   }
@@ -144,88 +139,6 @@ BackupManifestV3 _parseManifest(Map<String, Object?> json) {
   }
 }
 
-BackupArchiveV3 _fromV2(Map<String, Object?> payload) {
-  final tables = (payload['tables'] as Map).cast<String, List<Object?>>();
-  final rows = <String, List<Map<String, Object?>>>{
-    for (final entry in tables.entries)
-      entry.key: [
-        for (final row in entry.value) Map<String, Object?>.from(row as Map),
-      ],
-  };
-  final resources = (payload['resources'] as Map).cast<String, Uint8List>();
-  final kinds = (payload['resourceKinds'] as List).cast<BackupResource>();
-  final sections = <BackupSectionInfo>[];
-  final businessRows = <String, int>{};
-  final assistantRows = <String, int>{};
-  for (final entry in rows.entries) {
-    final target =
-        entry.key == 'assistant_sessions' ||
-            entry.key == 'assistant_session_records'
-        ? assistantRows
-        : businessRows;
-    target[entry.key] = entry.value.length;
-  }
-  sections.add(
-    BackupSectionInfo(
-      section: BackupSection.business,
-      entry: backupDatabaseEntry,
-      rows: businessRows,
-    ),
-  );
-  sections.add(
-    BackupSectionInfo(
-      section: BackupSection.assistant,
-      entry: backupDatabaseEntry,
-      rows: assistantRows,
-    ),
-  );
-  sections.add(
-    BackupSectionInfo(
-      section: BackupSection.assistantReadable,
-      entry: assistantConversationsEntry,
-    ),
-  );
-  if (kinds.contains(BackupResource.assistantSettings)) {
-    sections.add(
-      BackupSectionInfo(
-        section: BackupSection.assistantSettings,
-        entry: '$localResourcesEntry#assistantSettings',
-      ),
-    );
-  }
-  if (kinds.contains(BackupResource.localPreferences)) {
-    sections.add(
-      BackupSectionInfo(
-        section: BackupSection.localPreferences,
-        entry: '$localResourcesEntry#localPreferences',
-      ),
-    );
-  }
-  if (kinds.contains(BackupResource.speechModel)) {
-    sections.add(
-      BackupSectionInfo(
-        section: BackupSection.speechModel,
-        entry: speechEntryPrefix,
-      ),
-    );
-  }
-  return BackupArchiveV3(
-    formatVersion: backupFormatVersion,
-    databaseVersion: payload['version'] as int,
-    schemaFingerprint: payload['schemaFingerprint'] as String,
-    exportedAt: DateTime.parse(payload['exportedAt'] as String).toUtc(),
-    sections: sections,
-    rows: rows,
-    attachments: (payload['attachments'] as Map).cast<String, Uint8List>(),
-    resourceFiles: resources,
-    resourceKinds: kinds.toSet(),
-    developmentFiles: const {},
-    developmentSessions: const [],
-    developmentFailures: const [],
-    workspaces: const [],
-    developmentBackupId: null,
-  );
-}
 
 BackupArchiveV3 _decodeBackupArchiveV3(
   BackupZipEntries entries,
@@ -625,14 +538,10 @@ Future<PreparedBackup> prepareBackupArchive({
 }) async {
   final archive = await compute(decodeBackupArchiveV3, bytes);
   final version = archive.databaseVersion;
-  // v19/v20 由指纹排除新增列与索引、行升级 no-op/墓碑升级兼容，不新增包格式版本。
-  if (version != database.schemaVersion &&
-      version != legacyBackupVersion &&
-      version != _tombstoneBackupVersion) {
+  if (version != database.schemaVersion) {
     throw const FormatException('备份数据库版本与当前应用不一致，请使用对应版本导出或恢复');
   }
-  if (archive.schemaFingerprint !=
-      await restoreSchemaFingerprint(database, version)) {
+  if (archive.schemaFingerprint != await schemaFingerprint(database)) {
     throw const FormatException('备份结构指纹与当前应用不一致，请重新导出备份');
   }
   final rows = <String, List<Map<String, Object?>>>{
@@ -641,9 +550,6 @@ Future<PreparedBackup> prepareBackupArchive({
         for (final row in entry.value) Map<String, Object?>.from(row),
       ],
   };
-  if (version != database.schemaVersion) {
-    upgradeBackupRows(rows, version);
-  }
   rows['app_settings']?.removeWhere(
     (row) =>
         DriftSessionStore.isDerivedSetting(row['key']) ||
@@ -652,13 +558,7 @@ Future<PreparedBackup> prepareBackupArchive({
   final names = database.allTables
       .map((table) => table.actualTableName)
       .toSet();
-  if (archive.formatVersion == backupFormatVersion) {
-    // v2 是全量业务快照：要求覆盖除本机队列外的全部当前表，inbox 可缺也可含。
-    final required = names.difference({proactiveInboxTableName});
-    if (!required.every(rows.containsKey)) {
-      throw const FormatException('备份表不完整或不属于当前应用');
-    }
-  } else if (!names.containsAll(rows.keys)) {
+  if (!names.containsAll(rows.keys)) {
     throw const FormatException('备份包含未知的表');
   }
   for (final table in database.allTables) {
@@ -684,7 +584,7 @@ Future<PreparedBackup> prepareBackupArchive({
     }
   }
   _validateSessionSequences(rows);
-  await _validateV2WithIsolatedDatabase(rows, archive);
+  await _validateWithIsolatedDatabase(rows, archive);
   final developmentArchive =
       archive.developmentFiles.containsKey(developmentManifestEntry)
       ? DevelopmentArchive(
@@ -718,16 +618,14 @@ Future<PreparedBackup> prepareBackupArchive({
           info.section != BackupSection.assistantReadable)
         info.section,
   };
-  final kept = archive.formatVersion == backupFormatVersion
-      ? <BackupSection>{}
-      : BackupSection.values
-            .where(
-              (section) =>
-                  section != BackupSection.developmentSessions &&
-                  section != BackupSection.assistantReadable &&
-                  !replaceable.contains(section),
-            )
-            .toSet();
+  final kept = BackupSection.values
+      .where(
+        (section) =>
+            section != BackupSection.developmentSessions &&
+            section != BackupSection.assistantReadable &&
+            !replaceable.contains(section),
+      )
+      .toSet();
   final developmentArchiveBytes = archive.developmentFiles.entries
       .where(
         (entry) => entry.key.startsWith('${developmentEntryPrefix}sessions/'),
@@ -736,7 +634,7 @@ Future<PreparedBackup> prepareBackupArchive({
   final warnings = <String>[
     ...archive.developmentFailures,
     if (archive.attachments.isEmpty) '备份未包含附件',
-    if (archive.formatVersion == backupFormatVersion) '这是旧版 v2 备份，将按全量替换业务数据恢复',
+
   ];
   final preview = RestorePreview(
     exportedAt: archive.exportedAt,
@@ -795,8 +693,8 @@ void _validateSessionSequences(Map<String, List<Map<String, Object?>>> rows) {
   }
 }
 
-/// v2 仍按全量替换语义校验附件闭包与任务详情；v3 分区包允许缺少未导出表。
-Future<void> _validateV2WithIsolatedDatabase(
+/// 在隔离库校验附件闭包与任务详情；分区包允许缺少未导出表。
+Future<void> _validateWithIsolatedDatabase(
   Map<String, List<Map<String, Object?>>> rows,
   BackupArchiveV3 archive,
 ) async {

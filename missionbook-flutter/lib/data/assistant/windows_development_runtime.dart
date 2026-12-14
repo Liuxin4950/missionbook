@@ -163,9 +163,9 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     String? fallbackDir,
   }) async {
     try {
-      return await _ensureWritableDir(_joinWindowsPath([runtimeDir, 'dsh_home']));
+      return await _ensureWritableDir(_joinDiskPath([runtimeDir, 'dsh_home']));
     } on FileSystemException {
-      final fallback = _joinWindowsPath([
+      final fallback = _joinDiskPath([
         fallbackDir ?? Directory.systemTemp.path,
         'missionbook_dsh',
         'dsh_home',
@@ -176,7 +176,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
 
   static Future<String> _ensureWritableDir(String dir) async {
     await Directory(dir).create(recursive: true);
-    final probe = File(_joinWindowsPath([dir, '.missionbook_write_probe.$pid']));
+    final probe = File(_joinDiskPath([dir, '.missionbook_write_probe.$pid']));
     await probe.writeAsString('', flush: true);
     await probe.delete();
     return dir;
@@ -190,7 +190,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     try {
       return await _ensurePatchFileAt(runtimeDir);
     } on FileSystemException {
-      final fallback = _joinWindowsPath([
+      final fallback = _joinDiskPath([
         fallbackDir ?? Directory.systemTemp.path,
         'missionbook_dsh',
       ]);
@@ -199,7 +199,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   }
 
   static Future<String> _ensurePatchFileAt(String dir) async {
-    final patchPath = _joinWindowsPath([dir, 'dsh-web.patch.yml']);
+    final patchPath = _joinDiskPath([dir, 'dsh-web.patch.yml']);
     final target = File(patchPath);
     try {
       if (await target.exists() &&
@@ -211,7 +211,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     }
     await Directory(dir).create(recursive: true);
     final temp = File(
-      _joinWindowsPath([
+      _joinDiskPath([
         dir,
         'dsh-web.patch.$pid.${DateTime.now().microsecondsSinceEpoch}.tmp',
       ]),
@@ -257,9 +257,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   }
 
   @override
-  Future<DevelopmentRuntimeStatus> status({
-    DevelopmentBackend? backend,
-  }) async {
+  Future<DevelopmentRuntimeStatus> status({DevelopmentBackend? backend}) async {
     final abi = _detectAbi();
     final nodePath = await _locateNode();
     final nodeFuture = nodePath == null
@@ -343,6 +341,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
 
   @override
   Future<DevelopmentRuntimeStatus> install() async {
+    _installCancelled = false;
     final nodePath = await _locateNode();
     final npmPath = await _locateNpm();
     if (nodePath == null || npmPath == null) {
@@ -352,11 +351,12 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       );
     }
 
-    _installCancelled = false;
+    _throwIfInstallCancelled();
     _emitProgress(phase: 'preparing', received: 0, total: 0);
 
     final runtimeDir = await _runtimeDirResolver();
     await Directory(runtimeDir).create(recursive: true);
+    _throwIfInstallCancelled();
     _emitProgress(phase: 'downloading', received: 0, total: 0);
 
     var packageSpec = '@deepseek-ai/dsh@next';
@@ -385,6 +385,10 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       workingDirectory: runtimeDir,
     );
     _installProcess = process;
+    if (_installCancelled) {
+      // 取消发生在进程启动前时，立即终止刚拉起的安装进程，避免继续安装。
+      await _terminateProcessTree(process);
+    }
 
     final stderrTail = <String>[];
     final stdoutSub = process.stdout
@@ -435,6 +439,14 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     if (process != null) {
       await _terminateProcessTree(process);
     }
+  }
+
+  void _throwIfInstallCancelled() {
+    if (!_installCancelled) return;
+    throw PlatformException(
+      code: 'runtime_install_cancelled',
+      message: '安装已取消，可以重新开始。',
+    );
   }
 
   @override
@@ -712,7 +724,8 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     };
   }
 
-  Map<String, String> _childEnvironment() => Map<String, String>.from(_environment);
+  Map<String, String> _childEnvironment() =>
+      Map<String, String>.from(_environment);
 
   Future<Map<String, String>> _probeToolchain({
     required String? nodePath,
@@ -722,8 +735,9 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
         key: 'git',
         names: const ['git.exe', 'git'],
         args: const ['--version'],
-        parser: (out) =>
-            RegExp(r'git version\s+([0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+        parser: (out) => RegExp(
+          r'git version\s+([0-9A-Za-z._-]+)',
+        ).firstMatch(out)?.group(1),
       ),
       _probeToolVersion(
         key: 'python',
@@ -736,15 +750,17 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
         key: 'npm',
         names: const ['npm.cmd', 'npm'],
         args: const ['--version'],
-        parser: (out) =>
-            RegExp(r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+        parser: (out) => RegExp(
+          r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)',
+        ).firstMatch(out)?.group(1),
       ),
       _probeToolVersion(
         key: 'pnpm',
         names: const ['pnpm.cmd', 'pnpm'],
         args: const ['--version'],
-        parser: (out) =>
-            RegExp(r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
+        parser: (out) => RegExp(
+          r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)',
+        ).firstMatch(out)?.group(1),
       ),
       _probeToolVersion(
         key: 'curl',
@@ -907,15 +923,15 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
 
   Future<String?> _readNodeVersion(String nodePath) async {
     try {
-      final result = await _runProcess(
-        nodePath,
-        ['--version'],
-        environment: _childEnvironment(),
-      ).timeout(const Duration(seconds: 3));
+      final result = await _runProcess(nodePath, [
+        '--version',
+      ], environment: _childEnvironment()).timeout(const Duration(seconds: 3));
       if (result.exitCode != 0) return null;
       final raw = '${result.stdout}'.trim();
       if (raw.isEmpty) return null;
-      return raw.startsWith('v') || raw.startsWith('V') ? raw.substring(1) : raw;
+      return raw.startsWith('v') || raw.startsWith('V')
+          ? raw.substring(1)
+          : raw;
     } catch (_) {
       return null;
     }
@@ -948,11 +964,12 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
 
   Future<void> _terminateProcessTree(WindowsManagedProcess process) async {
     try {
-      await _runProcess(
-        'taskkill',
-        ['/PID', '${process.pid}', '/T', '/F'],
-        environment: _childEnvironment(),
-      ).timeout(const Duration(seconds: 3));
+      await _runProcess('taskkill', [
+        '/PID',
+        '${process.pid}',
+        '/T',
+        '/F',
+      ], environment: _childEnvironment()).timeout(const Duration(seconds: 3));
     } catch (_) {
       // 进程可能已退出或测试环境无 taskkill；继续尝试常规 kill。
     }
@@ -970,7 +987,10 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   ) {
     final lower = executable.toLowerCase();
     if (lower.endsWith('.cmd') || lower.endsWith('.bat')) {
-      return (executable: 'cmd.exe', arguments: ['/c', executable, ...arguments]);
+      return (
+        executable: 'cmd.exe',
+        arguments: ['/c', executable, ...arguments],
+      );
     }
     return (executable: executable, arguments: arguments);
   }
@@ -1017,6 +1037,25 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       }
     }
     return cleaned.join('\\');
+  }
+
+  /// 落盘 helper 的路径拼接：生产只在 Windows 调用，Windows 上保持反斜杠语义；
+  /// 其他平台（Linux/macOS 单测）按平台分隔符拼接，保证返回值与真实目录一致。
+  static String _joinDiskPath(List<String> segments) {
+    if (Platform.isWindows) return _joinWindowsPath(segments);
+    final cleaned = <String>[];
+    for (final raw in segments) {
+      var value = raw.replaceAll('\\', '/').trim();
+      if (value.isEmpty) continue;
+      if (cleaned.isEmpty) {
+        cleaned.add(value.replaceAll(RegExp(r'/+$'), ''));
+      } else {
+        final part = value.replaceAll(RegExp(r'^/+'), '');
+        if (part.isNotEmpty) cleaned.add(part);
+      }
+    }
+    final joined = cleaned.join('/');
+    return joined.isEmpty ? Directory.systemTemp.path : joined;
   }
 
   static String? _windowsDirname(String path) {

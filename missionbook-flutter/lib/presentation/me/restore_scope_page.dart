@@ -57,8 +57,6 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
     ...(widget.initial ?? widget.preview.replaceable).difference(_archived),
   };
 
-  bool get _legacy => widget.preview.formatVersion == 2;
-
   Set<BackupSection> get _replaceable =>
       widget.preview.replaceable.difference(_archived);
 
@@ -66,12 +64,12 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
     (info) => info.section == BackupSection.developmentSessions,
   );
 
-  bool get _canSubmit =>
-      _legacy ? widget.preview.replaceable.isNotEmpty : _selected.isNotEmpty;
+  bool get _canSubmit => _selected.isNotEmpty;
 
-  Set<BackupSection> get _selection => _legacy
-      ? {...widget.preview.replaceable}
-      : {..._selected, if (_hasArchive) BackupSection.developmentSessions};
+  Set<BackupSection> get _selection => {
+    ..._selected,
+    if (_hasArchive) BackupSection.developmentSessions,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -103,9 +101,7 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
                             const AppSectionHeader('将替换'),
                             const SizedBox(height: AppMetrics.spaceSm),
                             Text(
-                              _legacy
-                                  ? 'v2 旧备份没有分区清单，只能整体替换全部业务数据。'
-                                  : '勾选需要替换的分区；未勾选的分区保持本机当前数据。',
+                              '勾选需要替换的分区；未勾选的分区保持本机当前数据。',
                               style: text.bodyMedium,
                             ),
                             const SizedBox(height: AppMetrics.spaceXs),
@@ -129,16 +125,14 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
                                         section.name,
                                   ),
                                   subtitle: Text(_sectionSummary(section)),
-                                  value: _legacy || _selected.contains(section),
-                                  onChanged: _legacy
-                                      ? null
-                                      : (value) => setState(() {
-                                          if (value) {
-                                            _selected.add(section);
-                                          } else {
-                                            _selected.remove(section);
-                                          }
-                                        }),
+                                  value: _selected.contains(section),
+                                  onChanged: (value) => setState(() {
+                                    if (value) {
+                                      _selected.add(section);
+                                    } else {
+                                      _selected.remove(section);
+                                    }
+                                  }),
                                 ),
                           ],
                         ),

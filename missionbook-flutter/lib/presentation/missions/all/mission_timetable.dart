@@ -10,7 +10,6 @@ import 'timetable_layout.dart';
 import '../shared/mission_display_widgets.dart';
 import '../../../core/theme/app_tokens.dart';
 
-/// 日课表负责比例布局、冲突阅读和当前时间线；任务操作仍交回页面。
 class MissionTimetable extends StatefulWidget {
   const MissionTimetable({
     super.key,
@@ -25,17 +24,14 @@ class MissionTimetable extends StatefulWidget {
     this.additionalHeaderExtent = 0,
   });
   final DateTime day;
-  // 每次重绘按当前时刻重建布局，运行中的实际区间才会延伸。
   final TimetableDay Function(DateTime now) layoutBuilder;
   final ValueChanged<String> onOpen;
   final DateTime Function() clock;
   final double pixelsPerMinute;
   final bool filtered;
 
-  /// 页面已提供模式切换时，省略图内的重复切换按钮。
   final bool showViewToggle;
 
-  /// 短时段的阅读入口交回页面现有日程列表。
   final VoidCallback? onShowList;
   final double additionalHeaderExtent;
 
@@ -76,7 +72,6 @@ class _MissionTimetableState extends State<MissionTimetable>
       _timer?.cancel();
       _timer = null;
     } else {
-      // 重绘时间标记与实际区间，不查询数据库，也不触发 START/END。
       _timer ??= Timer.periodic(const Duration(seconds: 30), (_) {
         if (mounted) setState(() {});
       });
@@ -114,17 +109,14 @@ class _MissionTimetableState extends State<MissionTimetable>
     final compact = !_showTimeline;
     final sameDay = DateUtils.isSameDay(now, widget.day);
     final nowMinute = sameDay ? now.hour * 60.0 + now.minute : null;
-    // 时间轴统一比例；极短任务至少容纳一行标题，显示排布已预留同等高度。
     final scale = math.max(
       1.0,
       MediaQuery.textScalerOf(context).scale(14) / 14,
     );
 
-    // 窗口围绕占位和“现在”裁剪，不再固定 8:00–18:00 空跑大片空白。
     final window = timetableWindow(slots, nowMinute: nowMinute);
     final start = window.start;
     final end = window.end;
-    // 一天的比例图限制在视口内；文字仍使用系统字号，不随图表缩放。
     final chartBudget =
         (MediaQuery.sizeOf(context).height -
                 MediaQuery.paddingOf(context).vertical -
@@ -485,7 +477,6 @@ class _MissionTimetableState extends State<MissionTimetable>
             !widget.clock().isBefore(endAt)
         ? '待开始 · 时段已过'
         : phaseLabel(phase);
-    // 实际区间用“提醒棕”浅底与计划时段区分；运行中的计划时段仍用强调面。
     final color = slot.actual
         ? context.appColors.warningSoft
         : phase == MissionPhase.running
@@ -507,7 +498,6 @@ class _MissionTimetableState extends State<MissionTimetable>
           borderRadius: BorderRadius.circular(AppMetrics.radiusXs),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            // 与列表行的 all-mission- key 分开：自选任务会同时出现在图和列表里。
             key: Key('timetable-bar-${slot.id}'),
             onTap: () => widget.onOpen(slot.id),
             child: Stack(
@@ -595,8 +585,6 @@ class _MissionTimetableState extends State<MissionTimetable>
                     ),
                   )
                 else if (minutes * pixelsPerMinute >= 16 * scale)
-                  // 短任务条只有一两行文字的位置：放“标题 · 时段”一行，
-                  // 认不出是谁时看这一行即可，完整信息在悬浮提示和下方列表。
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppMetrics.spaceSm,
@@ -620,7 +608,6 @@ class _MissionTimetableState extends State<MissionTimetable>
   }
 }
 
-/// 斜纹只覆盖实际重叠区间，不把整张任务卡涂成错误状态。
 class _ConflictPainter extends CustomPainter {
   const _ConflictPainter(this.slot, this.errorSoft, this.error);
   final TimetableSlot slot;

@@ -14,7 +14,7 @@
 - **诊断（`core/diagnostics`）**：全局捕获同步/异步错误并写入脱敏日志；只记录时间、来源、类型/文本与堆栈，绝不因写日志失败打断启动或业务。不提供 UI 查看/导出入口，日志仅落盘（native）或 console（web）。
 - **用户错误提示（`application/errors`）**：把异常映射为可展示文案——仅保留业务拒绝的中文原因，其余一律用操作级 `fallback`；不泄露路径、URL、响应正文与凭据。
 - **平台/Web 适配（`application/platform`、`data/platform`、`application/web`、`data/web`）**：把设备信息、文件选择、备份保存、联网搜索/抓取封装为端口；native 走文件/MethodChannel，web 走 localStorage/浏览器下载或明确降级为 `UnsupportedError`。
-- **边界**：`application/platform/*` 只是 data 层的再导出，presentation 只依赖 application，不直接引用 data。
+- **边界**：`application/platform/*` 只定义抽象端口与纯类型，绝不 `import`/`export` 任何 `lib/data/**`；具体实现在 data 层按平台条件导入，只由 `lib/app_services.dart` 构造为 `PlatformPorts` 并经 `PlatformPortsScope` 下发，presentation 不直接引用 data。
 
 ## 文件地图
 
@@ -33,8 +33,10 @@
 | [app_device_native.dart](../../../missionbook-flutter/lib/data/settings/app_device_native.dart) | `NativeAppDevice`：`local_profile.json` 独立偏好文件；`capabilities` 经 `mission_book/device` 通道，架构由 `Abi.current()` 映射；Android/Windows 打开系统设置；备份落临时文件后走通道/文件对话框 |
 | [app_device_web.dart](../../../missionbook-flutter/lib/data/settings/app_device_web.dart) | `WebAppDevice`：资料存 `mission_book.local_profile`；版本取编译期环境变量；备份用 Blob+a[download]，仅确认交接不确认保存；`openSettings`/`saveBackupFile` 抛 `UnsupportedError` |
 | **小组件外观设置** | |
-| [today_widget_appearance.dart](../../../missionbook-flutter/lib/data/settings/today_widget_appearance.dart) | 今日小组件外观 v2：严格解析/序列化、取值域 `TodayWidgetAppearanceLimits`、`load()/save()/redrawWidgets()/preview()` 经 `TodayWidgetBridge`；预览含原生渲染 `renderedPng` |
-| [usage_widget_appearance.dart](../../../missionbook-flutter/lib/data/settings/usage_widget_appearance.dart) | 使用统计小组件外观 v1：`theme`/`topCount`/`showChart`/`showScreenOn`/`refreshMinutes`/`radiusDp`，经 `UsageWidgetBridge`；原生负责持久化与预览渲染 |
+| [application/platform/today_widget_appearance.dart](../../../missionbook-flutter/lib/application/platform/today_widget_appearance.dart) | 今日小组件外观 v2 的纯模型/枚举/取值域 `TodayWidgetAppearanceLimits`、读取·保存·预览结果，以及 `TodayWidgetAppearanceStore` 抽象端口 |
+| [application/platform/usage_widget_appearance.dart](../../../missionbook-flutter/lib/application/platform/usage_widget_appearance.dart) | 使用统计外观 v1 的模型、取值域与 `UsageWidgetAppearanceStore` 抽象端口 |
+| [data/settings/today_widget_appearance.dart](../../../missionbook-flutter/lib/data/settings/today_widget_appearance.dart) | `PlatformTodayWidgetAppearanceStore`：经 `TodayWidgetBridge` 实现 `load()/save()/redrawWidgets()/preview()`，并转发 application 模型 |
+| [data/settings/usage_widget_appearance.dart](../../../missionbook-flutter/lib/data/settings/usage_widget_appearance.dart) | `PlatformUsageWidgetAppearanceStore`：经 `UsageWidgetBridge` 实现读取/保存/重绘/预览 |
 | **诊断日志** | |
 | [diagnostic_log.dart](../../../missionbook-flutter/lib/core/diagnostics/diagnostic_log.dart) | `DiagnosticReporter` 安装全局处理器、串行写队列；`formatDiagnosticRecord` UTC+来源+类型；`redactDiagnosticText` 脱敏；512 KiB 上限与消息/堆栈截断 |
 | [diagnostic_log_platform.dart](../../../missionbook-flutter/lib/core/diagnostics/diagnostic_log_platform.dart) | 写入端条件导出 |
@@ -43,8 +45,15 @@
 | **用户错误提示** | |
 | [user_error_message.dart](../../../missionbook-flutter/lib/application/errors/user_error_message.dart) | `userErrorMessage`：仅保留中文业务原因（≤240 字、含中文、无路径/URL/凭据），否则返回 `fallback` |
 | **平台端口与文件选择** | |
-| [assistant_attachment_picker.dart](../../../missionbook-flutter/lib/application/platform/assistant_attachment_picker.dart) / [backup_file_picker.dart](../../../missionbook-flutter/lib/application/platform/backup_file_picker.dart) / [speech_model_store.dart](../../../missionbook-flutter/lib/application/platform/speech_model_store.dart) / [today_widget_appearance.dart](../../../missionbook-flutter/lib/application/platform/today_widget_appearance.dart) / [usage_widget_appearance.dart](../../../missionbook-flutter/lib/application/platform/usage_widget_appearance.dart) | application 层统一出口，再导出 data 实现，隔离 presentation 与 data |
-| [file_picker.dart](../../../missionbook-flutter/lib/data/platform/file_picker.dart) | `PickedFileSource`（name/length/openRead）、`pickPlatformFiles`/`pickPlatformFile`、`readPickedFileBytes` 按上限读并抛 `FormatException` |
+| [application/platform/platform_ports.dart](../../../missionbook-flutter/lib/application/platform/platform_ports.dart) | `PlatformPorts` 端口集合 + `PlatformPortsScope`（InheritedWidget）；未装配时 `of` 抛 `StateError('PlatformPorts 未装配')` |
+| [application/platform/file_source.dart](../../../missionbook-flutter/lib/application/platform/file_source.dart) | 纯类型 `PickedFileSource`（name/length/openRead） |
+| [application/platform/assistant_attachment_picker.dart](../../../missionbook-flutter/lib/application/platform/assistant_attachment_picker.dart) | `AssistantAttachmentPicker` 抽象端口（`pickImage`/`pickAttachments`/`pickDevelopmentFiles`） |
+| [application/platform/backup_file_picker.dart](../../../missionbook-flutter/lib/application/platform/backup_file_picker.dart) | `BackupFileSource` 别名与 `BackupFilePicker` 抽象端口 |
+| [application/platform/speech_model_store.dart](../../../missionbook-flutter/lib/application/platform/speech_model_store.dart) | `SpeechModelStore`/`LocalSpeechBackend` 等纯契约（含 `pcm16ToFloat32`、`senseVoiceFiles`） |
+| [data/assistant/assistant_attachment_picker.dart](../../../missionbook-flutter/lib/data/assistant/assistant_attachment_picker.dart) | `PlatformAssistantAttachmentPicker`：按扩展名/MIME 与大小上限校验 |
+| [data/backup/backup_file_picker.dart](../../../missionbook-flutter/lib/data/backup/backup_file_picker.dart) | `PlatformBackupFilePicker`：选 ZIP 并校验 ≤256 MiB |
+| [data/speech/speech_model_store.dart](../../../missionbook-flutter/lib/data/speech/speech_model_store.dart) | 条件导入 native/stub 的 `createSpeechModelStore`/`createLocalSpeechBackend` 工厂 |
+| [file_picker.dart](../../../missionbook-flutter/lib/data/platform/file_picker.dart) | `pickPlatformFiles`/`pickPlatformFile`、`readPickedFileBytes` 按上限读并抛 `FormatException`，转出 `PickedFileSource` |
 | [file_picker_native.dart](../../../missionbook-flutter/lib/data/platform/file_picker_native.dart) | `FileSelectorPlatform.openFile/openFiles` 实现 |
 | [file_picker_web.dart](../../../missionbook-flutter/lib/data/platform/file_picker_web.dart) | 动态 `input[type=file]`，`Blob.slice` 64 KiB 分块 `openRead`，`oncancel` 返回空 |
 | **Web 适配** | |
@@ -65,7 +74,8 @@
   └→ ThemeSettingsScope / UiScaleSettingsScope（InheritedNotifier）→ 页面 Theme.of / 缩放消费
 
 小组件外观（settings_page → *_widget_appearance_sheet）
-  → Today/UsageWidgetAppearance.load()/save()/preview()
+  → PlatformPortsScope.of(context).todayWidgetAppearance / usageWidgetAppearance
+  → store.load()/save(appearance)/redrawWidgets()/preview(...)
   → TodayWidgetBridge / UsageWidgetBridge（MethodChannel）
   → 原生负责默认值、持久化与 RemoteViews 渲染回执 renderedPng
 

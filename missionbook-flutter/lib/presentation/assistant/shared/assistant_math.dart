@@ -5,19 +5,8 @@ import 'package:markdown/markdown.dart' as md;
 import '../../../core/theme/app_tokens.dart';
 import 'assistant_display_widgets.dart';
 
-/// 数学公式渲染：只支持常用 LaTeX 子集，解析失败时回退为原始文本。
-///
-/// 公式先解析成节点树，再渲染成 `InlineSpan`；行内公式可以直接嵌进正文段落，
-/// 块级公式由 [AssistantMathBlock] 单独成块。未知命令按原样文字显示，
-/// 不执行任何外部内容。
-///
-/// 支持范围：分组、上下标、`\frac`、`\sqrt`（含开方次数）、希腊字母与常用
-/// 运算符、关系与箭头、`\text` 等文字样式、`\left`/`\right` 分隔符、
-/// 矩阵与对齐环境（`matrix`/`pmatrix`/`bmatrix`/`cases`/`aligned`）、
-/// 大运算符（`\sum` 等，块级时上下限置于符号上下）。
 const int assistantMathMaxLength = 4000;
 
-/// 解析并渲染一条公式；无法解析时返回 null，由调用方回退为原始文本。
 InlineSpan? buildAssistantMathSpan(
   String source, {
   required TextStyle style,
@@ -25,7 +14,9 @@ InlineSpan? buildAssistantMathSpan(
   bool display = false,
 }) {
   final node = _MathParser.parse(source);
-  if (node == null) return null;
+  if (node == null) {
+    return null;
+  }
   return _MathRenderer(
     style: style,
     textScaler: textScaler,
@@ -33,7 +24,6 @@ InlineSpan? buildAssistantMathSpan(
   ).render(node);
 }
 
-/// 行内公式的 Markdown 内联语法：`$...$` 与 `$$...$$`。
 class AssistantMathInlineSyntax extends md.InlineSyntax {
   AssistantMathInlineSyntax()
     : super(
@@ -45,19 +35,19 @@ class AssistantMathInlineSyntax extends md.InlineSyntax {
   bool onMatch(md.InlineParser parser, Match match) {
     final display = match[1] != null;
     final body = (display ? match[1] : match[2])!;
-    // 紧邻定界符的空白多半是价格、金额等普通文本，按原文保留。
     if (body.startsWith(' ') || body.endsWith(' ')) {
       parser.addNode(md.Text(match[0]!));
       return true;
     }
     final element = md.Element.text('missionbook-math-inline', body);
-    if (display) element.attributes['display'] = 'block';
+    if (display) {
+      element.attributes['display'] = 'block';
+    }
     parser.addNode(element);
     return true;
   }
 }
 
-/// 行内公式元素：返回带 `WidgetSpan` 的文本，由外层段落统一排版。
 class AssistantMathInlineElementBuilder extends MarkdownElementBuilder {
   @override
   bool isBlockElement() => false;
@@ -72,19 +62,21 @@ class AssistantMathInlineElementBuilder extends MarkdownElementBuilder {
     final style =
         parentStyle ??
         preferredStyle ??
-        Theme.of(context).textTheme.bodyLarge ?? AppTypography.readingBody;
+        Theme.of(context).textTheme.bodyLarge ??
+        AppTypography.readingBody;
     final scaler = MediaQuery.textScalerOf(context);
     final span = buildAssistantMathSpan(
       element.textContent,
       style: style,
       textScaler: scaler,
     );
-    if (span == null) return null;
+    if (span == null) {
+      return null;
+    }
     return Text.rich(span, textScaler: scaler);
   }
 }
 
-/// 块级公式元素。
 class AssistantMathBlockElementBuilder extends MarkdownElementBuilder {
   @override
   bool isBlockElement() => true;
@@ -98,7 +90,6 @@ class AssistantMathBlockElementBuilder extends MarkdownElementBuilder {
   ) => AssistantMathBlock(raw: element.textContent);
 }
 
-/// 独立成块的公式：过宽时横向滚动，无法解析时保留可选择的原文。
 class AssistantMathBlock extends StatelessWidget {
   const AssistantMathBlock({super.key, required this.raw});
 
@@ -125,10 +116,6 @@ class AssistantMathBlock extends StatelessWidget {
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// 节点
-// ---------------------------------------------------------------------------
 
 sealed class _MathNode {
   const _MathNode();
@@ -182,15 +169,10 @@ class _MathGrid extends _MathNode {
   final String? right;
 }
 
-/// 大运算符或带上下限的函数名。
 class _MathOperator extends _MathNode {
   const _MathOperator(this.symbol);
   final String symbol;
 }
-
-// ---------------------------------------------------------------------------
-// 解析
-// ---------------------------------------------------------------------------
 
 class _MathParser {
   _MathParser(this.source);
@@ -204,41 +186,60 @@ class _MathParser {
 
   static _MathNode? parse(String source) {
     final trimmed = source.trim();
-    if (trimmed.isEmpty || trimmed.length > assistantMathMaxLength) return null;
+    if (trimmed.isEmpty || trimmed.length > assistantMathMaxLength) {
+      return null;
+    }
     final parser = _MathParser(trimmed);
     final node = parser._sequence(const {});
-    if (node == null || parser._pos != parser.source.length) return null;
+    if (node == null || parser._pos != parser.source.length) {
+      return null;
+    }
     return node;
   }
 
   bool _atStop(Set<String> stops) {
-    if (_pos >= source.length) return false;
+    if (_pos >= source.length) {
+      return false;
+    }
     final ch = source[_pos];
-    if (ch == '}' && stops.contains('}')) return true;
-    if (ch == '&' && stops.contains('&')) return true;
-    if (ch != '\\') return false;
-    if (source.startsWith(r'\\', _pos)) return stops.contains(r'\\');
+    if (ch == '}' && stops.contains('}')) {
+      return true;
+    }
+    if (ch == '&' && stops.contains('&')) {
+      return true;
+    }
+    if (ch != '\\') {
+      return false;
+    }
+    if (source.startsWith(r'\\', _pos)) {
+      return stops.contains(r'\\');
+    }
     return stops.contains(r'\end') && _peekCommandName() == 'end';
   }
 
   String? _peekCommandName() {
-    if (_pos + 1 >= source.length) return null;
+    if (_pos + 1 >= source.length) {
+      return null;
+    }
     final match = _commandName.matchAsPrefix(source, _pos + 1);
     return match?.group(0);
   }
 
   String _readCommandName() {
     final match = _commandName.matchAsPrefix(source, _pos);
-    if (match == null) return '';
+    if (match == null) {
+      return '';
+    }
     _pos += match.group(0)!.length;
     return match.group(0)!;
   }
 
-  /// 读取到停止符为止；停止符由调用方消费。
   _MathNode? _sequence(Set<String> stops) {
     final children = <_MathNode>[];
     while (_pos < source.length) {
-      if (_atStop(stops)) break;
+      if (_atStop(stops)) {
+        break;
+      }
       final ch = source[_pos];
       if (ch == '}' || ch == '&') return null; // 位置不匹配的分隔符
       if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
@@ -246,7 +247,9 @@ class _MathParser {
         continue;
       }
       final node = _atom();
-      if (node == null) return null;
+      if (node == null) {
+        return null;
+      }
       children.add(node);
     }
     return _MathRow(children);
@@ -254,8 +257,12 @@ class _MathParser {
 
   _MathNode? _atom() {
     final ch = source[_pos];
-    if (ch == '{') return _withScripts(_group());
-    if (ch == '\\') return _withScripts(_command());
+    if (ch == '{') {
+      return _withScripts(_group());
+    }
+    if (ch == '\\') {
+      return _withScripts(_command());
+    }
     _pos++;
     return _withScripts(_charNode(ch));
   }
@@ -264,7 +271,9 @@ class _MathParser {
     final code = ch.codeUnitAt(0);
     final isLetter =
         (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A);
-    if (isLetter) return _MathText(ch, italic: true);
+    if (isLetter) {
+      return _MathText(ch, italic: true);
+    }
     return _MathText(switch (ch) {
       '-' => '−',
       "'" => '′',
@@ -273,7 +282,9 @@ class _MathParser {
   }
 
   _MathNode? _withScripts(_MathNode? base) {
-    if (base == null) return null;
+    if (base == null) {
+      return null;
+    }
     _MathNode? superscript;
     _MathNode? subscript;
     while (_pos < source.length &&
@@ -281,14 +292,18 @@ class _MathParser {
       final isSuperscript = source[_pos] == '^';
       _pos++;
       final argument = _argument();
-      if (argument == null) return null;
+      if (argument == null) {
+        return null;
+      }
       if (isSuperscript) {
         superscript = argument;
       } else {
         subscript = argument;
       }
     }
-    if (superscript == null && subscript == null) return base;
+    if (superscript == null && subscript == null) {
+      return base;
+    }
     return _MathScript(
       base,
       superscript: superscript,
@@ -297,18 +312,25 @@ class _MathParser {
     );
   }
 
-  /// 读取一个参数：花括号分组，或单个原子。
   _MathNode? _argument() {
-    if (_pos >= source.length) return null;
+    if (_pos >= source.length) {
+      return null;
+    }
     final ch = source[_pos];
-    if (ch == '{') return _group();
-    if (ch == '\\') return _command();
+    if (ch == '{') {
+      return _group();
+    }
+    if (ch == '\\') {
+      return _command();
+    }
     _pos++;
     return _charNode(ch);
   }
 
   _MathNode? _group() {
-    if (++_depth > _maxDepth) return null;
+    if (++_depth > _maxDepth) {
+      return null;
+    }
     _pos++; // 消费 {
     final node = _sequence(const {'}'});
     _depth--;
@@ -319,15 +341,18 @@ class _MathParser {
     return node;
   }
 
-  /// 原样读取到匹配的右花括号，用于 `\text` 等需要保留空白的参数。
   _MathNode? _rawGroup() {
-    if (_pos >= source.length || source[_pos] != '{') return null;
+    if (_pos >= source.length || source[_pos] != '{') {
+      return null;
+    }
     _pos++;
     final buffer = StringBuffer();
     var depth = 1;
     while (_pos < source.length) {
       final ch = source[_pos];
-      if (ch == '{') depth++;
+      if (ch == '{') {
+        depth++;
+      }
       if (ch == '}') {
         depth--;
         if (depth == 0) {
@@ -343,7 +368,9 @@ class _MathParser {
 
   _MathNode? _command() {
     _pos++; // 消费反斜杠
-    if (_pos >= source.length) return null;
+    if (_pos >= source.length) {
+      return null;
+    }
     final ch = source[_pos];
     if (!_commandName.hasMatch(ch)) {
       _pos++;
@@ -368,20 +395,28 @@ class _MathParser {
       case 'frac' || 'dfrac' || 'tfrac':
         final numerator = _argument();
         final denominator = _argument();
-        if (numerator == null || denominator == null) return null;
+        if (numerator == null || denominator == null) {
+          return null;
+        }
         return _MathFrac(numerator, denominator);
       case 'sqrt':
         _MathNode? index;
         if (_pos < source.length && source[_pos] == '[') {
           final close = source.indexOf(']', _pos);
-          if (close < 0) return null;
+          if (close < 0) {
+            return null;
+          }
           final raw = source.substring(_pos + 1, close);
           _pos = close + 1;
           index = _MathParser.parse(raw);
-          if (index == null) return null;
+          if (index == null) {
+            return null;
+          }
         }
         final content = _argument();
-        if (content == null) return null;
+        if (content == null) {
+          return null;
+        }
         return _MathRoot(content, index: index);
       case 'text' || 'textrm' || 'mbox':
         return _rawGroup();
@@ -397,7 +432,9 @@ class _MathParser {
         return _decoratedGroup(TextDecoration.underline);
       case 'left' || 'right':
         final delimiter = _delimiter();
-        if (delimiter == null) return null;
+        if (delimiter == null) {
+          return null;
+        }
         return _MathText(delimiter);
       case 'begin':
         return _environment();
@@ -410,26 +447,38 @@ class _MathParser {
       case 'limits' || 'nolimits' || 'displaystyle' || 'textstyle':
         return const _MathSpace(0);
     }
-    if (_symbols.containsKey(name)) return _MathText(_symbols[name]!);
-    if (_functions.contains(name)) return _MathText(name);
-    if (_operators.containsKey(name)) return _MathOperator(_operators[name]!);
+    if (_symbols.containsKey(name)) {
+      return _MathText(_symbols[name]!);
+    }
+    if (_functions.contains(name)) {
+      return _MathText(name);
+    }
+    if (_operators.containsKey(name)) {
+      return _MathOperator(_operators[name]!);
+    }
     return _MathText('\\$name');
   }
 
   _MathNode? _styledGroup({bool? bold, bool? italic}) {
     final node = _argument();
-    if (node == null) return null;
+    if (node == null) {
+      return null;
+    }
     return _MathStyled(node, bold: bold, italic: italic);
   }
 
   _MathNode? _decoratedGroup(TextDecoration decoration) {
     final node = _argument();
-    if (node == null) return null;
+    if (node == null) {
+      return null;
+    }
     return _MathStyled(node, decoration: decoration);
   }
 
   String? _delimiter() {
-    if (_pos >= source.length) return null;
+    if (_pos >= source.length) {
+      return null;
+    }
     final ch = source[_pos];
     if (ch == '.') {
       _pos++;
@@ -439,7 +488,9 @@ class _MathParser {
       _pos++;
       final name = _readCommandName();
       if (name.isEmpty) {
-        if (_pos >= source.length) return null;
+        if (_pos >= source.length) {
+          return null;
+        }
         final symbol = source[_pos];
         _pos++;
         return symbol == '|' ? '‖' : symbol;
@@ -452,19 +503,25 @@ class _MathParser {
 
   _MathNode? _environment() {
     final name = _groupName();
-    if (name == null) return null;
-    if (name == 'array') {
-      if (_rawGroup() == null) return null; // 丢弃列格式
+    if (name == null) {
+      return null;
     }
+    if (name == 'array') if (_rawGroup() == null) return null; // 丢弃列格式
     final delimiters = _environmentDelimiters[name];
-    if (delimiters == null) return _MathText('\\begin{$name}');
+    if (delimiters == null) {
+      return _MathText('\\begin{$name}');
+    }
     final rows = <List<_MathNode>>[];
     var cells = <_MathNode>[];
     while (true) {
       final node = _sequence(const {'&', r'\\', r'\end'});
-      if (node == null) return null;
+      if (node == null) {
+        return null;
+      }
       cells.add(node);
-      if (_pos >= source.length) return null;
+      if (_pos >= source.length) {
+        return null;
+      }
       if (source[_pos] == '&') {
         _pos++;
         continue;
@@ -475,9 +532,13 @@ class _MathParser {
         cells = <_MathNode>[];
         continue;
       }
-      if (_peekCommandName() != 'end') return null;
+      if (_peekCommandName() != 'end') {
+        return null;
+      }
       _pos += 4;
-      if (_groupName() != name) return null;
+      if (_groupName() != name) {
+        return null;
+      }
       rows.add(cells);
       break;
     }
@@ -487,21 +548,26 @@ class _MathParser {
               row.any((cell) => cell is! _MathRow || cell.children.isNotEmpty),
         )
         .toList();
-    if (cleaned.isEmpty) return null;
+    if (cleaned.isEmpty) {
+      return null;
+    }
     return _MathGrid(cleaned, left: delimiters.$1, right: delimiters.$2);
   }
 
   String? _groupName() {
-    if (_pos >= source.length || source[_pos] != '{') return null;
+    if (_pos >= source.length || source[_pos] != '{') {
+      return null;
+    }
     final close = source.indexOf('}', _pos);
-    if (close < 0) return null;
+    if (close < 0) {
+      return null;
+    }
     final name = source.substring(_pos + 1, close).trim();
     _pos = close + 1;
     return name.isEmpty ? null : name;
   }
 }
 
-/// 带样式的子树，用于 `\mathbf` 等命令。
 class _MathStyled extends _MathNode {
   const _MathStyled(this.child, {this.bold, this.italic, this.decoration});
   final _MathNode child;
@@ -511,42 +577,152 @@ class _MathStyled extends _MathNode {
 }
 
 const _symbols = <String, String>{
-  // 希腊字母
-  'alpha': 'α', 'beta': 'β', 'gamma': 'γ', 'delta': 'δ', 'epsilon': 'ϵ',
-  'varepsilon': 'ε', 'zeta': 'ζ', 'eta': 'η', 'theta': 'θ', 'vartheta': 'ϑ',
-  'iota': 'ι', 'kappa': 'κ', 'lambda': 'λ', 'mu': 'μ', 'nu': 'ν', 'xi': 'ξ',
-  'pi': 'π', 'rho': 'ρ', 'varrho': 'ϱ', 'sigma': 'σ', 'varsigma': 'ς',
-  'tau': 'τ', 'upsilon': 'υ', 'phi': 'φ', 'varphi': 'ϕ', 'chi': 'χ',
-  'psi': 'ψ', 'omega': 'ω', 'Gamma': 'Γ', 'Delta': 'Δ', 'Theta': 'Θ',
-  'Lambda': 'Λ', 'Xi': 'Ξ', 'Pi': 'Π', 'Sigma': 'Σ', 'Upsilon': 'Υ',
-  'Phi': 'Φ', 'Psi': 'Ψ', 'Omega': 'Ω',
-  // 运算与关系
-  'times': '×', 'div': '÷', 'pm': '±', 'mp': '∓', 'cdot': '·', 'ast': '∗',
-  'star': '⋆', 'circ': '∘', 'bullet': '•', 'oplus': '⊕', 'ominus': '⊖',
-  'otimes': '⊗', 'cap': '∩', 'cup': '∪', 'setminus': '∖', 'wedge': '∧',
-  'vee': '∨', 'neg': '¬', 'forall': '∀', 'exists': '∃', 'nexists': '∄',
-  'in': '∈', 'notin': '∉', 'ni': '∋', 'subset': '⊂', 'supset': '⊃',
-  'subseteq': '⊆', 'supseteq': '⊇', 'emptyset': '∅', 'varnothing': '∅',
-  'partial': '∂', 'nabla': '∇', 'infty': '∞', 'prime': '′', 'angle': '∠',
-  'triangle': '△', 'perp': '⊥', 'parallel': '∥', 'therefore': '∴',
-  'because': '∵', 'ldots': '…', 'cdots': '⋯', 'dots': '…', 'vdots': '⋮',
-  'ddots': '⋱', 'hbar': 'ℏ', 'ell': 'ℓ', 'Re': 'ℜ', 'Im': 'ℑ',
-  'aleph': 'ℵ', 'wp': '℘', 'leq': '≤', 'le': '≤', 'geq': '≥', 'ge': '≥',
-  'neq': '≠', 'ne': '≠', 'equiv': '≡', 'approx': '≈', 'sim': '∼',
-  'simeq': '≃', 'cong': '≅', 'propto': '∝', 'll': '≪', 'gg': '≫',
-  'prec': '≺', 'succ': '≻', 'preceq': '⪯', 'succeq': '⪰', 'asymp': '≍',
-  'doteq': '≐', 'models': '⊨', 'vdash': '⊢',
-  // 箭头
-  'to': '→', 'rightarrow': '→', 'leftarrow': '←', 'leftrightarrow': '↔',
-  'Rightarrow': '⇒', 'Leftarrow': '⇐', 'Leftrightarrow': '⇔',
-  'implies': '⟹', 'impliedby': '⟸', 'iff': '⟺', 'mapsto': '↦',
-  'uparrow': '↑', 'downarrow': '↓', 'updownarrow': '↕', 'Uparrow': '⇑',
-  'Downarrow': '⇓', 'nearrow': '↗', 'searrow': '↘', 'swarrow': '↙',
-  'nwarrow': '↖', 'longrightarrow': '⟶', 'longleftarrow': '⟵',
-  // 分隔符
-  'lbrace': '{', 'rbrace': '}', 'langle': '⟨', 'rangle': '⟩',
-  'lfloor': '⌊', 'rfloor': '⌋', 'lceil': '⌈', 'rceil': '⌉',
-  'vert': '|', 'Vert': '‖', 'backslash': '∖', 'degree': '°',
+  'alpha': 'α',
+  'beta': 'β',
+  'gamma': 'γ',
+  'delta': 'δ',
+  'epsilon': 'ϵ',
+  'varepsilon': 'ε',
+  'zeta': 'ζ',
+  'eta': 'η',
+  'theta': 'θ',
+  'vartheta': 'ϑ',
+  'iota': 'ι',
+  'kappa': 'κ',
+  'lambda': 'λ',
+  'mu': 'μ',
+  'nu': 'ν',
+  'xi': 'ξ',
+  'pi': 'π',
+  'rho': 'ρ',
+  'varrho': 'ϱ',
+  'sigma': 'σ',
+  'varsigma': 'ς',
+  'tau': 'τ',
+  'upsilon': 'υ',
+  'phi': 'φ',
+  'varphi': 'ϕ',
+  'chi': 'χ',
+  'psi': 'ψ',
+  'omega': 'ω',
+  'Gamma': 'Γ',
+  'Delta': 'Δ',
+  'Theta': 'Θ',
+  'Lambda': 'Λ',
+  'Xi': 'Ξ',
+  'Pi': 'Π',
+  'Sigma': 'Σ',
+  'Upsilon': 'Υ',
+  'Phi': 'Φ',
+  'Psi': 'Ψ',
+  'Omega': 'Ω',
+  'times': '×',
+  'div': '÷',
+  'pm': '±',
+  'mp': '∓',
+  'cdot': '·',
+  'ast': '∗',
+  'star': '⋆',
+  'circ': '∘',
+  'bullet': '•',
+  'oplus': '⊕',
+  'ominus': '⊖',
+  'otimes': '⊗',
+  'cap': '∩',
+  'cup': '∪',
+  'setminus': '∖',
+  'wedge': '∧',
+  'vee': '∨',
+  'neg': '¬',
+  'forall': '∀',
+  'exists': '∃',
+  'nexists': '∄',
+  'in': '∈',
+  'notin': '∉',
+  'ni': '∋',
+  'subset': '⊂',
+  'supset': '⊃',
+  'subseteq': '⊆',
+  'supseteq': '⊇',
+  'emptyset': '∅',
+  'varnothing': '∅',
+  'partial': '∂',
+  'nabla': '∇',
+  'infty': '∞',
+  'prime': '′',
+  'angle': '∠',
+  'triangle': '△',
+  'perp': '⊥',
+  'parallel': '∥',
+  'therefore': '∴',
+  'because': '∵',
+  'ldots': '…',
+  'cdots': '⋯',
+  'dots': '…',
+  'vdots': '⋮',
+  'ddots': '⋱',
+  'hbar': 'ℏ',
+  'ell': 'ℓ',
+  'Re': 'ℜ',
+  'Im': 'ℑ',
+  'aleph': 'ℵ',
+  'wp': '℘',
+  'leq': '≤',
+  'le': '≤',
+  'geq': '≥',
+  'ge': '≥',
+  'neq': '≠',
+  'ne': '≠',
+  'equiv': '≡',
+  'approx': '≈',
+  'sim': '∼',
+  'simeq': '≃',
+  'cong': '≅',
+  'propto': '∝',
+  'll': '≪',
+  'gg': '≫',
+  'prec': '≺',
+  'succ': '≻',
+  'preceq': '⪯',
+  'succeq': '⪰',
+  'asymp': '≍',
+  'doteq': '≐',
+  'models': '⊨',
+  'vdash': '⊢',
+  'to': '→',
+  'rightarrow': '→',
+  'leftarrow': '←',
+  'leftrightarrow': '↔',
+  'Rightarrow': '⇒',
+  'Leftarrow': '⇐',
+  'Leftrightarrow': '⇔',
+  'implies': '⟹',
+  'impliedby': '⟸',
+  'iff': '⟺',
+  'mapsto': '↦',
+  'uparrow': '↑',
+  'downarrow': '↓',
+  'updownarrow': '↕',
+  'Uparrow': '⇑',
+  'Downarrow': '⇓',
+  'nearrow': '↗',
+  'searrow': '↘',
+  'swarrow': '↙',
+  'nwarrow': '↖',
+  'longrightarrow': '⟶',
+  'longleftarrow': '⟵',
+  'lbrace': '{',
+  'rbrace': '}',
+  'langle': '⟨',
+  'rangle': '⟩',
+  'lfloor': '⌊',
+  'rfloor': '⌋',
+  'lceil': '⌈',
+  'rceil': '⌉',
+  'vert': '|',
+  'Vert': '‖',
+  'backslash': '∖',
+  'degree': '°',
 };
 
 const _delimiterSymbols = <String, String>{
@@ -622,10 +798,6 @@ const _environmentDelimiters = <String, (String?, String?)>{
   'gather': (null, null),
 };
 
-// ---------------------------------------------------------------------------
-// 渲染
-// ---------------------------------------------------------------------------
-
 class _MathRenderer {
   const _MathRenderer({
     required this.style,
@@ -637,7 +809,6 @@ class _MathRenderer {
   final TextScaler textScaler;
   final bool display;
 
-  /// 以指定基准样式渲染节点；子结构（分式、上下标）按比例缩放字号。
   InlineSpan render(_MathNode node, [TextStyle? base]) {
     final current = base ?? style;
     return switch (node) {

@@ -4,9 +4,6 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 
-/// 渲染 `user-questions/request` 并收集 [QuestionAnswer] 的提问卡。
-///
-/// 纯展示组件，无 I/O；选择与自定义回答状态按 `request.eventId` 隔离。
 class DevelopmentQuestionCard extends StatefulWidget {
   const DevelopmentQuestionCard({
     super.key,
@@ -57,11 +54,10 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
     final activeIds = <String>{
       for (final question in widget.request.questions) question.id,
     };
-    final staleIds = [
+    for (final id in [
       for (final id in _custom.keys)
         if (!activeIds.contains(id)) id,
-    ];
-    for (final id in staleIds) {
+    ]) {
       _custom.remove(id)?.dispose();
       _selected.remove(id);
     }
@@ -81,13 +77,9 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
   void _toggle(UserQuestion question, String label) {
     setState(() {
       final set = _selected.putIfAbsent(question.id, () => <String>{});
-      if (question.multiSelect) {
-        if (!set.remove(label)) set.add(label);
-      } else if (!set.remove(label)) {
-        set
-          ..clear()
-          ..add(label);
-      }
+      if (set.remove(label)) return;
+      if (!question.multiSelect) set.clear();
+      set.add(label);
     });
   }
 
@@ -95,18 +87,16 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
     final answers = <QuestionAnswer>[];
     for (final question in widget.request.questions) {
       final custom = (_custom[question.id]?.text ?? '').trim();
-      if (custom.isNotEmpty) {
-        answers.add(QuestionAnswer(question.id, custom: custom));
-      } else {
-        answers.add(
-          QuestionAnswer(
-            question.id,
-            selected:
-                _selected[question.id]?.toList(growable: false) ??
-                const <String>[],
-          ),
-        );
-      }
+      answers.add(
+        custom.isNotEmpty
+            ? QuestionAnswer(question.id, custom: custom)
+            : QuestionAnswer(
+                question.id,
+                selected:
+                    _selected[question.id]?.toList(growable: false) ??
+                    const <String>[],
+              ),
+      );
     }
     widget.onSubmit(answers);
   }
@@ -114,8 +104,9 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
+    final eventId = widget.request.eventId;
     return Material(
-      key: Key('development-question-card-${widget.request.eventId}'),
+      key: Key('development-question-card-$eventId'),
       color: colors.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
@@ -134,17 +125,13 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
             Row(
               children: [
                 FilledButton(
-                  key: Key(
-                    'development-question-submit-${widget.request.eventId}',
-                  ),
+                  key: Key('development-question-submit-$eventId'),
                   onPressed: widget.answering ? null : _submit,
                   child: const Text('提交'),
                 ),
                 const SizedBox(width: AppMetrics.spaceSm),
                 TextButton(
-                  key: Key(
-                    'development-question-reject-${widget.request.eventId}',
-                  ),
+                  key: Key('development-question-reject-$eventId'),
                   onPressed: widget.answering ? null : widget.onReject,
                   child: const Text('拒绝'),
                 ),
@@ -160,12 +147,14 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
     final selected = _selected[question.id] ?? const <String>{};
+    final header = question.header?.trim();
+    final detail = question.detail?.trim();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (question.header != null && question.header!.trim().isNotEmpty) ...[
+        if (header != null && header.isNotEmpty) ...[
           Text(
-            question.header!,
+            header,
             style: textTheme.labelMedium?.copyWith(color: colors.textSecondary),
           ),
           const SizedBox(height: AppMetrics.spaceXs),
@@ -174,10 +163,10 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
           question.question,
           style: textTheme.titleSmall?.copyWith(color: colors.textPrimary),
         ),
-        if (question.detail != null && question.detail!.trim().isNotEmpty) ...[
+        if (detail != null && detail.isNotEmpty) ...[
           const SizedBox(height: AppMetrics.spaceXs),
           Text(
-            question.detail!,
+            detail,
             style: textTheme.bodySmall?.copyWith(color: colors.textSecondary),
           ),
         ],
@@ -245,6 +234,7 @@ class _OptionRow extends StatelessWidget {
         : (checked
               ? Icons.radio_button_checked_rounded
               : Icons.radio_button_unchecked_rounded);
+    final detail = description?.trim();
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
@@ -272,9 +262,9 @@ class _OptionRow extends StatelessWidget {
                       color: colors.textPrimary,
                     ),
                   ),
-                  if (description != null && description!.trim().isNotEmpty)
+                  if (detail != null && detail.isNotEmpty)
                     Text(
-                      description!,
+                      detail,
                       style: textTheme.bodySmall?.copyWith(
                         color: colors.textSecondary,
                       ),

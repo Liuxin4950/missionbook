@@ -51,7 +51,6 @@ class _MissionEvidenceFieldsState extends State<MissionEvidenceFields> {
       children: [
         Text('完成后的材料', style: theme.textTheme.titleMedium),
         const SizedBox(height: AppMetrics.spaceMd),
-        // Wrap 允许窄屏或大字体换行，不挤压三个选项的触控范围。
         Wrap(
           spacing: AppMetrics.spaceSm,
           runSpacing: AppMetrics.spaceSm,

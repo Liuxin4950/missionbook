@@ -6,15 +6,9 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 
-/// 单个工具调用的结构化摘要（命令/路径/搜索词 + 退出码或计数）。
 class DevelopmentToolSummary {
-  const DevelopmentToolSummary({
-    this.title,
-    this.exitCode,
-    this.badge,
-  });
+  const DevelopmentToolSummary({this.title, this.exitCode, this.badge});
 
-  /// 补充主信息（如具体命令、文件路径、搜索模式）；为空时不重复显示工具名。
   final String? title;
   final int? exitCode;
   final String? badge;
@@ -34,41 +28,35 @@ final _exitCodePattern = RegExp(
   caseSensitive: false,
 );
 
-/// 判断工具名是否属于文件内容读取类，供摘要条和预览按钮共用。
-bool isDevelopmentReadTool(String toolName) {
-  final lower = toolName.toLowerCase();
-  return _readKeywords.any(lower.contains);
-}
+bool isDevelopmentReadTool(String toolName) =>
+    _readKeywords.any(toolName.toLowerCase().contains);
 
-/// 从工具 JSON 参数中提取首个有效路径，流式不完整 JSON 安全返回 null。
 String? extractDevelopmentToolPath(String rawArguments) =>
     _firstLine(_argumentString(rawArguments, _pathKeys));
 
-/// 从工具调用解析结构化摘要；无法识别或不适用时返回 null。
 DevelopmentToolSummary? developmentToolSummary(ToolChatItem item) {
   final name = item.name.toLowerCase();
   final result = item.resultText;
 
   if (_matches(name, _commandKeywords)) {
-    final command = _firstLine(_argumentString(item.arguments, _commandKeys));
-    final exitCode = _lastExitCode(result);
-    final summary = DevelopmentToolSummary(title: command, exitCode: exitCode);
+    final summary = DevelopmentToolSummary(
+      title: _firstLine(_argumentString(item.arguments, _commandKeys)),
+      exitCode: _lastExitCode(result),
+    );
     return summary.isEmpty ? null : summary;
   }
-
   if (_matches(name, _searchKeywords)) {
-    final pattern = _firstLine(_argumentString(item.arguments, _searchKeys));
-    final hits = _nonEmptyLineCount(result);
-    return DevelopmentToolSummary(title: pattern, badge: '$hits 命中');
+    return DevelopmentToolSummary(
+      title: _firstLine(_argumentString(item.arguments, _searchKeys)),
+      badge: '${_nonEmptyLineCount(result)} 命中',
+    );
   }
-
   if (isDevelopmentReadTool(name)) {
-    final path = extractDevelopmentToolPath(item.arguments);
-    final lines = _lineCount(result);
-    return DevelopmentToolSummary(title: path, badge: '$lines 行');
+    return DevelopmentToolSummary(
+      title: extractDevelopmentToolPath(item.arguments),
+      badge: '${_lineCount(result)} 行',
+    );
   }
-
-  // edit/write 类交由改动卡展示，其余无法识别一律不展示摘要。
   return null;
 }
 
@@ -87,7 +75,7 @@ String? _argumentString(String raw, List<String> keys) {
       }
     }
   } on FormatException {
-    // 流式参数可能仍是半截 JSON，忽略即可。
+    // 流式参数可能是半截 JSON。
   }
   return null;
 }
@@ -110,45 +98,31 @@ int? _lastExitCode(String text) {
   return last;
 }
 
-/// 单遍统计非空行数，避免对大结果做 `split('\n')` 产生临时列表。
 int _nonEmptyLineCount(String text) {
   var count = 0;
-  var hasNonWhitespace = false;
+  var hasContent = false;
   for (var i = 0; i < text.length; i++) {
     final unit = text.codeUnitAt(i);
     if (unit == 0x0A) {
-      if (hasNonWhitespace) count++;
-      hasNonWhitespace = false;
+      if (hasContent) count++;
+      hasContent = false;
     } else if (unit != 0x20 && unit != 0x09 && unit != 0x0D) {
-      hasNonWhitespace = true;
+      hasContent = true;
     }
   }
-  if (hasNonWhitespace) count++;
-  return count;
+  return hasContent ? count + 1 : count;
 }
 
-/// 单遍统计行数（忽略首尾纯空白时的空文本）。
 int _lineCount(String text) {
-  var start = 0;
-  var end = text.length;
-  while (start < end && _isAsciiWhitespace(text.codeUnitAt(start))) {
-    start++;
-  }
-  while (end > start && _isAsciiWhitespace(text.codeUnitAt(end - 1))) {
-    end--;
-  }
-  if (start >= end) return 0;
+  final body = text.trim();
+  if (body.isEmpty) return 0;
   var lines = 1;
-  for (var i = start; i < end; i++) {
-    if (text.codeUnitAt(i) == 0x0A) lines++;
+  for (var i = 0; i < body.length; i++) {
+    if (body.codeUnitAt(i) == 0x0A) lines++;
   }
   return lines;
 }
 
-bool _isAsciiWhitespace(int unit) =>
-    unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D;
-
-/// 工具卡头部的结构化摘要条；无可展示摘要时占位为空。
 class DevelopmentToolSummaryStrip extends StatelessWidget {
   const DevelopmentToolSummaryStrip({super.key, required this.item});
 
@@ -162,6 +136,9 @@ class DevelopmentToolSummaryStrip extends StatelessWidget {
     final exitCode = summary.exitCode;
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
+    final secondary = textTheme.labelSmall?.copyWith(
+      color: colors.textSecondary,
+    );
     return Padding(
       key: ValueKey('development-tool-summary-${item.callId}'),
       padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
@@ -183,18 +160,13 @@ class DevelopmentToolSummaryStrip extends StatelessWidget {
               const SizedBox(width: AppMetrics.spaceSm),
           ],
           if (summary.badge != null) ...[
-            Text(
-              summary.badge!,
-              style: textTheme.labelSmall?.copyWith(
-                color: colors.textSecondary,
-              ),
-            ),
+            Text(summary.badge!, style: secondary),
             if (exitCode != null) const SizedBox(width: AppMetrics.spaceSm),
           ],
           if (exitCode != null)
             Text(
               'exit $exitCode',
-              style: textTheme.labelSmall?.copyWith(
+              style: secondary?.copyWith(
                 color: exitCode == 0 ? colors.primary : colors.error,
               ),
             ),

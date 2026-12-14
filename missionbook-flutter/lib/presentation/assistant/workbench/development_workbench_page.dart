@@ -14,10 +14,6 @@ import '../../widgets/app_top_bar.dart';
 
 import '../shared/assistant_markdown.dart';
 
-/// 开发工作台：插件开关与当前会话技能。
-///
-/// 只消费共享的 [DevelopmentModeController]；技能调用和创建模板通过回调
-/// 填回聊天输入框，没有回调时复制到剪贴板，App 不直接写技能文件。
 class DevelopmentWorkbenchPage extends StatefulWidget {
   const DevelopmentWorkbenchPage({
     super.key,
@@ -27,11 +23,7 @@ class DevelopmentWorkbenchPage extends StatefulWidget {
   });
 
   final DevelopmentModeController controller;
-
-  /// 把 `/技能名 ` 加在当前开发草稿开头；没有聊天回调时只复制调用前缀。
   final ValueChanged<String>? onUseSkill;
-
-  /// 把新建技能的结构化提示填回聊天输入框；为空时复制到剪贴板。
   final ValueChanged<String>? onCreateSkill;
 
   @override
@@ -50,7 +42,9 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
 
   DevelopmentModeController get _controller => widget.controller;
 
-  DevelopmentBundleIndex _bundleIndexFor(DevelopmentWorkbenchSnapshot snapshot) {
+  DevelopmentBundleIndex _bundleIndexFor(
+    DevelopmentWorkbenchSnapshot snapshot,
+  ) {
     _ensureIndexes(snapshot);
     return _bundleIndex!;
   }
@@ -82,12 +76,11 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     super.dispose();
   }
 
-  /// 会话切换后旧技能可能已不在新列表中，清掉右侧详情避免读取错误文件。
   void _syncSelection() {
     if (!mounted) return;
     final selected = _selectedSkill;
-    final snapshot = _controller.workbench;
-    if (selected != null && !(snapshot?.skills.contains(selected) ?? false)) {
+    if (selected != null &&
+        !(_controller.workbench?.skills.contains(selected) ?? false)) {
       setState(() => _selectedSkill = null);
     }
   }
@@ -193,9 +186,6 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     ],
   );
 
-  // ---------------------------------------------------------------------------
-  // 插件页
-
   Widget _buildPlugins(BuildContext context) {
     final snapshot = _controller.workbench;
     if (_controller.workbenchLoading && snapshot == null) {
@@ -205,9 +195,7 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     }
     if (snapshot == null) return _failedState(context, '无法读取插件');
     final features = _controller.featureSupport;
-    final hasReadEndpoint =
-        features.canReadPluginBundles || features.canReadPluginEntries;
-    if (!hasReadEndpoint) {
+    if (!features.canReadPluginBundles && !features.canReadPluginEntries) {
       return _endpointMissingState(
         context,
         title: '当前 DSH 不支持插件工作台',
@@ -226,12 +214,7 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     final noMatches = groups.isEmpty && entries.isEmpty;
     return ListView(
       key: const Key('workbench-plugin-list'),
-      padding: EdgeInsets.fromLTRB(
-        AppLayout.horizontalPadding(context),
-        AppMetrics.spaceLg,
-        AppLayout.horizontalPadding(context),
-        AppMetrics.spaceXxl,
-      ),
+      padding: _listPadding(context),
       children: [
         if (_controller.workbenchNeedsRestart) ...[
           _restartBanner(context),
@@ -245,25 +228,27 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
         ),
         if (_controller.workbenchError != null) ...[
           const SizedBox(height: AppMetrics.spaceMd),
-          _errorCard(context, _controller.workbenchError!),
+          _notice(context, _controller.workbenchError!, error: true),
         ],
         const SizedBox(height: AppMetrics.spaceLg),
         if (snapshot.bundleError case final error?)
-          _errorCard(
+          _notice(
             context,
             '插件包读取失败：${_controller.workbenchErrorText(error)}',
+            error: true,
           ),
         if (snapshot.pluginError case final error?)
-          _errorCard(
+          _notice(
             context,
             'Loader 条目读取失败：${_controller.workbenchErrorText(error)}',
+            error: true,
           ),
         if (empty &&
             snapshot.bundleError == null &&
             snapshot.pluginError == null)
-          _inlineNotice(context, '当前 Host 没有可管理的插件。')
+          _notice(context, '当前 Host 没有可管理的插件。')
         else if (noMatches && !empty)
-          _inlineNotice(context, '没有匹配的插件。')
+          _notice(context, '没有匹配的插件。')
         else ...[
           for (final group in groups) ...[
             _groupHeader(context, group.title),
@@ -285,11 +270,75 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
             const SizedBox(height: AppMetrics.spaceLg),
           ],
           if (!features.canReadPluginBundles)
-            _inlineNotice(context, '当前 Host 不提供 bundle 列表端点，只显示 Loader 条目。'),
+            _notice(context, '当前 Host 不提供 bundle 列表端点，只显示 Loader 条目。'),
           if (features.canReadPluginEntries && snapshot.pluginError == null)
             _loaderEntries(context, entries, query),
         ],
       ],
+    );
+  }
+
+  Widget _toggleRow(
+    BuildContext context, {
+    required String title,
+    required String subtitle,
+    required String? summary,
+    required String reason,
+    required Key toggleKey,
+    required bool enabled,
+    required ValueChanged<bool>? onChanged,
+    Color? reasonColor,
+  }) {
+    final details = summary?.trim() ?? '';
+    return Padding(
+      padding: const EdgeInsets.all(AppMetrics.spaceMd),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: AppMetrics.spaceXs),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Switch(key: toggleKey, value: enabled, onChanged: onChanged),
+            ],
+          ),
+          if (details.isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceSm),
+            Text(details, style: Theme.of(context).textTheme.bodyMedium),
+          ],
+          if (reason.isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceSm),
+            Text(
+              reason,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: reasonColor ?? context.appColors.textSecondary,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -309,70 +358,19 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
       if (!features.canTogglePluginBundles) '当前 Host 不支持插件开关端点。',
       if (error != null) '错误：${error.code}',
     ].join(' ');
-    return Padding(
-      padding: const EdgeInsets.all(AppMetrics.spaceMd),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      pluginBundleDisplayTitle(bundle),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: AppMetrics.spaceXs),
-                    Text(
-                      [
-                        bundle.name,
-                        if ((bundle.version ?? '').trim().isNotEmpty)
-                          bundle.version!,
-                      ].join(' · '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: context.appColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppMetrics.spaceSm),
-              Switch(
-                key: ValueKey('workbench-bundle-toggle-${bundle.name}'),
-                value: bundle.enabled,
-                onChanged: canToggle
-                    ? (value) => unawaited(_toggleBundle(bundle, value))
-                    : null,
-              ),
-            ],
-          ),
-          if ((bundle.summary() ?? '').trim().isNotEmpty) ...[
-            const SizedBox(height: AppMetrics.spaceSm),
-            Text(
-              bundle.summary()!,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ],
-          if (reason.isNotEmpty) ...[
-            const SizedBox(height: AppMetrics.spaceSm),
-            Text(
-              reason,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: error != null
-                    ? context.appColors.error
-                    : context.appColors.textSecondary,
-              ),
-            ),
-          ],
-        ],
-      ),
+    final version = bundle.version?.trim() ?? '';
+    return _toggleRow(
+      context,
+      title: pluginBundleDisplayTitle(bundle),
+      subtitle: [bundle.name, if (version.isNotEmpty) version].join(' · '),
+      summary: bundle.summary(),
+      reason: reason,
+      toggleKey: ValueKey('workbench-bundle-toggle-${bundle.name}'),
+      enabled: bundle.enabled,
+      onChanged: canToggle
+          ? (value) => unawaited(_toggleBundle(bundle, value))
+          : null,
+      reasonColor: error != null ? context.appColors.error : null,
     );
   }
 
@@ -417,70 +415,25 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
         features.canTogglePluginEntries &&
         (readOnly == null || readOnly.isEmpty) &&
         !busy;
+    final phase = entry.fiberPhase?.trim();
     final reason = [
-      if ((entry.fiberPhase ?? '').trim().isNotEmpty) '状态：${entry.fiberPhase}',
+      if (phase != null && phase.isNotEmpty) '状态：$phase',
       if (readOnly != null && readOnly.isNotEmpty) '只读：$readOnly',
       if (!features.canTogglePluginEntries) '当前 Host 不支持 Loader 开关端点。',
     ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.all(AppMetrics.spaceMd),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      pluginEntryDisplayTitle(entry),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: AppMetrics.spaceXs),
-                    Text(
-                      entry.moduleName.isEmpty
-                          ? entry.entryId
-                          : '${entry.entryId} · ${entry.moduleName}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: context.appColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppMetrics.spaceSm),
-              Switch(
-                key: ValueKey('workbench-plugin-toggle-${entry.entryId}'),
-                value: entry.enabled,
-                onChanged: canToggle
-                    ? (value) => unawaited(_togglePlugin(entry, value))
-                    : null,
-              ),
-            ],
-          ),
-          if ((pluginEntrySummary(entry) ?? '').trim().isNotEmpty) ...[
-            const SizedBox(height: AppMetrics.spaceSm),
-            Text(
-              pluginEntrySummary(entry)!,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ],
-          if (reason.isNotEmpty) ...[
-            const SizedBox(height: AppMetrics.spaceSm),
-            Text(
-              reason,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: context.appColors.textSecondary,
-              ),
-            ),
-          ],
-        ],
-      ),
+    return _toggleRow(
+      context,
+      title: pluginEntryDisplayTitle(entry),
+      subtitle: entry.moduleName.isEmpty
+          ? entry.entryId
+          : '${entry.entryId} · ${entry.moduleName}',
+      summary: pluginEntrySummary(entry),
+      reason: reason,
+      toggleKey: ValueKey('workbench-plugin-toggle-${entry.entryId}'),
+      enabled: entry.enabled,
+      onChanged: canToggle
+          ? (value) => unawaited(_togglePlugin(entry, value))
+          : null,
     );
   }
 
@@ -515,9 +468,6 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // 技能页
-
   Widget _buildSkills(BuildContext context) {
     final snapshot = _controller.workbench;
     if (_controller.workbenchLoading && snapshot == null) {
@@ -534,7 +484,6 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
       );
     }
     final groups = _skillIndexFor(snapshot).groups(query: _skillSearch.text);
-    final wide = _isWide(context);
     final list = _skillList(context, snapshot, groups);
     final toolbar = Padding(
       padding: EdgeInsets.fromLTRB(
@@ -564,7 +513,7 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
         ],
       ),
     );
-    if (!wide) {
+    if (!_isWide(context)) {
       return Column(
         children: [
           toolbar,
@@ -627,58 +576,22 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     DevelopmentWorkbenchSnapshot snapshot,
     List<DevelopmentSkillGroup> groups,
   ) {
-    final padding = AppLayout.horizontalPadding(context);
     if (snapshot.sessionId.isEmpty) {
-      return ListView(
-        padding: EdgeInsets.fromLTRB(
-          padding,
-          AppMetrics.spaceLg,
-          padding,
-          AppMetrics.spaceXxl,
-        ),
-        children: [
-          _inlineNotice(context, '当前没有开发会话。技能由会话目录决定，请返回聊天页新建或打开一个开发会话。'),
-        ],
-      );
+      return _noticeList(context, '当前没有开发会话。技能由会话目录决定，请返回聊天页新建或打开一个开发会话。');
     }
     if (snapshot.skills.isEmpty) {
-      return ListView(
-        padding: EdgeInsets.fromLTRB(
-          padding,
-          AppMetrics.spaceLg,
-          padding,
-          AppMetrics.spaceXxl,
-        ),
-        children: [
-          if (snapshot.skillError case final error?)
-            _errorCard(
-              context,
-              '技能列表读取失败：${_controller.workbenchErrorText(error)}',
-            )
-          else
-            _inlineNotice(context, '当前会话没有可用技能。'),
-        ],
+      return _noticeList(
+        context,
+        snapshot.skillError == null
+            ? '当前会话没有可用技能。'
+            : '技能列表读取失败：${_controller.workbenchErrorText(snapshot.skillError!)}',
+        error: snapshot.skillError != null,
       );
     }
-    if (groups.isEmpty) {
-      return ListView(
-        padding: EdgeInsets.fromLTRB(
-          padding,
-          AppMetrics.spaceLg,
-          padding,
-          AppMetrics.spaceXxl,
-        ),
-        children: [_inlineNotice(context, '没有匹配的技能。')],
-      );
-    }
+    if (groups.isEmpty) return _noticeList(context, '没有匹配的技能。');
     return ListView(
       key: const Key('workbench-skill-list'),
-      padding: EdgeInsets.fromLTRB(
-        padding,
-        AppMetrics.spaceLg,
-        padding,
-        AppMetrics.spaceXxl,
-      ),
+      padding: _listPadding(context),
       children: [
         for (final group in groups) ...[
           _groupHeader(context, group.title),
@@ -699,8 +612,26 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     );
   }
 
+  EdgeInsets _listPadding(BuildContext context) => EdgeInsets.fromLTRB(
+    AppLayout.horizontalPadding(context),
+    AppMetrics.spaceLg,
+    AppLayout.horizontalPadding(context),
+    AppMetrics.spaceXxl,
+  );
+
+  Widget _noticeList(
+    BuildContext context,
+    String message, {
+    bool error = false,
+  }) => ListView(
+    padding: _listPadding(context),
+    children: [_notice(context, message, error: error)],
+  );
+
   Widget _skillRow(BuildContext context, DevelopmentSkillRecord record) {
     final info = record.info;
+    final path = info.path?.trim();
+    final whenToUse = info.whenToUse?.trim();
     return InkWell(
       key: ValueKey('workbench-skill-${info.name}-${record.source.name}'),
       onTap: () => _openSkill(context, record),
@@ -732,10 +663,10 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ],
-            if ((info.whenToUse ?? '').trim().isNotEmpty) ...[
+            if (whenToUse != null && whenToUse.isNotEmpty) ...[
               const SizedBox(height: AppMetrics.spaceXs),
               Text(
-                '适用：${info.whenToUse}',
+                '适用：$whenToUse',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -743,10 +674,10 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
                 ),
               ),
             ],
-            if ((info.path ?? '').trim().isNotEmpty) ...[
+            if (path != null && path.isNotEmpty) ...[
               const SizedBox(height: AppMetrics.spaceXs),
               Text(
-                info.path!,
+                path,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -818,10 +749,7 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
 
   Future<void> _createSkill(BuildContext context) async {
     final snapshot = _controller.workbench;
-    final name = await showDialog<String>(
-      context: context,
-      builder: (_) => const _SkillNameDialog(),
-    );
+    final name = await _promptSkillName(context);
     if (name == null || !mounted) return;
     if (!identical(snapshot, _controller.workbench)) {
       _showSnack('技能列表已更新，请重新创建。');
@@ -833,11 +761,9 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
       _fillDraft(callback, template);
       return;
     }
-    await _copy(template, '已复制新建技能提示');
+    if (!context.mounted) return;
+    await _copyText(context, template, '已复制新建技能提示');
   }
-
-  // ---------------------------------------------------------------------------
-  // 共用状态与动作
 
   Future<void> _reload() => _controller.loadWorkbench();
 
@@ -1003,70 +929,78 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     ),
   );
 
-  Widget _errorCard(BuildContext context, String message) => AppSectionCard(
-    padding: const EdgeInsets.all(AppMetrics.spaceMd),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(Icons.error_outline_rounded, color: context.appColors.error),
-        const SizedBox(width: AppMetrics.spaceSm),
-        Expanded(
-          child: Text(
+  Widget _notice(
+    BuildContext context,
+    String message, {
+    bool error = false,
+  }) => AppSectionCard(
+    padding: EdgeInsets.all(error ? AppMetrics.spaceMd : AppMetrics.spaceLg),
+    child: error
+        ? Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.error_outline_rounded, color: context.appColors.error),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
+                child: Text(
+                  message,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.error,
+                  ),
+                ),
+              ),
+            ],
+          )
+        : Text(
             message,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: context.appColors.textSecondary,
+            ),
           ),
-        ),
-      ],
-    ),
   );
 
-  Widget _inlineNotice(BuildContext context, String message) => AppSectionCard(
-    padding: const EdgeInsets.all(AppMetrics.spaceLg),
-    child: Text(
-      message,
-      style: Theme.of(
-        context,
-      ).textTheme.bodyMedium?.copyWith(color: context.appColors.textSecondary),
-    ),
-  );
-
-  Widget _badge(BuildContext context, String label) => Container(
-    padding: const EdgeInsets.symmetric(
-      horizontal: AppMetrics.spaceSm,
-      vertical: 2,
-    ),
-    decoration: BoxDecoration(
-      color: context.appColors.primarySoft,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
-    ),
-    child: Text(
-      label,
-      style: Theme.of(
-        context,
-      ).textTheme.labelSmall?.copyWith(color: context.appColors.primary),
-    ),
-  );
-
-  Future<void> _copy(String text, String message) async {
-    var feedback = message;
-    try {
-      await Clipboard.setData(ClipboardData(text: text));
-    } catch (_) {
-      feedback = '复制失败，请重试';
-    }
-    if (mounted) _showSnack(feedback);
-  }
-
-  void _showSnack(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
+  void _showSnack(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
 }
 
-/// 技能详情：加载并预览 `SKILL.md`，提供调用与创建入口。
+Widget _badge(BuildContext context, String label) => Container(
+  padding: const EdgeInsets.symmetric(
+    horizontal: AppMetrics.spaceSm,
+    vertical: 2,
+  ),
+  decoration: BoxDecoration(
+    color: context.appColors.primarySoft,
+    borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+  ),
+  child: Text(
+    label,
+    style: Theme.of(
+      context,
+    ).textTheme.labelSmall?.copyWith(color: context.appColors.primary),
+  ),
+);
+
+Future<void> _copyText(
+  BuildContext context,
+  String text,
+  String message,
+) async {
+  var feedback = message;
+  try {
+    await Clipboard.setData(ClipboardData(text: text));
+  } catch (_) {
+    feedback = '复制失败，请重试';
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(feedback)));
+}
+
+Future<String?> _promptSkillName(BuildContext context) => showDialog<String>(
+  context: context,
+  builder: (_) => const _SkillNameDialog(),
+);
+
 class _SkillDetailPanel extends StatefulWidget {
   const _SkillDetailPanel({
     super.key,
@@ -1081,8 +1015,6 @@ class _SkillDetailPanel extends StatefulWidget {
   final DevelopmentSkillRecord record;
   final ValueChanged<String>? onUseSkill;
   final ValueChanged<String>? onCreateSkill;
-
-  /// 底部弹层中执行动作后关闭本层，避免遮住聊天输入框。
   final bool closeOnAction;
 
   @override
@@ -1094,7 +1026,6 @@ class _SkillDetailPanelState extends State<_SkillDetailPanel> {
   String? _error;
   bool _loading = true;
 
-  /// 快速切换技能时会有多个读取并发返回；只接受最新一次请求的结果。
   int _loadGeneration = 0;
 
   @override
@@ -1144,21 +1075,18 @@ class _SkillDetailPanelState extends State<_SkillDetailPanel> {
     }
   }
 
-  void _useSkill() {
+  Future<void> _useSkill() async {
     final text = '/${widget.record.info.name} ';
     final callback = widget.onUseSkill;
     if (callback != null) {
       callback('$text${widget.controller.draft}');
       return;
     }
-    unawaited(_copy(text, '已复制技能调用'));
+    await _copyText(context, text, '已复制技能调用');
   }
 
   Future<void> _createSkill() async {
-    final name = await showDialog<String>(
-      context: context,
-      builder: (_) => const _SkillNameDialog(),
-    );
+    final name = await _promptSkillName(context);
     if (name == null || !mounted) return;
     final template = buildDevelopmentSkillTemplate(name);
     final callback = widget.onCreateSkill;
@@ -1166,25 +1094,14 @@ class _SkillDetailPanelState extends State<_SkillDetailPanel> {
       callback(template);
       return;
     }
-    await _copy(template, '已复制新建技能提示');
-  }
-
-  Future<void> _copy(String text, String message) async {
-    var feedback = message;
-    try {
-      await Clipboard.setData(ClipboardData(text: text));
-    } catch (_) {
-      feedback = '复制失败，请重试';
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(feedback)));
+    await _copyText(context, template, '已复制新建技能提示');
   }
 
   @override
   Widget build(BuildContext context) {
     final info = widget.record.info;
+    final path = info.path?.trim();
+    final whenToUse = info.whenToUse?.trim();
     return Container(
       key: const Key('workbench-skill-detail'),
       padding: const EdgeInsets.all(AppMetrics.spaceLg),
@@ -1223,19 +1140,19 @@ class _SkillDetailPanelState extends State<_SkillDetailPanel> {
             const SizedBox(height: AppMetrics.spaceSm),
             Text(info.description),
           ],
-          if ((info.whenToUse ?? '').trim().isNotEmpty) ...[
+          if (whenToUse != null && whenToUse.isNotEmpty) ...[
             const SizedBox(height: AppMetrics.spaceXs),
             Text(
-              '适用：${info.whenToUse}',
+              '适用：$whenToUse',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: context.appColors.textSecondary,
               ),
             ),
           ],
-          if ((info.path ?? '').trim().isNotEmpty) ...[
+          if (path != null && path.isNotEmpty) ...[
             const SizedBox(height: AppMetrics.spaceXs),
             SelectableText(
-              info.path!,
+              path,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: context.appColors.textSecondary,
               ),
@@ -1326,26 +1243,8 @@ class _SkillDetailPanelState extends State<_SkillDetailPanel> {
     }
     return AssistantMarkdown(text: content, compact: true);
   }
-
-  Widget _badge(BuildContext context, String label) => Container(
-    padding: const EdgeInsets.symmetric(
-      horizontal: AppMetrics.spaceSm,
-      vertical: 2,
-    ),
-    decoration: BoxDecoration(
-      color: context.appColors.primarySoft,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
-    ),
-    child: Text(
-      label,
-      style: Theme.of(
-        context,
-      ).textTheme.labelSmall?.copyWith(color: context.appColors.primary),
-    ),
-  );
 }
 
-/// 新建项目技能的名称输入；名称只作为目录名，不直接写文件。
 class _SkillNameDialog extends StatefulWidget {
   const _SkillNameDialog();
 
@@ -1366,9 +1265,7 @@ class _SkillNameDialogState extends State<_SkillNameDialog> {
   String? _validate(String value) {
     final text = value.trim();
     if (text.isEmpty) return '请输入技能名称';
-    if (text.contains('/') || text.contains(r'\')) {
-      return '名称不能包含路径分隔符';
-    }
+    if (text.contains('/') || text.contains(r'\')) return '名称不能包含路径分隔符';
     if (text == '.' || text == '..') return '名称不能是 . 或 ..';
     return null;
   }

@@ -331,7 +331,6 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
                       ),
                     ),
                 ],
-
               ],
             ),
           ),

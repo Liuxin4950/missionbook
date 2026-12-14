@@ -225,10 +225,7 @@ class _AssistantToolPreparation {
     }
     if (toolName == 'planMissions') {
       try {
-        final draft = await _tools._plans.prepare(
-          input,
-          scope: planningScope,
-        );
+        final draft = await _tools._plans.prepare(input, scope: planningScope);
         String? operationId;
         Map<String, Object?>? planningBasis;
         if (planningScope != null) {
@@ -358,17 +355,14 @@ class _AssistantToolPreparation {
           }
         }
         final owner = input['goalId'] as String?;
-        if (owner != null && owner.isNotEmpty && owner != planningScope.goalId) {
-          throw const ToolRejected(
-            'planning_scope',
-            '新任务不属于当前规划目标，请重新读取后再提出',
-          );
+        if (owner != null &&
+            owner.isNotEmpty &&
+            owner != planningScope.goalId) {
+          throw const ToolRejected('planning_scope', '新任务不属于当前规划目标，请重新读取后再提出');
         }
         if (planningScope.nodeId != null) {
           final node = input['goalNodeId'] as String?;
-          if (node != null &&
-              node.isNotEmpty &&
-              node != planningScope.nodeId) {
+          if (node != null && node.isNotEmpty && node != planningScope.nodeId) {
             throw const ToolRejected(
               'planning_scope',
               '新任务不属于当前规划节点，请重新读取后再提出',
@@ -405,17 +399,11 @@ class _AssistantToolPreparation {
         }
         if (planningScope != null) {
           if (detail.mission.goalId != planningScope.goalId) {
-            throw const ToolRejected(
-              'planning_scope',
-              '任务不属于当前规划目标，请重新读取后再提出',
-            );
+            throw const ToolRejected('planning_scope', '任务不属于当前规划目标，请重新读取后再提出');
           }
           if (planningScope.nodeId != null &&
               detail.mission.goalNodeId != planningScope.nodeId) {
-            throw const ToolRejected(
-              'planning_scope',
-              '任务不属于当前规划节点，请重新读取后再提出',
-            );
+            throw const ToolRejected('planning_scope', '任务不属于当前规划节点，请重新读取后再提出');
           }
           final date = input['scheduledDate'] as String?;
           if (date != null) {
@@ -458,17 +446,11 @@ class _AssistantToolPreparation {
           );
           if (error != null) throw ToolRejected('planning_scope', error);
           if (detail.mission.goalId != planningScope.goalId) {
-            throw const ToolRejected(
-              'planning_scope',
-              '任务不属于当前规划目标，请重新读取后再提出',
-            );
+            throw const ToolRejected('planning_scope', '任务不属于当前规划目标，请重新读取后再提出');
           }
           if (planningScope.nodeId != null &&
               detail.mission.goalNodeId != planningScope.nodeId) {
-            throw const ToolRejected(
-              'planning_scope',
-              '任务不属于当前规划节点，请重新读取后再提出',
-            );
+            throw const ToolRejected('planning_scope', '任务不属于当前规划节点，请重新读取后再提出');
           }
         }
         return PreparedToolCall(

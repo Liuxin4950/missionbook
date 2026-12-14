@@ -19,7 +19,6 @@ import 'assistant_provider_edit_page.dart';
 import 'assistant_settings_form.dart';
 import '../../widgets/detail_pane.dart';
 
-
 /// 服务目录总览：默认/摘要/当前会话模型与服务列表。
 ///
 /// 本页的模型选择和接续偏好即时保存，服务与模型编辑由子页一次提交。
@@ -225,9 +224,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
                                   : _testConnection,
                               trailing: _testingConnection
                                   ? const SizedBox.square(
-                                      key: Key(
-                                        'assistant-connection-progress',
-                                      ),
+                                      key: Key('assistant-connection-progress'),
                                       dimension: 16,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
@@ -263,7 +260,6 @@ class _ModelOverviewState extends State<_ModelOverview> {
                                 icon: Icons.dns_outlined,
                                 title: provider.displayName,
                                 subtitle: [
-
                                   '${catalog.modelsOfProvider(provider.providerId, includeArchived: false).length} 个模型',
                                   if (provider.requiresCredential &&
                                       !_controller.providerHasCredential(
@@ -531,12 +527,6 @@ String _connectionFailure(Object error) => switch (error) {
         : value.code == 'rate_limit'
         ? '服务请求过于频繁，请稍后再试'
         : '连接测试失败，请检查地址、Key 与协议',
-  StateError value => userErrorMessage(
-    value,
-    fallback: '当前没有可用模型，请先保存模型设置',
-  ),
-  _ => userErrorMessage(
-    error,
-    fallback: '连接测试失败，请检查服务地址、Key 与协议',
-  ),
+  StateError value => userErrorMessage(value, fallback: '当前没有可用模型，请先保存模型设置'),
+  _ => userErrorMessage(error, fallback: '连接测试失败，请检查服务地址、Key 与协议'),
 };

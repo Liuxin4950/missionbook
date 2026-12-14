@@ -14,7 +14,6 @@ import '../../widgets/app_chrome.dart';
 import '../shared/mission_execution_display.dart';
 import '../../../application/missions/mission_service.dart';
 
-/// 补记只用于未启动且已过期的任务；报告保存后只允许追加实际时间更正。
 class ExecutionReportButton extends StatelessWidget {
   const ExecutionReportButton({
     super.key,
@@ -67,7 +66,6 @@ class ExecutionReportButton extends StatelessWidget {
   }
 }
 
-/// 逾期后决定现在实际补做，沿用保留旧排期的业务事务。
 class MakeupExecutionButton extends StatefulWidget {
   const MakeupExecutionButton({
     super.key,
@@ -297,6 +295,14 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
     super.dispose();
   }
 
+  Widget _textField(TextEditingController controller, String label) =>
+      TextField(
+        controller: controller,
+        enabled: !_saving,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(labelText: label),
+      );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -397,14 +403,7 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                         ),
                         title: const Text('修改日期、时段或补充说明'),
                         children: [
-                          TextField(
-                            controller: _date,
-                            enabled: !_saving,
-                            onChanged: (_) => setState(() {}),
-                            decoration: const InputDecoration(
-                              labelText: '实际发生日期 YYYY-MM-DD',
-                            ),
-                          ),
+                          _textField(_date, '实际发生日期 YYYY-MM-DD'),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
                             title: const Text('具体时段未知'),
@@ -414,32 +413,11 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                                 : (v) => setState(() => _unknown = v),
                           ),
                           if (!_unknown) ...[
-                            TextField(
-                              controller: _start,
-                              enabled: !_saving,
-                              onChanged: (_) => setState(() {}),
-                              decoration: const InputDecoration(
-                                labelText: '实际开始 HH:mm',
-                              ),
-                            ),
+                            _textField(_start, '实际开始 HH:mm'),
                             const SizedBox(height: AppMetrics.spaceMd),
-                            TextField(
-                              controller: _endDate,
-                              enabled: !_saving,
-                              onChanged: (_) => setState(() {}),
-                              decoration: const InputDecoration(
-                                labelText: '结束日期 YYYY-MM-DD，可跨日',
-                              ),
-                            ),
+                            _textField(_endDate, '结束日期 YYYY-MM-DD，可跨日'),
                             const SizedBox(height: AppMetrics.spaceMd),
-                            TextField(
-                              controller: _end,
-                              enabled: !_saving,
-                              onChanged: (_) => setState(() {}),
-                              decoration: const InputDecoration(
-                                labelText: '实际结束 HH:mm',
-                              ),
-                            ),
+                            _textField(_end, '实际结束 HH:mm'),
                           ],
                           const SizedBox(height: AppMetrics.spaceMd),
                           TextField(

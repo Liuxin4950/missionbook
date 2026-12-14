@@ -10,26 +10,19 @@ import '../widgets/app_chrome.dart';
 import 'empty_schedule.dart';
 import 'today_display.dart' as display;
 
-// 今天页一套内容边线：页头、日期带和各分区外框共用页面左右边距；
-// 同一列的分区内部再按自身宽度取同一级内边距，避免相邻卡片起始文字不齐。
-/// 宽面板（高/中密度）16dp，窄栏 12dp；首页分区共用内容边线。
 double todaySectionInset(double availableWidth) =>
     availableWidth >= _widePanelMinWidth
     ? AppMetrics.spaceLg
     : AppMetrics.spaceMd;
 
-// 断点只影响分区的内边距，任务行在同一信息层级下按文字实际宽度换行。
-// 宽面板内容阈值（480）只看面板自身宽度，不是分栏门槛，故留在本页。
 const _widePanelMinWidth = 480.0;
 const _trackWidth = AppMetrics.spaceLg;
 const _nodeSize = AppMetrics.spaceSm;
 const _terminalTrackInset = AppMetrics.spaceMd;
 const _minProgressTrackWidth = AppMetrics.space3Xl * 2;
 
-// 等宽数字只在平台上可用时生效，缺字体时继续使用系统默认字形。
 const _tabularFigures = [FontFeature.tabularFigures()];
 
-/// 首页窗口和当日完整列表共用一份日程布局；时钟只影响展示，不写执行事实。
 class ScheduleSection extends StatefulWidget {
   const ScheduleSection({
     super.key,
@@ -53,10 +46,8 @@ class ScheduleSection extends StatefulWidget {
   final VoidCallback? onCreate;
   final bool fullList;
   final bool showCountInHeader;
-  // 只有整天无安排时才放插画，避免固定区空态挤走真实自选任务。
   final bool illustrateEmpty;
 
-  /// 页面滚动视口的实际高度；首页据此按可见高度决定 2–4 项，不随栏宽拉伸。
   final double? visibleHeight;
 
   @override
@@ -90,9 +81,10 @@ class _ScheduleSectionState extends State<ScheduleSection>
   void didUpdateWidget(covariant ScheduleSection oldWidget) {
     super.didUpdateWidget(oldWidget);
     final last = widget.items.isEmpty ? 0 : (widget.items.length - 1) ~/ 50;
-    if (_page > last ||
-        !DateUtils.isSameDay(oldWidget.selectedDate, widget.selectedDate)) {
+    if (!DateUtils.isSameDay(oldWidget.selectedDate, widget.selectedDate)) {
       _page = 0;
+    } else if (_page > last) {
+      _page = last;
     }
     _syncClock();
   }
@@ -113,7 +105,6 @@ class _ScheduleSectionState extends State<ScheduleSection>
     _now = widget.clock();
     _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
       final next = widget.clock();
-      // 分钟文案或时段边界改变才重建，稳定时段不反复测量所有文字。
       final changed =
           next.millisecondsSinceEpoch ~/ 60000 !=
               _now.millisecondsSinceEpoch ~/ 60000 ||
@@ -133,7 +124,6 @@ class _ScheduleSectionState extends State<ScheduleSection>
     super.dispose();
   }
 
-  /// 首页按实际可见高度和当前字号量出的行高决定 2–4 项；完整列表不使用窗口。
   int _previewLimit(ThemeData theme) {
     final scaler = MediaQuery.textScalerOf(context);
     final titleHeight = _lineHeight(theme.textTheme.titleSmall, scaler);
@@ -262,7 +252,6 @@ class _ScheduleSectionState extends State<ScheduleSection>
                     ),
                   ],
                 ),
-              // 首页只留一条短计数，不再重复卡头已经给出的“查看全部”。
               if (hidden > 0)
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -290,13 +279,11 @@ class _ScheduleSectionState extends State<ScheduleSection>
 Duration _motionDuration(BuildContext context) =>
     AppMotion.resolve(context, AppMotion.standard);
 
-/// 文字行高按当前系统字号换算；不测量业务内容，只用文字角色。
 double _lineHeight(TextStyle? style, TextScaler scaler) {
   if (style == null) return 0;
   return scaler.scale(style.fontSize ?? 12) * (style.height ?? 1);
 }
 
-/// 以实际字号测量单行标签，空间不足时移动整组，而不是缩字或截断状态。
 double _singleLineWidth(BuildContext context, String text, TextStyle style) {
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
@@ -310,7 +297,6 @@ double _singleLineWidth(BuildContext context, String text, TextStyle style) {
   return width;
 }
 
-/// 标题与轨道节点对齐；时间、真实阶段与计划进度各占自己的层级。
 class ScheduleMissionRow extends StatelessWidget {
   const ScheduleMissionRow({
     super.key,
@@ -328,7 +314,6 @@ class ScheduleMissionRow extends StatelessWidget {
   final bool isFirst;
   final bool isLast;
 
-  /// 首页标题最多两行；完整日程展开标题，辅助信息自然换行。
   final bool showFullTitle;
 
   @override
@@ -351,7 +336,6 @@ class ScheduleMissionRow extends StatelessWidget {
           MissionPhase.running,
           MissionPhase.paused,
         ].contains(item.phase);
-    // 计划时段只是排期；有执行事实后优先呈现真实执行阶段。
     final status = display.scheduleRowStatus(item, now);
     final remaining = display.plannedTimeSlotRemainingMinutes(item, now);
     final remainingLabel = '$remaining 分钟';
@@ -539,7 +523,6 @@ class ScheduleMissionRow extends StatelessWidget {
   }
 }
 
-/// 时间在左、地点在右；地址右缘与标题行的箭头同列，长地址省略而不换行。
 class _ScheduleMetadata extends StatelessWidget {
   const _ScheduleMetadata({
     required this.item,
@@ -596,7 +579,6 @@ class _ScheduleMetadata extends StatelessWidget {
   }
 }
 
-/// 当前时段的分钟数只与进度条同行，含义由相邻时段与进度表达。
 class _PlanProgress extends StatelessWidget {
   const _PlanProgress({
     required this.id,

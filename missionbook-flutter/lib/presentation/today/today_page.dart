@@ -41,10 +41,6 @@ import '../../domain/entities/proactive_inbox.dart';
 part 'today_header.dart';
 part 'today_sections.dart';
 
-// 本页负责加载和导航；日程布局由 ScheduleSection 复用，日期和窗口选择由 display 处理。
-// App 创建一个 MissionService，AppShell 将同一份引用传到这里。
-// 本页用 findScheduledOn 读列表，也把同一个服务传给创建页和详情页。
-/// 展示所选计划日期的任务，并处理刷新、日期选择和打开创建/详情页。
 class TodayPage extends StatefulWidget {
   const TodayPage({
     super.key,
@@ -60,12 +56,10 @@ class TodayPage extends StatefulWidget {
   final MissionService missionService;
   final GoalService? goalService;
 
-  /// 平板右栏的屏幕使用卡片使用；不支持本机使用记录的平台不显示。
   final AppUsageService? usage;
   final DateTime? initialDate;
   final bool fullSchedule;
 
-  /// 默认读取真实时钟；测试可提供可控时刻，不改系统时间或数据库。
   final DateTime Function() clock;
   final bool active;
 
@@ -74,16 +68,28 @@ class TodayPage extends StatefulWidget {
 }
 
 class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
-  // 加载期间保留旧快照；成功后按日期交叉淡化，避免整块内容平移。
   DateTime get _displayedDate =>
       _loadedDate == null ? _selectedDate : DateTime.parse(_loadedDate!);
   DateTime get _today => tz.TZDateTime.from(
     widget.clock(),
     tz.getLocation(defaultScheduleTimeZone),
   );
-  // 页面只保存四类信息：选了哪天、查到了什么、是否在等、有没有错误。
   late DateTime _selectedDate;
   double _daySwipe = 0;
+
+  void _message(String text) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(text)));
+
+  /// 同一入口的 await 期间不重复打开；key 在页面关闭后释放，不影响其它入口。
+  Future<void> _guard(String key, Future<void> Function() action) async {
+    if (!_opening.add(key)) return;
+    try {
+      await action();
+    } finally {
+      _opening.remove(key);
+    }
+  }
 
   void _endDaySwipe(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0;
@@ -110,24 +116,16 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   // 成功读到空列表也有有效快照；不能用任务数量判断是否需要整块加载。
   String? _loadedDate;
 
-  // 快速切换日期时，请求可能乱序返回；只接收最后一次请求的结果。
   int _loadRequest = 0;
-  bool _isOpeningCreate = false;
-  bool _isOpeningDetail = false;
-  bool _isPickingDate = false;
-  bool _isOpeningSchedules = false;
-  bool _isOpeningAllMissions = false;
-  bool _isOpeningUsage = false;
-  bool _isOpeningRecord = false;
+  final _opening = <String>{};
   bool _dayTimeline = true;
   StreamSubscription<void>? _changes;
   bool _refreshWhenActive = false;
-  // 跨日待补与所选排期日期分开；不让昨天结束的任务在今天失去材料入口。
+  int _lastHandledRevision = -1;
   List<MissionDetail> _pendingEvidence = const [];
   List<ScheduledMission> _scheduled = const [];
   var _sideSectionsKey = GlobalKey();
 
-  // 入口一：Flutter 创建 State 后调用一次，默认选择上海日历的今天并读取。
   @override
   void initState() {
     super.initState();
@@ -140,17 +138,21 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           ),
     );
     if (widget.active) _loadMissions();
-    // listen 在这里“登记回调”，不是立即查询；服务以后 add 一次才调用一次回调。
-    // (_) 中的 _ 表示忽略无内容的通知；_changes 保存订阅，以便 dispose 时取消。
-    // 与服务共用同一个对象引用，才能收到它发出的通知。
     // 双栏时列表与详情同时可见，子页提交后也要立即重读，不能等返回才刷新。
-    _changes = widget.missionService.changes.listen((_) {
-      if (widget.active) {
-        unawaited(_loadMissions());
-      } else {
-        _refreshWhenActive = true;
-      }
-    });
+    _changes = widget.missionService.changes.listen(
+      (_) => _handleServiceChange(),
+    );
+  }
+
+  void _handleServiceChange() {
+    final revision = widget.missionService.changeRevision;
+    if (revision == _lastHandledRevision) return;
+    _lastHandledRevision = revision;
+    if (widget.active) {
+      unawaited(_loadMissions());
+    } else {
+      _refreshWhenActive = true;
+    }
   }
 
   @override
@@ -165,15 +167,13 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     final serviceChanged = oldWidget.missionService != widget.missionService;
     if (serviceChanged) {
+      // 新服务的 revision 从 0 起算，可能不大于旧服务已处理值；不重置会吞掉第一次变更。
+      _lastHandledRevision = -1;
       _loadedDate = null;
       unawaited(_changes?.cancel());
-      _changes = widget.missionService.changes.listen((_) {
-        if (widget.active) {
-          unawaited(_loadMissions());
-        } else {
-          _refreshWhenActive = true;
-        }
-      });
+      _changes = widget.missionService.changes.listen(
+        (_) => _handleServiceChange(),
+      );
     }
     if (oldWidget.active != widget.active) {
       if (widget.active) {
@@ -191,34 +191,37 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 从后台回来重读事实；时钟恢复与任务是否暂停是两件不同的事。
+    // 回前台无条件重读事实：后台期间小组件/后台引擎可能直接写库而不发变更通知。
     if (state == AppLifecycleState.resumed && widget.active) {
       unawaited(_loadMissions());
     }
   }
 
-  // 统一加载过程。调用者：initState、下拉刷新、切日期、错误重试、新建/详情页返回。
-  // 本方法只通过业务入口拿结果，不接触表对象、SQL 或数据库行类型。
   Future<void> _loadMissions() async {
     final request = ++_loadRequest;
     final date = display.scheduleDateKey(_selectedDate);
+    _refreshWhenActive = false;
     setState(() {
       _isLoading = true;
       _errorText = null;
     });
 
     try {
-      // 先按最新排期的日期找属于这一天的任务，再为每个任务读取执行事实与阶段。
-      // 所以排期解决“这一天显示谁”，事件解决“这个任务现在是什么阶段”。
-      // date 来自本页选择；await 等待 MissionService.findScheduledOn → 仓储 → SQLite。
-      // 同一次加载只维护一次，后续两个查询都只读取事实。
-      await widget.missionService.reconcileEvidenceDeadlines();
+      final revisionBeforeReconcile = widget.missionService.changeRevision;
+      final reconciled = await widget.missionService.reconcileEvidenceDeadlines();
+      // 补算自身会发一次变更通知；在下一次读取前认领这一次，避免它把刚完成的加载再触发一遍。
+      // 若等待期间还有真正的外部变更（revision 增了不止一次），只吸收补算这一次，外部变更仍会重读。
+      if (reconciled > 0) {
+        final absorbed = revisionBeforeReconcile + 1;
+        if (widget.missionService.changeRevision >= absorbed) {
+          _lastHandledRevision = math.max(_lastHandledRevision, absorbed);
+        }
+      }
       final result = await widget.missionService.findScheduledOn(
         scheduledDate: date,
       );
       final pending = await widget.missionService.findPendingEvidence();
       if (!mounted || request != _loadRequest) return;
-      // 一次查询只整理一次：分组、换算时区、准备显示文字，再交给三个区域。
       final missions = display.groupMissionsForDisplay(
         result,
         now: widget.clock(),
@@ -229,6 +232,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
         _scheduled = result;
         _pendingEvidence = pending;
         _loadedDate = date;
+
         _isLoading = false;
         _isChangingDate = false;
       });
@@ -248,28 +252,19 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     }
   }
 
-  // 入口二：日期按钮打开选择器。用户选择日期后交给 _changeDate。
-  Future<void> _pickDate() async {
-    if (_isPickingDate) return;
-    _isPickingDate = true;
-    DateTime? date;
-    try {
-      date = await showAppDatePicker(
-        context: context,
-        initialDate: _selectedDate,
-        currentDate: _today,
-        firstDate: DateTime(1),
-        lastDate: DateTime(9999, 12, 31),
-        title: '选择计划日期',
-      );
-    } finally {
-      _isPickingDate = false;
-    }
+  Future<void> _pickDate() => _guard('date', () async {
+    final date = await showAppDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      currentDate: _today,
+      firstDate: DateTime(1),
+      lastDate: DateTime(9999, 12, 31),
+      title: '选择计划日期',
+    );
     if (!mounted || date == null) return;
     await _changeDate(date);
-  }
+  });
 
-  // 日历、周日期栏和今天快捷入口共用同一次加载过程。
   Future<void> _changeDate(DateTime date) async {
     if (DateUtils.isSameDay(date, _selectedDate)) return;
 
@@ -278,12 +273,9 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     await _loadMissions();
   }
 
-  // 入口三：加号/空状态按钮打开表单。这里的 await 等待页面关闭，不是等待查库。
-  // 关闭表单后再读取一次，所以新增任务可以出现在列表中。
-  Future<void> _openCreate({TimePolicy? initialTimePolicy}) async {
-    if (_isOpeningCreate) return;
-    _isOpeningCreate = true;
-    try {
+  Future<void> _openCreate({TimePolicy? initialTimePolicy}) => _guard(
+    'create',
+    () async {
       await openDetailPane<void>(
         context,
         label: '新建任务',
@@ -293,27 +285,18 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           initialTimePolicy: initialTimePolicy,
         ),
       );
-    } finally {
-      _isOpeningCreate = false;
-    }
-    if (!mounted) return;
-    await _loadMissions();
-  }
+      if (mounted) await _loadMissions();
+    },
+  );
 
-  // 任务行传来自己的 id；这里只负责导航，不把列表的显示投影冒充完整详情。
-  Future<void> _openDetail(String missionId) async {
-    // push 在动画期间也可能收到第二次点击；一个详情未关闭前不再叠加同类路由。
-    if (_isOpeningDetail) return;
-    _isOpeningDetail = true;
+  Future<void> _openDetail(String missionId) => _guard('detail', () async {
     try {
       final detail = await widget.missionService.findDetailAndReconcile(
         missionId: missionId,
       );
       if (!mounted) return;
       if (detail == null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('任务已不存在，请刷新列表')));
+        _message('任务已不存在，请刷新列表');
         return;
       }
       final executing =
@@ -334,44 +317,27 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                 missionService: widget.missionService,
               ),
       );
-      // 只在读取与派发导航期间防连点；宽屏右栏打开后，左栏仍可选择另一任务。
-      unawaited(
-        closed.then((_) {
-          if (mounted) return _loadMissions();
-        }),
-      );
+      unawaited(closed.then((_) => mounted ? _loadMissions() : null));
     } catch (error, stack) {
       debugPrint('任务打开失败：${error.runtimeType}\n$stack');
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('任务打开失败，请重试')));
-      }
-    } finally {
-      _isOpeningDetail = false;
+      if (mounted) _message('任务打开失败，请重试');
     }
-  }
+  });
 
-  Future<void> _openAllSchedules() async {
-    if (_isOpeningSchedules) return;
-    _isOpeningSchedules = true;
-    try {
-      await openDetailPane<void>(
-        context,
-        label: '当日日程',
-        builder: (context) => TodayPage(
-          missionService: widget.missionService,
-          goalService: widget.goalService,
-          clock: widget.clock,
-          initialDate: _selectedDate,
-          fullSchedule: true,
-        ),
-      );
-    } finally {
-      _isOpeningSchedules = false;
-    }
+  Future<void> _openAllSchedules() => _guard('schedules', () async {
+    await openDetailPane<void>(
+      context,
+      label: '当日日程',
+      builder: (context) => TodayPage(
+        missionService: widget.missionService,
+        goalService: widget.goalService,
+        clock: widget.clock,
+        initialDate: _selectedDate,
+        fullSchedule: true,
+      ),
+    );
     if (mounted) await _loadMissions();
-  }
+  });
 
   Future<void> _openProactiveHint(ProactiveInboxItem item) =>
       openProactiveInboxUi(context, item.id);
@@ -387,66 +353,49 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     if (!mounted) return;
     final message = result.message;
     if (message != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      _message(message);
     }
   }
 
-  Future<void> _openAllMissions() async {
-    if (_isOpeningAllMissions) return;
-    _isOpeningAllMissions = true;
-    try {
-      await openDetailPane<void>(
-        context,
-        label: '全部任务',
-        builder: (_) => AllMissionsPage(
-          missions: widget.missionService,
-          goals: widget.goalService,
-          clock: widget.clock,
-        ),
-      );
-    } finally {
-      _isOpeningAllMissions = false;
-    }
+  Future<void> _openAllMissions() => _guard('allMissions', () async {
+    await openDetailPane<void>(
+      context,
+      label: '全部任务',
+      builder: (_) => AllMissionsPage(
+        missions: widget.missionService,
+        goals: widget.goalService,
+        clock: widget.clock,
+      ),
+    );
     if (mounted) await _loadMissions();
-  }
+  });
 
-  Future<void> _openUsage() async {
+  Future<void> _openUsage() {
     final usage = widget.usage;
-    if (usage == null || _isOpeningUsage) return;
-    _isOpeningUsage = true;
-    try {
-      await openDetailPane<void>(
+    if (usage == null) return Future<void>.value();
+    return _guard(
+      'usage',
+      () => openDetailPane<void>(
         context,
         label: '应用使用',
         builder: (_) => AppUsagePage(service: usage, clock: widget.clock),
-      );
-    } finally {
-      _isOpeningUsage = false;
-    }
+      ),
+    );
   }
 
-  Future<void> _openPendingRecord(MissionDetail detail) async {
-    if (_isOpeningRecord) return;
-    _isOpeningRecord = true;
-    try {
-      await openDetailPane<void>(
-        context,
-        label: '执行记录',
-        builder: (_) => MissionRecordWorkspace(
-          detail: detail,
-          service: widget.missionService,
-        ),
-      );
-    } finally {
-      _isOpeningRecord = false;
-      if (mounted) await _loadMissions();
-    }
-  }
+  Future<void> _openPendingRecord(MissionDetail detail) =>
+      _guard('record', () async {
+        await openDetailPane<void>(
+          context,
+          label: '执行记录',
+          builder: (_) => MissionRecordWorkspace(
+            detail: detail,
+            service: widget.missionService,
+          ),
+        );
+        if (mounted) await _loadMissions();
+      });
 
-  // build 只描述布局：可下拉的列表 = 页头 + 日期返回入口 + 当前列表内容。
-  // build 不查询数据库；它只读取上面的状态，由 _buildContent 决定显示哪一种状态。
   @override
   Widget build(BuildContext context) {
     final today = DateUtils.dateOnly(_today);
@@ -499,11 +448,9 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                 onRefresh: _loadMissions,
                 child: ListView(
                   key: const Key('today-list'),
-                  // 即使列表为空或很短，也允许向下拖动，触发上面的 onRefresh。
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: AppLayout.scrollablePagePadding(context),
                   children: [
-                    // 页面顶部：日期文字已经准备好，区域内部只绑定回调、排版。
                     if (!widget.fullSchedule)
                       _TodayHeader(
                         dateLabel: display.scheduleDateLabel(_selectedDate),
@@ -626,12 +573,10 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
         : content;
   }
 
-  // build 调用此方法，按状态选择加载/失败/内容；这里不发起任何异步工作。
   Widget _buildContent({
     double? visibleHeight,
     display.TodayNextAction? nextAction,
   }) {
-    // 仅首次读取当前日期时替换整块内容；同日刷新保留卡片、空态和组件状态。
     final hasSnapshot = _loadedDate != null;
     if (_isLoading && !hasSnapshot) {
       return const Padding(
@@ -664,7 +609,6 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           onOpenMission: _openDetail,
           onCreate: () => _openCreate(initialTimePolicy: TimePolicy.flexible),
         );
-        // 平板宽屏在自选卡片下方补当日使用图表；手机保持原单列密度。
         final sideExtras = <Widget>[
           if (wide && widget.usage?.supported == true) ...[
             const SizedBox(height: AppMetrics.sectionGap),
@@ -718,8 +662,6 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           );
         }
         if (wide) {
-          // 宽仪表盘保留 MissionTimetable；外沿与页头共用页面边距，
-          // 分区内部再按自身宽度取同一级内边距。
           schedule = LayoutBuilder(
             builder: (context, panel) {
               final inset = todaySectionInset(panel.maxWidth);
@@ -746,8 +688,6 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                        // 宽、窄两处卡头「查看全部」都进入所选日期的当日日程；
-                        // 顶栏「全部任务」继续进入整周页。
                         TextButton.icon(
                           key: const Key('today-all-missions'),
                           onPressed: _openAllSchedules,
@@ -795,7 +735,6 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                   ],
                 ),
               );
-              // 空日程只由标题、插画、提示和按钮决定高度；有任务时保留课表最小高度。
               if (missions.fixed.isEmpty) return card;
               return ConstrainedBox(
                 constraints: const BoxConstraints(
@@ -859,8 +798,6 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                 ],
               ),
             if (wide)
-              // 两区都为空时固定区多一个创建按钮，插画空态天然比自选区高；
-              // 这里改用按左栏实测高度排右栏卡片的布局，让并排两张卡片等高。
               missions.isEmpty
                   ? KeyedSubtree(
                       key: const Key('today-dashboard-columns'),
@@ -906,11 +843,6 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   }
 }
 
-/// 宽屏两区都为空时的并排布局：左栏卡片按内容取高，右栏卡片至少与它等高，
-/// 汇总与图表仍排在右栏卡片下方。
-///
-/// 不用 IntrinsicHeight：两张卡片内部都有 LayoutBuilder，它不支持固有尺寸，
-/// IntrinsicHeight 会把整行算成 0 高度。这里直接先排左栏、再按实测高度排右栏。
 class _EqualHeightColumns extends MultiChildRenderObjectWidget {
   const _EqualHeightColumns({
     super.key,
@@ -964,12 +896,10 @@ class _RenderEqualHeightColumns extends RenderBox
     final left = firstChild!;
     final right = childAfter(left)!;
     final extras = childAfter(right)!;
-    // 与原 Row 的 3:2 分栏保持一致，两栏之间的间距不参与分配。
     final available = math.max(0.0, constraints.maxWidth - _gap);
     final leftWidth = available * _leftFlex / (_leftFlex + _rightFlex);
     final rightWidth = available - leftWidth;
     left.layout(BoxConstraints.tightFor(width: leftWidth), parentUsesSize: true);
-    // 右栏卡片至少与左栏等高；内容更高时按内容展开，不会被压出溢出。
     right.layout(
       BoxConstraints(
         minWidth: rightWidth,

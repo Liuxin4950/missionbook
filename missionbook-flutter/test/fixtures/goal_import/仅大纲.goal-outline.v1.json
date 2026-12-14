@@ -1,0 +1,38 @@
+{
+  "schema": "mission-book.goal-outline",
+  "version": 1,
+  "goal": {
+    "title": "Dart 与 Flutter 实践"
+  },
+  "nodes": [
+    {
+      "key": "dart",
+      "title": "Dart 基础",
+      "children": [
+        {
+          "key": "dart-values",
+          "title": "值与类型"
+        },
+        {
+          "key": "dart-lists",
+          "title": "列表",
+          "children": []
+        }
+      ]
+    },
+    {
+      "key": "ui",
+      "title": "界面开发",
+      "children": [
+        {
+          "key": "ui-layout",
+          "title": "页面布局"
+        },
+        {
+          "key": "ui-tests",
+          "title": "交互测试"
+        }
+      ]
+    }
+  ]
+}

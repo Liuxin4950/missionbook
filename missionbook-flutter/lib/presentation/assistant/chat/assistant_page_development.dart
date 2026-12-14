@@ -1,19 +1,14 @@
 part of 'assistant_page.dart';
 
-/// 开发模式交互与界面装配，从规划会话主状态中解耦，避免两者耦合在同一文件。
 extension _AssistantPageDevelopment on _AssistantPageState {
   bool get _developmentWebViewActive =>
       _developmentModeSelected &&
       _development.viewMode == DevelopmentViewMode.web &&
       _development.webReady;
 
-  /// 主对话槽位：一旦打开过「完整 DSH」，在 `dsh web` 运行期间始终通过
-  /// [IndexedStack] 保活，避免在「规划 ↔ 开发」或「精简视图 ↔ 完整 DSH」
-  /// 之间频繁点击时反复销毁/重建原生 WebView 实例。
   Widget _buildConversationSlot(AssistantController controller) {
     final launchUrl = _development.webLaunchUrl;
     final showWeb = _developmentWebViewActive && launchUrl != null;
-
     if (!_development.webReady || launchUrl == null) {
       _developmentWebSurfaceMounted = false;
       _developmentWebMountedUrl = null;
@@ -21,15 +16,12 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       _developmentWebSurfaceMounted = true;
       _developmentWebMountedUrl = launchUrl;
     }
-
     final activeNativeOrPlanning = _developmentModeSelected
         ? _buildDevelopmentNativeConversation()
         : _buildPlanningConversation(controller);
-
     if (!_developmentWebSurfaceMounted || _developmentWebMountedUrl == null) {
       return activeNativeOrPlanning;
     }
-
     return IndexedStack(
       index: showWeb ? 1 : 0,
       children: [
@@ -64,41 +56,59 @@ extension _AssistantPageDevelopment on _AssistantPageState {
           onPickWorkspace: _pickDevelopmentWorkspace,
         ),
       ),
-      if (_development.connected)
+      if (_development.connected) ...[
+        DevelopmentAttachmentStrip(
+          attachments: _developmentAttachments,
+          onPickCamera: (kIsWeb ||
+                  defaultTargetPlatform == TargetPlatform.android)
+              ? () => _pickDevelopmentMedia(capture: true)
+              : null,
+          onPickImage: () => _pickDevelopmentMedia(capture: false),
+          onPickFile: _pickDevelopmentWorkspaceFiles,
+          onRemoveAttachment: (_development.isRunning || _development.sending)
+              ? null
+              : (index) {
+                  if (index < 0 || index >= _developmentAttachments.length) {
+                    return;
+                  }
+                  _refresh(() => _developmentAttachments.removeAt(index));
+                },
+          onExportLog: _development.canExportSessionLog
+              ? _exportDevelopmentLog
+              : null,
+        ),
+        DevelopmentVoiceStrip(
+          voice: _voice,
+          recordingVoice: _recordingVoice,
+          voiceError: _voiceInputError,
+          onStartVoice:
+              (!_development.connected ||
+                  _development.isRunning ||
+                  _development.sending)
+              ? null
+              : () => _startVoiceFor(
+                  busy: _development.isRunning || _development.sending,
+                ),
+          onCancelVoice: _cancelVoiceInput,
+          onOpenSpeechSettings: _openSpeechSettings,
+        ),
         DevelopmentComposer(
           controller: _development,
           input: _input,
           focusNode: _inputFocus,
           onSend: _sendDevelopment,
           onStop: () => unawaited(_development.stop()),
-          onOpenSettings: _openSettings,
-          modelOptions: _selectableModelOptions(),
-          selectedProfileId: _development.selectedProfileId,
-          onSelectModel: (id) => unawaited(_selectDevelopmentModel(id)),
-          onPickModel: _openModelSettings,
-          reasoningEfforts: _developmentReasoningEfforts(),
-          reasoningEffort: _developmentReasoningEffort(),
-          onSelectReasoningEffort: _selectDevelopmentReasoningEffort,
-          attachments: _developmentAttachments,
-          onPickCamera: () => _pickDevelopmentMedia(capture: true),
-          onPickImage: () => _pickDevelopmentMedia(capture: false),
-          onPickFile: _pickDevelopmentWorkspaceFiles,
-          onRemoveAttachment: (index) {
-            if (index < 0 || index >= _developmentAttachments.length) return;
-            _refresh(() => _developmentAttachments.removeAt(index));
-          },
-          onExportLog: _exportDevelopmentLog,
-          onNewSession: _newDevelopmentSession,
-          onOpenWorkbench: _openDevelopmentWorkbench,
-          voice: _voice,
-          recordingVoice: _recordingVoice,
-          voiceError: _voiceInputError,
-          onStartVoice: () => _startVoiceFor(
-            busy: _development.isRunning || _development.sending,
-          ),
-          onCancelVoice: _cancelVoiceInput,
-          onOpenSpeechSettings: _openSpeechSettings,
+          // 已连接时输入区的设置入口用于打开模型目录，未连接时回到开发环境设置。
+          onOpenSettings: _development.connected
+              ? _openModelSettings
+              : _openSettings,
+          hasAttachments: _developmentAttachments.isNotEmpty,
+          voiceActive:
+              _recordingVoice ||
+              (_voice?.listening ?? false) ||
+              (_voice?.busy ?? false),
         ),
+      ],
     ],
   );
 
@@ -110,8 +120,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
 
   Future<void> _openDevelopmentExternalBrowser() async {
     final raw = _development.webLaunchUrl;
-    if (raw == null) return;
-    final uri = Uri.tryParse(raw);
+    final uri = raw == null ? null : Uri.tryParse(raw);
     if (uri == null) return;
     final opened = await url_launcher.launchUrl(
       uri,
@@ -127,12 +136,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
   List<Widget> _developmentHeaderActions(bool showNew, bool compact) {
     final connected = _development.connected;
     final webReady = _development.webReady;
-    // 环境未连接或本轮进行中时，不可用的动作直接隐藏，不占位显示为灰色。
-    // 完整 DSH 视图的操作入口已移至悬浮药丸（DevelopmentWebPill）。
     final idle = connected && !_development.isRunning && !_development.sending;
     final opening = _development.openingSession;
     final canStartNew = _development.canChangeModel;
-
     if ((connected || webReady) && compact) {
       return [
         PopupMenuButton<VoidCallback>(
@@ -163,7 +169,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     }
     return [
       if (webReady)
-        // 纯图标与相邻操作保持一致，「完整 DSH」文案由 tooltip 提供。
         IconButton(
           key: const Key('development-view-mode-toggle'),
           tooltip: '切换到完整 DSH',
@@ -217,26 +222,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
 
   DevelopmentModelConfig _developmentModelConfig() =>
       DevelopmentModelConfig.fromCatalog(widget.controller.providerCatalog);
-
-  List<ReasoningEffort> _developmentReasoningEfforts() => [
-    for (final level in _development.offeredReasoningEfforts)
-      ReasoningEffort.values.byName(level),
-  ];
-
-  ReasoningEffort? _developmentReasoningEffort() => ReasoningEffort.values
-      .where((level) => level.name == _development.selectedReasoningEffort)
-      .firstOrNull;
-
-  Future<void> _selectDevelopmentReasoningEffort(ReasoningEffort effort) async {
-    try {
-      await _development.selectReasoningEffort(effort.name);
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_development.describeError(error))),
-      );
-    }
-  }
 
   void _developmentChanged() {
     if (!mounted || !_developmentModeSelected) return;
@@ -308,6 +293,19 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     _inputFocus.requestFocus();
   }
 
+  void _afterDevelopmentSessionSwitch() {
+    _loadDevelopmentDraft();
+    _developmentFollowOutput = true;
+    _scrollDevelopmentToBottom();
+  }
+
+  void _showDevelopmentError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(_development.describeError(error))));
+  }
+
   Future<void> _newDevelopmentSession() async {
     if (!_development.connected) {
       await _development.activate(config: _developmentModelConfig());
@@ -329,15 +327,10 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       await _development.startNewSession();
       if (!mounted) return;
       if (_development.currentSessionId != before) {
-        _loadDevelopmentDraft();
-        _developmentFollowOutput = true;
-        _scrollDevelopmentToBottom();
+        _afterDevelopmentSessionSwitch();
       }
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_development.describeError(error))),
-      );
+      _showDevelopmentError(error);
     }
   }
 
@@ -347,14 +340,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     try {
       await _development.openSession(id);
       if (!mounted) return;
-      _loadDevelopmentDraft();
-      _developmentFollowOutput = true;
-      _scrollDevelopmentToBottom();
+      _afterDevelopmentSessionSwitch();
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_development.describeError(error))),
-      );
+      _showDevelopmentError(error);
     }
   }
 
@@ -367,10 +355,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     try {
       await _development.renameSession(session.sessionId, title);
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_development.describeError(error))),
-      );
+      _showDevelopmentError(error);
     }
   }
 
@@ -415,10 +400,14 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     name: file.name,
     bytes: file.bytes,
     isImage: file.isImage,
-    mediaType: file.isImage ? _imageMediaType(file) : 'application/octet-stream',
+    mediaType: file.isImage
+        ? _imageMediaType(file)
+        : 'application/octet-stream',
   );
 
-  Future<void> _pickDevelopmentMedia({required bool capture}) async {
+  Future<void> _pickDevelopmentAttachments(
+    Future<List<DevelopmentPendingAttachment>> Function(int remaining) pick,
+  ) async {
     if (_picking) return;
     _refresh(() => _picking = true);
     try {
@@ -434,21 +423,13 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         }
         return;
       }
-      final files = capture
-          ? [?await _composer._captureImage()]
-          : await pickAssistantAttachments(
-              image: true,
-              maxCount: remaining,
-              onOversizedImage: _composer._compressImage,
-            );
+      final files = await pick(remaining);
       if (!mounted || files.isEmpty) return;
-      _refresh(() {
-        _developmentAttachments.addAll(files.map(_toDevelopmentAttachment));
-      });
+      _refresh(() => _developmentAttachments.addAll(files));
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(userErrorMessage(error, fallback: '图片未能加入'))),
+          SnackBar(content: Text(userErrorMessage(error, fallback: '附件未能加入'))),
         );
       }
     } finally {
@@ -456,45 +437,32 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     }
   }
 
-  Future<void> _pickDevelopmentWorkspaceFiles() async {
-    if (_picking) return;
-    _refresh(() => _picking = true);
-    try {
-      final remaining =
-          AssistantAttachment.maxCount - _developmentAttachments.length;
-      if (remaining <= 0) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('一次最多添加 ${AssistantAttachment.maxCount} 个附件'),
-            ),
-          );
-        }
-        return;
-      }
-      final picked = await pickDevelopmentFiles(maxCount: remaining);
-      if (!mounted || picked.isEmpty) return;
-      _refresh(() {
-        for (final file in picked) {
-          _developmentAttachments.add(
+  Future<void> _pickDevelopmentMedia({required bool capture}) =>
+      _pickDevelopmentAttachments((remaining) async {
+        final files = capture
+            ? [?await _composer._captureImage()]
+            : await PlatformPortsScope.of(context).attachments.pickAttachments(
+                image: true,
+                maxCount: remaining,
+                onOversizedImage: _composer._compressImage,
+              );
+        return files.map(_toDevelopmentAttachment).toList();
+      });
+
+  Future<void> _pickDevelopmentWorkspaceFiles() =>
+      _pickDevelopmentAttachments((remaining) async {
+        final picked = await PlatformPortsScope.of(
+          context,
+        ).attachments.pickDevelopmentFiles(maxCount: remaining);
+        return [
+          for (final file in picked)
             DevelopmentPendingAttachment(
               name: file.name,
               bytes: file.bytes,
               isImage: false,
             ),
-          );
-        }
+        ];
       });
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(userErrorMessage(error, fallback: '文件未能加入'))),
-        );
-      }
-    } finally {
-      if (mounted) _refresh(() => _picking = false);
-    }
-  }
 
   Future<void> _exportDevelopmentLog() async {
     try {
@@ -512,11 +480,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         ),
       );
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_development.describeError(error))),
-        );
-      }
+      _showDevelopmentError(error);
     }
   }
 
@@ -554,24 +518,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     if (mounted) _scrollDevelopmentToBottom();
   }
 
-  Future<void> _selectDevelopmentModel(String selected) async {
-    if (!_development.canChangeModel) return;
-    final sessionId = _development.currentSessionId;
-    if (!mounted ||
-        !_developmentModeSelected ||
-        sessionId != _development.currentSessionId) {
-      return;
-    }
-    try {
-      await _development.selectModel(selected);
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_development.describeError(error))),
-      );
-    }
-  }
-
   Future<void> _openDevelopmentWorkbench() async {
     _development.saveDraft(_input.text);
     await openDetailPane<void>(
@@ -579,7 +525,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       label: '开发工作台',
       builder: (_) => DevelopmentWorkbenchPage(
         controller: _development,
-        // 技能调用与创建模板都只填入输入框，由用户确认后再发送。
         onUseSkill: _useDevelopmentPrompt,
         onCreateSkill: _useDevelopmentPrompt,
       ),
@@ -590,14 +535,10 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     }
   }
 
-  /// 开发会话的常驻侧栏：expanded、宽度足够且高度不低于 480。
-  bool _developmentSidebarFits(double width) {
-    final size = MediaQuery.sizeOf(context);
-    final textScale = MediaQuery.textScalerOf(context).scale(1);
-    return AppLayout.showsPersistentAssistantSidebar(
-      width: width,
-      height: size.height,
-      textScale: textScale,
-    );
-  }
+  bool _developmentSidebarFits(double width) =>
+      AppLayout.showsPersistentAssistantSidebar(
+        width: width,
+        height: MediaQuery.sizeOf(context).height,
+        textScale: MediaQuery.textScalerOf(context).scale(1),
+      );
 }

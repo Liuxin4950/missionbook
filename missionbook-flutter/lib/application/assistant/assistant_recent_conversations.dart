@@ -16,30 +16,41 @@ String _recentPreview(String text, int limit) {
 }
 
 extension _RecentConversationContext on _AssistantSessions {
-  /// 新会话首次发送时只继承相同入口范围的最近三个会话。
   Future<void> _loadRecentContext(AgentSession session) async {
-    if (!_controller.recentConversationSummaries) return;
+    if (!_controller.recentConversationSummaries) {
+      return;
+    }
     final conversations = await _controller._sessionStore.listConversations();
     final target = conversations
         .where((item) => item.id == session.id)
         .firstOrNull;
-    if (target == null) return;
+    if (target == null) {
+      return;
+    }
     final sources = conversations
         .where((item) => _matchesRecentScope(item, target))
         .take(9);
     final prepared = <_RecentSource>[];
     for (final source in sources) {
       final input = await _prepareRecent(source);
-      if (input != null) prepared.add(input);
-      if (prepared.length == 3 || _controller._sendCancelled) break;
+      if (input != null) {
+        prepared.add(input);
+      }
+      if (prepared.length == 3 || _controller._sendCancelled) {
+        break;
+      }
     }
-    if (_controller._sendCancelled) return;
+    if (_controller._sendCancelled) {
+      return;
+    }
     final briefs = await Future.wait([
       for (final source in prepared) _summarizeRecent(source),
     ]);
     for (var i = 0; i < prepared.length && !_controller._sendCancelled; i++) {
       final brief = briefs[i];
-      if (brief == null || brief.isEmpty) continue;
+      if (brief == null || brief.isEmpty) {
+        continue;
+      }
       final source = prepared[i];
       await session.replaceContext(
         source: _recentPrefix + source.id,
@@ -59,13 +70,14 @@ extension _RecentConversationContext on _AssistantSessions {
       source.nodeId == target.nodeId &&
       (target.nodeId != null || source.goalId == target.goalId);
 
-  /// 原始历史不改写；发送、继续或压缩前只移除失效的摘要投影。
   Future<void> _removeStaleRecentContext(AgentSession session) async {
     final injected = session.contextMessages
         .whereType<ContextMessage>()
         .where((message) => message.source.startsWith(_recentPrefix))
         .toList();
-    if (injected.isEmpty) return;
+    if (injected.isEmpty) {
+      return;
+    }
     final enabled = _controller.recentConversationSummaries;
     final sources = enabled
         ? {
@@ -139,14 +151,12 @@ extension _RecentConversationContext on _AssistantSessions {
       } finally {
         await handle.close();
       }
-      // 未结束或仍待核对的来源不能把可能未提交的操作传给新会话。
       final lastEnd = records.lastIndexWhere((r) => r.type == 'turn_ended');
       if (lastEnd < 0 ||
           records[lastEnd].data['reason'] != 'completed' ||
           records.lastIndexWhere((r) => r.type == 'turn_started') > lastEnd) {
         return null;
       }
-      // 已注入的记忆或历史不能经由助手回答再次进入另一个会话。
       final localIds = <String>{};
       final readableAnswers = <int>{};
       var independentAnswer = false;
@@ -157,7 +167,9 @@ extension _RecentConversationContext on _AssistantSessions {
         }
         if (record.type case 'message_added' || 'context_message_replaced') {
           final message = record.data['message'];
-          if (message is! Map || message['id'] is! String) continue;
+          if (message is! Map || message['id'] is! String) {
+            continue;
+          }
           if (message['role'] == 'user' ||
               message['source'] == 'mission_book_context' ||
               (message['role'] == 'assistant' && independentAnswer)) {
@@ -172,11 +184,17 @@ extension _RecentConversationContext on _AssistantSessions {
       var budget = 2400;
       var hasUser = false;
       for (final record in records.reversed) {
-        if (record.type != 'message_added') continue;
+        if (record.type != 'message_added') {
+          continue;
+        }
         final message = record.data['message'];
-        if (message is! Map || message['content'] is! List) continue;
+        if (message is! Map || message['content'] is! List) {
+          continue;
+        }
         final role = message['role'];
-        if (role != 'user' && role != 'assistant') continue;
+        if (role != 'user' && role != 'assistant') {
+          continue;
+        }
         final blocks = (message['content'] as List)
             .whereType<Map<Object?, Object?>>();
         if (role == 'assistant' &&
@@ -191,14 +209,20 @@ extension _RecentConversationContext on _AssistantSessions {
             .where((text) => !text.startsWith(AssistantAttachment.textPrefix))
             .join('\n')
             .trim();
-        if (text.isEmpty) continue;
+        if (text.isEmpty) {
+          continue;
+        }
         final excerpt = _recentPreview(text, budget.clamp(1, 420));
         lines.add({'speaker': role == 'user' ? '用户' : '助手', 'text': excerpt});
         hasUser |= role == 'user';
         budget -= excerpt.runes.length;
-        if (budget <= 0 || lines.length >= 12) break;
+        if (budget <= 0 || lines.length >= 12) {
+          break;
+        }
       }
-      if (!hasUser || _controller._sendCancelled) return null;
+      if (!hasUser || _controller._sendCancelled) {
+        return null;
+      }
       return (
         id: source.id,
         revision: revision,
@@ -211,12 +235,16 @@ extension _RecentConversationContext on _AssistantSessions {
   }
 
   Future<String?> _summarizeRecent(_RecentSource source) async {
-    if (source.cached != null) return source.cached;
+    if (source.cached != null) {
+      return source.cached;
+    }
     try {
       final output = await _controller._gateway.summarizeRecentConversation(
         source.prompt!,
       );
-      if (output == null || _controller._sendCancelled) return null;
+      if (output == null || _controller._sendCancelled) {
+        return null;
+      }
       final brief = output == '无' || output == '无。'
           ? ''
           : _recentPreview(output, 200);
@@ -231,7 +259,6 @@ extension _RecentConversationContext on _AssistantSessions {
       }
       return brief;
     } catch (_) {
-      // 单个来源或摘要请求失败不影响其他摘要，也不阻塞主会话。
       return null;
     }
   }

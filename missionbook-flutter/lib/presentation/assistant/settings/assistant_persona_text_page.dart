@@ -9,7 +9,6 @@ import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
 
-
 enum AssistantPersonaTextKind { role, replyStyle }
 
 /// 编辑定位或回答风格，完成后交回设置草稿，由助手设置统一保存。

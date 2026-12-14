@@ -86,10 +86,14 @@ class AssistantScheduleService {
               'type': 'string',
               'description': 'RESCHEDULE / UPDATE / SKIP 必填，必须先查询真实任务',
             },
-            'title': {'type': 'string', 'description': 'CREATE 必填任务名称；UPDATE 可选修改'},
+            'title': {
+              'type': 'string',
+              'description': 'CREATE 必填任务名称；UPDATE 可选修改',
+            },
             'scheduledDate': {
               'type': 'string',
-              'description': 'YYYY-MM-DD；CREATE / RESCHEDULE / UPDATE 必填，SKIP 可省略',
+              'description':
+                  'YYYY-MM-DD；CREATE / RESCHEDULE / UPDATE 必填，SKIP 可省略',
             },
             'plannedMinutes': {
               'type': 'integer',
@@ -334,10 +338,7 @@ class AssistantScheduleService {
   }
 
   /// 单任务工具与 planMissions 共用的日期越界校验：返回越界文案或 null。
-  static String? planningDateError(
-    String date,
-    AssistantPlanningScope scope,
-  ) {
+  static String? planningDateError(String date, AssistantPlanningScope scope) {
     if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
       return '日期格式必须为 YYYY-MM-DD';
     }
@@ -373,8 +374,9 @@ class AssistantScheduleService {
     required Map<String, int> analysisVersions,
   }) {
     final versions = {
-      for (final entry in analysisVersions.entries.toList()
-        ..sort((a, b) => a.key.compareTo(b.key)))
+      for (final entry
+          in analysisVersions.entries.toList()
+            ..sort((a, b) => a.key.compareTo(b.key)))
         entry.key: entry.value,
     };
     final items = [

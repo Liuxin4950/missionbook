@@ -7,6 +7,8 @@ import 'package:mission_book/data/settings/usage_widget_appearance.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
 
 import '../../support/me_fakes.dart';
+import '../../support/platform_ports_fakes.dart';
+import 'package:mission_book/application/platform/platform_ports.dart';
 
 const _entry = Key('settings-usage-widget-entry');
 const _close = Key('usage-widget-close');
@@ -149,6 +151,9 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(
+    () => PlatformPortsScope.installFallback(buildTestPlatformPorts()),
+  );
 
   testWidgets('入口只在 Android 展示，打开后读取外观并生成预览', (tester) async {
     final calls = <String>[];

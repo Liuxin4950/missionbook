@@ -9,6 +9,7 @@
 | [Android打包.md](Android打包.md) | Flutter Android 真实构建方式、签名配置现状、产物与注意点 |
 | [Windows运行排错.md](Windows运行排错.md) | Windows 桌面构建前提（Visual Studio C++ 工具链）、命令与常见错误排查 |
 | [Web浏览器预览.md](Web浏览器预览.md) | Flutter Web 与官网本地预览方式、端口与跨域注意点 |
+| [性能审查.md](性能审查.md) | 主机性能套件与设备帧时间采样的运行方式、就绪条件与产物 |
 
 ## 构建矩阵
 

@@ -16,7 +16,6 @@ bool get isDesktopKeyboardPlatform =>
     defaultTargetPlatform == TargetPlatform.macOS ||
     defaultTargetPlatform == TargetPlatform.linux;
 
-/// 两种对话模式共用的输入区外壳：统一边距、圆角、描边、阅读限宽与界⾯比例。
 class ChatComposerSurface extends StatelessWidget {
   const ChatComposerSurface({
     super.key,
@@ -79,7 +78,6 @@ class ChatComposerSurface extends StatelessWidget {
   }
 }
 
-/// 输入区工具行图标按钮的统一样式：48dp 触控、20dp 图标，对齐规划与开发模式。
 ButtonStyle chatComposerToolStyle(BuildContext context) => IconButton.styleFrom(
   minimumSize: const Size.square(AppMetrics.touchTargetMin),
   iconSize: AppMetrics.iconMd,
@@ -99,11 +97,12 @@ int chatComposerMaxLines(BuildContext context) {
   final height =
       MediaQuery.sizeOf(context).height -
       MediaQuery.viewInsetsOf(context).bottom;
-  if (height < AppLayout.compactHeight) return 1;
+  if (height < AppLayout.compactHeight) {
+    return 1;
+  }
   return MediaQuery.textScalerOf(context).scale(1) >= 1.5 ? 2 : 5;
 }
 
-/// 模型浮层列表的轻量选项，按服务名分组展示。
 typedef ChatModelOption = ({
   String profileId,
   String label,
@@ -111,8 +110,6 @@ typedef ChatModelOption = ({
   String groupName,
 });
 
-/// 两种对话模式共用工具行。模型栏占据剩余空间，发送始终靠右；
-/// 窄窗只压缩模型标签，不换行、不额外占一行。
 class ChatComposerTools extends StatelessWidget {
   const ChatComposerTools({
     super.key,
@@ -132,7 +129,6 @@ class ChatComposerTools extends StatelessWidget {
     builder: (context, box) {
       const slot = AppMetrics.touchTargetMin;
       final leadingWidth = (leading.length + trailing.length) * slot;
-      // 先缩短模型标签。连图标都放不下时，左侧工具可以横向滚动。
       if (box.maxWidth < leadingWidth + 2 * slot) {
         return Row(
           children: [
@@ -170,7 +166,6 @@ class ChatComposerTools extends StatelessWidget {
   );
 }
 
-/// 模型与思考共用一个锚定浮层入口。滑动仅预览，松手后提交一次；模型直接在浮层列表切换。
 class ChatModelControl extends StatefulWidget {
   const ChatModelControl({
     super.key,
@@ -190,7 +185,6 @@ class ChatModelControl extends StatefulWidget {
   final ReasoningEffort? current;
   final ValueChanged<ReasoningEffort>? onSelect;
 
-  /// 无可用模型列表时的兜底入口（例如跳转模型设置）。
   final VoidCallback? onPickModel;
   final List<ChatModelOption> modelOptions;
   final String? selectedProfileId;
@@ -318,7 +312,6 @@ class _ChatModelControlState extends State<ChatModelControl> {
   }
 }
 
-/// 将浮层底边锁在触发按钮正上方并适配多端安全区与键盘，上方展开列表时下方滑杆卡片纹丝不动。
 class _AnchorAboveDelegate extends SingleChildLayoutDelegate {
   const _AnchorAboveDelegate({
     required this.anchorRect,
@@ -348,7 +341,6 @@ class _AnchorAboveDelegate extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     final maxDx = math.max(margin, size.width - childSize.width - margin);
-    // 触发器靠右时右边缘对齐触发器；触发器偏左时左边缘对齐触发器。
     final preferredDx = anchorRect.center.dx < size.width / 2
         ? anchorRect.left
         : anchorRect.right - childSize.width;
@@ -377,7 +369,6 @@ class _AnchorAboveDelegate extends SingleChildLayoutDelegate {
       oldDelegate.safeBottom != safeBottom;
 }
 
-/// 独立持有弹层内部展开态与搜索态，避免触发外层 MenuAnchor 重建动画造成闪退。
 class _ChatModelPopover extends StatefulWidget {
   const _ChatModelPopover({
     required this.tapRegionGroupId,
@@ -443,7 +434,9 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
               option.label.toLowerCase().contains(normalized) ||
               (option.subtitle?.toLowerCase().contains(normalized) ?? false) ||
               option.groupName.toLowerCase().contains(normalized);
-          if (!hit) continue;
+          if (!hit) {
+            continue;
+          }
         }
         groupedModels.putIfAbsent(option.groupName, () => []).add(option);
       }
@@ -480,7 +473,6 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
       onTapOutside: (_) => widget.onClose(),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // 上下两张浮层卡片共用完全一致的宽度，左右边缘严格齐平，窄屏自动收敛。
           final popoverWidth = math.min(desiredWidth, constraints.maxWidth);
           final maxHeightBudget = math.min(
             widget.availableAbove > 0
@@ -552,7 +544,11 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      for (var i = 0; i < groups.length; i++) ...[
+                                      for (
+                                        var i = 0;
+                                        i < groups.length;
+                                        i++
+                                      ) ...[
                                         Padding(
                                           padding: EdgeInsets.fromLTRB(
                                             10,
@@ -600,7 +596,8 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                                   ),
                                                 ),
                                                 if (option.profileId ==
-                                                    widget.selectedProfileId) ...[
+                                                    widget
+                                                        .selectedProfileId) ...[
                                                   const SizedBox(
                                                     width: AppMetrics.spaceSm,
                                                   ),
@@ -773,7 +770,6 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
   }
 }
 
-/// 主色描边让滑块在空轨道和已填充轨道上都清晰可见。
 class _EffortThumb extends RoundSliderThumbShape {
   const _EffortThumb({required this.fill}) : super(enabledThumbRadius: 10);
 
@@ -827,14 +823,12 @@ class ChatSendButton extends StatelessWidget {
     final Color surfaceColor;
     final Color iconColor;
     if (running) {
-      // 生成中：原位浅绿圆面配深绿停止图标，读屏仍只报“停止本轮”。
       surfaceColor = context.appColors.primarySoft;
       iconColor = context.appColors.primary;
     } else if (onPressed != null) {
       surfaceColor = context.appColors.primary;
       iconColor = context.appColors.onPrimary;
     } else {
-      // 空输入或不可发：浅中性底配次级文字色，不冒充可发送。
       surfaceColor = context.appColors.surfaceMuted;
       iconColor = context.appColors.textSecondary;
     }
@@ -843,7 +837,6 @@ class ChatSendButton extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // 圆面不参与命中和读屏，触控全部交给 48dp 的按钮。
           IgnorePointer(
             child: SizedBox.square(
               dimension: 36,
@@ -865,8 +858,6 @@ class ChatSendButton extends StatelessWidget {
               minimumSize: const Size.square(AppMetrics.touchTargetMin),
               maximumSize: const Size.square(AppMetrics.touchTargetMin),
               backgroundColor: Colors.transparent,
-              // 森林绿圆面上用主色内容色提供按压/焦点反馈；浅色状态沿用
-              // 全局主题的浅绿反馈，不新增或覆盖全局 IconButton 主题。
               overlayColor: onPressed != null && !running
                   ? context.appColors.onPrimary
                   : null,

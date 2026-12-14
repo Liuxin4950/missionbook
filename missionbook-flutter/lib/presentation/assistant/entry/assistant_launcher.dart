@@ -19,7 +19,6 @@ import '../settings/assistant_speech_settings_page.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../widgets/detail_pane.dart';
 
-/// 业务页面仅提供身份；助手状态、识别和操作不归业务页面持有。
 class AssistantEntryScope extends InheritedWidget {
   const AssistantEntryScope({
     super.key,
@@ -56,7 +55,9 @@ class _AssistantSurfaceState extends State<AssistantSurface> {
   final _entry = GlobalKey<AssistantLauncherState>();
   @override
   Widget build(BuildContext context) {
-    if (AssistantScope.maybeOf(context) == null) return widget.child;
+    if (AssistantScope.maybeOf(context) == null) {
+      return widget.child;
+    }
     final bottom = MediaQuery.paddingOf(context).bottom;
     return AssistantEntryScope(
       openNode: (id) => _entry.currentState?.openNodeMenu(id),
@@ -129,12 +130,16 @@ class AssistantLauncherState extends State<AssistantLauncher>
   }
 
   Future<void> openGlobalAssistant() async {
-    if (_opening || !mounted) return;
+    if (_opening || !mounted) {
+      return;
+    }
     _opening = true;
     try {
       _selectedNodeId = null;
       await _scope!.controller.prepareExternalEntry();
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       _bubbleIdentity = _scope!.controller.draftKey;
       _sentMessage = null;
       await _expand();
@@ -152,14 +157,18 @@ class AssistantLauncherState extends State<AssistantLauncher>
   }
 
   Future<bool> openCapturedScreen(Uint8List bytes) async {
-    if (!mounted) return false;
+    if (!mounted) {
+      return false;
+    }
     try {
       final screenshot = AssistantAttachment.fromBytes(
         'screen-${DateTime.now().millisecondsSinceEpoch}.jpg',
         bytes,
       );
       await _scope!.controller.prepareExternalEntry();
-      if (!mounted) return false;
+      if (!mounted) {
+        return false;
+      }
       _scope!.controller.addCapturedAttachment(screenshot);
       _bubbleIdentity = _scope!.controller.draftKey;
       _sentMessage = null;
@@ -214,7 +223,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
   }
 
   void _changed() {
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     final controller = _scope?.controller;
     if (_bubble &&
         _sentMessage != null &&
@@ -222,7 +233,6 @@ class AssistantLauncherState extends State<AssistantLauncher>
         controller != null &&
         controller.isRunning &&
         controller.currentSessionId != null) {
-      // 首条语音提交把当前草稿提升为正式会话，气泡继续跟随同一轮消息。
       _bubbleIdentity = controller.draftKey;
     }
     setState(() {});
@@ -249,7 +259,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
   }
 
   void _showMenu() {
-    if (_opening || _transitioning) return;
+    if (_opening || _transitioning) {
+      return;
+    }
     if (_bubble) {
       unawaited(_closeBubble());
       return;
@@ -282,7 +294,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
     } else {
       unawaited(_menuAnimation.reverse());
     }
-    if (_menuAnimation.isDismissed && _portal.isShowing) _portal.hide();
+    if (_menuAnimation.isDismissed && _portal.isShowing) {
+      _portal.hide();
+    }
   }
 
   void _menuStatusChanged(AnimationStatus status) {
@@ -367,12 +381,16 @@ class AssistantLauncherState extends State<AssistantLauncher>
   }
 
   Future<void> _select(int mode) async {
-    if (_opening) return;
+    if (_opening) {
+      return;
+    }
     _opening = true;
     try {
       await _prepare();
       _selectedNodeId = null;
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       _opening = false;
       _bubbleIdentity = _scope!.controller.draftKey;
       _sentMessage = null;
@@ -401,20 +419,26 @@ class AssistantLauncherState extends State<AssistantLauncher>
       }
     } finally {
       _opening = false;
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+      }
     }
   }
 
   void _preserveVoiceDraft() {
     final text = _scope!.voice.text.trim();
-    if (!_recording || text.isEmpty) return;
+    if (!_recording || text.isEmpty) {
+      return;
+    }
     final controller = _scope!.controller;
     final existing = controller.draft.trimRight();
     controller.draft = existing.isEmpty ? text : '$existing\n$text';
   }
 
   Future<void> _closeBubble() async {
-    if (_transitioning) return;
+    if (_transitioning) {
+      return;
+    }
     _transitioning = true;
     try {
       _preserveVoiceDraft();
@@ -429,13 +453,19 @@ class AssistantLauncherState extends State<AssistantLauncher>
   }
 
   Future<void> _expand({String? operationCallId}) async {
-    if (_transitioning) return;
+    if (_transitioning) {
+      return;
+    }
     _transitioning = true;
     try {
       _preserveVoiceDraft();
-      if (_recording) await _scope!.voice.cancel();
+      if (_recording) {
+        await _scope!.voice.cancel();
+      }
       _recording = false;
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       _hide();
       _transitioning = false;
       await showAssistantConversation(
@@ -468,7 +498,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
       return;
     }
     final text = scope.voice.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty) {
+      return;
+    }
     if (scope.controller.draftKey != _bubbleIdentity) {
       await _closeBubble();
       return;
@@ -498,7 +530,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
     _scope?.controller.removeListener(_changed);
     _scope?.controller.liveActivity.removeListener(_changed);
     _scope?.voice.removeListener(_changed);
-    if (_recording) unawaited(_scope?.voice.cancel());
+    if (_recording) {
+      unawaited(_scope?.voice.cancel());
+    }
     super.dispose();
   }
 
@@ -510,7 +544,6 @@ class AssistantLauncherState extends State<AssistantLauncher>
       controller: _portal,
       overlayLocation: OverlayChildLocation.rootOverlay,
       overlayChildBuilder: (context, layout) {
-        // 布局完成后由 Overlay 提供入口坐标，窗口重排时不读取未布局的 RenderBox。
         final anchor = MatrixUtils.transformRect(
           layout.childPaintTransform,
           Offset.zero & layout.childSize,
@@ -710,7 +743,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
         curve: AppMotion.curve,
         child: Material(
           key: Key('assistant-mode-bubble-$index'),
-          color: _hover == index ? context.appColors.surfaceMuted : context.appColors.card,
+          color: _hover == index
+              ? context.appColors.surfaceMuted
+              : context.appColors.card,
           animationDuration: AppMotion.resolve(context, AppMotion.quick),
           elevation: 4,
           shape: const CircleBorder(),
@@ -730,9 +765,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
                   ),
                   Text(
                     index == 0 ? '文字' : '语音',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelSmall?.copyWith(color: context.appColors.primary),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: context.appColors.primary,
+                    ),
                   ),
                 ],
               ),
@@ -744,7 +779,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
   }
 
   void _highlightMode(int index, bool highlighted) {
-    if (!_menu || _opening) return;
+    if (!_menu || _opening) {
+      return;
+    }
     setState(() {
       if (highlighted) {
         _hover = index;
@@ -761,7 +798,6 @@ class AssistantLauncherState extends State<AssistantLauncher>
     final start = transcript.indexWhere(
       (message) => message.id == _sentMessage?.id,
     );
-    // 只读取本次发送以后的消息与操作，不能用整个会话的最后一条回复。
     final messages = start < 0
         ? <AssistantMessage>[]
         : transcript
@@ -884,7 +920,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
                     const SizedBox(height: AppMetrics.spaceSm),
                     Text(
                       voice.error!,
-                      style: text.bodyMedium?.copyWith(color: context.appColors.error),
+                      style: text.bodyMedium?.copyWith(
+                        color: context.appColors.error,
+                      ),
                     ),
                     Align(
                       alignment: Alignment.centerLeft,
@@ -893,7 +931,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
                         onPressed: () async {
                           final createVoiceTest = _scope?.createVoiceTest;
                           await _closeBubble();
-                          if (!mounted) return;
+                          if (!mounted) {
+                            return;
+                          }
                           await openDetailPane<void>(
                             context,
                             label: '语音输入',
@@ -918,7 +958,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
                   if (controller.errorMessage != null)
                     Text(
                       controller.errorMessage!,
-                      style: text.bodySmall?.copyWith(color: context.appColors.error),
+                      style: text.bodySmall?.copyWith(
+                        color: context.appColors.error,
+                      ),
                     ),
                 ] else ...[
                   if (_sentMessage != null)
@@ -954,7 +996,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
                     const SizedBox(height: AppMetrics.spaceSm),
                     Text(
                       controller.errorMessage!,
-                      style: text.bodyMedium?.copyWith(color: context.appColors.error),
+                      style: text.bodyMedium?.copyWith(
+                        color: context.appColors.error,
+                      ),
                     ),
                   ] else if (!controller.isRunning &&
                       reply.isEmpty &&
@@ -1107,9 +1151,9 @@ class _ProactiveHintBadge extends StatelessWidget {
         ),
         child: Text(
           count > 1 ? '$count' : '',
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: context.appColors.onPrimary,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall?.copyWith(color: context.appColors.onPrimary),
         ),
       ),
     );

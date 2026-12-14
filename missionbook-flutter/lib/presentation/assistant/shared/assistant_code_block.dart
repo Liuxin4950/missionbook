@@ -6,9 +6,6 @@ import 'package:markdown/markdown.dart' as md;
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 
-/// 代码块：显示语言标签、提供复制入口，并对常见语法做轻量着色。
-///
-/// 着色只做词法切分，不解析语义；超长代码不做着色以免拖慢流式渲染。
 const int assistantCodeHighlightLimit = 20000;
 
 enum AssistantCodeTokenKind {
@@ -130,7 +127,6 @@ const _keywords = <String>{
 
 const _punctuation = '{}[](),;:.<>=+-*/%&|!?^~';
 
-/// 把代码切成带类型的片段；无法识别时整段按原文返回。
 List<AssistantCodeToken> tokenizeAssistantCode(String source) {
   if (source.length > assistantCodeHighlightLimit) {
     return [AssistantCodeToken(source, AssistantCodeTokenKind.plain)];
@@ -138,7 +134,9 @@ List<AssistantCodeToken> tokenizeAssistantCode(String source) {
   final tokens = <AssistantCodeToken>[];
   final plain = StringBuffer();
   void flush() {
-    if (plain.isEmpty) return;
+    if (plain.isEmpty) {
+      return;
+    }
     tokens.add(
       AssistantCodeToken(plain.toString(), AssistantCodeTokenKind.plain),
     );
@@ -200,7 +198,9 @@ List<AssistantCodeToken> tokenizeAssistantCode(String source) {
           index++;
           continue;
         }
-        if (current == ch || current == '\n') break;
+        if (current == ch || current == '\n') {
+          break;
+        }
       }
       tokens.add(
         AssistantCodeToken(buffer.toString(), AssistantCodeTokenKind.string),
@@ -274,7 +274,6 @@ bool _isWordStart(String ch) {
 
 bool _isWordChar(String ch) => _isWordStart(ch) || _isDigit(ch);
 
-/// 代码块元素构建器；非 `pre` 内容交回默认渲染。
 class AssistantCodeBlockElementBuilder extends MarkdownElementBuilder {
   @override
   bool isBlockElement() => true;
@@ -288,17 +287,25 @@ class AssistantCodeBlockElementBuilder extends MarkdownElementBuilder {
   ) {
     final language = _languageOf(element);
     final source = element.textContent;
-    if (source.trim().isEmpty) return null;
+    if (source.trim().isEmpty) {
+      return null;
+    }
     return AssistantCodeBlock(source: source, language: language);
   }
 
   String? _languageOf(md.Element element) {
     for (final child in element.children ?? const <md.Node>[]) {
-      if (child is! md.Element) continue;
+      if (child is! md.Element) {
+        continue;
+      }
       final name = child.attributes['class'];
-      if (name == null || !name.startsWith('language-')) continue;
+      if (name == null || !name.startsWith('language-')) {
+        continue;
+      }
       final language = name.substring('language-'.length).trim();
-      if (language.isEmpty || language.length > 24) return null;
+      if (language.isEmpty || language.length > 24) {
+        return null;
+      }
       return language;
     }
     return null;
@@ -373,7 +380,9 @@ class AssistantCodeBlock extends StatelessWidget {
                 } catch (_) {
                   feedback = '复制失败，请重试';
                 }
-                if (!context.mounted) return;
+                if (!context.mounted) {
+                  return;
+                }
                 ScaffoldMessenger.of(
                   context,
                 ).showSnackBar(SnackBar(content: Text(feedback)));

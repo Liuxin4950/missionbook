@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
-import 'package:crypto/crypto.dart';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/attachments/attachment_coordinator.dart';
@@ -11,10 +11,10 @@ import 'package:mission_book/data/backup/database_backup_restorer.dart';
 import 'package:mission_book/data/backup/database_backup_service.dart';
 import 'package:mission_book/application/backup/backup_service.dart';
 import 'package:mission_book/data/backup/local_resources_base.dart';
-import 'package:mission_book/data/backup/backup_archive.dart'
+import 'package:mission_book/data/backup/backup_zip.dart'
     hide backupManifestEntry;
 import 'package:mission_book/data/backup/backup_manifest.dart';
-import 'package:mission_book/data/backup/backup_schema.dart';
+
 import 'package:mission_book/data/local/database_schema_helpers.dart';
 import '../support/local_resources_fake.dart';
 import 'package:mission_book/data/local/app_database.dart';
@@ -155,46 +155,6 @@ void main() {
           .getSingle())
       .read<int>('n');
 
-  Future<Uint8List> v2Archive({required bool includeInbox}) async {
-    final tables = <String, Object?>{};
-    for (final table in source.allTables) {
-      final name = table.actualTableName;
-      if (!includeInbox && name == proactiveInboxTableName) continue;
-      tables[name] = (await source
-              .customSelect('SELECT * FROM "$name"')
-              .get())
-          .map((row) => row.data)
-          .where((row) => row['attachment_storage_key'] == null)
-          .toList();
-      if (name == 'operation_receipts') {
-        (tables[name] as List<Map<String, Object?>>).removeWhere(
-          (row) => row['kind'] == 'missionExecutionArchive',
-        );
-      }
-    }
-    final manifest = {
-      'format': 'mission-book-backup',
-      'formatVersion': backupFormatVersion,
-      'databaseVersion': source.schemaVersion,
-      'databaseFormat': 'json',
-      'schemaFingerprint': await schemaFingerprint(source),
-      'exportedAt': '2026-12-08T00:00:00.000Z',
-      'attachments': <String>[],
-      'resources': <String>[],
-    };
-    final archive = Archive();
-    for (final entry in {
-      backupManifestEntry: jsonEncode(manifest),
-      backupDatabaseEntry: jsonEncode({
-        'schemaVersion': source.schemaVersion,
-        'tables': tables,
-      }),
-    }.entries) {
-      final bytes = utf8.encode(entry.value);
-      archive.addFile(ArchiveFile(entry.key, bytes.length, bytes));
-    }
-    return Uint8List.fromList(ZipEncoder().encode(archive));
-  }
 
   setUp(() async {
     source = AppDatabase(executor: NativeDatabase.memory());
@@ -594,143 +554,6 @@ void main() {
     return Uint8List.fromList(ZipEncoder().encode(changed));
   }
 
-  test('v19 备份恢复时把 forgotten 行升级为墓碑，不把旧正文带回', () async {
-    const legacyContent = '旧备份里仍保留的正文  ';
-    final legacyFingerprint = await restoreSchemaFingerprint(source, 19);
-    final legacy = modifyZip(
-      manifest: (m) {
-        m['databaseVersion'] = 19;
-        m['schemaFingerprint'] = legacyFingerprint;
-      },
-      database: (d) {
-        d['schemaVersion'] = 19;
-        final tables = d['tables'] as Map;
-        for (final raw in tables['memory_items'] as List) {
-          final row = raw as Map<String, Object?>;
-          row.remove('content_hash');
-          if (row['id'] == 'memory') {
-            row['forgotten'] = 1;
-            row['user_edited'] = 1;
-            row['content'] = legacyContent;
-          }
-        }
-        (tables['memory_versions'] as List).add({
-          'id': 'legacy-version',
-          'item_id': 'memory',
-          'change_kind': 'forget',
-          'before_json': jsonEncode({'content': legacyContent}),
-          'after_json': jsonEncode({'content': legacyContent}),
-          'reason': 'user_forgot',
-          'operation_id': null,
-          'actor': 'user',
-          'created_at': 1,
-        });
-        (tables['memory_episodes'] as List).add({
-          'item_id': 'memory',
-          'source_refs_json': '["conversation:session:0"]',
-        });
-        (tables['memory_procedures'] as List).add({
-          'item_id': 'memory',
-          'steps_json': '["旧步骤"]',
-          'trigger_context': '旧触发',
-          'source_refs_json': '[]',
-        });
-        (tables['operation_receipts'] as List).addAll([
-          {
-            'id': 'legacy-selection',
-            'kind': 'memory_selection',
-            'fingerprint': 'legacy',
-            'entity_id': 'conversation',
-            'result_json': jsonEncode({
-              'selectionId': 'legacy-selection',
-              'items': [
-                {'itemId': '1', 'id': 'memory', 'content': legacyContent},
-                {'itemId': '2', 'id': 'keep', 'content': '保留的正文'},
-              ],
-            }),
-            'created_at': 1,
-          },
-          {
-            'id': 'legacy-save',
-            'kind': 'memory_save',
-            'fingerprint': 'legacy',
-            'entity_id': 'memory',
-            'result_json': jsonEncode({'previousContent': legacyContent}),
-            'created_at': 1,
-          },
-        ]);
-      },
-    );
-    final preview = await importer.prepareRestore(legacy);
-    await importer.restore(preview, {
-      BackupSection.business,
-      BackupSection.assistant,
-    });
-    final restored = (await target.select(target.memoryItems).get()).single;
-    expect(restored.forgotten, true);
-    expect(restored.content, isEmpty);
-    expect(restored.contentHash, memoryContentHash(legacyContent));
-    expect(await target.select(target.memoryVersions).get(), isEmpty);
-    expect(await target.select(target.memoryEpisodes).get(), isEmpty);
-    expect(await target.select(target.memoryProcedures).get(), isEmpty);
-    final receipts = {
-      for (final row in await target.select(target.operationReceipts).get())
-        row.id: row,
-    };
-    expect(receipts.keys, containsAll(['legacy-selection', 'legacy-save']));
-    expect(
-      receipts['legacy-save']!.resultJson,
-      jsonEncode(forgottenSaveReceipt('memory')),
-    );
-    expect(
-      (jsonDecode(receipts['legacy-selection']!.resultJson) as Map)['items']
-          as List,
-      [
-        {'itemId': '2', 'id': 'keep', 'content': '保留的正文'},
-      ],
-    );
-    expect(
-      receipts.values.map((row) => row.resultJson).join(),
-      isNot(contains(legacyContent)),
-    );
-    // 升级后的恢复仍要落成当前结构，后续导出不会再把正文带出。
-    expect(await targetMissions.findAllDetails(), hasLength(2));
-  });
-
-  test('v19 结构指纹与旧导出算法逐字一致', () async {
-    // 用 v19 导出时的原始拼接口径重算，防止重构指纹函数时悄悄改变旧备份兼容性。
-    final tables = [
-      for (final table in source.allTables)
-        if (table.actualTableName != proactiveInboxTableName)
-          '${table.actualTableName}(${table.$columns.map((column) => column.$name).where((name) => !(table.actualTableName == 'memory_items' && name == 'content_hash')).toList()..sort()})',
-    ]..sort();
-    final objects = await source
-        .customSelect(
-          "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('index','trigger') ORDER BY type,name",
-        )
-        .get();
-    final expected = sha256
-        .convert(
-          utf8.encode(
-            jsonEncode({
-              'version': 19,
-              'tables': tables,
-              // v19 没有 v20 新增的墓碑索引，也没有 v21 的本机队列索引。
-              'objects': [
-                for (final row in objects)
-                  if (row.read<String>('name') != 'memory_items_tombstone' &&
-                      !proactiveInboxObjectNames.contains(
-                        row.read<String>('name'),
-                      ))
-                    '${row.read<String>('type')}:${row.read<String>('name')}',
-              ],
-            }),
-          ),
-        )
-        .toString();
-    expect(await restoreSchemaFingerprint(source, 19), expected);
-    expect(await schemaFingerprint(source), isNot(expected));
-  });
 
   test('数据不满足当前约束时在准备阶段拒绝，目标零写入且不新增附件', () async {
     final broken = modifyZip(
@@ -806,7 +629,7 @@ void main() {
     // archive 对 UNIX 链接条目会在 decodeBytes 内立即 readBytes，
     // 因此必须只读中央目录就拒绝，不能等解码后再看 symbolicLink。
     final linked = _asSymlink(zip, 'manifest.json');
-    expect(() => decodeBackupArchive(linked), throwsA(isA<FormatException>()));
+    expect(() => readBackupZipEntries(linked), throwsA(isA<FormatException>()));
     await expectLater(
       importer.prepareRestore(linked),
       throwsA(isA<FormatException>()),
@@ -892,49 +715,5 @@ void main() {
     expect(await inboxCount(target), 0);
   });
 
-  test('v20 备份按排除本机队列的期望指纹恢复', () async {
-    final v20Fingerprint = await restoreSchemaFingerprint(source, 20);
-    final bytes = modifyZip(
-      manifest: (m) {
-        m['databaseVersion'] = 20;
-        m['schemaFingerprint'] = v20Fingerprint;
-      },
-      database: (d) => d['schemaVersion'] = 20,
-    );
-    final preview = await importer.prepareRestore(bytes);
-    await importer.restore(preview, {
-      BackupSection.business,
-      BackupSection.assistant,
-    });
-    expect(await targetMissions.findAllDetails(), hasLength(2));
-  });
 
-  test('v2 旧包允许缺少或包含本机队列，恢复后均清空', () async {
-    await seedInbox(target, 'local');
-    final without = await v2Archive(includeInbox: false);
-    final preview = await importer.prepareRestore(without);
-    await importer.restore(preview, preview.replaceable);
-    expect(await targetMissions.findAllDetails(), hasLength(2));
-    expect(await inboxCount(target), 0);
-
-    await seedInbox(source, 'source-inbox');
-    await seedInbox(target, 'local-again');
-    final withInbox = await v2Archive(includeInbox: true);
-    final second = await importer.prepareRestore(withInbox);
-    await importer.restore(second, second.replaceable);
-    expect(await inboxCount(target), 0);
-  });
-
-  test('v20 行升级不改动数据，未知版本被拒绝', () {
-    final rows = <String, List<Map<String, Object?>>>{
-      'missions': [
-        {'id': 'm', 'title': '任务'},
-      ],
-    };
-    upgradeBackupRows(rows, 20);
-    expect(rows['missions'], [
-      {'id': 'm', 'title': '任务'},
-    ]);
-    expect(() => upgradeBackupRows(rows, 18), throwsFormatException);
-  });
 }

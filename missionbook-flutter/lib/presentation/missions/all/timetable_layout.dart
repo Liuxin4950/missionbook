@@ -11,7 +11,6 @@ import '../../../domain/rules/execution_event_rules.dart';
 import '../../widgets/app_sheets.dart';
 import '../shared/mission_display_widgets.dart';
 
-/// 日时间轴和整周课表共用真实冲突明细，包括被筛选隐藏的另一项任务。
 Future<void> showTimetableConflicts(
   BuildContext context, {
   required List<({DateTime day, TimetableDay layout})> days,
@@ -80,7 +79,6 @@ String timetableClock(double minute) {
       '${(value % 60).toString().padLeft(2, '0')}';
 }
 
-/// 所选日期内的占位，不改变任务阶段或保存任何执行事实。
 class TimetableSlot {
   TimetableSlot(
     this.detail,
@@ -96,7 +94,6 @@ class TimetableSlot {
   final double end;
   final bool continuesBefore; // 真实起点在前一天，当前只显示续入部分。
   final bool continuesAfter; // 真实终点在后一天。
-  // false：固定任务的计划时段；true：自选任务按执行记录绘制的实际区间。
   final bool actual;
   int column = 0;
   int columns = 1;
@@ -108,7 +105,6 @@ class TimetableSlot {
       '${timetableClock(start)}–${timetableClock(end)}'
       '${continuesBefore ? ' · 接前日' : ''}${continuesAfter ? ' · 续次日' : ''}';
 
-  // 多个冲突区间取并集，三项同时重叠时不重复累计分钟。
   double get conflictMinutes {
     if (conflicts.isEmpty) return 0;
     final sorted = [...conflicts]..sort((a, b) => a.start.compareTo(b.start));
@@ -128,7 +124,6 @@ class TimetableSlot {
   }
 }
 
-/// 两个任务在当前日期内实际重叠的计划区间。
 class TimetableConflict {
   const TimetableConflict(this.first, this.second, this.start, this.end);
   final TimetableSlot first;
@@ -137,11 +132,6 @@ class TimetableConflict {
   final double end;
 }
 
-/// 时间轴的显示窗口（相对所选日期零点的分钟数）。
-///
-/// 内容前后各留一刻钟，向外取整到半点；至少保留 [minWindow] 分钟上下文。
-/// 窗口始终覆盖所有可见时段，不压缩任务之间的真实时间距离。
-/// 没有任何占位时回退到默认的 8:00–18:00。
 ({double start, double end}) timetableWindow(
   Iterable<TimetableSlot> slots, {
   double? nowMinute,
@@ -158,7 +148,6 @@ class TimetableConflict {
   }
   var start = math.max(0.0, ((lowest - 15) / 30).floor() * 30.0);
   var end = math.min(1440.0, ((highest + 15) / 30).ceil() * 30.0);
-  // 内容太少时按半小时向两侧补齐；贴近一天两端就只向另一侧扩。
   while (end - start < minWindow && (start > 0 || end < 1440)) {
     if (start > 0) start -= 30;
     if (end - start < minWindow && end < 1440) end += 30;
@@ -166,8 +155,6 @@ class TimetableConflict {
   return (start: start, end: end);
 }
 
-/// 自选任务的已知执行区间：从 START 到 END（未结束则到 now）。
-/// 没有执行记录或仍在等待 now 时返回 null，这类任务不上图、只在列表阅读。
 ({DateTime from, DateTime until})? _actualSpan(
   ScheduledMission detail,
   DateTime? now,
@@ -178,7 +165,6 @@ class TimetableConflict {
   if (now == null && detail.events.last.type != ExecutionEventType.end) {
     return null;
   }
-  // 与专注时长复用同一起点和上界；固定任务不会因迟到 START 延后整个区间。
   final times = calculateExecutionTimes(
     detail.events,
     now ?? from,
@@ -203,8 +189,6 @@ class TimetableConflict {
         );
 }
 
-/// 判断展示区间是否覆盖日历范围；不逐日枚举长时间运行的任务。
-/// [from] 包含，[until] 不包含，二者以日历字段表达北京时间日期。
 bool timetableOverlapsRange(
   MissionDetail detail,
   DateTime from,
@@ -237,7 +221,6 @@ String timetableDateKey(DateTime day) =>
     '${day.month.toString().padLeft(2, '0')}-'
     '${day.day.toString().padLeft(2, '0')}';
 
-/// 全部日期分组同时包含计划列表日期和图上区间覆盖的日期，跨日事实不会失联。
 Iterable<String> timetableDateKeys(MissionDetail detail, DateTime now) sync* {
   final span = _displaySpan(_scheduled(detail), now);
   if (detail.schedule.fixedStartAt == null || span == null) {
@@ -245,7 +228,6 @@ Iterable<String> timetableDateKeys(MissionDetail detail, DateTime now) sync* {
   }
   if (span == null) return;
   final from = timetableNow(span.from);
-  // 半开区间：刚好在次日 00:00 结束，不多建次日分组。
   final until = timetableNow(
     span.until.isAfter(span.from)
         ? span.until.subtract(const Duration(microseconds: 1))
@@ -261,7 +243,6 @@ Iterable<String> timetableDateKeys(MissionDetail detail, DateTime now) sync* {
   }
 }
 
-/// 当日完整计划用于检测冲突，筛选后的任务单独分配显示列。
 class TimetableDay {
   const TimetableDay(this.slots, this.allSlots, this.conflicts);
   final List<TimetableSlot> slots;
@@ -292,7 +273,6 @@ class TimetableDay {
     );
   }
 
-  /// 今天页已有排期投影，可直接复用时间轴，无需逐项重查完整详情。
   factory TimetableDay.fromScheduled(
     List<ScheduledMission> records,
     DateTime day, {
@@ -311,7 +291,6 @@ class TimetableDay {
       final from = detail.schedule.fixedStartAt;
       final spanFrom = span.from;
       final spanUntil = span.until;
-      // 半开区间：前项恰好结束、后项恰好开始不算冲突。
       if (!spanFrom.isBefore(end) ||
           (spanUntil == spanFrom
               ? spanFrom.isBefore(start)
@@ -351,8 +330,6 @@ class TimetableDay {
         conflicts.add(conflict);
       }
     }
-    // 计划与实际区间一起排布显示列，谁也不遮住谁；
-    // “计划时间冲突”仍只统计固定任务的计划时段。
     final shown =
         [
           ...all.where((slot) => visible?.call(slot.detail) ?? true),
@@ -363,7 +340,6 @@ class TimetableDay {
         });
     var group = <TimetableSlot>[];
     var groupEnd = 0.0;
-    // 短条为了容纳标题会增高；只在显示列排布中预留高度，不改变真实冲突区间。
     double displayEnd(TimetableSlot slot) =>
         math.max(slot.end, slot.start + minimumDisplayMinutes);
     void placeGroup() {
@@ -429,7 +405,6 @@ class WeekTimetableDay {
   bool get supported => date.year >= 1 && date.year <= 9999;
 }
 
-/// 七天使用同一个任务快照；先收窄区间，再逐日裁切，隐藏任务仍参与冲突检测。
 class TimetableWeek {
   TimetableWeek.build(
     List<MissionDetail> records,
@@ -466,8 +441,6 @@ class TimetableWeek {
   late final List<WeekTimetableDay> days;
 }
 
-/// 同一天的重叠安排合并成可展开入口；不把窄列再拆成无法阅读的子列。
-/// 分组只影响呈现，真实冲突仍由 TimetableDay 判断，实际执行不冒充计划冲突。
 class WeekTimetableBlock {
   WeekTimetableBlock(this.slots);
   final List<TimetableSlot> slots;

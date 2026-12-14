@@ -12,7 +12,6 @@ import '../../../domain/entities/mission_entities.dart';
 import '../../missions/shared/mission_display_widgets.dart';
 import '../../widgets/app_expansion.dart';
 
-/// 一份真实计划的预览、逐项修改与保存结果；窄屏沿阅读顺序纵向排列。
 class AssistantScheduleCard extends StatelessWidget {
   const AssistantScheduleCard({
     super.key,
@@ -41,13 +40,17 @@ class AssistantScheduleCard extends StatelessWidget {
             final index = items.indexWhere(
               (item) => item['itemId'] == row['itemId'],
             );
-            if (index < 0) return '这项安排已移除';
+            if (index < 0) {
+              return '这项安排已移除';
+            }
             items[index] = updated;
             final error = controller.updateProposal(operation.callId, {
               ...operation.input,
               'items': items,
             });
-            if (error != null) return error;
+            if (error != null) {
+              return error;
+            }
             return controller.refreshPlanPreview(operation.callId);
           },
         ),
@@ -157,13 +160,17 @@ class AssistantScheduleCard extends StatelessWidget {
                   vertical: AppMetrics.spaceXs,
                 ),
                 decoration: BoxDecoration(
-                  color: failed ? context.appColors.errorSoft : context.appColors.primarySoft,
+                  color: failed
+                      ? context.appColors.errorSoft
+                      : context.appColors.primarySoft,
                   borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
                 ),
                 child: Text(
                   status,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: failed ? context.appColors.error : context.appColors.primary,
+                    color: failed
+                        ? context.appColors.error
+                        : context.appColors.primary,
                   ),
                 ),
               ),
@@ -381,9 +388,9 @@ class AssistantScheduleCard extends StatelessWidget {
           const SizedBox(height: AppMetrics.spaceXs),
           Text(
             '原因：$skipReason',
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: context.appColors.textSecondary),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: context.appColors.textSecondary,
+            ),
           ),
         ],
         if (location != null && location.trim().isNotEmpty) ...[
@@ -503,9 +510,9 @@ class AssistantScheduleCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
               child: Text(
                 '原安排：${before.schedule.scheduledDate} · ${oldLocal == null ? '自选时间' : '${_two(oldLocal.hour)}:${_two(oldLocal.minute)}'} · ${before.schedule.plannedDurationMinutes} 分钟',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: context.appColors.textSecondary),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.appColors.textSecondary,
+                ),
               ),
             ),
           if (item['steps'] is List && (item['steps'] as List).isNotEmpty)
@@ -551,9 +558,9 @@ class AssistantScheduleCard extends StatelessWidget {
                 ),
                 child: Text(
                   conflict.message,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: context.appColors.warning),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.warning,
+                  ),
                 ),
               ),
           if (saved[id]?['missionId'] is String)
@@ -604,8 +611,12 @@ class AssistantScheduleCard extends StatelessWidget {
       '${basis['windowStartDate']} 至 ${basis['windowEndDate']}',
       review > 0 ? '依据评价 $review 条' : '未使用任务评价（依据目标与当前任务事实）',
     ];
-    if (missing > 0) parts.add('$missing 条已结束任务暂无评价');
-    if (stale > 0) parts.add('$stale 条评价已过期，未采用');
+    if (missing > 0) {
+      parts.add('$missing 条已结束任务暂无评价');
+    }
+    if (stale > 0) {
+      parts.add('$stale 条评价已过期，未采用');
+    }
     return parts.join(' · ');
   }
 }
@@ -658,7 +669,9 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
   }
 
   Future<void> _save() async {
-    if (!_form.currentState!.validate() || _saving) return;
+    if (!_form.currentState!.validate() || _saving) {
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -690,7 +703,9 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
       input.remove('fixedStartLocal');
     }
     final error = await widget.onSave(input);
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     if (error == null) {
       Navigator.pop(context);
     } else {

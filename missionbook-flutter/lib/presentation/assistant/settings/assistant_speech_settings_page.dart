@@ -5,6 +5,7 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../application/platform/speech_model_store.dart';
+import '../../../application/platform/platform_ports.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
@@ -294,7 +295,8 @@ class OfflineSpeechModelSection extends StatefulWidget {
 }
 
 class _OfflineSpeechModelSectionState extends State<OfflineSpeechModelSection> {
-  late final _store = widget.store ?? createSpeechModelStore();
+  late final SpeechModelStore _store =
+      widget.store ?? PlatformPortsScope.of(context).speechModels;
   bool _checking = true;
   bool _installed = false;
   bool _downloading = false;

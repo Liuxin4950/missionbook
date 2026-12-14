@@ -103,8 +103,7 @@ class _AssistantToolQueries {
     final result = await _tools._unifiedReader.planningReview(
       goalId: goalId,
       nodeId:
-          (input['nodeId'] as String?) ??
-          (matchesScope ? scope.nodeId : null),
+          (input['nodeId'] as String?) ?? (matchesScope ? scope.nodeId : null),
       windowStartDate:
           (input['windowStartDate'] as String?) ??
           (matchesScope ? scope.windowStartDate : null),

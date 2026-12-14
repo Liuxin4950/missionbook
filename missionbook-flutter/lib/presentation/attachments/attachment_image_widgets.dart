@@ -114,7 +114,7 @@ class AttachmentImageStatus extends StatelessWidget {
                   ),
                   const SizedBox(height: AppMetrics.spaceSm),
                   Text(
-                    '图片无法显示：$name。内容仍然保留。',
+                    '图片无法显示：$name',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
@@ -228,13 +228,7 @@ class AttachmentImagePreview extends StatelessWidget {
                       ),
                     ),
                   ),
-                  Padding(
-                    padding: EdgeInsets.all(AppMetrics.spaceXl),
-                    child: Text(
-                      '双指缩放 · 拖动查看',
-                      style: TextStyle(color: colors.textSecondary),
-                    ),
-                  ),
+
                 ],
               ),
             ),

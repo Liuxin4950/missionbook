@@ -9,10 +9,6 @@ import '../../core/theme/colors.dart';
 import '../../domain/entities/app_usage.dart';
 import 'schedule_section.dart' show todaySectionInset;
 
-/// 平板右栏的屏幕使用摘要：只读本机使用记录，按所选日期读取 24 小时分布。
-///
-/// 卡片刻意不进入执行事实或数据库；未开启感知、读取失败和空数据都有独立提示，
-/// 不把读取失败当成零使用。
 class TodayUsageCard extends StatefulWidget {
   const TodayUsageCard({
     super.key,
@@ -55,7 +51,6 @@ class _TodayUsageCardState extends State<TodayUsageCard>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 在其它应用停留后回到本页时，今天的时长和当前段都已变化。
     if (state == AppLifecycleState.resumed) unawaited(_load());
   }
 
@@ -232,7 +227,6 @@ class _TodayUsageCardState extends State<TodayUsageCard>
   );
 }
 
-/// 24 小时应用使用柱；没有记录的小时保留浅色轨道，图表不虚构时长。
 class _HourlyUsageBars extends StatelessWidget {
   const _HourlyUsageBars({
     required this.items,

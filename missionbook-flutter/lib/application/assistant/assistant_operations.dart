@@ -1,16 +1,16 @@
 part of 'assistant_controller.dart';
 
-/// 助手控制器的独立职责；状态和生命周期由主控制器持有。
 class _AssistantOperations {
   _AssistantOperations(this._controller);
   final AssistantController _controller;
 
-  /// 同一调用只允许一个核对在途；重复点击或双入口并发时不再重复查询与追加回执。
   final _resolvingOutcomes = <String>{};
 
   bool _hasHistorySource(Map<String, Object?> input) {
     final statement = (input['statement'] as String?)?.trim() ?? '';
-    if (statement.isEmpty) return false;
+    if (statement.isEmpty) {
+      return false;
+    }
     return _controller._session?.transcript.whereType<UserMessage>().any(
           (message) => message.text.contains(statement),
         ) ??
@@ -19,12 +19,14 @@ class _AssistantOperations {
 
   Future<void> resolveUnknownOutcome(String callId) async {
     final session = _controller._requireSession();
-    // 第二次点击在第一条核对完成前直接返回，避免重复追加恢复消息与回执。
-    if (!_resolvingOutcomes.add(callId)) return;
+    if (!_resolvingOutcomes.add(callId)) {
+      return;
+    }
     try {
       final operation = _controller._operations[callId];
-      // 进入执行前重新读取：排队期间第一条核对可能已移除该未知结果。
-      if (operation == null || session.unknownOutcomes[callId] == null) return;
+      if (operation == null || session.unknownOutcomes[callId] == null) {
+        return;
+      }
       final output = await _controller._tools.recoverOutcome(
         toolName: operation.toolName,
         idempotencyKey: '${session.id}:$callId',
@@ -48,16 +50,18 @@ class _AssistantOperations {
     }
   }
 
-  /// 从 prepare 快照还原固定范围：编辑/确认必须沿用提出时范围，
-  /// 不能信任切换引用后可能被清空的控制器内存态。
   AssistantPlanningScope? _snapshotScope(_PendingAuthorization pending) {
     final raw = pending.prepared.snapshot['planningScope'];
-    if (raw is! Map) return null;
+    if (raw is! Map) {
+      return null;
+    }
     final goalId = raw['goalId'];
     final start = raw['windowStartDate'];
     final end = raw['windowEndDate'];
     final timeZone = raw['timeZone'];
-    if (goalId is! String || start is! String || end is! String ||
+    if (goalId is! String ||
+        start is! String ||
+        end is! String ||
         timeZone is! String) {
       return null;
     }
@@ -77,8 +81,9 @@ class _AssistantOperations {
 
   Map<String, MissionDetail> _snapshotOriginals(_PendingAuthorization pending) {
     final plan = pending.prepared.snapshot['planOriginals'];
-    if (plan is Map<String, MissionDetail>) return plan;
-    // 单任务工具按快照 detail 提供原任务，供窗口/归属复核使用。
+    if (plan is Map<String, MissionDetail>) {
+      return plan;
+    }
     final detail = pending.prepared.snapshot['detail'];
     if (detail is MissionDetail) {
       return {detail.mission.id: detail};
@@ -86,13 +91,15 @@ class _AssistantOperations {
     return const {};
   }
 
-  /// 编辑后内容已变，计划身份必须随内容重算，不能让同一 id 对应两段内容。
   void _refreshPlanIdentity(_PendingAuthorization pending) {
     final scope = _snapshotScope(pending);
     final basis = pending.prepared.snapshot['planningBasis'];
-    if (scope == null || basis is! Map) return;
+    if (scope == null || basis is! Map) {
+      return;
+    }
     final versions = {
-      for (final entry in (basis['analysisVersions'] as Map? ?? const {}).entries)
+      for (final entry
+          in (basis['analysisVersions'] as Map? ?? const {}).entries)
         if (entry.value is int) '${entry.key}': entry.value as int,
     };
     pending.prepared.snapshot['planOperationId'] =
@@ -107,7 +114,9 @@ class _AssistantOperations {
 
   String? updateProposal(String callId, Map<String, Object?> input) {
     final pending = _controller._pending[callId];
-    if (pending == null || pending.decided) return '这份提案已失效，请重新检查';
+    if (pending == null || pending.decided) {
+      return '这份提案已失效，请重新检查';
+    }
     if (pending.operation.toolName == 'completeHistory' &&
         !_hasHistorySource(input)) {
       return '补记依据必须来自本会话的用户原话';
@@ -135,13 +144,21 @@ class _AssistantOperations {
         ))
           item['itemId']: item,
       };
-      if (input['items'] is! List) return '计划条目格式无效';
+      if (input['items'] is! List) {
+        return '计划条目格式无效';
+      }
       for (final value in input['items'] as List) {
-        if (value is! Map) return '计划条目格式无效';
+        if (value is! Map) {
+          return '计划条目格式无效';
+        }
         final old = oldItems[value['itemId']];
-        if (old == null) return '不能在编辑时增加未确认的条目，请重新提出计划';
+        if (old == null) {
+          return '不能在编辑时增加未确认的条目，请重新提出计划';
+        }
         for (final field in ['kind', 'missionId', 'goalId', 'goalNodeId']) {
-          if (value[field] != old[field]) return '不能在编辑时更换任务或归属';
+          if (value[field] != old[field]) {
+            return '不能在编辑时更换任务或归属';
+          }
         }
         if ((old['kind'] == 'RESCHEDULE' || old['kind'] == 'SKIP') &&
             value['title'] != old['title']) {
@@ -149,8 +166,6 @@ class _AssistantOperations {
         }
       }
     }
-    // createMission 先按快照范围填充空 goalId/goalNodeId，避免编辑清空后被
-    // 通用“更换对象”检查拒绝或提交写 null；显式其他目标仍由校验拒绝。
     if (pending.operation.toolName == 'createMission') {
       final scope = _snapshotScope(pending) ?? _controller.planningScope;
       if (scope != null) {
@@ -173,7 +188,9 @@ class _AssistantOperations {
       planningScope: _snapshotScope(pending) ?? _controller.planningScope,
       originals: _snapshotOriginals(pending),
     );
-    if (validation != null) return validation;
+    if (validation != null) {
+      return validation;
+    }
     pending.prepared.input = Map<String, Object?>.unmodifiable(input);
     pending.operation.input = pending.prepared.input;
     if (pending.operation.toolName == 'planMissions') {
@@ -184,10 +201,11 @@ class _AssistantOperations {
     return null;
   }
 
-  /// 用户编辑后检查当前排期；旧检查返回时不能覆盖后来的一份预览。
   Future<String?> refreshPlanPreview(String callId) async {
     final pending = _controller._pending[callId];
-    if (pending == null || pending.decided) return '这份计划已失效';
+    if (pending == null || pending.decided) {
+      return '这份计划已失效';
+    }
     final operation = pending.operation;
     final input = pending.prepared.input;
     operation
@@ -216,7 +234,9 @@ class _AssistantOperations {
 
   String? confirmProposal(String callId) {
     final pending = _controller._pending[callId];
-    if (pending == null || pending.decided) return '这份提案已失效，请重新检查';
+    if (pending == null || pending.decided) {
+      return '这份提案已失效，请重新检查';
+    }
     if (pending.proactive) {
       pending.decided = true;
       pending.operation.status = AssistantOperationStatus.running;
@@ -240,7 +260,9 @@ class _AssistantOperations {
       planningScope: _snapshotScope(pending) ?? _controller.planningScope,
       originals: _snapshotOriginals(pending),
     );
-    if (validation != null) return validation;
+    if (validation != null) {
+      return validation;
+    }
     pending.decided = true;
     pending.operation.status = AssistantOperationStatus.running;
     pending.completer.complete(
@@ -250,7 +272,6 @@ class _AssistantOperations {
     return null;
   }
 
-  /// 注册主动计划确认卡；执行不依赖 Agent loop。
   void registerProactivePlan(
     PreparedToolCall prepared,
     AssistantOperation operation,
@@ -265,9 +286,7 @@ class _AssistantOperations {
     _controller._operations[callId] = operation;
     operation
       ..input = prepared.input
-      ..targetTitle =
-          prepared.snapshot['targetTitle'] as String? ??
-          prepared.input['title'] as String?
+      ..targetTitle = prepared.snapshot['targetTitle'] as String?
       ..planConflicts =
           prepared.snapshot['planConflicts'] as List<ScheduleConflict>? ??
           const []
@@ -280,7 +299,6 @@ class _AssistantOperations {
       ..status = AssistantOperationStatus.waitingConfirmation;
   }
 
-  /// 直接执行已 prepare 的计划并把真实结果写回会话，不重放模型轮次。
   Future<void> _executeProactivePlan(_PendingAuthorization pending) async {
     final operation = pending.operation;
     final callId = operation.callId;
@@ -304,19 +322,11 @@ class _AssistantOperations {
         errorCode: error.code,
       );
     } catch (error) {
-      final message = userErrorMessage(
-        error,
-        fallback: '计划执行失败，请重试',
-      );
+      final message = userErrorMessage(error, fallback: '计划执行失败，请重试');
       operation
         ..error = message
         ..status = AssistantOperationStatus.failed;
-      await _appendProactiveResult(
-        sessionId,
-        callId,
-        message,
-        isError: true,
-      );
+      await _appendProactiveResult(sessionId, callId, message, isError: true);
     }
     if (output != null) {
       operation
@@ -344,7 +354,9 @@ class _AssistantOperations {
     required bool isError,
     String? errorCode,
   }) async {
-    if (sessionId == null) return;
+    if (sessionId == null) {
+      return;
+    }
     try {
       await _controller._sessions.appendToolResultToSession(
         sessionId,
@@ -363,7 +375,9 @@ class _AssistantOperations {
 
   void cancelProposal(String callId) {
     final pending = _controller._pending[callId];
-    if (pending == null || pending.decided) return;
+    if (pending == null || pending.decided) {
+      return;
+    }
     pending.decided = true;
     pending.operation.status = AssistantOperationStatus.cancelled;
     if (!pending.completer.isCompleted) {
@@ -404,7 +418,6 @@ class _AssistantOperations {
       final userMessage = _controller._session?.transcript
           .whereType<UserMessage>()
           .lastOrNull;
-      // UserMessage.text 会合并文本附件，授权依据只接受用户输入的正文块。
       final userText =
           userMessage?.content
               .whereType<TextBlock>()
@@ -467,8 +480,6 @@ class _AssistantOperations {
             prepared.snapshot['planningBasis'] as Map<String, Object?>?
         ..planPreviewReady = true;
     }
-    // PLAN 是待用户决定的方案；完全权限只自动放行已委托的 EXECUTE。
-    // 引文校验固定事实来源，语义判断仍由模型负责，不能把来源校验当成意图证明。
     final planOnly =
         toolName == 'planMissions' && prepared.input['intent'] != 'EXECUTE';
     if (!planOnly &&
@@ -489,7 +500,6 @@ class _AssistantOperations {
       if (!pending.decided) {
         pending.operation.status = AssistantOperationStatus.cancelled;
       }
-      // 取消只结束了 wait；等待方仍需拿到明确结果，不能留下永久悬挂的 Future。
       if (!pending.completer.isCompleted) {
         pending.completer.complete(const ToolDecision.deny('已取消'));
       }
@@ -497,14 +507,15 @@ class _AssistantOperations {
     }
   }
 
-  /// 测试用：等待确认中的决策 Future，验证取消后等待方不会悬挂。
   @visibleForTesting
   Future<ToolDecision>? pendingDecision(String callId) =>
       _controller._pending[callId]?.completer.future;
 
   PreparedToolCall _resolveCall(String callId) {
     final prepared = _controller._preparedCalls[callId];
-    if (prepared == null) throw StateError('找不到这次操作的固定提案');
+    if (prepared == null) {
+      throw StateError('找不到这次操作的固定提案');
+    }
     return prepared;
   }
 
@@ -530,7 +541,9 @@ class _AssistantOperations {
         }
       } else if (message is ToolResultMessage) {
         final operation = _controller._operations[message.toolCallId];
-        if (operation == null) continue;
+        if (operation == null) {
+          continue;
+        }
         final resolved =
             _controller._session?.resolvedOutcomes[message.toolCallId];
         operation.output = resolved?.text ?? message.text;
@@ -543,7 +556,7 @@ class _AssistantOperations {
             final decoded = jsonDecode(operation.output ?? '');
             resultBlocked = decoded is Map && decoded['status'] == 'blocked';
           } on FormatException {
-            // 文本结果不含结构化业务状态。
+            // 结果不是 JSON，按普通文本处理。
           }
         }
         operation.status = switch (operation.error) {
@@ -559,7 +572,9 @@ class _AssistantOperations {
       }
     }
     for (final entry in _controller._pending.entries) {
-      if (entry.value.decided) continue;
+      if (entry.value.decided) {
+        continue;
+      }
       final operation = _controller._operations[entry.key];
       if (operation != null) {
         operation

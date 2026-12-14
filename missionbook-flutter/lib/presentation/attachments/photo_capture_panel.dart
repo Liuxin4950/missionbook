@@ -656,8 +656,7 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('为「${widget.title}」拍照', style: theme.textTheme.titleSmall),
-          const SizedBox(height: AppMetrics.spaceSm),
-          const Text('照片确认后加入当前草稿，保存后生效。'),
+
           const SizedBox(height: AppMetrics.spaceMd),
           if (_capture != null)
             AspectRatio(

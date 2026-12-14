@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 
-/// 开发模式对话区停靠条：待办、目标、发送队列三段；全空时不占位。
 class DevelopmentDock extends StatelessWidget {
   const DevelopmentDock({
     super.key,

@@ -46,10 +46,7 @@ enum AssistantReplyStyle {
     '聚焦追问',
     '只在影响目标方向、取舍或关键期限的卡点上提问，一次只问最重要的事；能基于已知信息完成的拆解与估时直接给出，不连环追问字段。',
   ),
-  comparative(
-    '对比拍板',
-    '对比少量可行方案的条件、投入与代价并给出明确推荐；已有足够方向时直接推进，不硬凑多余选项。',
-  );
+  comparative('对比拍板', '对比少量可行方案的条件、投入与代价并给出明确推荐；已有足够方向时直接推进，不硬凑多余选项。');
 
   const AssistantReplyStyle(this.label, this.instruction);
   final String label;

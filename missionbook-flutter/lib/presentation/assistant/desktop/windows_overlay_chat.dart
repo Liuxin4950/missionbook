@@ -1,7 +1,6 @@
 part of 'windows_assistant_overlay.dart';
 
 class _WindowsOverlayChat extends StatelessWidget {
-  // 工具栏的绘制尺寸，按钮仍使用共享触控下限。
   static const _toolbarVisualSize = 40.0;
 
   const _WindowsOverlayChat({required this.host});
@@ -232,10 +231,10 @@ class _WindowsOverlayChat extends StatelessWidget {
               bottom: AppMetrics.spaceSm,
               child: KeyedSubtree(
                 key: const Key('windows-overlay-jump-to-latest'),
-                child: _quietAction(
-                  '回到最新消息',
-                  Icons.south_rounded,
-                  host._jumpToLatest,
+                child: _circleAction(
+                  label: '回到最新消息',
+                  icon: Icons.south_rounded,
+                  action: host._jumpToLatest,
                 ),
               ),
             ),
@@ -454,6 +453,7 @@ class _WindowsOverlayChat extends StatelessWidget {
   );
 
   Widget _voice(_Fields voice) {
+    final error = voice['error'] is String ? voice['error'] as String : null;
     final label = voice['starting'] == true
         ? '正在准备麦克风…'
         : voice['listening'] == true
@@ -461,6 +461,10 @@ class _WindowsOverlayChat extends StatelessWidget {
         : voice['busy'] == true
         ? '正在转写…'
         : '语音输入';
+    Future<void> cancel() async {
+      await host._workspace('voiceCancel').catchError((Object _) => null);
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: AppMetrics.spaceSm,
@@ -469,45 +473,28 @@ class _WindowsOverlayChat extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (voice['error'] case final String error)
-            Text(
-              error,
-              style: AppTypography.metadata.copyWith(
-                color: host.context.appColors.error,
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            )
-          else
-            Text(
-              label,
-              style: AppTypography.metadata,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+          Text(
+            error ?? label,
+            style: error == null
+                ? AppTypography.metadata
+                : AppTypography.metadata.copyWith(
+                    color: host.context.appColors.error,
+                  ),
+            maxLines: error == null ? 1 : 3,
+            overflow: TextOverflow.ellipsis,
+          ),
           Wrap(
             alignment: WrapAlignment.end,
             children: [
-              if (voice['error'] is String)
+              if (error != null)
                 TextButton(
                   onPressed: () async {
-                    await host
-                        ._workspace('voiceCancel')
-                        .catchError((Object _) => null);
+                    await cancel();
                     await host._openMain();
                   },
-                  child: Text(
-                    (voice['error'] as String).contains('下载')
-                        ? '去下载模型'
-                        : '去配置语音',
-                  ),
+                  child: Text(error.contains('下载') ? '去下载模型' : '去配置语音'),
                 ),
-              TextButton(
-                onPressed: () => host
-                    ._workspace('voiceCancel')
-                    .catchError((Object _) => null),
-                child: const Text('取消'),
-              ),
+              TextButton(onPressed: cancel, child: const Text('取消')),
               TextButton(
                 onPressed: host._working || voice['busy'] == true
                     ? null
@@ -517,8 +504,8 @@ class _WindowsOverlayChat extends StatelessWidget {
                         );
                         if (!host.mounted) return;
                         final text = _text(result, 'text').trim();
-                        if (result['error'] case final String error) {
-                          host._setError(error);
+                        if (result['error'] case final String failure) {
+                          host._setError(failure);
                         }
                         if (text.isNotEmpty) {
                           final input = host._input.value;
@@ -563,14 +550,14 @@ class _WindowsOverlayChat extends StatelessWidget {
           value.text.trim().isNotEmpty || host._images.isNotEmpty;
       final blockedImages =
           host._images.isNotEmpty && host._snapshot['canUseImages'] == false;
-      final canSend =
+      final canSubmit =
           ready &&
           hasContent &&
           !host._working &&
           !host._busy &&
           !blockedImages &&
-          !host._draftConflict;
-      final canSubmit = canSend && value.composing.isCollapsed;
+          !host._draftConflict &&
+          value.composing.isCollapsed;
       Future<void> send() => host._perform(() async {
         if (!canSubmit) return;
         host._draftTimer?.cancel();
@@ -585,6 +572,10 @@ class _WindowsOverlayChat extends StatelessWidget {
         });
         host._acceptState(_fields(state), replaceDraft: true);
       });
+      void submit() {
+        if (host._input.value.composing.isCollapsed) unawaited(send());
+      }
+
       return Padding(
         padding: const EdgeInsets.fromLTRB(
           AppMetrics.spaceSm,
@@ -604,19 +595,11 @@ class _WindowsOverlayChat extends StatelessWidget {
               child: CallbackShortcuts(
                 bindings: canSubmit
                     ? {
-                        const SingleActivator(LogicalKeyboardKey.enter): () {
-                          if (host._input.value.composing.isCollapsed) {
-                            unawaited(send());
-                          }
-                        },
+                        const SingleActivator(LogicalKeyboardKey.enter): submit,
                         const SingleActivator(
                           LogicalKeyboardKey.enter,
                           control: true,
-                        ): () {
-                          if (host._input.value.composing.isCollapsed) {
-                            unawaited(send());
-                          }
-                        },
+                        ): submit,
                       }
                     : const {},
                 child: TextField(
@@ -650,11 +633,12 @@ class _WindowsOverlayChat extends StatelessWidget {
               ),
             ),
             const SizedBox(width: AppMetrics.spaceXs),
-            _sendAction(
+            _circleAction(
               label: host._running ? '停止生成' : '发送（Enter）',
               icon: host._running
                   ? Icons.stop_rounded
                   : Icons.arrow_upward_rounded,
+              filled: true,
               action: host._working
                   ? null
                   : host._running
@@ -669,85 +653,55 @@ class _WindowsOverlayChat extends StatelessWidget {
     },
   );
 
-  Widget _quietAction(String label, IconData icon, VoidCallback action) =>
-      SizedBox.square(
-        dimension: AppMetrics.touchTargetMin,
-        child: Tooltip(
-          message: label,
-          child: Semantics(
-            label: label,
-            button: true,
-            child: Material(
-              color: Colors.transparent,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: action,
-                child: Center(
-                  child: Container(
-                    width: _toolbarVisualSize,
-                    height: _toolbarVisualSize,
-                    decoration: BoxDecoration(
-                      color: host.context.appColors.surfaceMuted,
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      icon,
-                      size: AppMetrics.iconSm,
-                      color: host.context.appColors.textPrimary,
-                    ),
+  Widget _circleAction({
+    required String label,
+    required IconData icon,
+    required VoidCallback? action,
+    bool filled = false,
+  }) {
+    final colors = host.context.appColors;
+    return SizedBox.square(
+      dimension: AppMetrics.touchTargetMin,
+      child: Tooltip(
+        message: label,
+        child: Semantics(
+          label: label,
+          button: true,
+          enabled: action != null,
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: action,
+              child: Center(
+                child: Container(
+                  width: _toolbarVisualSize,
+                  height: _toolbarVisualSize,
+                  decoration: BoxDecoration(
+                    color: filled
+                        ? (action == null ? colors.disabled : colors.primary)
+                        : colors.surfaceMuted,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    icon,
+                    size: AppMetrics.iconSm,
+                    color: filled
+                        ? (action == null
+                              ? colors.onDisabled
+                              : colors.onPrimary)
+                        : colors.textPrimary,
                   ),
                 ),
               ),
             ),
           ),
         ),
-      );
-
-  Widget _sendAction({
-    required String label,
-    required IconData icon,
-    required VoidCallback? action,
-  }) => SizedBox.square(
-    dimension: AppMetrics.touchTargetMin,
-    child: Tooltip(
-      message: label,
-      child: Semantics(
-        label: label,
-        button: true,
-        enabled: action != null,
-        child: Material(
-          color: Colors.transparent,
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: action,
-            child: Center(
-              child: Container(
-                width: _toolbarVisualSize,
-                height: _toolbarVisualSize,
-                decoration: BoxDecoration(
-                  color: action == null
-                      ? host.context.appColors.disabled
-                      : host.context.appColors.primary,
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  icon,
-                  size: AppMetrics.iconSm,
-                  color: action == null
-                      ? host.context.appColors.onDisabled
-                      : host.context.appColors.onPrimary,
-                ),
-              ),
-            ),
-          ),
-        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _icon(String label, IconData icon, VoidCallback? action) => IconButton(
     tooltip: label,

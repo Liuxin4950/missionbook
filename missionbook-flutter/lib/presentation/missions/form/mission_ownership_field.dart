@@ -5,7 +5,6 @@ import '../../../core/theme/colors.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../core/theme/app_tokens.dart';
 
-/// 任务表单的可选归属；默认独立创建，用户点击后才读取目标和节点供选择。
 class MissionOwnershipField extends StatefulWidget {
   const MissionOwnershipField({
     super.key,
@@ -173,7 +172,6 @@ class _MissionOwnershipFieldState extends State<MissionOwnershipField> {
   );
 }
 
-/// 搜索状态只在弹层内保留，关闭后不会改动表单已有归属。
 class _OwnershipPicker extends StatefulWidget {
   const _OwnershipPicker({required this.service, required this.value});
   final MissionService service;

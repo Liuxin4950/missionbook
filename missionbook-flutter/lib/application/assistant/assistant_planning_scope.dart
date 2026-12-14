@@ -112,12 +112,9 @@ class AssistantPlanningScope {
   static String addDays(String date, int days, String timeZone) {
     final location = tz.getLocation(timeZone);
     final parsed = _parseDate(date);
-    return _ymd(tz.TZDateTime(
-      location,
-      parsed.year,
-      parsed.month,
-      parsed.day + days,
-    ));
+    return _ymd(
+      tz.TZDateTime(location, parsed.year, parsed.month, parsed.day + days),
+    );
   }
 
   static tz.TZDateTime _parseDate(String date) {

@@ -14,7 +14,7 @@ import '../widgets/app_top_bar.dart';
 
 /// 桌面小组件外观编辑器的统一外壳。
 ///
-/// - 宽屏（`>= 620dp` 且高度 `>= 460dp`）：左预览固定、右表单独立滚动，总宽限 1040dp。
+/// - 宽屏（`>= 620dp` 且高度 `>= 460dp`）：左预览固定、右表单独立滚动，总宽按设置页上限放行。
 /// - 窄屏 / 横屏短屏：单页统一滚动（预览可折叠且随页面滚走），彻底释放表单操作空间。
 class WidgetAppearanceEditorScaffold extends StatelessWidget {
   const WidgetAppearanceEditorScaffold({
@@ -58,7 +58,7 @@ class WidgetAppearanceEditorScaffold extends StatelessWidget {
   final WidgetBuilder formBuilder;
   final Widget saveFooter;
 
-  static const _maxWideWidth = 1040.0;
+
   static const _twoColumnMinWidth = 620.0;
   static const _twoColumnMinHeight = 460.0;
 
@@ -67,7 +67,7 @@ class WidgetAppearanceEditorScaffold extends StatelessWidget {
     return Scaffold(
       appBar: AppTopBar(
         title: title,
-        maxContentWidth: _maxWideWidth,
+        maxContentWidth: AppLayout.settingsMaxWidth,
         useDashboardWidthWhenFullScreen: false,
         onBack: onBack,
         canGoBack: canGoBack,
@@ -91,7 +91,13 @@ class WidgetAppearanceEditorScaffold extends StatelessWidget {
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _maxWideWidth),
+            constraints: BoxConstraints(
+              maxWidth: pageContentMaxWidth(
+                context,
+                AppLayout.settingsMaxWidth,
+                useDashboardWidthWhenFullScreen: false,
+              ),
+            ),
             child: _body(context),
           ),
         ),

@@ -211,14 +211,9 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) => Scaffold(
     body: SafeArea(
       bottom: false,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: AppLayout.dashboardMaxWidth,
-          ),
-          child: FutureBuilder<List<Goal>>(
-            future: _goals,
-            builder: (context, snapshot) {
+      child: FutureBuilder<List<Goal>>(
+        future: _goals,
+        builder: (context, snapshot) {
               final waiting =
                   !snapshot.hasData &&
                   snapshot.connectionState != ConnectionState.done;
@@ -363,8 +358,7 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
               );
             },
           ),
-        ),
-      ),
+
     ),
   );
 

@@ -1,6 +1,5 @@
 part of 'assistant_controller.dart';
 
-/// 一次服务保存的结果；目录已生效时也可能带有后续需要处理的提示。
 final class ProviderSaveReceipt {
   const ProviderSaveReceipt({
     required this.providerId,
@@ -11,7 +10,6 @@ final class ProviderSaveReceipt {
   final List<String> warnings;
 }
 
-/// 助手控制器的独立职责；状态和生命周期由主控制器持有。
 class _AssistantConfiguration {
   _AssistantConfiguration(this._controller);
   final AssistantController _controller;
@@ -48,7 +46,6 @@ class _AssistantConfiguration {
   List<AssistantOperation> get operations => _controller.operations;
   bool get needsOutcomeResolution => _controller.needsOutcomeResolution;
 
-  /// 目录是唯一运行来源；停用的服务与模型仍会编译进来，保证历史会话可打开。
   AgentConfiguration get _configuration {
     final base =
         _controller._baseConfiguration ?? AgentConfiguration.deepSeek();
@@ -71,11 +68,15 @@ class _AssistantConfiguration {
     AgentRuntime? runtime;
     try {
       _controller._settings = await _controller._settingsStore.load();
-      if (_controller._closed) return;
+      if (_controller._closed) {
+        return;
+      }
       runtime = _buildRuntime();
       _controller._runtime = runtime;
       await _controller._refreshConversations();
-      if (_controller._closed) return;
+      if (_controller._closed) {
+        return;
+      }
       if (_controller._conversations.isNotEmpty) {
         await _controller._openSession(_controller._conversations.first.id);
       }
@@ -83,7 +84,6 @@ class _AssistantConfiguration {
       _controller._errorMessage = null;
     } catch (error) {
       _controller._initializeFuture = null;
-      // 本次尝试已发布的运行时必须关闭：否则重试会覆盖它，旧模型连接无人回收。
       if (identical(_controller._runtime, runtime)) {
         await runtime?.close();
         _controller._runtime = null;
@@ -110,7 +110,6 @@ class _AssistantConfiguration {
     );
   }
 
-  /// 目录变化后重建运行时；重建前后都保留当前会话，避免用户丢失上下文。
   Future<void> _rebuildRuntime({String? reopenSessionId}) async {
     await _controller._closeSession();
     await _controller._runtime?.close();
@@ -121,10 +120,6 @@ class _AssistantConfiguration {
     }
   }
 
-  /// 一次提交服务、该服务的模型与凭据。
-  ///
-  /// 新 Key 使用独立版本引用，目录提交后才回收不再使用的旧引用。
-  /// 目录写入失败保留旧目录与旧 Key，清除 Key 同样通过目录切换提交。
   Future<ProviderSaveReceipt> saveProvider({
     required ProviderConfig provider,
     required List<ProviderModel> models,
@@ -171,7 +166,6 @@ class _AssistantConfiguration {
       }
     }
 
-    // 删除需显式提交编号；普通的表单缺项仍按停用处理。
     final incoming = {for (final model in models) model.profileId: model};
     final existing = catalog.modelsOfProvider(
       provider.providerId,
@@ -233,7 +227,6 @@ class _AssistantConfiguration {
     try {
       await _controller._settingsStore.saveCatalog(nextCatalog);
     } on Object {
-      // 平台写入可能已提交后才返回异常，先读回，避免清理仍被目录使用的新 Key。
       final AssistantSettings persisted;
       try {
         persisted = await _controller._settingsStore.load();
@@ -278,7 +271,6 @@ class _AssistantConfiguration {
     );
   }
 
-  /// 删除服务和其模型。提交前不清 Key，且保留其他服务共用的凭据。
   Future<ProviderSaveReceipt> deleteProvider(String providerId) =>
       _updateConfiguration(() async {
         final catalog = _controller._settings.catalog;
@@ -373,7 +365,9 @@ class _AssistantConfiguration {
         final settings = _controller._settings;
         final catalog = settings.catalog;
         final model = catalog.modelOfProfile(profileId);
-        if (model == null) throw ArgumentError('不存在模型：$profileId');
+        if (model == null) {
+          throw ArgumentError('不存在模型：$profileId');
+        }
         if (archived) {
           if (catalog.selection.defaultProfileId == profileId) {
             throw StateError('请先把默认模型切换到其他模型，再停用该模型');
@@ -394,7 +388,6 @@ class _AssistantConfiguration {
         await _reloadSettings();
       });
 
-  /// 默认主模型用于新会话，摘要选择同时应用到当前会话。
   Future<void> setDefaultModels({required String? main, String? summary}) =>
       _updateConfiguration(() async {
         final settings = _controller._settings;
@@ -419,13 +412,14 @@ class _AssistantConfiguration {
         await _reloadSettings();
       });
 
-  /// 只切换当前会话使用的模型，不改全局默认。
   Future<void> selectSessionModel(String profileId) =>
       _updateConfiguration(() async {
         final settings = _controller._settings;
         final catalog = settings.catalog;
         final session = _controller._session;
-        if (session == null) throw StateError('请先打开或新建一个会话');
+        if (session == null) {
+          throw StateError('请先打开或新建一个会话');
+        }
         if (!catalog.isSelectable(profileId)) {
           throw StateError('该模型已停用，请选择可用模型');
         }
@@ -437,11 +431,7 @@ class _AssistantConfiguration {
             session.summaryProfileId == summary) {
           return;
         }
-        await session.selectModels(
-          conversation: profileId,
-          // 摘要模型全局统一，未显式选择时跟随新会话默认模型。
-          summary: summary,
-        );
+        await session.selectModels(conversation: profileId, summary: summary);
         await _applyReasoningEffort();
       });
 
@@ -493,12 +483,11 @@ class _AssistantConfiguration {
         _controller._settings = await _controller._settingsStore.load();
       });
 
-  /// 让会话使用模型实际生效的档位：模型声明变更或切换模型后，
-  /// 会话里残留的旧档位会被改回模型提供的档位。
   Future<void> _applyReasoningEffort() async {
     final session = _controller._session;
-    if (session == null) return;
-    // 会话引用的模型已从目录删除：保持会话原样，等用户重新选择模型。
+    if (session == null) {
+      return;
+    }
     if (_controller._settings.catalog.modelOfProfile(session.modelProfileId) ==
         null) {
       return;
@@ -545,7 +534,9 @@ class _AssistantConfiguration {
       await initialize();
     }
     _controller._ensureUsable();
-    if (isRunning) throw StateError('请先结束本轮，再修改助手设置');
+    if (isRunning) {
+      throw StateError('请先结束本轮，再修改助手设置');
+    }
     _controller._configuring = true;
     final done = Completer<void>();
     _controller._configurationDone = done;
@@ -556,7 +547,9 @@ class _AssistantConfiguration {
       _controller._configuring = false;
       _controller._configurationDone = null;
       done.complete();
-      if (!_controller._closed) _controller._notifyListeners();
+      if (!_controller._closed) {
+        _controller._notifyListeners();
+      }
     }
   }
 
@@ -568,7 +561,7 @@ class _AssistantConfiguration {
     _controller._notifyListeners();
   }
 }
-/// 测试用：观察初始化期间构建的运行时，验证失败重试不遗留旧实例。
+
 @visibleForTesting
 AgentRuntime? assistantRuntimeForTesting(AssistantController controller) =>
     controller._runtime;

@@ -8,10 +8,6 @@ import 'package:markdown/markdown.dart' as md;
 import '../../../core/theme/app_tokens.dart';
 import 'assistant_display_widgets.dart';
 
-/// 流程图：模型用 `missionbook-flow` 围栏块给出节点与连线，由宿主校验后原生绘制。
-///
-/// 只接受受限 JSON，不执行模型提供的任何绘图代码；出现环、悬空连线或超限数据时
-/// 整块回退为可选择的原始文本。连线按最长路径分层，同层按声明顺序排列。
 const int assistantFlowMaxNodes = 12;
 const int assistantFlowMaxEdges = 24;
 
@@ -54,10 +50,14 @@ class AssistantFlowData {
   static final _idPattern = RegExp(r'^[A-Za-z0-9_-]{1,16}$');
 
   static AssistantFlowData? tryParse(String raw) {
-    if (raw.length > 4096) return null;
+    if (raw.length > 4096) {
+      return null;
+    }
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded is! Map<String, dynamic>) {
+        return null;
+      }
       final title = decoded['title'];
       if (title != null &&
           (title is! String || title.trim().isEmpty || title.length > 40)) {
@@ -75,7 +75,9 @@ class AssistantFlowData {
       final nodes = <AssistantFlowNode>[];
       final ids = <String>{};
       for (final item in rawNodes) {
-        if (item is! Map<String, dynamic>) return null;
+        if (item is! Map<String, dynamic>) {
+          return null;
+        }
         final id = item['id'];
         final label = item['label'];
         final shape = item['shape'] ?? 'rect';
@@ -94,14 +96,18 @@ class AssistantFlowData {
           'diamond' => AssistantFlowShape.diamond,
           _ => null,
         };
-        if (parsedShape == null) return null;
+        if (parsedShape == null) {
+          return null;
+        }
         nodes.add(
           AssistantFlowNode(id: id, label: label.trim(), shape: parsedShape),
         );
       }
       final edges = <AssistantFlowEdge>[];
       for (final item in rawEdges) {
-        if (item is! Map<String, dynamic>) return null;
+        if (item is! Map<String, dynamic>) {
+          return null;
+        }
         final from = item['from'];
         final to = item['to'];
         final label = item['label'];
@@ -128,7 +134,6 @@ class AssistantFlowData {
         edges: List.unmodifiable(edges),
         title: title is String ? title.trim() : null,
       );
-      // 有环时无法分层，直接回退。
       return assistantFlowLayers(data) == null ? null : data;
     } on FormatException {
       return null;
@@ -136,7 +141,6 @@ class AssistantFlowData {
   }
 }
 
-/// 按最长路径分层；出现环时返回 null。
 List<List<AssistantFlowNode>>? assistantFlowLayers(AssistantFlowData data) {
   final incoming = <String, int>{for (final node in data.nodes) node.id: 0};
   final outgoing = <String, List<String>>{
@@ -158,10 +162,14 @@ List<List<AssistantFlowNode>>? assistantFlowLayers(AssistantFlowData data) {
     for (final next in outgoing[id]!) {
       depth[next] = math.max(depth[next] ?? 0, (depth[id] ?? 0) + 1);
       incoming[next] = incoming[next]! - 1;
-      if (incoming[next] == 0) pending.add(next);
+      if (incoming[next] == 0) {
+        pending.add(next);
+      }
     }
   }
-  if (processed != data.nodes.length) return null;
+  if (processed != data.nodes.length) {
+    return null;
+  }
   final layers = <List<AssistantFlowNode>>[];
   for (final node in data.nodes) {
     final index = depth[node.id] ?? 0;
@@ -173,7 +181,6 @@ List<List<AssistantFlowNode>>? assistantFlowLayers(AssistantFlowData data) {
   return layers;
 }
 
-/// 流程图围栏块的 Markdown 元素构建器。
 class AssistantFlowMarkdownElementBuilder extends MarkdownElementBuilder {
   @override
   bool isBlockElement() => true;
@@ -220,11 +227,12 @@ class _FlowCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final layers = assistantFlowLayers(data);
-    if (layers == null) return SelectableText(data.title ?? '');
+    if (layers == null) {
+      return SelectableText(data.title ?? '');
+    }
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final labelStyle =
-        theme.textTheme.bodyMedium ?? AppTypography.readingBody;
+    final labelStyle = theme.textTheme.bodyMedium ?? AppTypography.readingBody;
     final boxes = <String, _FlowBox>{};
     final layerHeights = <double>[];
     final layerWidths = <double>[];
@@ -263,7 +271,9 @@ class _FlowCanvas extends StatelessWidget {
     for (final edge in data.edges) {
       final from = positions[edge.from];
       final to = positions[edge.to];
-      if (from == null || to == null) continue;
+      if (from == null || to == null) {
+        continue;
+      }
       final fromBox = boxes[edge.from]!;
       final toBox = boxes[edge.to]!;
       edges.add(

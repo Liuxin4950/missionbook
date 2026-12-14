@@ -50,7 +50,6 @@ class AssistantSessionToolbar extends StatelessWidget {
   );
 }
 
-/// 侧栏会话列表的一项；规划与开发模式共用同一外观。
 class AssistantSessionEntry {
   const AssistantSessionEntry({
     required this.id,
@@ -75,13 +74,11 @@ class AssistantSessionEntry {
   final bool running;
   final VoidCallback? onTap;
 
-  /// 只在选中项上提供，避免每一行都挂一个操作按钮。
   final VoidCallback? onRename;
   final VoidCallback? onMove;
   final VoidCallback? onDelete;
 }
 
-/// 一个分组：开发模式按工作区目录，规划模式按会话来源。
 class AssistantSessionGroup {
   const AssistantSessionGroup({
     required this.id,
@@ -100,7 +97,6 @@ class AssistantSessionGroup {
   final VoidCallback? onNew;
 }
 
-/// 分组会话列表：标题单行省略，时间靠右，操作只在当前会话上出现。
 class AssistantSessionList extends StatefulWidget {
   const AssistantSessionList({
     super.key,
@@ -137,8 +133,6 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
         ),
       );
     }
-    // 分组头与条目先扁平化为引用列表，Widget 在 itemBuilder 中按需构建，
-    // 会话数量大时首帧只构建可视窗口内的行，而不是一次性展开全部 tile。
     final rows = <Object>[];
     for (final group in widget.groups) {
       rows.add(group);
@@ -151,7 +145,9 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
       itemCount: rows.length,
       itemBuilder: (context, index) {
         final row = rows[index];
-        if (row is AssistantSessionGroup) return _groupHeader(context, row);
+        if (row is AssistantSessionGroup) {
+          return _groupHeader(context, row);
+        }
         return _sessionTile(context, row as AssistantSessionEntry);
       },
     );
@@ -203,10 +199,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
               tooltip: '在${group.label}中新建会话',
               icon: const Icon(Icons.add_rounded, size: AppMetrics.iconSm),
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(
-                minWidth: 28,
-                minHeight: 28,
-              ),
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
               onPressed: group.onNew,
             ),
           Icon(
@@ -243,7 +236,6 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
         onTap: entry.onTap,
         semanticsLabel: entry.title,
         selectedColor: context.appColors.primarySoft.withValues(alpha: .65),
-        // 紧凑列表行：与分组头保持同一套左右内边距基准，激活态克制不占面积。
         padding: EdgeInsets.only(
           left: 10,
           right: hasMenu ? 6 : 10,
@@ -269,7 +261,9 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                   color: entry.selected
                       ? context.appColors.primary
                       : context.appColors.textPrimary,
-                  fontWeight: entry.selected ? FontWeight.w500 : FontWeight.w400,
+                  fontWeight: entry.selected
+                      ? FontWeight.w500
+                      : FontWeight.w400,
                 ),
               ),
             ),
@@ -279,7 +273,6 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
             ],
             const SizedBox(width: AppMetrics.spaceSm),
             if (!hasMenu)
-              // 时间靠行尾对齐；标题过长时先省略标题。
               Flexible(
                 child: Align(
                   alignment: AlignmentDirectional.centerEnd,
@@ -305,9 +298,15 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                 ),
                 enabled: entry.enabled,
                 onSelected: (value) {
-                  if (value == 'move') entry.onMove?.call();
-                  if (value == 'rename') entry.onRename?.call();
-                  if (value == 'delete') entry.onDelete?.call();
+                  if (value == 'move') {
+                    entry.onMove?.call();
+                  }
+                  if (value == 'rename') {
+                    entry.onRename?.call();
+                  }
+                  if (value == 'delete') {
+                    entry.onDelete?.call();
+                  }
                 },
                 itemBuilder: (_) => [
                   if (entry.onMove != null)
@@ -338,7 +337,9 @@ Future<void> moveAssistantConversation(
     folders: controller.conversations.map((item) => item.folderName).nonNulls,
     current: conversation.folderName,
   );
-  if (folder == null || !context.mounted) return;
+  if (folder == null || !context.mounted) {
+    return;
+  }
   try {
     await controller.moveConversationToFolder(
       conversation.id,
@@ -408,7 +409,6 @@ Future<String?> pickConversationFolder(
   );
 }
 
-/// 重命名会话；返回 null 表示取消。两种模式共用同一对话框。
 Future<String?> showAssistantRenameDialog(
   BuildContext context, {
   required String initialTitle,
@@ -422,7 +422,6 @@ Future<String?> showAssistantRenameDialog(
   return value == null || value.isEmpty ? null : value;
 }
 
-/// 输入框由对话框自身持有，关闭动画结束后才释放，避免提前 dispose 控制器。
 class _AssistantRenameDialog extends StatefulWidget {
   const _AssistantRenameDialog({required this.initialTitle});
 
@@ -462,8 +461,7 @@ class _AssistantRenameDialogState extends State<_AssistantRenameDialog> {
         valueListenable: _controller,
         builder: (context, value, _) {
           final next = value.text.trim();
-          final enabled =
-              next.isNotEmpty && next != widget.initialTitle.trim();
+          final enabled = next.isNotEmpty && next != widget.initialTitle.trim();
           return FilledButton(
             onPressed: enabled ? () => Navigator.pop(context, next) : null,
             child: const Text('保存'),

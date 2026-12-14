@@ -1,0 +1,106 @@
+{
+  "schema": "mission-book.goal-package",
+  "version": 1,
+  "goal": {
+    "title": "Dart 与 Flutter 实践"
+  },
+  "nodes": [
+    {
+      "key": "dart",
+      "title": "Dart 基础",
+      "children": [
+        {
+          "key": "dart-values",
+          "title": "值与类型"
+        },
+        {
+          "key": "dart-lists",
+          "title": "列表",
+          "children": []
+        }
+      ]
+    },
+    {
+      "key": "ui",
+      "title": "界面开发",
+      "children": [
+        {
+          "key": "ui-layout",
+          "title": "页面布局"
+        },
+        {
+          "key": "ui-tests",
+          "title": "交互测试"
+        }
+      ]
+    }
+  ],
+  "packageId": "review.dart-course.202611",
+  "defaults": {
+    "timeZone": "Asia/Shanghai",
+    "plannedDurationMinutes": 45,
+    "verificationPolicy": "SELF_REPORT"
+  },
+  "missions": [
+    {
+      "key": "lesson-2",
+      "nodeKey": "dart-values",
+      "title": "梳理值的类型",
+      "schedule": {
+        "scheduledDate": "2026-11-02",
+        "timePolicy": "FLEXIBLE",
+        "plannedDurationMinutes": 30
+      }
+    },
+    {
+      "key": "lesson-3",
+      "nodeKey": "dart-lists",
+      "title": "写一个列表转换",
+      "schedule": {
+        "scheduledDate": "2026-11-03",
+        "timePolicy": "FLEXIBLE"
+      }
+    },
+    {
+      "key": "lesson-4",
+      "nodeKey": "ui-layout",
+      "title": "布局演示",
+      "schedule": {
+        "scheduledDate": "2026-11-04",
+        "timePolicy": "FIXED",
+        "plannedDurationMinutes": 60,
+        "fixedStartAt": "2026-11-04T09:00:00+08:00"
+      }
+    },
+    {
+      "key": "lesson-5",
+      "nodeKey": "ui-tests",
+      "title": "验证一次点击",
+      "schedule": {
+        "scheduledDate": "2026-11-05",
+        "timePolicy": "FLEXIBLE",
+        "plannedDurationMinutes": 60
+      },
+      "verificationPolicy": "REQUIRED_EVIDENCE",
+      "executionPlan": {
+        "objective": "跑通交互测试",
+        "steps": [
+          "准备页面",
+          "触发点击",
+          "验证结果"
+        ],
+        "verificationCriteria": "附上测试运行结果"
+      }
+    },
+    {
+      "key": "lesson-6",
+      "nodeKey": "ui",
+      "title": "复盘小项目",
+      "schedule": {
+        "scheduledDate": "2026-11-06",
+        "timePolicy": "FLEXIBLE",
+        "plannedDurationMinutes": 60
+      }
+    }
+  ]
+}

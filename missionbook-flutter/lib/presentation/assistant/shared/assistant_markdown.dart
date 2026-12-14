@@ -11,16 +11,11 @@ import 'assistant_markdown_cache.dart';
 import 'assistant_markdown_chart.dart';
 import 'assistant_math.dart';
 
-/// 外层聊天列表持有的一个 Markdown 块，复用整篇解析结果。
 class AssistantMarkdownSlice {
   const AssistantMarkdownSlice(this.nodes);
   final List<md.Node> nodes;
 }
 
-/// 模型正文按 Markdown 显示；链接由用户点击后打开，图片链接不自动读取文件。
-///
-/// 文字选择由调用方提供的 `SelectionArea` 统一承载，本组件不再自带选择区，
-/// 避免嵌套选择区导致跨气泡、跨块无法连续选择。
 class AssistantMarkdown extends StatefulWidget {
   const AssistantMarkdown({
     super.key,
@@ -64,13 +59,14 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
     if (oldWidget.text != widget.text ||
         oldWidget.compact != widget.compact ||
         oldWidget.slice != widget.slice) {
-      if (oldWidget.compact != widget.compact) _styleSheet = null;
+      if (oldWidget.compact != widget.compact) {
+        _styleSheet = null;
+      }
       _resetRenderedContent();
     }
   }
 
   void _resetRenderedContent() {
-    // 保留上一版节点，流式更新后复用未变化的块及其链接状态。
     _renderedText = null;
     _renderedCompact = null;
   }
@@ -104,7 +100,6 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
     final nodes = _nodes!;
     final styleSheet = _styleSheet!;
     final markdown = _buildBody(nodes, styleSheet);
-    // 选择与复制由外层聊天列表的 SelectionArea 统一承载。
     return RepaintBoundary(child: markdown);
   }
 
@@ -141,7 +136,9 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
       : node.textContent;
 
   Widget _buildBody(List<md.Node> nodes, MarkdownStyleSheet styleSheet) {
-    if (nodes.length == 1) return _block(nodes.single, styleSheet, 0);
+    if (nodes.length == 1) {
+      return _block(nodes.single, styleSheet, 0);
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -168,11 +165,11 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
         uri.host.isNotEmpty) {
       try {
         opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } catch (_) {
-        // 不支持的系统/未注册的浏览器仍可复制，不能静默吞掉点击。
-      }
+      } catch (_) {}
     }
-    if (opened || !context.mounted) return;
+    if (opened || !context.mounted) {
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: const Text('无法打开该链接，可以复制后查看'),
@@ -241,7 +238,9 @@ class _AssistantMarkdownBlockState extends State<_AssistantMarkdownBlock>
   @override
   Widget build(BuildContext context) {
     _children ??= _buildBlock(context);
-    if (_children!.length == 1) return _children!.single;
+    if (_children!.length == 1) {
+      return _children!.single;
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -281,7 +280,9 @@ class _AssistantMarkdownBlockState extends State<_AssistantMarkdownBlock>
   GestureRecognizer createLink(String text, String? href, String title) {
     final recognizer = TapGestureRecognizer()
       ..onTap = () {
-        if (href != null) widget.openLink(context, href);
+        if (href != null) {
+          widget.openLink(context, href);
+        }
       };
     _recognizers.add(recognizer);
     return recognizer;

@@ -24,7 +24,6 @@ import '../../../core/theme/app_tokens.dart';
 
 const _nodeRowPadding = AppMetrics.spaceXs;
 
-/// 目标卡和详情共用的节点工作区，独立管理查询、展开与节点编辑交互。
 class GoalOutlineSection extends StatefulWidget {
   const GoalOutlineSection({
     super.key,
@@ -59,8 +58,11 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
   final _directMissions = <String?, Future<List<MissionDetail>>>{};
   final _taskSections = <String, GlobalKey<GoalMissionsSectionState>>{};
 
+  static const _windowThreshold = 60;
+
   final _collapsed = <String>{}; // 只保存界面折叠选择，不写入节点表。
   final _treeScroll = ScrollController();
+  final _treeScrollVertical = ScrollController();
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: '目标节点搜索');
   String _query = '';
@@ -183,7 +185,6 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
     }
   }
 
-  /// 等待业务操作，出错后保留提示并重读数据库，不在页面猜测操作是否成功。
   Future<void> _run(
     Future<void> Function() operation, {
     GoalNode? archive,
@@ -228,6 +229,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
     unawaited(_subscription?.cancel());
     unawaited(_missionSubscription?.cancel());
     _treeScroll.dispose();
+    _treeScrollVertical.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -311,7 +313,6 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                 !(node.description?.toLowerCase().contains(query) ?? false)) {
               continue;
             }
-            // 命中节点带上真实祖先，搜索时仍能看清它属于哪个分支。
             GoalNode? ancestor = node;
             while (ancestor != null && included.add(ancestor.id)) {
               ancestor = byId[ancestor.parentNodeId];
@@ -462,7 +463,6 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                   ],
                 ),
               ),
-            // 所有分支按树的顺序纵向排列，避免并排时误认父子关系。
             LayoutBuilder(
               builder: (context, box) {
                 final depth = entries.fold<int>(
@@ -476,40 +476,65 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                   box.maxWidth,
                   double.infinity,
                 );
+                Widget rowAt(int index) {
+                  final entry = entries[index];
+                  return _nodeRow(
+                    entry,
+                    siblingsByParent[entry.node.parentNodeId] ?? const [],
+                    activePositions[entry.node.id] ?? -1,
+                    activeCounts[entry.node.parentNodeId] ?? 0,
+                    byId,
+                    visibleChildren,
+                    entry.node.archivedAt != null,
+                    step,
+                  );
+                }
+
+                final windowed = entries.length > _windowThreshold;
+                final tree = windowed
+                    ? SizedBox(
+                        width: width,
+                        height: (MediaQuery.sizeOf(context).height * .6)
+                            .clamp(240.0, 720.0)
+                            .toDouble(),
+                        child: Scrollbar(
+                          controller: _treeScrollVertical,
+                          thumbVisibility: true,
+                          child: ListView.builder(
+                            key: const Key('goal-outline-window'),
+                            controller: _treeScrollVertical,
+                            itemCount: entries.length,
+                            itemBuilder: (context, index) => rowAt(index),
+                          ),
+                        ),
+                      )
+                    : SizedBox(
+                        width: width,
+                        child: AppAnimatedSize(
+                          alignment: Alignment.topLeft,
+                          duration: AppMotion.resolve(
+                            context,
+                            AppMotion.standard,
+                          ),
+                          curve: AppMotion.curve,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var index = 0;
+                                  index < entries.length;
+                                  index++)
+                                rowAt(index),
+                            ],
+                          ),
+                        ),
+                      );
                 return Scrollbar(
                   controller: _treeScroll,
-                  thumbVisibility: width > box.maxWidth,
+                  thumbVisibility: width > box.maxWidth || windowed,
                   child: SingleChildScrollView(
                     controller: _treeScroll,
                     scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: width,
-                      child: AppAnimatedSize(
-                        alignment: Alignment.topLeft,
-                        duration: AppMotion.resolve(
-                          context,
-                          AppMotion.standard,
-                        ),
-                        curve: AppMotion.curve,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final entry in entries)
-                              _nodeRow(
-                                entry,
-                                siblingsByParent[entry.node.parentNodeId] ??
-                                    const [],
-                                activePositions[entry.node.id] ?? -1,
-                                activeCounts[entry.node.parentNodeId] ?? 0,
-                                byId,
-                                visibleChildren,
-                                entry.node.archivedAt != null,
-                                step,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    child: tree,
                   ),
                 );
               },
@@ -559,7 +584,6 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
     final hasChildren = (children[node.id] ?? []).isNotEmpty;
     final searching = _query.trim().isNotEmpty;
     final collapsed = !searching && _collapsed.contains(node.id);
-    // 每层缩进与连接线使用同一尺寸；深树可横向浏览，不压平真实层级。
     final indent = entry.depth * step;
     Widget menuLabel(
       IconData icon,
@@ -803,7 +827,6 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                     padding: const EdgeInsets.symmetric(
                       vertical: _nodeRowPadding,
                     ),
-                    // 展开内容放在节点行下方，由任务区对齐标题列，避开树线和节点标记。
                     child: widget.missionService != null && widget.goal != null
                         ? _missionsFor(
                             node,
@@ -921,7 +944,6 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
     });
   }
 
-  /// 按父子关系生成一维展示列表，折叠只影响后代是否进入列表。
   List<_OutlineEntry> _visibleEntries(
     List<GoalNode> roots,
     Map<String?, List<GoalNode>> children, {
@@ -965,7 +987,6 @@ enum _NodeAction {
   restore,
 }
 
-/// 页面临时位置；每条引导线记录该分支下方是否仍有同级节点。
 class _OutlineEntry {
   const _OutlineEntry(this.node, this.guides);
   final GoalNode node;

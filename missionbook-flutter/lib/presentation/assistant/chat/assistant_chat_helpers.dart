@@ -7,17 +7,11 @@ import 'package:flutter/material.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 
-/// 解码 data URL 中 base64 段的后台实现；测试可注入同步计数实现。
 typedef AssistantImageDecoder = Future<Uint8List> Function(String base64);
 
-/// 生产默认：字符串传给后台 isolate 解码，主 isolate 只做缓存与图片装配。
 Future<Uint8List> _decodeOnIsolate(String base64) =>
     Isolate.run(() => base64Decode(base64));
 
-/// 助手消息图片的页面级解码缓存。
-///
-/// 由 [AssistantPage] 的 State 持有并显式传给消息气泡：同一页内滚动卸载
-/// 消息卡片后仍可复用已解码图片，不同页面之间不再共享可变计数。
 class AssistantImageCache {
   AssistantImageCache({
     this.maxEntries = 24,
@@ -43,20 +37,24 @@ class AssistantImageCache {
   @visibleForTesting
   int get pendingCount => _pending.length;
 
-  /// 同步查缓存：命中时把条目移到队尾，未命中不触发解码。
   MemoryImage? lookup(String dataUrl) {
     final cached = _entries.remove(dataUrl);
-    if (cached == null) return null;
+    if (cached == null) {
+      return null;
+    }
     _entries[dataUrl] = cached;
     return cached;
   }
 
-  /// 命中直接返回；未命中在后台解码，同一 data URL 的并发请求只解码一次。
   Future<MemoryImage?> resolve(String dataUrl) {
     final cached = lookup(dataUrl);
-    if (cached != null) return Future.value(cached);
+    if (cached != null) {
+      return Future.value(cached);
+    }
     final pending = _pending[dataUrl];
-    if (pending != null) return pending;
+    if (pending != null) {
+      return pending;
+    }
     final future = _decodeAndCache(dataUrl).whenComplete(() {
       _pending.remove(dataUrl);
     });
@@ -64,7 +62,6 @@ class AssistantImageCache {
     return future;
   }
 
-  /// 解码完成后按条数与总字节数淘汰最旧项，以解码后的字节数计数。
   Future<MemoryImage?> _decodeAndCache(String dataUrl) async {
     final comma = dataUrl.indexOf(',');
     final base64 = comma < 0 ? dataUrl : dataUrl.substring(comma + 1);
@@ -75,9 +72,13 @@ class AssistantImageCache {
       return null;
     }
     final image = MemoryImage(bytes);
-    if (bytes.lengthInBytes > maxBytes) return image;
+    if (bytes.lengthInBytes > maxBytes) {
+      return image;
+    }
     final replaced = _entries.remove(dataUrl);
-    if (replaced != null) _bytes -= replaced.bytes.lengthInBytes;
+    if (replaced != null) {
+      _bytes -= replaced.bytes.lengthInBytes;
+    }
     while (_entries.isNotEmpty &&
         (_entries.length >= maxEntries ||
             _bytes + bytes.lengthInBytes > maxBytes)) {
@@ -91,7 +92,6 @@ class AssistantImageCache {
   }
 }
 
-/// 空会话在可用空间内居中，小窗口与软键盘出现时仍可滚动。
 class ChatWelcome extends StatelessWidget {
   const ChatWelcome({
     super.key,

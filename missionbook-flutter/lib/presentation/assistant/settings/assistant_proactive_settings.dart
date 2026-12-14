@@ -20,7 +20,8 @@ class AssistantProactiveSettings extends StatefulWidget {
       _AssistantProactiveSettingsState();
 }
 
-class _AssistantProactiveSettingsState extends State<AssistantProactiveSettings> {
+class _AssistantProactiveSettingsState
+    extends State<AssistantProactiveSettings> {
   ProactivePreferences _value = const ProactivePreferences();
   bool _saving = false;
   String? _error;
@@ -117,9 +118,8 @@ class _AssistantProactiveSettingsState extends State<AssistantProactiveSettings>
                         label: '开始',
                         value: _value.quietStartHour,
                         enabled: !_saving,
-                        onChanged: (hour) => _save(
-                          _value.copyWith(quietStartHour: hour),
-                        ),
+                        onChanged: (hour) =>
+                            _save(_value.copyWith(quietStartHour: hour)),
                       ),
                     ),
                     const SizedBox(width: AppMetrics.spaceMd),
@@ -129,9 +129,8 @@ class _AssistantProactiveSettingsState extends State<AssistantProactiveSettings>
                         label: '结束',
                         value: _value.quietEndHour,
                         enabled: !_saving,
-                        onChanged: (hour) => _save(
-                          _value.copyWith(quietEndHour: hour),
-                        ),
+                        onChanged: (hour) =>
+                            _save(_value.copyWith(quietEndHour: hour)),
                       ),
                     ),
                   ],
@@ -149,9 +148,9 @@ class _AssistantProactiveSettingsState extends State<AssistantProactiveSettings>
               ),
               child: Text(
                 error,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: context.appColors.error,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
               ),
             ),
         ],

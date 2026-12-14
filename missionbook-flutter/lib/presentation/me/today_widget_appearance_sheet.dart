@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../application/platform/today_widget_appearance.dart';
+import '../../application/platform/platform_ports.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_sheets.dart';
@@ -89,7 +90,9 @@ class TodayWidgetAppearanceEditorState
       });
     }
     try {
-      final result = await TodayWidgetAppearance.load();
+      final result = await PlatformPortsScope.of(
+        context,
+      ).todayWidgetAppearance.load();
       if (!mounted) return;
       setState(() {
         _defaults = result.defaults;
@@ -147,7 +150,9 @@ class TodayWidgetAppearanceEditorState
       _saveNote = null;
     });
     try {
-      final result = await draft.save();
+      final result = await PlatformPortsScope.of(
+        context,
+      ).todayWidgetAppearance.save(draft);
       if (!mounted) return;
       setState(() {
         _saved = result.appearance;
@@ -180,7 +185,9 @@ class TodayWidgetAppearanceEditorState
       _saveError = null;
     });
     try {
-      final state = await TodayWidgetAppearance.redrawWidgets();
+      final state = await PlatformPortsScope.of(
+        context,
+      ).todayWidgetAppearance.redrawWidgets();
       if (!mounted) return;
       setState(() {
         _redrawing = false;
@@ -238,7 +245,9 @@ class TodayWidgetAppearanceEditorState
       _previewError = null;
     });
     try {
-      final preview = await TodayWidgetAppearance.preview(
+      final preview = await PlatformPortsScope.of(
+        context,
+      ).todayWidgetAppearance.preview(
         appearance: draft,
         sizeClass: sizeClass,
         theme: draft.theme,

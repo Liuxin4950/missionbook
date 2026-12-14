@@ -247,7 +247,9 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
         leading: Icon(
           succeeded ? Icons.check_circle_outline : Icons.close_rounded,
           size: AppMetrics.iconSm,
-          color: succeeded ? context.appColors.primary : context.appColors.textSecondary,
+          color: succeeded
+              ? context.appColors.primary
+              : context.appColors.textSecondary,
         ),
         title: _Header(operation: operation, compact: true),
         children: [
@@ -273,7 +275,9 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
   }
 
   List<Widget> _historySummary(AssistantOperation operation, int skippedCount) {
-    if (operation.toolName != 'completeHistory') return const [];
+    if (operation.toolName != 'completeHistory') {
+      return const [];
+    }
     return [
       const SizedBox(height: AppMetrics.spaceSm),
       Wrap(
@@ -349,7 +353,9 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
         operation.targetTitle!,
       ));
     }
-    if (before != null) rows.add(('任务', before.mission.title));
+    if (before != null) {
+      rows.add(('任务', before.mission.title));
+    }
     if (before != null &&
         ['rescheduleMission', 'updateMission'].contains(operation.toolName)) {
       rows.add((

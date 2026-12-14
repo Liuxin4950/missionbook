@@ -5,9 +5,9 @@ import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/backup/backup_manifest.dart';
 import 'package:mission_book/presentation/me/restore_scope_page.dart';
 
-RestorePreview _preview({int formatVersion = 3}) => RestorePreview(
+RestorePreview _preview() => RestorePreview(
   exportedAt: DateTime.utc(2026, 12, 8),
-  formatVersion: formatVersion,
+  formatVersion: 3,
   sections: [
     BackupSectionInfo(
       section: BackupSection.business,
@@ -28,16 +28,12 @@ RestorePreview _preview({int formatVersion = 3}) => RestorePreview(
   attachmentBytes: 0,
   developmentSessionCount: 2,
   developmentArchiveBytes: 2048,
-  replaceable: formatVersion == 2
-      ? const {BackupSection.business, BackupSection.assistant}
-      : const {
-          BackupSection.business,
-          BackupSection.assistant,
-          BackupSection.developmentSessions,
-        },
-  kept: formatVersion == 2
-      ? const {}
-      : const {BackupSection.assistantSettings},
+  replaceable: const {
+    BackupSection.business,
+    BackupSection.assistant,
+    BackupSection.developmentSessions,
+  },
+  kept: const {BackupSection.assistantSettings},
   warnings: const [],
 );
 
@@ -124,26 +120,6 @@ void main() {
     });
   });
 
-  testWidgets('v2 备份固定全量替换，分区开关不可取消', (tester) async {
-    Set<BackupSection>? result;
-    await _open(
-      tester,
-      _preview(formatVersion: 2),
-      onResult: (value) => result = value,
-    );
-
-    expect(find.textContaining('v2 旧备份没有分区清单'), findsOneWidget);
-    final tile = tester.widget<SwitchListTile>(
-      find.byKey(const Key('restore-scope-business')),
-    );
-    expect(tile.onChanged, isNull);
-    expect(find.byKey(const Key('restore-scope-assistant')), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('restore-scope-confirm')));
-    await tester.pumpAndSettle();
-
-    expect(result, {BackupSection.business, BackupSection.assistant});
-  });
 
   testWidgets('大字号与深色模式下三组说明可滚动且不溢出', (tester) async {
     tester.view.physicalSize = const Size(320, 720);
