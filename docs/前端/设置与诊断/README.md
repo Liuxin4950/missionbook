@@ -73,7 +73,7 @@
   ├→ *.load()：成功取保存值，失败保默认并置 error（不阻塞启动）
   └→ ThemeSettingsScope / UiScaleSettingsScope（InheritedNotifier）→ 页面 Theme.of / 缩放消费
 
-小组件外观（settings_page → *_widget_appearance_sheet）
+小组件外观（settings_page → widget_appearance_editor 共享草稿、预览和保存 → widget_appearance_forms 分别绘制今日与使用统计字段）
   → PlatformPortsScope.of(context).todayWidgetAppearance / usageWidgetAppearance
   → store.load()/save(appearance)/redrawWidgets()/preview(...)
   → TodayWidgetBridge / UsageWidgetBridge（MethodChannel）

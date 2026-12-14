@@ -1,12 +1,6 @@
 import 'dart:typed_data';
 
-import 'today_widget_appearance.dart'
-    show
-        TodayWidgetSizeClass,
-        TodayWidgetSizeSource,
-        TodayWidgetTheme,
-        TodayWidgetWidgetsState,
-        TodayWidgetWireValue;
+import 'today_widget_appearance.dart';
 
 /// 使用统计小组件外观的线格式版本；原生与 Dart 都只接受这个版本。
 const int usageWidgetAppearanceVersion = 1;
@@ -21,7 +15,7 @@ abstract final class UsageWidgetAppearanceLimits {
 
 /// 一份设备级的使用统计小组件外观。原生负责默认值、持久化和最终回执；
 /// 这里的实例是编辑草稿与预览输入，不直接读写原生文件。
-class UsageWidgetAppearance {
+class UsageWidgetAppearance implements DesktopAppearance {
   const UsageWidgetAppearance({
     this.version = currentVersion,
     required this.theme,
@@ -45,6 +39,7 @@ class UsageWidgetAppearance {
   );
 
   final int version;
+  @override
   final TodayWidgetTheme theme;
   final int topCount;
   final bool showChart;
@@ -142,28 +137,12 @@ class UsageWidgetAppearance {
   );
 }
 
-class UsageWidgetAppearanceRead {
-  const UsageWidgetAppearanceRead({
-    required this.appearance,
-    required this.defaults,
-  });
-
-  final UsageWidgetAppearance appearance;
-  final UsageWidgetAppearance defaults;
-}
-
-class UsageWidgetAppearanceSaveResult {
-  const UsageWidgetAppearanceSaveResult({
-    required this.appearance,
-    required this.widgets,
-  });
-
-  final UsageWidgetAppearance appearance;
-  final TodayWidgetWidgetsState widgets;
-}
+typedef UsageWidgetAppearanceRead = WidgetAppearanceRead<UsageWidgetAppearance>;
+typedef UsageWidgetAppearanceSaveResult =
+    WidgetAppearanceSaveResult<UsageWidgetAppearance>;
 
 /// 使用统计预览回执：设置页只展示原生渲染的 PNG 与尺寸来源。
-class UsageWidgetPreview {
+class UsageWidgetPreview implements DesktopPreview {
   const UsageWidgetPreview({
     required this.version,
     required this.sizeClass,
@@ -176,12 +155,18 @@ class UsageWidgetPreview {
   });
 
   final int version;
+  @override
   final TodayWidgetSizeClass sizeClass;
+  @override
   final TodayWidgetSizeSource sizeSource;
+  @override
   final int widthDp;
+  @override
   final int heightDp;
+  @override
   final TodayWidgetTheme theme;
   final bool sample;
+  @override
   final Uint8List renderedPng;
 
   factory UsageWidgetPreview.fromMap(Map<Object?, Object?> map) {
@@ -226,21 +211,8 @@ class UsageWidgetPreview {
 }
 
 /// 使用统计小组件外观的读取、保存、重绘与预览端口；原生通道实现在 data 层。
-abstract interface class UsageWidgetAppearanceStore {
-  Future<UsageWidgetAppearanceRead> load();
-
-  Future<UsageWidgetAppearanceSaveResult> save(
-    UsageWidgetAppearance appearance,
-  );
-
-  Future<TodayWidgetWidgetsState> redrawWidgets();
-
-  Future<UsageWidgetPreview> preview({
-    required UsageWidgetAppearance appearance,
-    required TodayWidgetSizeClass sizeClass,
-    required TodayWidgetTheme theme,
-  });
-}
+typedef UsageWidgetAppearanceStore =
+    WidgetAppearanceStore<UsageWidgetAppearance>;
 
 int _readInt(
   Map<Object?, Object?> map,

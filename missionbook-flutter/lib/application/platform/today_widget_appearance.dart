@@ -172,7 +172,7 @@ abstract final class TodayWidgetAppearanceLimits {
 
 /// 一份设备级的小组件外观。原生负责默认值、持久化和最终回执；
 /// 这里的实例是编辑草稿与预览输入，不直接读写原生文件。
-class TodayWidgetAppearance {
+class TodayWidgetAppearance implements DesktopAppearance {
   const TodayWidgetAppearance({
     this.version = currentVersion,
     required this.style,
@@ -217,6 +217,7 @@ class TodayWidgetAppearance {
 
   final int version;
   final TodayWidgetStyle style;
+  @override
   final TodayWidgetTheme theme;
   final int headerSp;
   final int taskSp;
@@ -428,19 +429,32 @@ class TodayWidgetAppearance {
 }
 
 /// 桌面小组件外观的读取、保存、重绘与预览端口；原生通道实现在 data 层。
-abstract interface class TodayWidgetAppearanceStore {
-  Future<TodayWidgetAppearanceRead> load();
+abstract interface class DesktopAppearance {
+  TodayWidgetTheme get theme;
+}
 
-  Future<TodayWidgetAppearanceSaveResult> save(TodayWidgetAppearance appearance);
+abstract interface class DesktopPreview {
+  TodayWidgetSizeClass get sizeClass;
+  TodayWidgetSizeSource get sizeSource;
+  int get widthDp;
+  int get heightDp;
+  TodayWidgetTheme get theme;
+  Uint8List get renderedPng;
+}
 
+abstract interface class WidgetAppearanceStore<A extends DesktopAppearance> {
+  Future<WidgetAppearanceRead<A>> load();
+  Future<WidgetAppearanceSaveResult<A>> save(A appearance);
   Future<TodayWidgetWidgetsState> redrawWidgets();
-
-  Future<TodayWidgetPreview> preview({
-    required TodayWidgetAppearance appearance,
+  Future<DesktopPreview> preview({
+    required A appearance,
     required TodayWidgetSizeClass sizeClass,
     required TodayWidgetTheme theme,
   });
 }
+
+typedef TodayWidgetAppearanceStore =
+    WidgetAppearanceStore<TodayWidgetAppearance>;
 
 extension TodayWidgetPresetDetails on TodayWidgetPreset {
   String get label => switch (this) {
@@ -547,35 +561,39 @@ extension TodayWidgetAppearancePreset on TodayWidgetAppearance {
 }
 
 /// `getAppearance` 的完整回执。
-class TodayWidgetAppearanceRead {
-  const TodayWidgetAppearanceRead({
+class WidgetAppearanceRead<A> {
+  const WidgetAppearanceRead({
     required this.appearance,
     required this.defaults,
-    required this.recovered,
-    required this.source,
+    this.recovered = false,
+    this.source,
   });
 
-  final TodayWidgetAppearance appearance;
-  final TodayWidgetAppearance defaults;
+  final A appearance;
+  final A defaults;
 
   /// 存储损坏或迁移失败时原生已回退默认值；设置页必须可见提示。
   final bool recovered;
-  final TodayWidgetAppearanceSource source;
+  final TodayWidgetAppearanceSource? source;
 }
 
 /// `setAppearance` 的完整回执：保存结果与桌面重绘结果分开。
-class TodayWidgetAppearanceSaveResult {
-  const TodayWidgetAppearanceSaveResult({
+class WidgetAppearanceSaveResult<A> {
+  const WidgetAppearanceSaveResult({
     required this.appearance,
     required this.widgets,
   });
 
-  final TodayWidgetAppearance appearance;
+  final A appearance;
   final TodayWidgetWidgetsState widgets;
 }
 
+typedef TodayWidgetAppearanceRead = WidgetAppearanceRead<TodayWidgetAppearance>;
+typedef TodayWidgetAppearanceSaveResult =
+    WidgetAppearanceSaveResult<TodayWidgetAppearance>;
+
 /// 契约 2.4 的预览计划。颜色为 ARGB int，度量单位与原生一致。
-class TodayWidgetPreview {
+class TodayWidgetPreview implements DesktopPreview {
   const TodayWidgetPreview({
     required this.version,
     required this.sizeClass,
@@ -599,12 +617,17 @@ class TodayWidgetPreview {
   });
 
   final int version;
+  @override
   final TodayWidgetSizeClass sizeClass;
+  @override
   final TodayWidgetSizeSource sizeSource;
+  @override
   final int widthDp;
+  @override
   final int heightDp;
 
   /// `system` 已由原生解析成 light/dark；这里只接受这两种。
+  @override
   final TodayWidgetTheme theme;
   final TodayWidgetStyle style;
   final TodayWidgetPreviewColors colors;
@@ -626,6 +649,7 @@ class TodayWidgetPreview {
   final bool sample;
 
   /// 原生使用与桌面相同的 RemoteViews 渲染器生成，Flutter 不再仿画组件。
+  @override
   final Uint8List renderedPng;
 
   factory TodayWidgetPreview.fromMap(Map<Object?, Object?> map) {
