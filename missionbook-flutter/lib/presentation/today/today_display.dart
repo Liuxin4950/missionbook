@@ -2,7 +2,6 @@ import '../../domain/rules/mission_misc_rules.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/entities/execution_entities.dart';
 import '../missions/shared/mission_display_widgets.dart';
 
 const _weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
@@ -37,7 +36,7 @@ TodayMissionGroups groupMissionsForDisplay(
     } else if (item.isFixed) {
       fixed.add(item);
     } else {
-      switch (item.phase) {
+      switch (item.source.phase) {
         case MissionPhase.notStarted:
           flexible.add(item);
         case MissionPhase.running:
@@ -90,27 +89,7 @@ TodayMissionItem _missionItem(ScheduledMission item, DateTime? now) {
         '${local.hour.toString().padLeft(2, '0')}:'
         '${local.minute.toString().padLeft(2, '0')}';
   }
-  return TodayMissionItem(
-    schedule: schedule,
-    phase: item.phase,
-    events: item.events,
-    id: item.mission.id,
-    title: item.mission.title,
-    location: item.mission.location,
-    isFixed: isFixed,
-    isCancelled: isCancelled,
-    startTime: startTime,
-    fixedStartAt: schedule.fixedStartAt,
-    plannedDurationMinutes: schedule.plannedDurationMinutes,
-    plannedDurationLabel: '${schedule.plannedDurationMinutes} 分钟',
-    statusLabel: statusLabel,
-    durationLabel: statusLabel == null
-        ? '计划 ${schedule.plannedDurationMinutes} 分钟'
-        : '$statusLabel · 计划 ${schedule.plannedDurationMinutes} 分钟',
-    timeZoneLabel: schedule.timeZone == defaultScheduleTimeZone
-        ? null
-        : schedule.timeZone,
-  );
+  return TodayMissionItem(item, startTime, statusLabel);
 }
 
 class TodayMissionGroups {
@@ -130,88 +109,53 @@ class TodayMissionGroups {
   final List<TodayMissionItem> cancelled;
 
   bool get isEmpty => fixed.isEmpty && flexible.isEmpty && cancelled.isEmpty;
+  List<MissionDetail> otherDays(List<MissionDetail> pending) {
+    if (pending.isEmpty) return const [];
+    final today = {
+      for (final item in fixed) item.id,
+      for (final item in flexible) item.id,
+    };
+    return pending.where((item) => !today.contains(item.mission.id)).toList();
+  }
 }
 
-class TodayNextAction {
-  const TodayNextAction({
-    required this.missionId,
-    required this.title,
-    required this.detail,
-  });
-
-  final String missionId;
-  final String title;
-  final MissionDetail detail;
-}
-
-TodayNextAction? selectTodayNextAction(
-  TodayMissionGroups missions,
-  List<MissionDetail> pendingEvidence,
-) {
-  final selectedDayIds = <String>{
-    for (final item in missions.fixed) item.id,
-    for (final item in missions.flexible) item.id,
-  };
-  final detail = pendingEvidence
-      .where((item) => !selectedDayIds.contains(item.mission.id))
-      .firstOrNull;
-  if (detail == null) return null;
-  return TodayNextAction(
-    missionId: detail.mission.id,
-    title: detail.mission.title,
-    detail: detail,
-  );
-}
-
+/// 行只保存显示时生成的文字，任务、排期和事件沿用查询快照。
 class TodayMissionItem {
-  const TodayMissionItem({
-    this.schedule,
-    required this.id,
-    required this.title,
-    this.location,
-    required this.isFixed,
-    required this.isCancelled,
-    required this.startTime,
-    required this.fixedStartAt,
-    required this.plannedDurationMinutes,
-    required this.plannedDurationLabel,
-    this.statusLabel,
-    required this.durationLabel,
-    required this.timeZoneLabel,
-    this.phase = MissionPhase.notStarted,
-    this.events = const [],
-  });
-
-  final String id;
-  final MissionScheduleRevision? schedule;
-  final String title;
-  final String? location;
-  final bool isFixed;
-  final bool isCancelled;
+  const TodayMissionItem(this.source, this.startTime, this.statusLabel);
+  final ScheduledMission source;
   final String startTime;
-  final DateTime? fixedStartAt;
-  final int plannedDurationMinutes;
-  final String plannedDurationLabel;
-
   final String? statusLabel;
-  final String durationLabel;
-  final String? timeZoneLabel;
-  final MissionPhase phase;
-  final List<ExecutionEvent> events;
+
+  String get id => source.mission.id;
+  bool get isFixed => source.schedule.timePolicy == TimePolicy.fixed;
+  bool get isCancelled => source.mission.cancelledAt != null;
+  String get plannedDurationLabel =>
+      '${source.schedule.plannedDurationMinutes} 分钟';
+  String get durationLabel => statusLabel == null
+      ? '计划 $plannedDurationLabel'
+      : '$statusLabel · 计划 $plannedDurationLabel';
+  String? get timeZoneLabel =>
+      source.schedule.timeZone == defaultScheduleTimeZone
+      ? null
+      : source.schedule.timeZone;
 }
 
 DateTime? plannedTimeSlotEnd(TodayMissionItem item) {
-  final start = item.fixedStartAt;
+  final start = item.source.schedule.fixedStartAt;
   return start == null
       ? null
-      : fixedTimeSlotEnd(start, item.plannedDurationMinutes, item.events);
+      : fixedTimeSlotEnd(
+          start,
+          item.source.schedule.plannedDurationMinutes,
+          item.source.events,
+        );
 }
 
 String scheduleTimeRangeLabel(TodayMissionItem item) {
-  final start = item.fixedStartAt;
+  final start = item.source.schedule.fixedStartAt;
   final end = plannedTimeSlotEnd(item);
-  final schedule = item.schedule;
-  if (start == null || end == null || schedule == null) {
+  final schedule = item.source.schedule;
+  if (start == null || end == null) {
     return item.plannedDurationLabel;
   }
   final location = tz.getLocation(schedule.timeZone);
@@ -236,13 +180,15 @@ String scheduleTimeRangeLabel(TodayMissionItem item) {
 
 /// 计划时段与执行阶段是两件事：STOP 后的待确认、已结束都不会显示成“执行中”。
 String scheduleRowStatus(TodayMissionItem item, DateTime now) {
-  if (item.phase != MissionPhase.notStarted) {
-    return phaseLabel(item.phase);
+  if (item.source.phase != MissionPhase.notStarted) {
+    return phaseLabel(item.source.phase);
   }
   if (item.isCancelled) return '已取消';
   if (isInPlannedTimeSlot(item, now)) return '当前时段';
   final end = plannedTimeSlotEnd(item);
-  if (item.fixedStartAt != null && end != null && !now.isBefore(end)) {
+  if (item.source.schedule.fixedStartAt != null &&
+      end != null &&
+      !now.isBefore(end)) {
     return '时段已过';
   }
   return '待到时';
@@ -255,18 +201,18 @@ int plannedTimeSlotRemainingMinutes(TodayMissionItem item, DateTime now) {
 }
 
 bool isInPlannedTimeSlot(TodayMissionItem item, DateTime now) {
-  final start = item.fixedStartAt;
+  final start = item.source.schedule.fixedStartAt;
   if (!item.isFixed || item.isCancelled || start == null) return false;
   final end = plannedTimeSlotEnd(item)!;
   return !now.isBefore(start) && now.isBefore(end);
 }
 
 double plannedTimeSlotProgress(TodayMissionItem item, DateTime now) {
-  final start = item.fixedStartAt;
+  final start = item.source.schedule.fixedStartAt;
   if (!item.isFixed ||
       item.isCancelled ||
       start == null ||
-      item.plannedDurationMinutes <= 0) {
+      item.source.schedule.plannedDurationMinutes <= 0) {
     return 0;
   }
   return timelineSegmentProgress(start, plannedTimeSlotEnd(item)!, now);
@@ -289,7 +235,9 @@ List<TodayMissionItem> schedulePreview(
   if (items.length <= limit) return items;
   var focus = items.indexWhere((item) => isInPlannedTimeSlot(item, now));
   if (focus < 0) {
-    focus = items.indexWhere((item) => item.fixedStartAt!.isAfter(now));
+    focus = items.indexWhere(
+      (item) => item.source.schedule.fixedStartAt!.isAfter(now),
+    );
   }
   if (focus < 0) focus = items.length - 1;
   final start = (focus - 1).clamp(0, items.length - limit);

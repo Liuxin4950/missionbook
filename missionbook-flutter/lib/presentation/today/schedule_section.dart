@@ -335,15 +335,15 @@ class ScheduleMissionRow extends StatelessWidget {
           MissionPhase.notStarted,
           MissionPhase.running,
           MissionPhase.paused,
-        ].contains(item.phase);
+        ].contains(item.source.phase);
     final status = display.scheduleRowStatus(item, now);
     final remaining = display.plannedTimeSlotRemainingMinutes(item, now);
     final remainingLabel = '$remaining 分钟';
     final label = [
-      item.title,
+      item.source.mission.title,
       display.scheduleTimeRangeLabel(item),
-      if (item.location case final location?) '地点：$location',
-      '计划 ${item.plannedDurationMinutes} 分钟',
+      if (item.source.mission.location case final location?) '地点：$location',
+      '计划 ${item.source.schedule.plannedDurationMinutes} 分钟',
       if (item.timeZoneLabel != null) item.timeZoneLabel!,
       status,
       if (current) '计划时段剩余 $remaining 分钟',
@@ -360,7 +360,7 @@ class ScheduleMissionRow extends StatelessWidget {
       excludeSemantics: true,
       button: true,
       label: label,
-      hint: missionOpenLabel(item.phase),
+      hint: missionOpenLabel(item.source.phase),
       onTap: onTap,
       child: AnimatedContainer(
         key: ValueKey('schedule-surface-${item.id}'),
@@ -451,7 +451,7 @@ class ScheduleMissionRow extends StatelessWidget {
                                   top: (headerLineHeight - titleLineHeight) / 2,
                                 ),
                                 child: Text(
-                                  item.title,
+                                  item.source.mission.title,
                                   key: ValueKey('schedule-title-${item.id}'),
                                   maxLines: showFullTitle ? null : 2,
                                   overflow: showFullTitle
@@ -555,7 +555,7 @@ class _ScheduleMetadata extends StatelessWidget {
         ],
       ],
     );
-    final location = item.location;
+    final location = item.source.mission.location;
     if (location == null) return timeGroup;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,

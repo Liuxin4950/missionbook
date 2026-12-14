@@ -68,8 +68,6 @@ class TodayPage extends StatefulWidget {
 }
 
 class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
-  DateTime get _displayedDate =>
-      _loadedDate == null ? _selectedDate : DateTime.parse(_loadedDate!);
   DateTime get _today => tz.TZDateTime.from(
     widget.clock(),
     tz.getLocation(defaultScheduleTimeZone),
@@ -77,9 +75,8 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   late DateTime _selectedDate;
   double _daySwipe = 0;
 
-  void _message(String text) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   /// 同一入口的 await 期间不重复打开；key 在页面关闭后释放，不影响其它入口。
   Future<void> _guard(String key, Future<void> Function() action) async {
@@ -108,22 +105,21 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     unawaited(_changeDate(date));
   }
 
-  display.TodayMissionGroups _missions =
-      const display.TodayMissionGroups.empty();
+  // 空列表也代表成功读取。日期、日程和待补材料来自同一次有效请求。
+  ({
+    DateTime date,
+    display.TodayMissionGroups groups,
+    List<MissionDetail> pending,
+  })?
+  _day;
   bool _isLoading = false;
   bool _isChangingDate = false;
   String? _errorText;
-  // 成功读到空列表也有有效快照；不能用任务数量判断是否需要整块加载。
-  String? _loadedDate;
-
   int _loadRequest = 0;
   final _opening = <String>{};
   bool _dayTimeline = true;
   StreamSubscription<void>? _changes;
-  bool _refreshWhenActive = false;
   int _lastHandledRevision = -1;
-  List<MissionDetail> _pendingEvidence = const [];
-  List<ScheduledMission> _scheduled = const [];
   var _sideSectionsKey = GlobalKey();
 
   @override
@@ -137,22 +133,18 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
             tz.getLocation(defaultScheduleTimeZone),
           ),
     );
-    if (widget.active) _loadMissions();
-    // 双栏时列表与详情同时可见，子页提交后也要立即重读，不能等返回才刷新。
-    _changes = widget.missionService.changes.listen(
-      (_) => _handleServiceChange(),
-    );
+    _listen();
+    if (widget.active) unawaited(_loadMissions());
   }
 
-  void _handleServiceChange() {
-    final revision = widget.missionService.changeRevision;
-    if (revision == _lastHandledRevision) return;
-    _lastHandledRevision = revision;
-    if (widget.active) {
-      unawaited(_loadMissions());
-    } else {
-      _refreshWhenActive = true;
-    }
+  void _listen() {
+    unawaited(_changes?.cancel());
+    final service = widget.missionService;
+    _changes = service.changes.listen((_) {
+      if (widget.active && service.changeRevision != _lastHandledRevision) {
+        unawaited(_loadMissions());
+      }
+    });
   }
 
   @override
@@ -167,24 +159,15 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     final serviceChanged = oldWidget.missionService != widget.missionService;
     if (serviceChanged) {
-      // 新服务的 revision 从 0 起算，可能不大于旧服务已处理值；不重置会吞掉第一次变更。
-      _lastHandledRevision = -1;
-      _loadedDate = null;
-      unawaited(_changes?.cancel());
-      _changes = widget.missionService.changes.listen(
-        (_) => _handleServiceChange(),
-      );
+      _loadRequest++;
+      _day = null;
+      _errorText = null;
+      _listen();
     }
-    if (oldWidget.active != widget.active) {
-      if (widget.active) {
-        if (_refreshWhenActive || serviceChanged || _loadedDate == null) {
-          _refreshWhenActive = false;
-          unawaited(_loadMissions());
-        }
-      } else {
-        _refreshWhenActive = true;
-      }
-    } else if (serviceChanged && widget.active) {
+    if (widget.active &&
+        (serviceChanged ||
+            !oldWidget.active ||
+            oldWidget.fullSchedule != widget.fullSchedule)) {
       unawaited(_loadMissions());
     }
   }
@@ -199,52 +182,44 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
 
   Future<void> _loadMissions() async {
     final request = ++_loadRequest;
-    final date = display.scheduleDateKey(_selectedDate);
-    _refreshWhenActive = false;
+    final service = widget.missionService;
+    final date = _selectedDate;
+    bool current() => mounted && request == _loadRequest;
+    _lastHandledRevision = service.changeRevision;
     setState(() {
       _isLoading = true;
       _errorText = null;
     });
-
     try {
-      final revisionBeforeReconcile = widget.missionService.changeRevision;
-      final reconciled = await widget.missionService.reconcileEvidenceDeadlines();
-      // 补算自身会发一次变更通知；在下一次读取前认领这一次，避免它把刚完成的加载再触发一遍。
-      // 若等待期间还有真正的外部变更（revision 增了不止一次），只吸收补算这一次，外部变更仍会重读。
-      if (reconciled > 0) {
-        final absorbed = revisionBeforeReconcile + 1;
-        if (widget.missionService.changeRevision >= absorbed) {
-          _lastHandledRevision = math.max(_lastHandledRevision, absorbed);
-        }
-      }
-      final result = await widget.missionService.findScheduledOn(
-        scheduledDate: date,
+      await service.reconcileEvidenceDeadlines();
+      if (!current()) return;
+      // 此前的所有提交都会进入下面的读取。读取期间的新通知另起请求。
+      _lastHandledRevision = service.changeRevision;
+      final scheduled = await service.findScheduledOn(
+        scheduledDate: display.scheduleDateKey(date),
       );
-      final pending = await widget.missionService.findPendingEvidence();
-      if (!mounted || request != _loadRequest) return;
-      final missions = display.groupMissionsForDisplay(
-        result,
+      if (!current()) return;
+      final groups = display.groupMissionsForDisplay(
+        scheduled,
         now: widget.clock(),
       );
+      final pending = widget.fullSchedule
+          ? const <MissionDetail>[]
+          : groups.otherDays(await service.findPendingEvidence());
+      if (!current()) return;
       setState(() {
-        if (_loadedDate != date) _sideSectionsKey = GlobalKey();
-        _missions = missions;
-        _scheduled = result;
-        _pendingEvidence = pending;
-        _loadedDate = date;
-
+        if (!DateUtils.isSameDay(_day?.date, date)) {
+          _sideSectionsKey = GlobalKey();
+        }
+        _day = (date: date, groups: groups, pending: pending);
         _isLoading = false;
         _isChangingDate = false;
       });
     } catch (error, stackTrace) {
-      if (!mounted || request != _loadRequest) return;
+      if (!current()) return;
       debugPrint('读取任务失败：$error\n$stackTrace');
       setState(() {
-        if (_loadedDate != date) {
-          _loadedDate = null;
-          _missions = const display.TodayMissionGroups.empty();
-          _scheduled = const [];
-        }
+        if (!DateUtils.isSameDay(_day?.date, date)) _day = null;
         _errorText = '任务加载失败，请重试';
         _isLoading = false;
         _isChangingDate = false;
@@ -273,62 +248,62 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     await _loadMissions();
   }
 
-  Future<void> _openCreate({TimePolicy? initialTimePolicy}) => _guard(
-    'create',
-    () async {
-      await openDetailPane<void>(
-        context,
-        label: '新建任务',
-        builder: (context) => MissionFormPage(
-          missionService: widget.missionService,
-          initialScheduledDate: display.scheduleDateKey(_selectedDate),
-          initialTimePolicy: initialTimePolicy,
-        ),
-      );
-      if (mounted) await _loadMissions();
-    },
-  );
-
-  Future<void> _openDetail(String missionId) => _guard('detail', () async {
-    try {
-      final detail = await widget.missionService.findDetailAndReconcile(
-        missionId: missionId,
-      );
-      if (!mounted) return;
-      if (detail == null) {
-        _message('任务已不存在，请刷新列表');
-        return;
-      }
-      final executing =
-          detail.phase == MissionPhase.running ||
-          (detail.phase == MissionPhase.paused ||
-              detail.phase == MissionPhase.reportPending);
-      final closed = openDetailPane<void>(
-        context,
-        label: executing ? '任务执行' : '任务详情',
-        builder: (context) => executing
-            ? MissionExecutionPage(
-                detail: detail,
-                service: widget.missionService,
-                clock: widget.clock,
-              )
-            : MissionDetailPage(
-                missionId: missionId,
-                missionService: widget.missionService,
-              ),
-      );
-      unawaited(closed.then((_) => mounted ? _loadMissions() : null));
-    } catch (error, stack) {
-      debugPrint('任务打开失败：${error.runtimeType}\n$stack');
-      if (mounted) _message('任务打开失败，请重试');
+  // 没有变更通知时返回仍需核对后台写入，已由服务刷新过的页面避免再读一次。
+  Future<void> _openPane(String label, WidgetBuilder builder) async {
+    final request = _loadRequest;
+    await openDetailPane<void>(context, label: label, builder: builder);
+    if (mounted && widget.active && request == _loadRequest) {
+      await _loadMissions();
     }
-  });
+  }
+
+  Future<void> _openCreate({TimePolicy? initialTimePolicy}) =>
+      _guard('create', () async {
+        await _openPane(
+          '新建任务',
+          (context) => MissionFormPage(
+            missionService: widget.missionService,
+            initialScheduledDate: display.scheduleDateKey(_selectedDate),
+            initialTimePolicy: initialTimePolicy,
+          ),
+        );
+      });
+
+  Future<void> _openDetail(String missionId) =>
+      _guard('detail:$missionId', () async {
+        try {
+          final detail = await widget.missionService.findDetailAndReconcile(
+            missionId: missionId,
+          );
+          if (!mounted) return;
+          if (detail == null) {
+            _message('任务已不存在，请刷新列表');
+            return;
+          }
+          final executing = detail.phase.opensExecution;
+          await _openPane(
+            executing ? '任务执行' : '任务详情',
+            (context) => executing
+                ? MissionExecutionPage(
+                    detail: detail,
+                    service: widget.missionService,
+                    clock: widget.clock,
+                  )
+                : MissionDetailPage(
+                    missionId: missionId,
+                    missionService: widget.missionService,
+                  ),
+          );
+        } catch (error, stack) {
+          debugPrint('任务打开失败：${error.runtimeType}\n$stack');
+          if (mounted) _message('任务打开失败，请重试');
+        }
+      });
 
   Future<void> _openAllSchedules() => _guard('schedules', () async {
-    await openDetailPane<void>(
-      context,
-      label: '当日日程',
-      builder: (context) => TodayPage(
+    await _openPane(
+      '当日日程',
+      (context) => TodayPage(
         missionService: widget.missionService,
         goalService: widget.goalService,
         clock: widget.clock,
@@ -336,16 +311,13 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
         fullSchedule: true,
       ),
     );
-    if (mounted) await _loadMissions();
   });
 
   Future<void> _openProactiveHint(ProactiveInboxItem item) =>
       openProactiveInboxUi(context, item.id);
 
-  Future<void> _quickReplyProactive(
-    ProactiveInboxItem item,
-    String reply,
-  ) => openProactiveInboxUi(context, item.id, quickReply: reply);
+  Future<void> _quickReplyProactive(ProactiveInboxItem item, String reply) =>
+      openProactiveInboxUi(context, item.id, quickReply: reply);
 
   Future<void> _applyProactiveHint(ProactiveInboxItem item) async {
     final controller = AssistantScope.of(context).controller;
@@ -358,16 +330,14 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   }
 
   Future<void> _openAllMissions() => _guard('allMissions', () async {
-    await openDetailPane<void>(
-      context,
-      label: '全部任务',
-      builder: (_) => AllMissionsPage(
+    await _openPane(
+      '全部任务',
+      (_) => AllMissionsPage(
         missions: widget.missionService,
         goals: widget.goalService,
         clock: widget.clock,
       ),
     );
-    if (mounted) await _loadMissions();
   });
 
   Future<void> _openUsage() {
@@ -385,15 +355,13 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
 
   Future<void> _openPendingRecord(MissionDetail detail) =>
       _guard('record', () async {
-        await openDetailPane<void>(
-          context,
-          label: '执行记录',
-          builder: (_) => MissionRecordWorkspace(
+        await _openPane(
+          '执行记录',
+          (_) => MissionRecordWorkspace(
             detail: detail,
             service: widget.missionService,
           ),
         );
-        if (mounted) await _loadMissions();
       });
 
   @override
@@ -409,24 +377,9 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
       today.month,
       today.day - today.weekday + 1,
     );
-    final selectedDayMissionIds = {
-      for (final item in _missions.fixed) item.id,
-      for (final item in _missions.flexible) item.id,
-    };
-    final pendingFromOtherDays = widget.fullSchedule
-        ? const <MissionDetail>[]
-        : _pendingEvidence
-              .where(
-                (detail) => !selectedDayMissionIds.contains(detail.mission.id),
-              )
-              .toList();
-    final nextAction = display.selectTodayNextAction(
-      _missions,
-      pendingFromOtherDays,
-    );
-    final remainingPendingEvidence = pendingFromOtherDays
-        .where((detail) => detail.mission.id != nextAction?.missionId)
-        .toList();
+    final pending = _day?.pending ?? const <MissionDetail>[];
+    final nextAction = pending.firstOrNull;
+    final remainingPendingEvidence = pending.skip(1);
     final content = GestureDetector(
       key: const Key('today-day-swipe'),
       behavior: HitTestBehavior.translucent,
@@ -525,7 +478,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                           ),
                           child: KeyedSubtree(
                             key: ValueKey(
-                              'today-content-${_loadedDate ?? 'unloaded-${display.scheduleDateKey(_selectedDate)}'}',
+                              'today-content-${_day == null ? 'unloaded-' : ''}${display.scheduleDateKey(_day?.date ?? _selectedDate)}',
                             ),
                             child: _buildContent(
                               visibleHeight: box.maxHeight,
@@ -573,11 +526,9 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
         : content;
   }
 
-  Widget _buildContent({
-    double? visibleHeight,
-    display.TodayNextAction? nextAction,
-  }) {
-    final hasSnapshot = _loadedDate != null;
+  Widget _buildContent({double? visibleHeight, MissionDetail? nextAction}) {
+    final day = _day;
+    final hasSnapshot = day != null;
     if (_isLoading && !hasSnapshot) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: AppMetrics.touchTargetMin),
@@ -593,9 +544,8 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
         ],
       );
     }
-    final missions = _missions;
-    final scheduled = _scheduled;
-    final selectedDate = _displayedDate;
+    final missions = day?.groups ?? const display.TodayMissionGroups.empty();
+    final selectedDate = day?.date ?? _selectedDate;
     final sideKey = _sideSectionsKey;
     final errorText = _errorText;
     return LayoutBuilder(
@@ -652,9 +602,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                 AppMetrics.spaceMd,
             onShowList: () => setState(() => _dayTimeline = false),
             layoutBuilder: (now) => TimetableDay.fromScheduled(
-              scheduled
-                  .where((item) => item.schedule.fixedStartAt != null)
-                  .toList(),
+              missions.fixed.map((item) => item.source).toList(),
               selectedDate,
               now: now,
               minimumDisplayMinutes: 13,
@@ -722,11 +670,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                         clock: widget.clock,
                         onOpen: _openDetail,
                         layoutBuilder: (now) => TimetableDay.fromScheduled(
-                          scheduled
-                              .where(
-                                (item) => item.schedule.fixedStartAt != null,
-                              )
-                              .toList(),
+                          missions.fixed.map((item) => item.source).toList(),
                           selectedDate,
                           now: now,
                           minimumDisplayMinutes: 26 / 1.2,
@@ -763,10 +707,10 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                           switchInCurve: AppMotion.curve,
                           switchOutCurve: AppMotion.exitCurve,
                           child: _TodayNextAction(
-                            key: ValueKey('pending-${nextAction.missionId}'),
+                            key: ValueKey('pending-${nextAction.mission.id}'),
                             action: nextAction,
                             onTap: () {
-                              unawaited(_openPendingRecord(nextAction.detail));
+                              unawaited(_openPendingRecord(nextAction));
                             },
                           ),
                         ),
@@ -899,7 +843,10 @@ class _RenderEqualHeightColumns extends RenderBox
     final available = math.max(0.0, constraints.maxWidth - _gap);
     final leftWidth = available * _leftFlex / (_leftFlex + _rightFlex);
     final rightWidth = available - leftWidth;
-    left.layout(BoxConstraints.tightFor(width: leftWidth), parentUsesSize: true);
+    left.layout(
+      BoxConstraints.tightFor(width: leftWidth),
+      parentUsesSize: true,
+    );
     right.layout(
       BoxConstraints(
         minWidth: rightWidth,

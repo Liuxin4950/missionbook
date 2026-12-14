@@ -17,7 +17,10 @@ enum MissionPhase {
   reportPending, // 已到点停止计时，尚未确认完成情况。
   evidencePending, // 待补材料：执行已结束并需材料，尚无提交、跳过或超时事实。
   closed, // 已结束：直接结束，或材料流程已按规则处理完；不表示AI验证通过。
-  cancelled, // 已取消：开始前记录了取消事实，不能同时有执行事件。
+  cancelled; // 已取消：开始前记录了取消事实，不能同时有执行事件。
+
+  bool get opensExecution =>
+      this == running || this == paused || this == reportPending;
 }
 
 /// 用枚举列出合法策略，避免在业务代码中随意拼写字符串。

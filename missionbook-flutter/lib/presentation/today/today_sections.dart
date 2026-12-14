@@ -175,7 +175,7 @@ class _FlexibleMissionRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
       child: _MissionDetailLink(
         label: _missionSemanticsLabel(item),
-        hint: missionOpenLabel(item.phase),
+        hint: missionOpenLabel(item.source.phase),
         onTap: onTap,
         // 外层 bottom: 8 只负责行间距，不能替代背景与图标/文字之间的距离。
         child: Padding(
@@ -186,7 +186,7 @@ class _FlexibleMissionRow extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              MissionPhaseIcon(phase: item.phase),
+              MissionPhaseIcon(phase: item.source.phase),
               const SizedBox(width: AppMetrics.spaceMd),
               Expanded(child: _MissionDetails(item: item)),
             ],
@@ -252,7 +252,7 @@ class _MissionDetails extends StatelessWidget {
               ),
             ),
           TextSpan(text: '计划 ${item.plannedDurationLabel}'),
-          if (item.location case final location?) ...[
+          if (item.source.mission.location case final location?) ...[
             WidgetSpan(
               alignment: PlaceholderAlignment.middle,
               child: Padding(
@@ -279,7 +279,7 @@ class _MissionDetails extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          item.title,
+          item.source.mission.title,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: _todayTitleStyle(context).copyWith(
@@ -290,7 +290,7 @@ class _MissionDetails extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppMetrics.spaceXs),
-        if (item.location == null)
+        if (item.source.mission.location == null)
           meta
         else
           KeyedSubtree(
@@ -317,13 +317,13 @@ class _TodayNextAction extends StatelessWidget {
     required this.onTap,
   });
 
-  final display.TodayNextAction action;
+  final MissionDetail action;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final semantics = '待补材料，${action.title}';
+    final semantics = '待补材料，${action.mission.title}';
 
     return Semantics(
       container: true,
@@ -366,7 +366,7 @@ class _TodayNextAction extends StatelessWidget {
                         ).textTheme.bodySmall?.copyWith(color: colors.tertiary),
                       ),
                       Text(
-                        action.title,
+                        action.mission.title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall,

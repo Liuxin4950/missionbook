@@ -41,194 +41,124 @@ class MissionHistoryPage extends StatefulWidget {
   State<MissionHistoryPage> createState() => _MissionHistoryPageState();
 }
 
+enum _HistoryLoad { idle, refreshing, appending, refreshFailed, appendFailed }
+
 class _MissionHistoryPageState extends State<MissionHistoryPage>
     with WidgetsBindingObserver {
   StreamSubscription<void>? _changes;
   bool _cancelled = false;
-  bool _refreshWhenActive = false;
-  List<MissionDetail> _records = const [];
+  List<MissionDetail>? _records;
   int _total = 0;
   int? _nextOffset;
-  bool _loadedOnce = false;
-  bool _loading = false;
-  bool _loadingMore = false;
-  bool _firstLoadFailed = false;
-  bool _refreshFailed = false;
-  bool _loadMoreFailed = false;
+  _HistoryLoad _load = _HistoryLoad.idle;
   int _generation = 0;
   // 服务一次提交可能连发多条通知，用变更版本号去重，避免重复读取。
   int _lastHandledRevision = -1;
   final _thumbnails = <String, Future<Uint8List>>{};
 
+  void _reset() {
+    _generation++;
+    _records = null;
+    _total = 0;
+    _nextOffset = null;
+    _load = _HistoryLoad.idle;
+  }
+
   void _selectCancelled(bool value) {
     if (_cancelled == value) return;
-    _generation++;
     setState(() {
       _cancelled = value;
-      _records = const [];
-      _total = 0;
-      _nextOffset = null;
-      _loadedOnce = false;
-      _loading = false;
-      _loadingMore = false;
-      _firstLoadFailed = false;
-      _refreshFailed = false;
-      _loadMoreFailed = false;
+      _reset();
     });
-    if (widget.active) unawaited(_refresh());
+    unawaited(_refresh());
   }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _listen(takeLoading: true);
+    _listen();
+    unawaited(_refresh());
   }
 
-  void _listen({bool takeLoading = false}) {
-    _refreshWhenActive = !widget.active;
-    if (widget.active) {
-      if (takeLoading) _loading = true;
-      unawaited(_refresh());
-    }
-    _changes = widget.service.changes.listen((_) => _handleServiceChange());
-  }
-
-  // 按变更版本号去重服务通知：同一版本重复到达只处理一次。
-  void _handleServiceChange() {
-    final revision = widget.service.changeRevision;
-    if (revision == _lastHandledRevision) return;
-    _lastHandledRevision = revision;
-    if (widget.active) {
-      unawaited(_refresh());
-    } else {
-      _refreshWhenActive = true;
-    }
+  void _listen() {
+    unawaited(_changes?.cancel());
+    _changes = widget.service.changes.listen((_) {
+      if (widget.service.changeRevision != _lastHandledRevision) {
+        unawaited(_refresh());
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant MissionHistoryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.service != widget.service) {
-      unawaited(_changes?.cancel());
-      _generation++;
-      _records = const [];
-      _total = 0;
-      _nextOffset = null;
-      _loadedOnce = false;
-      _firstLoadFailed = false;
-      _refreshFailed = false;
-      _loadMoreFailed = false;
-      _lastHandledRevision = -1;
-      _listen(takeLoading: true);
+    final changed = oldWidget.service != widget.service;
+    if (changed) {
+      _reset();
+      _thumbnails.clear();
+      _listen();
     }
-    if (oldWidget.active != widget.active) {
-      if (widget.active) {
-        if (_refreshWhenActive) unawaited(_refresh());
-      } else {
-        _refreshWhenActive = true;
-      }
-    }
+    if (changed || !oldWidget.active && widget.active) unawaited(_refresh());
   }
 
-  /// 读取首屏或刷新已加载范围；刷新失败保留上次记录。
-  Future<void> _refresh() async {
-    if (!widget.active) {
-      _refreshWhenActive = true;
+  Future<void> _refresh() => _read(append: false);
+  Future<void> _loadMore() => _read(append: true);
+
+  /// 刷新覆盖旧请求，追加只读取下一页。失败时保留上次成功的数据与偏移。
+  Future<void> _read({required bool append}) async {
+    if (!widget.active) return;
+    if (append &&
+        (_nextOffset == null ||
+            _load == _HistoryLoad.appending ||
+            _load == _HistoryLoad.refreshing)) {
       return;
     }
-    _refreshWhenActive = false;
-    _lastHandledRevision = widget.service.changeRevision;
+    final offset = append ? _nextOffset! : 0;
+    final existing = _records ?? const <MissionDetail>[];
+    final limit = append
+        ? widget.pageSize
+        : math.min(100, math.max(widget.pageSize, existing.length));
     final generation = ++_generation;
-    // 刷新时保留已加载条数，避免用户点开一条记录后回到第一页；
-    // 超过仓储单次上限时截到 100 条，剩余部分仍可继续“加载更多”。
-    final limit = _loadedOnce && _records.isNotEmpty
-        ? math.min(100, math.max(widget.pageSize, _records.length))
-        : widget.pageSize;
-    if (!_loadedOnce && !_loading) {
-      setState(() {
-        _loading = true;
-        _firstLoadFailed = false;
-      });
-    }
+    _lastHandledRevision = widget.service.changeRevision;
+    setState(
+      () => _load = append ? _HistoryLoad.appending : _HistoryLoad.refreshing,
+    );
     try {
-      final page = _cancelled
-          ? await widget.service.findCancelledPage(limit: limit, offset: 0)
-          : await widget.service.findFinishedPage(limit: limit, offset: 0);
+      final readPage = _cancelled
+          ? widget.service.findCancelledPage
+          : widget.service.findFinishedPage;
+      final page = await readPage(limit: limit, offset: offset);
       if (!mounted || generation != _generation) return;
+      final seen = {
+        if (append)
+          for (final item in existing) item.mission.id,
+      };
       setState(() {
-        _records = page.items;
-        _total = page.total;
-        _nextOffset = page.nextOffset;
-        _loadedOnce = true;
-        _loading = false;
-        _loadingMore = false;
-        _firstLoadFailed = false;
-        _refreshFailed = false;
-        _loadMoreFailed = false;
-      });
-    } catch (_) {
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _loading = false;
-        _loadingMore = false;
-        if (!_loadedOnce) {
-          _firstLoadFailed = true;
-        } else {
-          _refreshFailed = true;
-        }
-      });
-    }
-  }
-
-  /// 追加下一页；按任务编号去重，空页直接结束，避免重复与死循环。
-  Future<void> _loadMore() async {
-    final offset = _nextOffset;
-    if (offset == null || _loadingMore) return;
-    final generation = _generation;
-    setState(() {
-      _loadingMore = true;
-      _loadMoreFailed = false;
-    });
-    try {
-      final page = _cancelled
-          ? await widget.service.findCancelledPage(
-              limit: widget.pageSize,
-              offset: offset,
-            )
-          : await widget.service.findFinishedPage(
-              limit: widget.pageSize,
-              offset: offset,
-            );
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        final seen = {for (final record in _records) record.mission.id};
         _records = [
-          ..._records,
-          for (final record in page.items)
-            if (seen.add(record.mission.id)) record,
+          if (append) ...existing,
+          for (final item in page.items)
+            if (seen.add(item.mission.id)) item,
         ];
         _total = page.total;
         _nextOffset = page.items.isEmpty ? null : page.nextOffset;
-        _loadingMore = false;
+        _load = _HistoryLoad.idle;
       });
     } catch (_) {
       if (!mounted || generation != _generation) return;
-      setState(() {
-        _loadingMore = false;
-        _loadMoreFailed = true;
-      });
+      setState(
+        () => _load = append
+            ? _HistoryLoad.appendFailed
+            : _HistoryLoad.refreshFailed,
+      );
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // 从后台回来只在期间收到过服务变化时重读，避免与通知重复读取。
-    if (state == AppLifecycleState.resumed && widget.active) {
-      if (_refreshWhenActive ||
-          widget.service.changeRevision > _lastHandledRevision) {
-        _refresh();
-      }
+    if (state == AppLifecycleState.resumed &&
+        widget.service.changeRevision != _lastHandledRevision) {
+      unawaited(_refresh());
     }
   }
 
@@ -243,7 +173,7 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
                 missionService: widget.service,
               )
             : MissionRecordWorkspace(detail: detail, service: widget.service),
-      ).then((_) => _refresh()),
+      ),
     );
   }
 
@@ -265,9 +195,11 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
           ),
           child: Builder(
             builder: (context) {
-              final waiting = !_loadedOnce && !_firstLoadFailed;
-              final failed = _firstLoadFailed;
-              final entries = _historyEntries(_records);
+              final failed =
+                  _records == null && _load == _HistoryLoad.refreshFailed;
+              final waiting = _records == null && !failed;
+              final records = _records ?? const <MissionDetail>[];
+              final entries = _historyEntries(records);
               return RefreshIndicator(
                 onRefresh: _refresh,
                 child: CustomScrollView(
@@ -319,12 +251,12 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
                               child: const Text('记录读取失败，点击重试'),
                             )
                           else ...[
-                            if (_refreshFailed)
+                            if (_load == _HistoryLoad.refreshFailed)
                               TextButton(
                                 onPressed: _refresh,
                                 child: const Text('刷新失败，当前保留上次读取的记录，点击重试'),
                               ),
-                            if (_records.isEmpty)
+                            if (records.isEmpty)
                               AppSectionCard(
                                 key: const Key('history-empty-state'),
                                 paperBackground: true,
@@ -387,7 +319,7 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
                         ),
                         sliver: SliverToBoxAdapter(
                           child: Center(
-                            child: _loadingMore
+                            child: _load == _HistoryLoad.appending
                                 ? const Padding(
                                     padding: EdgeInsets.all(AppMetrics.spaceMd),
                                     child: CircularProgressIndicator(),
@@ -397,7 +329,9 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
                                     onPressed: _loadMore,
                                     icon: const Icon(Icons.expand_more_rounded),
                                     label: Text(
-                                      _loadMoreFailed ? '加载更多失败，点击重试' : '加载更多',
+                                      _load == _HistoryLoad.appendFailed
+                                          ? '加载更多失败，点击重试'
+                                          : '加载更多',
                                     ),
                                   ),
                           ),

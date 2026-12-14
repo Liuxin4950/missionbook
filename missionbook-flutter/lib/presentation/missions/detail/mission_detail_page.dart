@@ -62,37 +62,29 @@ class MissionDetailPage extends StatefulWidget {
   State<MissionDetailPage> createState() => _MissionDetailPageState();
 }
 
+enum _DetailAction { confirmCancel, cancel, edit, report, maintenance }
+
 class _MissionDetailPageState extends State<MissionDetailPage>
     with WidgetsBindingObserver {
   late Future<MissionDetail?> _detail;
   MissionDetail? _lastDetail;
-  bool _isConfirmingCancel = false;
-  bool _isCancelling = false;
-  bool _isEditing = false;
+  _DetailAction? _operation;
   String? _cancelError;
   // 页面换任务后，旧操作的返回结果不能修改新任务的界面。
-  int _cancelRequest = 0;
-  bool _isExecuting = false;
+  int _requestId = 0;
   MissionDetail? _executionDetail;
   MissionActionController? _action;
   bool _redirecting = false;
   bool _isOpeningRecord = false;
-  bool _isReporting = false;
   String? _promptedOverdueScheduleId;
   Timer? _attentionTimer;
   StreamSubscription<void>? _changes;
   int _lastReadChangeRevision = -1;
 
-  bool get _isCancelBusy =>
-      _isConfirmingCancel ||
-      _isCancelling ||
-      _isEditing ||
-      _isExecuting ||
-      _isReporting;
+  bool get _busy => _operation != null || (_action?.busy ?? false);
 
-  void _message(String text) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   @override
   void initState() {
@@ -108,13 +100,13 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       if (_lastReadChangeRevision >= widget.missionService.changeRevision) {
         return;
       }
-      if (!_isCancelBusy && _action?.pending == null) _retry();
+      if (!_busy && _action?.pending == null) _retry();
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (isAppVisible(state) && !_isCancelBusy && _action?.pending == null) {
+    if (isAppVisible(state) && !_busy && _action?.pending == null) {
       _retry();
     }
   }
@@ -135,18 +127,14 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     if (oldWidget.missionId != widget.missionId ||
         oldWidget.missionService != widget.missionService ||
         oldWidget._entry != widget._entry) {
-      _cancelRequest++;
-      _isConfirmingCancel = false;
-      _isCancelling = false;
-      _isEditing = false;
+      _requestId++;
+      _operation = null;
       _cancelError = null;
       _executionDetail = null;
       _lastDetail = null;
-      _isExecuting = false;
       _resetAction();
       _redirecting = false;
       _isOpeningRecord = false;
-      _isReporting = false;
       _promptedOverdueScheduleId = null;
       _attentionTimer?.cancel();
       unawaited(_changes?.cancel());
@@ -164,12 +152,12 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   }
 
   Future<void> _requestCancel() async {
-    if (_isCancelBusy) return;
-    final request = ++_cancelRequest;
+    if (_busy) return;
+    final request = ++_requestId;
     final missionId = widget.missionId;
     final service = widget.missionService;
     setState(() {
-      _isConfirmingCancel = true;
+      _operation = _DetailAction.confirmCancel;
       _cancelError = null;
     });
     try {
@@ -180,41 +168,31 @@ class _MissionDetailPageState extends State<MissionDetailPage>
         cancelText: '保留任务',
         confirmText: '确认取消',
       );
-      if (!mounted || request != _cancelRequest) return;
+      if (!mounted || request != _requestId) return;
       if (!confirmed) return;
-      setState(() {
-        _isConfirmingCancel = false;
-        _isCancelling = true;
-      });
+      setState(() => _operation = _DetailAction.cancel);
       await service.cancel(missionId: missionId);
-      if (!mounted || request != _cancelRequest) return;
-      setState(() {
-        _executionDetail = null;
-        _resetAction();
-        _detail = _readDetail();
-      });
+      if (!mounted || request != _requestId) return;
+      _retry();
     } catch (error, stackTrace) {
-      if (!mounted || request != _cancelRequest) return;
+      if (!mounted || request != _requestId) return;
       debugPrint('取消任务失败：$error\n$stackTrace');
       setState(() {
         _cancelError = '取消失败，请重试';
       });
     } finally {
-      if (mounted && request == _cancelRequest) {
-        setState(() {
-          _isConfirmingCancel = false;
-          _isCancelling = false;
-        });
+      if (mounted && request == _requestId) {
+        setState(() => _operation = null);
       }
     }
   }
 
   Future<void> _requestEdit(MissionDetail detail) async {
-    if (_isCancelBusy) return;
-    final request = ++_cancelRequest;
+    if (_busy) return;
+    final request = ++_requestId;
     final service = widget.missionService;
     setState(() {
-      _isEditing = true;
+      _operation = _DetailAction.edit;
       _cancelError = null;
     });
     try {
@@ -224,21 +202,15 @@ class _MissionDetailPageState extends State<MissionDetailPage>
         builder: (context) =>
             MissionFormPage.edit(missionService: service, detail: detail),
       );
-      if (!mounted || request != _cancelRequest) return;
+      if (!mounted || request != _requestId) return;
       // 包括放弃草稿后的返回：编辑期间任务也可能被其他操作取消或改动。
-      setState(() {
-        _executionDetail = null;
-        _resetAction();
-        _detail = _readDetail();
-      });
+      _retry();
       if (saved == true) {
         _message('任务已更新');
       }
     } finally {
-      if (mounted && request == _cancelRequest) {
-        setState(() {
-          _isEditing = false;
-        });
+      if (mounted && request == _requestId) {
+        setState(() => _operation = null);
       }
     }
   }
@@ -252,7 +224,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   void _executionChanged() {
     if (!mounted) return;
     setState(() {
-      _isExecuting = _action!.busy;
       _executionDetail = _action!.detail;
     });
   }
@@ -273,10 +244,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     if (_redirecting || !mounted || detail.mission.id != widget.missionId) {
       return;
     }
-    final executing =
-        detail.phase == MissionPhase.running ||
-        (detail.phase == MissionPhase.paused ||
-            detail.phase == MissionPhase.reportPending);
+    final executing = detail.phase.opensExecution;
     final historyRecord =
         widget._entry == _MissionPageEntry.historyRecord &&
         detail.phase == MissionPhase.closed;
@@ -309,7 +277,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
 
   Future<void> _requestRecord(MissionDetail detail) async {
     if (_isOpeningRecord || detail.phase != MissionPhase.closed) return;
-    final request = _cancelRequest;
+    final request = _requestId;
     setState(() => _isOpeningRecord = true);
     try {
       await openDetailPane<void>(
@@ -321,7 +289,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
         ),
       );
     } finally {
-      if (mounted && request == _cancelRequest) {
+      if (mounted && request == _requestId) {
         setState(() => _isOpeningRecord = false);
         _retry();
       }
@@ -356,7 +324,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     if (delay <= Duration.zero) return;
     _attentionTimer = Timer(delay, () {
       if (mounted &&
-          !_isCancelBusy &&
+          !_busy &&
           ModalRoute.of(context)?.isCurrent == true &&
           isAppVisible(WidgetsBinding.instance.lifecycleState)) {
         _retry();
@@ -368,12 +336,12 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     if (!_isOverdue(detail) ||
         RecordScope.maybeOf(context) == null ||
         _promptedOverdueScheduleId == detail.schedule.id ||
-        _isCancelBusy) {
+        _busy) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
-          _isCancelBusy ||
+          _busy ||
           detail.mission.id != widget.missionId ||
           ModalRoute.of(context)?.isCurrent != true ||
           _promptedOverdueScheduleId == detail.schedule.id) {
@@ -385,14 +353,14 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   }
 
   Future<void> _requestReport(MissionDetail detail) async {
-    if (_isCancelBusy || _action?.canAct == false) return;
-    final request = _cancelRequest;
-    setState(() => _isReporting = true);
+    if (_busy || _action?.canAct == false) return;
+    final request = _requestId;
+    setState(() => _operation = _DetailAction.report);
     try {
       await showExecutionReportSheet(context, detail, widget.missionService);
     } finally {
-      if (mounted && request == _cancelRequest) {
-        setState(() => _isReporting = false);
+      if (mounted && request == _requestId) {
+        setState(() => _operation = null);
         // 报告弹层关闭后读事务结果，不能把默认勾选当作已完成。
         _retry();
       }
@@ -509,7 +477,8 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   Future<void> _submit(ExecutionCommand command) =>
       _applyAction((action) => action.execute(command));
 
-  Future<void> _refreshExecution() => _applyAction((action) => action.refresh());
+  Future<void> _refreshExecution() =>
+      _applyAction((action) => action.refresh());
 
   @override
   void dispose() {
@@ -526,17 +495,17 @@ class _MissionDetailPageState extends State<MissionDetailPage>
 
   Widget _buildPage(BuildContext context) {
     return PopScope<void>(
-      canPop: !_isCancelBusy,
+      canPop: !_busy,
       child: Scaffold(
         appBar: AppTopBar(
           title: '任务详情',
-          canGoBack: !_isCancelBusy,
+          canGoBack: !_busy,
           actions: [
             PopupMenuButton<String>(
               popUpAnimationStyle: AppMotion.overlayStyle(context),
               tooltip: '任务更多操作',
               icon: const Icon(Icons.more_horiz, size: AppMetrics.iconLg),
-              enabled: !_isCancelBusy,
+              enabled: !_busy,
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'refresh', child: Text('刷新任务')),
                 const PopupMenuItem(value: 'delete', child: Text('永久删除任务')),
@@ -564,7 +533,8 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                 } else if (detail != null &&
                     (action == 'delete' || action == 'reset')) {
                   unawaited(() async {
-                    setState(() => _isReporting = true);
+                    final request = _requestId;
+                    setState(() => _operation = _DetailAction.maintenance);
                     try {
                       final done = await maintainMissions(
                         context,
@@ -574,14 +544,20 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                             : MissionMaintenanceAction.reset,
                         [detail.mission.id],
                       );
-                      if (!mounted || !context.mounted) return;
+                      if (!mounted ||
+                          !context.mounted ||
+                          request != _requestId) {
+                        return;
+                      }
                       if (done && action == 'delete') {
                         Navigator.of(context).pop();
                       } else if (done) {
                         _retry();
                       }
                     } finally {
-                      if (mounted) setState(() => _isReporting = false);
+                      if (mounted && request == _requestId) {
+                        setState(() => _operation = null);
+                      }
                     }
                   }());
                 } else if (detail != null && action == 'archives') {
@@ -652,15 +628,13 @@ class _MissionDetailPageState extends State<MissionDetailPage>
               );
               _watchAttentionBoundary(detail);
               _promptOverdue(detail);
-              final disabled = _isCancelBusy || !action.canAct;
+              final disabled = _busy || !action.canAct;
               Widget? auxiliaryAction;
               if (widget._entry == _MissionPageEntry.executionDetails &&
                   !notStarted) {
                 auxiliaryAction = FilledButton(
                   key: const Key('detail-return-execution'),
-                  onPressed: _isCancelBusy
-                      ? null
-                      : () => Navigator.of(context).pop(),
+                  onPressed: _busy ? null : () => Navigator.of(context).pop(),
                   child: Text(switch (detail.phase) {
                     MissionPhase.reportPending => '返回完成确认',
                     MissionPhase.evidencePending => '返回补充材料',
@@ -833,7 +807,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                         ],
                       )
                     : auxiliaryAction,
-                isCancelling: _isCancelling,
+                isCancelling: _operation == _DetailAction.cancel,
                 cancelError: _cancelError,
               );
             },

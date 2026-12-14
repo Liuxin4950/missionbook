@@ -96,7 +96,10 @@ class _TodayHeader extends StatelessWidget {
               ),
               IconButton.filled(
                 onPressed: onCreate,
-                icon: Icon(Icons.add_rounded, color: context.appColors.onPrimary),
+                icon: Icon(
+                  Icons.add_rounded,
+                  color: context.appColors.onPrimary,
+                ),
                 tooltip: '创建任务',
                 style: IconButton.styleFrom(
                   fixedSize: const Size(48, 48),
@@ -156,106 +159,111 @@ class _WeekStrip extends StatelessWidget {
               ),
             ),
             Row(
-          children: [
-            for (var index = 0; index < 7; index++)
-              Expanded(
-                child: Builder(
-                  builder: (context) {
-                    final date = DateTime(
-                      monday.year,
-                      monday.month,
-                      monday.day + index,
-                    );
-                    final selected = DateUtils.isSameDay(date, selectedDate);
-                    final isToday = DateUtils.isSameDay(date, today);
-                    final foreground = selected
-                        ? context.appColors.onPrimary
-                        : context.appColors.textPrimary;
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: Semantics(
-                        selected: selected,
-                        label:
-                            '${display.scheduleDateLabel(date)}${isToday ? '，今天' : ''}',
-                        button: true,
-                        onTap: () => onSelect(date),
-                        excludeSemantics: true,
-                        child: Material(
-                          key: ValueKey(
-                            'today-week-day-${display.scheduleDateKey(date)}',
-                          ),
-                          color: Colors.transparent,
-                          borderRadius: BorderRadius.circular(
-                            AppMetrics.radiusMd,
-                          ),
-                          child: InkWell(
+              children: [
+                for (var index = 0; index < 7; index++)
+                  Expanded(
+                    child: Builder(
+                      builder: (context) {
+                        final date = DateTime(
+                          monday.year,
+                          monday.month,
+                          monday.day + index,
+                        );
+                        final selected = DateUtils.isSameDay(
+                          date,
+                          selectedDate,
+                        );
+                        final isToday = DateUtils.isSameDay(date, today);
+                        final foreground = selected
+                            ? context.appColors.onPrimary
+                            : context.appColors.textPrimary;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: Semantics(
+                            selected: selected,
+                            label:
+                                '${display.scheduleDateLabel(date)}${isToday ? '，今天' : ''}',
+                            button: true,
                             onTap: () => onSelect(date),
-                            borderRadius: BorderRadius.circular(
-                              AppMetrics.radiusMd,
-                            ),
-                            child: Container(
-                              decoration: BoxDecoration(
+                            excludeSemantics: true,
+                            child: Material(
+                              key: ValueKey(
+                                'today-week-day-${display.scheduleDateKey(date)}',
+                              ),
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(
+                                AppMetrics.radiusMd,
+                              ),
+                              child: InkWell(
+                                onTap: () => onSelect(date),
                                 borderRadius: BorderRadius.circular(
                                   AppMetrics.radiusMd,
                                 ),
-                                border: isToday
-                                    ? Border.all(
-                                        color: selected
-                                            ? context.appColors.onPrimary.withValues(
-                                                alpha: .3,
-                                              )
-                                            : context.appColors.primary.withValues(
-                                                alpha: .4,
-                                              ),
-                                      )
-                                    : null,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                vertical: AppMetrics.spaceMd,
-                              ),
-                              child: Column(
-                                children: [
-                                  FittedBox(
-                                    child: label(
-                                      isToday ? '今天' : weekdays[index],
-                                      theme.textTheme.bodySmall?.copyWith(
-                                        color: isToday
-                                            ? foreground
-                                            : selected
-                                            ? context.appColors.onPrimary
-                                            : context.appColors.textSecondary,
-                                        fontWeight: isToday
-                                            ? FontWeight.w600
-                                            : null,
-                                      ),
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(
+                                      AppMetrics.radiusMd,
                                     ),
+                                    border: isToday
+                                        ? Border.all(
+                                            color: selected
+                                                ? context.appColors.onPrimary
+                                                      .withValues(alpha: .3)
+                                                : context.appColors.primary
+                                                      .withValues(alpha: .4),
+                                          )
+                                        : null,
                                   ),
-                                  const SizedBox(height: AppMetrics.spaceXs),
-                                  FittedBox(
-                                    child: label(
-                                      '${date.day}',
-                                      theme.textTheme.bodyMedium?.copyWith(
-                                        color: foreground,
-                                        fontWeight: selected || isToday
-                                            ? FontWeight.w600
-                                            : null,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: AppMetrics.spaceMd,
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      FittedBox(
+                                        child: label(
+                                          isToday ? '今天' : weekdays[index],
+                                          theme.textTheme.bodySmall?.copyWith(
+                                            color: isToday
+                                                ? foreground
+                                                : selected
+                                                ? context.appColors.onPrimary
+                                                : context
+                                                      .appColors
+                                                      .textSecondary,
+                                            fontWeight: isToday
+                                                ? FontWeight.w600
+                                                : null,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      const SizedBox(
+                                        height: AppMetrics.spaceXs,
+                                      ),
+                                      FittedBox(
+                                        child: label(
+                                          '${date.day}',
+                                          theme.textTheme.bodyMedium?.copyWith(
+                                            color: foreground,
+                                            fontWeight: selected || isToday
+                                                ? FontWeight.w600
+                                                : null,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
           ],
-        ),
-      ],
-    );
+        );
       },
     );
   }
@@ -264,12 +272,12 @@ class _WeekStrip extends StatelessWidget {
 String _missionSemanticsLabel(display.TodayMissionItem item) {
   final parts = [
     item.isFixed ? item.startTime : '自选时间',
-    item.title,
+    item.source.mission.title,
     item.durationLabel,
-    if (item.location case final location?) '地点：$location',
+    if (item.source.mission.location case final location?) '地点：$location',
     if (item.timeZoneLabel != null) item.timeZoneLabel!,
-    if (!item.isCancelled && item.phase == MissionPhase.notStarted)
-      phaseLabel(item.phase),
+    if (!item.isCancelled && item.source.phase == MissionPhase.notStarted)
+      phaseLabel(item.source.phase),
   ];
   return parts.join('，');
 }

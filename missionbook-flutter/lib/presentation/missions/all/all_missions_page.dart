@@ -49,7 +49,6 @@ class _AllMissionsPageState extends State<AllMissionsPage>
   MissionPhase? _phase;
   String? _goalId; // null 全部；空字符串只看独立任务。
   bool _pastUnstarted = false;
-  bool _opening = false;
   int _lastHandledRevision = -1;
   List<String> get _filterLabels {
     final today = DateUtils.dateOnly(timetableNow(widget.clock()));
@@ -68,32 +67,36 @@ class _AllMissionsPageState extends State<AllMissionsPage>
 
   int get _activeFilterCount => _filterLabels.length;
 
-  void _message(String text) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(text)));
-
-  bool _isLive(MissionDetail detail) =>
-      detail.phase == MissionPhase.running ||
-      detail.phase == MissionPhase.paused ||
-      detail.phase == MissionPhase.reportPending;
+  void _message(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   @override
   void initState() {
     super.initState();
     _weekStart = timetableWeekStart(timetableNow(widget.clock()));
     WidgetsBinding.instance.addObserver(this);
+    _bind();
+  }
+
+  void _bind() {
     _read();
-    _missionChanges = widget.missions.changes.listen(
-      (_) => _handleServiceChange(),
-    );
+    _missionChanges = widget.missions.changes.listen((_) {
+      if (widget.missions.changeRevision != _lastHandledRevision) _refresh();
+    });
     _goalChanges = widget.goals?.changes.listen((_) => _refreshGoals());
   }
 
-  void _handleServiceChange() {
-    final revision = widget.missions.changeRevision;
-    if (revision == _lastHandledRevision) return;
-    _lastHandledRevision = revision;
-    _refresh();
+  @override
+  void didUpdateWidget(covariant AllMissionsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.missions == widget.missions &&
+        oldWidget.goals == widget.goals) {
+      return;
+    }
+    unawaited(_missionChanges?.cancel());
+    unawaited(_goalChanges?.cancel());
+    _lastRecords = null;
+    _bind();
   }
 
   Future<List<Goal>> _loadGoalChoices() {
@@ -108,18 +111,17 @@ class _AllMissionsPageState extends State<AllMissionsPage>
   }
 
   void _read() {
-    _lastHandledRevision = widget.missions.changeRevision;
-    _records = widget.missions.findAllDetailsAndReconcile()..ignore();
+    _readMissions();
     _goalChoices = _loadGoalChoices();
   }
 
+  void _readMissions() {
+    _lastHandledRevision = widget.missions.changeRevision;
+    _records = widget.missions.findAllDetailsAndReconcile()..ignore();
+  }
+
   void _refresh() {
-    if (mounted) {
-      _lastHandledRevision = widget.missions.changeRevision;
-      setState(() {
-        _records = widget.missions.findAllDetailsAndReconcile()..ignore();
-      });
-    }
+    if (mounted) setState(_readMissions);
   }
 
   void _refreshGoals() {
@@ -128,10 +130,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _refreshGoals();
-      if (widget.missions.changeRevision > _lastHandledRevision) _refresh();
-    }
+    if (state == AppLifecycleState.resumed) setState(_read);
   }
 
   @override
@@ -161,13 +160,12 @@ class _AllMissionsPageState extends State<AllMissionsPage>
   }
 
   Future<void> _open(MissionDetail detail) async {
-    if (_opening) return;
-    _opening = true;
+    final executing = detail.phase.opensExecution;
     try {
-      final closed = openDetailPane<void>(
+      await openDetailPane<void>(
         context,
-        label: _isLive(detail) ? '任务执行' : '任务详情',
-        builder: (_) => _isLive(detail)
+        label: executing ? '任务执行' : '任务详情',
+        builder: (_) => executing
             ? MissionExecutionPage(
                 detail: detail,
                 service: widget.missions,
@@ -183,18 +181,9 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                 missionService: widget.missions,
               ),
       );
-      unawaited(
-        closed
-            .then((_) {
-              if (mounted) _refresh();
-            })
-            .catchError((Object error, StackTrace stack) {
-              debugPrint('全部任务详情关闭失败：${error.runtimeType}\n$stack');
-            }),
-      );
-    } finally {
-      _opening = false;
-      _refresh();
+    } catch (error, stack) {
+      debugPrint('全部任务详情打开失败：${error.runtimeType}\n$stack');
+      if (mounted) _message('任务打开失败，请重试');
     }
   }
 
@@ -311,6 +300,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
             maxWidth: AppLayout.dashboardMaxWidth,
           ),
           child: FutureBuilder<List<MissionDetail>>(
+            key: ObjectKey(widget.missions),
             future: _records,
             builder: (context, snapshot) {
               if (snapshot.hasData) _lastRecords = snapshot.data;
@@ -776,9 +766,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                 '${detail.schedule.scheduledDate} · ${phaseLabel(detail.phase, schedule: detail.schedule)}',
                 style: theme.textTheme.bodyMedium,
               ),
-              if (detail.phase == MissionPhase.running ||
-                  (detail.phase == MissionPhase.paused ||
-                      detail.phase == MissionPhase.reportPending))
+              if (detail.phase.opensExecution)
                 MissionLiveStatus(
                   phase: detail.phase,
                   events: detail.events,
@@ -890,7 +878,10 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                               width: cell,
                               height: cell,
                               decoration: BoxDecoration(
-                                color: (completedDays[timetableDateKey(day)] ?? 0) > 0
+                                color:
+                                    (completedDays[timetableDateKey(day)] ??
+                                            0) >
+                                        0
                                     ? context.appColors.primary
                                     : context.appColors.primarySoft,
                                 borderRadius: BorderRadius.circular(

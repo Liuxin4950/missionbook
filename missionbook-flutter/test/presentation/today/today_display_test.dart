@@ -186,11 +186,11 @@ void main() {
     final sameDay = pendingEvidenceDetail('same-day', '2026-10-21');
     final previousDay = pendingEvidenceDetail('previous-day', '2026-10-20');
 
-    final next = selectTodayNextAction(groups, [sameDay, previousDay]);
-    expect(next?.missionId, 'previous-day');
-    expect(next?.detail, same(previousDay));
-    expect(selectTodayNextAction(groups, [sameDay]), isNull);
-    expect(selectTodayNextAction(groups, []), isNull);
+    final next = groups.otherDays([sameDay, previousDay]).firstOrNull;
+    expect(next?.mission.id, 'previous-day');
+    expect(next, same(previousDay));
+    expect(groups.otherDays([sameDay]), isEmpty);
+    expect(groups.otherDays([]), isEmpty);
   });
 
   test('计划高亮包含开始、不包含结束；空档、自选和取消不高亮', () {
