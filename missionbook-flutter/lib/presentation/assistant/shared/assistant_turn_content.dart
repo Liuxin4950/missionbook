@@ -25,7 +25,6 @@ class AssistantTurnContent extends StatelessWidget {
     required this.identity,
     required this.messages,
     required this.attempts,
-    required this.operations,
     required this.controller,
     required this.onOpenReference,
     this.activity,
@@ -37,7 +36,6 @@ class AssistantTurnContent extends StatelessWidget {
   final String identity;
   final List<AssistantMessage> messages;
   final List<InterruptedModelAttempt> attempts;
-  final Map<String, AssistantOperation> operations;
   final AssistantController controller;
   final SessionActivity? activity;
   final bool running;
@@ -162,7 +160,7 @@ class AssistantTurnContent extends StatelessWidget {
           );
         } else if (block is ToolCallBlock) {
           calls.add(block.id);
-          final operation = operations[block.id];
+          final operation = controller.operationFor(block.id);
           if (operation == null) {
             content.add(Text('${assistantToolLabel(block.name)} · 状态暂不可用'));
             continue;
@@ -267,7 +265,7 @@ class AssistantTurnContent extends StatelessWidget {
         }
         final waiting = calls.any(
           (id) =>
-              operations[id]?.status ==
+              controller.operationFor(id)?.status ==
               AssistantOperationStatus.waitingConfirmation,
         );
         children.add(
@@ -278,7 +276,7 @@ class AssistantTurnContent extends StatelessWidget {
                 (running &&
                     calls.any(
                       (id) =>
-                          operations[id]?.status ==
+                          controller.operationFor(id)?.status ==
                           AssistantOperationStatus.running,
                     )),
             needsAttention: needsAttention,

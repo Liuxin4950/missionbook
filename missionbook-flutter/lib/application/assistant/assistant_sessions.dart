@@ -7,6 +7,10 @@ class _AssistantSessions {
 
   AgentSession? active;
   List<AgentMessage> _transcript = const [];
+  final _turns = <String, AssistantTurn>{};
+  AssistantTurn? _currentTurn;
+  int _attemptCount = 0;
+
   List<AssistantConversationSummary> _conversations = const [];
   AssistantReference? _reference;
   String? _folderName;
@@ -884,7 +888,7 @@ class _AssistantSessions {
         operation
           ..input = event.call.input
           ..status = AssistantOperationStatus.running;
-        _controller._notifyListeners();
+        _controller._outputChanged();
       }
     });
   }
@@ -908,6 +912,10 @@ class _AssistantSessions {
     final session = active;
     active = null;
     _transcript = const [];
+    _turns.clear();
+    _currentTurn = null;
+    _attemptCount = 0;
+    _controller._outputRevision++;
     _memoryWarning = null;
     _lastMemoryInjection = const [];
     _controller._operations.clear();
@@ -923,17 +931,42 @@ class _AssistantSessions {
       return;
     }
     if (session != null) {
-      final previous = _transcript;
-      final transcriptChanged =
-          session.transcriptLength != previous.length ||
-          session.lastTranscriptMessageId != previous.lastOrNull?.id;
-      if (transcriptChanged) {
+      final attempts = session.interruptedAttempts;
+      // 中断可能只有部分输出，日志里没有对应的助手消息。
+      if (session.transcriptLength != _transcript.length ||
+          attempts.length != _attemptCount) {
+        final start = _transcript.length;
         _transcript = session.transcript;
-        _controller._operationCoordinator.appendMessages(
-          session,
-          _transcript.skip(previous.length),
-        );
-        if (session.modelRequestRunning) _controller._notifyListeners();
+        final added = _transcript.skip(start);
+        for (final message in added) {
+          if (message is UserMessage || message is ContextSummaryMessage) {
+            _currentTurn = _turns[message.id] = AssistantTurn._(
+              message.id,
+              message,
+            );
+          } else if (message is AssistantMessage) {
+            final turn = _currentTurn ??= AssistantTurn._(
+              '${session.id}:initial',
+              null,
+            );
+            _turns[turn.id] = turn;
+            turn._messages.add(message);
+            turn._longReply |= message.content.whereType<TextBlock>().any(
+              (block) => block.text.length >= 4000,
+            );
+          }
+        }
+        for (final attempt in attempts.skip(_attemptCount)) {
+          _turns[attempt.userMessageId]?._attempts.add(attempt);
+        }
+        _attemptCount = attempts.length;
+        _controller._operationCoordinator.appendMessages(session, added);
+        _controller._outputRevision++;
+        if (session.modelRequestRunning) {
+          // 首条消息和首批增量可能合并送达，列表构建前要知道哪一轮正在输出。
+          _controller._publishActivity(session.activity);
+          _controller._notifyListeners();
+        }
       }
     }
     if (session != null && session.modelRequestRunning) {

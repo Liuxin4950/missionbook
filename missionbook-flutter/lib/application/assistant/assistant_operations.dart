@@ -158,7 +158,7 @@ class _AssistantOperations {
         ..planPreviewReady = false
         ..planPreviewError = null;
     }
-    _controller._notifyListeners();
+    _controller._outputChanged();
     return null;
   }
 
@@ -175,7 +175,7 @@ class _AssistantOperations {
       .._preview = preview
       ..planPreviewReady = false
       ..planPreviewError = null;
-    _controller._notifyListeners();
+    _controller._outputChanged();
     try {
       final conflicts = await preview;
       if (operation._preview == preview) {
@@ -190,7 +190,7 @@ class _AssistantOperations {
     } finally {
       if (operation._preview == preview) {
         operation._preview = null;
-        _controller._notifyListeners();
+        _controller._outputChanged();
       }
     }
     return operation.planPreviewError;
@@ -219,7 +219,7 @@ class _AssistantOperations {
       return validation;
     }
     pending.approve();
-    _controller._notifyListeners();
+    _controller._outputChanged();
     if (pending.proactive) unawaited(_executeProactivePlan(pending));
     return null;
   }
@@ -308,7 +308,7 @@ class _AssistantOperations {
       if (operation.output == null) {
         _finish(callId, output.text, output.isError, output.errorCode);
       }
-      _controller._notifyListeners();
+      _controller._outputChanged();
     }
   }
 
@@ -323,7 +323,7 @@ class _AssistantOperations {
       _controller._pending.remove(callId);
       unawaited(_controller._sessions.cancelProactiveTurn());
     }
-    _controller._notifyListeners();
+    _controller._outputChanged();
   }
 
   Future<ToolDecision> _authorize(
@@ -410,14 +410,14 @@ class _AssistantOperations {
     }
     final pending = _PendingAuthorization(operation);
     _controller._pending[call.id] = pending;
-    _controller._notifyListeners();
+    _controller._outputChanged();
     try {
       return await cancellation.wait(pending.completer.future);
     } finally {
       if (_controller._pending[call.id] == pending) {
         _controller._pending.remove(call.id);
         pending.deny('已取消');
-        _controller._notifyListeners();
+        _controller._outputChanged();
       }
     }
   }

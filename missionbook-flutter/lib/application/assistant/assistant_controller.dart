@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'assistant_ports.dart';
 import 'assistant_model_catalog.dart';
 import '../errors/user_error_message.dart';
@@ -100,6 +101,20 @@ class ProactiveOpenResult {
   const ProactiveOpenResult(this.status, {this.message});
   final ProactiveOpenStatus status;
   final String? message;
+}
+
+/// 一个用户问题及其后续回复。宿主主动发言可以出现在首个问题之前。
+class AssistantTurn {
+  AssistantTurn._(this.id, this.prompt);
+
+  final String id;
+  final AgentMessage? prompt;
+  final _messages = <AssistantMessage>[];
+  final _attempts = <InterruptedModelAttempt>[];
+  late final messages = UnmodifiableListView(_messages);
+  late final attempts = UnmodifiableListView(_attempts);
+  bool _longReply = false;
+  bool get hasLongReply => _longReply;
 }
 
 class AssistantOperation {
@@ -701,8 +716,17 @@ class AssistantController extends ChangeNotifier {
       _sessions._conversations;
   List<AgentMessage> get transcript => _sessions._transcript;
   SessionActivity get activity => liveActivity.value;
-  List<InterruptedModelAttempt> get interruptedAttempts =>
-      _sessions.active?.interruptedAttempts ?? const [];
+  Iterable<AssistantTurn> get turns => _sessions._turns.values;
+  AssistantTurn? turnFor(String? id) => _sessions._turns[id];
+  AssistantOperation? operationFor(String id) => _operations[id];
+  int get outputRevision => _outputRevision;
+  int _outputRevision = 0;
+
+  void _outputChanged() {
+    _outputRevision++;
+    _notifyListeners();
+  }
+
   SessionUsage get sessionUsage =>
       _sessions.active?.sessionUsage ?? const SessionUsage();
   List<AssistantOperation> get operations =>
@@ -1190,7 +1214,7 @@ class AssistantController extends ChangeNotifier {
       );
       if (_closed || _sessions.active != session) return '会话已切换，请重新打开草案';
       _operationCoordinator.registerProactivePlan(prepared, operation);
-      _notifyListeners();
+      _outputChanged();
       return null;
     } on ToolRejected catch (error) {
       return error.message;

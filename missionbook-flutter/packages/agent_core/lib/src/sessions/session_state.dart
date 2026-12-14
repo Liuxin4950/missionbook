@@ -34,7 +34,7 @@ final class SessionState {
   SessionUsage get sessionUsage => _sessionUsage;
   CowList<InterruptedModelAttempt> _interruptedAttempts = CowList();
   List<InterruptedModelAttempt> get interruptedAttempts =>
-      List.unmodifiable(_interruptedAttempts);
+      _interruptedAttempts.snapshot();
   CowList<AgentMessage> _transcript = CowList();
   CowList<AgentMessage> _context = CowList();
   CowMap<String, AgentMessage> _knownMessages = CowMap();

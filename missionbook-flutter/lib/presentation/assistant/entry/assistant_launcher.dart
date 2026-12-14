@@ -519,7 +519,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
     if (mounted &&
         _bubble &&
         _sentMessage == message &&
-        !scope.controller.transcript.any((item) => item.id == message.id)) {
+        scope.controller.turnFor(message.id) == null) {
       setState(() => _recording = true);
     }
   }
@@ -794,37 +794,12 @@ class AssistantLauncherState extends State<AssistantLauncher>
   Widget _bubbleContent() {
     final controller = _scope!.controller;
     final voice = _scope!.voice;
-    final transcript = controller.transcript;
-    final start = transcript.indexWhere(
-      (message) => message.id == _sentMessage?.id,
-    );
-    final messages = start < 0
-        ? <AssistantMessage>[]
-        : transcript
-              .skip(start + 1)
-              .takeWhile((m) => m is! UserMessage)
-              .whereType<AssistantMessage>()
-              .toList();
-    final callIds = messages
-        .expand((m) => m.toolCalls)
-        .map((c) => c.id)
-        .toSet();
-    final operations = controller.operations
-        .where((o) => callIds.contains(o.callId))
-        .toList();
-    final reply = messages
-        .where((m) => m.text.trim().isNotEmpty)
-        .map((m) => m.text)
-        .join('\n\n');
+    final turn = controller.turnFor(_sentMessage?.id);
+    final messages = turn?.messages ?? const <AssistantMessage>[];
     final timeline = AssistantTurnContent(
       identity: _sentMessage?.id ?? 'voice',
       messages: messages,
-      attempts: controller.interruptedAttempts
-          .where((item) => item.userMessageId == _sentMessage?.id)
-          .toList(),
-      operations: {
-        for (final operation in operations) operation.callId: operation,
-      },
+      attempts: turn?.attempts ?? const [],
       controller: controller,
       activity: controller.activity,
       running:
@@ -1001,8 +976,14 @@ class AssistantLauncherState extends State<AssistantLauncher>
                       ),
                     ),
                   ] else if (!controller.isRunning &&
-                      reply.isEmpty &&
-                      operations.isEmpty)
+                      !messages.any(
+                        (m) =>
+                            m.text.trim().isNotEmpty ||
+                            m.toolCalls.any(
+                              (call) =>
+                                  controller.operationFor(call.id) != null,
+                            ),
+                      ))
                     Text('本轮已结束，可展开对话查看详情。', style: text.bodyMedium),
                 ],
               ],

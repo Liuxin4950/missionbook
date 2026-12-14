@@ -105,7 +105,7 @@ class _AssistantPageState extends State<AssistantPage> {
   final _readingPositions =
       <String?, ({double offset, bool follow, bool hasNewOutput})>{};
   SessionActivity? _lastActivity;
-  late int _lastOutputStructure;
+  late int _lastOutputRevision;
 
   late int _lastChromeSignature;
 
@@ -189,10 +189,10 @@ class _AssistantPageState extends State<AssistantPage> {
         });
       }
     }
-    final outputStructure = _currentOutputStructure();
+    final outputStructure = widget.controller.outputRevision;
     final outputChanged =
-        !sessionChanged && outputStructure != _lastOutputStructure;
-    _lastOutputStructure = outputStructure;
+        !sessionChanged && outputStructure != _lastOutputRevision;
+    _lastOutputRevision = outputStructure;
     _lastActivity = widget.controller.activity;
     if (outputChanged && !_followOutput && !_hasNewOutput) {
       setState(() {
@@ -243,29 +243,6 @@ class _AssistantPageState extends State<AssistantPage> {
     );
   }
 
-  int _currentOutputStructure() => Object.hash(
-    Object.hashAll(
-      widget.controller.transcript.map(
-        (message) => Object.hash(message.runtimeType, message.id),
-      ),
-    ),
-    Object.hashAll(
-      widget.controller.operations.map(
-        (operation) => Object.hash(
-          operation.callId,
-          operation.status,
-          operation.output,
-          operation.error,
-          operation.planChecking,
-          operation.planPreviewReady,
-          operation.planPreviewError,
-          operation.planConflicts.length,
-          operation.historyMissions.length,
-        ),
-      ),
-    ),
-  );
-
   void _syncDraft() {
     if (_developmentModeSelected) {
       return;
@@ -314,7 +291,7 @@ class _AssistantPageState extends State<AssistantPage> {
     super.initState();
     _draftSession = widget.controller.draftKey;
     _lastActivity = widget.controller.activity;
-    _lastOutputStructure = _currentOutputStructure();
+    _lastOutputRevision = widget.controller.outputRevision;
     _lastChromeSignature = _chromeSignature();
     widget.controller.addListener(_controllerChanged);
     widget.controller.liveActivity.addListener(_liveActivityChanged);
@@ -1328,15 +1305,10 @@ class _AssistantPageState extends State<AssistantPage> {
         : null,
   );
 
-  String? get _latestAssistantId {
-    String? id;
-    for (final message in widget.controller.transcript) {
-      if (message is AssistantMessage) {
-        id = message.id;
-      }
-    }
-    return id;
-  }
+  String? get _latestAssistantId => widget.controller.transcript.reversed
+      .whereType<AssistantMessage>()
+      .firstOrNull
+      ?.id;
 
   Future<void> _showMessageActions(AgentMessage message) async {
     final controller = widget.controller;
@@ -1500,16 +1472,11 @@ class _AssistantPageState extends State<AssistantPage> {
 
   Widget _buildConversation(AssistantController controller) {
     final padding = AppLayout.assistantReadingPadding(context);
-    final transcript = controller.transcript;
-    final operations = {
-      for (final operation in controller.operations)
-        operation.callId: operation,
-    };
     final entries = <_ConversationEntry>[];
     void addWidget(Widget widget, {bool tightJoin = false}) => entries.add(
       _ConversationEntry(builder: (_) => widget, tightJoin: tightJoin),
     );
-    if (transcript.isEmpty && controller.localSchedule == null) {
+    if (controller.transcript.isEmpty && controller.localSchedule == null) {
       return KeyedSubtree(
         key: const Key('assistant-conversation-list'),
         child: _Welcome(
@@ -1523,89 +1490,68 @@ class _AssistantPageState extends State<AssistantPage> {
         _LocalScheduleCard(controller: controller, onOpen: _openReference),
       );
     }
-    var messages = <AssistantMessage>[];
-    var turnKey = '${controller.currentSessionId}:initial';
-    void appendTurn({bool running = false}) {
-      final active =
-          running && controller.activity.turnUserMessageId == turnKey;
-      final attempts = controller.interruptedAttempts
-          .where((item) => item.userMessageId == turnKey)
-          .toList();
-      if (messages.isEmpty && !active && attempts.isEmpty) {
-        return;
-      }
-      if (!active &&
-          messages.any(
-            (message) => message.content.whereType<TextBlock>().any(
-              (block) => block.text.length >= 4000,
+    final activeId = controller.isRunning
+        ? controller.activity.turnUserMessageId
+        : null;
+    for (final turn in controller.turns) {
+      final prompt = turn.prompt;
+      if (prompt is UserMessage) {
+        entries.add(
+          _ConversationEntry(
+            builder: (_) => _MessageBubble(
+              key: ValueKey(prompt.id),
+              message: prompt,
+              imageCache: _imageCache,
+              isUser: true,
+              onShowActions: controller.isBusy
+                  ? null
+                  : () => _showMessageActions(prompt),
             ),
-          )) {
-        final sliced = AssistantTurnContent(
-          identity: turnKey,
-          messages: List.of(messages),
-          attempts: attempts,
-          operations: operations,
-          controller: controller,
-          focusOperationCallId: widget.initialOperationCallId,
-          onOpenReference: _openReference,
-          replyBuilder: _replyBubble,
-        ).buildEntries(context, splitReplies: true);
-        for (final child in sliced) {
+          ),
+        );
+      } else if (prompt is ContextSummaryMessage) {
+        addWidget(
+          Text('较早对话已压缩，原始记录仍保留', style: Theme.of(context).textTheme.bodySmall),
+        );
+      }
+      final running = turn.id == activeId;
+      if (!running && turn.messages.isEmpty && turn.attempts.isEmpty) continue;
+      AssistantTurnContent content([SessionActivity? activity]) =>
+          AssistantTurnContent(
+            key: ValueKey('turn-${turn.id}'),
+            identity: turn.id,
+            messages: turn.messages,
+            attempts: turn.attempts,
+            controller: controller,
+            running: running,
+            activity: activity,
+            focusOperationCallId: widget.initialOperationCallId,
+            onOpenReference: _openReference,
+            replyBuilder: _replyBubble,
+          );
+      if (!running && turn.hasLongReply) {
+        for (final child in content().buildEntries(
+          context,
+          splitReplies: true,
+        )) {
           addWidget(
             child,
             tightJoin: child is _MessageBubble && !child.firstSlice,
           );
         }
-        messages = [];
-        return;
-      }
-      final turnMessages = List.of(messages);
-      final userMessageId = turnKey;
-      entries.add(
-        _ConversationEntry(
-          builder: (context) => _AssistantTurn(
-            key: ValueKey('turn-$userMessageId'),
-            imageCache: _imageCache,
-            messages: turnMessages,
-            userMessageId: userMessageId,
-            operations: operations,
-            controller: controller,
-            onOpenReference: _openReference,
-            running: active,
-            focusOperationCallId: widget.initialOperationCallId,
-            replyBuilder: _replyBubble,
-          ),
-        ),
-      );
-      messages = [];
-    }
-
-    for (final message in transcript) {
-      if (message is UserMessage) {
-        appendTurn();
-        addWidget(
-          _MessageBubble(
-            key: ValueKey(message.id),
-            message: message,
-            imageCache: _imageCache,
-            isUser: true,
-            onShowActions: controller.isBusy
-                ? null
-                : () => _showMessageActions(message),
+      } else {
+        entries.add(
+          _ConversationEntry(
+            builder: (_) => running
+                ? ValueListenableBuilder<SessionActivity>(
+                    valueListenable: controller.liveActivity,
+                    builder: (_, activity, _) => content(activity),
+                  )
+                : content(),
           ),
         );
-        turnKey = message.id;
-      } else if (message is AssistantMessage) {
-        messages.add(message);
-      } else if (message is ContextSummaryMessage) {
-        appendTurn();
-        addWidget(
-          Text('较早对话已压缩，原始记录仍保留', style: Theme.of(context).textTheme.bodySmall),
-        );
-        turnKey = message.id;
       }
     }
-    appendTurn(running: controller.isRunning);
     return NotificationListener<AssistantExpansionNotification>(
       onNotification: (notification) {
         if (notification.expanded) {

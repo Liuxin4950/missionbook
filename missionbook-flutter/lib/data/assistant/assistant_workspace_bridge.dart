@@ -508,9 +508,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         case 'checkOutcome':
           final id = args['operation'] as String;
           if (call.method == 'confirm') {
-            final operation = assistant.operations
-                .where((item) => item.callId == id)
-                .firstOrNull;
+            final operation = assistant.operationFor(id);
             if (operation == null ||
                 _operation(operation)['confirmable'] != true) {
               throw StateError('请在完整会话核对该提案');
