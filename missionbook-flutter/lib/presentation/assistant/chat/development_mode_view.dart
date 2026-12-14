@@ -15,10 +15,10 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import 'assistant_chat_helpers.dart';
 import '../../widgets/app_chrome.dart';
-import '../../widgets/app_common_widgets.dart';
 import 'chat_composer_tools.dart';
 import '../shared/assistant_display_widgets.dart';
 import '../shared/assistant_session_list.dart';
+import 'assistant_context_sheet.dart';
 import 'development_composer_overlays.dart';
 import 'development_dock.dart';
 import 'development_question_card.dart';
@@ -1014,199 +1014,6 @@ class DevelopmentComposer extends StatefulWidget {
   State<DevelopmentComposer> createState() => _DevelopmentComposerState();
 }
 
-/// 输入区自带的加号面板：只保留文本指令相关入口（引用、目标、计划、反馈、
-/// 压缩、权限、模型）。附件与日志已下沉到 [DevelopmentAttachmentStrip]，
-/// 工作台入口保留在页面顶栏。
-class _DevelopmentComposerPlusPanel extends StatelessWidget {
-  const _DevelopmentComposerPlusPanel({
-    required this.planModeActive,
-    required this.hasGoal,
-    required this.canChangeModel,
-    required this.onSelect,
-    required this.onClose,
-  });
-
-  final bool planModeActive;
-  final bool hasGoal;
-  final bool canChangeModel;
-  final ValueChanged<DevelopmentPlusAction> onSelect;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final colors = context.appColors;
-
-    Widget row(
-      DevelopmentPlusAction action,
-      IconData icon,
-      String title, {
-      String? alias,
-      String? description,
-      bool enabled = true,
-      bool active = false,
-    }) {
-      final color = !enabled
-          ? colors.onDisabled
-          : active
-          ? colors.primary
-          : colors.textPrimary;
-      return AppInteractiveSurface(
-        key: Key('development-plus-${action.name}'),
-        selected: active,
-        enabled: enabled,
-        borderRadius: AppMetrics.radiusMd,
-        minHeight: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        onTap: enabled
-            ? () {
-                onClose();
-                onSelect(action);
-              }
-            : null,
-        child: Row(
-          children: [
-            Icon(icon, size: AppMetrics.iconSm, color: color),
-            const SizedBox(width: AppMetrics.spaceSm),
-            Text(
-              title,
-              style: text.bodyMedium?.copyWith(
-                color: color,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              ),
-            ),
-            if (alias != null) ...[
-              const SizedBox(width: AppMetrics.spaceXs),
-              Text(
-                alias,
-                style: text.bodySmall?.copyWith(color: colors.textSecondary),
-              ),
-            ],
-            const SizedBox(width: AppMetrics.spaceSm),
-            Expanded(
-              child: description == null
-                  ? const SizedBox.shrink()
-                  : Text(
-                      description,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: text.bodySmall?.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
-            ),
-            if (active) ...[
-              const SizedBox(width: AppMetrics.spaceXs),
-              Icon(
-                Icons.check_rounded,
-                size: AppMetrics.iconSm,
-                color: colors.primary,
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    Widget header(String title) => Padding(
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-      child: Text(
-        title,
-        style: text.labelSmall?.copyWith(
-          color: colors.textSecondary,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-
-    return Material(
-      key: const Key('development-plus-panel'),
-      color: colors.card,
-      surfaceTintColor: Colors.transparent,
-      elevation: 6,
-      shadowColor: colors.shadow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-        side: BorderSide(color: colors.hairline),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: math.min(380.0, MediaQuery.sizeOf(context).height * 0.45),
-        ),
-        child: SingleChildScrollView(
-          primary: false,
-          child: Padding(
-            padding: const EdgeInsets.all(AppMetrics.spaceSm),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                header('添加'),
-                row(
-                  DevelopmentPlusAction.mention,
-                  Icons.alternate_email_rounded,
-                  '引用',
-                  alias: '@',
-                  description: '引用项目文件或历史对话',
-                ),
-                row(
-                  DevelopmentPlusAction.goal,
-                  Icons.flag_outlined,
-                  '目标',
-                  alias: 'goal',
-                  active: hasGoal,
-                  description: hasGoal ? '查看或调整长期目标' : '设置长期任务目标',
-                ),
-                row(
-                  DevelopmentPlusAction.plan,
-                  Icons.edit_note_rounded,
-                  '计划',
-                  alias: 'plan',
-                  active: planModeActive,
-                  description: '进入或退出计划模式',
-                ),
-                row(
-                  DevelopmentPlusAction.feedback,
-                  Icons.send_outlined,
-                  '反馈',
-                  alias: 'feedback',
-                  description: '发送关于当前会话的反馈',
-                ),
-                const Divider(height: 10),
-                header('指令'),
-                row(
-                  DevelopmentPlusAction.compact,
-                  Icons.compress_rounded,
-                  '压缩',
-                  alias: 'compact',
-                  description: '压缩以上对话内容',
-                ),
-                row(
-                  DevelopmentPlusAction.permission,
-                  Icons.shield_outlined,
-                  '权限',
-                  alias: 'permission',
-                  description: '切换权限预设（沙箱与审批策略）',
-                ),
-                row(
-                  DevelopmentPlusAction.model,
-                  Icons.tune_rounded,
-                  '模型',
-                  alias: 'model',
-                  enabled: canChangeModel,
-                  description: '选择本会话使用的模型',
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _DevelopmentComposerState extends State<DevelopmentComposer> {
   final _modelMenu = MenuController();
   final _permissionMenuKey = GlobalKey<PopupMenuButtonState<String>>();
@@ -1551,12 +1358,8 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
   }
 
   Future<void> _handlePlusAction(DevelopmentPlusAction action) async {
+    setState(() => _plusOpen = false);
     switch (action) {
-      // 附件选取已下沉到 DevelopmentAttachmentStrip，加号面板不再暴露这些入口。
-      case DevelopmentPlusAction.camera:
-      case DevelopmentPlusAction.image:
-      case DevelopmentPlusAction.file:
-        break;
       case DevelopmentPlusAction.mention:
         final value = widget.input.value;
         final cursor = value.selection.isValid
@@ -1585,10 +1388,6 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
         _permissionMenuKey.currentState?.showButtonMenu();
       case DevelopmentPlusAction.model:
         _openModelSelector();
-      case DevelopmentPlusAction.exportLog:
-        await _exportLog();
-      case DevelopmentPlusAction.workbench:
-        _showSnack('请从顶栏打开开发工作台');
     }
   }
 
@@ -1670,12 +1469,11 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
             onTapOutside: (_) {
               if (_plusOpen) setState(() => _plusOpen = false);
             },
-            child: _DevelopmentComposerPlusPanel(
+            child: DevelopmentPlusPanel(
               planModeActive: _controller.planModeActive,
               hasGoal: _controller.transcript.goal != null,
               canChangeModel: _controller.canChangeModel,
               onSelect: (action) => unawaited(_handlePlusAction(action)),
-              onClose: () => setState(() => _plusOpen = false),
             ),
           );
         } else if (showSlash) {
@@ -1896,19 +1694,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
             key: const Key('development-context-usage'),
             tooltip: '查看上下文用量',
             style: toolStyle,
-            onPressed: () => showModalBottomSheet<void>(
-              context: context,
-              sheetAnimationStyle: AppMotion.overlayStyle(context),
-              isScrollControlled: true,
-              useSafeArea: true,
-              backgroundColor: colors.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(AppMetrics.radiusXxl),
-                ),
-              ),
-              builder: (_) => DevelopmentContextSheet(controller: _controller),
-            ),
+            onPressed: () => showDevelopmentUsage(context, _controller),
             icon: SizedBox.square(
               dimension: 20,
               child: CircularProgressIndicator(

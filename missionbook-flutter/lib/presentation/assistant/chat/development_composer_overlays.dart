@@ -13,9 +13,6 @@ import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_sheets.dart';
 
 enum DevelopmentPlusAction {
-  camera,
-  image,
-  file,
   mention,
   goal,
   plan,
@@ -23,8 +20,6 @@ enum DevelopmentPlusAction {
   compact,
   permission,
   model,
-  exportLog,
-  workbench,
 }
 
 class _ComposerPopoverCard extends StatelessWidget {
@@ -80,22 +75,16 @@ Widget _popoverHeader(BuildContext context, String title) => Padding(
 class DevelopmentPlusPanel extends StatelessWidget {
   const DevelopmentPlusPanel({
     super.key,
-    required this.showCamera,
     required this.planModeActive,
     required this.hasGoal,
-    required this.canExport,
     required this.canChangeModel,
     required this.onSelect,
-    required this.onClose,
   });
 
-  final bool showCamera;
   final bool planModeActive;
   final bool hasGoal;
-  final bool canExport;
   final bool canChangeModel;
   final ValueChanged<DevelopmentPlusAction> onSelect;
-  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -123,12 +112,7 @@ class DevelopmentPlusPanel extends StatelessWidget {
         borderRadius: AppMetrics.radiusMd,
         minHeight: 40,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        onTap: enabled
-            ? () {
-                onClose();
-                onSelect(action);
-              }
-            : null,
+        onTap: enabled ? () => onSelect(action) : null,
         child: Row(
           children: [
             Icon(icon, size: AppMetrics.iconSm, color: color),
@@ -184,26 +168,6 @@ class DevelopmentPlusPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _popoverHeader(context, '添加'),
-            if (showCamera)
-              row(
-                DevelopmentPlusAction.camera,
-                Icons.photo_camera_outlined,
-                '拍照',
-                description: '拍摄照片发送给 DSH',
-              ),
-            row(
-              DevelopmentPlusAction.image,
-              Icons.image_outlined,
-              '图片',
-              description: '上传图片到当前对话',
-            ),
-            row(
-              DevelopmentPlusAction.file,
-              Icons.attach_file_rounded,
-              '文件',
-              alias: 'file',
-              description: '上传文件到工作区',
-            ),
             row(
               DevelopmentPlusAction.mention,
               Icons.alternate_email_rounded,
@@ -257,21 +221,6 @@ class DevelopmentPlusPanel extends StatelessWidget {
               alias: 'model',
               enabled: canChangeModel,
               description: '选择本会话使用的模型',
-            ),
-            row(
-              DevelopmentPlusAction.exportLog,
-              Icons.download_rounded,
-              '下载日志',
-              alias: 'export',
-              enabled: canExport,
-              description: '将当前会话内容导出为 ZIP',
-            ),
-            row(
-              DevelopmentPlusAction.workbench,
-              Icons.widgets_outlined,
-              '插件与技能',
-              alias: 'workbench',
-              description: '查看并管理 DSH 插件与技能',
             ),
           ],
         ),
@@ -602,188 +551,6 @@ class DevelopmentMentionPicker extends StatelessWidget {
       ),
     );
   }
-}
-
-class DevelopmentContextSheet extends StatelessWidget {
-  const DevelopmentContextSheet({super.key, required this.controller});
-  final DevelopmentModeController controller;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    builder: (context, _) {
-      final usage = controller.sessionUsage;
-      final ratio = usage.contextFraction ?? 0.0;
-      final colors = Theme.of(context).colorScheme;
-      final cache = usage.cacheHitRate;
-      final usedText = usage.contextTokens == null
-          ? '尚未统计'
-          : usage.contextWindow == null
-          ? '${usage.contextTokens} tokens'
-          : '${usage.contextTokens} / ${usage.contextWindow} tokens';
-
-      return ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * .8,
-        ),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppMetrics.spaceLg,
-                  AppMetrics.spaceSm,
-                  AppMetrics.spaceSm,
-                  0,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '开发会话用量',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '关闭',
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-                  ],
-                ),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppMetrics.spaceLg,
-                    AppMetrics.spaceSm,
-                    AppMetrics.spaceLg,
-                    AppMetrics.spaceLg,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: SizedBox.square(
-                          dimension: 96,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              SizedBox.expand(
-                                child: CircularProgressIndicator(
-                                  value: ratio.clamp(0.0, 1.0),
-                                  strokeWidth: 6,
-                                  backgroundColor:
-                                      colors.surfaceContainerHighest,
-                                  color: ratio >= .9
-                                      ? colors.error
-                                      : ratio >= .75
-                                      ? context.appColors.warning
-                                      : colors.primary,
-                                ),
-                              ),
-                              Text(
-                                '${(ratio * 100).toStringAsFixed(1)}%',
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: AppMetrics.spaceMd),
-                      _metric(context, '上下文占用', usedText),
-                      if (usage.systemTokens != null)
-                        _metric(
-                          context,
-                          '系统提示 / 工具 / 对话',
-                          '${usage.systemTokens} / ${usage.toolsTokens ?? 0} / ${usage.messageTokens ?? 0}',
-                        ),
-                      if (usage.turns != null)
-                        _metric(context, '已执行轮次', '${usage.turns} 轮'),
-                      const SizedBox(height: AppMetrics.spaceSm),
-                      OutlinedButton.icon(
-                        key: const Key('development-context-compact'),
-                        onPressed:
-                            controller.isRunning ||
-                                controller.runningCommand ||
-                                !controller.connected
-                            ? null
-                            : () async {
-                                Navigator.pop(context);
-                                try {
-                                  await controller.executeSlashCommand(
-                                    '/compact',
-                                  );
-                                } catch (error) {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          controller.describeError(error),
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                }
-                              },
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, AppMetrics.touchTargetMin),
-                        ),
-                        icon: const Icon(
-                          Icons.compress_rounded,
-                          size: AppMetrics.iconSm,
-                        ),
-                        label: Text(
-                          controller.runningCommand
-                              ? '正在压缩…'
-                              : '压缩对话 (/compact)',
-                        ),
-                      ),
-                      if (usage.hasTokens) ...[
-                        const Divider(height: AppMetrics.sectionGap),
-                        Text(
-                          '本会话累计 Token',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        _metric(context, '累计输入', '${usage.input} tokens'),
-                        _metric(context, '累计输出', '${usage.output} tokens'),
-                        if (cache != null) ...[
-                          const SizedBox(height: AppMetrics.spaceSm),
-                          _metric(
-                            context,
-                            '提示词缓存命中率',
-                            '${(cache * 100).toStringAsFixed(1)}%',
-                          ),
-                          LinearProgressIndicator(
-                            value: cache.clamp(0.0, 1.0),
-                            minHeight: AppMetrics.spaceXs,
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-
-  Widget _metric(BuildContext context, String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceXs),
-    child: Wrap(
-      alignment: WrapAlignment.spaceBetween,
-      spacing: 16,
-      runSpacing: 4,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-        Text(value, style: Theme.of(context).textTheme.labelMedium),
-      ],
-    ),
-  );
 }
 
 class DevelopmentGoalSheet extends StatefulWidget {

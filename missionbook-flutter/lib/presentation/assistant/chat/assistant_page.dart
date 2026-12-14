@@ -43,13 +43,13 @@ import '../settings/assistant_settings_page.dart';
 import '../settings/assistant_speech_settings_page.dart';
 import '../settings/development_mode_settings_page.dart';
 import '../workbench/development_workbench_page.dart';
+import 'assistant_context_sheet.dart';
 import 'development_mode_view.dart';
 import 'development_web_pill.dart';
 import 'development_web_surface.dart';
 part 'assistant_conversation_banners.dart';
 part 'assistant_message_bubble.dart';
 part 'assistant_composer.dart';
-part 'assistant_context_sheet.dart';
 part 'assistant_page_development.dart';
 
 class AssistantPage extends StatefulWidget {

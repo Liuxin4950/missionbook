@@ -415,13 +415,13 @@ extension _AssistantComposer on _AssistantPageState {
     return Semantics(
       label: label,
       button: true,
-      onTap: () => _showContextUsage(controller),
+      onTap: () => showAssistantUsage(context, controller),
       child: ExcludeSemantics(
         child: IconButton(
           key: const Key('assistant-context-usage'),
           tooltip: '用量',
-          onPressed: () => _showContextUsage(controller),
-          onLongPress: () => _showContextUsage(controller),
+          onPressed: () => showAssistantUsage(context, controller),
+          onLongPress: () => showAssistantUsage(context, controller),
           icon: SizedBox.square(
             dimension: 20,
             child: CircularProgressIndicator(
@@ -440,21 +440,6 @@ extension _AssistantComposer on _AssistantPageState {
       ),
     );
   }
-
-  Future<void> _showContextUsage(AssistantController controller) =>
-      showModalBottomSheet<void>(
-        context: context,
-        sheetAnimationStyle: AppMotion.overlayStyle(context),
-        isScrollControlled: true,
-        useSafeArea: true,
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppMetrics.radiusXxl),
-          ),
-        ),
-        builder: (_) => _AssistantContextSheet(controller: controller),
-      );
 
   Future<void> _send() async {
     final text = _input.text.trim();
