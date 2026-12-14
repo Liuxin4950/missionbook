@@ -2,14 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../application/assistant/assistant_ports.dart';
 import '../../application/backup/backup_models.dart';
-import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../assistant/shared/assistant_display_widgets.dart';
-import '../widgets/app_chrome.dart';
-import '../widgets/app_settings_widgets.dart';
-import '../widgets/app_top_bar.dart';
-
+import '../../domain/calendar_date.dart';
+import 'backup_scope_widgets.dart';
 
 /// 助手会话导出范围细化页：四种范围与搜索多选，空选时禁止提交。
 class AssistantScopePage extends StatefulWidget {
@@ -34,24 +31,18 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
   late DateTime? _to = widget.initial.to;
   String _query = '';
 
-  bool get _canSubmit {
-    if (_mode == AssistantScopeMode.sessions && _sessionIds.isEmpty) {
-      return false;
-    }
-    if (_mode == AssistantScopeMode.range &&
-        _from != null &&
-        _to != null &&
-        _from!.isAfter(_to!)) {
-      return false;
-    }
-    return true;
-  }
+  bool get _invalidRange =>
+      _from != null && _to != null && _from!.isAfter(_to!);
+  bool get _canSubmit => switch (_mode) {
+    AssistantScopeMode.sessions => _sessionIds.isNotEmpty,
+    AssistantScopeMode.range => !_invalidRange,
+    _ => true,
+  };
 
-  List<AssistantConversationSummary> get _matchingConversations =>
-      widget.conversations
-          .where((item) => assistantConversationMatches(item, _query))
-          .toList()
-        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+  late final _ordered = [...widget.conversations]
+    ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+  Iterable<AssistantConversationSummary> get _matchingConversations =>
+      _ordered.where((item) => assistantConversationMatches(item, _query));
 
   List<String> get _folderNames {
     final names = <String>{};
@@ -77,13 +68,6 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
     AssistantScopeMode.folders => '只导出所选文件夹中的会话',
     AssistantScopeMode.sessions => '搜索标题或工作区路径并多选',
   };
-
-  String _dateLabel(DateTime value) {
-    final local = value.toLocal();
-    final month = local.month.toString().padLeft(2, '0');
-    final day = local.day.toString().padLeft(2, '0');
-    return '${local.year}-$month-$day';
-  }
 
   Future<void> _pickDate({required bool from}) async {
     final initial = (from ? _from : _to) ?? DateTime.now();
@@ -121,109 +105,62 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return Scaffold(
-      appBar: const AppTopBar(
-        title: '助手会话范围',
-        maxContentWidth: AppLayout.settingsFormMaxWidth,
-        useDashboardWidthWhenFullScreen: false,
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: AppLayout.settingsFormMaxWidth,
-                  ),
-                  child: ListView(
-                    padding: AppLayout.pagePadding(context),
-                    children: [
-                      AppSectionCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const AppSectionHeader('会话范围'),
-                            for (final mode in AssistantScopeMode.values)
-                              ListTile(
-                                key: Key('assistant-scope-mode-${mode.name}'),
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: AppMetrics.spaceSm,
-                                ),
-                                leading: Icon(
-                                  _mode == mode
-                                      ? Icons.radio_button_checked
-                                      : Icons.radio_button_unchecked,
-                                  color: _mode == mode
-                                      ? Theme.of(context).colorScheme.primary
-                                      : null,
-                                ),
-                                title: Text(_modeLabel(mode)),
-                                subtitle: Text(_modeDescription(mode)),
-                                onTap: () => setState(() => _mode = mode),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: AppMetrics.spaceLg),
-                      if (_mode == AssistantScopeMode.all)
-                        AppSectionCard(
-                          child: Text(
-                            '将导出全部已保存的会话，以及它们的记录与可读日志。',
-                            style: text.bodyMedium,
-                          ),
-                        ),
-                      if (_mode == AssistantScopeMode.range)
-                        _rangeCard(context, text),
-                      if (_mode == AssistantScopeMode.folders)
-                        _foldersCard(context, text),
-                      if (_mode == AssistantScopeMode.sessions)
-                        _sessionsCard(context, text),
-                    ],
-                  ),
-                ),
+    return ScopePage(
+      title: '助手会话范围',
+      confirmKey: const Key('assistant-scope-confirm'),
+      confirmLabel: _mode == AssistantScopeMode.sessions
+          ? '保存指定会话（${_sessionIds.length}）'
+          : '保存会话范围',
+      onConfirm: _canSubmit ? _submit : null,
+      children: [
+        scopeCard('会话范围', [
+          for (final mode in AssistantScopeMode.values)
+            ListTile(
+              key: Key('assistant-scope-mode-${mode.name}'),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceSm,
               ),
-            ),
-            PageFooterBar(
-              useDashboardWidthWhenFullScreen: false,
-              child: AppSettingsFooterAction(
-                child: FilledButton(
-                  key: const Key('assistant-scope-confirm'),
-                  onPressed: _canSubmit ? _submit : null,
-                  child: Text(
-                    _mode == AssistantScopeMode.sessions
-                        ? '保存指定会话（${_sessionIds.length}）'
-                        : '保存会话范围',
-                  ),
-                ),
+              leading: Icon(
+                _mode == mode
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: _mode == mode
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
               ),
+              title: Text(_modeLabel(mode)),
+              subtitle: Text(_modeDescription(mode)),
+              onTap: () => setState(() => _mode = mode),
             ),
-          ],
-        ),
-      ),
+        ]),
+        switch (_mode) {
+          AssistantScopeMode.all => scopeCard('全部会话', [
+            Text(
+              widget.initial.includeReadableLog
+                  ? '将导出全部已保存的会话，以及它们的记录与可读日志。'
+                  : '将导出全部已保存的会话及其记录。',
+              style: text.bodyMedium,
+            ),
+          ]),
+          AssistantScopeMode.range => _rangeCard(context, text),
+          AssistantScopeMode.folders => _foldersCard(context, text),
+          AssistantScopeMode.sessions => _sessionsCard(context, text),
+        },
+      ],
     );
   }
 
   Widget _rangeCard(BuildContext context, TextTheme text) {
-    final invalid = _from != null && _to != null && _from!.isAfter(_to!);
-    return AppSectionCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const AppSectionHeader('按更新时间筛选'),
-          const SizedBox(height: AppMetrics.spaceSm),
-          Text('闭区间；未设置的一端不设限。', style: text.bodyMedium),
-          _dateTile(from: true),
-          _dateTile(from: false),
-          if (invalid)
-            Text(
-              '起始时间不能晚于截止时间。',
-              style: text.bodyMedium?.copyWith(color: context.appColors.error),
-            ),
-        ],
-      ),
-    );
+    return scopeCard('按更新时间筛选', [
+      Text('闭区间；未设置的一端不设限。', style: text.bodyMedium),
+      _dateTile(from: true),
+      _dateTile(from: false),
+      if (_invalidRange)
+        Text(
+          '起始时间不能晚于截止时间。',
+          style: text.bodyMedium?.copyWith(color: context.appColors.error),
+        ),
+    ]);
   }
 
   Widget _dateTile({required bool from}) {
@@ -235,7 +172,7 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
         horizontal: AppMetrics.spaceSm,
       ),
       title: Text(from ? '起始时间' : '截止时间'),
-      subtitle: Text(value == null ? '不设限' : _dateLabel(value)),
+      subtitle: Text(value == null ? '不设限' : calendarDate(value.toLocal())),
       trailing: value == null
           ? const Icon(Icons.calendar_today_outlined)
           : IconButton(
@@ -256,94 +193,69 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
 
   Widget _foldersCard(BuildContext context, TextTheme text) {
     final names = _folderNames;
-    return AppSectionCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const AppSectionHeader('按文件夹'),
-          const SizedBox(height: AppMetrics.spaceSm),
-          if (names.isEmpty)
-            Text('当前没有可选的会话文件夹。', style: text.bodyMedium)
-          else
-            Text('未分组会话单独列出。', style: text.bodyMedium),
-          for (final name in names)
-            CheckboxListTile(
-              key: Key(
-                'assistant-scope-folder-${name.isEmpty ? 'ungrouped' : name}',
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceSm,
-              ),
-              title: Text(name.isEmpty ? '未分组' : name),
-              value: _folders.contains(name),
-              onChanged: (checked) => setState(() {
-                if (checked == true) {
-                  _folders.add(name);
-                } else {
-                  _folders.remove(name);
-                }
-              }),
-            ),
-        ],
-      ),
-    );
+    return scopeCard('按文件夹', [
+      if (names.isEmpty)
+        Text('当前没有可选的会话文件夹。', style: text.bodyMedium)
+      else
+        Text('未分组会话单独列出。', style: text.bodyMedium),
+      for (final name in names)
+        CheckboxListTile(
+          key: Key(
+            'assistant-scope-folder-${name.isEmpty ? 'ungrouped' : name}',
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.spaceSm,
+          ),
+          title: Text(name.isEmpty ? '未分组' : name),
+          value: _folders.contains(name),
+          onChanged: (checked) =>
+              setState(() => setSelected(_folders, name, checked)),
+        ),
+    ]);
   }
 
   Widget _sessionsCard(BuildContext context, TextTheme text) {
-    final matches = _matchingConversations;
-    return AppSectionCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const AppSectionHeader('指定会话'),
-          const SizedBox(height: AppMetrics.spaceSm),
-          TextField(
-            key: const Key('assistant-scope-search'),
-            decoration: const InputDecoration(
-              hintText: '搜索标题或工作区路径',
-              prefixIcon: Icon(Icons.search_rounded, size: AppMetrics.iconSm),
-            ),
-            onChanged: (value) => setState(() => _query = value),
-          ),
-          const SizedBox(height: AppMetrics.spaceSm),
-          Text(
-            _sessionIds.isEmpty
-                ? '至少选择一个会话才能提交。'
-                : '已选 ${_sessionIds.length} 个会话',
-            style: text.bodyMedium?.copyWith(
-              color: _sessionIds.isEmpty ? context.appColors.warning : null,
-            ),
-          ),
-          if (matches.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
-              child: Text('没有匹配的会话。', style: text.bodyMedium),
-            ),
-          for (final conversation in matches)
-            CheckboxListTile(
-              key: Key('assistant-scope-session-${conversation.id}'),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceSm,
-              ),
-              title: Text(
-                conversation.title.isEmpty ? '未命名会话' : conversation.title,
-              ),
-              subtitle: Text(
-                '${conversation.folderName ?? '未分组'} · '
-                '${assistantConversationContextLabel(conversation)} · '
-                '${assistantConversationTimeLabel(conversation)}',
-              ),
-              value: _sessionIds.contains(conversation.id),
-              onChanged: (checked) => setState(() {
-                if (checked == true) {
-                  _sessionIds.add(conversation.id);
-                } else {
-                  _sessionIds.remove(conversation.id);
-                }
-              }),
-            ),
-        ],
+    final matches = _matchingConversations.toList();
+    return scopeCard('指定会话', [
+      TextField(
+        key: const Key('assistant-scope-search'),
+        decoration: const InputDecoration(
+          hintText: '搜索标题或工作区路径',
+          prefixIcon: Icon(Icons.search_rounded, size: AppMetrics.iconSm),
+        ),
+        onChanged: (value) => setState(() => _query = value),
       ),
-    );
+      const SizedBox(height: AppMetrics.spaceSm),
+      Text(
+        _sessionIds.isEmpty ? '至少选择一个会话才能提交。' : '已选 ${_sessionIds.length} 个会话',
+        style: text.bodyMedium?.copyWith(
+          color: _sessionIds.isEmpty ? context.appColors.warning : null,
+        ),
+      ),
+      if (matches.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+          child: Text('没有匹配的会话。', style: text.bodyMedium),
+        ),
+      for (final conversation in matches)
+        CheckboxListTile(
+          key: Key('assistant-scope-session-${conversation.id}'),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.spaceSm,
+          ),
+          title: Text(
+            conversation.title.isEmpty ? '未命名会话' : conversation.title,
+          ),
+          subtitle: Text(
+            '${conversation.folderName ?? '未分组'} · '
+            '${assistantConversationContextLabel(conversation)} · '
+            '${assistantConversationTimeLabel(conversation)}',
+          ),
+          value: _sessionIds.contains(conversation.id),
+          onChanged: (checked) => setState(
+            () => setSelected(_sessionIds, conversation.id, checked),
+          ),
+        ),
+    ]);
   }
 }

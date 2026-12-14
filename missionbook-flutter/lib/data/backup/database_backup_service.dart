@@ -35,7 +35,6 @@ const _queryBatch = 500;
 class _BackupSnapshot {
   const _BackupSnapshot({
     required this.tables,
-    required this.sessions,
     required this.sessionTable,
     required this.recordTable,
     required this.references,
@@ -44,7 +43,6 @@ class _BackupSnapshot {
   });
 
   final Map<String, List<Map<String, Object?>>> tables;
-  final List<AssistantSession> sessions;
   final String sessionTable;
   final String recordTable;
   final Set<String> references;
@@ -136,60 +134,41 @@ class DatabaseBackupService implements BackupExporter {
     final recordTable = database.assistantSessionRecords.actualTableName;
     return database.transaction(() async {
       final assistant = scope.assistant;
-      final sessions = await database.select(database.assistantSessions).get();
-      final folderBySession = <String, String>{};
-      if (assistant.mode == AssistantScopeMode.folders) {
-        final folders = await (database.select(
-          database.appSettings,
-        )..where((table) => table.key.like('$_folderKeyPrefix%'))).get();
-        for (final row in folders) {
-          folderBySession[row.key.substring(_folderKeyPrefix.length)] =
-              row.value;
-        }
-      }
-      // 范围在快照内先解析成会话集合，再据此裁剪行数据。
-      final sessionIds = _selectSessionIds(
-        sessions,
-        folderBySession,
-        assistant,
-      );
+      // 会话、设置各读一次。只对入选会话批量读取正文，避免加载无关日志。
       final tables = <String, List<Map<String, Object?>>>{};
       for (final table in database.allTables) {
-        final actual = table.actualTableName;
-        // 本机待办队列不进入备份，恢复后由恢复器清空。
-        if (actual == sessionTable ||
-            actual == recordTable ||
-            actual == proactiveInboxTableName) {
-          continue;
-        }
-        final name = actual.replaceAll('"', '""');
-        tables[actual] =
-            (await database.customSelect('SELECT * FROM "$name"').get())
-                .map((row) => row.data)
-                .where(
-                  (row) =>
-                      actual != 'app_settings' ||
-                      _keepSetting(row['key'], sessionIds),
-                )
-                .toList();
+        final name = table.actualTableName;
+        if (name == recordTable || name == proactiveInboxTableName) continue;
+        final rows = await database.customSelect('SELECT * FROM "$name"').get();
+        tables[name] = [for (final row in rows) row.data];
       }
-      tables[sessionTable] = await _selectRows(sessionTable, 'id', sessionIds);
-      tables[recordTable] = await _selectRows(
-        recordTable,
-        'session_id',
-        sessionIds,
-      );
+      final settings = tables[database.appSettings.actualTableName]!;
+      final sessions = tables[sessionTable]!;
+      if (assistant.mode != AssistantScopeMode.all) {
+        final folders = <String, String>{};
+        if (assistant.mode == AssistantScopeMode.folders) {
+          for (final row in settings) {
+            final key = row['key'] as String;
+            if (key.startsWith(_folderKeyPrefix)) {
+              folders[key.substring(_folderKeyPrefix.length)] =
+                  row['value'] as String;
+            }
+          }
+        }
+        sessions.removeWhere((row) {
+          final id = row['id'] as String;
+          return !assistant.includes(id, row['updated_at'] as int, folders[id]);
+        });
+      }
+      final sessionIds = {for (final row in sessions) row['id'] as String};
+      settings.removeWhere((row) => !_keepSetting(row['key'], sessionIds));
+      final records = tables[recordTable] = await _sessionRecords(sessionIds);
       // 业务材料必须完整。会话开关仅影响选中会话单独引用的附件。
       final references = await DriftMissionRepository(
         database,
       ).referencedAttachmentKeys();
-      final records = tables[recordTable]!;
       return _BackupSnapshot(
         tables: tables,
-        sessions: [
-          for (final session in sessions)
-            if (sessionIds.contains(session.id)) session,
-        ],
         sessionTable: sessionTable,
         recordTable: recordTable,
         references: {
@@ -219,10 +198,12 @@ class DatabaseBackupService implements BackupExporter {
       ),
     );
     final result = <String, Uint8List>{backupDatabaseEntry: databaseJson};
-    final sessions = snapshot.sessions;
     Uint8List? conversationsJson;
     if (scope.assistant.includeReadableLog) {
       // 可阅读的会话日志与 SQL 使用同一事务快照，只含选中会话。
+      final sessions = snapshot.tables[snapshot.sessionTable]!.map(
+        database.assistantSessions.map,
+      );
       final records =
           snapshot.tables[snapshot.recordTable]!
               .map(database.assistantSessionRecords.map)
@@ -328,7 +309,7 @@ class DatabaseBackupService implements BackupExporter {
         BackupSectionInfo(
           section: BackupSection.assistantReadable,
           entry: 'assistant-conversations.json',
-          rows: {'conversations': sessions.length},
+          rows: {'conversations': sessionRows},
           bytes: conversationsJson.length,
         ),
       if (hasDevelopmentSettings)
@@ -372,7 +353,6 @@ class DatabaseBackupService implements BackupExporter {
       schemaVersion: database.schemaVersion,
       schemaFingerprint: snapshot.fingerprint,
       exportedAt: snapshot.capturedAt,
-      scope: scope,
       sections: sections,
       attachments: attachments,
     );
@@ -412,38 +392,11 @@ class DatabaseBackupService implements BackupExporter {
     return exporter.collect(scope.development, developmentSource);
   }
 
-  /// 按 [AssistantScope] 把会话行收窄成会话编号集合；空指定会话等价于全部。
-  Set<String> _selectSessionIds(
-    List<AssistantSession> sessions,
-    Map<String, String> folderBySession,
-    AssistantScope scope,
-  ) {
-    final from = scope.from?.millisecondsSinceEpoch;
-    final to = scope.to?.millisecondsSinceEpoch;
-    bool includes(AssistantSession session) => switch (scope.mode) {
-      AssistantScopeMode.all => true,
-      AssistantScopeMode.sessions =>
-        scope.sessionIds.isEmpty || scope.sessionIds.contains(session.id),
-      AssistantScopeMode.range =>
-        (from == null || session.updatedAt >= from) &&
-            (to == null || session.updatedAt <= to),
-      AssistantScopeMode.folders => scope.folders.contains(
-        folderBySession[session.id] ?? '',
-      ),
-    };
-    return {for (final session in sessions.where(includes)) session.id};
-  }
-
-  Future<List<Map<String, Object?>>> _selectRows(
-    String table,
-    String column,
-    Set<String> values,
-  ) async {
+  Future<List<Map<String, Object?>>> _sessionRecords(Set<String> values) async {
     if (values.isEmpty) return const [];
     final result = <Map<String, Object?>>[];
     final list = values.toList();
-    final name = table.replaceAll('"', '""');
-    final quotedColumn = column.replaceAll('"', '""');
+    final name = database.assistantSessionRecords.actualTableName;
     for (var start = 0; start < list.length; start += _queryBatch) {
       final chunk = list.sublist(
         start,
@@ -452,7 +405,7 @@ class DatabaseBackupService implements BackupExporter {
       final placeholders = List.filled(chunk.length, '?').join(', ');
       final rows = await database
           .customSelect(
-            'SELECT * FROM "$name" WHERE "$quotedColumn" IN ($placeholders)',
+            'SELECT * FROM "$name" WHERE session_id IN ($placeholders)',
             variables: [for (final value in chunk) Variable<String>(value)],
           )
           .get();

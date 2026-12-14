@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../application/attachments/attachment_coordinator.dart';
@@ -31,10 +30,9 @@ const _appSettingsTableName = 'app_settings';
 
 /// 一次校验后保留的解析结果；用预览实例做身份键，恢复只能消费同一实例。
 class _PendingRestore {
-  _PendingRestore({required this.prepared, required this.snapshotFingerprint});
+  _PendingRestore(this.prepared);
 
   final PreparedBackup prepared;
-  final String snapshotFingerprint;
   bool used = false;
 }
 
@@ -64,11 +62,7 @@ class DatabaseBackupRestorer implements BackupRestorer {
       database: database,
       bytes: bytes,
     );
-    final snapshot = await database.transaction(_fingerprint);
-    _pending = _PendingRestore(
-      prepared: prepared,
-      snapshotFingerprint: snapshot,
-    );
+    _pending = _PendingRestore(prepared);
     return prepared.preview;
   }
 
@@ -85,12 +79,9 @@ class DatabaseBackupRestorer implements BackupRestorer {
     }
     final archive = pending.prepared.archive;
     final targets = Set<BackupSection>.unmodifiable(selection);
-    if (!targets.any(preview.replaceable.contains)) {
-      throw StateError('请选择要恢复的分区');
-    }
-    final available = {for (final info in archive.sections) info.section};
-    if (!available.containsAll(targets)) {
-      throw StateError('所选分区不在本次备份中，请重新校验备份');
+    if (targets.isEmpty) throw StateError('请选择要恢复的分区');
+    if (!preview.replaceable.containsAll(targets)) {
+      throw StateError('所选分区不可替换，请重新校验备份');
     }
     pending.used = true;
     return attachments.synchronized(() async {
@@ -116,7 +107,8 @@ class DatabaseBackupRestorer implements BackupRestorer {
           await database.customStatement(
             'UPDATE missions SET updated_at=updated_at WHERE 0',
           );
-          if (await _fingerprint() != pending.snapshotFingerprint) {
+          if ((await restoreSnapshot(database)).fingerprint !=
+              pending.prepared.fingerprint) {
             throw StateError('校验后当前数据已变化，本次未恢复，请重新校验备份');
           }
           await replaceBackupRows(
@@ -314,29 +306,4 @@ class DatabaseBackupRestorer implements BackupRestorer {
 
   bool _isAssistantKey(Object? key) =>
       key is String && key.startsWith(_assistantSettingPrefix);
-
-  /// 校验后、提交前的原数据快照，用来拒绝“校验后数据已变化”的覆盖。
-  Future<String> _fingerprint() async {
-    final snapshot = <String, List<String>>{};
-    for (final table in database.allTables) {
-      // 后台队列调度、会话续租、使用计数与本机待办队列不是需要用户覆盖确认的业务内容。
-      if (table.actualTableName == 'analysis_jobs' ||
-          table.actualTableName == 'memory_usage' ||
-          table.actualTableName == proactiveInboxTableName) {
-        continue;
-      }
-      final rows = await database
-          .customSelect('SELECT * FROM "${table.actualTableName}"')
-          .get();
-      snapshot[table.actualTableName] = rows.map((row) {
-        final value = Map<String, Object?>.from(row.data);
-        if (table.actualTableName == 'assistant_sessions') {
-          value.remove('writer_token');
-          value.remove('writer_lease_until');
-        }
-        return jsonEncode(value);
-      }).toList()..sort();
-    }
-    return sha256.convert(utf8.encode(jsonEncode(snapshot))).toString();
-  }
 }

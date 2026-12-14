@@ -88,6 +88,28 @@ final class AssistantScope {
   final DateTime? to;
   final bool includeAttachments;
   final bool includeReadableLog;
+
+  AssistantScope withFiles({bool? attachments, bool? readableLog}) =>
+      AssistantScope(
+        mode: mode,
+        sessionIds: sessionIds,
+        folders: folders,
+        from: from,
+        to: to,
+        includeAttachments: attachments ?? includeAttachments,
+        includeReadableLog: readableLog ?? includeReadableLog,
+      );
+
+  /// 列表预估与数据库快照共用毫秒精度的闭区间。未分组使用空串。
+  bool includes(String id, int updatedAt, String? folder) => switch (mode) {
+    AssistantScopeMode.all => true,
+    AssistantScopeMode.sessions =>
+      sessionIds.isEmpty || sessionIds.contains(id),
+    AssistantScopeMode.folders => folders.contains(folder ?? ''),
+    AssistantScopeMode.range =>
+      (from == null || updatedAt >= from!.millisecondsSinceEpoch) &&
+          (to == null || updatedAt <= to!.millisecondsSinceEpoch),
+  };
 }
 
 /// 开发环境导出范围。两个开关默认关闭；工作区文件 v1 固定不导出内容。
@@ -96,30 +118,24 @@ final class DevelopmentScope {
     this.includeSettings = false,
     this.includeSessionLogs = false,
     this.sessionIds = const {},
-    this.includeWorkspaceFiles = false,
   });
 
   final bool includeSettings;
   final bool includeSessionLogs;
   final Set<String> sessionIds;
-  final bool includeWorkspaceFiles;
 }
 
 /// 导出范围整体。业务数据始终全量导出，因此永远不为空。
 final class BackupScope {
   const BackupScope({
-    this.business = true,
     this.assistant = const AssistantScope(),
     this.development = const DevelopmentScope(),
     this.resources = defaultBackupResources,
   });
 
-  final bool business;
   final AssistantScope assistant;
   final DevelopmentScope development;
   final Set<BackupResource> resources;
-
-  bool get isEmpty => false;
 }
 
 /// 开发会话源：把「列出会话 / 导出会话」从 DshClient 解耦出来。

@@ -1,5 +1,4 @@
 import '../../application/backup/backup_models.dart';
-import '../../application/backup/backup_service.dart';
 import 'local_resources_base.dart';
 
 export '../../application/backup/backup_models.dart';
@@ -55,7 +54,6 @@ final class BackupManifestV3 {
     required this.schemaVersion,
     required this.schemaFingerprint,
     required this.exportedAt,
-    required this.scope,
     required this.sections,
     required this.attachments,
   });
@@ -66,8 +64,6 @@ final class BackupManifestV3 {
   final String schemaFingerprint;
   final DateTime exportedAt;
 
-  /// 导出范围只在导出进程内有效，不写入包；解码时按 sections 重建。
-  final BackupScope scope;
   final List<BackupSectionInfo> sections;
   final List<BackupAttachmentInfo> attachments;
 
@@ -267,7 +263,6 @@ BackupManifestV3 _parse(Map<String, Object?> json, int maxTotalBytes) {
     schemaVersion: schemaVersion,
     schemaFingerprint: fingerprint,
     exportedAt: exportedAt.toUtc(),
-    scope: _scopeFromSections(sections),
     sections: sections,
     attachments: attachments,
   );
@@ -358,22 +353,4 @@ Map<String, int> _decodeRows(Object? value) {
     rows[entry.key as String] = count;
   }
   return rows;
-}
-
-BackupScope _scopeFromSections(List<BackupSectionInfo> sections) {
-  final names = sections.map((section) => section.section).toSet();
-  return BackupScope(
-    business: names.contains(BackupSection.business),
-    development: DevelopmentScope(
-      includeSettings: names.contains(BackupSection.developmentSettings),
-      includeSessionLogs: names.contains(BackupSection.developmentSessions),
-    ),
-    resources: {
-      if (names.contains(BackupSection.assistantSettings))
-        BackupResource.assistantSettings,
-      if (names.contains(BackupSection.localPreferences))
-        BackupResource.localPreferences,
-      if (names.contains(BackupSection.speechModel)) BackupResource.speechModel,
-    },
-  );
 }

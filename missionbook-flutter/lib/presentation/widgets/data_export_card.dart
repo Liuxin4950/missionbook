@@ -43,6 +43,7 @@ class _DataExportCardState extends State<DataExportCard> {
   Future<void> _export() async {
     if (_exporting || _choosing) return;
 
+    setState(() => _choosing = true);
     final assistantScope = AssistantScope.maybeOf(context);
     final List<AssistantConversationSummary> conversations;
     try {
@@ -54,6 +55,7 @@ class _DataExportCardState extends State<DataExportCard> {
       debugPrint('读取助手会话列表失败：$error\n$stack');
       if (mounted) {
         setState(() {
+          _choosing = false;
           _backupFailed = true;
           _backupMessage = '读取助手会话列表失败，请稍后重试';
         });
@@ -64,7 +66,6 @@ class _DataExportCardState extends State<DataExportCard> {
         widget.dshConnected ?? assistantScope?.development.connected ?? false;
 
     if (!mounted) return;
-    setState(() => _choosing = true);
     final BackupScope? scope;
     try {
       scope = await showAdaptiveSheet<BackupScope>(

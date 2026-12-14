@@ -26,16 +26,10 @@ class BackupRestoreCard extends StatefulWidget {
 }
 
 class _BackupRestoreCardState extends State<BackupRestoreCard> {
-  static const _archived = {BackupSection.developmentSessions};
-
   RestorePreview? _preview;
   Set<BackupSection> _selected = const {};
   bool _busy = false, _restoring = false, _confirming = false;
   String? _error, _message;
-
-  /// 可勾选分区；开发归档只写归档目录，不参与“替换”判断。
-  Set<BackupSection> get _replaceableSelected =>
-      _selected.difference(_archived);
 
   /// 优先用注入的选文件回调；否则经平台端口取文件流再读入内存。
   Future<Uint8List?> _pickBackupBytes(BuildContext context) async {
@@ -75,7 +69,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       if (mounted) {
         setState(() {
           _preview = preview;
-          _selected = {...preview.replaceable};
+          _selected = preview.replaceable;
           _message = '备份校验通过，尚未修改当前数据';
         });
       }
@@ -103,26 +97,25 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       context: context,
       builder: (_) => RestoreScopePage(preview: preview, initial: _selected),
     );
-    if (!mounted || selection == null) return;
+    if (!mounted ||
+        selection == null ||
+        !identical(preview, _preview) ||
+        _busy ||
+        _confirming) {
+      return;
+    }
     setState(() {
       _selected = selection;
       _message = '已更新恢复分区，尚未修改当前数据';
     });
   }
 
-  Set<BackupSection> _kept(RestorePreview preview) => {
-    ...preview.kept,
-    ...preview.replaceable.difference(_selected).difference(_archived),
-  };
-
   Future<void> _restore() async {
     final preview = _preview;
-    if (preview == null ||
-        _busy ||
-        _confirming ||
-        _replaceableSelected.isEmpty) {
+    if (preview == null || _busy || _confirming || _selected.isEmpty) {
       return;
     }
+    final selection = _selected;
     _confirming = true;
     final accepted = await AppConfirmDialog.show(
       context: context,
@@ -132,7 +125,12 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       confirmText: '替换并恢复',
     );
     _confirming = false;
-    if (!mounted || !accepted) return;
+    if (!mounted ||
+        !accepted ||
+        !identical(preview, _preview) ||
+        !identical(selection, _selected)) {
+      return;
+    }
     setState(() {
       _busy = true;
       _restoring = true;
@@ -140,7 +138,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       _message = '正在恢复数据…';
     });
     try {
-      await widget.restorer.restore(preview, _selected);
+      await widget.restorer.restore(preview, selection);
       if (mounted) {
         setState(() {
           _preview = null;
@@ -173,14 +171,14 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
   }
 
   String _confirmMessage(RestorePreview preview) {
-    final replace = _replaceableSelected;
-    final kept = _kept(preview);
+    final replace = _selected;
+    final kept = preview.keptAfter(_selected);
     final lines = <String>[
       '备份时间：${_date(preview.exportedAt.toLocal())}。',
       '将替换：${replace.isEmpty ? '无分区' : replace.map(_label).join('、')}。',
       if (kept.isNotEmpty) '将保留：${kept.map(_label).join('、')}。',
       if (replace.contains(BackupSection.business))
-        '附件：${preview.attachmentCount} 个 · ${_bytes(preview.attachmentBytes)}。',
+        '附件：${preview.attachmentCount} 个 · ${backupBytes(preview.attachmentBytes)}。',
       if (preview.developmentSessionCount > 0)
         '开发会话归档 ${preview.developmentSessionCount} 个'
             '仅写入归档目录，不会自动导入开发环境。',
@@ -192,14 +190,10 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final preview = _preview;
-    final replace = _replaceableSelected;
-    final kept = preview == null ? const <BackupSection>{} : _kept(preview);
-    final archived =
-        preview != null &&
-        preview.sections.any(
-          (info) => info.section == BackupSection.developmentSessions,
-        );
-
+    final replace = _selected;
+    final kept = preview == null
+        ? const <BackupSection>{}
+        : preview.keptAfter(_selected);
     return PopScope<void>(
       canPop: !_busy && !_confirming,
       onPopInvokedWithResult: (didPop, _) {
@@ -248,11 +242,11 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
                 '${kept.isEmpty ? '无分区' : kept.map(_label).join('、')}',
                 style: text.bodyMedium,
               ),
-              if (archived) ...[
+              if (preview.hasArchive) ...[
                 const SizedBox(height: AppMetrics.spaceXs),
                 Text(
                   '仅归档：开发会话归档（${preview.developmentSessionCount} 个会话'
-                  ' · ${_bytes(preview.developmentArchiveBytes)}）',
+                  ' · ${backupBytes(preview.developmentArchiveBytes)}）',
                   style: text.bodyMedium?.copyWith(
                     color: context.appColors.warning,
                   ),
@@ -269,7 +263,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
               if (replace.contains(BackupSection.business))
                 Text(
                   '附件：${preview.attachmentCount} 个 · '
-                  '${_bytes(preview.attachmentBytes)}',
+                  '${backupBytes(preview.attachmentBytes)}',
                   style: text.bodyMedium,
                 ),
               if (preview.warnings.isNotEmpty) ...[
@@ -292,9 +286,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
               const SizedBox(height: AppMetrics.spaceLg),
               FilledButton(
                 key: const Key('backup-confirm-import'),
-                onPressed: _busy || _replaceableSelected.isEmpty
-                    ? null
-                    : _restore,
+                onPressed: _busy || _selected.isEmpty ? null : _restore,
                 child: const Text('替换选中分区并恢复'),
               ),
             ],
@@ -333,14 +325,4 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       '${value.day.toString().padLeft(2, '0')} '
       '${value.hour.toString().padLeft(2, '0')}:'
       '${value.minute.toString().padLeft(2, '0')}';
-}
-
-String _bytes(int value) {
-  if (value <= 0) return '0 B';
-  if (value < 1024) return '$value B';
-  if (value < 1024 * 1024) return '${(value / 1024).toStringAsFixed(1)} KiB';
-  if (value < 1024 * 1024 * 1024) {
-    return '${(value / 1048576).toStringAsFixed(1)} MiB';
-  }
-  return '${(value / 1073741824).toStringAsFixed(2)} GiB';
 }

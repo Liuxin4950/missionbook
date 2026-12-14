@@ -1,14 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../application/backup/backup_service.dart';
-import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../application/backup/backup_models.dart';
-import '../widgets/app_chrome.dart';
-import '../widgets/app_settings_widgets.dart';
-import '../widgets/app_top_bar.dart';
-
+import 'backup_scope_widgets.dart';
 
 /// 分区中文文案；导入概览与分区选择页共用，避免两处走样。
 const backupSectionLabels = <BackupSection, String>{
@@ -50,221 +46,95 @@ class RestoreScopePage extends StatefulWidget {
 }
 
 class _RestoreScopePageState extends State<RestoreScopePage> {
-  /// 仅归档分区不参与勾选，但导入时始终提交，确保归档写盘。
-  static const _archived = {BackupSection.developmentSessions};
-
-  late final Set<BackupSection> _selected = {
-    ...(widget.initial ?? widget.preview.replaceable).difference(_archived),
-  };
-
-  Set<BackupSection> get _replaceable =>
-      widget.preview.replaceable.difference(_archived);
-
-  bool get _hasArchive => widget.preview.sections.any(
-    (info) => info.section == BackupSection.developmentSessions,
+  late final _replaceable = widget.preview.replaceable;
+  late final _selected = _replaceable.intersection(
+    widget.initial ?? _replaceable,
   );
-
-  bool get _canSubmit => _selected.isNotEmpty;
-
-  Set<BackupSection> get _selection => {
-    ..._selected,
-    if (_hasArchive) BackupSection.developmentSessions,
-  };
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final replaceable = _replaceable;
-    return Scaffold(
-      appBar: const AppTopBar(
-        title: '选择恢复分区',
-        maxContentWidth: AppLayout.settingsFormMaxWidth,
-        useDashboardWidthWhenFullScreen: false,
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: AppLayout.settingsFormMaxWidth,
-                  ),
-                  child: ListView(
-                    padding: AppLayout.pagePadding(context),
-                    children: [
-                      AppSectionCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const AppSectionHeader('将替换'),
-                            const SizedBox(height: AppMetrics.spaceSm),
-                            Text(
-                              '勾选需要替换的分区；未勾选的分区保持本机当前数据。',
-                              style: text.bodyMedium,
-                            ),
-                            const SizedBox(height: AppMetrics.spaceXs),
-                            if (replaceable.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: AppMetrics.spaceSm,
-                                ),
-                                child: Text(
-                                  '本次备份没有可替换的分区。',
-                                  style: text.bodyMedium,
-                                ),
-                              )
-                            else
-                              for (final section in replaceable)
-                                SwitchListTile(
-                                  key: Key('restore-scope-${section.name}'),
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(
-                                    backupSectionLabels[section] ??
-                                        section.name,
-                                  ),
-                                  subtitle: Text(_sectionSummary(section)),
-                                  value: _selected.contains(section),
-                                  onChanged: (value) => setState(() {
-                                    if (value) {
-                                      _selected.add(section);
-                                    } else {
-                                      _selected.remove(section);
-                                    }
-                                  }),
-                                ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: AppMetrics.spaceLg),
-                      AppSectionCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const AppSectionHeader('将保留'),
-                            const SizedBox(height: AppMetrics.spaceSm),
-                            Text(
-                              '以下分区不在替换范围，恢复后保持本机当前数据。',
-                              style: text.bodyMedium,
-                            ),
-                            const SizedBox(height: AppMetrics.spaceXs),
-                            if (widget.preview.kept.isEmpty)
-                              Text('本次没有保留的分区。', style: text.bodyMedium)
-                            else
-                              for (final section in widget.preview.kept)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    top: AppMetrics.spaceXs,
-                                  ),
-                                  child: Text(
-                                    '${backupSectionLabels[section] ?? section.name}'
-                                    '：${backupSectionDescriptions[section] ?? ''}',
-                                    style: text.bodyMedium,
-                                  ),
-                                ),
-                          ],
-                        ),
-                      ),
-                      if (_hasArchive) ...[
-                        const SizedBox(height: AppMetrics.spaceLg),
-                        AppSectionCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const AppSectionHeader('仅归档'),
-                              const SizedBox(height: AppMetrics.spaceSm),
-                              Text(
-                                '${backupSectionLabels[BackupSection.developmentSessions]}'
-                                '：${widget.preview.developmentSessionCount} 个会话'
-                                ' · ${_bytes(widget.preview.developmentArchiveBytes)}',
-                                style: text.bodyMedium,
-                              ),
-                              const SizedBox(height: AppMetrics.spaceXs),
-                              Text(
-                                developmentArchiveNotice,
-                                style: text.bodyMedium?.copyWith(
-                                  color: context.appColors.warning,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      if (widget.preview.warnings.isNotEmpty) ...[
-                        const SizedBox(height: AppMetrics.spaceLg),
-                        AppSectionCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const AppSectionHeader('校验提醒'),
-                              const SizedBox(height: AppMetrics.spaceSm),
-                              for (final warning in widget.preview.warnings)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    bottom: AppMetrics.spaceXs,
-                                  ),
-                                  child: Text(
-                                    '• $warning',
-                                    style: text.bodyMedium?.copyWith(
-                                      color: context.appColors.warning,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+    final preview = widget.preview;
+    final kept = preview.keptAfter(_selected);
+    final text = Theme.of(context).textTheme.bodyMedium;
+    final warningStyle = text?.copyWith(color: context.appColors.warning);
+    return ScopePage(
+      title: '选择恢复分区',
+      confirmKey: const Key('restore-scope-confirm'),
+      confirmLabel: '使用所选分区',
+      onConfirm: _selected.isEmpty
+          ? null
+          : () => Navigator.pop(
+              context,
+              Set<BackupSection>.unmodifiable(_selected),
+            ),
+      children: [
+        scopeCard('将替换', [
+          Text('勾选需要替换的分区；未勾选的分区保持本机当前数据。', style: text),
+          const SizedBox(height: AppMetrics.spaceXs),
+          if (_replaceable.isEmpty) Text('本次备份没有可替换的分区。', style: text),
+          for (final section in _replaceable)
+            SwitchListTile(
+              key: Key('restore-scope-${section.name}'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(backupSectionLabels[section]!),
+              subtitle: Text(_sectionSummary(section)),
+              value: _selected.contains(section),
+              onChanged: (value) =>
+                  setState(() => setSelected(_selected, section, value)),
+            ),
+        ]),
+        scopeCard('将保留', [
+          Text('以下分区不在替换范围，恢复后保持本机当前数据。', style: text),
+          if (kept.isEmpty) Text('本次没有保留的分区。', style: text),
+          for (final section in kept)
+            Padding(
+              padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
+              child: Text(
+                '${backupSectionLabels[section]}：${backupSectionDescriptions[section]}',
+                style: text,
               ),
             ),
-            PageFooterBar(
-              useDashboardWidthWhenFullScreen: false,
-              child: AppSettingsFooterAction(
-                child: FilledButton(
-                  key: const Key('restore-scope-confirm'),
-                  onPressed: _canSubmit
-                      ? () => Navigator.of(context).pop(_selection)
-                      : null,
-                  child: const Text('使用所选分区'),
-                ),
-              ),
+        ]),
+        if (preview.hasArchive)
+          scopeCard('仅归档', [
+            Text(
+              '开发会话归档：${preview.developmentSessionCount} 个会话 · ${backupBytes(preview.developmentArchiveBytes)}',
+              style: text,
             ),
-          ],
-        ),
-      ),
+            const SizedBox(height: AppMetrics.spaceXs),
+            Text(developmentArchiveNotice, style: warningStyle),
+          ]),
+        if (preview.warnings.isNotEmpty)
+          scopeCard('校验提醒', [
+            for (final warning in preview.warnings)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
+                child: Text('• $warning', style: warningStyle),
+              ),
+          ]),
+      ],
     );
   }
 
   String _sectionSummary(BackupSection section) {
-    final info = _infoFor(section);
-    final rows = info?.rows ?? const <String, int>{};
+    final info = widget.preview.sections.firstWhere(
+      (item) => item.section == section,
+    );
+    final rows = info.rows;
     final backupRows = rows.values.fold<int>(0, (sum, value) => sum + value);
     final currentRows = rows.keys.fold<int>(
       0,
       (sum, table) => sum + (widget.preview.currentRows[table] ?? 0),
     );
-    final bytes = info?.bytes ?? 0;
-    final description = backupSectionDescriptions[section];
     return [
-      // ignore: use_null_aware_elements
-      if (description != null) description,
+      backupSectionDescriptions[section]!,
       if (rows.isNotEmpty) '备份 $backupRows 行 · 当前 $currentRows 行',
-      if (rows.isEmpty) '导入时统计' else _bytes(bytes),
+      if (rows.isEmpty) '导入时统计' else backupBytes(info.bytes),
     ].join(' · ');
-  }
-
-  BackupSectionInfo? _infoFor(BackupSection section) {
-    for (final info in widget.preview.sections) {
-      if (info.section == section) return info;
-    }
-    return null;
   }
 }
 
-String _bytes(int value) {
+String backupBytes(int value) {
   if (value <= 0) return '0 B';
   if (value < 1024) return '$value B';
   if (value < 1024 * 1024) return '${(value / 1024).toStringAsFixed(1)} KiB';

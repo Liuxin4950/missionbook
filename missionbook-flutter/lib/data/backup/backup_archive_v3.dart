@@ -54,7 +54,49 @@ final class BackupArchiveV3 {
 }
 
 /// 校验、预览和恢复共用解析后的归档，避免复制每一行。
-typedef PreparedBackup = ({BackupArchiveV3 archive, RestorePreview preview});
+typedef PreparedBackup = ({
+  BackupArchiveV3 archive,
+  RestorePreview preview,
+  String fingerprint,
+});
+
+/// 调用方持有事务。每表读取一次，预览计数与覆盖确认使用同一批数据。
+Future<({String fingerprint, Map<String, int> counts})> restoreSnapshot(
+  AppDatabase database, {
+  bool preview = false,
+}) async {
+  final counts = <String, int>{};
+  final digests = <String, String>{};
+  for (final table in database.allTables) {
+    final name = table.actualTableName;
+    // 后台调度、使用计数、本机待办和会话续租不影响覆盖确认。
+    if (name == 'analysis_jobs' ||
+        name == 'memory_usage' ||
+        name == proactiveInboxTableName) {
+      if (preview) {
+        final row = await database
+            .customSelect('SELECT COUNT(*) n FROM "$name"')
+            .getSingle();
+        counts[name] = row.read<int>('n');
+      }
+      continue;
+    }
+    final rows = await database.customSelect('SELECT * FROM "$name"').get();
+    counts[name] = rows.length;
+    final encoded = rows.map((row) {
+      if (name != 'assistant_sessions') return jsonEncode(row.data);
+      final value = Map<String, Object?>.of(row.data)
+        ..remove('writer_token')
+        ..remove('writer_lease_until');
+      return jsonEncode(value);
+    }).toList()..sort();
+    digests[name] = sha256.convert(utf8.encode(jsonEncode(encoded))).toString();
+  }
+  return (
+    fingerprint: sha256.convert(utf8.encode(jsonEncode(digests))).toString(),
+    counts: counts,
+  );
+}
 
 /// 单参数纯函数，供 compute 在隔离区解码。
 BackupArchiveV3 decodeBackupArchiveV3(Uint8List bytes) {
@@ -469,30 +511,9 @@ Future<PreparedBackup> prepareBackupArchive({
   }
   _validateSessionSequences(rows);
   await _validateWithIsolatedDatabase(rows, archive);
-  final currentRows = <String, int>{
-    for (final table in database.allTables)
-      table.actualTableName:
-          (await database
-                  .customSelect(
-                    'SELECT COUNT(*) n FROM "${table.actualTableName}"',
-                  )
-                  .getSingle())
-              .read<int>('n'),
-  };
-  final replaceable = <BackupSection>{
-    for (final info in archive.sections)
-      if (info.section != BackupSection.developmentSessions &&
-          info.section != BackupSection.assistantReadable)
-        info.section,
-  };
-  final kept = BackupSection.values
-      .where(
-        (section) =>
-            section != BackupSection.developmentSessions &&
-            section != BackupSection.assistantReadable &&
-            !replaceable.contains(section),
-      )
-      .toSet();
+  final snapshot = await database.transaction(
+    () => restoreSnapshot(database, preview: true),
+  );
   final developmentArchiveBytes = archive.developmentFiles.entries
       .where(
         (entry) => entry.key.startsWith('${developmentEntryPrefix}sessions/'),
@@ -505,11 +526,11 @@ Future<PreparedBackup> prepareBackupArchive({
   final preview = RestorePreview(
     exportedAt: archive.exportedAt,
     formatVersion: archive.formatVersion,
-    sections: archive.sections,
+    sections: List.unmodifiable(archive.sections),
     rows: <String, int>{
       for (final entry in rows.entries) entry.key: entry.value.length,
     },
-    currentRows: currentRows,
+    currentRows: snapshot.counts,
     attachmentCount: archive.attachments.length,
     attachmentBytes: archive.attachments.values.fold<int>(
       0,
@@ -517,11 +538,13 @@ Future<PreparedBackup> prepareBackupArchive({
     ),
     developmentSessionCount: archive.developmentSessions.length,
     developmentArchiveBytes: developmentArchiveBytes,
-    replaceable: replaceable,
-    kept: kept,
     warnings: warnings,
   );
-  return (archive: archive, preview: preview);
+  return (
+    archive: archive,
+    preview: preview,
+    fingerprint: snapshot.fingerprint,
+  );
 }
 
 void _validateSessionSequences(Map<String, List<Map<String, Object?>>> rows) {

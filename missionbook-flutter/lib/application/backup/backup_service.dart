@@ -43,24 +43,6 @@ abstract interface class BackupExporter {
   );
 }
 
-/// 旧导入概览；T8 完成前保留，避免页面调用断链，新代码只用 [RestorePreview]。
-class BackupRestorePlan {
-  const BackupRestorePlan({
-    required this.exportedAt,
-    required this.counts,
-    required this.currentCounts,
-    required this.attachmentCount,
-    required this.attachmentBytes,
-    this.resources = const {},
-  });
-  final DateTime exportedAt;
-  final Map<String, int> counts, currentCounts;
-  final int attachmentCount, attachmentBytes;
-
-  /// 这份备份实际带走的本机资源；恢复时只写回包内存在的类别。
-  final Set<BackupResource> resources;
-}
-
 /// 校验后的分区预览：展示将替换、将保留与仅归档的统计，恢复时只消费同一实例。
 final class RestorePreview {
   const RestorePreview({
@@ -73,8 +55,6 @@ final class RestorePreview {
     required this.attachmentBytes,
     required this.developmentSessionCount,
     required this.developmentArchiveBytes,
-    required this.replaceable,
-    required this.kept,
     required this.warnings,
   });
   final DateTime exportedAt;
@@ -83,8 +63,24 @@ final class RestorePreview {
   final Map<String, int> rows, currentRows;
   final int attachmentCount, attachmentBytes;
   final int developmentSessionCount, developmentArchiveBytes;
-  final Set<BackupSection> replaceable;
-  final Set<BackupSection> kept;
+  // 可读日志不回写，开发会话只归档，两者都不参与替换。
+  static bool _canReplace(BackupSection section) =>
+      section != BackupSection.assistantReadable &&
+      section != BackupSection.developmentSessions;
+
+  Set<BackupSection> get replaceable => {
+    for (final info in sections)
+      if (_canReplace(info.section)) info.section,
+  };
+
+  Set<BackupSection> keptAfter(Set<BackupSection> selected) => {
+    for (final section in BackupSection.values)
+      if (_canReplace(section) && !selected.contains(section)) section,
+  };
+
+  bool get hasArchive =>
+      sections.any((info) => info.section == BackupSection.developmentSessions);
+
   final List<String> warnings;
 }
 
