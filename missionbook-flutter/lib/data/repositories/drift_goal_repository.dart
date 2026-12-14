@@ -6,6 +6,7 @@ import '../../domain/entities/goal_entities.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/repositories/repositories.dart';
 import '../local/app_database.dart';
+import 'drift_mappers.dart';
 
 /// 将业务对象与数据库行相互转换，执行目标的真实读写。
 class DriftGoalRepository implements GoalRepository {
@@ -15,66 +16,51 @@ class DriftGoalRepository implements GoalRepository {
   @override
   Future<void> create(Goal goal) async {
     goal.validateForCreation();
-    // transaction 由 Drift 执行回调；读取与写入作为一次操作成功或回滚。
     await database.transaction(() async {
-      // 先取得写权限，再检查编号，避免两个创建请求都以为目标尚不存在。
-      await database.customStatement('UPDATE goals SET id = id WHERE 0');
-      final existing = await (database.select(
-        database.goals,
-      )..where((row) => row.id.equals(goal.id))).getSingleOrNull();
-      if (existing != null) {
-        if (existing.title == goal.title &&
-            existing.description == goal.description &&
-            existing.why == goal.why &&
-            existing.desireLevel == goal.desireLevel &&
-            existing.status == 'ACTIVE' &&
-            existing.createdAt == goal.createdAt.millisecondsSinceEpoch &&
-            existing.updatedAt == goal.updatedAt.millisecondsSinceEpoch) {
-          return; // 上次可能已经成功；相同请求视为成功，不再增加一条目标。
-        }
+      await _lockGoals();
+      final existing = await findById(goal.id);
+      if (existing == null) {
+        await database.into(database.goals).insert(newGoalRow(goal));
+      } else if (!_matchesCreation(existing, goal)) {
         throw StateError('这个目标编号已经用于其他内容，请重新打开创建页面');
       }
-      await database
-          .into(database.goals)
-          .insert(
-            GoalsCompanion.insert(
-              id: goal.id,
-              title: goal.title,
-              description: Value(goal.description), // Value(null) 表示明确写入空值。
-              why: Value(goal.why),
-              desireLevel: Value(goal.desireLevel),
-              status: const Value('ACTIVE'), // 创建只允许 ACTIVE，其他状态随编辑入口实现。
-              createdAt: goal.createdAt.millisecondsSinceEpoch,
-              updatedAt: goal.updatedAt.millisecondsSinceEpoch,
-            ),
-          );
     });
   }
 
-  @override
-  Future<List<Goal>> findAll() async {
-    final rows =
-        await (database.select(database.goals)
-              ..where((row) => row.status.equals('DROPPED').not())
-              ..orderBy([
-                (row) => OrderingTerm.desc(row.createdAt),
-                (row) => OrderingTerm.asc(row.id), // 同一毫秒创建时也保持稳定顺序。
-              ]))
-            .get();
-    return [for (final row in rows) _fromRow(row)];
-  }
+  bool _matchesCreation(Goal saved, Goal goal) =>
+      saved.title == goal.title &&
+      saved.description == goal.description &&
+      saved.why == goal.why &&
+      saved.desireLevel == goal.desireLevel &&
+      saved.status == GoalStatus.active &&
+      saved.createdAt.millisecondsSinceEpoch ==
+          goal.createdAt.millisecondsSinceEpoch &&
+      saved.updatedAt.millisecondsSinceEpoch ==
+          goal.updatedAt.millisecondsSinceEpoch;
 
   @override
-  Future<List<Goal>> findDropped() async {
-    final rows =
-        await (database.select(database.goals)
-              ..where((row) => row.status.equals('DROPPED'))
-              ..orderBy([
-                (row) => OrderingTerm.desc(row.updatedAt),
-                (row) => OrderingTerm.asc(row.id),
-              ]))
-            .get();
-    return [for (final row in rows) _fromRow(row)];
+  Future<List<Goal>> findGoals({GoalFilter filter = GoalFilter.current}) async {
+    final query = database.select(database.goals);
+    if (filter != GoalFilter.all) {
+      query.where((row) {
+        final dropped = row.status.equals('DROPPED');
+        return filter == GoalFilter.dropped ? dropped : dropped.not();
+      });
+    }
+    query.orderBy([
+      if (filter == GoalFilter.all)
+        (row) => OrderingTerm.asc(row.status.equals('DROPPED')),
+      (row) => OrderingTerm.desc(switch (filter) {
+        GoalFilter.current => row.createdAt,
+        GoalFilter.dropped => row.updatedAt,
+        GoalFilter.all => row.status.caseMatch(
+          when: {const Constant('DROPPED'): row.updatedAt},
+          orElse: row.createdAt,
+        ),
+      }),
+      (row) => OrderingTerm.asc(row.id),
+    ]);
+    return (await query.get()).map(_fromRow).toList();
   }
 
   @override
@@ -251,14 +237,18 @@ class DriftGoalRepository implements GoalRepository {
   Future<void> importOutline(GoalOutlineCreation request) async {
     final goal = request.goal;
     goal.validateForCreation();
-    if (request.nodes.length > 500) throw ArgumentError('目标大纲最多包含 500 个节点');
+    if (request.nodes.length > GoalImportLimits.nodes) {
+      throw ArgumentError('目标大纲最多包含 ${GoalImportLimits.nodes} 个节点');
+    }
     final ids = <String>{goal.id}; // 导入请求内目标与节点都使用不重复的全局编号。
     final depths = <String, int>{};
     final nextOrder = <String?, int>{};
     for (final node in request.nodes) {
+      node.validate();
       if (node.goalId != goal.id ||
           !ids.add(node.id) ||
-          (node.parentNodeId != null && !ids.contains(node.parentNodeId)) ||
+          (node.parentNodeId != null &&
+              !depths.containsKey(node.parentNodeId)) ||
           node.orderIndex != (nextOrder[node.parentNodeId] ?? 0) ||
           node.archivedAt != null ||
           node.createdAt != goal.createdAt ||
@@ -272,14 +262,6 @@ class DriftGoalRepository implements GoalRepository {
         throw ArgumentError('目标大纲不能超过 $maxGoalNodeDepth 层');
       }
       depths[node.id] = depth;
-      GoalNodeCreation(
-        id: node.id,
-        goalId: goal.id,
-        parentNodeId: node.parentNodeId,
-        title: node.title,
-        description: node.description,
-        createdAt: node.createdAt,
-      ).validate();
       nextOrder[node.parentNodeId] = node.orderIndex + 1;
     }
     await database.transaction(() async {
@@ -288,14 +270,6 @@ class DriftGoalRepository implements GoalRepository {
       if (existing != null) {
         final savedNodes = await findNodes(goal.id);
         final savedById = {for (final node in savedNodes) node.id: node};
-        final sameGoal =
-            existing.title == goal.title &&
-            existing.description == goal.description &&
-            existing.why == goal.why &&
-            existing.desireLevel == goal.desireLevel &&
-            existing.status == GoalStatus.active &&
-            existing.createdAt == goal.createdAt &&
-            existing.updatedAt == goal.updatedAt;
         final sameNodes =
             savedNodes.length == request.nodes.length &&
             request.nodes.every((node) {
@@ -310,39 +284,17 @@ class DriftGoalRepository implements GoalRepository {
                   saved.createdAt == node.createdAt &&
                   saved.updatedAt == node.updatedAt;
             });
-        if (sameGoal && sameNodes) return; // 成功响应丢失时，原请求重复确认不会再创建。
+        if (_matchesCreation(existing, goal) && sameNodes) {
+          return; // 成功响应丢失时，原请求重复确认不会再创建。
+        }
         throw StateError('这次导入编号已有不同内容，请先确认目标列表');
       }
-      await database
-          .into(database.goals)
-          .insert(
-            GoalsCompanion.insert(
-              id: goal.id,
-              title: goal.title,
-              description: Value(goal.description),
-              why: Value(goal.why),
-              desireLevel: Value(goal.desireLevel),
-              status: const Value('ACTIVE'),
-              createdAt: goal.createdAt.millisecondsSinceEpoch,
-              updatedAt: goal.updatedAt.millisecondsSinceEpoch,
-            ),
-          );
-      for (final node in request.nodes) {
-        await database
-            .into(database.goalNodes)
-            .insert(
-              GoalNodesCompanion.insert(
-                id: node.id,
-                goalId: goal.id,
-                parentNodeId: Value(node.parentNodeId),
-                title: node.title,
-                description: Value(node.description),
-                orderIndex: node.orderIndex,
-                createdAt: node.createdAt.millisecondsSinceEpoch,
-                updatedAt: node.updatedAt.millisecondsSinceEpoch,
-              ),
-            );
-      }
+      await database.into(database.goals).insert(newGoalRow(goal));
+      await database.batch(
+        (batch) => batch.insertAll(database.goalNodes, [
+          for (final node in request.nodes) newNodeRow(node, node.orderIndex),
+        ]),
+      );
     });
   }
 
@@ -416,18 +368,7 @@ class DriftGoalRepository implements GoalRepository {
       ); // 同级归档项也算在内，所以新节点总是追加到真实存储顺序末尾。
       await database
           .into(database.goalNodes)
-          .insert(
-            GoalNodesCompanion.insert(
-              id: request.id,
-              goalId: request.goalId,
-              parentNodeId: Value(request.parentNodeId),
-              title: request.title,
-              description: Value(request.description),
-              orderIndex: siblings.length,
-              createdAt: request.createdAt.millisecondsSinceEpoch,
-              updatedAt: request.createdAt.millisecondsSinceEpoch,
-            ),
-          );
+          .insert(newNodeRow(request, siblings.length));
     });
   }
 

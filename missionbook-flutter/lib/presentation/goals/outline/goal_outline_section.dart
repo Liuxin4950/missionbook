@@ -111,7 +111,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
   }
 
   Future<List<GoalNode>> _load() {
-    final result = widget.service.findNodes(widget.goalId);
+    final result = widget.service.reader.findNodes(widget.goalId);
     result.ignore(); // 错误留给 FutureBuilder 展示，隐藏期间也不产生未处理异常。
     return result;
   }

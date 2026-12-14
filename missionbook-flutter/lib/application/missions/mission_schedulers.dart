@@ -141,7 +141,7 @@ class PlannedMissionScheduler {
       _retryTimer?.cancel();
       await beforeRefresh?.call();
       await missions.reconcileScheduledMissions();
-      final snapshot = await missions.findPlannedSnapshot();
+      final snapshot = await missions.reader.findPlannedSnapshot();
       final checkedAt = now();
       final hasRunning = snapshot.hasRunning;
       DateTime? next = snapshot.nextEndAt;
@@ -258,7 +258,7 @@ class EvidenceDeadlineScheduler {
       _timer?.cancel();
       await missions.reconcileEvidenceDeadlines();
       if (_disposed || !_foreground) return;
-      final pending = await missions.findPendingEvidence();
+      final pending = await missions.reader.findPendingEvidence();
       if (_disposed || !_foreground) return;
       DateTime? nearest;
       DateTime? wakeAtWindow;

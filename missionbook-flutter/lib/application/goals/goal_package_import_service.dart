@@ -137,31 +137,13 @@ class GoalPackageImportService {
       }
       await stage.setRoot(jobId, root);
       final nodeIds = <String, String>{};
-      final refs = <_NodeRef>[];
-      var offset = 0;
-      while (true) {
-        cancel.check();
-        final page = await stage.entries(
-          jobId,
-          'NODE',
-          offset: offset,
-          limit: 100,
-        );
-        if (page.isEmpty) break;
-        for (final entry in page) {
-          final key = GoalPackageRules.validateNode(entry, outline: outline);
-          if (nodeIds.containsKey(key)) {
-            GoalPackageRules.fail('DUPLICATE_NODE_KEY', '/nodes', '节点 key 重复');
-          }
-          nodeIds[key] = entry.id;
-          refs.add(
-            _NodeRef(entry.sourceIndex, entry.parentIndex, entry.orderIndex),
-          );
-        }
-        offset += page.length;
-      }
-      final hash = await _hash(jobId, root, refs, false, cancel);
-      final contentHash = await _hash(jobId, root, refs, true, cancel);
+      final (hash, contentHash) = await _hashes(
+        jobId,
+        root,
+        nodeIds,
+        outline,
+        cancel,
+      );
       final packageId = outline ? jobId : root['packageId']! as String;
       final existing = await repository.receipt(
         root['schema']! as String,
@@ -172,8 +154,15 @@ class GoalPackageImportService {
       var fixed = 0;
       var required = 0;
       var optional = 0;
-      offset = 0;
-      while (!outline) {
+      var offset = 0;
+      final defaults = outline
+          ? null
+          : GoalPackageRules.object(root['defaults'], '/defaults');
+      final validationTime = DateTime.fromMillisecondsSinceEpoch(
+        0,
+        isUtc: true,
+      );
+      while (defaults != null) {
         cancel.check();
         final page = await stage.entries(
           jobId,
@@ -186,7 +175,7 @@ class GoalPackageImportService {
         for (final entry in page) {
           final values = GoalPackageRules.resolveMission(
             entry,
-            GoalPackageRules.object(root['defaults'], '/defaults'),
+            defaults,
             nodeIds,
           );
           final record = GoalImportEntry(
@@ -200,15 +189,11 @@ class GoalPackageImportService {
             resolved: values,
           );
           try {
-            GoalPackageRules.creation(
-              record,
-              goalId,
-              DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-            );
+            GoalPackageRules.creation(record, goalId, validationTime);
           } on ArgumentError catch (error) {
             throw GoalImportException(
               'INVALID_MISSION',
-              '/missions/$offset',
+              '/missions/${entry.sourceIndex}',
               error.message.toString(),
             );
           }
@@ -366,81 +351,92 @@ class GoalPackageImportService {
     duplicateGoalId: s['duplicateGoalId'] as String?,
   );
 
-  Future<String> _hash(
+  // 分页以实际行数推进，暂存库可能因单页字节上限而提前截断。
+  Stream<GoalImportEntry> _entries(
+    String jobId,
+    String kind,
+    GoalImportCancellation cancel,
+  ) async* {
+    var offset = 0;
+    while (true) {
+      cancel.check();
+      final page = await stage.entries(jobId, kind, offset: offset, limit: 100);
+      if (page.isEmpty) return;
+      for (final entry in page) {
+        cancel.check();
+        yield entry;
+      }
+      offset += page.length;
+    }
+  }
+
+  Future<(String, String)> _hashes(
     String jobId,
     Map<String, Object?> root,
-    List<_NodeRef> nodes,
-    bool excludeId,
-    GoalImportCancellation cancellation,
+    Map<String, String> nodeIds,
+    bool outline,
+    GoalImportCancellation cancel,
   ) async {
-    final output = _DigestSink();
-    final sink = sha256.startChunkedConversion(output);
-    void write(String value) => sink.add(utf8.encode(value));
-    Future<void> node(_NodeRef ref) async {
-      cancellation.check();
-      final row = (await stage.entries(
-        jobId,
-        'NODE',
-        offset: ref.index,
-        limit: 1,
-      )).single;
-      final fields = row.raw.keys.toList()..sort();
-      write('{');
-      for (var i = 0; i < fields.length; i++) {
-        if (i > 0) write(',');
-        final field = fields[i];
-        write('${jsonEncode(field)}:');
-        if (field == 'children') {
-          write('[');
-          final children =
-              nodes.where((item) => item.parent == ref.index).toList()
-                ..sort((a, b) => a.order.compareTo(b.order));
-          for (var c = 0; c < children.length; c++) {
-            if (c > 0) write(',');
-            await node(children[c]);
-          }
-          write(']');
-        } else {
-          write(canonicalJson(row.raw[field]));
-        }
-      }
-      write('}');
+    final payload = _DigestSink();
+    final content = _DigestSink();
+    final full = sha256.startChunkedConversion(payload);
+    final body = sha256.startChunkedConversion(content);
+    void write(String value) {
+      final bytes = utf8.encode(value);
+      full.add(bytes);
+      body.add(bytes);
     }
 
     write('{');
-    final fields =
-        root.keys.where((key) => !excludeId || key != 'packageId').toList()
-          ..sort();
-    for (var i = 0; i < fields.length; i++) {
-      if (i > 0) write(',');
-      final field = fields[i];
-      write('${jsonEncode(field)}:');
+    var first = true;
+    var firstContent = true;
+    for (final field in root.keys.toList()..sort()) {
+      final name = jsonEncode(field);
+      if (!first) full.add(const [44]);
+      first = false;
+      if (field == 'packageId') {
+        full.add(utf8.encode('$name:${canonicalJson(root[field])}'));
+        continue;
+      }
+      if (!firstContent) body.add(const [44]);
+      firstContent = false;
+      write('$name:');
       if (field == 'nodes') {
+        // 解析器在进入节点时编号，暂存按编号返回前序；只保留未闭合的祖先。
+        final ancestors = <({int index, String suffix})>[];
         write('[');
-        final roots = nodes.where((item) => item.parent == null).toList()
-          ..sort((a, b) => a.order.compareTo(b.order));
-        for (var n = 0; n < roots.length; n++) {
-          if (n > 0) write(',');
-          await node(roots[n]);
+        await for (final row in _entries(jobId, 'NODE', cancel)) {
+          final key = GoalPackageRules.validateNode(row, outline: outline);
+          if (nodeIds.containsKey(key)) {
+            GoalPackageRules.fail('DUPLICATE_NODE_KEY', '/nodes', '节点 key 重复');
+          }
+          nodeIds[key] = row.id;
+          while (ancestors.isNotEmpty &&
+              ancestors.last.index != row.parentIndex) {
+            write(ancestors.removeLast().suffix);
+          }
+          if (row.orderIndex > 0) write(',');
+          if (row.raw.containsKey('children')) {
+            // children 在协议允许的节点字段中按 ASCII 排第一。
+            final rest = Map.of(row.raw)..remove('children');
+            write('{"children":[');
+            ancestors.add((
+              index: row.sourceIndex,
+              suffix: '],${canonicalJson(rest).substring(1)}',
+            ));
+          } else {
+            write(canonicalJson(row.raw));
+          }
+        }
+        for (final parent in ancestors.reversed) {
+          write(parent.suffix);
         }
         write(']');
       } else if (field == 'missions') {
         write('[');
-        var offset = 0;
-        while (true) {
-          cancellation.check();
-          final page = await stage.entries(
-            jobId,
-            'MISSION',
-            offset: offset,
-            limit: 100,
-          );
-          if (page.isEmpty) break;
-          for (final entry in page) {
-            if (offset > 0) write(',');
-            write(canonicalJson(entry.raw));
-            offset++;
-          }
+        await for (final row in _entries(jobId, 'MISSION', cancel)) {
+          if (row.sourceIndex > 0) write(',');
+          write(canonicalJson(row.raw));
         }
         write(']');
       } else {
@@ -448,8 +444,9 @@ class GoalPackageImportService {
       }
     }
     write('}');
-    sink.close();
-    return output.value!.toString();
+    full.close();
+    body.close();
+    return (payload.value!.toString(), content.value!.toString());
   }
 
   /// 协议只含受限整数；字段名为固定 ASCII。保留数组顺序和原始字符串。
@@ -469,11 +466,4 @@ class _DigestSink implements Sink<Digest> {
   void add(Digest data) => value = data;
   @override
   void close() {}
-}
-
-class _NodeRef {
-  const _NodeRef(this.index, this.parent, this.order);
-  final int index;
-  final int? parent;
-  final int order;
 }

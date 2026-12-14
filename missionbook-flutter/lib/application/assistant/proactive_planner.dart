@@ -154,7 +154,7 @@ class ProactivePlanner {
       if (goalId == null) {
         throw const ProactiveGenerationException('缺少关联目标，无法规划下一步');
       }
-      final goal = await _goals.findById(goalId);
+      final goal = await _goals.reader.findById(goalId);
       if (goal == null) {
         if (item.kind == ProactiveInboxKind.plan) {
           throw const ProactiveGenerationException('关联目标已删除，无法生成主动建议');

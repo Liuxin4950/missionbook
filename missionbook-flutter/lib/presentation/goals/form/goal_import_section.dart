@@ -133,7 +133,7 @@ class GoalImportSectionState extends State<GoalImportSection> {
     if (_saving || request == null) return;
     setState(() => _saving = true);
     try {
-      final saved = await widget.service.findById(request.goal.id);
+      final saved = await widget.service.reader.findById(request.goal.id);
       if (!mounted) return;
       if (saved == null) {
         setState(() {

@@ -365,7 +365,7 @@ class ProactiveOrchestrator {
       final now = _now();
       await _store.expireDue(now: now);
       // 执行中的任务由事实驱动受阻信号；去重键保证重复对账不重复入箱。
-      final active = await _missions.findActive();
+      final active = await _missions.reader.findActive();
       if (_disposed) return;
       for (final detail in active) {
         await _checkExecution(detail);
@@ -392,7 +392,7 @@ class ProactiveOrchestrator {
         if (goalId == null) continue;
         var goalAlive = goalExists[goalId];
         if (goalAlive == null) {
-          goalAlive = await _goals.findById(goalId) != null;
+          goalAlive = await _goals.reader.findById(goalId) != null;
           goalExists[goalId] = goalAlive;
         }
         if (!goalAlive) {

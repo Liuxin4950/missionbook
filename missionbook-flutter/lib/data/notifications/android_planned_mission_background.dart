@@ -53,7 +53,7 @@ Future<void> runAndroidPlannedMissionBackground() async {
       plugin: plugin,
       exactAlarmsAllowed: false,
     );
-    final details = await missions.findReminderCandidates();
+    final details = await missions.reader.findReminderCandidates();
     for (final detail in details) {
       final id = detail.mission.id;
       if (detail.events.isNotEmpty || detail.phase == MissionPhase.cancelled) {

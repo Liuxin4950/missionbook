@@ -82,7 +82,7 @@ GoalImportSection
     → GoalImportDatabase.begin（独立暂存库，READING）
     → 65536B 块流读 → GoalPackageParser.add（字段/规模上限）→ stage.append（≤100/批）
     → parser.finish → GoalPackageRules.validateRoot → stage.setRoot（VALIDATING）
-    → 分页 validateNode（重复键 DUPLICATE_NODE_KEY）→ payloadHash / contentHash（canonicalJson + sha256）
+    → 按源序分页，validateNode 检查重复键，同时向 payloadHash 和 contentHash 写入规范 JSON，后者排除 packageId
     → repository.receipt（packageId 幂等）→ 分页 resolveMission + creation → stage.resolveBatch
     → repository.duplicateContent（内容查重）→ stage.seal（READY）→ GoalImportPreview
   → 用户选项 → service.review → repository.review（截止/过期/自动开始/冲突）
@@ -93,3 +93,4 @@ GoalImportSection
 ```
 
 字段与校验细节见[协议与校验](协议与校验.md)；暂存库、状态机、原子事务、回执去重、复核门槛与恢复见[暂存事务与规模](暂存事务与规模.md)。
+节点在解析器进入对象时按前序编号。摘要按编号分页，栈只保存尚未闭合的祖先。当前节点字段中 children 按 ASCII 排第一，扩展协议时需同步核对规范字段顺序。普通创建、大纲及计划导入共用 newGoalRow 和 newNodeRow。

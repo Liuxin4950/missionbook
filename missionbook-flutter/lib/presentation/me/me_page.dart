@@ -193,12 +193,12 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     _refreshStatsWhenActive = false;
     final generation = ++_statsGeneration;
     try {
-      final goals = await widget.goals.findAll();
+      final goals = await widget.goals.reader.findGoals();
       final stats = await widget.missions.findFinishedStatistics();
       final activityWeek = await widget.missions.findActivityWeek(
         now: widget.clock(),
       );
-      final recent = await widget.missions.findFinishedPage(limit: 3);
+      final recent = await widget.missions.reader.findFinishedPage(limit: 3);
       if (!mounted || generation != _statsGeneration) return;
       final activeGoals = goals
           .where((goal) => goal.status == GoalStatus.active)

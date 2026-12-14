@@ -102,10 +102,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
   Future<List<Goal>> _loadGoalChoices() {
     final goals = widget.goals;
     if (goals == null) return Future.value(const []);
-    final result = Future.wait([
-      goals.findAll(),
-      goals.findDropped(),
-    ]).then((groups) => [...groups[0], ...groups[1]]);
+    final result = goals.reader.findGoals(filter: GoalFilter.all);
     result.ignore();
     return result;
   }

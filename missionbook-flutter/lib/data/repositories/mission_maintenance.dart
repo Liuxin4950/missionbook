@@ -1,5 +1,7 @@
 part of 'drift_mission_repository.dart';
 
+typedef _MissionSnapshot = Map<String, List<Map<String, Object?>>>;
+
 /// 写锁内核对范围及全部事实，整批提交；已撤销执行留在独立历史回执中。
 mixin _MissionMaintenance on _MissionStore {
   static const _facts = [
@@ -9,26 +11,38 @@ mixin _MissionMaintenance on _MissionStore {
     'evidence_records',
   ];
 
-  Future<List<Map<String, Object?>>> _rows(
-    String table,
-    String id, {
-    String column = 'mission_id',
-  }) async =>
-      (await database
-              .customSelect(
-                'SELECT * FROM $table WHERE $column=? ORDER BY id',
-                variables: [Variable(id)],
-              )
-              .get())
-          .map((r) => Map<String, Object?>.from(r.data))
-          .toList();
-
-  Future<Map<String, Object?>> _snapshot(String id) async => {
-    'mission': await _rows('missions', id, column: 'id'),
-    'plans': await _rows('execution_plans', id),
-    'schedules': await _rows('mission_schedule_revisions', id),
-    for (final table in _facts) table: await _rows(table, id),
-  };
+  // 按原有指纹顺序创建快照。每批每表只读一次，各任务内部仍按行 id 排序。
+  Future<Map<String, _MissionSnapshot>> _snapshots(
+    List<MissionDetail> items,
+  ) async {
+    final tables = {
+      'mission': 'missions',
+      'plans': 'execution_plans',
+      'schedules': 'mission_schedule_revisions',
+      for (final table in _facts) table: table,
+    };
+    final result = <String, _MissionSnapshot>{
+      for (final item in items)
+        item.mission.id: {for (final name in tables.keys) name: []},
+    };
+    for (final ids in _pages(result.keys.toList())) {
+      final variables = ids.map(Variable.withString).toList();
+      final slots = List.filled(ids.length, '?').join(',');
+      for (final table in tables.entries) {
+        final column = table.key == 'mission' ? 'id' : 'mission_id';
+        final rows = await database
+            .customSelect(
+              'SELECT * FROM ${table.value} WHERE $column IN ($slots) ORDER BY id',
+              variables: variables,
+            )
+            .get();
+        for (final row in rows) {
+          result[row.read<String>(column)]![table.key]!.add(row.data);
+        }
+      }
+    }
+    return result;
+  }
 
   @override
   Future<MissionMaintenanceProposal> prepareMaintenance({
@@ -38,6 +52,29 @@ mixin _MissionMaintenance on _MissionStore {
     String? beforeDate,
     String? phase,
   }) => database.transaction(() async {
+    final preview = await _preview(
+      action: action,
+      ids: ids,
+      goalId: goalId,
+      beforeDate: beforeDate,
+      phase: phase,
+    );
+    return preview.proposal;
+  });
+
+  Future<
+    ({
+      MissionMaintenanceProposal proposal,
+      Map<String, _MissionSnapshot> snapshots,
+    })
+  >
+  _preview({
+    required MissionMaintenanceAction action,
+    List<String>? ids,
+    String? goalId,
+    String? beforeDate,
+    String? phase,
+  }) async {
     if (ids != null &&
         (ids.isEmpty ||
             ids.length > 10000 ||
@@ -80,7 +117,7 @@ mixin _MissionMaintenance on _MissionStore {
         );
       }
     }
-    final state = [for (final item in items) await _snapshot(item.mission.id)];
+    final snapshots = await _snapshots(items);
     final fingerprint = sha256
         .convert(
           utf8.encode(
@@ -90,12 +127,12 @@ mixin _MissionMaintenance on _MissionStore {
               'goalId': goalId,
               'beforeDate': beforeDate,
               'phase': phase,
-              'state': state,
+              'state': snapshots.values.toList(),
             }),
           ),
         )
         .toString();
-    return MissionMaintenanceProposal(
+    final proposal = MissionMaintenanceProposal(
       action: action,
       items: items,
       fingerprint: fingerprint,
@@ -104,7 +141,8 @@ mixin _MissionMaintenance on _MissionStore {
       beforeDate: beforeDate,
       phase: phase,
     );
-  });
+    return (proposal: proposal, snapshots: snapshots);
+  }
 
   @override
   Future<List<Map<String, Object?>>> executionArchives(String id) async {
@@ -138,20 +176,20 @@ mixin _MissionMaintenance on _MissionStore {
       }
       return Map<String, Object?>.from(jsonDecode(receipt.resultJson) as Map);
     }
-    final current = await prepareMaintenance(
+    final current = await _preview(
       action: proposal.action,
       ids: proposal.ids,
       goalId: proposal.goalId,
       beforeDate: proposal.beforeDate,
       phase: proposal.phase,
     );
-    if (current.fingerprint != proposal.fingerprint) {
+    if (current.proposal.fingerprint != proposal.fingerprint) {
       throw const MissionEditConflict('任务范围或内容已变化，本批次未执行，请重新预览');
     }
     final changed = <String>[];
     final skipped = <String>[];
     final now = _now().millisecondsSinceEpoch;
-    for (final d in current.items) {
+    for (final d in current.proposal.items) {
       final id = d.mission.id;
       if (proposal.action == MissionMaintenanceAction.cancel) {
         if (d.phase != MissionPhase.notStarted) {
@@ -161,48 +199,34 @@ mixin _MissionMaintenance on _MissionStore {
         await cancel(id);
       } else {
         if (proposal.action == MissionMaintenanceAction.reset) {
-          final original = await _snapshot(id);
-          for (final submissionId
-              in d.evidence.map((e) => e.submissionId).toSet()) {
-            await database
-                .into(database.operationReceipts)
-                .insert(
-                  OperationReceiptsCompanion.insert(
-                    id: 'revoked-evidence:$submissionId',
-                    kind: 'revokedEvidence',
-                    fingerprint: proposal.fingerprint,
-                    entityId: id,
-                    resultJson: '{}',
-                    createdAt: now,
-                  ),
-                );
-          }
-          for (final event in d.events) {
-            await database
-                .into(database.operationReceipts)
-                .insert(
-                  OperationReceiptsCompanion.insert(
-                    id: 'revoked:${event.id}',
-                    kind: 'revokedExecution',
-                    fingerprint: proposal.fingerprint,
-                    entityId: id,
-                    resultJson: '{}',
-                    createdAt: now,
-                  ),
-                );
-          }
-          await database
-              .into(database.operationReceipts)
-              .insert(
+          final original = current.snapshots[id]!;
+          final revoked = {
+            for (final evidence in d.evidence)
+              'revoked-evidence:${evidence.submissionId}': 'revokedEvidence',
+            for (final event in d.events)
+              'revoked:${event.id}': 'revokedExecution',
+          };
+          await database.batch((batch) {
+            batch.insertAll(database.operationReceipts, [
+              for (final entry in revoked.entries)
                 OperationReceiptsCompanion.insert(
-                  id: '$operationId:archive:$id',
-                  kind: 'missionExecutionArchive',
+                  id: entry.key,
+                  kind: entry.value,
                   fingerprint: proposal.fingerprint,
                   entityId: id,
-                  resultJson: jsonEncode({'archivedAt': now, ...original}),
+                  resultJson: '{}',
                   createdAt: now,
                 ),
-              );
+              OperationReceiptsCompanion.insert(
+                id: '$operationId:archive:$id',
+                kind: 'missionExecutionArchive',
+                fingerprint: proposal.fingerprint,
+                entityId: id,
+                resultJson: jsonEncode({'archivedAt': now, ...original}),
+                createdAt: now,
+              ),
+            ]);
+          });
         }
         // 同批删除自引用链；其他任务的再次尝试保留，只解除来源外键。
         for (final table in _facts) {

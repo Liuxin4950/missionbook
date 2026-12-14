@@ -3,7 +3,7 @@ part of 'assistant_tools.dart';
 /// 模型工具的参数准备或执行职责。
 extension _AssistantToolExecution on AssistantTools {
   Future<OperationReceiptInfo?> _receipt(String id) =>
-      _missions.findOperationReceipt(id);
+      _missions.reader.findOperationReceipt(id);
   Map<String, Object?> _receiptMap(OperationReceiptInfo receipt) =>
       Map<String, Object?>.from(jsonDecode(receipt.resultJson) as Map);
   Future<ToolOutput?> _receiptPage(
@@ -257,7 +257,7 @@ extension _AssistantToolExecution on AssistantTools {
       case 'createGoal':
       case 'createGoalOutline':
         final goalId = uuid.v5(Namespace.url.value, '$idempotencyKey:goal');
-        final goal = await _goals.findById(goalId);
+        final goal = await _goals.reader.findById(goalId);
         if (goal == null ||
             goal.title != _trimmedText(input['title']) ||
             !_goalUpdateApplied(goal, input)) {
@@ -274,7 +274,7 @@ extension _AssistantToolExecution on AssistantTools {
         });
       case 'createGoalNode':
         final nodeId = uuid.v5(Namespace.url.value, '$idempotencyKey:node');
-        final node = await _goals.findNodeById(nodeId);
+        final node = await _goals.reader.findNodeById(nodeId);
         if (node == null ||
             node.goalId != input['goalId'] ||
             (input.containsKey('parentNodeId') &&
@@ -447,7 +447,7 @@ extension _AssistantToolExecution on AssistantTools {
       entityId: goal.id,
       rejectedCode: 'edit_rejected',
       applied: () async {
-        final saved = await _goals.findById(goal.id);
+        final saved = await _goals.reader.findById(goal.id);
         return saved != null &&
             saved.title == expectedTitle &&
             saved.description == expectedDescription &&
@@ -485,7 +485,7 @@ extension _AssistantToolExecution on AssistantTools {
       entityId: node.id,
       rejectedCode: 'edit_rejected',
       applied: () async {
-        final saved = await _goals.findNodeById(node.id);
+        final saved = await _goals.reader.findNodeById(node.id);
         return saved != null &&
             saved.title == expectedTitle &&
             saved.description == expectedDescription;
@@ -920,7 +920,7 @@ extension _AssistantToolExecution on AssistantTools {
     try {
       await _goals.create(goal);
     } catch (error) {
-      final saved = await _goals.findById(goal.id);
+      final saved = await _goals.reader.findById(goal.id);
       if (saved != null) {
         if (_goalCreationApplied(saved, goal, expectedId)) {
           return AssistantTools._success({
@@ -972,7 +972,7 @@ extension _AssistantToolExecution on AssistantTools {
     try {
       await _goals.createNode(request);
     } catch (error) {
-      final saved = await _goals.findNodeById(request.id);
+      final saved = await _goals.reader.findNodeById(request.id);
       if (saved != null) {
         if (_nodeCreationApplied(saved, request, expectedId)) {
           return AssistantTools._success({
@@ -1131,10 +1131,10 @@ extension _AssistantToolExecution on AssistantTools {
     );
     if (receipt.match != _ReceiptMatch.matched) return null;
     if (toolName == 'updateGoal') {
-      final goal = await _goals.findById(entityId);
+      final goal = await _goals.reader.findById(entityId);
       if (goal == null || !_goalUpdateApplied(goal, input)) return null;
     } else {
-      final node = await _goals.findNodeById(entityId);
+      final node = await _goals.reader.findNodeById(entityId);
       if (node == null || !_nodeUpdateApplied(node, input)) return null;
     }
     return ToolOutput.success(receipt.receipt!.resultJson);

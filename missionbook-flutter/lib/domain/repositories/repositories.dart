@@ -14,11 +14,15 @@ abstract interface class AppUsageRepository {
 }
 
 /// 约定目标及其节点需要哪些存取操作；业务层不需要认识 SQL 或 Drift 的类型。
-abstract interface class GoalRepository {
+abstract interface class GoalReader {
+  Future<List<Goal>> findGoals({GoalFilter filter = GoalFilter.current});
+  Future<Goal?> findById(String id);
+  Future<List<GoalNode>> findNodes(String goalId);
+  Future<GoalNode?> findNodeById(String id);
+}
+
+abstract interface class GoalRepository implements GoalReader {
   Future<void> create(Goal goal); // 保存准备好的目标；相同编号和内容重试不重复插入。
-  Future<List<Goal>> findAll(); // 默认不含放弃的目标，按创建时间从新到旧排列。
-  Future<List<Goal>> findDropped(); // 放弃目标只从明确的筛选入口读取。
-  Future<Goal?> findById(String id); // 查不到时返回 null，由页面显示明确提示。
   Future<void> updateGoal(
     Goal expected, {
     required String title,
@@ -31,9 +35,6 @@ abstract interface class GoalRepository {
   Future<void> setGoalStatus(Goal expected, GoalStatus status);
   Future<void> importOutline(GoalOutlineCreation request); // 目标与完整节点树一次提交。
 
-  // 目标与它的大纲由同一个仓储维护，页面通过 GoalService 调用这些操作。
-  Future<List<GoalNode>> findNodes(String goalId); // 包含归档项，供树展示、恢复和同级调序使用。
-  Future<GoalNode?> findNodeById(String id); // 用固定编号确认上次创建是否已保存。
   Future<void> createNode(GoalNodeCreation request); // 事务内校验父节点并分配同级顺序。
   Future<void> updateNode(
     GoalNode expected, { // 页面读到的原记录，用来发现其他入口已经修改的内容。
@@ -184,8 +185,7 @@ abstract interface class MemoryRepository {
 }
 
 /// 任务查询只读取已提交事实，补算由应用服务显式触发。
-abstract interface class MissionRepository
-    implements MissionEvidenceRepository {
+abstract interface class MissionReader {
   /// 按编号批量装配任务事实，缺失对象不返回。
   Future<List<MissionDetail>> findDetailsByIds(List<String> ids);
 
@@ -198,16 +198,10 @@ abstract interface class MissionRepository
   });
 
   /// 已结束记录的一页，按有效发生日期、最后事件时刻和编号排序。
-  Future<MissionPageData> findFinishedPage({
-    required int limit,
-    required int offset,
-  });
+  Future<MissionPageData> findFinishedPage({int limit = 30, int offset = 0});
 
   /// 取消记录的一页，按取消时刻倒序；与执行历史分开。
-  Future<MissionPageData> findCancelledPage({
-    required int limit,
-    required int offset,
-  });
+  Future<MissionPageData> findCancelledPage({int limit = 30, int offset = 0});
   Future<PlannedMissionSnapshot> findPlannedSnapshot();
   Future<List<MissionDetail>> findReminderCandidates();
 
@@ -224,12 +218,6 @@ abstract interface class MissionRepository
   /// 跨日的执行中/暂停/待确认任务，供当前任务入口恢复；执行中优先。
   Future<List<MissionDetail>> findActive();
 
-  /// 所有已结束记录，按 END 时间倒序，复用相同事实查询。
-  Future<List<MissionDetail>> findFinished();
-
-  /// 取消记录单独列出，不冒充执行历史；按取消时刻倒序。
-  Future<List<MissionDetail>> findCancelled();
-
   Future<List<MissionDetail>> findAllDetails();
 
   /// 按唯一编号读取任务、最大版本号的排期和执行方案；包含已取消任务。
@@ -238,6 +226,27 @@ abstract interface class MissionRepository
   /// 查询所选计划日期的任务，每个任务只返回最大版本号的当前排期。
   Future<List<ScheduledMission>> findScheduledOn(String scheduledDate);
 
+  /// 单条与批量取消、物理删除、撤销执行共用的事务入口。
+  Future<MissionMaintenanceProposal> prepareMaintenance({
+    required MissionMaintenanceAction action,
+    List<String>? ids,
+    String? goalId,
+    String? beforeDate,
+    String? phase,
+  });
+  Future<List<Map<String, Object?>>> executionArchives(String missionId);
+
+  /// 在一致快照内读取截止日期之前（可选起始日期起）的目标任务，超过上限时拒绝。
+  Future<List<MissionDetail>> findHistoryScope(
+    String goalId,
+    String beforeDate, {
+    String? afterDate,
+  });
+  Future<List<MissionDetail>> findPendingEvidence();
+}
+
+abstract interface class MissionRepository
+    implements MissionReader, MissionEvidenceRepository {
   /// 固定身份的动作意图；取得写权限后重读、校验并原子追加必要事实。
   Future<ExecutionEvent> execute(ExecutionCommand command);
 
@@ -276,30 +285,15 @@ abstract interface class MissionRepository
     DateTime? evidenceDeadlineAt,
   });
 
-  /// 单条与批量取消、物理删除、撤销执行共用的事务入口。
-  Future<MissionMaintenanceProposal> prepareMaintenance({
-    required MissionMaintenanceAction action,
-    List<String>? ids,
-    String? goalId,
-    String? beforeDate,
-    String? phase,
-  });
   Future<Map<String, Object?>> applyMaintenance(
     MissionMaintenanceProposal proposal,
     String operationId,
   );
-  Future<List<Map<String, Object?>>> executionArchives(String missionId);
 
   /// 计划预览只读；提交必须在写事务内复查冲突并原子保存所有条目和回执。
   Future<List<ScheduleConflict>> checkPlan(ScheduleProposal plan);
   Future<OperationReceiptInfo> applyPlan(ScheduleProposal plan);
 
-  /// 在一致快照内读取截止日期之前（可选起始日期起）的目标任务，超过上限时拒绝。
-  Future<List<MissionDetail>> findHistoryScope(
-    String goalId,
-    String beforeDate, {
-    String? afterDate,
-  });
   Future<OperationReceiptInfo> completeHistory(HistoricalCompletion request);
 }
 
@@ -315,8 +309,6 @@ abstract interface class MissionEvidenceRepository {
   Future<void> skipOptionalEvidence(String missionId);
 
   Future<int> reconcileEvidenceDeadlines();
-
-  Future<List<MissionDetail>> findPendingEvidence();
 
   Future<Set<String>> referencedAttachmentKeys();
 

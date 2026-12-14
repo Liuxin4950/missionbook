@@ -413,7 +413,7 @@ class AssistantScheduleService {
     ];
     final details = requestedIds.isEmpty
         ? <MissionDetail>[]
-        : await _missions.findDetailsByIds(requestedIds);
+        : await _missions.reader.findDetailsByIds(requestedIds);
     final byId = {for (final detail in details) detail.mission.id: detail};
     for (final item in items) {
       final kind = item['kind'];
@@ -483,7 +483,7 @@ class AssistantScheduleService {
       final reviewIds = basis is Map ? basis['reviewMissionIds'] : null;
       if (reviewIds is! List || reviewIds.isEmpty) {
         // 已有结束任务时不能声明“未使用评价”：先读取事实再提出计划。
-        final ended = (await _missions.findForGoal(scope.goalId)).where(
+        final ended = (await _missions.reader.findForGoal(scope.goalId)).where(
           (detail) =>
               (scope.nodeId == null ||
                   detail.mission.goalNodeId == scope.nodeId) &&

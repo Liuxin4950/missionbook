@@ -259,7 +259,7 @@ class MemoryContextAssembler {
     final service = missions;
     if (service == null) return const [];
     try {
-      final details = await service.findForGoal(goalId);
+      final details = await service.reader.findForGoal(goalId);
       return [
         for (final detail in details)
           {

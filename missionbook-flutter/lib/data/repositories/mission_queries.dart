@@ -82,12 +82,6 @@ mixin _MissionQueries on _MissionStore {
     return result;
   }
 
-  Iterable<List<T>> _pages<T>(List<T> rows) sync* {
-    for (var offset = 0; offset < rows.length; offset += 200) {
-      yield rows.sublist(offset, (offset + 200).clamp(0, rows.length));
-    }
-  }
-
   /// 在一个一致快照内分块读取关联事实；归属按目标复用，避免逐任务查库。
   Future<List<MissionDetail>> _detailsForRows(List<MissionRow> rows) async {
     final result = <MissionDetail>[];
@@ -339,11 +333,6 @@ AND NOT EXISTS (
     );
   });
 
-  @override
-  Future<List<MissionDetail>> findActive() => _findByExecution(ended: false);
-  @override
-  Future<List<MissionDetail>> findFinished() => _findByExecution(ended: true);
-
   /// 历史排序所需的公共 CTE：只聚合必要字段，不读取材料、记录或方案。
   /// 行顺序与 [MissionDetail.effectiveOccurrenceDate] 保持同一口径。
   static const _historyCtes = '''
@@ -403,8 +392,8 @@ LEFT JOIN execution_events stop_event
 
   @override
   Future<MissionPageData> findFinishedPage({
-    required int limit,
-    required int offset,
+    int limit = 30,
+    int offset = 0,
   }) async {
     _validatePage(limit, offset);
     return database.transaction(() async {
@@ -444,8 +433,8 @@ LEFT JOIN execution_events stop_event
 
   @override
   Future<MissionPageData> findCancelledPage({
-    required int limit,
-    required int offset,
+    int limit = 30,
+    int offset = 0,
   }) async {
     _validatePage(limit, offset);
     return database.transaction(() async {
@@ -611,19 +600,6 @@ LEFT JOIN execution_events stop_event
       });
 
   @override
-  Future<List<MissionDetail>> findCancelled() => database.transaction(() async {
-    final rows =
-        await (database.select(database.missions)
-              ..where((row) => row.cancelledAt.isNotNull())
-              ..orderBy([
-                (row) => OrderingTerm.desc(row.cancelledAt),
-                (row) => OrderingTerm.asc(row.id),
-              ]))
-            .get();
-    return _detailsForRows(rows);
-  });
-
-  @override
   Future<List<MissionDetail>> findAllDetails() =>
       database.transaction(() async {
         final rows =
@@ -634,14 +610,11 @@ LEFT JOIN execution_events stop_event
                 .get();
         return _detailsForRows(rows);
       });
-  Future<List<MissionDetail>> _findByExecution({
-    required bool ended,
-  }) => database.transaction(() async {
+  @override
+  Future<List<MissionDetail>> findActive() => database.transaction(() async {
     final rows = await database
         .customSelect(
-          ended
-              ? "SELECT DISTINCT mission_id FROM execution_events WHERE type = 'END'"
-              : "SELECT DISTINCT mission_id FROM execution_events WHERE type = 'START' AND mission_id NOT IN (SELECT mission_id FROM execution_events WHERE type = 'END')",
+          "SELECT DISTINCT mission_id FROM execution_events WHERE type = 'START' AND mission_id NOT IN (SELECT mission_id FROM execution_events WHERE type = 'END')",
           readsFrom: {database.executionEvents},
         )
         .get();
@@ -651,19 +624,13 @@ LEFT JOIN execution_events stop_event
       throw const FormatException('执行事件所属任务缺失');
     }
     details.sort((a, b) {
-      if (!ended && a.phase != b.phase) {
+      if (a.phase != b.phase) {
         int priority(MissionPhase phase) => switch (phase) {
           MissionPhase.running => 0,
           MissionPhase.paused => 1,
           _ => 2,
         };
         return priority(a.phase).compareTo(priority(b.phase));
-      }
-      if (ended) {
-        final dateOrder = (b.effectiveOccurrenceDate ?? '').compareTo(
-          a.effectiveOccurrenceDate ?? '',
-        );
-        if (dateOrder != 0) return dateOrder;
       }
       final timeOrder = b.events.last.occurredAt.compareTo(
         a.events.last.occurredAt,

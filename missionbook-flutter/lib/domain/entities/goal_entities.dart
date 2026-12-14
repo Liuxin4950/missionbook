@@ -4,6 +4,9 @@ import 'dart:convert';
 /// 目标状态与任务执行独立，切换状态不停止已有任务。
 enum GoalStatus { active, paused, achieved, dropped }
 
+/// 当前目标含暂停和已达成。全部列表将已放弃目标排在末尾。
+enum GoalFilter { current, dropped, all }
+
 /// 表达一个长期方向或希望达到的结果，不依赖 Flutter、Drift 或数据库行。
 class Goal {
   const Goal({
@@ -56,28 +59,22 @@ class Goal {
 const maxGoalNodeDepth = 12;
 
 /// 表达已经保存的目标节点；父子关系与顺序共同决定大纲位置。
-class GoalNode {
+class GoalNode extends GoalNodeCreation {
   const GoalNode({
-    required this.id,
-    required this.goalId,
-    required this.title,
+    required super.id,
+    required super.goalId,
+    required super.title,
     required this.orderIndex,
-    required this.createdAt,
+    required super.createdAt,
     required this.updatedAt,
-    this.parentNodeId,
-    this.description,
+    super.parentNodeId,
+    super.description,
     this.archivedAt,
   });
 
-  final String id; // 节点自身的编号。
-  final String goalId; // 所属目标的编号。
-  final String? parentNodeId; // 父节点编号；null 表示顶层节点。
-  final String title; // 去除首尾空白后的非空名称。
-  final String? description; // 选填的节点说明，未填保存 null。
-  final int orderIndex; // 包含归档项的同级存储顺序，从 0 开始。
-  final DateTime? archivedAt; // 归档时刻；恢复后重新为 null。
-  final DateTime createdAt; // UTC 创建时刻。
-  final DateTime updatedAt; // UTC 最近修改时刻。
+  final int orderIndex; // 含归档项的同级存储顺序。
+  final DateTime? archivedAt;
+  final DateTime updatedAt;
 }
 
 /// 保存前固定节点的编号和输入；同级顺序留给仓储在写入时分配。

@@ -33,7 +33,7 @@ class _MissionOwnershipFieldState extends State<MissionOwnershipField> {
   void _load() {
     _info = widget.value.goalId == null
         ? null
-        : widget.service.findOwnershipInfo(widget.value);
+        : widget.service.reader.findOwnershipInfo(widget.value);
     _info?.ignore();
   }
 
@@ -190,7 +190,7 @@ class _OwnershipPickerState extends State<_OwnershipPicker> {
     _read();
   }
 
-  void _read() => _choices = widget.service.findGoalChoices()..ignore();
+  void _read() => _choices = widget.service.reader.findGoalChoices()..ignore();
 
   @override
   void dispose() {

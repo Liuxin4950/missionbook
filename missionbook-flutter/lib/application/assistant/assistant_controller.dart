@@ -749,7 +749,7 @@ class AssistantController extends ChangeNotifier {
     int? windowDays,
   }) async {
     _planningScope = null;
-    final goal = await _goals.findById(goalId);
+    final goal = await _goals.reader.findById(goalId);
     if (goal == null) {
       throw StateError('目标不存在或已删除');
     }
@@ -797,7 +797,7 @@ class AssistantController extends ChangeNotifier {
       now: _clock(),
       timeZone: planningTimeZone,
     ).windowStartDate;
-    final missions = await _missions.findForGoal(goalId);
+    final missions = await _missions.reader.findForGoal(goalId);
     String? maxDate;
     for (final detail in missions) {
       if (detail.mission.cancelledAt != null) {
@@ -862,7 +862,7 @@ class AssistantController extends ChangeNotifier {
             (item.kind == ProactiveInboxKind.recover && hasDraft));
     if (useGoal) {
       final goalId = item.goalId!.trim();
-      final goal = await _goals.findById(goalId);
+      final goal = await _goals.reader.findById(goalId);
       if (goal == null) {
         return null;
       }
@@ -1343,7 +1343,7 @@ class AssistantController extends ChangeNotifier {
     if (goalId.isEmpty) {
       return null;
     }
-    final goal = await _goals.findById(goalId);
+    final goal = await _goals.reader.findById(goalId);
     if (goal == null) {
       return null;
     }
@@ -1512,7 +1512,7 @@ class AssistantController extends ChangeNotifier {
       }
     }
     if (deleteIds.isNotEmpty) {
-      final proposal = await _missions.prepareMaintenance(
+      final proposal = await _missions.reader.prepareMaintenance(
         action: MissionMaintenanceAction.delete,
         ids: deleteIds,
       );
@@ -1590,7 +1590,7 @@ class AssistantController extends ChangeNotifier {
         );
         final fixedStr = rawEntry['fixedStartAt'] as String?;
         final deadlineStr = rawEntry['evidenceDeadlineAt'] as String?;
-        await _missions.create(
+        final creation = _missions.prepareCreation(
           title: rawEntry['title'] as String? ?? '已恢复任务',
           scheduledDate:
               rawEntry['scheduledDate'] as String? ?? _sessions._today(),
@@ -1614,6 +1614,7 @@ class AssistantController extends ChangeNotifier {
           location: rawEntry['location'] as String?,
           why: rawEntry['why'] as String?,
         );
+        await _missions.createPrepared(creation);
       }
     }
     if (!item.isTerminal) {

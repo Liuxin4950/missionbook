@@ -359,7 +359,7 @@ List<AgentTool> contextTools({
         final operationId = i['operationId'] as String;
         final offset = i['offset'] as int? ?? 0;
         if (operationId.startsWith('${c.sessionId}:')) {
-          final receipt = await missions.findOperationReceipt(operationId);
+          final receipt = await missions.reader.findOperationReceipt(operationId);
           if (receipt?.kind.startsWith('missions_') == true) {
             return maintenanceOperationPage(
               Map<String, Object?>.from(jsonDecode(receipt!.resultJson) as Map),

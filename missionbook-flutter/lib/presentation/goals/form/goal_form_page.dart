@@ -93,7 +93,7 @@ class _GoalFormPageState extends State<GoalFormPage> {
     if (_saving || (_pending == null && _editingExpected == null)) return;
     setState(() => _saving = true);
     try {
-      final saved = await widget.service.findById(
+      final saved = await widget.service.reader.findById(
         (_editingExpected ?? _pending)!.id,
       );
       if (!mounted) return;

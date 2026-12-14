@@ -77,11 +77,6 @@ class _MemoryPageState extends State<MemoryPage> {
     });
   }
 
-  Future<List<Goal>> _loadGoals(GoalService goals) => Future.wait([
-    goals.findAll(),
-    goals.findDropped(),
-  ]).then((groups) => [...groups[0], ...groups[1]]);
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -89,9 +84,9 @@ class _MemoryPageState extends State<MemoryPage> {
     if (_goals == null && scope.goals != null) {
       final goals = scope.goals!;
       _goals = goals;
-      _goalChoices = _loadGoals(goals);
+      _goalChoices = goals.reader.findGoals(filter: GoalFilter.all);
       _goalChanges = goals.changes.listen((_) {
-        if (mounted) setState(() => _goalChoices = _loadGoals(goals));
+        if (mounted) setState(() => _goalChoices = goals.reader.findGoals(filter: GoalFilter.all));
       });
     }
     if (_data == null) {
@@ -349,7 +344,7 @@ class _MemoryPageState extends State<MemoryPage> {
                             load(reset: true);
                           },
                           onRetryGoals: () => setState(
-                            () => _goalChoices = _loadGoals(_goals!),
+                            () => _goalChoices = _goals!.reader.findGoals(filter: GoalFilter.all),
                           ),
                         ),
                         const SizedBox(height: AppMetrics.spaceLg),

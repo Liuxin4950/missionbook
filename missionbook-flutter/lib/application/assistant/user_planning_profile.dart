@@ -36,7 +36,7 @@ class UserPlanningProfileBuilder {
   Future<Map<String, Object?>> _buildTelemetry() async {
     final now = _clock().toUtc();
     final cutoff = now.subtract(const Duration(days: 14));
-    final page = await _missions.findFinishedPage(limit: 80, offset: 0);
+    final page = await _missions.reader.findFinishedPage(limit: 80, offset: 0);
     var completed = 0;
     var notCompleted = 0;
     var totalFocusMinutes = 0;

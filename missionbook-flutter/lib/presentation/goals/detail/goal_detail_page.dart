@@ -54,7 +54,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
   void _refresh() {
     if (mounted) {
       setState(() {
-        _goal = widget.service.findById(widget.goalId);
+        _goal = widget.service.reader.findById(widget.goalId);
       });
     }
   }
@@ -66,7 +66,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
   @override
   void initState() {
     super.initState();
-    _goal = widget.service.findById(widget.goalId);
+    _goal = widget.service.reader.findById(widget.goalId);
     _listen();
   }
 
@@ -76,7 +76,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
     if (oldWidget.service != widget.service ||
         oldWidget.goalId != widget.goalId) {
       if (oldWidget.goalId != widget.goalId) _lastGoal = null;
-      _goal = widget.service.findById(widget.goalId);
+      _goal = widget.service.reader.findById(widget.goalId);
       if (oldWidget.service != widget.service) {
         unawaited(_changes?.cancel());
         _listen();
@@ -168,7 +168,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                         const Text('暂时无法读取目标'),
                         TextButton(
                           onPressed: () => setState(() {
-                            _goal = widget.service.findById(widget.goalId);
+                            _goal = widget.service.reader.findById(widget.goalId);
                           }),
                           child: const Text('重试'),
                         ),

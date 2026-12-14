@@ -15,7 +15,7 @@
 
 不负责：目标/节点的树结构与导入（见目标相关文档）、独立记录的内容与归属管理本身（本模块只处理“记录作为任务材料”的引用与快照）、AI 总结的内容生成（只读取材料快照）、数据备份与远端同步（各自独立模块）。
 
-边界：表现层只调用 `MissionService` / `RecordService`；领域规则不依赖 Flutter 或 Drift；数据层 `DriftMissionRepository` 是唯一任务仓储实现。查询、命令、执行、排期、材料和维护在六个私有 mixin 中直接实现接口，共用同一连接与写锁。
+边界：任务、目标和记录的纯查询经服务的 `reader` 访问只读契约，写入和截止补算由服务协调；领域规则不依赖 Flutter 或 Drift；数据层 `DriftMissionRepository` 是唯一任务仓储实现。查询、命令、执行、排期、材料和维护在六个私有 mixin 中直接实现接口，共用同一连接与写锁。
 
 ## 文件地图
 
@@ -60,7 +60,7 @@
 ## 数据流概览
 
 ```text
-MissionService.create / edit / cancel
+MissionService.prepareCreation → createPrepared / edit / cancel
   → DriftMissionRepository.create(MissionCreation) / edit / cancel 事务：取写锁 → 重读/校验 → 写 missions + 排期 + 方案
 
 MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, schedule)
@@ -82,3 +82,5 @@ MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, sc
 归属选择联查活跃目标和节点，批量装配已有任务时按页查询缺少的目标，保留已归档路径。助手按页批量读取详情与最新分析，复盘只查有 END 的任务分析，按 END 的实报结果区分已完成和未完成。
 
 今天页把已加载日期、分组与跨日待补材料一起替换。新请求使旧结果失效，切换日期期间旧卡片不可操作。历史分页统一处理刷新与追加，失败保留上次成功的数据。详情和列表按任务阶段决定是否进入执行页。
+
+批量维护按任务编号排序，每 200 个编号分表读取快照，表内按行编号排序。执行时在写锁内重算指纹，撤销归档直接采用本次复核快照。

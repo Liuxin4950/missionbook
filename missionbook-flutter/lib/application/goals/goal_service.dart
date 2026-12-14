@@ -10,9 +10,10 @@ import 'goal_package_import_service.dart';
 
 /// 组织目标的创建和查询；页面不直接调用数据库仓储。
 class GoalService {
-  GoalService(this.repository, {GoalFilePicker? filePicker, this.packages})
+  GoalService(this._repository, {GoalFilePicker? filePicker, this.packages})
     : _filePicker = filePicker;
-  final GoalRepository repository; // 只依赖接口，App 决定传入哪种存储实现。
+  GoalReader get reader => _repository;
+  final GoalRepository _repository; // 只依赖接口，App 决定传入哪种存储实现。
   final GoalFilePicker? _filePicker;
   final GoalPackageImportService? packages;
   void refreshAfterExternalCommit() => _notify();
@@ -59,13 +60,9 @@ class GoalService {
   /// 保存固定请求，成功提交之后再让列表重新查询。
   Future<void> create(Goal goal) async {
     goal.validateForCreation();
-    await repository.create(goal); // 失败会把异常传回页面，此时不发送成功通知。
+    await _repository.create(goal); // 失败会把异常传回页面，此时不发送成功通知。
     _notify();
   }
-
-  Future<List<Goal>> findAll() => repository.findAll();
-  Future<List<Goal>> findDropped() => repository.findDropped();
-  Future<Goal?> findById(String id) => repository.findById(id);
 
   /// 修改目标文字；页面传入开始编辑时读到的版本，仓储在写事务内再比较。
   Future<void> updateGoal(
@@ -81,7 +78,7 @@ class GoalService {
     final cleanedDescription = _optionalText(description);
     final cleanedWhy = _optionalText(why);
     if (cleanedTitle.isEmpty) throw ArgumentError('请填写目标名称');
-    await repository.updateGoal(
+    await _repository.updateGoal(
       expected,
       title: cleanedTitle,
       description: cleanedDescription,
@@ -95,7 +92,7 @@ class GoalService {
 
   /// 状态由用户明确选择；节点完成数量不触发这项操作。
   Future<void> setGoalStatus(Goal expected, GoalStatus status) async {
-    await repository.setGoalStatus(expected, status);
+    await _repository.setGoalStatus(expected, status);
     _notify();
   }
 
@@ -126,14 +123,7 @@ class GoalService {
           createdAt: goal.createdAt,
           updatedAt: goal.createdAt,
         );
-        GoalNodeCreation(
-          id: id,
-          goalId: goal.id,
-          parentNodeId: parentId,
-          title: item.title,
-          description: item.description,
-          createdAt: goal.createdAt,
-        ).validate();
+        node.validate();
         nodes.add(node);
         append(item.children, id);
       }
@@ -145,15 +135,13 @@ class GoalService {
 
   /// 一次导入只有一个提交边界；成功后通知列表重读。
   Future<void> importOutline(GoalOutlineCreation request) async {
-    await repository.importOutline(request);
+    await _repository.importOutline(request);
     _notify();
   }
 
   /// 文件选择结果只填入页面草稿；预览和确认仍由目标页决定。
   Future<String?> pickOutlineText() async {
-    final picker = _filePicker;
-    if (picker == null) throw UnsupportedError('当前环境无法选取文件，请粘贴 JSON');
-    final source = await picker.pickSource();
+    final source = await pickImportSource();
     if (source == null) return null;
     final chunks = <int>[];
     await for (final chunk in source.openRead()) {
@@ -164,10 +152,6 @@ class GoalService {
     }
     return utf8.decode(chunks, allowMalformed: false);
   }
-
-  Future<List<GoalNode>> findNodes(String goalId) =>
-      repository.findNodes(goalId);
-  Future<GoalNode?> findNodeById(String id) => repository.findNodeById(id);
 
   /// 把节点编辑框的输入整理成固定请求，交回页面保留，尚未保存到数据库。
   GoalNodeCreation prepareNodeCreation({
@@ -195,7 +179,7 @@ class GoalService {
   }
 
   Future<void> createNode(GoalNodeCreation request) async {
-    await repository.createNode(request); // await 等仓储提交成功，失败则直接把异常交回编辑框。
+    await _repository.createNode(request); // await 等仓储提交成功，失败则直接把异常交回编辑框。
     _notify(); // 成功后向已监听 changes 的页面发送事件，让它们重新查询。
   }
 
@@ -205,7 +189,7 @@ class GoalService {
     String? description,
     String? operationId,
   }) async {
-    await repository.updateNode(
+    await _repository.updateNode(
       expected, // 页面原先读到的节点，用于检查文字是否已被别处修改。
       title: title.trim(),
       description: _optionalText(description),
@@ -242,7 +226,7 @@ class GoalService {
     final expectedIds = [for (final item in ordered) item.id];
     ordered[from] = ordered[to];
     ordered[to] = node;
-    await repository.reorderNodes(
+    await _repository.reorderNodes(
       goalId: node.goalId,
       parentNodeId: node.parentNodeId,
       expectedIds: expectedIds,
@@ -252,12 +236,12 @@ class GoalService {
   }
 
   Future<void> archiveNode(String id) async {
-    await repository.setNodeArchived(id, archived: true);
+    await _repository.setNodeArchived(id, archived: true);
     _notify();
   }
 
   Future<void> restoreNode(String id) async {
-    await repository.setNodeArchived(id, archived: false);
+    await _repository.setNodeArchived(id, archived: false);
     _notify();
   }
 

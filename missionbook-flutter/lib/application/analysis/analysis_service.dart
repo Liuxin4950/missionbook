@@ -426,7 +426,7 @@ class AnalysisService {
     final out = <Map<String, Object?>>[];
     for (final goalId in goalIds.take(3)) {
       try {
-        final details = await missions?.findForGoal(goalId) ?? const [];
+        final details = await missions?.reader.findForGoal(goalId) ?? const [];
         out.add({
           'goalId': goalId,
           'missions': [

@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../domain/entities/execution_entities.dart';
+import '../../domain/entities/goal_entities.dart';
 import '../../domain/entities/record_entities.dart';
 import '../local/app_database.dart';
 
@@ -221,3 +222,27 @@ FailureRecord failureFromRow(FailureRecordRow row) => FailureRecord(
   userReasonCategory: row.userReasonCategory,
   userReasonText: row.userReasonText,
 );
+
+/// 创建表单和两种导入协议共用初始状态与时间精度。
+GoalsCompanion newGoalRow(Goal goal) => GoalsCompanion.insert(
+  id: goal.id,
+  title: goal.title,
+  description: Value(goal.description),
+  why: Value(goal.why),
+  desireLevel: Value(goal.desireLevel),
+  status: const Value('ACTIVE'),
+  createdAt: goal.createdAt.millisecondsSinceEpoch,
+  updatedAt: goal.updatedAt.millisecondsSinceEpoch,
+);
+
+GoalNodesCompanion newNodeRow(GoalNodeCreation node, int orderIndex) =>
+    GoalNodesCompanion.insert(
+      id: node.id,
+      goalId: node.goalId,
+      parentNodeId: Value(node.parentNodeId),
+      title: node.title,
+      description: Value(node.description),
+      orderIndex: orderIndex,
+      createdAt: node.createdAt.millisecondsSinceEpoch,
+      updatedAt: node.createdAt.millisecondsSinceEpoch,
+    );

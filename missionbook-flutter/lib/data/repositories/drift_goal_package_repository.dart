@@ -8,6 +8,7 @@ import '../../domain/repositories/repositories.dart';
 import '../../domain/rules/goal_package_rules.dart';
 import '../local/app_database.dart';
 import 'drift_mission_repository.dart';
+import 'drift_mappers.dart';
 
 /// 取得业务库写权限后重查回执与排期；全部目标、任务和回执只有一次提交。
 class DriftGoalPackageRepository implements GoalPackageRepository {
@@ -250,19 +251,7 @@ LIMIT 1''', variables: args).getSingleOrNull();
       createdAt: now,
       updatedAt: now,
     )..validateForCreation();
-    await database
-        .into(database.goals)
-        .insert(
-          GoalsCompanion.insert(
-            id: goal.id,
-            title: goal.title,
-            status: const Value('ACTIVE'),
-            description: Value(goal.description),
-            why: Value(goal.why),
-            createdAt: now.millisecondsSinceEpoch,
-            updatedAt: now.millisecondsSinceEpoch,
-          ),
-        );
+    await database.into(database.goals).insert(newGoalRow(goal));
     final nodeIds = <int, String>{};
     final nodeKeys = <String, String>{};
     final siblingOrder = <int?, int>{};
@@ -293,20 +282,19 @@ LIMIT 1''', variables: args).getSingleOrNull();
         nodeIds[entry.sourceIndex] = entry.id;
         nodeKeys[key] = entry.id;
         siblingOrder[entry.parentIndex] = entry.orderIndex + 1;
-        rows.add(
-          GoalNodesCompanion.insert(
-            id: entry.id,
-            goalId: goal.id,
-            parentNodeId: Value(parentId),
-            title: (entry.raw['title']! as String).trim(),
-            description: Value(
-              GoalPackageRules.optional(entry.raw, 'description', '/nodes'),
-            ),
-            orderIndex: entry.orderIndex,
-            createdAt: now.millisecondsSinceEpoch,
-            updatedAt: now.millisecondsSinceEpoch,
+        final node = GoalNodeCreation(
+          id: entry.id,
+          goalId: goal.id,
+          parentNodeId: parentId,
+          title: (entry.raw['title']! as String).trim(),
+          description: GoalPackageRules.optional(
+            entry.raw,
+            'description',
+            '/nodes',
           ),
-        );
+          createdAt: now,
+        )..validate();
+        rows.add(newNodeRow(node, entry.orderIndex));
       }
       await database.batch(
         (batch) => batch.insertAll(database.goalNodes, rows),

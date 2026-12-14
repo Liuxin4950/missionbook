@@ -36,7 +36,7 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
   }
 
   void _listen() {
-    _active = widget.service.findActive();
+    _active = widget.service.reader.findActive();
     _active.ignore();
     _changes = widget.service.changes.listen((_) => _refresh());
   }
@@ -53,7 +53,7 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
   void _refresh() {
     if (mounted) {
       setState(() {
-        _active = widget.service.findActive();
+        _active = widget.service.reader.findActive();
         _active.ignore();
       });
     }

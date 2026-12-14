@@ -97,8 +97,8 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
   /// 发起一次查询，把等待结果的 Future 留给页面展示。
   Future<List<Goal>> _load() {
     final result = _selectedStatus == GoalStatus.dropped
-        ? widget.service.findDropped()
-        : widget.service.findAll();
+        ? widget.service.reader.findGoals(filter: GoalFilter.dropped)
+        : widget.service.reader.findGoals();
     result.ignore(); // IndexedStack 中页面可能暂不可见，错误仍交给 FutureBuilder 展示。
     return result;
   }

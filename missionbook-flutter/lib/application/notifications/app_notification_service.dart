@@ -142,7 +142,7 @@ class AppNotificationService {
   Future<void> _runRefresh() async {
     do {
       _refreshAgain = false;
-      final missions = await _missions.findReminderCandidates();
+      final missions = await _missions.reader.findReminderCandidates();
       final current = missions.map((detail) => detail.mission.id).toSet();
       final hasRunning = missions.any(
         (item) => item.phase == MissionPhase.running,
@@ -152,7 +152,7 @@ class AppNotificationService {
       final dropped = _store.synchronizedMissions.difference(current);
       final revived = dropped.isEmpty
           ? const <MissionDetail>[]
-          : await _missions.findDetailsByIds(dropped.toList());
+          : await _missions.reader.findDetailsByIds(dropped.toList());
       final found = {for (final detail in revived) detail.mission.id};
       for (final id in dropped.difference(found)) {
         await _cancelStartReminders(id);

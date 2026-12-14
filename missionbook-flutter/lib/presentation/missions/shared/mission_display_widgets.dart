@@ -159,7 +159,7 @@ Future<bool> maintainMissions(
     MissionMaintenanceAction.reset => '撤销执行结果',
   };
   try {
-    final proposal = await service.prepareMaintenance(action: action, ids: ids);
+    final proposal = await service.reader.prepareMaintenance(action: action, ids: ids);
     if (!context.mounted) return false;
     final accepted = await AppConfirmDialog.show(
       context: context,
@@ -408,7 +408,7 @@ class MissionActionController extends ChangeNotifier {
       stale = true;
       error = failure.message;
       try {
-        final active = await service.findActive();
+        final active = await service.reader.findActive();
         for (final other in active) {
           if (other.mission.id != detail.mission.id &&
               other.phase == MissionPhase.running) {

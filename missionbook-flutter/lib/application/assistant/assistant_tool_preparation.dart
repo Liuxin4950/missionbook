@@ -20,7 +20,7 @@ extension _AssistantToolPreparation on AssistantTools {
         );
       }
       try {
-        final proposal = await _missions.prepareMaintenance(
+        final proposal = await _missions.reader.prepareMaintenance(
           action: MissionMaintenanceAction.values.byName(
             input['action'] as String,
           ),
@@ -166,7 +166,7 @@ extension _AssistantToolPreparation on AssistantTools {
           (input['statement'] as String).trim().isEmpty) {
         throw const ToolRejected('invalid_history', '只能补记今天以前的任务，且需用户明确提供完成依据');
       }
-      final goal = await _goals.findById(input['goalId'] as String);
+      final goal = await _goals.reader.findById(input['goalId'] as String);
       if (goal == null) {
         throw ToolRejected(
           'not_found',
@@ -175,7 +175,7 @@ extension _AssistantToolPreparation on AssistantTools {
       }
       final List<MissionDetail> past;
       try {
-        past = await _missions.findHistoryScope(
+        past = await _missions.reader.findHistoryScope(
           goal.id,
           date,
           afterDate: input['afterDate'] as String?,
@@ -316,7 +316,7 @@ extension _AssistantToolPreparation on AssistantTools {
       }
     }
     if (toolName == 'updateGoal') {
-      final goal = await _goals.findById(input['goalId'] as String);
+      final goal = await _goals.reader.findById(input['goalId'] as String);
       if (goal == null) {
         throw ToolRejected(
           'not_found',
@@ -329,7 +329,7 @@ extension _AssistantToolPreparation on AssistantTools {
       );
     }
     if (toolName == 'updateGoalNode') {
-      final node = await _goals.findNodeById(input['nodeId'] as String);
+      final node = await _goals.reader.findNodeById(input['nodeId'] as String);
       if (node == null) throw const ToolRejected('not_found', '节点不存在');
       return PreparedToolCall(
         input,

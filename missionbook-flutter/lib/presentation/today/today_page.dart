@@ -205,7 +205,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
       );
       final pending = widget.fullSchedule
           ? const <MissionDetail>[]
-          : groups.otherDays(await service.findPendingEvidence());
+          : groups.otherDays(await service.reader.findPendingEvidence());
       if (!current()) return;
       setState(() {
         if (!DateUtils.isSameDay(_day?.date, date)) {

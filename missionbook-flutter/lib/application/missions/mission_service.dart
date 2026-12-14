@@ -20,20 +20,6 @@ import '../attachments/attachment_coordinator.dart';
 /// App 只创建一个 MissionService，页面通过方法名选择要做的事。
 /// 本类负责输入检查与业务对象组织；SQL、行转换和事务保存仍由仓储完成。
 class MissionService {
-  Future<MissionMaintenanceProposal> prepareMaintenance({
-    required MissionMaintenanceAction action,
-    List<String>? ids,
-    String? goalId,
-    String? beforeDate,
-    String? phase,
-  }) => repository.prepareMaintenance(
-    action: action,
-    ids: ids,
-    goalId: goalId,
-    beforeDate: beforeDate,
-    phase: phase,
-  );
-
   Future<Map<String, Object?>> applyMaintenance(
     MissionMaintenanceProposal proposal, {
     String? operationId,
@@ -45,7 +31,7 @@ class MissionService {
           keys.addAll(
             d.evidence.map((e) => e.attachmentStorageKey).whereType<String>(),
           );
-          for (final archive in await repository.executionArchives(
+          for (final archive in await _repository.executionArchives(
             d.mission.id,
           )) {
             for (final raw in archive['evidence_records'] as List) {
@@ -55,7 +41,7 @@ class MissionService {
           }
         }
       }
-      final result = await repository.applyMaintenance(
+      final result = await _repository.applyMaintenance(
         proposal,
         operationId ?? uuid.v4(),
       );
@@ -71,18 +57,14 @@ class MissionService {
     return result;
   }
 
-  Future<List<Map<String, Object?>>> executionArchives(String missionId) =>
-      repository.executionArchives(missionId);
-  // 调用者传入仓储对象，保存到下面的 repository 属性。
-  // clock 提供业务时刻（创建时间、编辑时间）；测试注入可控时钟固定时间断言。
   MissionService(
-    this.repository, {
+    this._repository, {
     AttachmentCoordinator? attachments,
     DateTime Function() clock = DateTime.now,
   }) : attachments =
            attachments ??
            AttachmentCoordinator(
-             referencedKeys: repository.referencedAttachmentKeys,
+             referencedKeys: _repository.referencedAttachmentKeys,
            ),
        _clock = clock {
     // 创建共享服务时准备时区资料，多个业务方法共用。
@@ -90,7 +72,8 @@ class MissionService {
   }
 
   // 只依赖仓储接口；这里不需要知道 Companion 或数据库表。
-  final MissionRepository repository;
+  MissionReader get reader => _repository;
+  final MissionRepository _repository;
   final AttachmentCoordinator attachments;
   // 所有“现在几点”都从这里取，不再散落 DateTime.now()，时钟回拨测试才可控。
   final DateTime Function() _clock;
@@ -155,9 +138,9 @@ class MissionService {
   /// 等仓储事务提交后再通知页面重读；真正的事件时刻、序号由写事务确定。
   Future<ExecutionEvent> execute(ExecutionCommand command) async {
     // await 等待仓储的整个事务；抛异常时会直接离开，不执行下面的通知。
-    final stopped = await repository.reconcileScheduledEnds();
+    final stopped = await _repository.reconcileScheduledEnds();
     if (stopped.isNotEmpty) _notify();
-    final event = await repository.execute(command);
+    final event = await _repository.execute(command);
     _notify();
     return event;
   }
@@ -170,9 +153,9 @@ class MissionService {
     UserReportedResult? result,
     bool? submitOptionalEvidence,
   }) async {
-    final stopped = await repository.reconcileScheduledEnds();
+    final stopped = await _repository.reconcileScheduledEnds();
     if (stopped.isNotEmpty) _notify();
-    await repository.reportExecution(
+    await _repository.reportExecution(
       report,
       expectedSequence: expectedSequence,
       scheduleId: scheduleId,
@@ -187,7 +170,7 @@ class MissionService {
     String commandId, {
     DateTime? evidenceDeadlineAt,
   }) async {
-    await repository.startMakeup(
+    await _repository.startMakeup(
       original,
       commandId,
       evidenceDeadlineAt: evidenceDeadlineAt,
@@ -198,70 +181,36 @@ class MissionService {
   Future<OperationReceiptInfo> completeHistory(
     HistoricalCompletion request,
   ) async {
-    final receipt = await repository.completeHistory(request);
+    final receipt = await _repository.completeHistory(request);
     _notify();
     return receipt;
   }
 
-  Future<List<MissionDetail>> findHistoryScope(
-    String goalId,
-    String beforeDate, {
-    String? afterDate,
-  }) => repository.findHistoryScope(goalId, beforeDate, afterDate: afterDate);
-
-  Future<List<MissionDetail>> findActive() => repository.findActive();
-  Future<List<MissionGoalChoices>> findGoalChoices() =>
-      repository.findGoalChoices();
-  Future<MissionOwnershipInfo?> findOwnershipInfo(MissionOwnership ownership) =>
-      repository.findOwnershipInfo(ownership);
-
   /// 读取目标下任务前先补算材料截止；可能写入超时失败事实。
   Future<List<MissionDetail>> findForGoalAndReconcile(String goalId) async {
     await reconcileEvidenceDeadlines();
-    return repository.findForGoal(goalId);
+    return _repository.findForGoal(goalId);
   }
-
-  /// Agent 快照只读取事实，不触发截止补算或其他维护写入。
-  Future<List<MissionDetail>> findForGoal(String goalId) =>
-      repository.findForGoal(goalId);
-
-  Future<List<MissionDetail>> findDetailsByIds(List<String> ids) =>
-      repository.findDetailsByIds(ids);
-
-  Future<List<MissionDetail>> findFinished() => repository.findFinished();
-
-  Future<OperationReceiptInfo?> findOperationReceipt(String operationId) =>
-      repository.findOperationReceipt(operationId);
 
   /// 累计统计只读取轻量事实并在应用层汇总；不装配完整详情、不触发维护写入。
   Future<MissionStatistics> findFinishedStatistics() async {
-    return summarizeFinishedMissions(await repository.findFinishedFacts());
+    return summarizeFinishedMissions(await _repository.findFinishedFacts());
   }
 
   /// 近七日活跃度单独读取；窗口筛选在仓储完成，汇总口径与历史一致。
   Future<MissionActivityWeek> findActivityWeek({DateTime? now}) async {
     final current = now ?? _clock();
     return summarizeActivityWeek(
-      await repository.findActivityWeekFacts(now: current),
+      await _repository.findActivityWeekFacts(now: current),
       now: current,
     );
   }
-
-  /// 已结束记录的一页；页面按 [limit] 加载更多，绝不先装配全部详情。
-  Future<MissionPageData> findFinishedPage({int limit = 30, int offset = 0}) =>
-      repository.findFinishedPage(limit: limit, offset: offset);
-
-  /// 取消记录的一页；与执行历史分开筛选和排序。
-  Future<MissionPageData> findCancelledPage({int limit = 30, int offset = 0}) =>
-      repository.findCancelledPage(limit: limit, offset: offset);
-
-  Future<List<MissionDetail>> findCancelled() => repository.findCancelled();
 
   /// 自动执行也从本服务进入仓储；提交后通知各页面重读。
   Future<List<String>> reconcileScheduledMissions() async {
     late List<String> changed;
     try {
-      changed = await repository.reconcileScheduledMissions();
+      changed = await _repository.reconcileScheduledMissions();
     } catch (_) {
       // 仓储已独立提交到期 STOP；即使后续 START 失败，也让界面重读已提交事实。
       _notify();
@@ -277,38 +226,22 @@ class MissionService {
   /// “全部任务”复用详情事实及截止补算，不建立第二套阶段判断。
   Future<List<MissionDetail>> findAllDetailsAndReconcile() async {
     await reconcileEvidenceDeadlines();
-    return repository.findAllDetails();
+    return _repository.findAllDetails();
   }
-
-  /// 纯查询：需要补记到期事实时显式调用 AndReconcile 入口。
-  Future<List<MissionDetail>> findAllDetails() => repository.findAllDetails();
-  Future<List<MissionDetail>> findPendingEvidence() =>
-      repository.findPendingEvidence();
-
-  Future<PlannedMissionSnapshot> findPlannedSnapshot() =>
-      repository.findPlannedSnapshot();
-
-  Future<List<MissionDetail>> findReminderCandidates() =>
-      repository.findReminderCandidates();
 
   Future<({int total, int completed})> findGoalCoverage(
     String goalId,
     List<GoalNode> nodes,
   ) async => goalNodeCoverageFromIds(
     nodes,
-    await repository.findFullyCompletedGoalNodeIds(goalId),
+    await _repository.findFullyCompletedGoalNodeIds(goalId),
   );
 
   /// 查询前/恢复前台补算，不在纯阶段函数或 Focus 重绘中写事实。
   Future<int> reconcileEvidenceDeadlines() async {
-    final count = await repository.reconcileEvidenceDeadlines();
+    final count = await _repository.reconcileEvidenceDeadlines();
     if (count > 0) _notify();
     return count;
-  }
-
-  Future<List<MissionDetail>> findPendingEvidenceAndReconcile() async {
-    await reconcileEvidenceDeadlines();
-    return repository.findPendingEvidence();
   }
 
   EvidenceDraft createTextEvidence(
@@ -337,7 +270,7 @@ class MissionService {
     EvidenceDraft? expected,
     String? operationId,
   }) => attachments.synchronized(() async {
-    final result = await repository.attachRecordEvidence(
+    final result = await _repository.attachRecordEvidence(
       recordId,
       missionId,
       expected: expected,
@@ -393,7 +326,7 @@ class MissionService {
   ) => attachments.synchronized(() async {
     // 文件校验在事务前完成，SQLite 不等待系统选择器或复制文件。
     // 已保存批次重试交给仓储认原身份，缺失附件由材料阅读明确提示。
-    final current = await repository.findDetail(submission.missionId);
+    final current = await _repository.findDetail(submission.missionId);
     final alreadySaved =
         current?.evidence.any((item) => item.submissionId == submission.id) ??
         false;
@@ -405,7 +338,7 @@ class MissionService {
         }
       }
     }
-    final result = await repository.submitEvidence(submission);
+    final result = await _repository.submitEvidence(submission);
     // 两种结果都已保存材料，预先生成的附件不再属于待清理草稿。
     attachments.markCommitted(submission.items);
     _notify();
@@ -442,7 +375,7 @@ class MissionService {
 
   Future<Evidence> correctEvidence(EvidenceCorrection correction) =>
       attachments.synchronized(() async {
-        final current = await repository.findDetail(correction.missionId);
+        final current = await _repository.findDetail(correction.missionId);
         final saved =
             current?.evidence.any((item) => item.id == correction.item.id) ??
             false;
@@ -451,14 +384,14 @@ class MissionService {
           final key = correction.item.attachmentStorageKey;
           if (key != null) await attachments.read(key);
         }
-        final result = await repository.correctEvidence(correction);
+        final result = await _repository.correctEvidence(correction);
         attachments.markCommitted([correction.item]);
         _notify();
         return result;
       });
 
   Future<void> skipOptionalEvidence(String missionId) async {
-    await repository.skipOptionalEvidence(missionId);
+    await _repository.skipOptionalEvidence(missionId);
     _notify();
   }
 
@@ -467,7 +400,7 @@ class MissionService {
     required MissionDetail original,
     required MissionEditInput input,
   }) async {
-    await repository.edit(original: original, input: input);
+    await _repository.edit(original: original, input: input);
     _notify();
   }
 
@@ -477,55 +410,8 @@ class MissionService {
       throw ArgumentError('任务编号不能为空');
     }
     // 不使用页面之前读到的状态判断是否已取消；由仓储重读最新事实。
-    await repository.cancel(missionId, operationId: operationId);
+    await _repository.cancel(missionId, operationId: operationId);
     _notify();
-  }
-
-  /// 一次创建入口；未提供归属时创建独立任务，关联目标和节点均为可选项。
-  ///
-  /// fixedStartAt 表达绝对时刻，保存前统一转 UTC；固定策略必须提供，
-  /// 且在 timeZone 内属于 scheduledDate，自选策略则必须为空。
-  /// 输入无效时以 ArgumentError 结束 Future，且不调用仓储。
-  /// 仓储保存失败时继续向调用者传递异常；成功完成才表示三表事务已提交。
-  Future<void> create({
-    required String title,
-    required String scheduledDate, // 例如 '2026-10-20'
-    required String timeZone, // 例如 'Asia/Shanghai'
-    required int plannedDurationMinutes,
-    TimePolicy timePolicy = TimePolicy.flexible,
-    DateTime? fixedStartAt,
-    MissionDetail? retrySource,
-    String? objective,
-    List<String>? steps,
-    String? notes,
-    VerificationPolicy verificationPolicy = VerificationPolicy.selfReport,
-    String? verificationCriteria,
-    DateTime? evidenceDeadlineAt,
-    MissionOwnership ownership = const MissionOwnership(),
-    String? description,
-    String? location,
-    String? why,
-  }) async {
-    final request = prepareCreation(
-      title: title,
-      scheduledDate: scheduledDate,
-      timeZone: timeZone,
-      plannedDurationMinutes: plannedDurationMinutes,
-      timePolicy: timePolicy,
-      fixedStartAt: fixedStartAt,
-      retrySource: retrySource,
-      objective: objective,
-      steps: steps,
-      notes: notes,
-      verificationPolicy: verificationPolicy,
-      verificationCriteria: verificationCriteria,
-      evidenceDeadlineAt: evidenceDeadlineAt,
-      ownership: ownership,
-      description: description,
-      location: location,
-      why: why,
-    );
-    await createPrepared(request);
   }
 
   /// 把表单值准备成一整份固定请求，交回表单保留；这里还没有写数据库。
@@ -624,20 +510,20 @@ class MissionService {
 
   /// 使用表单保留的请求保存；重复提交同一请求由仓储识别，成功后通知页面重读。
   Future<void> createPrepared(MissionCreation request) async {
-    await repository.create(request);
+    await _repository.create(request);
     _notify();
   }
 
   /// 计划卡传入完整提案，只检查排期；最终保存仍会在事务内重新检查。
   Future<List<ScheduleConflict>> checkPlan(ScheduleProposal plan) {
     _validatePlan(plan);
-    return repository.checkPlan(plan);
+    return _repository.checkPlan(plan);
   }
 
   /// 一次提交只发一次页面刷新；事务失败时不产生部分任务或排期版本。
   Future<OperationReceiptInfo> applyPlan(ScheduleProposal plan) async {
     _validatePlan(plan);
-    final receipt = await repository.applyPlan(plan);
+    final receipt = await _repository.applyPlan(plan);
     if ((jsonDecode(receipt.resultJson) as Map)['status'] != 'blocked') {
       _notify();
     }
@@ -664,26 +550,11 @@ class MissionService {
     }
   }
 
-  /// 检查 YYYY-MM-DD 日历日期，返回按仓储约定排序的查询结果。
-  ///
-  /// 无效输入以 ArgumentError 结束 Future，仓储错误继续向上传递。
-  /// 今天页的 _loadMissions 提供所选日期，并等待此 Future 后显示结果。
-  /// 读取某日任务前先补算材料截止；可能写入超时失败事实。
-  Future<List<ScheduledMission>> findScheduledOnAndReconcile({
-    required String scheduledDate,
-  }) async {
-    validateScheduledDate(scheduledDate);
-    // 这里只约束输入；读表和存储类型转换由真实仓储负责。
-    await reconcileEvidenceDeadlines();
-    final missions = await repository.findScheduledOn(scheduledDate);
-    return missions;
-  }
-
   Future<List<ScheduledMission>> findScheduledOn({
     required String scheduledDate,
   }) async {
     validateScheduledDate(scheduledDate);
-    return repository.findScheduledOn(scheduledDate);
+    return _repository.findScheduledOn(scheduledDate);
   }
 
   /// 按编号读取任务详情；不存在返回 null，读取或转换失败通过 Future 传出错误。
@@ -698,7 +569,7 @@ class MissionService {
 
     // 先通过业务入口补记必要的材料超时事实，再读取完整快照；阶段 getter 本身不写库。
     await reconcileEvidenceDeadlines();
-    final detail = await repository.findDetail(missionId);
+    final detail = await _repository.findDetail(missionId);
     if (detail != null) {
       // 页面需要按此时区换算时刻。无效时区在 Future 中报错，走页面的重试状态，
       // 避免等到 Widget 排版时才抛错，导致整个详情区域无法构建。
@@ -711,6 +582,6 @@ class MissionService {
     if (missionId.trim().isEmpty) {
       throw ArgumentError('任务编号不能为空');
     }
-    return repository.findDetail(missionId);
+    return _repository.findDetail(missionId);
   }
 }

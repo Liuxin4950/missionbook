@@ -385,7 +385,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
 
   Future<void> _showArchives(String id) async {
     try {
-      final archives = await widget.missionService.executionArchives(id);
+      final archives = await widget.missionService.reader.executionArchives(id);
       if (!mounted) return;
       await showAdaptiveSheet<void>(
         context: context,

@@ -116,7 +116,7 @@ class _GoalNodeEditorState extends State<GoalNodeEditor> {
     if (id == null) return;
     setState(() => _saving = true);
     try {
-      final saved = await widget.service.findNodeById(id);
+      final saved = await widget.service.reader.findNodeById(id);
       if (!mounted) return;
       final description = _description.text.trim();
       if (saved != null &&

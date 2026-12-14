@@ -53,7 +53,7 @@ class _GoalRecordSummaryState extends State<GoalRecordSummary> {
   }
 
   Future<({int total, int completed})> _load() async {
-    final nodes = await widget.goals.findNodes(widget.goalId);
+    final nodes = await widget.goals.reader.findNodes(widget.goalId);
     // 进度口径（有效节点、全部直接任务均有完成报告）集中在
     // domain/rules/goal_node_record_rules.dart，页面只负责展示。
     return widget.missions.findGoalCoverage(widget.goalId, nodes);

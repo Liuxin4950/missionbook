@@ -126,8 +126,8 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
     );
     try {
       final readPage = _cancelled
-          ? widget.service.findCancelledPage
-          : widget.service.findFinishedPage;
+          ? widget.service.reader.findCancelledPage
+          : widget.service.reader.findFinishedPage;
       final page = await readPage(limit: limit, offset: offset);
       if (!mounted || generation != _generation) return;
       final seen = {

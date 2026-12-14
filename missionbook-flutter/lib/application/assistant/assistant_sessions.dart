@@ -107,7 +107,7 @@ class _AssistantSessions {
   }
 
   Future<void> openGoalReference(String goalId) async {
-    final goal = await _controller._goals.findById(goalId);
+    final goal = await _controller._goals.reader.findById(goalId);
     if (goal == null) {
       throw StateError('目标不存在，无法带入助手');
     }
@@ -121,11 +121,11 @@ class _AssistantSessions {
   }
 
   Future<void> openNodeReference(String nodeId) async {
-    final node = await _controller._goals.findNodeById(nodeId);
+    final node = await _controller._goals.reader.findNodeById(nodeId);
     if (node == null) {
       throw StateError('节点不存在');
     }
-    final goal = await _controller._goals.findById(node.goalId);
+    final goal = await _controller._goals.reader.findById(node.goalId);
     await _selectReference(
       AssistantReference(
         path: goal?.title,
@@ -841,7 +841,7 @@ class _AssistantSessions {
       final summary = _conversations.where((item) => item.id == id).firstOrNull;
       _folderName = summary?.folderName;
       if (summary?.nodeId != null) {
-        final node = await _controller._goals.findNodeById(summary!.nodeId!);
+        final node = await _controller._goals.reader.findNodeById(summary!.nodeId!);
         if (node != null) {
           _reference = AssistantReference(
             type: AssistantReferenceType.node,
@@ -865,7 +865,7 @@ class _AssistantSessions {
           );
         }
       } else if (summary?.goalId != null) {
-        final goal = await _controller._goals.findById(summary!.goalId!);
+        final goal = await _controller._goals.reader.findById(summary!.goalId!);
         if (goal != null) {
           _reference = AssistantReference(
             type: AssistantReferenceType.goal,
