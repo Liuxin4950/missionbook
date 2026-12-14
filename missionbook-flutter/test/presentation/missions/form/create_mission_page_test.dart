@@ -82,13 +82,9 @@ class PendingRepository with UnusedMissionWrites implements MissionRepository {
   Completer<void> completion = Completer<void>();
 
   @override
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  }) {
+  Future<void> create(MissionCreation request) {
     calls++;
-    schedule = initialSchedule;
+    schedule = request.schedule;
     return completion.future;
   }
 }

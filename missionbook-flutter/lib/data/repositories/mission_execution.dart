@@ -1,18 +1,16 @@
 part of 'drift_mission_repository.dart';
 
 /// 同一连接与事务中的任务持久化职责。
-class _MissionExecution {
-  _MissionExecution(this._repository);
-  final DriftMissionRepository _repository;
-
+mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
   /// 改为今天自选并开始，同一事务保留旧排期，避免过期固定任务立刻再次STOP。
+  @override
   Future<ExecutionEvent> startMakeup(
     MissionDetail original,
     String commandId, {
     DateTime? evidenceDeadlineAt,
-  }) => _repository.database.transaction(() async {
-    await _repository._acquireWrite(original.mission.id);
-    final current = (await _repository.findDetail(original.mission.id))!;
+  }) => database.transaction(() async {
+    await _acquireWrite(original.mission.id);
+    final current = (await findDetail(original.mission.id))!;
     final saved = current.events.where((e) => e.id == commandId).firstOrNull;
     if (saved != null) return saved;
     if (current.phase != MissionPhase.notStarted ||
@@ -20,7 +18,7 @@ class _MissionExecution {
         current.schedule.id != original.schedule.id) {
       throw const ExecutionConflict('任务已变化，请刷新后再补做');
     }
-    final now = _repository._now();
+    final now = _now();
     final local = tz.TZDateTime.from(
       now,
       tz.getLocation(current.schedule.timeZone),
@@ -43,7 +41,7 @@ class _MissionExecution {
       changedAt: now,
       changeReason: '用户现在补做；保留原排期 ${current.schedule.id}',
     );
-    await _repository._commands.edit(current, current.editable, schedule);
+    await _applyEdit(current, current.editable, schedule);
     return execute(
       ExecutionCommand(
         id: commandId,
@@ -54,6 +52,7 @@ class _MissionExecution {
       ),
     );
   });
+  @override
   Future<ExecutionEvent> execute(ExecutionCommand command) async {
     if (command.type == ExecutionEventType.stop) {
       throw const ExecutionConflict('到点停止只能由计划调度执行');
@@ -61,8 +60,9 @@ class _MissionExecution {
     return _execute(command);
   }
 
+  @override
   Future<OperationReceiptInfo> completeHistory(HistoricalCompletion request) =>
-      _repository.database.transaction(() async {
+      database.transaction(() async {
         if (request.id.trim().isEmpty ||
             request.statement.trim().isEmpty ||
             request.originals.length + request.excluded.length > 10000 ||
@@ -74,7 +74,7 @@ class _MissionExecution {
           throw ArgumentError('请先预览要补记的任务，并提供完成依据');
         }
         validateScheduledDate(request.beforeDate);
-        await _repository._acquireGlobalWrite();
+        await _acquireGlobalWrite();
         List<Object?> version(MissionDetail d) => [
           d.mission.id,
           d.mission.title,
@@ -103,7 +103,7 @@ class _MissionExecution {
               ),
             )
             .toString();
-        final previous = await _repository.findOperationReceipt(request.id);
+        final previous = await findOperationReceipt(request.id);
         if (previous != null) {
           if (previous.kind != 'completeHistory' ||
               previous.fingerprint != fingerprint) {
@@ -111,12 +111,12 @@ class _MissionExecution {
           }
           return previous;
         }
-        final now = _repository._now();
-        final goal = await (_repository.database.select(
-          _repository.database.goals,
+        final now = _now();
+        final goal = await (database.select(
+          database.goals,
         )..where((row) => row.id.equals(request.goalId))).getSingleOrNull();
         if (goal == null) throw ArgumentError('目标不存在');
-        final scope = await _repository.findHistoryScope(
+        final scope = await findHistoryScope(
           request.goalId,
           request.beforeDate,
           afterDate: request.afterDate,
@@ -209,8 +209,8 @@ class _MissionExecution {
             {'type': 'goal', 'id': request.goalId, 'title': '查看目标'},
           ],
         });
-        await _repository.database
-            .into(_repository.database.operationReceipts)
+        await database
+            .into(database.operationReceipts)
             .insert(
               OperationReceiptsCompanion.insert(
                 id: request.id,
@@ -221,7 +221,7 @@ class _MissionExecution {
                 createdAt: now.millisecondsSinceEpoch,
               ),
             );
-        return (await _repository.findOperationReceipt(request.id))!;
+        return (await findOperationReceipt(request.id))!;
       });
   // 调度提供固定时段生效时刻；普通动作从事务时钟取得时刻。
   Future<ExecutionEvent> _execute(
@@ -249,25 +249,20 @@ class _MissionExecution {
             command.userReportedResult != UserReportedResult.notCompleted)) {
       throw ArgumentError('只有报告未完成时可以填写未完成原因');
     }
-    return _repository.database.transaction(() async {
-      await _repository._acquireWrite(command.missionId);
-      final revoked = await _repository.findOperationReceipt(
-        'revoked:${command.id}',
-      );
+    return database.transaction(() async {
+      await _acquireWrite(command.missionId);
+      final revoked = await findOperationReceipt('revoked:${command.id}');
       if (revoked != null) {
         throw const ExecutionConflict('这次执行已经撤销，请刷新任务后发起新的操作');
       }
       // 先查身份，再检查当前序号；成功后丢失响应的重试不会再次执行。
-      final existingQuery = _repository.database.select(
-        _repository.database.executionEvents,
-      )..where((table) => table.id.equals(command.id));
+      final existingQuery = database.select(database.executionEvents)
+        ..where((table) => table.id.equals(command.id));
       final existing = await existingQuery.getSingleOrNull();
       if (existing != null) {
         final event = eventFromRow(existing);
         final failures =
-            await (_repository.database.select(
-                  _repository.database.failureRecords,
-                )..where(
+            await (database.select(database.failureRecords)..where(
                   (table) =>
                       table.missionId.equals(event.missionId) &
                       table.trigger.equals(userMarkedNotCompletedTrigger),
@@ -301,7 +296,7 @@ class _MissionExecution {
       }
       // 这里读取的是一整份任务详情：既要检查旧序号/阶段，也要核对开始绑定的排期。
       // 排期描述“打算什么时候做、做多久”；事件描述“实际开始/暂停过什么”。
-      final detail = await _repository.findDetail(command.missionId);
+      final detail = await findDetail(command.missionId);
       if (detail == null) throw const ExecutionConflict('任务已不存在，请刷新');
       if (detail.lastSequence != command.expectedSequence) {
         throw const ExecutionConflict('执行记录已变化，请刷新后重新操作');
@@ -313,7 +308,7 @@ class _MissionExecution {
       }
       if (command.type == ExecutionEventType.start ||
           command.type == ExecutionEventType.resume) {
-        final running = await _repository.findActive();
+        final running = await findActive();
         for (final other in running) {
           if (other.mission.id != command.missionId &&
               other.phase == MissionPhase.running) {
@@ -322,7 +317,7 @@ class _MissionExecution {
         }
       }
       // 固定 START 在事务中确认当前仍处于计划窗口，生效时刻绑定计划起点。
-      final checkedAt = _repository._now();
+      final checkedAt = _now();
       var now = occurredAt ?? checkedAt;
       if (command.type == ExecutionEventType.start &&
           detail.schedule.timePolicy == TimePolicy.fixed) {
@@ -380,13 +375,13 @@ class _MissionExecution {
       );
       // 复用已有唯一推演核心；非法 START/END、取消后开始等均不能写入。
       validateExecutionHistory(detail.mission, [...detail.events, event]);
-      await _repository.database
-          .into(_repository.database.executionEvents)
+      await database
+          .into(database.executionEvents)
           .insert(eventToCompanion(event));
       if (event.type == ExecutionEventType.end &&
           event.userReportedResult == UserReportedResult.notCompleted) {
-        await _repository.database
-            .into(_repository.database.failureRecords)
+        await database
+            .into(database.failureRecords)
             .insert(
               FailureRecordsCompanion.insert(
                 id: userMarkedFailureId(event.id),
@@ -410,19 +405,20 @@ class _MissionExecution {
                 e.supersedesEvidenceId == null &&
                 e.submittedAt.isBefore(detail.schedule.evidenceDeadlineAt!),
           )) {
-        await _repository._insertEvidenceDeadline(detail, event, now);
+        await _insertEvidenceDeadline(detail, event, now);
       }
       return event;
     });
   }
 
+  @override
   Future<void> reportExecution(
     UserExecutionReport report, {
     required int expectedSequence,
     required String scheduleId,
     UserReportedResult? result,
     bool? submitOptionalEvidence,
-  }) => _repository._support.command(
+  }) => _support.command(
     report.id,
     'execution_report',
     report.missionId,
@@ -452,9 +448,9 @@ class _MissionExecution {
     required String scheduleId,
     UserReportedResult? result,
     bool? submitOptionalEvidence,
-  }) => _repository.database.transaction(() async {
-    await _repository._acquireGlobalWrite();
-    final previous = await _repository._support.rows(
+  }) => database.transaction(() async {
+    await _acquireGlobalWrite();
+    final previous = await _support.rows(
       'SELECT * FROM user_execution_reports WHERE id=?',
       [report.id],
     );
@@ -471,9 +467,8 @@ class _MissionExecution {
       }
       return;
     }
-    report.validate(_repository.clock().toUtc());
-    final missions = _repository;
-    final detail = await missions.findDetail(report.missionId);
+    report.validate(clock().toUtc());
+    final detail = await findDetail(report.missionId);
     if (detail == null ||
         detail.lastSequence != expectedSequence ||
         detail.schedule.id != scheduleId) {
@@ -490,7 +485,7 @@ class _MissionExecution {
     final ended = detail.events.any((e) => e.type == ExecutionEventType.end);
     if (!ended) {
       if (result == null) throw ArgumentError('请明确完成或未执行的结果');
-      await missions.execute(
+      await execute(
         ExecutionCommand(
           id: 'report:${report.id}',
           missionId: report.missionId,
@@ -510,8 +505,8 @@ class _MissionExecution {
         result != detail.events.last.userReportedResult) {
       throw ArgumentError('时间更正不改写原完成报告');
     }
-    await _repository.database
-        .into(_repository.database.userExecutionReports)
+    await database
+        .into(database.userExecutionReports)
         .insert(
           UserExecutionReportsCompanion.insert(
             id: report.id,
@@ -520,7 +515,7 @@ class _MissionExecution {
             timeZoneId: report.timeZoneId,
             actualStart: Value(report.actualStart?.millisecondsSinceEpoch),
             actualEnd: Value(report.actualEnd?.millisecondsSinceEpoch),
-            reportedAt: _repository.clock().toUtc().millisecondsSinceEpoch,
+            reportedAt: clock().toUtc().millisecondsSinceEpoch,
             basis: report.basis,
             supersedesId: Value(report.supersedesId),
           ),

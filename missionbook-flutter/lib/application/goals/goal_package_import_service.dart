@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:timezone/data/latest_all.dart' as tzdata;
+import '../../domain/rules/mission_misc_rules.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/entities/goal_entities.dart';
@@ -16,7 +16,7 @@ class GoalPackageImportService {
     required this.repository,
     this.onCommitted,
   }) {
-    tzdata.initializeTimeZones();
+    ensureMissionTimeZones();
   }
   final GoalImportStage stage;
   final GoalPackageRepository repository;

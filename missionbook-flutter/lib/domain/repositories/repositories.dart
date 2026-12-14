@@ -183,8 +183,9 @@ abstract interface class MemoryRepository {
   });
 }
 
-/// 批量存储提供的候选查询；简单测试仓储可继续使用原有详情接口。
-abstract interface class MissionQueryRepository {
+/// 任务查询只读取已提交事实，补算由应用服务显式触发。
+abstract interface class MissionRepository
+    implements MissionEvidenceRepository {
   /// 按编号批量装配任务事实，缺失对象不返回。
   Future<List<MissionDetail>> findDetailsByIds(List<String> ids);
 
@@ -213,11 +214,7 @@ abstract interface class MissionQueryRepository {
   /// 有直接任务且全部直接任务都报告完成的目标节点。
   Future<Set<String>> findFullyCompletedGoalNodeIds(String goalId);
   Future<OperationReceiptInfo?> findOperationReceipt(String operationId);
-}
 
-/// 应用持有的任务仓储：统一任务查询、命令、材料与调度维护契约，查询不隐含维护写入。
-abstract interface class MissionRepository
-    implements MissionEvidenceRepository {
   Future<List<MissionGoalChoices>> findGoalChoices();
 
   Future<MissionOwnershipInfo?> findOwnershipInfo(MissionOwnership ownership);
@@ -254,11 +251,7 @@ abstract interface class MissionRepository
   Future<void> cancel(String missionId, {String? operationId});
 
   /// 在同一个事务中创建任务、初始排期与执行方案。
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  });
+  Future<void> create(MissionCreation request);
 
   /// 原子追加用户时间声明和必要的 END；重复编号只确认同一请求。
   Future<void> reportExecution(
@@ -274,6 +267,40 @@ abstract interface class MissionRepository
 
   /// 用户动作前单独结算到期执行；成功停止的事实不随旧命令失败回滚。
   Future<List<String>> reconcileScheduledEnds();
+
+  /// 用户现在补做的原子命令：保留旧排期，改为今天自选并真实 START。
+  /// 事务重读快照并校验新截止；重复 commandId 确认原事件，不重复改期。
+  Future<ExecutionEvent> startMakeup(
+    MissionDetail original,
+    String commandId, {
+    DateTime? evidenceDeadlineAt,
+  });
+
+  /// 单条与批量取消、物理删除、撤销执行共用的事务入口。
+  Future<MissionMaintenanceProposal> prepareMaintenance({
+    required MissionMaintenanceAction action,
+    List<String>? ids,
+    String? goalId,
+    String? beforeDate,
+    String? phase,
+  });
+  Future<Map<String, Object?>> applyMaintenance(
+    MissionMaintenanceProposal proposal,
+    String operationId,
+  );
+  Future<List<Map<String, Object?>>> executionArchives(String missionId);
+
+  /// 计划预览只读；提交必须在写事务内复查冲突并原子保存所有条目和回执。
+  Future<List<ScheduleConflict>> checkPlan(ScheduleProposal plan);
+  Future<OperationReceiptInfo> applyPlan(ScheduleProposal plan);
+
+  /// 在一致快照内读取截止日期之前（可选起始日期起）的目标任务，超过上限时拒绝。
+  Future<List<MissionDetail>> findHistoryScope(
+    String goalId,
+    String beforeDate, {
+    String? afterDate,
+  });
+  Future<OperationReceiptInfo> completeHistory(HistoricalCompletion request);
 }
 
 /// 任务仓储的材料命令与查询契约。
@@ -300,49 +327,6 @@ abstract interface class MissionEvidenceRepository {
     EvidenceDraft? expected,
     String? operationId,
   });
-}
-
-/// 用户现在补做的原子命令：保留旧排期，改为今天自选并真实 START。
-abstract interface class MissionMakeupRepository {
-  /// 事务重读快照并校验新截止；重复 commandId 确认原事件，不重复改期。
-  Future<ExecutionEvent> startMakeup(
-    MissionDetail original,
-    String commandId, {
-    DateTime? evidenceDeadlineAt,
-  });
-}
-
-/// 单条与批量取消、物理删除、撤销执行共用的事务入口。
-abstract interface class MissionMaintenanceRepository {
-  Future<MissionMaintenanceProposal> prepareMaintenance({
-    required MissionMaintenanceAction action,
-    List<String>? ids,
-    String? goalId,
-    String? beforeDate,
-    String? phase,
-  });
-  Future<Map<String, Object?>> applyMaintenance(
-    MissionMaintenanceProposal proposal,
-    String operationId,
-  );
-  Future<List<Map<String, Object?>>> executionArchives(String missionId);
-}
-
-/// 计划预览只读；提交必须在写事务内复查冲突并原子保存所有条目和回执。
-abstract interface class ScheduleProposalRepository {
-  Future<List<ScheduleConflict>> checkPlan(ScheduleProposal plan);
-  Future<OperationReceiptInfo> applyPlan(ScheduleProposal plan);
-}
-
-/// 用户补记历史完成的写入能力；与任务通用仓储分开，避免查询接口承担批量补记。
-abstract interface class HistoricalCompletionRepository {
-  /// 在一致快照内读取截止日期之前（可选起始日期起）的目标任务，超过上限时拒绝。
-  Future<List<MissionDetail>> findHistoryScope(
-    String goalId,
-    String beforeDate, {
-    String? afterDate,
-  });
-  Future<OperationReceiptInfo> completeHistory(HistoricalCompletion request);
 }
 
 /// 独立记录的内容与归属入口；任务材料保存自己的快照。

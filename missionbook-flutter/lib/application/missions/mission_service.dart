@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
-import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/entities/execution_entities.dart';
@@ -21,19 +20,13 @@ import '../attachments/attachment_coordinator.dart';
 /// App 只创建一个 MissionService，页面通过方法名选择要做的事。
 /// 本类负责输入检查与业务对象组织；SQL、行转换和事务保存仍由仓储完成。
 class MissionService {
-  MissionMaintenanceRepository get _maintenance {
-    final Object source = repository;
-    if (source is MissionMaintenanceRepository) return source;
-    throw StateError('当前存储不支持任务维护');
-  }
-
   Future<MissionMaintenanceProposal> prepareMaintenance({
     required MissionMaintenanceAction action,
     List<String>? ids,
     String? goalId,
     String? beforeDate,
     String? phase,
-  }) => _maintenance.prepareMaintenance(
+  }) => repository.prepareMaintenance(
     action: action,
     ids: ids,
     goalId: goalId,
@@ -52,7 +45,7 @@ class MissionService {
           keys.addAll(
             d.evidence.map((e) => e.attachmentStorageKey).whereType<String>(),
           );
-          for (final archive in await _maintenance.executionArchives(
+          for (final archive in await repository.executionArchives(
             d.mission.id,
           )) {
             for (final raw in archive['evidence_records'] as List) {
@@ -62,7 +55,7 @@ class MissionService {
           }
         }
       }
-      final result = await _maintenance.applyMaintenance(
+      final result = await repository.applyMaintenance(
         proposal,
         operationId ?? uuid.v4(),
       );
@@ -79,7 +72,7 @@ class MissionService {
   }
 
   Future<List<Map<String, Object?>>> executionArchives(String missionId) =>
-      _maintenance.executionArchives(missionId);
+      repository.executionArchives(missionId);
   // 调用者传入仓储对象，保存到下面的 repository 属性。
   // clock 提供业务时刻（创建时间、编辑时间）；测试注入可控时钟固定时间断言。
   MissionService(
@@ -93,7 +86,7 @@ class MissionService {
            ),
        _clock = clock {
     // 创建共享服务时准备时区资料，多个业务方法共用。
-    tzdata.initializeTimeZones();
+    ensureMissionTimeZones();
   }
 
   // 只依赖仓储接口；这里不需要知道 Companion 或数据库表。
@@ -194,11 +187,7 @@ class MissionService {
     String commandId, {
     DateTime? evidenceDeadlineAt,
   }) async {
-    final Object store = repository;
-    if (store is! MissionMakeupRepository) {
-      throw UnsupportedError('当前仓储不支持现在补做');
-    }
-    await store.startMakeup(
+    await repository.startMakeup(
       original,
       commandId,
       evidenceDeadlineAt: evidenceDeadlineAt,
@@ -209,11 +198,7 @@ class MissionService {
   Future<OperationReceiptInfo> completeHistory(
     HistoricalCompletion request,
   ) async {
-    final Object source = repository;
-    if (source is! HistoricalCompletionRepository) {
-      throw StateError('当前存储不支持历史补记');
-    }
-    final receipt = await source.completeHistory(request);
+    final receipt = await repository.completeHistory(request);
     _notify();
     return receipt;
   }
@@ -222,13 +207,7 @@ class MissionService {
     String goalId,
     String beforeDate, {
     String? afterDate,
-  }) {
-    final Object source = repository;
-    if (source is! HistoricalCompletionRepository) {
-      throw StateError('当前存储不支持历史补记');
-    }
-    return source.findHistoryScope(goalId, beforeDate, afterDate: afterDate);
-  }
+  }) => repository.findHistoryScope(goalId, beforeDate, afterDate: afterDate);
 
   Future<List<MissionDetail>> findActive() => repository.findActive();
   Future<List<MissionGoalChoices>> findGoalChoices() =>
@@ -246,51 +225,35 @@ class MissionService {
   Future<List<MissionDetail>> findForGoal(String goalId) =>
       repository.findForGoal(goalId);
 
-  Future<List<MissionDetail>> findDetailsByIds(List<String> ids) {
-    final Object source = repository;
-    if (source is! MissionQueryRepository) throw StateError('当前存储不支持批量查询任务');
-    return source.findDetailsByIds(ids);
-  }
+  Future<List<MissionDetail>> findDetailsByIds(List<String> ids) =>
+      repository.findDetailsByIds(ids);
 
   Future<List<MissionDetail>> findFinished() => repository.findFinished();
 
-  Future<OperationReceiptInfo?> findOperationReceipt(String operationId) {
-    final Object source = repository;
-    if (source is MissionQueryRepository) {
-      return source.findOperationReceipt(operationId);
-    }
-    return Future.value(null);
-  }
+  Future<OperationReceiptInfo?> findOperationReceipt(String operationId) =>
+      repository.findOperationReceipt(operationId);
 
   /// 累计统计只读取轻量事实并在应用层汇总；不装配完整详情、不触发维护写入。
   Future<MissionStatistics> findFinishedStatistics() async {
-    final source = _queryRepository;
-    return summarizeFinishedMissions(await source.findFinishedFacts());
+    return summarizeFinishedMissions(await repository.findFinishedFacts());
   }
 
   /// 近七日活跃度单独读取；窗口筛选在仓储完成，汇总口径与历史一致。
   Future<MissionActivityWeek> findActivityWeek({DateTime? now}) async {
-    final source = _queryRepository;
     final current = now ?? _clock();
     return summarizeActivityWeek(
-      await source.findActivityWeekFacts(now: current),
+      await repository.findActivityWeekFacts(now: current),
       now: current,
     );
   }
 
   /// 已结束记录的一页；页面按 [limit] 加载更多，绝不先装配全部详情。
   Future<MissionPageData> findFinishedPage({int limit = 30, int offset = 0}) =>
-      _queryRepository.findFinishedPage(limit: limit, offset: offset);
+      repository.findFinishedPage(limit: limit, offset: offset);
 
   /// 取消记录的一页；与执行历史分开筛选和排序。
   Future<MissionPageData> findCancelledPage({int limit = 30, int offset = 0}) =>
-      _queryRepository.findCancelledPage(limit: limit, offset: offset);
-
-  MissionQueryRepository get _queryRepository {
-    final Object source = repository;
-    if (source is MissionQueryRepository) return source;
-    throw StateError('当前存储不支持历史分页与统计查询');
-  }
+      repository.findCancelledPage(limit: limit, offset: offset);
 
   Future<List<MissionDetail>> findCancelled() => repository.findCancelled();
 
@@ -322,57 +285,19 @@ class MissionService {
   Future<List<MissionDetail>> findPendingEvidence() =>
       repository.findPendingEvidence();
 
-  Future<PlannedMissionSnapshot> findPlannedSnapshot() async {
-    final Object source = repository;
-    if (source is MissionQueryRepository) return source.findPlannedSnapshot();
-    final all = await findAllDetails();
-    return PlannedMissionSnapshot(
-      hasRunning: all.any((detail) => detail.phase == MissionPhase.running),
-      nextEndAt:
-          (all
-                  .map(
-                    (detail) =>
-                        scheduledExecutionEnd(detail.schedule, detail.events),
-                  )
-                  .whereType<DateTime>()
-                  .toList()
-                ..sort())
-              .firstOrNull,
-      candidates: [
-        for (final detail in all)
-          if (detail.phase == MissionPhase.notStarted &&
-              detail.schedule.fixedStartAt != null)
-            PlannedMissionPoint(
-              start: detail.schedule.fixedStartAt!,
-              end: detail.schedule.fixedStartAt!.add(
-                Duration(minutes: detail.schedule.plannedDurationMinutes),
-              ),
-            ),
-      ],
-    );
-  }
+  Future<PlannedMissionSnapshot> findPlannedSnapshot() =>
+      repository.findPlannedSnapshot();
 
-  Future<List<MissionDetail>> findReminderCandidates() async {
-    final Object source = repository;
-    if (source is MissionQueryRepository) {
-      return source.findReminderCandidates();
-    }
-    return findAllDetails();
-  }
+  Future<List<MissionDetail>> findReminderCandidates() =>
+      repository.findReminderCandidates();
 
   Future<({int total, int completed})> findGoalCoverage(
     String goalId,
     List<GoalNode> nodes,
-  ) async {
-    final Object source = repository;
-    if (source is MissionQueryRepository) {
-      return goalNodeCoverageFromIds(
-        nodes,
-        await source.findFullyCompletedGoalNodeIds(goalId),
-      );
-    }
-    return goalNodeCoverage(nodes, await findForGoal(goalId));
-  }
+  ) async => goalNodeCoverageFromIds(
+    nodes,
+    await repository.findFullyCompletedGoalNodeIds(goalId),
+  );
 
   /// 查询前/恢复前台补算，不在纯阶段函数或 Focus 重绘中写事实。
   Future<int> reconcileEvidenceDeadlines() async {
@@ -653,15 +578,10 @@ class MissionService {
     if (cleanObjective.isEmpty) throw ArgumentError('具体目标不能为空');
 
     // 外部固定请求用确定性编号核对未知结果；普通表单仍使用随机 UUID。
-    final missionId = requestId == null
+    String newId(String kind) => requestId == null
         ? uuid.v4()
-        : uuid.v5(Namespace.url.value, '$requestId:mission');
-    final scheduleId = requestId == null
-        ? uuid.v4()
-        : uuid.v5(Namespace.url.value, '$requestId:schedule');
-    final planId = requestId == null
-        ? uuid.v4()
-        : uuid.v5(Namespace.url.value, '$requestId:plan');
+        : uuid.v5(Namespace.url.value, '$requestId:$kind');
+    final missionId = newId('mission');
     // 同一次创建只取一次 now，让三个对象的创建时间一致；统一到毫秒精度。
     final now = DateTime.fromMillisecondsSinceEpoch(
       _clock().toUtc().millisecondsSinceEpoch,
@@ -686,7 +606,7 @@ class MissionService {
     );
 
     final schedule = MissionScheduleRevision(
-      id: scheduleId, // 固定请求可核对，普通创建保持随机编号。
+      id: newId('schedule'),
       missionId: missionId, // 但所属任务编号与上面相同。
       revisionNumber: 1,
       scheduledDate: scheduledDate,
@@ -699,7 +619,7 @@ class MissionService {
     );
 
     final plan = ExecutionPlan(
-      id: planId, // 同一创建请求的任务、排期和方案身份保持稳定。
+      id: newId('plan'),
       missionId: missionId,
       objective: cleanObjective, // 普通创建默认标题；再次尝试允许调整具体目标。
       steps: (steps ?? retrySource?.executionPlan.steps ?? const [])
@@ -722,32 +642,20 @@ class MissionService {
 
   /// 使用表单保留的请求保存；重复提交同一请求由仓储识别，成功后通知页面重读。
   Future<void> createPrepared(MissionCreation request) async {
-    await repository.create(
-      mission: request.mission,
-      initialSchedule: request.schedule,
-      executionPlan: request.plan,
-    );
+    await repository.create(request);
     _notify();
   }
 
   /// 计划卡传入完整提案，只检查排期；最终保存仍会在事务内重新检查。
   Future<List<ScheduleConflict>> checkPlan(ScheduleProposal plan) {
     _validatePlan(plan);
-    final Object source = repository;
-    if (source is! ScheduleProposalRepository) {
-      throw StateError('当前任务存储不支持整份计划保存');
-    }
-    return source.checkPlan(plan);
+    return repository.checkPlan(plan);
   }
 
   /// 一次提交只发一次页面刷新；事务失败时不产生部分任务或排期版本。
   Future<OperationReceiptInfo> applyPlan(ScheduleProposal plan) async {
-    final Object source = repository;
-    if (source is! ScheduleProposalRepository) {
-      throw StateError('当前任务存储不支持整份计划保存');
-    }
     _validatePlan(plan);
-    final receipt = await source.applyPlan(plan);
+    final receipt = await repository.applyPlan(plan);
     if ((jsonDecode(receipt.resultJson) as Map)['status'] != 'blocked') {
       _notify();
     }

@@ -1,18 +1,28 @@
 part of 'drift_mission_repository.dart';
 
 /// 同一连接与事务中的任务持久化职责。
-class _MissionCommands {
-  _MissionCommands(this._repository);
-  final DriftMissionRepository _repository;
+mixin _MissionCommands on _MissionStore {
   Future<void> _validateNewOwnership(MissionOwnership ownership) async {
-    final info = await _repository.findOwnershipInfo(ownership);
+    final info = await findOwnershipInfo(ownership);
     if (info != null && !info.available) {
       throw ArgumentError('目标暂未推进或节点已归档，请重新选择有效归属，或改为独立任务');
     }
   }
 
+  @override
+  Future<void> edit({
+    required MissionDetail original,
+    required MissionEditInput input,
+  }) => _applyEdit(
+    original,
+    input.resolve(original),
+    input.scheduleFor(original, _now()),
+    operationId: input.operationId,
+    request: input.requestDigest,
+  );
+
   /// 写锁内只复核可变化的事实。同一身份先认回执，避免重试追加排期。
-  Future<void> edit(
+  Future<void> _applyEdit(
     MissionDetail original,
     MissionValuesSnapshot values,
     MissionScheduleRevision schedule, {
@@ -21,15 +31,15 @@ class _MissionCommands {
   }) async {
     validateEdit(original, values, schedule);
     final id = original.mission.id;
-    final db = _repository.database;
+    final db = database;
     final base = operationId == null ? null : original.editBase;
     final fingerprint = base == null
         ? null
         : editFingerprint(id, base, request, values, schedule);
     await db.transaction(() async {
-      await _repository._acquireWrite(id);
+      await _acquireWrite(id);
       if (operationId != null) {
-        final receipt = await _repository.findOperationReceipt(operationId);
+        final receipt = await findOperationReceipt(operationId);
         if (receipt != null) {
           if (receipt.kind != 'mission_edit' ||
               receipt.entityId != id ||
@@ -39,7 +49,7 @@ class _MissionCommands {
           return;
         }
       }
-      final current = await _repository.findDetail(id);
+      final current = await findDetail(id);
       if (current == null) throw const MissionEditConflict('任务已不存在，请返回列表刷新');
       if (current.mission.cancelledAt != null) {
         throw const MissionEditConflict('任务已取消，不能再编辑，请返回详情刷新');
@@ -67,7 +77,7 @@ class _MissionCommands {
         if (values.ownership != previous.ownership) {
           await _validateNewOwnership(values.ownership);
         }
-        final now = _repository._now();
+        final now = _now();
         if (moved &&
             values.policy == VerificationPolicy.requiredEvidence &&
             !schedule.evidenceDeadlineAt!.isAfter(now)) {
@@ -109,7 +119,7 @@ class _MissionCommands {
               .insert(scheduleToCompanion(schedule));
         }
       }
-      await _repository._writeOperationReceipt(
+      await _writeOperationReceipt(
         operationId: operationId,
         missionId: id,
         fingerprint: fingerprint,
@@ -118,7 +128,37 @@ class _MissionCommands {
     });
   }
 
-  Future<void> cancel(
+  Future<void> _writeOperationReceipt({
+    required String? operationId,
+    required String missionId,
+    required String? fingerprint,
+    String kind = 'mission_edit',
+    String? base,
+  }) async {
+    if (operationId == null) return;
+    await database
+        .into(database.operationReceipts)
+        .insert(
+          OperationReceiptsCompanion.insert(
+            id: operationId,
+            kind: kind,
+            fingerprint: fingerprint!,
+            entityId: missionId,
+            resultJson: jsonEncode({'missionId': missionId, 'base': ?base}),
+            createdAt: _now().millisecondsSinceEpoch,
+          ),
+        );
+  }
+
+  /// 保留云端取消时刻，其余约束与本机取消一致。
+  Future<void> applySyncedCancellation(String missionId, DateTime occurredAt) =>
+      _cancel(missionId, syncedCancellation: occurredAt);
+
+  @override
+  Future<void> cancel(String missionId, {String? operationId}) =>
+      _cancel(missionId, operationId: operationId);
+
+  Future<void> _cancel(
     String missionId, {
     String? operationId,
     DateTime? syncedCancellation,
@@ -127,11 +167,11 @@ class _MissionCommands {
       throw ArgumentError('任务编号不能为空');
     }
     // 页面展示的是旧快照；在同一写事务内重读，再决定是否修改。
-    await _repository.database.transaction(() async {
-      await _repository._acquireWrite(missionId);
+    await database.transaction(() async {
+      await _acquireWrite(missionId);
       final fingerprint = cancellationFingerprint(missionId);
       if (operationId != null) {
-        final receipt = await _repository.findOperationReceipt(operationId);
+        final receipt = await findOperationReceipt(operationId);
         if (receipt != null) {
           if (receipt.kind != 'cancelMission' ||
               receipt.entityId != missionId ||
@@ -141,14 +181,14 @@ class _MissionCommands {
           return;
         }
       }
-      Future<void> recordReceipt() => _repository._writeOperationReceipt(
+      Future<void> recordReceipt() => _writeOperationReceipt(
         operationId: operationId,
         missionId: missionId,
         fingerprint: fingerprint,
         kind: 'cancelMission',
       );
-      final missions = _repository.database.missions;
-      final query = _repository.database.select(missions);
+      final missions = database.missions;
+      final query = database.select(missions);
       query.where((table) => table.id.equals(missionId));
       final row = await query.getSingleOrNull();
       if (row == null) {
@@ -160,17 +200,15 @@ class _MissionCommands {
         return;
       }
       final events =
-          await (_repository.database.select(
-                  _repository.database.executionEvents,
-                )
+          await (database.select(database.executionEvents)
                 ..where((table) => table.missionId.equals(missionId))
                 ..limit(1))
               .get();
       if (events.isNotEmpty) {
         throw const ExecutionConflict('任务已经开始，请通过结束报告选择未完成');
       }
-      final now = _repository._now().millisecondsSinceEpoch;
-      final update = _repository.database.update(missions);
+      final now = _now().millisecondsSinceEpoch;
+      final update = database.update(missions);
       update.where(
         (table) => table.id.equals(missionId) & table.cancelledAt.isNull(),
       );
@@ -192,30 +230,20 @@ class _MissionCommands {
     });
   }
 
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  }) async {
-    validateMissionCreation(
-      MissionCreation(
-        mission: mission,
-        schedule: initialSchedule,
-        plan: executionPlan,
-      ),
-    );
+  @override
+  Future<void> create(MissionCreation request) async {
+    validateMissionCreation(request);
+    final MissionCreation(:mission, :schedule, :plan) = request;
     // 任务、首版排期和方案必须共同提交。
-    await _repository.database.transaction(() async {
-      await _repository._acquireWrite(
-        mission.id,
-      ); // 先取得写锁，再核对归属和任务身份，防止与归档并发穿透。
-      final existing = await (_repository.database.select(
-        _repository.database.missions,
+    await database.transaction(() async {
+      await _acquireWrite(mission.id); // 先取得写锁，再核对归属和任务身份，防止与归档并发穿透。
+      final existing = await (database.select(
+        database.missions,
       )..where((table) => table.id.equals(mission.id))).getSingleOrNull();
       if (existing != null) {
-        final saved = (await _repository.findDetail(mission.id))!;
+        final saved = (await findDetail(mission.id))!;
         // 先识别原请求是否已提交，之后才判断目标归档和截止变化；成功重试不再创建。
-        if (!_sameCreation(saved, mission, initialSchedule, executionPlan)) {
+        if (!_sameCreation(saved, request)) {
           throw StateError('这个创建请求已保存为其他内容，请先检查任务记录');
         }
         return;
@@ -223,58 +251,44 @@ class _MissionCommands {
       await _validateNewOwnership(mission.ownership);
       // 创建强制任务也在事务中重查实际时刻，避免编辑期间截止已经过去。
       if (mission.verificationPolicy == VerificationPolicy.requiredEvidence &&
-          !initialSchedule.evidenceDeadlineAt!.isAfter(_repository._now())) {
+          !schedule.evidenceDeadlineAt!.isAfter(_now())) {
         throw ArgumentError('材料截止时间必须晚于当前时刻');
       }
       if (mission.sourceMissionId != null) {
-        final source = await _repository.findDetail(mission.sourceMissionId!);
+        final source = await findDetail(mission.sourceMissionId!);
         if (source == null ||
             (source.phase != MissionPhase.closed &&
                 source.phase != MissionPhase.cancelled)) {
           throw ArgumentError('只能从已结束或已取消任务创建再次尝试');
         }
       }
-      // into 指定写入任务表。
-      // 转换函数返回 Companion 对象，insert 接收它并执行写入。
-      // await 等待任务保存完成，再继续保存引用它的排期。
-      await _repository.database
-          .into(_repository.database.missions)
+      await database
+          .into(database.missions)
           .insert(missionToCompanion(mission));
       // 保存同一任务的第一条排期。
-      await _repository.database
-          .into(_repository.database.missionScheduleRevisions)
-          .insert(scheduleToCompanion(initialSchedule));
+      await database
+          .into(database.missionScheduleRevisions)
+          .insert(scheduleToCompanion(schedule));
       // 保存同一任务的执行方案。
-      await _repository.database
-          .into(_repository.database.executionPlans)
-          .insert(executionPlanToCompanion(executionPlan));
+      await database
+          .into(database.executionPlans)
+          .insert(executionPlanToCompanion(plan));
     });
   }
 
-  bool _sameCreation(
-    MissionDetail saved,
-    Mission mission,
-    MissionScheduleRevision schedule,
-    ExecutionPlan plan,
-  ) {
+  bool _sameCreation(MissionDetail saved, MissionCreation request) {
+    final MissionCreation(:mission, :schedule, :plan) = request;
     bool sameTime(DateTime a, DateTime b) =>
         a.millisecondsSinceEpoch == b.millisecondsSinceEpoch;
     final old = saved.mission;
     final oldPlan = saved.executionPlan;
-    return saved.editable ==
-            creationValues(
-              MissionCreation(mission: mission, schedule: schedule, plan: plan),
-            ) &&
-        old.sourceMissionId == mission.sourceMissionId &&
-        old.relationType == mission.relationType &&
-        old.verificationPolicy == mission.verificationPolicy &&
+    return saved.matchesCreation(request) &&
         sameTime(old.createdAt, mission.createdAt) &&
         sameTime(old.updatedAt, mission.updatedAt) &&
         old.cancelledAt == mission.cancelledAt &&
         old.evidenceWaivedAt == mission.evidenceWaivedAt &&
         saved.schedule.id == schedule.id &&
         saved.schedule.revisionNumber == schedule.revisionNumber &&
-        saved.schedule.sameTiming(schedule) &&
         sameTime(saved.schedule.changedAt, schedule.changedAt) &&
         saved.schedule.changeReason == schedule.changeReason &&
         oldPlan.id == plan.id &&

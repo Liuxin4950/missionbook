@@ -30,24 +30,26 @@ void main() {
   );
 
   Future<void> createTask() => repository.create(
-    mission: Mission(
-      id: 'mission-a',
-      title: '阅读完整标题',
-      description: '一份真实的任务说明',
-      why: '理解查询到页面的过程',
-      createdAt: now,
-      updatedAt: now,
-    ),
-    initialSchedule: schedule(1),
-    executionPlan: ExecutionPlan(
-      id: 'plan-a',
-      missionId: 'mission-a',
-      objective: '能追踪一次详情读取',
-      steps: ['先看接口', '再看仓储与页面'],
-      verificationCriteria: '能说明输入与结果',
-      notes: '保留真实笔记',
-      createdAt: now,
-      updatedAt: now,
+    MissionCreation(
+      mission: Mission(
+        id: 'mission-a',
+        title: '阅读完整标题',
+        description: '一份真实的任务说明',
+        why: '理解查询到页面的过程',
+        createdAt: now,
+        updatedAt: now,
+      ),
+      schedule: schedule(1),
+      plan: ExecutionPlan(
+        id: 'plan-a',
+        missionId: 'mission-a',
+        objective: '能追踪一次详情读取',
+        steps: ['先看接口', '再看仓储与页面'],
+        verificationCriteria: '能说明输入与结果',
+        notes: '保留真实笔记',
+        createdAt: now,
+        updatedAt: now,
+      ),
     ),
   );
 

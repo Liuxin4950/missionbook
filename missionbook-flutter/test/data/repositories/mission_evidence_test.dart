@@ -39,34 +39,36 @@ void main() {
   });
 
   Future<void> seed(String id, VerificationPolicy policy) => repository.create(
-    mission: Mission(
-      id: id,
-      title: '材料任务 $id',
-      verificationPolicy: policy,
-      createdAt: now,
-      updatedAt: now,
-    ),
-    initialSchedule: MissionScheduleRevision(
-      id: '$id-schedule',
-      missionId: id,
-      revisionNumber: 1,
-      scheduledDate: '2026-10-24',
-      timeZone: 'Asia/Shanghai',
-      plannedDurationMinutes: 20,
-      evidenceDeadlineAt: policy == VerificationPolicy.requiredEvidence
-          ? deadline
-          : null,
-      changedAt: now,
-    ),
-    executionPlan: ExecutionPlan(
-      id: '$id-plan',
-      missionId: id,
-      objective: '理解事务并给出运行结果',
-      verificationCriteria: policy == VerificationPolicy.requiredEvidence
-          ? '提交运行截图或文本解释'
-          : null,
-      createdAt: now,
-      updatedAt: now,
+    MissionCreation(
+      mission: Mission(
+        id: id,
+        title: '材料任务 $id',
+        verificationPolicy: policy,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      schedule: MissionScheduleRevision(
+        id: '$id-schedule',
+        missionId: id,
+        revisionNumber: 1,
+        scheduledDate: '2026-10-24',
+        timeZone: 'Asia/Shanghai',
+        plannedDurationMinutes: 20,
+        evidenceDeadlineAt: policy == VerificationPolicy.requiredEvidence
+            ? deadline
+            : null,
+        changedAt: now,
+      ),
+      plan: ExecutionPlan(
+        id: '$id-plan',
+        missionId: id,
+        objective: '理解事务并给出运行结果',
+        verificationCriteria: policy == VerificationPolicy.requiredEvidence
+            ? '提交运行截图或文本解释'
+            : null,
+        createdAt: now,
+        updatedAt: now,
+      ),
     ),
   );
 
@@ -466,9 +468,11 @@ void main() {
     final secondRepository = DriftMissionRepository(second, clock: () => now);
     try {
       await firstRepository.create(
-        mission: source.mission,
-        initialSchedule: source.schedule,
-        executionPlan: source.executionPlan,
+        MissionCreation(
+          mission: source.mission,
+          schedule: source.schedule,
+          plan: source.executionPlan,
+        ),
       );
       await first.customStatement('PRAGMA busy_timeout = 5000');
       await second.customStatement('PRAGMA busy_timeout = 5000');

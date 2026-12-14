@@ -25,17 +25,9 @@ class _UncertainMissionRepository extends DriftMissionRepository {
   bool loseReply = false;
   bool failBefore = false;
   @override
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  }) async {
+  Future<void> create(MissionCreation request) async {
     if (failBefore) throw StateError('测试写入前失败');
-    await super.create(
-      mission: mission,
-      initialSchedule: initialSchedule,
-      executionPlan: executionPlan,
-    );
+    await super.create(request);
     if (loseReply) {
       loseReply = false;
       throw StateError('测试提交后丢失响应');

@@ -410,15 +410,14 @@ class MissionDetail {
   }) : events = List.unmodifiable(events),
        failures = List.unmodifiable(failures),
        evidence = List.unmodifiable(evidence),
-       userReports = List.unmodifiable(userReports) {
-    _phase = deriveMissionPhase(
-      mission,
-      this.events,
-      this.failures,
-      this.evidence,
-      schedule,
-    );
-  }
+       userReports = List.unmodifiable(userReports),
+       phase = deriveMissionPhase(
+         mission,
+         events,
+         failures,
+         evidence,
+         schedule,
+       );
 
   final Mission mission;
   final MissionScheduleRevision schedule;
@@ -428,21 +427,18 @@ class MissionDetail {
   final List<FailureRecord> failures;
   final List<Evidence> evidence;
   final List<UserExecutionReport> userReports;
-  UserExecutionReport? get effectiveUserReport => _effectiveUserReport;
-  late final UserExecutionReport? _effectiveUserReport = effectiveUserReportOf(
+  late final UserExecutionReport? effectiveUserReport = effectiveUserReportOf(
     userReports,
   );
 
-  String? get effectiveOccurrenceDate => _effectiveOccurrenceDate;
-  late final String? _effectiveOccurrenceDate = effectiveOccurrenceDateOf(
+  late final String? effectiveOccurrenceDate = effectiveOccurrenceDateOf(
     schedule: schedule,
     events: events,
     userReports: userReports,
   );
 
   // 默认只展示未被后续修正替代的材料；完整 evidence 保留供历史展开。
-  List<Evidence> get effectiveEvidence => _effectiveEvidence;
-  late final List<Evidence> _effectiveEvidence = _findEffectiveEvidence();
+  late final List<Evidence> effectiveEvidence = _findEffectiveEvidence();
 
   List<Evidence> _findEffectiveEvidence() {
     final replaced = {
@@ -462,8 +458,7 @@ class MissionDetail {
   ///
   /// 每个任务最多一条 END（时间线核心保证），所以找到的第一条就是唯一一条。
   /// 注意：这只是用户的完成自报，不代表材料已提交、验证通过或技能掌握。
-  ExecutionEvent? get completionReport => _completionReport;
-  late final ExecutionEvent? _completionReport = completionReportOf(events);
+  late final ExecutionEvent? completionReport = completionReportOf(events);
 
   /// 是否有 END 事件报告“已完成”。
   ///
@@ -471,8 +466,7 @@ class MissionDetail {
   /// 重写“END 且 COMPLETED”的比较逻辑，防止口径分叉。
   bool get endReportedCompleted => completionReport != null;
   // 每份不可变快照只经唯一核心推导一次；查询到新事实时创建新快照，阶段不写回库。
-  late final MissionPhase _phase;
-  MissionPhase get phase => _phase;
+  final MissionPhase phase;
 }
 
 /// “我的”页累计统计：只由已结束任务的轻量事实汇总，不保存为可写派生状态。

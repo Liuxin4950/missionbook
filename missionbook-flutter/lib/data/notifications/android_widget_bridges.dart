@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:timezone/data/latest_all.dart' as tzdata;
+import '../../domain/rules/mission_misc_rules.dart';
 
 import '../../application/missions/mission_service.dart';
 import '../../application/usage/app_usage_service.dart';
@@ -61,7 +61,7 @@ Future<void> runAndroidTodayWidgetBackground() async {
 Future<void> runAndroidUsageWidgetBackground() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 后台入口不装配 Drift 仓库，时区库必须在这里初始化，否则日期快照会抛异常。
-  tzdata.initializeTimeZones();
+  ensureMissionTimeZones();
   var success = false;
   try {
     final service = AppUsageService(createAppUsageRepository());

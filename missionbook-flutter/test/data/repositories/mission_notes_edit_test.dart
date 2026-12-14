@@ -16,30 +16,32 @@ import 'package:mission_book/domain/entities/mission_entities.dart';
 Future<void> seedNotesMission(DriftMissionRepository repository) {
   final now = DateTime.utc(2026, 10, 20);
   return repository.create(
-    mission: Mission(
-      id: 'a',
-      title: '整理会议纪要',
-      verificationPolicy: VerificationPolicy.optionalEvidence,
-      createdAt: now,
-      updatedAt: now,
-    ),
-    initialSchedule: MissionScheduleRevision(
-      id: 'a-1',
-      missionId: 'a',
-      revisionNumber: 1,
-      scheduledDate: '2026-10-23',
-      timeZone: 'Asia/Shanghai',
-      plannedDurationMinutes: 20,
-      changedAt: now,
-    ),
-    executionPlan: ExecutionPlan(
-      id: 'a-plan',
-      missionId: 'a',
-      objective: '原方案不会丢失',
-      steps: const ['第一步', '第二步'],
-      notes: '原备注',
-      createdAt: now,
-      updatedAt: now,
+    MissionCreation(
+      mission: Mission(
+        id: 'a',
+        title: '整理会议纪要',
+        verificationPolicy: VerificationPolicy.optionalEvidence,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      schedule: MissionScheduleRevision(
+        id: 'a-1',
+        missionId: 'a',
+        revisionNumber: 1,
+        scheduledDate: '2026-10-23',
+        timeZone: 'Asia/Shanghai',
+        plannedDurationMinutes: 20,
+        changedAt: now,
+      ),
+      plan: ExecutionPlan(
+        id: 'a-plan',
+        missionId: 'a',
+        objective: '原方案不会丢失',
+        steps: const ['第一步', '第二步'],
+        notes: '原备注',
+        createdAt: now,
+        updatedAt: now,
+      ),
     ),
   );
 }

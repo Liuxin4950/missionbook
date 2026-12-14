@@ -355,28 +355,53 @@ class DriftRecordRepository extends DriftRepositorySupport
   });
 
   @override
-  Future<Map<String, Object?>> analysis(AnalysisScope scope, String id) async {
-    final jobs = await rows(
-      'SELECT status,source_version,error,attempts FROM analysis_jobs WHERE scope=? AND target_id=?',
-      [scope.name, id],
-    );
-    final versions = await rows(
-      'SELECT content,source_version,coverage,created_at,closing FROM analysis_versions WHERE scope=? AND target_id=? ORDER BY source_version DESC,created_at DESC,id DESC LIMIT 1',
-      [scope.name, id],
-    );
-    return {
-      'state': jobs.isEmpty
-          ? 'not_requested'
-          : (jobs.single['status'] as String).replaceFirst('manual_', ''),
-      'manual':
-          jobs.isNotEmpty &&
-          (jobs.single['status'] as String).startsWith('manual_'),
-      if (jobs.isNotEmpty) 'error': jobs.single['error'],
-      if (versions.isNotEmpty) ...versions.single,
-      'stale':
-          versions.isNotEmpty &&
-          jobs.isNotEmpty &&
-          versions.single['source_version'] != jobs.single['source_version'],
-    };
+  Future<Map<String, Object?>> analysis(AnalysisScope scope, String id) async =>
+      (await analyses(scope, [id]))[id]!;
+
+  /// 每批在同一条查询中取任务状态和最新版本。没有分析记录的目标也返回明确状态。
+  Future<Map<String, Map<String, Object?>>> analyses(
+    AnalysisScope scope,
+    List<String> ids,
+  ) async {
+    final result = <String, Map<String, Object?>>{};
+    for (var offset = 0; offset < ids.length; offset += 200) {
+      final page = ids.sublist(offset, (offset + 200).clamp(0, ids.length));
+      final values = List.filled(page.length, '(?)').join(',');
+      final items = await rows(
+        '''
+WITH targets(id) AS (VALUES $values)
+SELECT t.id, j.status, j.error, j.source_version AS expected,
+       v.content, v.source_version, v.coverage, v.created_at, v.closing
+FROM targets t
+LEFT JOIN analysis_jobs j ON j.scope=? AND j.target_id=t.id
+LEFT JOIN analysis_versions v ON v.id=(
+  SELECT id FROM analysis_versions WHERE scope=? AND target_id=t.id
+  ORDER BY source_version DESC,created_at DESC,id DESC LIMIT 1
+)
+''',
+        [...page, scope.name, scope.name],
+      );
+      for (final row in items) {
+        final status = row['status'] as String?;
+        final version = row['source_version'];
+        result[row['id'] as String] = {
+          'state': status?.replaceFirst('manual_', '') ?? 'not_requested',
+          'manual': status?.startsWith('manual_') ?? false,
+          if (status != null) 'error': row['error'],
+          if (version != null)
+            for (final key in const [
+              'content',
+              'source_version',
+              'coverage',
+              'created_at',
+              'closing',
+            ])
+              key: row[key],
+          'stale':
+              version != null && status != null && version != row['expected'],
+        };
+      }
+    }
+    return result;
   }
 }

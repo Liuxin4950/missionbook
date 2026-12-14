@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 
 import '../../domain/entities/goal_entities.dart';
+import '../../domain/entities/mission_entities.dart';
 import '../../domain/repositories/repositories.dart';
 import '../local/app_database.dart';
 
@@ -564,6 +565,47 @@ class DriftGoalRepository implements GoalRepository {
               ]))
             .get();
     final nodes = [for (final row in rows) _nodeFromRow(row)];
+    _validateNodes(nodes);
+    return nodes;
+  }
+
+  /// 新建任务只列活跃目标。读取已有归属时按指定编号保留暂停、放弃和归档路径。
+  Future<Map<String, MissionGoalChoices>> missionChoices({
+    Set<String>? ids,
+  }) async {
+    if (ids != null && ids.isEmpty) return {};
+    final goals = database.goals;
+    final nodes = database.goalNodes;
+    final query =
+        database.select(goals).join([
+            leftOuterJoin(nodes, nodes.goalId.equalsExp(goals.id)),
+          ])
+          ..where(
+            ids == null ? goals.status.equals('ACTIVE') : goals.id.isIn(ids),
+          )
+          ..orderBy([
+            OrderingTerm.desc(goals.createdAt),
+            OrderingTerm.asc(goals.id),
+            OrderingTerm.asc(nodes.orderIndex),
+            OrderingTerm.asc(nodes.id),
+          ]);
+    final choices = <String, MissionGoalChoices>{};
+    for (final row in await query.get()) {
+      final goal = row.readTable(goals);
+      final choice = choices.putIfAbsent(
+        goal.id,
+        () => MissionGoalChoices(goal: _fromRow(goal), nodes: []),
+      );
+      final node = row.readTableOrNull(nodes);
+      if (node != null) choice.nodes.add(_nodeFromRow(node));
+    }
+    for (final choice in choices.values) {
+      _validateNodes(choice.nodes);
+    }
+    return choices;
+  }
+
+  void _validateNodes(List<GoalNode> nodes) {
     final byId = {for (final node in nodes) node.id: node};
     final siblings = <String?, List<GoalNode>>{};
     for (final node in nodes) {
@@ -588,7 +630,6 @@ class DriftGoalRepository implements GoalRepository {
         }
       }
     }
-    return nodes;
   }
 
   /// 从当前目标的节点里查找父节点，拒绝跨目标引用或挂到归档节点下面。

@@ -1,11 +1,10 @@
 part of 'drift_mission_repository.dart';
 
 /// 同一连接与事务中的任务持久化职责。
-class _MissionScheduling {
-  _MissionScheduling(this._repository);
-  final DriftMissionRepository _repository;
+mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
+  @override
   Future<List<ScheduleConflict>> checkPlan(ScheduleProposal plan) =>
-      _repository.database.transaction(() => _planConflicts(plan));
+      database.transaction(() => _planConflicts(plan));
   Future<List<ScheduleConflict>> _planConflicts(ScheduleProposal plan) async {
     final occupied = <ExistingScheduleSlot>[];
     final replacedIds = plan.items.map((item) => item.missionId).toList();
@@ -25,7 +24,7 @@ class _MissionScheduling {
       '(s.fixed_start_at < ? AND s.fixed_start_at + '
       '(s.planned_duration_minutes + $extension) * 60000 > ?)',
     ).join(' OR ');
-    final rows = await _repository.database
+    final rows = await database
         .customSelect(
           '''
         SELECT m.id, substr(m.title, 1, 120) AS title, s.fixed_start_at AS conflict_start,
@@ -71,11 +70,12 @@ class _MissionScheduling {
     return scheduleProposalConflicts(plan, occupied);
   }
 
+  @override
   Future<OperationReceiptInfo> applyPlan(ScheduleProposal plan) =>
-      _repository.database.transaction(() async {
-        await _repository._acquireGlobalWrite();
+      database.transaction(() async {
+        await _acquireGlobalWrite();
         final fingerprint = _planFingerprint(plan);
-        final previous = await _repository.findOperationReceipt(plan.id);
+        final previous = await findOperationReceipt(plan.id);
         if (previous != null) {
           if (previous.kind != 'planMissions' ||
               previous.fingerprint != fingerprint) {
@@ -107,8 +107,8 @@ class _MissionScheduling {
                 },
             ],
           });
-          await _repository.database
-              .into(_repository.database.operationReceipts)
+          await database
+              .into(database.operationReceipts)
               .insert(
                 OperationReceiptsCompanion.insert(
                   id: plan.id,
@@ -116,26 +116,22 @@ class _MissionScheduling {
                   fingerprint: fingerprint,
                   entityId: plan.id,
                   resultJson: result,
-                  createdAt: _repository._now().millisecondsSinceEpoch,
+                  createdAt: _now().millisecondsSinceEpoch,
                 ),
               );
-          return (await _repository.findOperationReceipt(plan.id))!;
+          return (await findOperationReceipt(plan.id))!;
         }
         for (final item in plan.items) {
           final creation = item.creation;
           if (item.isSkip) {
-            await _repository.cancel(item.original!.mission.id);
+            await cancel(item.original!.mission.id);
           } else if (creation != null) {
             // 复用创建和编辑的业务校验；嵌套事务处于本次外层事务中。
-            await _repository.create(
-              mission: creation.mission,
-              initialSchedule: creation.schedule,
-              executionPlan: creation.plan,
-            );
+            await create(creation);
           } else {
             final original = item.original!;
             final old = original.editable;
-            await _repository._commands.edit(original, (
+            await _applyEdit(original, (
               title: item.updatedTitle?.trim() ?? old.title,
               objective: item.updatedObjective?.trim() ?? old.objective,
               content: item.updatedContent ?? old.content,
@@ -148,7 +144,7 @@ class _MissionScheduling {
             ), item.schedule);
           }
         }
-        final now = _repository._now();
+        final now = _now();
         final result = jsonEncode({
           'ok': true,
           'operation': 'planMissions',
@@ -174,8 +170,8 @@ class _MissionScheduling {
               {'type': 'mission', 'id': item.missionId, 'title': item.title},
           ],
         });
-        await _repository.database
-            .into(_repository.database.operationReceipts)
+        await database
+            .into(database.operationReceipts)
             .insert(
               OperationReceiptsCompanion.insert(
                 id: plan.id,
@@ -186,26 +182,27 @@ class _MissionScheduling {
                 createdAt: now.millisecondsSinceEpoch,
               ),
             );
-        return (await _repository.findOperationReceipt(plan.id))!;
+        return (await findOperationReceipt(plan.id))!;
       });
+  @override
   Future<List<String>> reconcileScheduledMissions() async {
     // 到期事实先独立提交；后面的自动开始失败不能撤销已完成的停止。
     final stopped = await reconcileScheduledEnds();
-    final started = await _repository.database.transaction(() async {
-      await _repository._acquireGlobalWrite();
+    final started = await database.transaction(() async {
+      await _acquireGlobalWrite();
       final changed = <String>[];
-      if ((await _repository.findActive()).any(
+      if ((await findActive()).any(
         (detail) => detail.phase == MissionPhase.running,
       )) {
         return changed;
       }
       final skipped = <String>{};
       for (var attempt = 0; attempt < 64; attempt++) {
-        final checkedAt = _repository._now().millisecondsSinceEpoch;
-        final row = await _repository.database
+        final checkedAt = _now().millisecondsSinceEpoch;
+        final row = await database
             .customSelect(
               '''
-SELECT m.id ${DriftMissionRepository._unstartedFixed}
+SELECT m.id $_unstartedFixed
  AND r.fixed_start_at <= ? AND r.fixed_start_at+r.planned_duration_minutes*60000 > ?
  ${skipped.isEmpty ? '' : 'AND m.id NOT IN (${List.filled(skipped.length, '?').join(',')})'}
 ORDER BY r.fixed_start_at,m.id LIMIT 1
@@ -218,13 +215,13 @@ ORDER BY r.fixed_start_at,m.id LIMIT 1
             )
             .getSingleOrNull();
         if (row == null) return changed;
-        final detail = await _repository.findDetail(row.read<String>('id'));
+        final detail = await findDetail(row.read<String>('id'));
         if (detail == null) throw const FormatException('到点任务缺失');
         if (detail.phase != MissionPhase.notStarted) {
           skipped.add(detail.mission.id);
           continue;
         }
-        final startedAt = _repository._now();
+        final startedAt = _now();
         final end = detail.schedule.fixedStartAt!.add(
           Duration(minutes: detail.schedule.plannedDurationMinutes),
         );
@@ -234,7 +231,7 @@ ORDER BY r.fixed_start_at,m.id LIMIT 1
           continue;
         }
         try {
-          await _repository._execute(
+          await _execute(
             ExecutionCommand(
               id: 'scheduled-start-${detail.schedule.id}',
               missionId: detail.mission.id,
@@ -246,7 +243,7 @@ ORDER BY r.fixed_start_at,m.id LIMIT 1
           );
         } on ExecutionConflict {
           // 异步重读期间可能刚好跨过结束时刻；跳过该候选，保留前面已到期的 STOP。
-          if (!_repository._now().isBefore(end)) continue;
+          if (!_now().isBefore(end)) continue;
           rethrow;
         }
         return [...changed, detail.mission.id];
@@ -260,14 +257,14 @@ ORDER BY r.fixed_start_at,m.id LIMIT 1
   /// 调度延迟不延长计时；只追加 STOP，不虚构用户完成报告。
   Future<List<String>> _stopDueScheduledMissions() async {
     final changed = <String>[];
-    for (final detail in await _repository.findActive()) {
+    for (final detail in await findActive()) {
       final end = scheduledExecutionEnd(detail.schedule, detail.events);
-      if (end == null || end.isAfter(_repository._now())) continue;
+      if (end == null || end.isAfter(_now())) continue;
       // 旧版本可能在整个时段之后才写 START；保留日志顺序，计时仍由计划边界封顶。
       final stopAt = end.isBefore(detail.events.last.occurredAt)
           ? detail.events.last.occurredAt
           : end;
-      await _repository._execute(
+      await _execute(
         ExecutionCommand(
           id: 'scheduled-stop-${detail.events.first.id}',
           missionId: detail.mission.id,
@@ -281,9 +278,10 @@ ORDER BY r.fixed_start_at,m.id LIMIT 1
     return changed;
   }
 
+  @override
   Future<List<String>> reconcileScheduledEnds() =>
-      _repository.database.transaction(() async {
-        await _repository._acquireGlobalWrite();
+      database.transaction(() async {
+        await _acquireGlobalWrite();
         return _stopDueScheduledMissions();
       });
 }

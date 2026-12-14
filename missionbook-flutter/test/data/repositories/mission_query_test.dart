@@ -25,31 +25,33 @@ void main() {
     DateTime? created,
     DateTime? start,
   }) => repository.create(
-    mission: Mission(
-      id: id,
-      title: '任务 $id',
-      description: '真实仓储查询',
-      why: '验证关联结果',
-      createdAt: created ?? createdAt,
-      updatedAt: created ?? createdAt,
-    ),
-    initialSchedule: MissionScheduleRevision(
-      id: '$id-1',
-      missionId: id,
-      revisionNumber: 1,
-      scheduledDate: day,
-      timeZone: 'Asia/Shanghai',
-      timePolicy: start == null ? TimePolicy.flexible : TimePolicy.fixed,
-      fixedStartAt: start,
-      plannedDurationMinutes: 20,
-      changedAt: createdAt,
-    ),
-    executionPlan: ExecutionPlan(
-      id: '$id-plan',
-      missionId: id,
-      objective: '查询测试',
-      createdAt: createdAt,
-      updatedAt: createdAt,
+    MissionCreation(
+      mission: Mission(
+        id: id,
+        title: '任务 $id',
+        description: '真实仓储查询',
+        why: '验证关联结果',
+        createdAt: created ?? createdAt,
+        updatedAt: created ?? createdAt,
+      ),
+      schedule: MissionScheduleRevision(
+        id: '$id-1',
+        missionId: id,
+        revisionNumber: 1,
+        scheduledDate: day,
+        timeZone: 'Asia/Shanghai',
+        timePolicy: start == null ? TimePolicy.flexible : TimePolicy.fixed,
+        fixedStartAt: start,
+        plannedDurationMinutes: 20,
+        changedAt: createdAt,
+      ),
+      plan: ExecutionPlan(
+        id: '$id-plan',
+        missionId: id,
+        objective: '查询测试',
+        createdAt: createdAt,
+        updatedAt: createdAt,
+      ),
     ),
   );
 

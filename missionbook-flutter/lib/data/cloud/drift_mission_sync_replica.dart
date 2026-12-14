@@ -164,26 +164,28 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
             changedAt: created,
           );
           await _repository.create(
-            mission: Mission(
-              id: id,
-              title: task.title,
-              description: task.description,
-              location: task.location,
-              why: task.why,
-              verificationPolicy: task.verificationPolicy,
-              createdAt: created,
-              updatedAt: created,
-            ),
-            initialSchedule: schedule,
-            executionPlan: ExecutionPlan(
-              id: _uuid.v4(),
-              missionId: id,
-              objective: task.objective,
-              steps: task.steps,
-              notes: task.notes,
-              verificationCriteria: task.verificationCriteria,
-              createdAt: created,
-              updatedAt: created,
+            MissionCreation(
+              mission: Mission(
+                id: id,
+                title: task.title,
+                description: task.description,
+                location: task.location,
+                why: task.why,
+                verificationPolicy: task.verificationPolicy,
+                createdAt: created,
+                updatedAt: created,
+              ),
+              schedule: schedule,
+              plan: ExecutionPlan(
+                id: _uuid.v4(),
+                missionId: id,
+                objective: task.objective,
+                steps: task.steps,
+                notes: task.notes,
+                verificationCriteria: task.verificationCriteria,
+                createdAt: created,
+                updatedAt: created,
+              ),
             ),
           );
         } else if (original.mission.cancelledAt == null) {

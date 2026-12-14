@@ -1039,13 +1039,7 @@ class _AssistantToolExecution {
       Namespace.url.value,
       '$operationId:mission',
     );
-    if (request.mission.id != expectedId || saved.mission.id != expectedId) {
-      return false;
-    }
-    return saved.mission.sourceMissionId == request.mission.sourceMissionId &&
-        saved.mission.relationType == request.mission.relationType &&
-        saved.schedule.sameTiming(request.schedule) &&
-        saved.editable == creationValues(request);
+    return request.mission.id == expectedId && saved.matchesCreation(request);
   }
 
   /// 重启后恢复创建：只核对输入中实际提供的字段与权威任务。

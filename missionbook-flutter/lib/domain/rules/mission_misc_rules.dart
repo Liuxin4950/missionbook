@@ -1,8 +1,14 @@
+import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../entities/execution_entities.dart';
 import '../entities/mission_entities.dart';
 import 'record_rules.dart';
+
+/// 后台隔离区有自己的时区库，同一隔离区内的服务和仓储复用它。
+void ensureMissionTimeZones() {
+  if (!tz.timeZoneDatabase.isInitialized) tzdata.initializeTimeZones();
+}
 
 /// 地点是任务的可选单行文字，和固定/自选时间策略相互独立。
 const maxMissionLocationLength = 200;

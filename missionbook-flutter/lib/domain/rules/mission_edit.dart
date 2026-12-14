@@ -23,6 +23,14 @@ String cancellationFingerprint(String id) =>
 extension MissionValues on MissionDetail {
   MissionValuesSnapshot get editable => _values(mission, executionPlan);
 
+  /// 工具恢复时可以重建业务内容，但不能重建首次提交的时刻。
+  bool matchesCreation(MissionCreation request) =>
+      mission.id == request.mission.id &&
+      mission.sourceMissionId == request.mission.sourceMissionId &&
+      mission.relationType == request.mission.relationType &&
+      schedule.sameTiming(request.schedule) &&
+      editable == _values(request.mission, request.plan);
+
   String get editBase => missionDigest([
     schedule.id,
     mission.updatedAt.millisecondsSinceEpoch,
@@ -146,9 +154,6 @@ void validateEdit(
     schedule: schedule,
   );
 }
-
-MissionValuesSnapshot creationValues(MissionCreation request) =>
-    _values(request.mission, request.plan);
 
 MissionValuesSnapshot _values(Mission mission, ExecutionPlan plan) => (
   title: mission.title,

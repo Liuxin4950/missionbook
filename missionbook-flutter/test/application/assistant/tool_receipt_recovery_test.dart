@@ -8,7 +8,6 @@ import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
@@ -45,16 +44,8 @@ class _FaultMissionRepository extends DriftMissionRepository {
   }
 
   @override
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  }) async {
-    await super.create(
-      mission: mission,
-      initialSchedule: initialSchedule,
-      executionPlan: executionPlan,
-    );
+  Future<void> create(MissionCreation request) async {
+    await super.create(request);
     if (loseCreateResponse) {
       loseCreateResponse = false;
       throw StateError('模拟创建成功后响应丢失');

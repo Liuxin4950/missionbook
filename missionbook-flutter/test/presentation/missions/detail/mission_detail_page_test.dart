@@ -94,11 +94,8 @@ class DetailRepository with UnusedMissionWrites implements MissionRepository {
       throw UnsupportedError('详情测试不读取日期列表');
 
   @override
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  }) => throw UnsupportedError('详情页面不能创建任务');
+  Future<void> create(MissionCreation request) =>
+      throw UnsupportedError('详情页面不能创建任务');
 }
 
 MissionDetail exampleDetail({

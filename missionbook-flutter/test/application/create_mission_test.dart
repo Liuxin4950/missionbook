@@ -79,16 +79,12 @@ class RecordingMissionRepository
   int createCallCount = 0;
 
   @override
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  }) async {
+  Future<void> create(MissionCreation request) async {
     // 这些参数由 MissionService.create 在最后调用仓储时提供。
     createCallCount += 1;
-    receivedMission = mission;
-    receivedSchedule = initialSchedule;
-    receivedPlan = executionPlan;
+    receivedMission = request.mission;
+    receivedSchedule = request.schedule;
+    receivedPlan = request.plan;
   }
 }
 
@@ -143,11 +139,7 @@ class FailingMissionRepository
       throw UnsupportedError('创建业务测试不调用查询');
 
   @override
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  }) async {
+  Future<void> create(MissionCreation request) async {
     // async 函数里的 throw 会让返回的 Future 以错误结束，
     // 不会像同步方法那样直接在调用行抛出。
     throw StateError('模拟数据库保存失败');

@@ -108,32 +108,34 @@ class _Replica {
   Future<String> create(String title, {bool fixed = false}) async {
     final id = const Uuid().v4();
     await repository.create(
-      mission: Mission(
-        id: id,
-        title: title,
-        location: '会议室',
-        verificationPolicy: VerificationPolicy.optionalEvidence,
-        createdAt: now,
-        updatedAt: now,
-      ),
-      initialSchedule: MissionScheduleRevision(
-        id: const Uuid().v4(),
-        missionId: id,
-        revisionNumber: 1,
-        scheduledDate: '2026-11-29',
-        timeZone: 'Asia/Shanghai',
-        plannedDurationMinutes: 30,
-        timePolicy: fixed ? TimePolicy.fixed : TimePolicy.flexible,
-        fixedStartAt: fixed ? now : null,
-        changedAt: now,
-      ),
-      executionPlan: ExecutionPlan(
-        id: const Uuid().v4(),
-        missionId: id,
-        objective: '完成整理',
-        steps: ['阅读记录'],
-        createdAt: now,
-        updatedAt: now,
+      MissionCreation(
+        mission: Mission(
+          id: id,
+          title: title,
+          location: '会议室',
+          verificationPolicy: VerificationPolicy.optionalEvidence,
+          createdAt: now,
+          updatedAt: now,
+        ),
+        schedule: MissionScheduleRevision(
+          id: const Uuid().v4(),
+          missionId: id,
+          revisionNumber: 1,
+          scheduledDate: '2026-11-29',
+          timeZone: 'Asia/Shanghai',
+          plannedDurationMinutes: 30,
+          timePolicy: fixed ? TimePolicy.fixed : TimePolicy.flexible,
+          fixedStartAt: fixed ? now : null,
+          changedAt: now,
+        ),
+        plan: ExecutionPlan(
+          id: const Uuid().v4(),
+          missionId: id,
+          objective: '完成整理',
+          steps: ['阅读记录'],
+          createdAt: now,
+          updatedAt: now,
+        ),
       ),
     );
     return id;

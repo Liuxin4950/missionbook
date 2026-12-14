@@ -110,11 +110,8 @@ class ControlledQueryRepository
   }
 
   @override
-  Future<void> create({
-    required Mission mission,
-    required MissionScheduleRevision initialSchedule,
-    required ExecutionPlan executionPlan,
-  }) => throw UnsupportedError('查询状态测试不保存任务');
+  Future<void> create(MissionCreation request) =>
+      throw UnsupportedError('查询状态测试不保存任务');
 }
 
 // 首次进入页面时模拟一次材料补算：补算会经服务通知 revision 增长一次。
