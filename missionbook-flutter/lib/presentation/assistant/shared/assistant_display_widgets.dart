@@ -262,28 +262,11 @@ String assistantConversationTimeLabel(AssistantConversationSummary value) {
   return '${local.year == today.year ? date : '${local.year}年$date'} $time';
 }
 
-class AssistantTurnPart {
-  const AssistantTurnPart(this.message, this.block, this.index);
-  final AssistantMessage message;
-  final ContentBlock block;
-  final int index;
-  String get key => '${message.id}:$index';
-  bool get isReply => message.toolCalls.isEmpty && block is! ThinkingBlock;
-}
-
-List<AssistantTurnPart> assistantTurnParts(
-  Iterable<AssistantMessage> messages,
-) => [
-  for (final message in messages)
-    for (var index = 0; index < message.content.length; index++)
-      AssistantTurnPart(message, message.content[index], index),
-];
-
 class AssistantTurnSection {
   const AssistantTurnSection(this.key, this.process, this.parts);
   final String key;
   final bool process;
-  final List<AssistantTurnPart> parts;
+  final List<ContentBlock> parts;
 }
 
 List<AssistantTurnSection> assistantTurnSections(
@@ -291,8 +274,9 @@ List<AssistantTurnSection> assistantTurnSections(
   String requestKey,
 ) {
   final sections = <AssistantTurnSection>[];
-  for (final part in assistantTurnParts([message])) {
-    final process = !part.isReply;
+  for (var index = 0; index < message.content.length; index++) {
+    final block = message.content[index];
+    final process = message.toolCalls.isNotEmpty || block is ThinkingBlock;
     if (sections.isEmpty || sections.last.process != process) {
       sections.add(
         AssistantTurnSection(
@@ -302,7 +286,7 @@ List<AssistantTurnSection> assistantTurnSections(
         ),
       );
     }
-    sections.last.parts.add(part);
+    sections.last.parts.add(block);
   }
   return sections;
 }

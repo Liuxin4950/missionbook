@@ -160,9 +160,9 @@ class AssistantTurnContent extends StatelessWidget {
       final content = <Widget>[];
       final calls = <String>[];
       var needsAttention = false;
-      for (final part in section.parts) {
-        final block = part.block;
-        final blockKey = '${section.key}:block:${part.index}';
+      for (var partIndex = 0; partIndex < section.parts.length; partIndex++) {
+        final block = section.parts[partIndex];
+        final blockKey = '${section.key}:block:$partIndex';
         if (block is ThinkingBlock && block.text.trim().isNotEmpty) {
           content.add(
             AssistantThinking(
