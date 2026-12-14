@@ -10,7 +10,6 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/repositories/repositories.dart';
-import '../../domain/entities/goal_entities.dart';
 import '../../domain/rules/mission_history_summary_rules.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import '../attachments/attachment_coordinator.dart';
@@ -226,14 +225,6 @@ class MissionService {
     await reconcileEvidenceDeadlines();
     return _repository.findAllDetails();
   }
-
-  Future<({int total, int completed})> findGoalCoverage(
-    String goalId,
-    List<GoalNode> nodes,
-  ) async => goalNodeCoverageFromIds(
-    nodes,
-    await _repository.findFullyCompletedGoalNodeIds(goalId),
-  );
 
   /// 查询前/恢复前台补算，不在纯阶段函数或 Focus 重绘中写事实。
   Future<int> reconcileEvidenceDeadlines() async {

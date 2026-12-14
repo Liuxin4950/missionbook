@@ -37,14 +37,24 @@ class _GoalFormPageState extends State<GoalFormPage> {
   @override
   void initState() {
     super.initState();
-    _editingExpected = widget.goal;
-    if (widget.goal != null) {
-      _title.text = widget.goal!.title;
-      _description.text = widget.goal!.description ?? '';
-      _why.text = widget.goal!.why ?? '';
-      _desire = widget.goal!.desireLevel;
-    }
+    final goal = widget.goal;
+    if (goal != null) _fill(goal);
   }
+
+  void _fill(Goal goal) {
+    _editingExpected = goal;
+    _title.text = goal.title;
+    _description.text = goal.description ?? '';
+    _why.text = goal.why ?? '';
+    _desire = goal.desireLevel;
+  }
+
+  bool _matches(Goal goal) => goal.matchesContent(
+    title: _title.text.trim(),
+    description: _optional(_description.text),
+    why: _optional(_why.text),
+    desireLevel: _desire,
+  );
 
   /// 校验草稿并提交固定创建请求，成功才关闭表单并返回编号。
   Future<void> _save() async {
@@ -97,42 +107,34 @@ class _GoalFormPageState extends State<GoalFormPage> {
         (_editingExpected ?? _pending)!.id,
       );
       if (!mounted) return;
-      if (_editingExpected != null) {
-        final expected = _editingExpected!;
-        if (saved != null &&
-            saved.title == _title.text.trim() &&
-            saved.description == _optional(_description.text) &&
-            saved.why == _optional(_why.text) &&
-            saved.desireLevel == _desire &&
-            saved.status == expected.status) {
-          Navigator.of(context).pop(saved.id); // 写入成功但回复丢失时，不再重复更新。
-        } else if (saved != null &&
-            saved.updatedAt == expected.updatedAt &&
-            saved.title == expected.title &&
-            saved.description == expected.description &&
-            saved.why == expected.why &&
-            saved.desireLevel == expected.desireLevel &&
-            saved.status == expected.status) {
-          setState(() {
-            _editResultUnknown = false; // 确认先前没有写入，继续保留用户这次填写的草稿。
-            _error = null;
-          });
-        } else if (saved != null) {
-          setState(() {
-            _latestConflict = saved;
-            _error = '目标已变化，原输入仍保留。确认后可放弃本次修改并读取最新内容。';
-          });
-        } else {
-          setState(() => _error = '目标已不存在，请返回列表刷新。');
-        }
-      } else if (saved != null) {
-        Navigator.of(context).pop(saved.id); // 上次实际已保存，直接展示正式结果。
-      } else {
-        setState(() {
-          _pending = null; // 确认未保存后，才允许修改并准备新请求。
-          _error = null;
-        });
+      final expected = _editingExpected;
+      if (saved != null &&
+          (expected == null
+              ? saved.matchesCreation(_pending!)
+              : saved.status == expected.status && _matches(saved))) {
+        widget.service.refreshAfterExternalCommit();
+        Navigator.of(context).pop(saved.id);
+        return;
       }
+      setState(() {
+        _latestConflict = null;
+        if (expected == null) {
+          if (saved == null) {
+            _pending = null;
+            _error = null;
+          } else {
+            _error = '相同编号的目标内容已变化，无法确认创建结果，请返回列表核对。';
+          }
+        } else if (saved == null) {
+          _error = '目标已不存在，请返回列表刷新。';
+        } else if (saved.sameVersion(expected)) {
+          _editResultUnknown = false;
+          _error = null;
+        } else {
+          _latestConflict = saved;
+          _error = '目标已变化，原输入仍保留。确认后可放弃本次修改并读取最新内容。';
+        }
+      });
     } catch (_) {
       if (mounted) setState(() => _error = '仍无法确认保存结果，请稍后重试，输入已保留。');
     } finally {
@@ -146,11 +148,7 @@ class _GoalFormPageState extends State<GoalFormPage> {
     final latest = _latestConflict;
     if (latest == null) return;
     setState(() {
-      _editingExpected = latest;
-      _title.text = latest.title;
-      _description.text = latest.description ?? '';
-      _why.text = latest.why ?? '';
-      _desire = latest.desireLevel;
+      _fill(latest);
       _latestConflict = null;
       _editResultUnknown = false;
       _error = null;
@@ -168,15 +166,13 @@ class _GoalFormPageState extends State<GoalFormPage> {
   /// 顶栏、系统返回、主导航切换共用草稿确认，守卫不自行关闭路由。
   Future<bool> _mayLeave() async {
     if (_saving || _closing) return false;
-    final hasInput = _editingExpected == null
+    final expected = _editingExpected;
+    final hasInput = expected == null
         ? _title.text.isNotEmpty ||
               _description.text.isNotEmpty ||
               _why.text.isNotEmpty ||
               _desire != null
-        : _title.text != widget.goal!.title ||
-              _optional(_description.text) != widget.goal!.description ||
-              _optional(_why.text) != widget.goal!.why ||
-              _desire != widget.goal!.desireLevel;
+        : !_matches(expected);
     if (hasInput) {
       _closing = true;
       final discard = await AppConfirmDialog.show(
@@ -190,6 +186,10 @@ class _GoalFormPageState extends State<GoalFormPage> {
       );
       _closing = false;
       if (!discard || !mounted) return false;
+      if (_pending != null || _editResultUnknown) {
+        // 未确认结果就退出时，列表和详情仍需从正式记录核对。
+        widget.service.refreshAfterExternalCommit();
+      }
     }
     return mounted;
   }
@@ -227,7 +227,10 @@ class _GoalFormPageState extends State<GoalFormPage> {
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                maxWidth: pageContentMaxWidth(context, AppLayout.dashboardMaxWidth),
+                maxWidth: pageContentMaxWidth(
+                  context,
+                  AppLayout.dashboardMaxWidth,
+                ),
               ),
               child: SingleChildScrollView(
                 padding: AppLayout.pagePadding(context),
@@ -278,6 +281,7 @@ class _GoalFormPageState extends State<GoalFormPage> {
                         ),
                         const SizedBox(height: AppMetrics.sectionGap),
                         AppDropdownFormField<int>(
+                          key: ObjectKey(_editingExpected),
                           initialValue: _desire ?? 0,
                           decoration: const InputDecoration(labelText: '希望程度'),
                           items: [
@@ -288,7 +292,7 @@ class _GoalFormPageState extends State<GoalFormPage> {
                             for (var i = 1; i <= 5; i++)
                               DropdownMenuItem(value: i, child: Text('$i / 5')),
                           ],
-                          onChanged: _saving
+                          onChanged: !editable
                               ? null
                               : (v) =>
                                     setState(() => _desire = v == 0 ? null : v),

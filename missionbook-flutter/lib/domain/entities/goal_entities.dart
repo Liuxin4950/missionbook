@@ -29,6 +29,37 @@ class Goal {
   final DateTime createdAt; // UTC 创建时刻。
   final DateTime updatedAt; // UTC 最近修改时刻。
 
+  /// 保存结果核对和写入前的版本检查共用同一组可编辑内容。
+  bool matchesContent({
+    required String title,
+    required String? description,
+    required String? why,
+    required int? desireLevel,
+  }) =>
+      this.title == title &&
+      this.description == description &&
+      this.why == why &&
+      this.desireLevel == desireLevel;
+
+  bool sameVersion(Goal expected, {bool includeDesire = true}) =>
+      id == expected.id &&
+      updatedAt.millisecondsSinceEpoch ==
+          expected.updatedAt.millisecondsSinceEpoch &&
+      status == expected.status &&
+      matchesContent(
+        title: expected.title,
+        description: expected.description,
+        why: expected.why,
+        desireLevel: includeDesire ? expected.desireLevel : desireLevel,
+      );
+
+  /// 重试创建必须能确认原始请求，不能只凭同一个编号判断成功。
+  bool matchesCreation(Goal request) =>
+      status == GoalStatus.active &&
+      sameVersion(request) &&
+      createdAt.millisecondsSinceEpoch ==
+          request.createdAt.millisecondsSinceEpoch;
+
   /// 在真正写入前检查创建约束，防止绕过表单的调用保存非法目标。
   void validateForCreation() {
     if (desireLevel != null && (desireLevel! < 1 || desireLevel! > 5)) {

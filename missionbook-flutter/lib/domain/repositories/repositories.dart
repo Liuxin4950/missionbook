@@ -219,8 +219,8 @@ abstract interface class MissionReader {
   Future<PlannedMissionSnapshot> findPlannedSnapshot();
   Future<List<MissionDetail>> findReminderCandidates();
 
-  /// 有直接任务且全部直接任务都报告完成的目标节点。
-  Future<Set<String>> findFullyCompletedGoalNodeIds(String goalId);
+  /// 各目标有效节点总数，以及有直接任务且全部报告完成的节点数。
+  Future<Map<String, ({int total, int completed})>> findGoalCoverage(List<String> goalIds);
   Future<OperationReceiptInfo?> findOperationReceipt(String operationId);
 
   Future<List<MissionGoalChoices>> findGoalChoices();

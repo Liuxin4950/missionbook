@@ -230,26 +230,42 @@ LIMIT 64
       });
 
   @override
-  Future<Set<String>> findFullyCompletedGoalNodeIds(String goalId) async {
-    final rows = await database
-        .customSelect(
-          '''
-SELECT DISTINCT m.goal_node_id FROM missions m
-WHERE m.goal_id=? AND m.goal_node_id IS NOT NULL
-AND NOT EXISTS (
-  SELECT 1 FROM missions pending
-  WHERE pending.goal_id=m.goal_id AND pending.goal_node_id=m.goal_node_id
-  AND NOT EXISTS (
-    SELECT 1 FROM execution_events e
-    WHERE e.mission_id=pending.id AND e.type='END'
-      AND e.user_reported_result='COMPLETED'
-  )
+  Future<Map<String, ({int total, int completed})>> findGoalCoverage(
+    List<String> goalIds,
+  ) async {
+    final result = <String, ({int total, int completed})>{};
+    for (var start = 0; start < goalIds.length; start += 500) {
+      final ids = goalIds.skip(start).take(500);
+      // 每个有效节点只计一次。没有直接任务或任一任务缺少完成报告时不计入分子。
+      final rows = await database
+          .customSelect(
+            '''
+SELECT goal_id, COUNT(*) AS total, SUM(done) AS completed
+FROM (
+  SELECT n.goal_id, n.id,
+    MIN(EXISTS (
+      SELECT 1 FROM execution_events e
+      WHERE e.mission_id=m.id AND e.type='END'
+        AND e.user_reported_result='COMPLETED'
+    )) AS done
+  FROM goal_nodes n
+  LEFT JOIN missions m ON m.goal_id=n.goal_id AND m.goal_node_id=n.id
+  WHERE n.archived_at IS NULL AND n.goal_id IN (${ids.map((_) => '?').join(',')})
+  GROUP BY n.goal_id, n.id
 )
+GROUP BY goal_id
 ''',
-          variables: [Variable<String>(goalId)],
-        )
-        .get();
-    return {for (final row in rows) row.read<String>('goal_node_id')};
+            variables: [for (final id in ids) Variable<String>(id)],
+          )
+          .get();
+      for (final row in rows) {
+        result[row.read<String>('goal_id')] = (
+          total: row.read<int>('total'),
+          completed: row.read<int>('completed'),
+        );
+      }
+    }
+    return result;
   }
 
   @override

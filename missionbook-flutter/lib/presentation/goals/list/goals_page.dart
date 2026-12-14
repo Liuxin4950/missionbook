@@ -39,42 +39,32 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
   late Future<List<Goal>> _goals;
   StreamSubscription<void>? _changes;
   bool _opening = false; // 防止连续点击叠加两个创建或详情页面。
-  bool _refreshWhenActive = false;
   GoalStatus _selectedStatus = GoalStatus.active;
-  Goal? _outlineGoal;
-  bool _switchingOutline = false;
+  String? _outlineId;
   final _outlineKey = GlobalKey<GoalOutlineSectionState>();
 
-  Future<void> _toggleOutline(Goal goal) async {
-    if (_switchingOutline) return;
-    _switchingOutline = true;
-    try {
-      if (mounted) {
-        setState(
-          () => _outlineGoal = _outlineGoal?.id == goal.id ? null : goal,
-        );
-      }
-    } finally {
-      _switchingOutline = false;
-    }
+  void _toggleOutline(Goal goal) {
+    setState(() => _outlineId = _outlineId == goal.id ? null : goal.id);
   }
 
-  Future<void> _openImport() async {
-    if (_opening || _selectedStatus != GoalStatus.active) return;
+  Future<void> _create({bool importPlan = false}) async {
+    if (_opening || (importPlan && _selectedStatus != GoalStatus.active)) {
+      return;
+    }
     _opening = DetailPaneScope.maybeOf(context) == null;
     try {
       final id = await openDetailPane<String>(
         context,
-        label: '导入目标与计划',
-        builder: (_) => GoalImportPage(service: widget.service),
+        label: importPlan ? '导入目标与计划' : '新建目标',
+        builder: (_) => importPlan
+            ? GoalImportPage(service: widget.service)
+            : GoalFormPage(service: widget.service),
       );
-      if (!mounted) return;
-      _refresh();
-      if (id != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('已导入目标与计划')));
-      }
+      if (!mounted || id == null) return;
+      _selectStatus(GoalStatus.active);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(importPlan ? '已导入目标与计划' : '目标已创建')),
+      );
     } finally {
       _opening = false;
     }
@@ -90,7 +80,6 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
   /// 首次读取列表并登记保存通知；通知到来时重新查询正式记录。
   void _listen() {
     _goals = widget.active ? _load() : Future.value(const []);
-    _refreshWhenActive = !widget.active;
     _changes = widget.service.changes.listen((_) => _refresh());
   }
 
@@ -105,31 +94,23 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
 
   /// 更换当前查询；只触发读取，不修改目标或任务。
   void _refresh() {
-    if (!widget.active) {
-      _refreshWhenActive = true;
-      return;
-    }
-    _refreshWhenActive = false;
-    if (mounted) {
+    if (mounted && widget.active) {
       setState(() {
-        _goals = _load(); // 这里只替换 Future；setState 回调本身不能返回 Future。
+        _goals = _load();
       });
     }
   }
 
-  Future<void> _selectStatus(GoalStatus value) async {
-    if (_selectedStatus == value || _switchingOutline) return;
-    _switchingOutline = true;
-    try {
-      if (!mounted) return;
-      setState(() {
-        _outlineGoal = null;
-        _selectedStatus = value;
-        _goals = _load();
-      });
-    } finally {
-      _switchingOutline = false;
-    }
+  void _selectStatus(GoalStatus value) {
+    if (_selectedStatus == value) return;
+    final changeSource =
+        (_selectedStatus == GoalStatus.dropped) !=
+        (value == GoalStatus.dropped);
+    setState(() {
+      _outlineId = null;
+      _selectedStatus = value;
+      if (changeSource) _goals = _load();
+    });
   }
 
   @override
@@ -138,13 +119,8 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
     if (oldWidget.service != widget.service) {
       unawaited(_changes?.cancel());
       _listen();
-    }
-    if (oldWidget.active != widget.active) {
-      if (widget.active) {
-        if (_refreshWhenActive) _refresh();
-      } else {
-        _refreshWhenActive = true;
-      }
+    } else if (widget.active && !oldWidget.active) {
+      _refresh();
     }
   }
 
@@ -153,34 +129,6 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed && widget.active) _refresh();
   }
 
-  /// 打开表单，保存后用返回的编号进入正式详情。
-  Future<void> _create() async {
-    if (_opening) return;
-    _opening = DetailPaneScope.maybeOf(context) == null;
-    try {
-      final id = await openDetailPane<String>(
-        context,
-        label: '新建目标',
-        builder: (_) => GoalFormPage(service: widget.service),
-      ); // 表单保存成功才返回目标编号，放弃填写返回 null。
-      if (!mounted) return;
-      if (id != null) {
-        await _selectStatus(GoalStatus.active);
-        if (!mounted) return;
-      }
-      _refresh();
-      if (id != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('目标已创建')));
-      }
-    } finally {
-      _opening = false;
-      _refresh();
-    }
-  }
-
-  /// 点击列表项时打开同一目标的只读详情，返回后刷新列表。
   Future<void> _open(Goal goal) async {
     if (_opening) return;
     _opening = DetailPaneScope.maybeOf(context) == null;
@@ -196,7 +144,6 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
       );
     } finally {
       _opening = false;
-      _refresh();
     }
   }
 
@@ -212,160 +159,161 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
     body: SafeArea(
       bottom: false,
       child: FutureBuilder<List<Goal>>(
+        key: ValueKey(widget.service),
         future: _goals,
         builder: (context, snapshot) {
-              final waiting =
-                  !snapshot.hasData &&
-                  snapshot.connectionState != ConnectionState.done;
-              final goals = snapshot.data ?? const <Goal>[];
-              final visible = [
-                for (final goal in goals)
-                  if (goal.status == _selectedStatus) goal,
-              ];
-              final emptyActive =
-                  !waiting &&
-                  !snapshot.hasError &&
-                  visible.isEmpty &&
-                  _selectedStatus == GoalStatus.active;
-              return RefreshIndicator(
-                onRefresh: () async {
-                  _refresh();
-                  try {
-                    await _goals;
-                  } catch (_) {
-                    /* 错误由上面的分支展示。 */
-                  }
-                },
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: AppLayout.scrollablePagePadding(context),
-                  children: [
-                    AppPageHeader(
-                      title: '目标',
-                      showTitle: false,
-                      subtitle: Text(
-                        waiting
-                            ? '读取中…'
-                            : snapshot.hasError
-                            ? '读取失败'
-                            : '${visible.length} 个目标',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                      action: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          PopupMenuButton<String>(
-                            popUpAnimationStyle: AppMotion.overlayStyle(
-                              context,
-                            ),
-                            key: const Key('goal-more-filters'),
-                            tooltip: '更多目标操作',
-                            onSelected: (value) {
-                              if (value == 'import') _openImport();
-                              if (value == 'dropped') {
-                                _selectStatus(GoalStatus.dropped);
-                              }
-                            },
-                            itemBuilder: (_) => [
-                              if (_selectedStatus == GoalStatus.active)
-                                const PopupMenuItem(
-                                  key: Key('goal-import-menu'),
-                                  value: 'import',
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.upload_file_outlined,
-                                        size: AppMetrics.iconMd,
-                                      ),
-                                      SizedBox(width: AppMetrics.spaceMd),
-                                      Text('导入目标大纲'),
-                                    ],
-                                  ),
-                                ),
-                              const PopupMenuItem(
-                                value: 'dropped',
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.archive_outlined,
-                                      size: AppMetrics.iconMd,
-                                    ),
-                                    SizedBox(width: AppMetrics.spaceMd),
-                                    Text('已放弃的目标'),
-                                  ],
-                                ),
-                              ),
-                            ],
-                            icon: const Icon(Icons.more_horiz),
-                          ),
-                          if (_selectedStatus == GoalStatus.active &&
-                              (waiting ||
-                                  snapshot.hasError ||
-                                  visible.isNotEmpty))
-                            IconButton.filled(
-                              key: const Key('goal-create'),
-                              tooltip: '新建目标',
-                              onPressed: _create,
-                              style: IconButton.styleFrom(
-                                fixedSize: const Size(48, 48),
-                                shape: const CircleBorder(),
-                              ),
-                              icon: Icon(
-                                Icons.add_rounded,
-                                color: context.appColors.onPrimary,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppMetrics.spaceLg),
-                    _statusTabs(context),
-                    const SizedBox(height: AppMetrics.spaceMd),
-                    if (_selectedStatus == GoalStatus.dropped &&
-                        (waiting || snapshot.hasError || visible.isNotEmpty))
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () => _selectStatus(GoalStatus.active),
-                          icon: const Icon(Icons.arrow_back),
-                          label: const Text('返回进行中'),
-                        ),
-                      ),
-                    if (waiting)
-                      const Padding(
-                        padding: EdgeInsets.all(AppMetrics.space3Xl),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
-                    else if (snapshot.hasError)
-                      Column(
-                        children: [
-                          const Text('暂时无法读取目标，你的数据不会被清除'),
-                          TextButton(
-                            onPressed: _refresh,
-                            child: const Text('重试'),
-                          ),
-                        ],
-                      )
-                    else if (emptyActive)
-                      _emptyWorkspace(context)
-                    else if (visible.isEmpty)
-                      _emptyStatusWorkspace(context),
-                    if (visible.isNotEmpty) _goalWorkspace(context, visible),
-                  ],
-                ),
-              );
+          final waiting =
+              !snapshot.hasData &&
+              snapshot.connectionState != ConnectionState.done;
+          final goals = snapshot.data ?? const <Goal>[];
+          final visible = [
+            for (final goal in goals)
+              if (goal.status == _selectedStatus) goal,
+          ];
+          final emptyActive =
+              !waiting &&
+              !snapshot.hasError &&
+              visible.isEmpty &&
+              _selectedStatus == GoalStatus.active;
+          return RefreshIndicator(
+            onRefresh: () async {
+              _refresh();
+              try {
+                await _goals;
+              } catch (_) {
+                /* 错误由上面的分支展示。 */
+              }
             },
-          ),
-
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: AppLayout.scrollablePagePadding(context),
+              children: [
+                AppPageHeader(
+                  title: '目标',
+                  showTitle: false,
+                  subtitle: Text(
+                    waiting
+                        ? '读取中…'
+                        : snapshot.hasError
+                        ? '读取失败'
+                        : '${visible.length} 个目标',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  action: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PopupMenuButton<String>(
+                        popUpAnimationStyle: AppMotion.overlayStyle(context),
+                        key: const Key('goal-more-filters'),
+                        tooltip: '更多目标操作',
+                        onSelected: (value) {
+                          if (value == 'import') _create(importPlan: true);
+                          if (value == 'dropped') {
+                            _selectStatus(GoalStatus.dropped);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (_selectedStatus == GoalStatus.active)
+                            const PopupMenuItem(
+                              key: Key('goal-import-menu'),
+                              value: 'import',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.upload_file_outlined,
+                                    size: AppMetrics.iconMd,
+                                  ),
+                                  SizedBox(width: AppMetrics.spaceMd),
+                                  Text('导入目标大纲'),
+                                ],
+                              ),
+                            ),
+                          const PopupMenuItem(
+                            value: 'dropped',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.archive_outlined,
+                                  size: AppMetrics.iconMd,
+                                ),
+                                SizedBox(width: AppMetrics.spaceMd),
+                                Text('已放弃的目标'),
+                              ],
+                            ),
+                          ),
+                        ],
+                        icon: const Icon(Icons.more_horiz),
+                      ),
+                      if (_selectedStatus == GoalStatus.active &&
+                          (waiting || snapshot.hasError || visible.isNotEmpty))
+                        IconButton.filled(
+                          key: const Key('goal-create'),
+                          tooltip: '新建目标',
+                          onPressed: _create,
+                          style: IconButton.styleFrom(
+                            fixedSize: const Size(48, 48),
+                            shape: const CircleBorder(),
+                          ),
+                          icon: Icon(
+                            Icons.add_rounded,
+                            color: context.appColors.onPrimary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppMetrics.spaceLg),
+                _statusTabs(context),
+                const SizedBox(height: AppMetrics.spaceMd),
+                if (_selectedStatus == GoalStatus.dropped &&
+                    (waiting || snapshot.hasError || visible.isNotEmpty))
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _selectStatus(GoalStatus.active),
+                      icon: const Icon(Icons.arrow_back),
+                      label: const Text('返回进行中'),
+                    ),
+                  ),
+                if (waiting)
+                  const Padding(
+                    padding: EdgeInsets.all(AppMetrics.space3Xl),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (snapshot.hasError)
+                  Column(
+                    children: [
+                      const Text('暂时无法读取目标，你的数据不会被清除'),
+                      TextButton(onPressed: _refresh, child: const Text('重试')),
+                    ],
+                  )
+                else if (emptyActive)
+                  _emptyWorkspace(context)
+                else if (visible.isEmpty)
+                  _emptyStatusWorkspace(context),
+                if (visible.isNotEmpty)
+                  GoalProgress(
+                    goals: visible,
+                    missions: widget.missionService,
+                    active: widget.active,
+                    builder: (summary) =>
+                        _goalWorkspace(context, visible, summary),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
     ),
   );
 
-  Widget _goalWorkspace(BuildContext context, List<Goal> visible) {
-    final selected = visible
-        .where((goal) => goal.id == _outlineGoal?.id)
-        .firstOrNull;
+  Widget _goalWorkspace(
+    BuildContext context,
+    List<Goal> visible,
+    Widget Function(String) summary,
+  ) {
+    final selected = visible.where((goal) => goal.id == _outlineId).firstOrNull;
     return LayoutBuilder(
       builder: (context, box) {
         final scale = MediaQuery.textScalerOf(context).scale(1);
@@ -396,8 +344,9 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                         children: [
                           _GoalCard(
                             goal: goal,
-                            service: widget.service,
-                            missionService: widget.missionService,
+                            progress: widget.missionService == null
+                                ? null
+                                : summary(goal.id),
                             selected: selected?.id == goal.id,
                             onTap: () => _open(goal),
                             onToggleOutline: () => _toggleOutline(goal),
@@ -502,16 +451,14 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
 class _GoalCard extends StatelessWidget {
   const _GoalCard({
     required this.goal,
-    required this.service,
+    required this.progress,
     required this.onTap,
     required this.onToggleOutline,
     required this.selected,
-    this.missionService,
     this.onAddNode,
   });
   final Goal goal;
-  final GoalService service;
-  final MissionService? missionService;
+  final Widget? progress;
   final VoidCallback onTap;
   final VoidCallback onToggleOutline;
   final VoidCallback? onAddNode;
@@ -525,7 +472,9 @@ class _GoalCard extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
         side: BorderSide(
-          color: selected ? context.appColors.primary : context.appColors.hairline,
+          color: selected
+              ? context.appColors.primary
+              : context.appColors.hairline,
           width: selected ? AppMetrics.strokeFocus : AppMetrics.strokeThin,
         ),
       ),
@@ -590,7 +539,7 @@ class _GoalCard extends StatelessWidget {
                   const SizedBox(width: AppMetrics.spaceXs),
                 ],
               ),
-              if (missionService != null || onAddNode != null)
+              if (progress != null || onAddNode != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     AppMetrics.spaceMd,
@@ -601,15 +550,7 @@ class _GoalCard extends StatelessWidget {
                   child: Row(
                     key: Key('goal-progress-row-${goal.id}'),
                     children: [
-                      Expanded(
-                        child: missionService == null
-                            ? const SizedBox.shrink()
-                            : GoalRecordSummary(
-                                goalId: goal.id,
-                                goals: service,
-                                missions: missionService!,
-                              ),
-                      ),
+                      Expanded(child: progress ?? const SizedBox.shrink()),
                       if (onAddNode != null)
                         IconButton(
                           key: Key('node-add-root-${goal.id}'),

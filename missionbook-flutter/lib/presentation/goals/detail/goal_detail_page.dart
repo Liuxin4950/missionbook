@@ -75,7 +75,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.service != widget.service ||
         oldWidget.goalId != widget.goalId) {
-      if (oldWidget.goalId != widget.goalId) _lastGoal = null;
+      _lastGoal = null;
       _goal = widget.service.reader.findById(widget.goalId);
       if (oldWidget.service != widget.service) {
         unawaited(_changes?.cancel());
@@ -92,7 +92,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
 
   Future<void> _edit(Goal goal) async {
     if (_busy) return;
-    _busy = true;
+    setState(() => _busy = true);
     try {
       await openDetailPane<String>(
         context,
@@ -100,14 +100,13 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
         builder: (_) => GoalFormPage(service: widget.service, goal: goal),
       );
     } finally {
-      _busy = false;
-      _refresh();
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _changeStatus(Goal goal, GoalStatus status) async {
     if (_busy || goal.status == status) return;
-    _busy = true;
+    setState(() => _busy = true);
     try {
       if (status == GoalStatus.dropped) {
         final confirmed = await AppConfirmDialog.show(
@@ -117,11 +116,10 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
           cancelText: '继续推进',
           confirmText: '放弃目标',
         );
-        if (!confirmed || !mounted) return;
+        if (!confirmed || !mounted || widget.goalId != goal.id) return;
       }
       await widget.service.setGoalStatus(goal, status);
       if (!mounted) return;
-      _refresh();
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('目标已${goalStatusLabel(status)}')));
@@ -134,7 +132,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
         ),
       );
     } finally {
-      _busy = false;
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -152,10 +150,12 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
             maxWidth: pageContentMaxWidth(context, AppLayout.dashboardMaxWidth),
           ),
           child: FutureBuilder<Goal?>(
+            key: ValueKey((widget.service, widget.goalId)),
             future: _goal, // FutureBuilder 接收查询结果，等待、失败和成功分别展示。
             builder: (context, snapshot) {
               final waiting = snapshot.connectionState != ConnectionState.done;
-              final goal = snapshot.data ?? _lastGoal;
+              if (!waiting && !snapshot.hasError) _lastGoal = snapshot.data;
+              final goal = _lastGoal;
               if (goal == null) {
                 if (waiting) {
                   return const Center(child: CircularProgressIndicator());
@@ -167,9 +167,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                       children: [
                         const Text('暂时无法读取目标'),
                         TextButton(
-                          onPressed: () => setState(() {
-                            _goal = widget.service.reader.findById(widget.goalId);
-                          }),
+                          onPressed: _refresh,
                           child: const Text('重试'),
                         ),
                       ],
@@ -183,8 +181,6 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                   ),
                 );
               }
-              // 有最近成功内容时先继续显示，刷新完成后原位替换。
-              _lastGoal = goal;
               final theme = Theme.of(context);
               return SingleChildScrollView(
                 keyboardDismissBehavior:
@@ -193,6 +189,11 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (snapshot.hasError)
+                      TextButton(
+                        onPressed: _refresh,
+                        child: const Text('目标刷新失败，点击重试'),
+                      ),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -271,13 +272,11 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                       key: Key('goal-progress-row-${goal.id}'),
                       children: [
                         Expanded(
-                          child: widget.missionService == null
-                              ? const SizedBox.shrink()
-                              : GoalRecordSummary(
-                                  goalId: goal.id,
-                                  goals: widget.service,
-                                  missions: widget.missionService!,
-                                ),
+                          child: GoalProgress(
+                            goals: [goal],
+                            missions: widget.missionService,
+                            builder: (summary) => summary(goal.id),
+                          ),
                         ),
                         IconButton(
                           key: Key('node-add-root-${goal.id}'),
