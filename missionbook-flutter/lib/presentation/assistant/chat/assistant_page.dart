@@ -1451,32 +1451,22 @@ class _AssistantPageState extends State<AssistantPage> {
             controller: controller,
             running: running,
             activity: activity,
+            splitReplies: !running && turn.hasLongReply,
+            tightJoin: (child) => child is _MessageBubble && !child.firstSlice,
             focusOperationCallId: widget.initialOperationCallId,
             onOpenReference: _openReference,
             replyBuilder: _replyBubble,
           );
-      if (!running && turn.hasLongReply) {
-        for (final child in content().buildEntries(
-          context,
-          splitReplies: true,
-        )) {
-          addWidget(
-            child,
-            tightJoin: child is _MessageBubble && !child.firstSlice,
-          );
-        }
-      } else {
-        entries.add(
-          _ConversationEntry(
-            builder: (_) => running
-                ? ValueListenableBuilder<SessionActivity>(
-                    valueListenable: controller.liveActivity,
-                    builder: (_, activity, _) => content(activity),
-                  )
-                : content(),
-          ),
-        );
-      }
+      entries.add(
+        _ConversationEntry(
+          builder: (_) => running
+              ? ValueListenableBuilder<SessionActivity>(
+                  valueListenable: controller.liveActivity,
+                  builder: (_, activity, _) => content(activity),
+                )
+              : content(),
+        ),
+      );
     }
     return NotificationListener<AssistantExpansionNotification>(
       onNotification: (notification) {

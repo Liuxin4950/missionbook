@@ -32,6 +32,8 @@ class AssistantTurnContent extends StatelessWidget {
     this.focusOperationCallId,
     this.replyBuilder,
     this.onOpenOperation,
+    this.splitReplies = false,
+    this.tightJoin,
   });
   final String identity;
   final List<AssistantMessage> messages;
@@ -43,12 +45,23 @@ class AssistantTurnContent extends StatelessWidget {
   final void Function(String, String) onOpenReference;
   final AssistantReplyBuilder? replyBuilder;
   final ValueChanged<String>? onOpenOperation;
+  final bool splitReplies;
+  final bool Function(Widget child)? tightJoin;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: buildEntries(context),
-  );
+  Widget build(BuildContext context) {
+    final children = buildEntries(context, splitReplies: splitReplies);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          if (splitReplies && i > 0 && !(tightJoin?.call(children[i]) ?? false))
+            const SizedBox(height: AppMetrics.spaceMd),
+          children[i],
+        ],
+      ],
+    );
+  }
 
   List<Widget> buildEntries(BuildContext context, {bool splitReplies = false}) {
     final children = <Widget>[];

@@ -683,15 +683,8 @@ class AssistantController extends ChangeNotifier {
   AssistantPersona get persona => _settings.persona;
   String get _effectiveSystemPrompt => buildAssistantSystemPrompt(persona);
   bool get hasTranscriptionCredential => _settings.hasTranscriptionCredential;
-  bool get supportsImages {
-    for (final profile in _configuration.profiles) {
-      if (profile.id == modelProfileId) {
-        return profile.supportsImages;
-      }
-    }
-    return false;
-  }
-
+  bool get supportsImages =>
+      providerCatalog.modelOfProfile(modelProfileId)?.supportsImages ?? false;
   String get modelProfileId =>
       _sessions.active?.modelProfileId ??
       _settings.defaultProfileId ??
