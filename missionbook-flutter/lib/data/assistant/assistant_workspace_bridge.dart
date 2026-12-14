@@ -578,6 +578,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     return {
       'generation': generation,
       'revision': ++_snapshotRevision,
+      'outputRevision': assistant.outputRevision,
       if (desktopVoice != null) 'compact': compact,
       'key': assistant.draftKey,
       'title': assistant.sessionTitle,

@@ -210,22 +210,9 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   }
 
   String _outputVersionFor(_Fields data) {
-    final messages = _items(data['messages'])
-        .map((message) {
-          final text = _text(message, 'text');
-          return '${_text(message, 'id')}:${message['user']}:${text.length}:${text.hashCode}:${_number(message, 'images')}';
-        })
-        .join('|');
-    final operations = _items(data['operations'])
-        .map((operation) {
-          final preview = _text(operation, 'preview');
-          final detail = _text(operation, 'detail');
-          return '${_text(operation, 'id')}:${_text(operation, 'status')}:${preview.length}:${preview.hashCode}:${detail.length}:${detail.hashCode}';
-        })
-        .join('|');
     final partial = _text(data, 'partial');
     final error = _text(data, 'error');
-    return '$messages/$operations/${partial.length}:${partial.hashCode}/${error.length}:${error.hashCode}';
+    return '${_number(data, 'outputRevision')}:${partial.hashCode}:${error.hashCode}';
   }
 
   Future<void> _call(String name, [Object? args]) async {
