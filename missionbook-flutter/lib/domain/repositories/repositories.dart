@@ -203,13 +203,8 @@ abstract interface class MissionReader {
   /// 按编号批量装配任务事实，缺失对象不返回。
   Future<List<MissionDetail>> findDetailsByIds(List<String> ids);
 
-  /// 累计统计的轻量事实：只返回任务、最新排期、执行事件与用户报告。
-  Future<List<MissionHistoryFacts>> findFinishedFacts();
-
-  /// 近七个上海日历日可能产生结束事实的轻量事实；有界于活跃窗口。
-  Future<List<MissionHistoryFacts>> findActivityWeekFacts({
-    required DateTime now,
-  });
+  /// 同一只读快照中的累计、近七日和最近记录。
+  Future<MissionStatistics> findActivitySummary(DateTime now);
 
   /// 已结束记录的一页，按有效发生日期、最后事件时刻和编号排序。
   Future<MissionPageData> findFinishedPage({int limit = 30, int offset = 0});
@@ -220,7 +215,9 @@ abstract interface class MissionReader {
   Future<List<MissionDetail>> findReminderCandidates();
 
   /// 各目标有效节点总数，以及有直接任务且全部报告完成的节点数。
-  Future<Map<String, ({int total, int completed})>> findGoalCoverage(List<String> goalIds);
+  Future<Map<String, ({int total, int completed})>> findGoalCoverage(
+    List<String> goalIds,
+  );
   Future<OperationReceiptInfo?> findOperationReceipt(String operationId);
 
   Future<List<MissionGoalChoices>> findGoalChoices();

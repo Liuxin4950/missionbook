@@ -1,3 +1,4 @@
+import '../../domain/rules/mission_history_summary_rules.dart';
 import '../../domain/calendar_date.dart';
 import '../../domain/rules/mission_edit.dart';
 import '../../domain/rules/record_rules.dart';

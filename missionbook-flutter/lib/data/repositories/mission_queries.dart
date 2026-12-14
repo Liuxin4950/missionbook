@@ -370,7 +370,7 @@ WITH event_bounds AS (
   GROUP BY mission_id
 ),
 effective_reports AS (
-  SELECT mission_id, occurrence_date, actual_start,
+  SELECT mission_id, occurrence_date,
          ROW_NUMBER() OVER (
            PARTITION BY mission_id ORDER BY reported_at ASC, id ASC
          ) AS rn
@@ -486,97 +486,48 @@ LEFT JOIN execution_events stop_event
     });
   }
 
-  /// 累计统计只读取任务、最新排期、事件与用户报告；不分页装配完整详情。
   @override
-  Future<List<MissionHistoryFacts>>
-  findFinishedFacts() => database.transaction(() async {
-    final rows = await database
-        .customSelect(
-          "SELECT m.* FROM missions m WHERE EXISTS (SELECT 1 FROM execution_events e WHERE e.mission_id = m.id AND e.type = 'END')",
-          readsFrom: {database.missions, database.executionEvents},
-        )
-        .get();
-    return _factsForRows(
-      rows.map((row) => database.missions.map(row.data)).toList(),
-    );
-  });
-
-  /// 近七日活跃度单独读取；先用时间窗口筛选编号，再补少量事实。
-  @override
-  Future<List<MissionHistoryFacts>> findActivityWeekFacts({
-    required DateTime now,
-  }) => database.transaction(() async {
-    final location = tz.getLocation(defaultScheduleTimeZone);
-    final localNow = tz.TZDateTime.from(now, location);
-    final firstDay = tz.TZDateTime(
-      location,
-      localNow.year,
-      localNow.month,
-      localNow.day - 6,
-    );
-    final nextDay = tz.TZDateTime(
-      location,
-      localNow.year,
-      localNow.month,
-      localNow.day + 1,
-    );
-    final rows = await database
-        .customSelect(
-          '$_historyCtes'
-          ' SELECT m.* FROM missions m $_historyJoins'
-          ' WHERE (er.actual_start IS NOT NULL AND er.actual_start >= ? AND er.actual_start < ?)'
-          '    OR (eb.has_retro_end = 1 AND ls.scheduled_date IS NOT NULL'
-          '        AND ls.scheduled_date BETWEEN ? AND ?)'
-          '    OR (last_event.occurred_at >= ? AND last_event.occurred_at < ?)'
-          '    OR (stop_event.occurred_at >= ? AND stop_event.occurred_at < ?)',
-          variables: [
-            Variable.withInt(firstDay.millisecondsSinceEpoch),
-            Variable.withInt(nextDay.millisecondsSinceEpoch),
-            Variable.withString(calendarDate(firstDay)),
-            Variable.withString(calendarDate(localNow)),
-            Variable.withInt(firstDay.millisecondsSinceEpoch),
-            Variable.withInt(nextDay.millisecondsSinceEpoch),
-            Variable.withInt(firstDay.millisecondsSinceEpoch),
-            Variable.withInt(nextDay.millisecondsSinceEpoch),
-          ],
-          readsFrom: {
-            database.missions,
-            database.executionEvents,
-            database.userExecutionReports,
-            database.missionScheduleRevisions,
-          },
-        )
-        .get();
-    return _factsForRows(
-      rows.map((row) => database.missions.map(row.data)).toList(),
-    );
-  });
-
-  /// 轻量事实装配：按 200 个编号分块，避免变量上限与全量详情。
-  Future<List<MissionHistoryFacts>> _factsForRows(List<MissionRow> rows) async {
-    final result = <MissionHistoryFacts>[];
-    for (final page in _pages(rows)) {
-      final ids = page.map((row) => row.id).toList();
-      final scheduleByMission = {
+  Future<MissionStatistics> findActivitySummary(
+    DateTime now,
+  ) => database.transaction(() async {
+    final summary = MissionActivitySummary(now);
+    String? after;
+    // 按主键续读，避免把全部历史、材料或记录正文留在内存。
+    const limit = 200;
+    while (true) {
+      final rows = await database
+          .customSelect(
+            'SELECT m.id, m.title FROM missions m WHERE '
+            '${after == null ? "" : "m.id > ? AND "}'
+            "EXISTS (SELECT 1 FROM execution_events e WHERE e.mission_id = m.id AND e.type = 'END') "
+            'ORDER BY m.id LIMIT $limit',
+            variables: [if (after != null) Variable.withString(after)],
+          )
+          .get();
+      if (rows.isEmpty) break;
+      final ids = rows.map((row) => row.read<String>('id')).toList();
+      final schedules = {
         for (final row in await _latestSchedules(ids)) row.missionId: row,
       };
       final events = await _eventsByMission(ids);
       final reports = await _reportsByMission(ids);
-      for (final row in page) {
-        final scheduleRow = scheduleByMission[row.id];
-        if (scheduleRow == null) throw const FormatException('任务缺少排期');
-        result.add(
-          MissionHistoryFacts(
-            mission: missionFromRow(row),
-            schedule: scheduleFromRow(scheduleRow),
-            events: events[row.id] ?? const [],
-            userReports: reports[row.id] ?? const [],
-          ),
+      for (final row in rows) {
+        final id = row.read<String>('id');
+        final schedule = schedules[id];
+        if (schedule == null) throw const FormatException('任务缺少排期');
+        summary.add(
+          id,
+          row.read<String>('title'),
+          scheduleFromRow(schedule),
+          events[id]!,
+          reports[id] ?? const [],
         );
       }
+      if (rows.length < limit) break;
+      after = ids.last;
     }
-    return result;
-  }
+    return summary.finish();
+  });
 
   /// 先用必要事实缩小候选，再以完整详情和唯一阶段推演确认待补状态。
   @override

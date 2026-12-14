@@ -7,6 +7,7 @@ import 'execution_event_rules.dart';
 
 /// 未被后续报告替代的用户报告；读取顺序与仓储查询顺序一致。
 UserExecutionReport? effectiveUserReportOf(List<UserExecutionReport> reports) {
+  if (reports.isEmpty) return null;
   final replaced = reports
       .map((report) => report.supersedesId)
       .whereType<String>()
@@ -25,142 +26,117 @@ ExecutionEvent? completionReportOf(List<ExecutionEvent> events) {
   return null;
 }
 
-bool endReportedCompletedOf(List<ExecutionEvent> events) =>
-    completionReportOf(events) != null;
-
-/// 历史展示日期：有效报告的发生日期；补记 END 取原计划日期；
-/// 其余取 STOP 或最后事件在设备本地时区的日期。
+/// 历史展示按报告日期、补记计划日、设备本地执行日依次取值。
 String? effectiveOccurrenceDateOf({
   required MissionScheduleRevision schedule,
   required List<ExecutionEvent> events,
-  required List<UserExecutionReport> userReports,
+  required UserExecutionReport? report,
 }) {
-  final report = effectiveUserReportOf(userReports);
   if (report != null) return report.occurrenceDate;
-  if (events.isEmpty ||
-      !events.any((event) => event.type == ExecutionEventType.end)) {
-    return null;
-  }
-  // 补记的 END 记录的是补报时刻，实际发生日期取原计划日期。
-  if (events.any(
-    (event) => event.type == ExecutionEventType.end && event.isRetrospective,
-  )) {
-    return schedule.scheduledDate;
-  }
-  final instant =
-      events
-          .where((event) => event.type == ExecutionEventType.stop)
-          .firstOrNull
-          ?.occurredAt ??
-      events.last.occurredAt;
-  final local = instant.toLocal();
-  return calendarDate(local);
+  final end = events.lastOrNull;
+  if (end == null || end.type != ExecutionEventType.end) return null;
+  if (end.isRetrospective) return schedule.scheduledDate;
+  return calendarDate(_executionInstant(events).toLocal());
 }
 
-/// 累计统计：与原先页面逐条累计的口径一致，只统计以 END 收尾的已结束任务。
-MissionStatistics summarizeFinishedMissions(List<MissionHistoryFacts> facts) {
-  var ended = 0;
-  var focus = Duration.zero;
-  var reported = Duration.zero;
-  for (final item in facts) {
-    if (!item.lastEventEnded) continue;
-    ended++;
-    reported +=
-        effectiveUserReportOf(item.userReports)?.duration ?? Duration.zero;
-    focus += calculateExecutionTimes(
-      item.events,
-      item.events.last.occurredAt,
-      schedule: item.schedule,
-    ).focus;
-  }
-  return MissionStatistics(
-    endedCount: ended,
-    focusMinutes: focus.inMinutes,
-    reportedMinutes: reported.inMinutes,
-  );
-}
+DateTime _executionInstant(List<ExecutionEvent> events) =>
+    events
+        .where((e) => e.type == ExecutionEventType.stop)
+        .firstOrNull
+        ?.occurredAt ??
+    events.last.occurredAt;
 
-/// 近七个上海日历日的结束次数与应用 Focus；补记与自报日期口径保持不变。
-MissionActivityWeek summarizeActivityWeek(
-  List<MissionHistoryFacts> facts, {
-  required DateTime now,
-}) {
-  final location = tz.getLocation(defaultScheduleTimeZone);
-  final localNow = tz.TZDateTime.from(now, location);
-  final today = DateTime.utc(localNow.year, localNow.month, localNow.day);
-  final firstDay = today.subtract(const Duration(days: 6));
-  final focusSeconds = <String, int>{};
-  final endedCounts = <String, int>{};
-
-  for (final item in facts) {
-    final end = item.lastEnd;
-    if (end == null) continue;
-
-    final date = missionActivityDate(item, end, location);
-    if (date.isBefore(firstDay) || date.isAfter(today)) continue;
-
-    final dateKey = calendarDate(date);
-    final focus = calculateExecutionTimes(
-      item.events,
-      end.occurredAt,
-      schedule: item.schedule,
-    ).focus;
-    focusSeconds.update(
-      dateKey,
-      (value) => value + focus.inSeconds,
-      ifAbsent: () => focus.inSeconds,
-    );
-    endedCounts.update(dateKey, (value) => value + 1, ifAbsent: () => 1);
+/// 分批消费同一历史快照，只保留七天的计数和最近三条记录。
+class MissionActivitySummary {
+  MissionActivitySummary(DateTime now) {
+    _firstDay = _day(now).subtract(const Duration(days: 6));
   }
 
-  final days = <MissionActivityDay>[];
-  var totalFocusSeconds = 0;
-  var activeDays = 0;
-  for (var offset = 0; offset < 7; offset++) {
-    final date = firstDay.add(Duration(days: offset));
-    final dateKey = calendarDate(date);
-    final seconds = focusSeconds[dateKey] ?? 0;
-    final endedCount = endedCounts[dateKey] ?? 0;
-    totalFocusSeconds += seconds;
-    if (endedCount > 0) activeDays++;
-    days.add(
-      MissionActivityDay(
-        date: date,
-        focusMinutes: seconds ~/ 60,
-        endedCount: endedCount,
-      ),
-    );
-  }
+  final _zone = tz.getLocation(defaultScheduleTimeZone);
+  late final DateTime _firstDay;
+  final _seconds = List.filled(7, 0);
+  final _counts = List.filled(7, 0);
+  final _recent = <RecentMission>[];
+  var _ended = 0;
+  var _focus = Duration.zero;
+  var _reported = Duration.zero;
 
-  return MissionActivityWeek(
-    days: List.unmodifiable(days),
-    totalFocusMinutes: totalFocusSeconds ~/ 60,
-    activeDays: activeDays,
-  );
-}
-
-/// 一次结束事实在活跃周中的上海日历日；数据层筛选必须覆盖同一口径。
-DateTime missionActivityDate(
-  MissionHistoryFacts item,
-  ExecutionEvent end,
-  tz.Location location,
-) {
-  final report = effectiveUserReportOf(item.userReports);
-  if (report != null && report.actualStart != null) {
-    final local = tz.TZDateTime.from(report.actualStart!, location);
+  DateTime _day(DateTime instant) {
+    final local = tz.TZDateTime.from(instant, _zone);
     return DateTime.utc(local.year, local.month, local.day);
   }
-  if (end.isRetrospective) return _parseDate(item.schedule.scheduledDate);
 
-  final stop = item.events
-      .where((event) => event.type == ExecutionEventType.stop)
-      .firstOrNull;
-  final instant = stop?.occurredAt ?? end.occurredAt;
-  final local = tz.TZDateTime.from(instant, location);
-  return DateTime.utc(local.year, local.month, local.day);
-}
+  void add(
+    String id,
+    String title,
+    MissionScheduleRevision schedule,
+    List<ExecutionEvent> events,
+    List<UserExecutionReport> reports,
+  ) {
+    final end = events.last;
+    if (end.type != ExecutionEventType.end) return;
+    final report = effectiveUserReportOf(reports);
+    final focus = calculateExecutionTimes(
+      events,
+      end.occurredAt,
+      schedule: schedule,
+    ).focus;
+    _ended++;
+    _focus += focus;
+    _reported += report?.duration ?? Duration.zero;
 
-DateTime _parseDate(String value) {
-  final fields = value.split('-').map(int.parse).toList(growable: false);
-  return DateTime.utc(fields[0], fields[1], fields[2]);
+    // 周活跃按上海日历日计，用户只报日期时沿用原执行事实。
+    final start = report?.actualStart;
+    final day = start != null
+        ? _day(start)
+        : end.isRetrospective
+        ? validateScheduledDate(schedule.scheduledDate)
+        : _day(_executionInstant(events));
+    final index = day.difference(_firstDay).inDays;
+    if (index >= 0 && index < 7) {
+      _seconds[index] += focus.inSeconds;
+      _counts[index]++;
+    }
+
+    // 与历史分页的日期降序、结束时间降序、编号升序一致。
+    final date = effectiveOccurrenceDateOf(
+      schedule: schedule,
+      events: events,
+      report: report,
+    )!;
+    final position = _recent.indexWhere((item) {
+      if (date != item.date) return date.compareTo(item.date) > 0;
+      final order = end.occurredAt.compareTo(item.endedAt);
+      return order != 0 ? order > 0 : id.compareTo(item.id) < 0;
+    });
+    if (position < 0 && _recent.length == 3) return;
+    _recent.insert(position < 0 ? _recent.length : position, (
+      id: id,
+      title: title,
+      date: date,
+      endedAt: end.occurredAt,
+      focusMinutes: focus.inMinutes,
+    ));
+    if (_recent.length > 3) _recent.removeLast();
+  }
+
+  MissionStatistics finish() => (
+    endedCount: _ended,
+    focusMinutes: _focus.inMinutes,
+    reportedMinutes: _reported.inMinutes,
+    recent: List.unmodifiable(_recent),
+    week: MissionActivityWeek(
+      days: List.generate(
+        7,
+        (i) => MissionActivityDay(
+          date: _firstDay.add(Duration(days: i)),
+          focusMinutes: _seconds[i] ~/ 60,
+          endedCount: _counts[i],
+        ),
+        growable: false,
+      ),
+      totalFocusMinutes: _seconds.reduce((a, b) => a + b) ~/ 60,
+      activeDays: _counts.where((count) => count > 0).length,
+    ),
+  );
 }

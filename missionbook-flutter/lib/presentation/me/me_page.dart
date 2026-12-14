@@ -15,7 +15,6 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/app_usage.dart';
 import '../widgets/usage_chart.dart';
-import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/goal_entities.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../goals/detail/goal_detail_page.dart';
@@ -52,20 +51,10 @@ String activityDurationLabel(int minutes) {
   return '$hours 小时 $remainder 分钟';
 }
 
-String activityRecordDateLabel(MissionDetail mission) {
-  final value =
-      mission.effectiveOccurrenceDate ?? mission.schedule.scheduledDate;
+String activityRecordDateLabel(String value) {
   final fields = value.split('-');
   if (fields.length != 3) return value;
   return '${int.parse(fields[1])}/${int.parse(fields[2])}';
-}
-
-int activityFocusMinutes(MissionDetail mission) {
-  final end = mission.events
-      .where((event) => event.type == ExecutionEventType.end)
-      .lastOrNull;
-  if (end == null) return 0;
-  return mission.timesAt(end.occurredAt).focus.inMinutes;
 }
 
 /// 个人页读取本机资料与真实记录；权限、提醒和备份集中到右上角设置。
@@ -102,17 +91,14 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   LocalProfile? _profile;
   String? _profileError;
   String? _statsError;
-  ({int goals, int ended, int minutes})? _stats;
-  List<Goal> _activeGoals = const [];
-  List<MissionDetail> _recentRecords = const [];
-  var _activityWeek = const MissionActivityWeek.empty();
+  MissionStatistics? _stats;
+  List<Goal>? _activeGoals;
   StreamSubscription<void>? _missionChanges;
   StreamSubscription<void>? _goalChanges;
-  int _statsGeneration = 0;
-  int _reportedMinutes = 0;
+  Future<List<Goal>>? _goalsRequest;
+  Future<MissionStatistics>? _historyRequest;
   bool _editing = false;
   bool _openingStandalonePage = false;
-  bool _refreshStatsWhenActive = false;
   Future<AppUsageResult?>? _usageToday;
 
   @override
@@ -128,8 +114,12 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   }
 
   void _listenStatsChanges() {
-    _missionChanges = widget.missions.changes.listen((_) => _refreshStats());
-    _goalChanges = widget.goals.changes.listen((_) => _refreshStats());
+    _missionChanges = widget.missions.changes.listen(
+      (_) => _refreshStats(goals: false),
+    );
+    _goalChanges = widget.goals.changes.listen(
+      (_) => _refreshStats(missions: false),
+    );
   }
 
   @override
@@ -142,17 +132,16 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       unawaited(_missionChanges?.cancel());
       unawaited(_goalChanges?.cancel());
       _listenStatsChanges();
-      _refreshStatsWhenActive = true;
+      _stats = null;
+      _activeGoals = null;
+      _statsError = null;
     }
-    if (oldWidget.active != widget.active) {
+    if (servicesChanged || oldWidget.active != widget.active) {
+      _goalsRequest = null;
+      _historyRequest = null;
       if (widget.active) {
         _loadUsage();
-        if (_refreshStatsWhenActive || servicesChanged) {
-          unawaited(_refreshStats());
-        }
-      } else {
-        _statsGeneration++;
-        _refreshStatsWhenActive = true;
+        unawaited(_refreshStats());
       }
     }
   }
@@ -178,47 +167,28 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _refreshStats() async {
-    if (!widget.active) {
-      _refreshStatsWhenActive = true;
-      return;
-    }
-    _refreshStatsWhenActive = false;
-    final generation = ++_statsGeneration;
+  // 目标和任务分别失效；两份结果都属于当前页面时才一起显示。
+  Future<void> _refreshStats({bool goals = true, bool missions = true}) async {
+    if (!widget.active) return;
+    if (goals || _statsError != null) _goalsRequest = null;
+    if (missions || _statsError != null) _historyRequest = null;
+    final goalsRequest = _goalsRequest ??= widget.goals.reader.findGoals();
+    final historyRequest = _historyRequest ??= widget.missions.reader
+        .findActivitySummary(widget.clock());
+    bool current() =>
+        mounted &&
+        goalsRequest == _goalsRequest &&
+        historyRequest == _historyRequest;
     try {
-      final goals = await widget.goals.reader.findGoals();
-      final stats = await widget.missions.findFinishedStatistics();
-      final activityWeek = await widget.missions.findActivityWeek(
-        now: widget.clock(),
-      );
-      final recent = await widget.missions.reader.findFinishedPage(limit: 3);
-      if (!mounted || generation != _statsGeneration) return;
-      final activeGoals = goals
-          .where((goal) => goal.status == GoalStatus.active)
-          .toList();
+      final (all, stats) = await (goalsRequest, historyRequest).wait;
+      if (!current()) return;
       setState(() {
-        _activeGoals = activeGoals.take(3).toList();
-        _recentRecords = recent.items
-            .where(
-              (mission) =>
-                  mission.events.isNotEmpty &&
-                  mission.events.last.type == ExecutionEventType.end,
-            )
-            .take(3)
-            .toList();
-        _reportedMinutes = stats.reportedMinutes;
-        _activityWeek = activityWeek;
-        _stats = (
-          goals: activeGoals.length,
-          ended: stats.endedCount,
-          minutes: stats.focusMinutes,
-        );
+        _activeGoals = all.where((g) => g.status == GoalStatus.active).toList();
+        _stats = stats;
         _statsError = null;
       });
     } catch (_) {
-      if (mounted && generation == _statsGeneration) {
-        setState(() => _statsError = '记录暂时无法读取，请重试');
-      }
+      if (current()) setState(() => _statsError = '记录暂时无法读取，请重试');
     }
   }
 
@@ -261,10 +231,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     } finally {
       // 上面的 await 等待页面关闭，不能用它锁住仍可操作的左栏入口。
       if (standalone) _openingStandalonePage = false;
-      if (mounted) {
-        unawaited(_refreshStats());
-        _loadUsage();
-      }
+      if (mounted && widget.active) _loadUsage();
     }
   }
 
@@ -298,11 +265,27 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     ),
   );
 
-  Future<void> _openRecord(MissionDetail detail) => _openPage(
-    label: '执行记录',
-    builder: (_) =>
-        MissionRecordWorkspace(detail: detail, service: widget.missions),
-  );
+  Future<void> _openRecord(RecentMission record) async {
+    final service = widget.missions;
+    try {
+      final detail = await service.reader.findDetail(record.id);
+      if (!mounted || service != widget.missions) return;
+      if (detail != null && detail.effectiveOccurrenceDate != null) {
+        await _openPage(
+          label: '执行记录',
+          builder: (_) =>
+              MissionRecordWorkspace(detail: detail, service: service),
+        );
+        return;
+      }
+      unawaited(_refreshStats(goals: false));
+    } catch (_) {
+      if (!mounted || service != widget.missions) return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('执行记录暂时无法读取')));
+  }
 
   @override
   void dispose() {
@@ -349,18 +332,14 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
               children: [
                 _ActivityOverview(
                   stats: _statsError == null ? _stats : null,
-                  reportedMinutes: _reportedMinutes,
-                  week: _statsError == null && _stats != null
-                      ? _activityWeek
-                      : null,
-                  goals: _statsError == null ? _activeGoals : const [],
+                  goals: _statsError == null ? _activeGoals : null,
                   onOpenGoal: _openGoal,
                   onOpenActivityDay: _openActivityDay,
                   error: _statsError,
                   onRetry: _refreshStats,
                 ),
-                if (_statsError == null && _recentRecords.isNotEmpty)
-                  _RecentRecords(records: _recentRecords, onOpen: _openRecord),
+                if (_statsError == null && (_stats?.recent.isNotEmpty ?? false))
+                  _RecentRecords(records: _stats!.recent, onOpen: _openRecord),
                 if (widget.usage != null)
                   _AppUsageCard(
                     today: _usageToday,
@@ -533,8 +512,8 @@ class _ProfileCard extends StatelessWidget {
 
 class _RecentRecords extends StatelessWidget {
   const _RecentRecords({required this.records, required this.onOpen});
-  final List<MissionDetail> records;
-  final ValueChanged<MissionDetail> onOpen;
+  final List<RecentMission> records;
+  final ValueChanged<RecentMission> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -548,11 +527,11 @@ class _RecentRecords extends StatelessWidget {
           const SizedBox(height: AppMetrics.spaceSm),
           for (final record in records)
             ListTile(
-              key: ValueKey('profile-record-${record.mission.id}'),
+              key: ValueKey('profile-record-${record.id}'),
               contentPadding: EdgeInsets.zero,
-              title: Text(record.mission.title, style: text.titleSmall),
+              title: Text(record.title, style: text.titleSmall),
               subtitle: Text(
-                '${activityRecordDateLabel(record)} · Focus ${activityDurationLabel(activityFocusMinutes(record))}',
+                '${activityRecordDateLabel(record.date)} · Focus ${activityDurationLabel(record.focusMinutes)}',
                 style: text.bodySmall,
               ),
               trailing: const Icon(Icons.chevron_right),
@@ -568,18 +547,14 @@ class _RecentRecords extends StatelessWidget {
 class _ActivityOverview extends StatelessWidget {
   const _ActivityOverview({
     required this.stats,
-    this.reportedMinutes = 0,
-    required this.week,
     required this.goals,
     required this.onOpenGoal,
     required this.onOpenActivityDay,
     required this.error,
     required this.onRetry,
   });
-  final ({int goals, int ended, int minutes})? stats;
-  final int reportedMinutes;
-  final MissionActivityWeek? week;
-  final List<Goal> goals;
+  final MissionStatistics? stats;
+  final List<Goal>? goals;
   final ValueChanged<Goal> onOpenGoal;
   final ValueChanged<MissionActivityDay> onOpenActivityDay;
   final String? error;
@@ -588,6 +563,8 @@ class _ActivityOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final reportedMinutes = stats?.reportedMinutes ?? 0;
+    final week = stats?.week;
     return AppSectionCard(
       key: const Key('activity-overview'),
       child: Column(
@@ -607,19 +584,19 @@ class _ActivityOverview extends StatelessWidget {
               _ActivityStat(
                 icon: Icons.flag_outlined,
                 label: '目标',
-                value: stats?.goals,
+                value: goals?.length,
                 unit: '个',
               ),
               _ActivityStat(
                 icon: Icons.task_alt,
                 label: '已结束任务',
-                value: stats?.ended,
+                value: stats?.endedCount,
                 unit: '项',
               ),
               _ActivityStat(
                 icon: Icons.timelapse_rounded,
                 label: '累计专注',
-                value: stats?.minutes,
+                value: stats?.focusMinutes,
                 unit: '分钟',
               ),
             ],
@@ -636,9 +613,9 @@ class _ActivityOverview extends StatelessWidget {
             const SizedBox(height: AppMetrics.spaceLg),
             const Divider(height: 1),
             const SizedBox(height: AppMetrics.spaceMd),
-            _ActivityWeek(summary: week!, onOpenDay: onOpenActivityDay),
+            _ActivityWeek(summary: week, onOpenDay: onOpenActivityDay),
           ],
-          if (goals.isNotEmpty) ...[
+          if (goals?.isNotEmpty ?? false) ...[
             const SizedBox(height: AppMetrics.spaceXl),
             const Divider(height: 1),
             const SizedBox(height: AppMetrics.spaceLg),
@@ -648,7 +625,7 @@ class _ActivityOverview extends StatelessWidget {
               child: Text('目标路径', style: text.titleMedium),
             ),
             const SizedBox(height: AppMetrics.spaceSm),
-            for (final goal in goals)
+            for (final goal in goals!.take(3))
               ListTile(
                 key: ValueKey('profile-goal-${goal.id}'),
                 contentPadding: EdgeInsets.zero,

@@ -10,7 +10,6 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/repositories/repositories.dart';
-import '../../domain/rules/mission_history_summary_rules.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import '../attachments/attachment_coordinator.dart';
 
@@ -187,20 +186,6 @@ class MissionService {
   Future<List<MissionDetail>> findForGoalAndReconcile(String goalId) async {
     await reconcileEvidenceDeadlines();
     return _repository.findForGoal(goalId);
-  }
-
-  /// 累计统计只读取轻量事实并在应用层汇总；不装配完整详情、不触发维护写入。
-  Future<MissionStatistics> findFinishedStatistics() async {
-    return summarizeFinishedMissions(await _repository.findFinishedFacts());
-  }
-
-  /// 近七日活跃度单独读取；窗口筛选在仓储完成，汇总口径与历史一致。
-  Future<MissionActivityWeek> findActivityWeek({DateTime? now}) async {
-    final current = now ?? _clock();
-    return summarizeActivityWeek(
-      await _repository.findActivityWeekFacts(now: current),
-      now: current,
-    );
   }
 
   /// 自动执行也从本服务进入仓储；提交后通知各页面重读。

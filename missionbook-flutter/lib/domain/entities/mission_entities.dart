@@ -482,7 +482,7 @@ class MissionDetail implements ScheduledMission {
   late final String? effectiveOccurrenceDate = effectiveOccurrenceDateOf(
     schedule: schedule,
     events: events,
-    userReports: userReports,
+    report: effectiveUserReport,
   );
 
   // 默认只展示未被后续修正替代的材料；完整 evidence 保留供历史展开。
@@ -503,7 +503,10 @@ class MissionDetail implements ScheduledMission {
   int get lastSequence => events.isEmpty ? 0 : events.last.sequence;
 
   /// 由本次查询的排期和事件派生，当快照被替换时一并释放。
-  late final ExecutionTimes Function(DateTime) timesAt = executionTimeAt(events, schedule);
+  late final ExecutionTimes Function(DateTime) timesAt = executionTimeAt(
+    events,
+    schedule,
+  );
 
   /// 用户报告“已完成”的那条 END 事件；没有报告完成时为 null。
   ///
@@ -522,22 +525,21 @@ class MissionDetail implements ScheduledMission {
 }
 
 /// “我的”页累计统计：只由已结束任务的轻量事实汇总，不保存为可写派生状态。
-class MissionStatistics {
-  const MissionStatistics({
-    required this.endedCount,
-    required this.focusMinutes,
-    required this.reportedMinutes,
-  });
+typedef MissionStatistics = ({
+  int endedCount,
+  int focusMinutes,
+  int reportedMinutes,
+  MissionActivityWeek week,
+  List<RecentMission> recent,
+});
 
-  const MissionStatistics.empty()
-    : endedCount = 0,
-      focusMinutes = 0,
-      reportedMinutes = 0;
-
-  final int endedCount;
-  final int focusMinutes;
-  final int reportedMinutes;
-}
+typedef RecentMission = ({
+  String id,
+  String title,
+  String date,
+  DateTime endedAt,
+  int focusMinutes,
+});
 
 /// 历史或取消记录的一页；[total] 是同一筛选下的总数，用于页脚与“加载更多”边界。
 class MissionPageData {
@@ -602,30 +604,6 @@ class HistoricalCompletion {
   final List<MissionDetail> excluded;
 }
 
-/// 已结束任务的轻量事实：只含统计与历史摘要所需字段，
-/// 不加载执行方案、材料、失败记录或记录正文。
-class MissionHistoryFacts {
-  MissionHistoryFacts({
-    required this.mission,
-    required this.schedule,
-    List<ExecutionEvent> events = const [],
-    List<UserExecutionReport> userReports = const [],
-  }) : events = List.unmodifiable(events),
-       userReports = List.unmodifiable(userReports);
-
-  final Mission mission;
-  final MissionScheduleRevision schedule;
-  final List<ExecutionEvent> events;
-  final List<UserExecutionReport> userReports;
-
-  /// 最后一个 END 事件；时间线合法时即任务的结束事实。
-  ExecutionEvent? get lastEnd =>
-      events.where((event) => event.type == ExecutionEventType.end).lastOrNull;
-
-  bool get lastEventEnded =>
-      events.isNotEmpty && events.last.type == ExecutionEventType.end;
-}
-
 /// 近七个上海日历日的活跃汇总；日期使用 UTC 零点表示纯日期。
 class MissionActivityDay {
   const MissionActivityDay({
@@ -645,11 +623,6 @@ class MissionActivityWeek {
     required this.totalFocusMinutes,
     required this.activeDays,
   });
-
-  const MissionActivityWeek.empty()
-    : days = const [],
-      totalFocusMinutes = 0,
-      activeDays = 0;
 
   final List<MissionActivityDay> days;
   final int totalFocusMinutes;
