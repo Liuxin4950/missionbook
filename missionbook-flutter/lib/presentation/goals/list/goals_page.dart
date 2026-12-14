@@ -436,8 +436,6 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
       service: widget.service,
       missionService: widget.missionService,
       goal: goal,
-      goalId: goal.id,
-      goalTitle: goal.title,
       embedded: true,
       active: widget.active,
     ),

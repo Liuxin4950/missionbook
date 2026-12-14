@@ -297,8 +297,6 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                       service: widget.service,
                       missionService: widget.missionService,
                       goal: goal,
-                      goalId: goal.id,
-                      goalTitle: goal.title,
                     ),
                     const SizedBox(height: AppMetrics.spaceLg),
                     if (goal.description != null || goal.why != null)

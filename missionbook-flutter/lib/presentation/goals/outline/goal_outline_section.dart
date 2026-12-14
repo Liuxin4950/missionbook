@@ -28,21 +28,17 @@ class GoalOutlineSection extends StatefulWidget {
   const GoalOutlineSection({
     super.key,
     required this.service,
-    required this.goalId,
-    required this.goalTitle,
+    required this.goal,
     this.embedded = false,
     this.active = true,
     this.missionService,
-    this.goal,
   });
 
   final GoalService service;
-  final String goalId;
-  final String goalTitle;
+  final Goal goal;
   final bool embedded; // 放进列表白卡时为 true，不再叠加一层外卡片。
   final bool active;
   final MissionService? missionService;
-  final Goal? goal;
 
   @override
   State<GoalOutlineSection> createState() => GoalOutlineSectionState();
@@ -50,12 +46,13 @@ class GoalOutlineSection extends StatefulWidget {
 
 class GoalOutlineSectionState extends State<GoalOutlineSection>
     with WidgetsBindingObserver {
-  late Future<List<GoalNode>> _nodes;
-  List<GoalNode>? _lastNodes;
-  StreamSubscription<void>? _subscription; // 保存 listen 返回的订阅，以便页面关闭时停止监听。
+  late Future<_Outline> _nodes;
+  _Outline? _lastNodes;
+  StreamSubscription<void>? _subscription;
   StreamSubscription<void>? _missionSubscription;
-  Future<Map<String?, List<MissionDetail>>>? _missionsByNode;
-  final _directMissions = <String?, Future<List<MissionDetail>>>{};
+  Future<List<MissionDetail>>? _pendingMissions;
+  Map<String?, List<MissionDetail>>? _missions;
+  bool _missionsFailed = false;
   final _taskSections = <String, GlobalKey<GoalMissionsSectionState>>{};
 
   static const _windowThreshold = 60;
@@ -65,10 +62,8 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
   final _treeScrollVertical = ScrollController();
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: '目标节点搜索');
-  String _query = '';
   bool _showArchived = false;
   bool _busy = false;
-  bool _refreshWhenActive = false;
   String? _operationError;
   Future<void> addRootNode() => _edit(); // 目标进度行的加号复用此入口。
 
@@ -80,82 +75,83 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
   }
 
   void _listen() {
-    _directMissions.clear();
-    _missionsByNode = null;
-    _nodes = widget.active ? _load() : Future.value(_lastNodes ?? const []);
-    _refreshWhenActive = !widget.active;
+    _missions = null;
+    _pendingMissions = null;
+    _missionsFailed = false;
+    _nodes = widget.active ? _load() : Future.value(_Outline(const []));
     _subscription = widget.service.changes.listen((_) => _refresh());
     _missionSubscription = widget.missionService?.changes.listen(
-      (_) => _refresh(),
+      (_) => _loadMissions(),
     );
     _loadMissions();
   }
 
-  void _loadMissions() {
-    if (!widget.active) {
-      _refreshWhenActive = true;
-      _missionsByNode ??= Future.value(const {});
-      return;
+  Future<void> _loadMissions() async {
+    final service = widget.missionService;
+    if (!mounted || !widget.active || service == null) return;
+    final request = _pendingMissions = service.findForGoalAndReconcile(
+      widget.goal.id,
+    );
+    try {
+      final records = await request;
+      if (!mounted || request != _pendingMissions) return;
+      final groups = <String?, List<MissionDetail>>{};
+      for (final detail in records) {
+        (groups[detail.mission.goalNodeId] ??= []).add(detail);
+      }
+      for (final group in groups.values) {
+        group.sort(compareGoalMissions);
+      }
+      setState(() {
+        _missions = groups;
+        _missionsFailed = false;
+      });
+    } catch (_) {
+      if (mounted && request == _pendingMissions) {
+        setState(() => _missionsFailed = true);
+      }
     }
-    _directMissions.clear();
-    _missionsByNode = widget.missionService
-        ?.findForGoalAndReconcile(widget.goalId)
-        .then((records) {
-          final groups = <String?, List<MissionDetail>>{};
-          for (final detail in records) {
-            (groups[detail.mission.goalNodeId] ??= []).add(detail);
-          }
-          return groups;
-        });
-    _missionsByNode?.ignore();
   }
 
-  Future<List<GoalNode>> _load() {
-    final result = widget.service.reader.findNodes(widget.goalId);
-    result.ignore(); // 错误留给 FutureBuilder 展示，隐藏期间也不产生未处理异常。
+  Future<_Outline> _load() {
+    final result = widget.service.reader
+        .findNodes(widget.goal.id)
+        .then(_Outline.new);
+    result.ignore(); // 节点树尚未挂载时也由 FutureBuilder 接手错误。
     return result;
   }
 
   void _refresh() {
-    if (!mounted) return;
-    if (!widget.active) {
-      _refreshWhenActive = true;
-      return;
-    }
-    _refreshWhenActive = false;
-    setState(() {
-      _nodes = _load(); // 换成最新查询，但保留 _collapsed 中的展开选择。
-      _loadMissions();
-    });
+    if (mounted && widget.active) setState(() => _nodes = _load());
   }
 
   @override
   void didUpdateWidget(covariant GoalOutlineSection oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.service != widget.service ||
-        oldWidget.goalId != widget.goalId ||
+        oldWidget.goal.id != widget.goal.id ||
         oldWidget.missionService != widget.missionService) {
       unawaited(_subscription?.cancel());
       unawaited(_missionSubscription?.cancel());
       _collapsed.clear();
-      _query = '';
+      _showArchived = false;
+      _operationError = null;
       _searchController.clear();
       _lastNodes = null;
       _taskSections.clear();
       _listen();
-    }
-    if (oldWidget.active != widget.active) {
-      if (widget.active) {
-        if (_refreshWhenActive) _refresh();
-      } else {
-        _refreshWhenActive = true;
-      }
+    } else if (widget.active && !oldWidget.active) {
+      _refresh();
+      _loadMissions();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.active) _refresh();
+    if (state == AppLifecycleState.resumed && widget.active) {
+      _refresh();
+      _loadMissions();
+    }
   }
 
   Future<void> _edit({GoalNode? node, GoalNode? parent}) async {
@@ -164,24 +160,25 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
       _busy = true;
       _operationError = null;
     });
+    final goalId = widget.goal.id;
     try {
       final saved = await GoalNodeEditor.show(
         context: context,
         service: widget.service,
-        goalId: widget.goalId,
-        contextTitle: parent?.title ?? widget.goalTitle,
+        goalId: widget.goal.id,
+        contextTitle: parent?.title ?? widget.goal.title,
         parentNodeId: parent?.id,
         node: node,
       );
-      if (mounted && saved) {
+      if (!mounted || goalId != widget.goal.id) return;
+      if (saved) {
         _showArchived = false; // 从已归档区添加节点后，切回当前路径，让新节点立即可见。
         if (parent != null) _collapsed.remove(parent.id);
+      } else {
+        _refresh(); // 编辑框关闭时结果可能未确认。保存成功则由服务通知刷新。
       }
     } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-        _refresh(); // 即使用户离开了结果未确认的编辑框，也重新查询是否已经保存。
-      }
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -194,8 +191,8 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
       _busy = true;
       _operationError = null;
     });
+    final goalId = widget.goal.id;
     try {
-      if (!mounted) return;
       if (archive != null) {
         final confirmed = await AppConfirmDialog.show(
           context: context,
@@ -204,22 +201,18 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
           cancelText: '保留节点',
           confirmText: '归档',
         );
-        if (!confirmed || !mounted) return;
+        if (!confirmed || !mounted || goalId != widget.goal.id) return;
       }
       await operation(); // 回调由节点菜单提供，实际保存仍交给 GoalService 和仓储。
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _operationError = error is StateError
-              ? '${error.message}。已重新读取路径，请确认后再操作。'
-              : '暂未确认操作结果，已重新读取路径，请以最新位置为准。';
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _busy = false);
+      if (mounted && widget.goal.id == goalId) {
+        _operationError = error is StateError
+            ? '${error.message}。已重新读取路径，请确认后再操作。'
+            : '暂未确认操作结果，已重新读取路径，请以最新位置为准。';
         _refresh();
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -239,11 +232,13 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
   Widget build(BuildContext context) => Container(
     padding: EdgeInsets.zero,
     decoration: BoxDecoration(
-      color: widget.embedded ? context.appColors.card : context.appColors.background,
+      color: widget.embedded
+          ? context.appColors.card
+          : context.appColors.background,
       borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
     ),
-    child: FutureBuilder<List<GoalNode>>(
-      key: ValueKey(widget.goalId),
+    child: FutureBuilder<_Outline>(
+      key: ValueKey((widget.goal.id, widget.service)),
       future: _nodes,
       builder: (context, snapshot) {
         final theme = Theme.of(context);
@@ -264,71 +259,13 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
           );
         }
         if (snapshot.hasData) _lastNodes = snapshot.data;
-        final nodes = _lastNodes!;
-        final byId = {
-          for (final node in nodes) node.id: node,
-        }; // 把编号作为 key，节点对象作为值，方便查找父节点。
-        final active = nodes
-            .where((node) => node.archivedAt == null)
-            .toList(); // where 筛选未归档节点，toList 收集为列表。
-        final archived = nodes
-            .where((node) => node.archivedAt != null)
-            .toList();
+        final tree = _lastNodes!;
+        final archived = tree.archived;
         final showingArchive = _showArchived && archived.isNotEmpty;
-        final shown = showingArchive ? archived : active;
-        final roots = shown
-            .where(
-              (node) =>
-                  node.parentNodeId == null ||
-                  (showingArchive &&
-                      byId[node.parentNodeId]?.archivedAt == null),
-            )
-            .toList();
-        final children = <String?, List<GoalNode>>{};
-        final siblingsByParent = <String?, List<GoalNode>>{};
-        final activePositions = <String, int>{};
-        final activeCounts = <String?, int>{};
-        for (final node in nodes) {
-          (siblingsByParent[node.parentNodeId] ??= []).add(node);
-          if (node.archivedAt == null) {
-            activePositions[node.id] = activeCounts[node.parentNodeId] ?? 0;
-            activeCounts.update(
-              node.parentNodeId,
-              (count) => count + 1,
-              ifAbsent: () => 1,
-            );
-          }
-        }
-        for (final node in shown) {
-          (children[node.parentNodeId] ??= []).add(
-            node,
-          ); // 这个父节点还没有孩子列表时先创建，再把当前节点加入。
-        }
-        Set<String>? included;
-        final query = _query.trim().toLowerCase();
-        if (query.isNotEmpty) {
-          included = <String>{};
-          for (final node in shown) {
-            if (!node.title.toLowerCase().contains(query) &&
-                !(node.description?.toLowerCase().contains(query) ?? false)) {
-              continue;
-            }
-            GoalNode? ancestor = node;
-            while (ancestor != null && included.add(ancestor.id)) {
-              ancestor = byId[ancestor.parentNodeId];
-            }
-          }
-        }
-        final entries = _visibleEntries(roots, children, included: included);
-        final matchingIds = included;
-        final visibleChildren = matchingIds == null
-            ? children
-            : {
-                for (final group in children.entries)
-                  group.key: group.value
-                      .where((node) => matchingIds.contains(node.id))
-                      .toList(),
-              };
+        final shown = showingArchive ? archived : tree.active;
+        final query = _searchController.text.trim().toLowerCase();
+        final children = tree.visibleChildren(shown, query);
+        final entries = _visibleEntries(children);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -337,7 +274,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                 onPressed: _refresh,
                 child: const Text('路径刷新失败，保留当前工作区，点击重试'),
               ),
-            if (shown.length > 6 || _query.isNotEmpty)
+            if (shown.length > 6 || _searchController.text.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
                 child: ListenableBuilder(
@@ -374,7 +311,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                         textAlignVertical: TextAlignVertical.center,
                         textInputAction: TextInputAction.search,
                         onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                        onChanged: (value) => setState(() => _query = value),
+                        onChanged: (_) => setState(() {}),
                         decoration: InputDecoration(
                           hintText: '搜索节点',
                           filled: false,
@@ -399,13 +336,12 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                             Icons.search_rounded,
                             size: AppMetrics.iconSm,
                           ),
-                          suffixIcon: _query.isEmpty
+                          suffixIcon: _searchController.text.isEmpty
                               ? null
                               : IconButton(
                                   tooltip: '清除节点搜索',
                                   onPressed: () => setState(() {
                                     _searchController.clear();
-                                    _query = '';
                                   }),
                                   icon: const Icon(
                                     Icons.close_rounded,
@@ -478,20 +414,11 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                 );
                 Widget rowAt(int index) {
                   final entry = entries[index];
-                  return _nodeRow(
-                    entry,
-                    siblingsByParent[entry.node.parentNodeId] ?? const [],
-                    activePositions[entry.node.id] ?? -1,
-                    activeCounts[entry.node.parentNodeId] ?? 0,
-                    byId,
-                    visibleChildren,
-                    entry.node.archivedAt != null,
-                    step,
-                  );
+                  return _nodeRow(entry, tree, step);
                 }
 
                 final windowed = entries.length > _windowThreshold;
-                final tree = windowed
+                final content = windowed
                     ? SizedBox(
                         width: width,
                         height: (MediaQuery.sizeOf(context).height * .6)
@@ -520,9 +447,11 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              for (var index = 0;
-                                  index < entries.length;
-                                  index++)
+                              for (
+                                var index = 0;
+                                index < entries.length;
+                                index++
+                              )
                                 rowAt(index),
                             ],
                           ),
@@ -534,18 +463,17 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                   child: SingleChildScrollView(
                     controller: _treeScroll,
                     scrollDirection: Axis.horizontal,
-                    child: tree,
+                    child: content,
                   ),
                 );
               },
             ),
-            if (widget.missionService != null && widget.goal != null)
-              _missionsFor(null),
+            if (widget.missionService != null) _missionsFor(null),
             if (archived.isNotEmpty)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
-                  key: Key('node-show-archived-${widget.goalId}'),
+                  key: Key('node-show-archived-${widget.goal.id}'),
                   onPressed: _busy
                       ? null
                       : () => _switchArchive(!showingArchive),
@@ -570,19 +498,16 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
     ),
   );
 
-  Widget _nodeRow(
-    _OutlineEntry entry,
-    List<GoalNode> siblings,
-    int position,
-    int activeSiblingCount,
-    Map<String, GoalNode> byId,
-    Map<String?, List<GoalNode>> children,
-    bool archived,
-    double step,
-  ) {
+  Widget _nodeRow(_OutlineEntry entry, _Outline tree, double step) {
     final node = entry.node;
-    final hasChildren = (children[node.id] ?? []).isNotEmpty;
-    final searching = _query.trim().isNotEmpty;
+    final parent = tree.byId[node.parentNodeId];
+    final archived = node.archivedAt != null;
+    final hasChildren = entry.hasChildren;
+    final position = tree.position[node.id] ?? -1;
+    final canMoveDown =
+        position >= 0 &&
+        position + 1 < (tree.activeCounts[node.parentNodeId] ?? 0);
+    final searching = _searchController.text.trim().isNotEmpty;
     final collapsed = !searching && _collapsed.contains(node.id);
     final indent = entry.depth * step;
     Widget menuLabel(
@@ -636,11 +561,9 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                 PopupMenuItem(
                   value: _NodeAction.restore,
                   enabled:
-                      node.parentNodeId == null ||
-                      byId[node.parentNodeId]?.archivedAt == null,
+                      node.parentNodeId == null || parent?.archivedAt == null,
                   child: Text(
-                    node.parentNodeId != null &&
-                            byId[node.parentNodeId]?.archivedAt != null
+                    node.parentNodeId != null && parent?.archivedAt != null
                         ? '请先恢复父节点'
                         : '恢复节点及子节点',
                   ),
@@ -648,7 +571,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
               ]
             : [
                 if (widget.missionService != null &&
-                    widget.goal?.status == GoalStatus.active)
+                    widget.goal.status == GoalStatus.active)
                   PopupMenuItem(
                     key: Key('node-create-mission-menu-${node.id}'),
                     value: _NodeAction.createMission,
@@ -678,11 +601,11 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                 ),
                 PopupMenuItem(
                   value: _NodeAction.down,
-                  enabled: position >= 0 && position < activeSiblingCount - 1,
+                  enabled: canMoveDown,
                   child: menuLabel(
                     Icons.arrow_downward,
                     '下移',
-                    enabled: position >= 0 && position < activeSiblingCount - 1,
+                    enabled: canMoveDown,
                   ),
                 ),
                 const PopupMenuDivider(),
@@ -725,24 +648,15 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
             case _NodeAction.add:
               unawaited(_edit(parent: node));
             case _NodeAction.edit:
-              unawaited(_edit(node: node, parent: byId[node.parentNodeId]));
+              unawaited(_edit(node: node, parent: parent));
             case _NodeAction.up:
-              unawaited(
-                _run(
-                  () => widget.service.moveNode(
-                    node,
-                    siblings: siblings,
-                    upward: true,
-                  ),
-                ),
-              );
             case _NodeAction.down:
               unawaited(
                 _run(
                   () => widget.service.moveNode(
                     node,
-                    siblings: siblings,
-                    upward: false,
+                    siblings: tree.siblings[node.parentNodeId]!,
+                    upward: action == _NodeAction.up,
                   ),
                 ),
               );
@@ -788,7 +702,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
         : null;
     final annotation = [
       if (archived && node.parentNodeId != null)
-        '原位置 · ${byId[node.parentNodeId]?.title ?? widget.goalTitle}',
+        '原位置 · ${parent?.title ?? widget.goal.title}',
     ].join(' · ');
     return Padding(
       key: Key('node-row-${node.id}'),
@@ -819,7 +733,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
               borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
               onLongPress: archived || _busy
                   ? null
-                  : () => _edit(node: node, parent: byId[node.parentNodeId]),
+                  : () => _edit(node: node, parent: parent),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -827,7 +741,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                     padding: const EdgeInsets.symmetric(
                       vertical: _nodeRowPadding,
                     ),
-                    child: widget.missionService != null && widget.goal != null
+                    child: widget.missionService != null
                         ? _missionsFor(
                             node,
                             leading: treeToggle,
@@ -902,7 +816,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
   }
 
   Widget _nodeRecords(GoalNode node) =>
-      RelatedRecordsEntry(goalId: widget.goalId, nodeId: node.id);
+      RelatedRecordsEntry(goalId: widget.goal.id, nodeId: node.id);
 
   Widget _missionsFor(
     GoalNode? node, {
@@ -924,50 +838,40 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
       node?.id ?? 'goal-only',
       () => GlobalKey<GoalMissionsSectionState>(),
     ),
-    goal: widget.goal!,
+    goal: widget.goal,
     node: node,
     service: widget.missionService!,
-    missions: _directMissions.putIfAbsent(
-      node?.id,
-      () => _missionsByNode!.then((groups) => groups[node?.id] ?? []),
-    ),
-    directOnly: true,
-    onRefresh: _refresh,
+    missions: _missions == null ? null : _missions![node?.id] ?? const [],
+    failed: _missionsFailed,
+    onRefresh: _loadMissions,
   );
 
-  Future<void> _switchArchive(bool show) async {
+  void _switchArchive(bool show) {
     if (!mounted) return;
     setState(() {
       _showArchived = show;
-      _query = '';
       _searchController.clear();
     });
   }
 
-  List<_OutlineEntry> _visibleEntries(
-    List<GoalNode> roots,
-    Map<String?, List<GoalNode>> children, {
-    Set<String>? included,
-  }) {
-    final pending = <_OutlineEntry>[];
-    for (var index = roots.length - 1; index >= 0; index--) {
-      pending.add(_OutlineEntry(roots[index], const []));
-    }
+  List<_OutlineEntry> _visibleEntries(Map<String?, List<GoalNode>> children) {
+    final searching = _searchController.text.trim().isNotEmpty;
+    final pending = [
+      for (final root in (children[null] ?? const <GoalNode>[]).reversed)
+        _OutlineEntry(root, const [], children.containsKey(root.id)),
+    ];
     final result = <_OutlineEntry>[];
     while (pending.isNotEmpty) {
       final entry = pending.removeLast();
-      if (included != null && !included.contains(entry.node.id)) continue;
       result.add(entry);
-      if (included == null && _collapsed.contains(entry.node.id)) continue;
-      final group = (children[entry.node.id] ?? const <GoalNode>[])
-          .where((node) => included == null || included.contains(node.id))
-          .toList();
+      if (!searching && _collapsed.contains(entry.node.id)) continue;
+      final group = children[entry.node.id] ?? const <GoalNode>[];
       for (var index = group.length - 1; index >= 0; index--) {
         pending.add(
           _OutlineEntry(group[index], [
             ...entry.guides,
             index < group.length - 1,
-          ]),
+          ], children.containsKey(group[index].id)),
         );
       }
     }
@@ -987,8 +891,64 @@ enum _NodeAction {
   restore,
 }
 
+/// 只在节点查询返回时建立索引。排序必须包含归档项，搜索和折叠只影响展示。
+class _Outline {
+  _Outline(List<GoalNode> nodes) {
+    for (final node in nodes) {
+      byId[node.id] = node;
+      (siblings[node.parentNodeId] ??= []).add(node);
+      if (node.archivedAt != null) {
+        archived.add(node);
+      } else {
+        active.add(node);
+        final index = activeCounts[node.parentNodeId] ?? 0;
+        position[node.id] = index;
+        activeCounts[node.parentNodeId] = index + 1;
+      }
+    }
+  }
+
+  final byId = <String, GoalNode>{};
+  final siblings = <String?, List<GoalNode>>{};
+  final active = <GoalNode>[];
+  final archived = <GoalNode>[];
+  final position = <String, int>{};
+  final activeCounts = <String?, int>{};
+
+  Map<String?, List<GoalNode>> visibleChildren(
+    List<GoalNode> shown,
+    String query,
+  ) {
+    final included = <String>{};
+    if (query.isNotEmpty) {
+      for (final node in shown) {
+        if (!node.title.toLowerCase().contains(query) &&
+            !(node.description?.toLowerCase().contains(query) ?? false)) {
+          continue;
+        }
+        GoalNode? ancestor = node;
+        while (ancestor != null && included.add(ancestor.id)) {
+          ancestor = byId[ancestor.parentNodeId];
+        }
+      }
+    }
+    final children = <String?, List<GoalNode>>{};
+    for (final node in shown) {
+      if (query.isNotEmpty && !included.contains(node.id)) continue;
+      // 归档子树的父节点可能仍在当前路径，这种子树独立显示为根。
+      final parent =
+          node.archivedAt != null && byId[node.parentNodeId]?.archivedAt == null
+          ? null
+          : node.parentNodeId;
+      (children[parent] ??= []).add(node);
+    }
+    return children;
+  }
+}
+
 class _OutlineEntry {
-  const _OutlineEntry(this.node, this.guides);
+  const _OutlineEntry(this.node, this.guides, this.hasChildren);
+  final bool hasChildren;
   final GoalNode node;
   final List<bool> guides;
   int get depth => guides.length;
