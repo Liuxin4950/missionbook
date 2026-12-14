@@ -7,14 +7,6 @@ BackupManifestV3 _sample() => BackupManifestV3(
   schemaVersion: 21,
   schemaFingerprint: _fingerprint,
   exportedAt: DateTime.utc(2026, 12, 8),
-  scope: const BackupScope(
-    assistant: AssistantScope(
-      mode: AssistantScopeMode.folders,
-      folders: {'工作'},
-      includeReadableLog: false,
-    ),
-    development: DevelopmentScope(includeSettings: true),
-  ),
   sections: const [
     BackupSectionInfo(
       section: BackupSection.business,
@@ -94,10 +86,15 @@ void main() {
     expect(decoded.attachments, hasLength(1));
     expect(decoded.attachments.single.key, 'attachments/owner/id.png');
     expect(decoded.attachments.single.sha256, _fingerprint);
-    // 导出范围不写入包；解码时按实际分区重建开发开关。
-    expect(decoded.scope.development.includeSettings, isTrue);
-    expect(decoded.scope.development.includeSessionLogs, isTrue);
-    expect(decoded.scope.business, isTrue);
+    // 导出范围不写入包；解码后只按实际分区推导出资源类分区列表。
+    expect(
+      json['resources'],
+      unorderedEquals([
+        'developmentSettings',
+        'assistantSettings',
+        'localPreferences',
+      ]),
+    );
   });
 
   test('缺少结构指纹或版本不受支持时拒绝', () {
@@ -135,7 +132,6 @@ void main() {
       schemaVersion: 21,
       schemaFingerprint: _fingerprint,
       exportedAt: DateTime.utc(2026, 12, 8),
-      scope: const BackupScope(),
       sections: const [
         BackupSectionInfo(
           section: BackupSection.business,
@@ -168,7 +164,6 @@ void main() {
       schemaVersion: 21,
       schemaFingerprint: _fingerprint,
       exportedAt: DateTime.utc(2026, 12, 8),
-      scope: const BackupScope(),
       sections: const [
         BackupSectionInfo(
           section: BackupSection.business,

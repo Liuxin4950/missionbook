@@ -18,6 +18,7 @@ import 'package:mission_book/presentation/assistant/settings/assistant_model_set
 import 'package:mission_book/presentation/assistant/settings/assistant_provider_edit_page.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 class _GatedModel implements AgentModel {
   _GatedModel(this.gate);
@@ -44,7 +45,7 @@ void main() {
   setUp(() async {
     database = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(database));
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     store = MemoryAssistantSettingsStore();
   });
 

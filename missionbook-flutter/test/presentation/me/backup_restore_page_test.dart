@@ -17,6 +17,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/me/data_backup_page.dart';
 import '../../application/backup_restore_test.dart' show RestoreFiles;
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 /// 业务事务已提交后才失败；页面必须说明数据已恢复，不能说旧数据仍保留。
 class _CommittedFailureBackup implements BackupExporter, BackupRestorer {
@@ -40,15 +41,18 @@ class _CommittedFailureBackup implements BackupExporter, BackupRestorer {
       RestorePreview(
         exportedAt: DateTime(2026, 12, 7),
         formatVersion: 3,
-        sections: const [],
+        sections: const [
+          BackupSectionInfo(
+            section: BackupSection.business,
+            entry: 'database.json',
+          ),
+        ],
         rows: const {'missions': 1},
         currentRows: const {'missions': 1},
         attachmentCount: 0,
         attachmentBytes: 0,
         developmentSessionCount: 0,
         developmentArchiveBytes: 0,
-        replaceable: const {BackupSection.business},
-        kept: const {},
         warnings: const [],
       );
 
@@ -72,14 +76,16 @@ void main() {
     sourceMissions = MissionService(DriftMissionRepository(source));
     targetMissions = MissionService(DriftMissionRepository(target));
     for (var i = 0; i < 2; i++) {
-      await sourceMissions.create(
+      await createMissionForTest(
+        sourceMissions,
         title: '备份任务$i',
         scheduledDate: '2026-11-03',
         timeZone: 'Asia/Shanghai',
         plannedDurationMinutes: 10,
       );
     }
-    await targetMissions.create(
+    await createMissionForTest(
+      targetMissions,
       title: '当前任务',
       scheduledDate: '2026-11-03',
       timeZone: 'Asia/Shanghai',
@@ -172,20 +178,20 @@ void main() {
     await waitFor(tester, find.byKey(const Key('backup-confirm-import')));
     expect(find.textContaining('将替换：业务数据'), findsOneWidget);
     expect(find.textContaining('备份格式：v3 分区备份'), findsOneWidget);
-    expect(await targetMissions.findAllDetails(), hasLength(1));
+    expect(await targetMissions.reader.findAllDetails(), hasLength(1));
     await tap(tester, 'backup-confirm-import');
     await tester.pumpAndSettle();
     await tester.tap(find.text('保留当前数据'));
     await tester.pumpAndSettle();
     expect(commits, 0);
-    expect(await targetMissions.findAllDetails(), hasLength(1));
+    expect(await targetMissions.reader.findAllDetails(), hasLength(1));
     await tap(tester, 'backup-confirm-import');
     await tester.pumpAndSettle();
     await tester.tap(find.text('替换并恢复'));
     await tester.pump();
     await waitFor(tester, find.text('备份已恢复'));
     expect(commits, 1);
-    expect(await targetMissions.findAllDetails(), hasLength(2));
+    expect(await targetMissions.reader.findAllDetails(), hasLength(2));
     expect(tester.takeException(), isNull);
   });
   testWidgets('选择取消不修改数据；损坏备份不给恢复入口', (tester) async {
@@ -198,7 +204,7 @@ void main() {
     await mount(tester, pick: () async => Uint8List.fromList([1, 2, 3]));
     await tap(tester, 'backup-select-import');
     await waitFor(tester, find.text('缺少备份清单或数据库'));
-    expect(await targetMissions.findAllDetails(), hasLength(1));
+    expect(await targetMissions.reader.findAllDetails(), hasLength(1));
   });
   testWidgets('双倍字号可滚动核对范围，校验期间禁用重复点击与系统返回', (tester) async {
     final selection = Completer<Uint8List?>();

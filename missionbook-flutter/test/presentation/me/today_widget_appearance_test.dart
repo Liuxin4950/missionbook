@@ -7,7 +7,7 @@ import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/notifications/today_widget_bridge.dart';
 import 'package:mission_book/data/settings/today_widget_appearance.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
-import 'package:mission_book/presentation/me/today_widget_appearance_sheet.dart';
+import 'package:mission_book/presentation/me/widget_appearance_editor.dart';
 import 'package:mission_book/presentation/me/widget_previews.dart';
 import 'package:mission_book/presentation/widgets/detail_pane.dart';
 
@@ -659,7 +659,7 @@ void main() {
         find.byKey(const Key('today-widget-widgets-warning')),
         findsNothing,
       );
-      expect(find.text('已保存，尚未添加桌面小组件'), findsWidgets);
+      expect(find.text('已保存，尚未添加今日任务小组件'), findsWidgets);
     }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 
     testWidgets('保存失败保留草稿并显示服务端消息', (tester) async {
@@ -876,7 +876,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(_close));
       await tester.pumpAndSettle();
-      expect(find.text('放弃小组件外观修改？'), findsOneWidget);
+      expect(find.text('放弃今日任务小组件外观修改？'), findsOneWidget);
       await tester.tap(find.text('继续编辑'));
       await tester.pumpAndSettle();
       expect(find.byKey(_close), findsOneWidget);
@@ -899,7 +899,7 @@ void main() {
       await tapVisible(tester, find.byKey(_styleIndex));
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
-      expect(find.text('放弃小组件外观修改？'), findsOneWidget);
+      expect(find.text('放弃今日任务小组件外观修改？'), findsOneWidget);
       await tester.tap(find.text('继续编辑'));
       await tester.pumpAndSettle();
       expect(find.byKey(_close), findsOneWidget);
@@ -1039,7 +1039,8 @@ void main() {
           theme: AppTheme.light,
           home: Scaffold(
             body: SingleChildScrollView(
-              child: TodayWidgetPreviewPane(
+              child: DesktopPreviewPane(
+                keyPrefix: 'today-widget',
                 preview: preview,
                 sizeClass: TodayWidgetSizeClass.small,
                 loading: false,
@@ -1151,7 +1152,7 @@ void main() {
           body: Center(
             child: SizedBox(
               width: 400,
-              child: TodayWidgetPreviewCanvas(preview: preview),
+              child: DesktopPreviewCanvas(preview: preview),
             ),
           ),
         ),
@@ -1180,7 +1181,7 @@ void main() {
           body: Center(
             child: SizedBox(
               width: 400,
-              child: TodayWidgetPreviewCanvas(preview: preview),
+              child: DesktopPreviewCanvas(preview: preview),
             ),
           ),
         ),

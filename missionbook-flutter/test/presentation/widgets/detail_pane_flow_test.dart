@@ -34,6 +34,7 @@ import 'package:mission_book/presentation/goals/form/goal_form_page.dart';
 import 'package:mission_book/presentation/goals/form/goal_import_page.dart';
 import 'package:mission_book/domain/notifications/notification_models.dart';
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 /// Phase 2 验收闸口：右栏导航链（列表 → 详情 → 编辑 → 保存 → 返回）
 /// 在宽屏/窄屏两载体下业务结果一致，缩放迁移不丢页面。
@@ -47,12 +48,13 @@ void main() {
   setUp(() async {
     now = DateTime.utc(2026, 10, 25, 0);
     database = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     missions = MissionService(
       DriftMissionRepository(database, clock: () => now),
       clock: () => now,
     );
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '验收任务',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -131,7 +133,8 @@ void main() {
     }
 
     await finish(missionId);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '另一条最近行动',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -167,11 +170,16 @@ void main() {
     await tester.tap(find.text('离开').last);
     await tester.pumpAndSettle();
     expect(find.byType(GoalImportPage), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, '导入草稿');
+    // 导入工作区的粘贴入口默认收起，展开后再写草稿。
+    await tapKey(tester, 'goal-import-paste-toggle');
+    await tester.enterText(
+      find.byKey(const Key('goal-import-input')),
+      '导入草稿',
+    );
     await tester.tap(find.text('创建目标').first);
     await tester.pumpAndSettle();
     expect(find.text('离开目标导入？'), findsOneWidget);
-    await tester.tap(find.text('放弃草稿'));
+    await tester.tap(find.text('放弃输入'));
     await tester.pumpAndSettle();
     expect(find.byType(GoalFormPage), findsOneWidget);
   });
@@ -313,7 +321,7 @@ void main() {
     await tester.tap(find.text('离开'));
     await tester.pumpAndSettle();
     expect(find.byType(MissionRecordWorkspace), findsOneWidget);
-    expect((await goals.findById(goal.id))!.title, '有草稿的目标');
+    expect((await goals.reader.findById(goal.id))!.title, '有草稿的目标');
     final controller = tester
         .widget<DetailPaneHost>(find.byType(DetailPaneHost))
         .controller;
@@ -418,7 +426,8 @@ void main() {
   testWidgets('上海跨年仍按注入时钟查询今天，不使用宿主日期或UTC日期', (tester) async {
     // UTC 仍是上一年；页面必须展示上海已经进入的 2032-01-01。
     now = DateTime.utc(2031, 12, 31, 16, 5);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '跨年任务',
       scheduledDate: '2032-01-01',
       timeZone: 'Asia/Shanghai',
@@ -533,7 +542,8 @@ void main() {
   });
 
   testWidgets('左侧选择另一任务替换右栏，返回不再翻出旧任务', (tester) async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '第二任务',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -575,7 +585,8 @@ void main() {
         type: ExecutionEventType.pause,
       ),
     );
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '正在专注的第二项',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',

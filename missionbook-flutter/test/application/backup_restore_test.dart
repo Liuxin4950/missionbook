@@ -17,6 +17,7 @@ import 'package:mission_book/data/backup/backup_manifest.dart';
 
 import 'package:mission_book/data/local/database_schema_helpers.dart';
 import '../support/local_resources_fake.dart';
+import '../support/service_fixtures.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
@@ -164,7 +165,8 @@ void main() {
     sourceMissions = service(source, sourceFiles);
     targetMissions = service(target, targetFiles);
     for (var i = 0; i < 2; i++) {
-      await sourceMissions.create(
+      await createMissionForTest(
+        sourceMissions,
         title: '备份任务',
         location: i == 0 ? '二教 A203' : null,
         scheduledDate: '2026-11-02',
@@ -172,7 +174,7 @@ void main() {
         plannedDurationMinutes: 20,
       );
     }
-    missionId = (await sourceMissions.findAllDetails()).first.mission.id;
+    missionId = (await sourceMissions.reader.findAllDetails()).first.mission.id;
     await sourceFiles.writeNew(originalKey, imageBytes);
     final records = DriftRecordRepository(
       source,
@@ -202,7 +204,7 @@ void main() {
       result: UserReportedResult.completed,
     );
     await sourceMissions.applyMaintenance(
-      await sourceMissions.prepareMaintenance(
+      await sourceMissions.reader.prepareMaintenance(
         action: MissionMaintenanceAction.reset,
         ids: [missionId],
       ),
@@ -282,7 +284,8 @@ void main() {
       readAttachment: sourceFiles.read,
     ).create();
     await session.close();
-    await targetMissions.create(
+    await createMissionForTest(
+      targetMissions,
       title: '当前旧任务',
       scheduledDate: '2026-11-03',
       timeZone: 'Asia/Shanghai',
@@ -308,16 +311,18 @@ void main() {
     expect(preview.currentRows['missions'], 1);
     expect(preview.attachmentCount, 1);
     expect(
-      (await targetMissions.findAllDetails()).single.mission.title,
+      (await targetMissions.reader.findAllDetails()).single.mission.title,
       '当前旧任务',
     );
     await importer.restore(preview, {
       BackupSection.business,
       BackupSection.assistant,
     });
-    expect(await targetMissions.findAllDetails(), hasLength(2));
+    expect(await targetMissions.reader.findAllDetails(), hasLength(2));
     expect(
-      (await targetMissions.findAllDetails()).map((d) => d.mission.location),
+      (await targetMissions.reader.findAllDetails()).map(
+        (MissionDetail d) => d.mission.location,
+      ),
       unorderedEquals(['二教 A203', null]),
     );
     // 当前回执列名带数字，不能被 SQL 列名校验误拒绝。
@@ -397,7 +402,8 @@ void main() {
 
   test('校验后目标变化整批拒绝，新附件回收，保留当前数据', () async {
     final preview = await importer.prepareRestore(zip);
-    await targetMissions.create(
+    await createMissionForTest(
+      targetMissions,
       title: '校验后新增',
       scheduledDate: '2026-11-03',
       timeZone: 'Asia/Shanghai',
@@ -407,7 +413,7 @@ void main() {
         BackupSection.business,
         BackupSection.assistant,
       }), throwsStateError);
-    expect(await targetMissions.findAllDetails(), hasLength(2));
+    expect(await targetMissions.reader.findAllDetails(), hasLength(2));
     expect(targetFiles.values.keys, {originalKey});
   });
   test('附件写入失败不会替换当前数据库', () async {
@@ -418,7 +424,7 @@ void main() {
         BackupSection.assistant,
       }), throwsStateError);
     expect(
-      (await targetMissions.findAllDetails()).single.mission.title,
+      (await targetMissions.reader.findAllDetails()).single.mission.title,
       '当前旧任务',
     );
     expect(targetFiles.values.keys, {originalKey});
@@ -511,7 +517,7 @@ void main() {
       BackupSection.business,
       BackupSection.assistant,
     });
-    expect(await targetMissions.findAllDetails(), hasLength(2));
+    expect(await targetMissions.reader.findAllDetails(), hasLength(2));
     expect(await triggers(), beforeTriggers);
   });
 
@@ -564,7 +570,7 @@ void main() {
     );
     await expectLater(importer.prepareRestore(broken), throwsA(anything));
     expect(
-      (await targetMissions.findAllDetails()).single.mission.title,
+      (await targetMissions.reader.findAllDetails()).single.mission.title,
       '当前旧任务',
     );
     expect(targetFiles.values.keys, {originalKey});
@@ -599,7 +605,7 @@ void main() {
     ]) {
       await expectLater(importer.prepareRestore(invalid), throwsA(anything));
       expect(
-        (await targetMissions.findAllDetails()).single.mission.title,
+        (await targetMissions.reader.findAllDetails()).single.mission.title,
         '当前旧任务',
       );
     }
@@ -617,7 +623,7 @@ void main() {
       BackupSection.business,
       BackupSection.assistant,
     });
-    expect(await targetMissions.findAllDetails(), hasLength(2));
+    expect(await targetMissions.reader.findAllDetails(), hasLength(2));
     expect(
       await target
           .customSelect("SELECT name FROM sqlite_master WHERE name='evil'")
@@ -635,7 +641,7 @@ void main() {
       throwsA(isA<FormatException>()),
     );
     expect(
-      (await targetMissions.findAllDetails()).single.mission.title,
+      (await targetMissions.reader.findAllDetails()).single.mission.title,
       '当前旧任务',
     );
   });

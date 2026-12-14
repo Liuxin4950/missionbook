@@ -76,7 +76,6 @@ void main() {
     records = RecordService(
       DriftRecordRepository(db, clock: () => now),
       missions,
-      missions.attachments,
     );
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),

@@ -7,15 +7,18 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
+import 'package:mission_book/application/goals/goal_file_picker.dart';
+import 'package:mission_book/application/goals/goal_package_import_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/web/web_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
+import 'package:mission_book/data/goal_import/goal_import_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
+import 'package:mission_book/data/repositories/drift_goal_package_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_settings_page.dart';
 import 'package:mission_book/presentation/records/settings/memory_page.dart';
@@ -29,6 +32,7 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
@@ -42,6 +46,8 @@ void main() {
     // 使用隔离的内存库，设备上已有任务和用户凭据不参与验收。
     var now = DateTime.utc(2026, 10, 31, 8);
     final db = AppDatabase(executor: NativeDatabase.memory());
+    final goalImportStage =
+        GoalImportDatabase(executor: NativeDatabase.memory());
     final service = MissionService(
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
@@ -49,20 +55,26 @@ void main() {
     final records = RecordService(
       DriftRecordRepository(db, clock: () => now),
       service,
-      service.attachments,
     );
     final analysis = AnalysisService(
       store: DriftAnalysisStore(db),
       mainBusy: () => false,
       model: (p, {imageKey, mime, json = false}) async => '隔离的分析模型，不调用供应商',
     );
-    final memory = MemoryService(DriftMemoryRepository(db));
+    final memory = DriftMemoryRepository(db);
     final web = WebService(
       settings: _PreviewWebSettings(),
       quota: DriftSearchQuota(db),
       fetchClient: http.Client.new,
     );
-    final goals = GoalService(DriftGoalRepository(db));
+    final goals = GoalService(
+      DriftGoalRepository(db),
+      filePicker: _NoGoalFilePicker(),
+      packages: GoalPackageImportService(
+        stage: goalImportStage,
+        repository: DriftGoalPackageRepository(db),
+      ),
+    );
     final assistant = AssistantController(
       unifiedReader: DriftUnifiedReader(db),
       sessionStore: DriftSessionStore(db),
@@ -75,6 +87,7 @@ void main() {
       await goals.dispose();
       await analysis.dispose();
       await service.dispose();
+      await goalImportStage.close();
       await db.close();
     });
 
@@ -294,12 +307,13 @@ void main() {
     await mount(const MemoryPage());
     expect(find.text('还没有记忆'), findsOneWidget);
     await binding.takeScreenshot('06-diary-empty');
-    await memory.save({
+    await memory.saveMemory({
       'id': 'preview-memory',
       'content': '我喜欢安静地分步骤学习',
-      'kind': 'preference',
+      'layer': 'identity',
       'certainty': 'stated',
-      'source': '用户手动记录',
+      'sourceKind': 'user',
+      'topic': '学习偏好',
     }, userEdited: true);
     await mount(const MemoryPage());
     await binding.takeScreenshot('07-diary-entry');
@@ -345,6 +359,11 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+}
+
+class _NoGoalFilePicker implements GoalFilePicker {
+  @override
+  Future<GoalImportSource?> pickSource() async => null;
 }
 
 class _PreviewWebSettings implements WebSettingsStore {

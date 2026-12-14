@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mission_book/domain/calendar_date.dart';
 import 'package:mission_book/presentation/missions/all/timetable_layout.dart';
 import 'package:timezone/data/latest.dart' as tz;
 
@@ -22,7 +23,7 @@ void main() {
       now: DateTime.utc(2027),
       visible: (_) => true,
     );
-    expect(week.days.map((day) => timetableDateKey(day.date)), [
+    expect(week.days.map((day) => calendarDate(day.date)), [
       '2026-12-28',
       '2026-12-29',
       '2026-12-30',
@@ -80,26 +81,27 @@ void main() {
 
   test('重叠链合并入口，相邻时段分开，实际与计划重叠不冒充冲突', () {
     final day = DateTime.utc(2026, 10, 25);
-    final layout = TimetableDay.build([
+    final now = DateTime.utc(2026, 10, 25, 12);
+    final layout = TimetableDay.fromScheduled([
       planned('一', DateTime.utc(2026, 10, 25, 1), 60),
       planned('二', DateTime.utc(2026, 10, 25, 1, 30), 60),
       planned('三', DateTime.utc(2026, 10, 25, 2, 20), 40),
       planned('四', DateTime.utc(2026, 10, 25, 3), 30),
-    ], day);
+    ], day, now: now, minimumDisplayMinutes: 0);
     final blocks = weekTimetableBlocks(layout.slots);
     expect(blocks, hasLength(2));
     expect(blocks.first.slots.map((slot) => slot.id), ['一', '二', '三']);
     expect(blocks.first.start, 540);
     expect(blocks.first.end, 660);
     expect(blocks.first.hasConflict, isTrue);
-    final actual = TimetableDay.build([
+    final actual = TimetableDay.fromScheduled([
       planned('计划', DateTime.utc(2026, 10, 25, 1), 60),
       flexible(
         '实际',
         DateTime.utc(2026, 10, 25, 1, 30),
         DateTime.utc(2026, 10, 25, 2),
       ),
-    ], day);
+    ], day, now: now, minimumDisplayMinutes: 0);
     expect(weekTimetableBlocks(actual.slots).single.hasConflict, isFalse);
   });
 

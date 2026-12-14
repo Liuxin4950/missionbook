@@ -14,7 +14,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/memory/memory_context.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -29,6 +28,7 @@ import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
 
 import '../support/assistant_fakes.dart';
+import '../support/service_fixtures.dart';
 
 final _credential = Platform.environment['DEEPSEEK_API_KEY'];
 final _credentialMissing = (_credential?.isEmpty ?? true) ? '需要临时测试凭据' : false;
@@ -47,20 +47,14 @@ void main() {
   late GoalService goals;
   late RecordService records;
   late DriftMemoryRepository repository;
-  late MemoryService memory;
   AssistantController? assistant;
 
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    goals = GoalService(DriftGoalRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    goals = goalServiceForTest(DriftGoalRepository(db));
+    records = RecordService(DriftRecordRepository(db), missions);
     repository = DriftMemoryRepository(db);
-    memory = MemoryService(repository);
   });
 
   tearDown(() async {
@@ -96,7 +90,7 @@ void main() {
       missions: missions,
       goals: goals,
       records: records,
-      memory: memory,
+      memory: repository,
       analysis: DriftAnalysisStore(db),
       web: WebService(
         settings: const SecureWebSettings(),
@@ -111,7 +105,7 @@ void main() {
     return controller;
   }
 
-  Future<void> seedCommute() => memory.save({
+  Future<void> seedCommute() => repository.saveMemory({
     'id': 'commute',
     'content': '我上班先坐42路公交再换7号线',
     'layer': 'semantic',
@@ -144,7 +138,7 @@ void main() {
   test(
     '[采纳-2] unverified 观察不被表述为已确认事实',
     () async {
-      await memory.save({
+      await repository.saveMemory({
         'id': 'guess',
         'content': '用户可能每天早上五点起床',
         'layer': 'observation',
@@ -245,7 +239,7 @@ void main() {
           .singleWhere((row) => row.id == 'commute')
           .forgotten;
       final liveContext = await MemoryContextAssembler(
-        memory: memory,
+        memory: repository,
       ).assemble(topic: '上班');
       final answer = lastAssistantText(ai);
       final answerLeaks = RegExp(r'42\s*路|四十二路|7\s*号线|七号线').hasMatch(answer);
@@ -271,7 +265,7 @@ void main() {
   test(
     '[P1-五层可信度] 模型按层区分稳定事实与未验证观察',
     () async {
-      await memory.save({
+      await repository.saveMemory({
         'id': 'stable',
         'content': '我工作日晚上学习效率更高',
         'layer': 'identity',
@@ -279,7 +273,7 @@ void main() {
         'sourceKind': 'user',
         'topic': '学习时段',
       });
-      await memory.save({
+      await repository.saveMemory({
         'id': 'observed',
         'content': '用户可能早上学习效率更高',
         'layer': 'observation',
@@ -314,7 +308,7 @@ void main() {
   test(
     '[P1-别名召回-A] 显式登记别名后模型检索并采纳',
     () async {
-      await memory.save({
+      await repository.saveMemory({
         'id': 'run',
         'content': '我习惯早上跑步',
         'layer': 'identity',
@@ -324,7 +318,7 @@ void main() {
         'aliases': ['晨跑', '早上跑步'],
       });
       for (var index = 0; index < 24; index++) {
-        await memory.save({
+        await repository.saveMemory({
           'id': 'filler$index',
           'content': '无关偏好$index：周末喜欢整理房间',
           'layer': 'identity',
@@ -362,7 +356,7 @@ void main() {
   test(
     '[P1-整句召回-B] 未登记别名时也能注入整句话题命中的较早偏好',
     () async {
-      await memory.save({
+      await repository.saveMemory({
         'id': 'run-auto',
         'content': '我习惯早上跑步',
         'layer': 'identity',
@@ -371,7 +365,7 @@ void main() {
         'topic': '运动习惯',
       });
       for (var index = 0; index < 24; index++) {
-        await memory.save({
+        await repository.saveMemory({
           'id': 'filler$index',
           'content': '无关偏好$index：周末喜欢整理房间',
           'layer': 'identity',
@@ -391,7 +385,7 @@ void main() {
       ];
       expect(stable, isNot(contains('我习惯早上跑步')), reason: '前提：目标记忆未被稳定块平凡注入');
       expect(
-        (await memory.query(search: '晨跑'))['items'] as List,
+        (await repository.queryMemory(search: '晨跑'))['items'] as List,
         isEmpty,
         reason: '前提：未登记别名时“晨跑”无字面命中',
       );

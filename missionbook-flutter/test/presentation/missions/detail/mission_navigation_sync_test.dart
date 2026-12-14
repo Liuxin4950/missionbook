@@ -5,6 +5,7 @@ import 'package:mission_book/data/notifications/reminder_store.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/notifications/notification_models.dart';
 import '../../../support/me_fakes.dart';
+import '../../../support/service_fixtures.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -41,13 +42,14 @@ void main() {
   setUp(() async {
     now = DateTime.utc(2030, 1, 1, 6);
     database = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     repository = DriftMissionRepository(database, clock: () => now);
     service = MissionService(repository, clock: () => now);
     final local = tz.TZDateTime.from(now, tz.getLocation('Asia/Shanghai'));
     final date =
         '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
-    await service.create(
+    await createMissionForTest(
+      service,
       title: '同步任务',
       scheduledDate: date,
       timeZone: 'Asia/Shanghai',
@@ -222,7 +224,8 @@ void main() {
     await act(ExecutionEventType.pause);
     await tester.pumpAndSettle();
     expect(find.textContaining('已暂停 · 计划 20 分钟'), findsOneWidget);
-    await service.create(
+    await createMissionForTest(
+      service,
       title: '跨日任务',
       scheduledDate: '2026-01-01',
       timeZone: 'Asia/Shanghai',
@@ -364,6 +367,13 @@ void main() {
   });
 
   testWidgets('实时标签从事实计算；隐藏停止刷新，恢复追上时钟，暂停后保持不变', (tester) async {
+    final base = (await repository.findDetail(missionId))!;
+    MissionDetail snapshot(List<ExecutionEvent> events) => MissionDetail(
+      mission: base.mission,
+      schedule: base.schedule,
+      executionPlan: base.executionPlan,
+      events: events,
+    );
     final events = [
       ExecutionEvent(
         id: 'live-start',
@@ -371,12 +381,12 @@ void main() {
         sequence: 1,
         type: ExecutionEventType.start,
         occurredAt: now,
-        scheduleRevisionId: 'plan',
+        scheduleRevisionId: base.schedule.id,
       ),
     ];
     final started = now;
     var visible = true;
-    var phase = MissionPhase.running;
+    var detail = snapshot(events);
     var reads = 0;
     late StateSetter update;
     await open(
@@ -388,8 +398,7 @@ void main() {
             body: TickerMode(
               enabled: visible,
               child: MissionLiveStatus(
-                phase: phase,
-                events: events,
+                detail: detail,
                 clock: () {
                   reads++;
                   return now;
@@ -421,8 +430,10 @@ void main() {
         occurredAt: now,
       ),
     );
-    update(() => phase = MissionPhase.paused);
+    // 新事实到达即换成新的只读快照；阶段由事件推导，不由页面赋值。
+    update(() => detail = snapshot(events));
     await tester.pump();
+    expect(detail.phase, MissionPhase.paused);
     now = now.add(const Duration(hours: 1));
     await tester.pump(const Duration(seconds: 10));
     expect(find.text('已暂停 · 专注 02:00'), findsOneWidget);

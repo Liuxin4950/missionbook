@@ -7,8 +7,8 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/rules/execution_event_rules.dart';
-import 'package:mission_book/domain/rules/mission_history_summary_rules.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 class _SpyRepository extends DriftMissionRepository {
   _SpyRepository(super.database);
@@ -16,6 +16,7 @@ class _SpyRepository extends DriftMissionRepository {
   int reconcileCalls = 0;
   int finishedCalls = 0;
   int allDetailsCalls = 0;
+  int summaryCalls = 0;
 
   @override
   Future<int> reconcileEvidenceDeadlines() {
@@ -24,9 +25,15 @@ class _SpyRepository extends DriftMissionRepository {
   }
 
   @override
-  Future<List<MissionDetail>> findFinished() {
+  Future<MissionPageData> findFinishedPage({int limit = 30, int offset = 0}) {
     finishedCalls++;
-    return super.findFinished();
+    return super.findFinishedPage(limit: limit, offset: offset);
+  }
+
+  @override
+  Future<MissionStatistics> findActivitySummary(DateTime now) {
+    summaryCalls++;
+    return super.findActivitySummary(now);
   }
 
   @override
@@ -210,8 +217,9 @@ void main() {
       endAt: DateTime.utc(2026, 11, 23, 16, 30),
     );
 
-    final full = await repository.findFinished();
-    final fullIds = full.map((detail) => detail.mission.id).toList();
+    final fullPage = await repository.findFinishedPage(limit: 100);
+    expect(fullPage.items, hasLength(fullPage.total));
+    final fullIds = fullPage.items.map((detail) => detail.mission.id).toList();
     final pages = <String>[];
     var offset = 0;
     int? total;
@@ -253,7 +261,9 @@ void main() {
         [1000 + index, 'cancel-$index'],
       );
     }
-    final full = await repository.findCancelled();
+    final fullIds = (await repository.findCancelledPage(
+      limit: 100,
+    )).items.map((detail) => detail.mission.id).toList();
     final pages = <String>[];
     var offset = 0;
     int? total;
@@ -265,7 +275,7 @@ void main() {
       offset = page.nextOffset!;
     }
     expect(total, 12);
-    expect(pages, full.map((detail) => detail.mission.id).toList());
+    expect(pages, fullIds);
     expect(pages.first, 'cancel-11');
     expect(pages.toSet(), hasLength(12));
     expect(
@@ -323,8 +333,18 @@ void main() {
     );
     final now = DateTime.utc(2026, 12, 2, 2);
 
-    // 测试参照：用完整详情逐条累计，验证新查询不改口径。
-    final full = await repository.findFinished();
+    // 测试参照：用完整详情逐条累计，验证统计查询不改口径。
+    final full = (await repository.findFinishedPage(limit: 100)).items;
+    final zone = tz.getLocation('Asia/Shanghai');
+    DateTime dayOf(DateTime instant) {
+      final local = tz.TZDateTime.from(instant, zone);
+      return DateTime.utc(local.year, local.month, local.day);
+    }
+
+    // 周起点与仓储一致：上海日历日 now 往前 6 天。
+    final firstDay = dayOf(now).subtract(const Duration(days: 6));
+    final expectedSeconds = List.filled(7, 0);
+    final expectedCounts = List.filled(7, 0);
     var expectedEnded = 0;
     var expectedFocus = Duration.zero;
     var expectedReported = Duration.zero;
@@ -333,35 +353,54 @@ void main() {
           detail.events.last.type != ExecutionEventType.end) {
         continue;
       }
-      expectedEnded++;
-      expectedFocus += calculateExecutionTimes(
+      final end = detail.events.last;
+      final focus = calculateExecutionTimes(
         detail.events,
-        detail.events.last.occurredAt,
+        end.occurredAt,
         schedule: detail.schedule,
       ).focus;
-      expectedReported += detail.effectiveUserReport?.duration ?? Duration.zero;
+      expectedEnded++;
+      expectedFocus += focus;
+      final report = detail.effectiveUserReport;
+      expectedReported += report?.duration ?? Duration.zero;
+      // 自报实际开始日期优先；补记 END 用原计划日期；其余用停止/结束时刻。
+      final start = report?.actualStart;
+      final executionInstant =
+          detail.events
+              .where((event) => event.type == ExecutionEventType.stop)
+              .firstOrNull
+              ?.occurredAt ??
+          end.occurredAt;
+      final day = start != null
+          ? dayOf(start)
+          : end.isRetrospective
+          ? DateTime.parse('${detail.schedule.scheduledDate}T00:00:00Z')
+          : dayOf(executionInstant);
+      final index = day.difference(firstDay).inDays;
+      if (index >= 0 && index < 7) {
+        expectedSeconds[index] += focus.inSeconds;
+        expectedCounts[index]++;
+      }
     }
-    final expectedWeek = summarizeActivityWeek(
-      await repository.findFinishedFacts(),
-      now: now,
-    );
     repository.finishedCalls = 0;
     repository.reconcileCalls = 0;
     repository.allDetailsCalls = 0;
+    repository.summaryCalls = 0;
 
-    final stats = await service.findFinishedStatistics();
-    final week = await service.findActivityWeek(now: now);
+    final stats = await service.reader.findActivitySummary(now);
+    final week = stats.week;
+    expect(repository.summaryCalls, 1);
     expect(stats.endedCount, expectedEnded);
     expect(stats.focusMinutes, expectedFocus.inMinutes);
     expect(stats.reportedMinutes, expectedReported.inMinutes);
     expect(stats.reportedMinutes, 75);
     expect(week.days, hasLength(7));
-    expect(week.totalFocusMinutes, expectedWeek.totalFocusMinutes);
-    expect(week.activeDays, expectedWeek.activeDays);
     expect(
-      week.days.map((day) => day.endedCount),
-      expectedWeek.days.map((day) => day.endedCount),
+      week.totalFocusMinutes,
+      expectedSeconds.reduce((a, b) => a + b) ~/ 60,
     );
+    expect(week.activeDays, expectedCounts.where((count) => count > 0).length);
+    expect(week.days.map((day) => day.endedCount), expectedCounts);
     // 上海 11-29 由自报实际开始日期归组，11-28 由补记计划日期归组。
     expect('${week.days[3].date.month}月${week.days[3].date.day}日', '11月29日');
     expect(week.days[3].endedCount, 1);
@@ -391,7 +430,9 @@ void main() {
     repository.finishedCalls = 0;
     repository.reconcileCalls = 0;
     repository.allDetailsCalls = 0;
-    final stats = await service.findFinishedStatistics();
+    final stats = await service.reader.findActivitySummary(
+      DateTime.utc(2026, 1, 1),
+    );
     expect(stats.endedCount, count);
     expect(stats.focusMinutes, count * 5);
     expect(repository.finishedCalls, 0);

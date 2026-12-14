@@ -18,6 +18,8 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
 
+import '../../support/service_fixtures.dart';
+
 class _Files implements AttachmentStore {
   final values = <String, Uint8List>{};
 
@@ -125,13 +127,17 @@ void main() {
     sourceMissions = serviceForTest(source, sourceFiles);
     targetMissions = serviceForTest(target, targetFiles);
 
-    await sourceMissions.create(
+    await createMissionForTest(
+      sourceMissions,
       title: '源任务',
       scheduledDate: '2026-11-02',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 20,
     );
-    sourceMissionId = (await sourceMissions.findAllDetails()).single.mission.id;
+    sourceMissionId = (await sourceMissions.reader.findAllDetails())
+        .single
+        .mission
+        .id;
     await sourceFiles.writeNew(originalKey, imageBytes);
     final records = DriftRecordRepository(
       source,
@@ -158,7 +164,8 @@ void main() {
         );
     await seedSessionForTest(source, 'source-session');
 
-    await targetMissions.create(
+    await createMissionForTest(
+      targetMissions,
       title: '本机任务',
       scheduledDate: '2026-11-03',
       timeZone: 'Asia/Shanghai',
@@ -206,7 +213,7 @@ void main() {
 
     await restorer.restore(preview, {BackupSection.assistant});
 
-    final missions = await targetMissions.findAllDetails();
+    final missions = await targetMissions.reader.findAllDetails();
     expect(missions.single.mission.title, '本机任务');
     final sessions = await target.select(target.assistantSessions).get();
     expect(sessions.map((row) => row.id), ['source-session']);
@@ -227,7 +234,7 @@ void main() {
 
     await restorer.restore(preview, {BackupSection.business});
 
-    final missions = await targetMissions.findAllDetails();
+    final missions = await targetMissions.reader.findAllDetails();
     expect(missions.single.mission.title, '源任务');
     final sessions = await target.select(target.assistantSessions).get();
     expect(sessions.map((row) => row.id), ['target-session']);

@@ -193,7 +193,9 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   }
 
   void _loadUsage() {
-    setState(() => _usageToday = widget.usage?.daily(widget.clock(), top: 1));
+    setState(() {
+      _usageToday = widget.usage?.daily(widget.clock(), top: 1);
+    });
   }
 
   Future<void> _openUsage() => _openPage(

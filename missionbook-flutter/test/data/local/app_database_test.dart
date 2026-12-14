@@ -7,7 +7,6 @@ import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
-import 'package:mission_book/domain/entities/execution_entities.dart';
 
 void main() {
   test('真实文件数据库关闭重开后能读回任务、排期和执行方案', () async {
@@ -19,21 +18,26 @@ void main() {
       final file = File('${directory.path}/mission_book.sqlite');
       final firstConnection = AppDatabase(executor: NativeDatabase(file));
       try {
-        final repository = DriftMissionRepository(firstConnection);
-        await MissionService(repository).create(
-          title: '  文件持久化检查  ',
-          scheduledDate: '2026-10-22',
-          timeZone: 'Asia/Shanghai',
-          plannedDurationMinutes: 20,
+        final service = MissionService(DriftMissionRepository(firstConnection));
+        await service.createPrepared(
+          service.prepareCreation(
+            title: '  文件持久化检查  ',
+            scheduledDate: '2026-10-22',
+            timeZone: 'Asia/Shanghai',
+            plannedDurationMinutes: 20,
+          ),
         );
-        await MissionService(repository).create(
-          title: '固定时间文件检查',
-          scheduledDate: '2026-10-23',
-          timeZone: 'Asia/Shanghai',
-          plannedDurationMinutes: 45,
-          timePolicy: TimePolicy.fixed,
-          fixedStartAt: DateTime.utc(2026, 10, 22, 16, 15),
+        await service.createPrepared(
+          service.prepareCreation(
+            title: '固定时间文件检查',
+            scheduledDate: '2026-10-23',
+            timeZone: 'Asia/Shanghai',
+            plannedDurationMinutes: 45,
+            timePolicy: TimePolicy.fixed,
+            fixedStartAt: DateTime.utc(2026, 10, 22, 16, 15),
+          ),
         );
+        await service.dispose();
       } finally {
         await firstConnection.close();
       }
@@ -228,13 +232,10 @@ void main() {
     const steps = ['阅读“第一章”', '记录\n心得'];
 
     // 每次调用都创建三个业务对象，再走真实仓储入口。
-    // 可选参数仅用于在失败测试里故意提供错误关联或重复编号。
+    // 可选参数仅用于在失败测试里故意提供重复编号或已取消任务。
     Future<void> createTask({
       String missionId = 'mission-a',
       String planId = 'plan-a',
-      String? scheduleMissionId,
-      String? planMissionId,
-      int revisionNumber = 1,
       DateTime? cancelledAt,
     }) {
       // 测试固定在任务创建当天，截止校验不依赖运行测试的真实日期。
@@ -250,29 +251,18 @@ void main() {
             updatedAt: updatedAt,
             cancelledAt: cancelledAt,
           ),
-          schedule: MissionScheduleRevision(
-            id: 'schedule-$missionId',
-            missionId: scheduleMissionId ?? missionId,
-            revisionNumber: revisionNumber,
-            scheduledDate: '2026-10-20',
-            timeZone: 'Asia/Shanghai',
-            timePolicy: TimePolicy.fixed,
-            fixedStartAt: fixedStartAt,
-            plannedDurationMinutes: 30,
-            evidenceDeadlineAt: deadline,
-            changeReason: '首次安排',
-            changedAt: createdAt,
-          ),
-          plan: ExecutionPlan(
-            id: planId,
-            missionId: planMissionId ?? missionId,
-            objective: '读完十页',
-            steps: steps,
-            verificationCriteria: '提交读书笔记',
-            notes: '重点记录问题',
-            createdAt: createdAt,
-            updatedAt: updatedAt,
-          ),
+          scheduleId: 'schedule-$missionId',
+          planId: planId,
+          scheduledDate: '2026-10-20',
+          timeZone: 'Asia/Shanghai',
+          timePolicy: TimePolicy.fixed,
+          fixedStartAt: fixedStartAt,
+          plannedDurationMinutes: 30,
+          evidenceDeadlineAt: deadline,
+          objective: '读完十页',
+          steps: steps,
+          verificationCriteria: '提交读书笔记',
+          notes: '重点记录问题',
         ),
       );
     }
@@ -315,7 +305,7 @@ void main() {
       expect(schedule.fixedStartAt, fixedStartAt.millisecondsSinceEpoch);
       expect(schedule.plannedDurationMinutes, 30);
       expect(schedule.evidenceDeadlineAt, deadline.millisecondsSinceEpoch);
-      expect(schedule.changeReason, '首次安排');
+      expect(schedule.changeReason, isNull);
       expect(schedule.changedAt, createdAt.millisecondsSinceEpoch);
 
       expect(plan.id, 'plan-a');
@@ -326,28 +316,24 @@ void main() {
       expect(plan.verificationCriteria, '提交读书笔记');
       expect(plan.notes, '重点记录问题');
       expect(plan.createdAt, createdAt.millisecondsSinceEpoch);
-      expect(plan.updatedAt, updatedAt.millisecondsSinceEpoch);
+      // MissionCreation 用任务的创建时刻派生首版方案的时间戳（方案此刻才落库），
+      // 因此不会回填任务后来才变动的 updatedAt。
+      expect(plan.updatedAt, createdAt.millisecondsSinceEpoch);
     });
 
-    test('拒绝不属于当前任务的排期，且不写入数据', () async {
-      await expectLater(
-        createTask(scheduleMissionId: 'other-mission'),
-        throwsArgumentError,
-      );
-      await expectEmptyDatabase();
-    });
+    // MissionCreation 由构造器把首版排期与方案绑定到同一任务，版本号固定为 1，
+    // 因此“关联到其他任务/版本号不是 1”不再是可达输入；这里确认这条不变量仍落到库表。
+    test('首版排期与方案固定绑定当前任务，版本号固定为 1', () async {
+      await createTask();
 
-    test('拒绝不属于当前任务的方案，且不写入数据', () async {
-      await expectLater(
-        createTask(planMissionId: 'other-mission'),
-        throwsArgumentError,
-      );
-      await expectEmptyDatabase();
-    });
-
-    test('拒绝首次排期版本不是 1，且不写入数据', () async {
-      await expectLater(createTask(revisionNumber: 2), throwsArgumentError);
-      await expectEmptyDatabase();
+      final mission = await database.select(database.missions).getSingle();
+      final schedule = await database
+          .select(database.missionScheduleRevisions)
+          .getSingle();
+      final plan = await database.select(database.executionPlans).getSingle();
+      expect(schedule.missionId, mission.id);
+      expect(plan.missionId, mission.id);
+      expect(schedule.revisionNumber, 1);
     });
 
     test('拒绝创建已取消任务，且不写入数据', () async {

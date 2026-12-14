@@ -5,11 +5,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_tools.dart';
 import 'package:mission_book/application/assistant/assistant_ports.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
+
+import '../../support/service_fixtures.dart';
 
 class _PagedReader implements UnifiedReader {
   @override
@@ -107,7 +108,7 @@ void main() {
   test('按需继续分页，累计字符量不会阻止正式或扩展查询', () async {
     final db = AppDatabase(executor: NativeDatabase.memory());
     final missions = MissionService(DriftMissionRepository(db));
-    final goals = GoalService(DriftGoalRepository(db));
+    final goals = goalServiceForTest(DriftGoalRepository(db));
     final tools = AssistantTools(
       unifiedReader: _PagedReader(),
       missions: missions,

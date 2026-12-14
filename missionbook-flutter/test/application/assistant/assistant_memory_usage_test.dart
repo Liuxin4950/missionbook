@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
@@ -15,6 +14,7 @@ import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 class _PausedMemoryStore extends DriftSessionStore {
   _PausedMemoryStore(super.database);
@@ -59,8 +59,8 @@ class _PausedMemoryHandle implements SessionHandle {
   }
 }
 
-class _UsageMemory extends MemoryService {
-  _UsageMemory(super.repository);
+class _UsageMemory extends DriftMemoryRepository {
+  _UsageMemory(super.database);
   final started = Completer<void>();
   Completer<void>? writeGate;
   final writes = <List<String>>[];
@@ -88,10 +88,10 @@ void main() {
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     store = _PausedMemoryStore(db);
-    memory = _UsageMemory(DriftMemoryRepository(db));
-    await memory.save({
+    memory = _UsageMemory(db);
+    await memory.saveMemory({
       'id': 'memory',
       'content': '喜欢上午学习',
       'layer': 'identity',

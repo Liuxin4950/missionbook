@@ -16,6 +16,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase db;
@@ -31,7 +32,7 @@ void main() {
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     plans = AssistantScheduleService(
       missions: missions,
       clock: () => now,
@@ -157,7 +158,7 @@ void main() {
     final goal = goals.prepareCreation(title: '目标');
     await goals.create(goal);
     await seedMission(goal.id, '2026-10-30');
-    final mission = (await missions.findForGoal(goal.id)).single;
+    final mission = (await missions.reader.findForGoal(goal.id)).single;
 
     final scope = AssistantPlanningScope.forWindow(
       goalId: goal.id,
@@ -239,7 +240,7 @@ void main() {
     final operation = assistant.operations.single;
     expect(operation.error, 'planning_scope');
     expect(operation.status, AssistantOperationStatus.failed);
-    expect(await missions.findForGoal(goal.id), isEmpty);
+    expect(await missions.reader.findForGoal(goal.id), isEmpty);
   });
 
   test('createMission 规划范围内第 7 天成功且回读 goalId', () async {
@@ -266,7 +267,7 @@ void main() {
     expect(assistant.confirmProposal(operation.callId), isNull);
     await sending;
 
-    final saved = (await missions.findForGoal(goal.id)).single;
+    final saved = (await missions.reader.findForGoal(goal.id)).single;
     expect(saved.mission.goalId, goal.id);
     expect(saved.schedule.scheduledDate, '2026-11-04');
   });
@@ -291,15 +292,15 @@ void main() {
     await assistant.send('创建任务');
     final operation = assistant.operations.single;
     expect(operation.error, 'planning_scope');
-    expect(await missions.findForGoal(goal.id), isEmpty);
-    expect(await missions.findForGoal(other.id), isEmpty);
+    expect(await missions.reader.findForGoal(goal.id), isEmpty);
+    expect(await missions.reader.findForGoal(other.id), isEmpty);
   });
 
   test('rescheduleMission 越窗被 planning_scope 拒绝', () async {
     final goal = goals.prepareCreation(title: '目标');
     await goals.create(goal);
     await seedMission(goal.id, '2026-10-30');
-    final original = (await missions.findForGoal(goal.id)).single;
+    final original = (await missions.reader.findForGoal(goal.id)).single;
     final model = ScriptedModel([
       (_) => toolResponse('move', 'rescheduleMission', {
         'missionId': original.mission.id,
@@ -322,7 +323,7 @@ void main() {
     final goal = goals.prepareCreation(title: '目标');
     await goals.create(goal);
     await seedMission(goal.id, '2026-10-30');
-    final original = (await missions.findForGoal(goal.id)).single;
+    final original = (await missions.reader.findForGoal(goal.id)).single;
     final model = ScriptedModel([
       (_) => toolResponse('move', 'rescheduleMission', {
         'missionId': original.mission.id,
@@ -354,7 +355,7 @@ void main() {
     final other = goals.prepareCreation(title: '其它目标');
     await goals.create(other);
     await seedMission(other.id, '2026-10-30');
-    final foreign = (await missions.findForGoal(other.id)).single;
+    final foreign = (await missions.reader.findForGoal(other.id)).single;
     final model = ScriptedModel([
       (_) => toolResponse('move', 'rescheduleMission', {
         'missionId': foreign.mission.id,
@@ -403,7 +404,7 @@ void main() {
     expect(assistant.confirmProposal(operation.callId), isNull);
     await sending;
 
-    final saved = (await missions.findForGoal(goal.id)).single;
+    final saved = (await missions.reader.findForGoal(goal.id)).single;
     expect(saved.mission.goalId, goal.id);
   });
 }

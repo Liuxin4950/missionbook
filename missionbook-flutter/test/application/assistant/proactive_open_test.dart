@@ -18,6 +18,7 @@ import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase db;
@@ -34,7 +35,7 @@ void main() {
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     inbox = DriftProactiveInboxStore(db);
     controller = null;
   });

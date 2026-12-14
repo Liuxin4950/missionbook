@@ -17,6 +17,7 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase database;
@@ -32,7 +33,7 @@ void main() {
       DriftMissionRepository(database, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     plans = AssistantScheduleService(
       missions: missions,
       clock: () => now,
@@ -98,7 +99,7 @@ void main() {
     expect(plan.items.single.creation!.mission.location, '二教 A203');
     expect(await database.select(database.missions).get(), isEmpty);
     await missions.applyPlan(plan);
-    final original = (await missions.findAllDetails()).single;
+    final original = (await missions.reader.findAllDetails()).single;
     final moved = await build([
       {
         'itemId': 'move',
@@ -249,7 +250,7 @@ void main() {
     expect(planOperationPage(full, 0)['status'], 'blocked');
     expect(await database.select(database.missions).get(), hasLength(25));
     expect(
-      (await missions.findOperationReceipt(plan.id))?.resultJson,
+      (await missions.reader.findOperationReceipt(plan.id))?.resultJson,
       blocked.resultJson,
     );
 
@@ -272,7 +273,7 @@ void main() {
     expect(moved.items, hasLength(100));
     final movedReceipt = await missions.applyPlan(moved);
     expect((jsonDecode(movedReceipt.resultJson) as Map)['savedCount'], 100);
-    final reloaded = await missions.findDetailsByIds(
+    final reloaded = await missions.reader.findDetailsByIds(
       valid.items.map((item) => item.missionId).toList(),
     );
     expect(reloaded, hasLength(100));
@@ -293,7 +294,7 @@ void main() {
     expect((jsonDecode(blocked.resultJson) as Map)['status'], 'blocked');
     expect(await database.select(database.missions).get(), hasLength(1));
     expect(
-      (await missions.findOperationReceipt(plan.id))?.resultJson,
+      (await missions.reader.findOperationReceipt(plan.id))?.resultJson,
       blocked.resultJson,
     );
   });
@@ -321,7 +322,7 @@ void main() {
     final saved = (await missions.findDetail(missionId: existing.mission.id))!;
     expect(saved.schedule.id, existing.schedule.id);
     expect(saved.events, hasLength(1));
-    expect(await missions.findOperationReceipt(plan.id), isNull);
+    expect(await missions.reader.findOperationReceipt(plan.id), isNull);
   });
 
   test('两项任务互换时段按最终计划检查，不能重复使用保存身份改变内容', () async {

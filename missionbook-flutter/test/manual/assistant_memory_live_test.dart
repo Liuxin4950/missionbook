@@ -5,8 +5,6 @@ import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -22,6 +20,7 @@ import 'package:mission_book/data/web/web_settings_store.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../support/assistant_fakes.dart';
+import '../support/service_fixtures.dart';
 
 void main() {
   final key = Platform.environment['DEEPSEEK_API_KEY'];
@@ -30,10 +29,10 @@ void main() {
     () async {
       final database = AppDatabase(executor: NativeDatabase.memory());
       final missions = MissionService(DriftMissionRepository(database));
-      final goals = GoalService(DriftGoalRepository(database));
-      final memory = MemoryService(DriftMemoryRepository(database));
+      final goals = goalServiceForTest(DriftGoalRepository(database));
+      final memory = DriftMemoryRepository(database);
       for (var i = 1; i <= 9; i++) {
-        await memory.save({
+        await memory.saveMemory({
           'id': 'test-memory-$i',
           'content': '测试偏好$i',
           'layer': 'identity',
@@ -52,11 +51,7 @@ void main() {
         settingsStore: settings,
         missions: missions,
         goals: goals,
-        records: RecordService(
-          DriftRecordRepository(database),
-          missions,
-          missions.attachments,
-        ),
+        records: RecordService(DriftRecordRepository(database), missions),
         memory: memory,
         analysis: DriftAnalysisStore(database),
         web: WebService(

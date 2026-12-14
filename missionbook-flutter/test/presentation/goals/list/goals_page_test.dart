@@ -10,6 +10,8 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/presentation/goals/list/goals_page.dart';
 
+import '../../../support/service_fixtures.dart';
+
 // 模拟提交前失败、提交后响应丢失，以及慢请求；仍执行真实数据库保存。
 class _UncertainRepository extends DriftGoalRepository {
   _UncertainRepository(super.database);
@@ -35,7 +37,7 @@ void main() {
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = _UncertainRepository(db);
-    service = GoalService(repository);
+    service = goalServiceForTest(repository);
   });
   tearDown(() async {
     await service.dispose();
@@ -76,6 +78,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// 导入页把“粘贴 JSON”放在默认收起的一行里，展开后才能输入或读取草稿。
+  Future<void> openImportPaste(WidgetTester tester) async {
+    if (find.byKey(const Key('goal-import-input')).evaluate().isEmpty) {
+      if (find.byKey(const Key('goal-import-paste-toggle')).evaluate().isEmpty) {
+        await tap(tester, 'goal-more-filters');
+        await tap(tester, 'goal-import-menu');
+      }
+      await tap(tester, 'goal-import-paste-toggle');
+    }
+  }
+
   testWidgets('空列表→校验→保存→详情→返回列表→重建重读', (tester) async {
     await open(tester);
     expect(find.text('还没有目标'), findsOneWidget);
@@ -93,7 +106,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('goal-why-input')), '想做自己的工具');
     await tap(tester, 'goal-save');
     expect(find.text('目标详情'), findsNothing);
-    final created = (await service.findAll()).single;
+    final created = (await service.reader.findGoals()).single;
     expect(find.byKey(Key('goal-${created.id}')), findsOneWidget);
     await tap(tester, 'goal-details-${created.id}');
     expect(find.text('独立开发 Flutter 应用'), findsOneWidget);
@@ -101,7 +114,7 @@ void main() {
     expect(find.text('想做自己的工具'), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
-    final goal = (await service.findAll()).single;
+    final goal = (await service.reader.findGoals()).single;
     expect(find.byKey(Key('goal-${goal.id}')), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await open(tester);
@@ -118,13 +131,13 @@ void main() {
     await tap(tester, 'goal-edit');
     await tester.enterText(find.byKey(const Key('goal-title-input')), '修改后的目标');
     await tap(tester, 'goal-save');
-    expect((await service.findById(goal.id))!.title, '修改后的目标');
+    expect((await service.reader.findById(goal.id))!.title, '修改后的目标');
     expect(find.text('修改后的目标'), findsOneWidget);
 
     await tap(tester, 'goal-status-menu');
     await tester.tap(find.text('暂时搁置').last);
     await tester.pumpAndSettle();
-    expect((await service.findById(goal.id))!.status, GoalStatus.paused);
+    expect((await service.reader.findById(goal.id))!.status, GoalStatus.paused);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('修改后的目标'), findsNothing);
@@ -134,7 +147,7 @@ void main() {
     await tap(tester, 'goal-status-menu');
     await tester.tap(find.text('标为已达成').last);
     await tester.pumpAndSettle();
-    expect((await service.findById(goal.id))!.status, GoalStatus.achieved);
+    expect((await service.reader.findById(goal.id))!.status, GoalStatus.achieved);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     await tap(tester, 'goal-filter-achieved');
@@ -145,7 +158,7 @@ void main() {
     expect(find.text('放弃这项目标？'), findsOneWidget);
     await tester.tap(find.text('放弃目标').last);
     await tester.pumpAndSettle();
-    expect((await service.findById(goal.id))!.status, GoalStatus.dropped);
+    expect((await service.reader.findById(goal.id))!.status, GoalStatus.dropped);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('修改后的目标'), findsNothing);
@@ -156,7 +169,7 @@ void main() {
     await tap(tester, 'goal-status-menu');
     await tester.tap(find.text('恢复推进').last);
     await tester.pumpAndSettle();
-    expect((await service.findById(goal.id))!.status, GoalStatus.active);
+    expect((await service.reader.findById(goal.id))!.status, GoalStatus.active);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('修改后的目标'), findsNothing);
@@ -218,11 +231,12 @@ void main() {
     expect(find.text('导入文件'), findsNothing);
     expect(find.byKey(const Key('goal-create')), findsOneWidget);
     expect(find.byKey(const Key('goal-import-menu')), findsNothing);
-    await tap(tester, 'goal-more-filters');
-    await tap(tester, 'goal-import-menu');
-    final input = tester.widget<TextField>(
-      find.byKey(const Key('goal-import-input')),
+    await openImportPaste(tester);
+    final importInput = find.descendant(
+      of: find.byKey(const Key('goal-import-input')),
+      matching: find.byType(TextField),
     );
+    final input = tester.widget<TextField>(importInput);
     expect(
       input.style,
       Theme.of(
@@ -234,7 +248,7 @@ void main() {
     expect(find.byKey(const Key('goal-import-input')), findsNothing);
     await tap(tester, 'goal-create');
     expect(find.byKey(const Key('goal-title-input')), findsOneWidget);
-    expect(await service.findAll(), isEmpty);
+    expect(await service.reader.findGoals(), isEmpty);
   });
 
   testWidgets('搁置和达成空态仅显示本分类，手机和宽屏均不混入进行中目标或导入创建', (tester) async {
@@ -271,44 +285,48 @@ void main() {
     const draft = '{"尚未保存":"导入草稿"}';
     for (final width in [390.0, 1366.0]) {
       await open(tester, width: width);
-      if (find.byKey(const Key('goal-import-input')).evaluate().isEmpty) {
-        await tap(tester, 'goal-more-filters');
-        await tap(tester, 'goal-import-menu');
-      }
+      await openImportPaste(tester);
       await tester.enterText(find.byKey(const Key('goal-import-input')), draft);
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
       expect(find.text('离开目标导入？'), findsOneWidget);
-      await tester.tap(find.text('继续填写'));
+      await tester.tap(find.text('继续查看'));
       await tester.pumpAndSettle();
       expect(find.text('没有已搁置的目标'), findsNothing);
       expect(
         tester
-            .widget<TextField>(find.byKey(const Key('goal-import-input')))
+            .widget<TextField>(
+              find.descendant(
+                of: find.byKey(const Key('goal-import-input')),
+                matching: find.byType(TextField),
+              ),
+            )
             .controller!
             .text,
         draft,
       );
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('放弃草稿'));
+      await tester.tap(find.text('放弃输入'));
       await tester.pumpAndSettle();
       await tap(tester, 'goal-filter-achieved');
       expect(find.text('没有已达成的目标'), findsOneWidget);
       expect(find.byKey(const Key('goal-import-input')), findsNothing);
       await tap(tester, 'goal-filter-active');
-      if (find.byKey(const Key('goal-import-input')).evaluate().isEmpty) {
-        await tap(tester, 'goal-more-filters');
-        await tap(tester, 'goal-import-menu');
-      }
+      await openImportPaste(tester);
       expect(
         tester
-            .widget<TextField>(find.byKey(const Key('goal-import-input')))
+            .widget<TextField>(
+              find.descendant(
+                of: find.byKey(const Key('goal-import-input')),
+                matching: find.byType(TextField),
+              ),
+            )
             .controller!
             .text,
         isEmpty,
       );
-      expect(await service.findAll(), isEmpty);
+      expect(await service.reader.findGoals(), isEmpty);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     }
@@ -327,7 +345,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('离开'));
     await tester.pumpAndSettle();
-    expect(await service.findAll(), isEmpty);
+    expect(await service.reader.findGoals(), isEmpty);
   });
 
   testWidgets('写入前失败保留输入，可确认未保存后继续编辑', (tester) async {
@@ -342,7 +360,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('goal-title-input')), '调整后的目标');
     repository.failBefore = false;
     await tap(tester, 'goal-save');
-    expect((await service.findAll()).single.title, '调整后的目标');
+    expect((await service.reader.findGoals()).single.title, '调整后的目标');
   });
 
   testWidgets('提交后响应丢失，重试同一请求只创建一个目标', (tester) async {
@@ -352,11 +370,11 @@ void main() {
     await tester.enterText(find.byKey(const Key('goal-title-input')), '稳定请求');
     await tap(tester, 'goal-save');
     expect(find.text('重试保存'), findsOneWidget);
-    expect(await service.findAll(), hasLength(1));
+    expect(await service.reader.findGoals(), hasLength(1));
     await tap(tester, 'goal-save');
     expect(find.text('目标详情'), findsNothing);
     expect(find.text('稳定请求'), findsOneWidget);
-    expect(await service.findAll(), hasLength(1));
+    expect(await service.reader.findGoals(), hasLength(1));
   });
 
   testWidgets('保存期间阻止重复点击和返回；窄屏大字体可滚动完成', (tester) async {
@@ -376,7 +394,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('目标详情'), findsNothing);
     expect(find.text('长一点的目标名称，循序渐进学习'), findsOneWidget);
-    expect(await service.findAll(), hasLength(1));
+    expect(await service.reader.findGoals(), hasLength(1));
     expect(tester.takeException(), isNull);
   });
 }

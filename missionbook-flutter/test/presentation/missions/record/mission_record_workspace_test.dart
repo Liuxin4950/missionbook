@@ -22,12 +22,13 @@ void main() {
     final local = tz.TZDateTime.from(now, tz.getLocation('Asia/Shanghai'));
     final date =
         '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
-    await service.create(
+    final request = service.prepareCreation(
       title: '空时间线记录',
       scheduledDate: date,
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 20,
     );
+    await service.createPrepared(request);
     final id = (await service.findScheduledOn(
       scheduledDate: date,
     )).single.mission.id;

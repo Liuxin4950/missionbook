@@ -12,6 +12,8 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/local/database_schema_helpers.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
+import '../../support/service_fixtures.dart';
+
 typedef _Export = ({
   Archive zip,
   Map<String, Object?> manifest,
@@ -253,7 +255,8 @@ void main() {
   test('关闭会话附件仍保留业务材料原件和对应清单', () async {
     final missions = MissionService(DriftMissionRepository(db));
     try {
-      await missions.create(
+      await createMissionForTest(
+        missions,
         title: '附件任务',
         scheduledDate: '2026-12-08',
         timeZone: 'Asia/Shanghai',

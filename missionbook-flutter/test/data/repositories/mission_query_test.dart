@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 void main() {
@@ -34,24 +33,15 @@ void main() {
         createdAt: created ?? createdAt,
         updatedAt: created ?? createdAt,
       ),
-      schedule: MissionScheduleRevision(
-        id: '$id-1',
-        missionId: id,
-        revisionNumber: 1,
-        scheduledDate: day,
-        timeZone: 'Asia/Shanghai',
-        timePolicy: start == null ? TimePolicy.flexible : TimePolicy.fixed,
-        fixedStartAt: start,
-        plannedDurationMinutes: 20,
-        changedAt: createdAt,
-      ),
-      plan: ExecutionPlan(
-        id: '$id-plan',
-        missionId: id,
-        objective: '查询测试',
-        createdAt: createdAt,
-        updatedAt: createdAt,
-      ),
+      scheduleId: '$id-1',
+      planId: '$id-plan',
+      scheduledDate: day,
+      timeZone: 'Asia/Shanghai',
+      timePolicy: start == null ? TimePolicy.flexible : TimePolicy.fixed,
+      fixedStartAt: start,
+      plannedDurationMinutes: 20,
+      objective: '查询测试',
+      steps: const [],
     ),
   );
 

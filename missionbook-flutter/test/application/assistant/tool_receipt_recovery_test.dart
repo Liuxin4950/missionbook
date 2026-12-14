@@ -11,6 +11,8 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
+import '../../support/service_fixtures.dart';
+
 /// 可注入“提交成功但响应丢失”“写入失败”“恢复读取中断”的任务仓储。
 class _FaultMissionRepository extends DriftMissionRepository {
   _FaultMissionRepository(super.database, {required super.clock});
@@ -121,7 +123,7 @@ void main() {
     missionRepository = _FaultMissionRepository(db, clock: () => now);
     missions = MissionService(missionRepository, clock: () => now);
     goalRepository = _FaultGoalRepository(db);
-    goals = GoalService(goalRepository);
+    goals = goalServiceForTest(goalRepository);
     tools = _buildTools(db, missions, goals, prepared);
     final creation = missions.prepareCreation(
       title: '回执校验任务',
@@ -278,7 +280,7 @@ void main() {
     }, callId: 'goal-lost-response');
 
     expect(result.isError, isFalse);
-    expect((await goals.findById(goalId))!.title, '目标响应丢失但已提交');
+    expect((await goals.reader.findById(goalId))!.title, '目标响应丢失但已提交');
   });
 
   test('写入失败但存在历史回执拒绝', () async {
@@ -364,7 +366,7 @@ void main() {
       execute('updateMission', callId: 'before'),
       throwsA(isA<StateError>()),
     );
-    expect(await missions.findOperationReceipt('session:before'), isNull);
+    expect(await missions.reader.findOperationReceipt('session:before'), isNull);
     expect(
       (await missions.findDetail(missionId: missionId))!.mission.title,
       '回执校验任务',
@@ -388,7 +390,9 @@ void main() {
     );
 
     expect(
-      await missions.findOperationReceipt('session:recovery-interrupted'),
+      await missions.reader.findOperationReceipt(
+        'session:recovery-interrupted',
+      ),
       isNotNull,
     );
     final recovered = await execute(

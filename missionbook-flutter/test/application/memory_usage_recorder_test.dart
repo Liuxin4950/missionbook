@@ -1,17 +1,15 @@
 import 'dart:async';
 
+import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/memory/memory_service.dart';
-import 'package:mission_book/domain/repositories/repositories.dart';
+import 'package:mission_book/data/local/app_database.dart';
+import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 
-class _UnusedRepository implements MemoryRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw StateError('测试不应访问仓储');
-}
-
-class _ControlledMemory extends MemoryService {
-  _ControlledMemory() : super(_UnusedRepository());
+/// 真实记忆仓储的子类：只把写入统计替换成可控制的 Future，其余能力仍是真实实现。
+class _ControlledMemory extends DriftMemoryRepository {
+  _ControlledMemory(super.database);
 
   final calls = <({List<String> ids, bool injected})>[];
   Future<void> Function()? write;
@@ -27,9 +25,13 @@ class _ControlledMemory extends MemoryService {
 }
 
 void main() {
+  late AppDatabase db;
+  setUp(() => db = AppDatabase(executor: NativeDatabase.memory()));
+  tearDown(() => db.close());
+
   test('默认30秒节流：边界前不重计，边界时可重计且新ID不被阻塞', () async {
     var now = DateTime.utc(2026, 11, 13);
-    final memory = _ControlledMemory();
+    final memory = _ControlledMemory(db);
     final recorder = MemoryUsageRecorder(memory, clock: () => now);
     recorder.record(['a', 'a'], injected: false);
     await recorder.drain();
@@ -55,7 +57,7 @@ void main() {
   });
 
   test('recall与inject独立去重，空列表不写入', () async {
-    final memory = _ControlledMemory();
+    final memory = _ControlledMemory(db);
     final recorder = MemoryUsageRecorder(memory);
     recorder.record([], injected: false);
     recorder.record(['a', 'a'], injected: false);
@@ -76,7 +78,7 @@ void main() {
   });
 
   test('超过500个近期键仍保持30秒去重', () async {
-    final memory = _ControlledMemory();
+    final memory = _ControlledMemory(db);
     final recorder = MemoryUsageRecorder(memory);
     final ids = List.generate(501, (index) => 'id-$index');
     recorder.record(ids, injected: false);
@@ -87,7 +89,7 @@ void main() {
   });
 
   test('record延后调用且不等待写入，drain等待所有在途统计', () async {
-    final memory = _ControlledMemory();
+    final memory = _ControlledMemory(db);
     final first = Completer<void>();
     final second = Completer<void>();
     final started = Completer<void>();
@@ -119,7 +121,7 @@ void main() {
       final previous = debugPrint;
       debugPrint = (String? message, {int? wrapWidth}) => logs.add(message);
       addTearDown(() => debugPrint = previous);
-      final memory = _ControlledMemory();
+      final memory = _ControlledMemory(db);
       memory.write = () {
         final error = StateError('sensitive-user-content');
         if (synchronous) throw error;

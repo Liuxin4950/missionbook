@@ -1,5 +1,6 @@
 import '../../support/unused_mission_writes.dart';
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 import '../../support/usage_fakes.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
@@ -56,11 +57,7 @@ class ControlledQueryRepository
   @override
   Future<List<MissionDetail>> findActive() async => [];
   @override
-  Future<List<MissionDetail>> findFinished() async => [];
-  @override
   Future<List<MissionDetail>> findAllDetails() async => [];
-  @override
-  Future<List<MissionDetail>> findCancelled() async => [];
   @override
   Future<List<MissionDetail>> findPendingEvidence() async => [];
   @override
@@ -139,7 +136,9 @@ class _EmptyGoals implements GoalRepository {
   @override
   Future<void> create(Goal goal) => throw UnsupportedError('本测试不创建目标');
   @override
-  Future<List<Goal>> findAll() async => [];
+  Future<List<Goal>> findGoals({
+    GoalFilter filter = GoalFilter.current,
+  }) async => [];
   @override
   Future<Goal?> findById(String id) async => null;
 }
@@ -156,7 +155,7 @@ Widget testApp(
     clock: effectiveClock,
   );
   if (_goalServices[repository] == null) {
-    final goals = GoalService(_EmptyGoals());
+    final goals = goalServiceForTest(_EmptyGoals());
     _goalServices[repository] = goals;
     addTearDown(goals.dispose);
   }
@@ -1417,8 +1416,8 @@ void main() {
       if (expectCard) {
         expect(find.text('屏幕使用 · 10月21日'), findsOneWidget);
         expect(find.byKey(const Key('today-usage-total')), findsOneWidget);
-        expect(usage.queries.single.start, '2026-10-21');
-        expect(usage.queries.single.end, '2026-10-21');
+        expect(usage.queries.single.start, DateTime(2026, 10, 21));
+        expect(usage.queries.single.end, DateTime(2026, 10, 22));
       } else {
         expect(usage.queries, isEmpty);
       }

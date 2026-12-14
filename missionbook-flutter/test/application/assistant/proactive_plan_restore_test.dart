@@ -18,6 +18,7 @@ import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase db;
@@ -34,7 +35,7 @@ void main() {
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     inbox = DriftProactiveInboxStore(db);
     controller = null;
   });
@@ -167,7 +168,7 @@ void main() {
     await waitFor(
       () => operation.status == AssistantOperationStatus.succeeded,
     );
-    final saved = await missions.findForGoal(goal.id);
+    final saved = await missions.reader.findForGoal(goal.id);
     expect(saved, hasLength(2));
     expect(
       assistant.transcript.whereType<ToolResultMessage>().any(
@@ -213,7 +214,7 @@ void main() {
     final goal = goals.prepareCreation(title: '目标');
     await goals.create(goal);
     await finishMission(goal.id);
-    final finished = (await missions.findForGoal(goal.id)).single;
+    final finished = (await missions.reader.findForGoal(goal.id)).single;
     final item = await readyPlan(
       finished.mission.id,
       goal.id,
@@ -245,6 +246,6 @@ void main() {
     );
 
     expect(operation.status, AssistantOperationStatus.cancelled);
-    expect(await missions.findForGoal(goal.id), hasLength(1));
+    expect(await missions.reader.findForGoal(goal.id), hasLength(1));
   });
 }

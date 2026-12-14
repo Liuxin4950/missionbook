@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_tools.dart';
 import 'package:mission_book/application/assistant/context_tools.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -18,11 +17,14 @@ import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
+
+import '../../support/service_fixtures.dart';
 
 /// 记忆更正必须绑定模型实际读到的清单版本，而不是准备时的最新版本。
 void main() {
   late AppDatabase db;
-  late MemoryService memory;
+  late MemoryRepository memory;
   late MissionService missions;
   late GoalService goals;
   late AssistantTools tools;
@@ -31,14 +33,10 @@ void main() {
   setUp(() {
     prepared.clear();
     db = AppDatabase(executor: NativeDatabase.memory());
-    memory = MemoryService(DriftMemoryRepository(db));
+    memory = DriftMemoryRepository(db);
     missions = MissionService(DriftMissionRepository(db));
-    goals = GoalService(DriftGoalRepository(db));
-    final records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    goals = goalServiceForTest(DriftGoalRepository(db));
+    final records = RecordService(DriftRecordRepository(db), missions);
     tools = AssistantTools(
       unifiedReader: DriftUnifiedReader(db),
       missions: missions,
@@ -69,7 +67,7 @@ void main() {
   });
 
   Future<void> seed() async {
-    await memory.save({
+    await memory.saveMemory({
       'id': 'mem-1',
       'content': '我习惯晚上跑步',
       'layer': 'semantic',
@@ -78,7 +76,7 @@ void main() {
       'sourceKind': 'user',
       'sourceRef': 'test',
     }, userEdited: true);
-    await memory.save({
+    await memory.saveMemory({
       'id': 'mem-2',
       'content': '我喜欢喝咖啡',
       'layer': 'semantic',
@@ -90,7 +88,7 @@ void main() {
   }
 
   Future<String> selection(String selectionId) async {
-    final page = await memory.select(
+    final page = await memory.selectMemory(
       sessionId: 'session',
       selectionId: selectionId,
       search: '跑步',
@@ -165,7 +163,7 @@ void main() {
           ),
         );
     expect((jsonDecode(output.text) as Map)['status'], 'updated');
-    final page = await memory.query(search: '跑步');
+    final page = await memory.queryMemory(search: '跑步');
     expect(
       (page['items'] as List).cast<Map<String, Object?>>().firstWhere(
         (item) => item['id'] == 'mem-1',
@@ -177,7 +175,7 @@ void main() {
   test('读取后条目被其他入口修改时按原版本冲突拒绝', () async {
     await seed();
     final itemId = await selection('memory-selection:sel-2');
-    await memory.save({
+    await memory.saveMemory({
       'id': 'mem-1',
       'content': '用户自己在页面改成的内容',
       'layer': 'semantic',
@@ -189,7 +187,7 @@ void main() {
     final result = await correct('corr-2', 'memory-selection:sel-2', itemId);
     expect(result['status'], 'blocked');
     expect(result['reason'], 'changed');
-    final page = await memory.query(search: '页面');
+    final page = await memory.queryMemory(search: '页面');
     expect(
       (page['items'] as List).cast<Map<String, Object?>>().firstWhere(
         (item) => item['id'] == 'mem-1',
@@ -258,7 +256,7 @@ void main() {
         isA<ToolRejected>().having((e) => e.code, 'code', 'invalid_selection'),
       ),
     );
-    final otherPage = await memory.select(
+    final otherPage = await memory.selectMemory(
       sessionId: 'session',
       selectionId: 'memory-selection:sel-4',
       search: '咖啡',

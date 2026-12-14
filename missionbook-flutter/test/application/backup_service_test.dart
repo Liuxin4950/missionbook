@@ -22,6 +22,7 @@ import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
+import '../support/service_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -33,13 +34,14 @@ void main() {
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     final goal = goals.prepareCreation(
       title: "目标 ' 引号与中文",
       description: '多行\n说明',
     );
     await goals.create(goal);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '备份任务',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -180,13 +182,14 @@ void main() {
     final release = Completer<void>();
     AppDatabase? writer;
     try {
-      await service.create(
+      await createMissionForTest(
+        service,
         title: '捕获时名称',
         scheduledDate: '2026-11-11',
         timeZone: 'Asia/Shanghai',
         plannedDurationMinutes: 30,
       );
-      final id = (await service.findAllDetails()).single.mission.id;
+      final id = (await service.reader.findAllDetails()).single.mission.id;
       await source.customStatement(
         'INSERT INTO evidence_records (id,mission_id,submission_id,type,source,attachment_storage_key,attachment_file_name,submitted_at) VALUES (?,?,?,?,?,?,?,?)',
         [
@@ -226,7 +229,7 @@ void main() {
           (await restored.select(restored.missions).get()).single.title,
           '捕获时名称',
         );
-        expect((await service.findAllDetails()).single.mission.title, '捕获后修改');
+        expect((await service.reader.findAllDetails()).single.mission.title, '捕获后修改');
       } finally {
         await restored.close();
       }
@@ -240,7 +243,7 @@ void main() {
   });
 
   test('撤销后仅由执行归档引用的原图仍随完整备份导出并可还原', () async {
-    final detail = (await missions.findAllDetails()).single;
+    final detail = (await missions.reader.findAllDetails()).single;
     final repository = DriftMissionRepository(db);
     await repository.reportExecution(
       UserExecutionReport(
@@ -254,7 +257,7 @@ void main() {
       scheduleId: detail.schedule.id,
       result: UserReportedResult.completed,
     );
-    final proposal = await missions.prepareMaintenance(
+    final proposal = await missions.reader.prepareMaintenance(
       action: MissionMaintenanceAction.reset,
       ids: [detail.mission.id],
     );

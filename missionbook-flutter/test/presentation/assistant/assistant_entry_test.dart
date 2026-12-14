@@ -52,6 +52,7 @@ import 'package:mission_book/presentation/motion/app_motion_widgets.dart';
 import '../../support/assistant_fakes.dart';
 import '../../support/me_fakes.dart';
 import '../../support/platform_ports_fakes.dart';
+import '../../support/service_fixtures.dart';
 import 'package:mission_book/application/platform/platform_ports.dart';
 import 'package:mission_book/presentation/shell/app_shell.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
@@ -204,24 +205,22 @@ void main() {
       DriftMissionRepository(database),
       clock: () => DateTime.utc(2026, 10, 29),
     );
-    goals = GoalService(DriftGoalRepository(database));
-    records = RecordService(
-      DriftRecordRepository(database),
-      missions,
-      missions.attachments,
-    );
+    goals = goalServiceForTest(DriftGoalRepository(database));
+    records = RecordService(DriftRecordRepository(database), missions);
     analysis = AnalysisService(
       store: DriftAnalysisStore(database),
       mainBusy: () => false,
       model: (profile, {imageKey, mime, json = false}) async => '摘要',
     );
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '复习布局',
       scheduledDate: '2026-10-30',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 30,
     );
-    missionId = (await missions.findAllDetails()).single.mission.id;
+    // 初始化阶段只准备一条任务；用例的编号必须来自这条唯一记录。
+    missionId = (await missions.reader.findAllDetails()).single.mission.id;
     speech = TestSpeech();
     voice = AssistantVoiceController(speech);
     motion = MotionSettings(read: () async => null, write: (_) async {});
@@ -2315,7 +2314,7 @@ void main() {
     await tester.tap(find.text('确认执行'));
     await pumpUntil(tester, () => !assistant.isRunning);
     expect(
-      (await missions.findAllDetails()).any(
+      (await missions.reader.findAllDetails()).any(
         (item) => item.mission.title == '通过表单修改的新标题',
       ),
       isTrue,
@@ -3160,7 +3159,7 @@ void main() {
   for (final width in [390.0, 320.0]) {
     assistantTest('待核对会话明确提示并可新建发送，原草稿和未知结果保留 $width', (tester) async {
       await tester.runAsync(() => goals.dispose());
-      goals = GoalService(_UnavailableGoalRepository(database));
+      goals = goalServiceForTest(_UnavailableGoalRepository(database));
       final model = ScriptedModel([
         (_) => toolResponse('unknown-goal', 'createGoal', {'title': '测试目标'}),
         (_) => textResponse('新会话可以正常发送'),

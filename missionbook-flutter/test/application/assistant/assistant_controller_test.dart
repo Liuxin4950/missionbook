@@ -10,12 +10,11 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_ports.dart';
-import 'package:mission_book/application/assistant/development_model_sync.dart';
 import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
@@ -24,6 +23,7 @@ import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 class PausedSettingsStore extends MemoryAssistantSettingsStore {
   Completer<void>? loadGate;
@@ -56,27 +56,30 @@ class BackgroundModel implements AgentModel {
   }
 }
 
-class SwitchableMemory extends MemoryService {
-  SwitchableMemory(super.repository);
+/// 记忆读取可切换失败：仅包裹真实仓储的查询入口，其余行为保持生产实现。
+class SwitchableMemoryRepository extends DriftMemoryRepository {
+  SwitchableMemoryRepository(super.db, {super.clock});
   bool failing = false;
 
   @override
-  Future<Map<String, Object?>> query({
+  Future<Map<String, Object?>> queryMemory({
     String? goalId,
     String? search,
     int offset = 0,
     int limit = 20,
+    bool includeSourceText = true,
     bool includeExpired = false,
     String? layer,
     String? certainty,
     int? candidateLimit,
   }) {
     if (failing) throw StateError('记忆读取失败');
-    return super.query(
+    return super.queryMemory(
       goalId: goalId,
       search: search,
       offset: offset,
       limit: limit,
+      includeSourceText: includeSourceText,
       includeExpired: includeExpired,
       layer: layer,
       certainty: certainty,
@@ -125,7 +128,7 @@ void main() {
       DriftMissionRepository(database),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     settings = MemoryAssistantSettingsStore();
   });
 
@@ -140,7 +143,7 @@ void main() {
     AgentModel model, {
     Duration resumeGrace = const Duration(seconds: 20),
     DriftSessionStore? sessionStore,
-    MemoryService? memory,
+    MemoryRepository? memory,
     Map<String, AgentModel> modelOverrides = const {},
   }) {
     final result = AssistantController(
@@ -162,7 +165,8 @@ void main() {
     return result;
   }
 
-  Future<void> createMission(String title) => missions.create(
+  Future<void> createMission(String title) => createMissionForTest(
+    missions,
     title: title,
     scheduledDate: '2026-10-29',
     timeZone: 'Asia/Shanghai',
@@ -182,19 +186,20 @@ void main() {
     await planning.initialize();
     await planning.setDefaultModels(main: 'deepseek-chat');
     await planning.send('创建规划会话');
-    final before = DevelopmentModelConfig.fromCatalog(planning.providerCatalog);
+    // 开发模式读取的是整份目录里的共享选择；会话内切换不能改写它。
+    final before = jsonEncode(planning.providerCatalog.selection.toJson());
     await planning.selectSessionModel('deepseek');
     await planning.setReasoningEffort(ReasoningEffort.high);
-    final after = DevelopmentModelConfig.fromCatalog(planning.providerCatalog);
+    final after = planning.providerCatalog.selection;
     expect(planning.modelProfileId, 'deepseek');
     expect(planning.reasoningEffort, ReasoningEffort.high);
-    expect(after.selectedProfileId, 'deepseek-chat');
-    expect(after.fingerprint, before.fingerprint);
+    expect(after.defaultProfileId, 'deepseek-chat');
+    expect(jsonEncode(after.toJson()), before);
   });
 
   test('记忆每轮只注入最新一份，读取失败不阻断发送', () async {
-    final repository = DriftMemoryRepository(database, clock: () => now);
-    await repository.saveMemory({
+    final memory = SwitchableMemoryRepository(database, clock: () => now);
+    await memory.saveMemory({
       'id': 'memory',
       'content': '喜欢上午学习',
       'layer': 'identity',
@@ -202,7 +207,6 @@ void main() {
       'topic': '学习时间',
       'sourceKind': 'user',
     });
-    final memory = SwitchableMemory(repository);
     final model = ScriptedModel([
       (_) => textResponse('第一答'),
       (_) => textResponse('第二答'),
@@ -301,7 +305,7 @@ void main() {
     await ai.send('普通全局');
     final global = ai.currentSessionId!;
     await createMission('入口任务');
-    final missionId = (await missions.findAllDetails()).single.mission.id;
+    final missionId = (await missions.reader.findAllDetails()).single.mission.id;
     await ai.openMissionReference(missionId);
     await ai.send('普通任务');
     final ordinary = ai.currentSessionId!;
@@ -370,7 +374,7 @@ void main() {
     await ai.initialize();
     await createMission('同目录其他引用');
     await ai.openMissionReference(
-      (await missions.findAllDetails()).single.mission.id,
+      (await missions.reader.findAllDetails()).single.mission.id,
     );
     await ai.startNewSession(folderName: '项目', clearReference: false);
     await ai.send('同目录的任务内容');
@@ -405,14 +409,15 @@ void main() {
   });
 
   test('任务会话首轮直接收到有界步骤，不继承全局聊天', () async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '练习接口',
       scheduledDate: '2026-10-29',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 30,
       steps: ['先安装 requests', '再发送 GET'],
     );
-    final id = (await missions.findAllDetails()).single.mission.id;
+    final id = (await missions.reader.findAllDetails()).single.mission.id;
     final model = ScriptedModel([
       (_) => textResponse('全局'),
       (_) => textResponse('先安装 requests'),
@@ -449,7 +454,7 @@ void main() {
     Future<ProviderSaveReceipt> remove() => ai.saveProvider(
       provider: provider,
       models: const [],
-      deletedProfileIds: const {'deepseek'},
+      baseline: ai.providerCatalog,
     );
     await expectLater(remove(), throwsStateError);
     await ai.setDefaultModels(main: 'deepseek-chat', summary: 'deepseek');
@@ -487,7 +492,7 @@ void main() {
     expect(await ai.send('不能继续调用已删除的服务'), isNull);
 
     await ai.deleteProvider('deepseek-anthropic');
-    expect(ai.providers, isEmpty);
+    expect(ai.providerCatalog.providers, isEmpty);
     expect(ai.currentSessionId, id);
     expect(await settings.resolveCredential('DEEPSEEK_API_KEY'), isNull);
     await ai.startNewSession();
@@ -514,8 +519,8 @@ void main() {
   });
 
   test('直接采用记忆的旧回答在遗忘后不回流，原始对话仍可查看', () async {
-    final memory = MemoryService(DriftMemoryRepository(database));
-    await memory.save({
+    final memory = DriftMemoryRepository(database);
+    await memory.saveMemory({
       'id': 'private',
       'content': '我的验收标记是赤杉6814',
       'topic': '验收标记',
@@ -530,7 +535,7 @@ void main() {
     final ai = makeController(model, memory: memory);
     await ai.initialize();
     await ai.send('我的验收标记是什么');
-    await memory.forget('private');
+    await memory.forgetMemory('private');
     await ai.send('现在还知道我的标记吗');
     expect(
       model.requests.last.messages.map((m) => m.text).join(),
@@ -571,13 +576,16 @@ void main() {
       ),
     );
     var changes = 0;
-    ai.addListener(() => changes++);
+    ai.draftChanges.addListener(() => changes++);
     for (var i = 0; i < AssistantAttachment.maxCount; i++) {
-      ai.addCapturedAttachment(image);
+      ai.addAttachments([image]);
+      // 每张外部截图都进入当前草稿，不会被后来的截图挤掉。
+      expect(ai.attachmentsFor(ai.draftKey), hasLength(i + 1));
     }
-    expect(changes, AssistantAttachment.maxCount);
-    expect(() => ai.addCapturedAttachment(image), throwsFormatException);
+    expect(() => ai.addAttachments([image]), throwsFormatException);
     expect(ai.attachmentsFor(ai.draftKey).length, AssistantAttachment.maxCount);
+    await Future<void>.delayed(Duration.zero);
+    expect(changes, greaterThan(0));
     expect(ai.currentSessionId, isNull);
   });
 
@@ -598,7 +606,12 @@ void main() {
     );
     controller = assistant;
     await assistant.initialize();
-    await assistant.saveCredentialForProvider('deepseek-api', 'test-key');
+    await assistant.saveProvider(
+      provider: assistant.providerCatalog.providerOf('deepseek-api'),
+      models: assistant.providerCatalog.modelsOfProvider('deepseek-api'),
+      baseline: assistant.providerCatalog,
+      credential: 'test-key',
+    );
     await assistant.send('第一条');
     final sessionId = assistant.currentSessionId;
     assistant.setForeground(false);
@@ -848,7 +861,7 @@ void main() {
     );
     assistant.cancelProposal('relaxed-write');
     await second;
-    expect(await missions.findAllDetails(), isEmpty);
+    expect(await missions.reader.findAllDetails(), isEmpty);
   });
 
   test('图片和文本附件实际送入模型并在重开会话后完整恢复', () async {
@@ -912,7 +925,7 @@ void main() {
     expect(assistant.confirmProposal(operation.callId), isNull);
     await sending;
 
-    final saved = await missions.findAllDetails();
+    final saved = await missions.reader.findAllDetails();
     expect(saved, hasLength(1));
     expect(saved.single.mission.title, '确认后的标题');
     expect(assistant.operations.single.input['title'], '确认后的标题');
@@ -923,7 +936,7 @@ void main() {
     expect(restored.currentSessionId, sessionId);
     expect(restored.operations.single.input['title'], '确认后的标题');
     expect(restored.confirmProposal(operation.callId), isNotNull);
-    expect((await missions.findAllDetails()), hasLength(1));
+    expect((await missions.reader.findAllDetails()), hasLength(1));
   });
 
   test('取消提案没有业务写入', () async {
@@ -942,7 +955,7 @@ void main() {
     assistant.cancelProposal(assistant.operations.single.callId);
     await sending;
 
-    expect(await missions.findAllDetails(), isEmpty);
+    expect(await missions.reader.findAllDetails(), isEmpty);
     expect(
       assistant.operations.single.status,
       AssistantOperationStatus.cancelled,
@@ -968,12 +981,12 @@ void main() {
       assistant.operations.single.status,
       AssistantOperationStatus.succeeded,
     );
-    expect((await missions.findAllDetails()).single.mission.title, '自动创建');
+    expect((await missions.reader.findAllDetails()).single.mission.title, '自动创建');
   });
 
   test('确认期间外部改期使旧提案冲突，不覆盖新事实', () async {
     await createMission('旧任务');
-    final original = (await missions.findAllDetails()).single;
+    final original = (await missions.reader.findAllDetails()).single;
     final model = ScriptedModel([
       (_) => toolResponse('call-edit', 'rescheduleMission', {
         'missionId': original.mission.id,
@@ -1000,7 +1013,7 @@ void main() {
     expect(assistant.confirmProposal(operation.callId), isNull);
     await sending;
 
-    final current = (await missions.findAllDetails()).single;
+    final current = (await missions.reader.findAllDetails()).single;
     expect(current.schedule.scheduledDate, '2026-11-02');
     expect(assistant.operations.single.status, AssistantOperationStatus.failed);
     expect(assistant.operations.single.error, 'edit_rejected');
@@ -1020,7 +1033,7 @@ void main() {
     await waitFor(() => assistant.operations.isNotEmpty);
     assistant.stop();
     await sending;
-    expect(await missions.findAllDetails(), isEmpty);
+    expect(await missions.reader.findAllDetails(), isEmpty);
   });
 
   test('会话关闭后由 Drift 记录恢复', () async {
@@ -1057,14 +1070,15 @@ void main() {
     );
     await assistant.initialize();
     await assistant.send('创建任务');
-    expect(await missions.findAllDetails(), isEmpty);
+    expect(await missions.reader.findAllDetails(), isEmpty);
     expect(assistant.needsOutcomeResolution, isFalse);
     expect(assistant.operations.single.status, AssistantOperationStatus.failed);
   });
 
   test('纽约任务改期仍按原时区解释15点', () async {
     settings.permissionMode = AssistantPermissionMode.full;
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '纽约任务',
       scheduledDate: '2026-10-29',
       timeZone: 'America/New_York',
@@ -1078,7 +1092,7 @@ void main() {
         15,
       ).toUtc(),
     );
-    final mission = (await missions.findAllDetails()).single;
+    final mission = (await missions.reader.findAllDetails()).single;
     final assistant = makeController(
       ScriptedModel([
         (_) => toolResponse('ny-reschedule', 'rescheduleMission', {
@@ -1119,7 +1133,7 @@ void main() {
     expect(assistant.currentSessionId, isNull);
     final sending = assistant.send('把这个节点改名为响应式布局');
     await waitFor(() => assistant.operations.isNotEmpty);
-    expect((await goals.findNodeById(node.id))!.title, '布局基础');
+    expect((await goals.reader.findNodeById(node.id))!.title, '布局基础');
     expect(
       assistant.updateProposal('rename-node', {
         'nodeId': 'another-node',
@@ -1129,9 +1143,9 @@ void main() {
     );
     assistant.confirmProposal('rename-node');
     await sending;
-    expect((await goals.findNodeById(node.id))!.title, '响应式布局');
+    expect((await goals.reader.findNodeById(node.id))!.title, '响应式布局');
     final sessionId = assistant.currentSessionId;
-    final receipt = await missions.findOperationReceipt(
+    final receipt = await missions.reader.findOperationReceipt(
       '$sessionId:rename-node',
     );
     expect(receipt?.kind, 'updateGoalNode');
@@ -1161,12 +1175,12 @@ void main() {
     expect(assistant.currentSessionId, isNull);
     await assistant.send('第一段讨论');
     final first = assistant.currentSessionId!;
-    await assistant.renameCurrentSession('第一段');
+    await assistant.renameConversation(first, '第一段');
     await assistant.startNewSession();
     expect(assistant.currentSessionId, isNull);
     await assistant.send('第二段讨论');
     final second = assistant.currentSessionId!;
-    await assistant.renameCurrentSession('第二段');
+    await assistant.renameConversation(second, '第二段');
     await assistant.renameConversation(first, '改过的第一段');
     expect(assistant.currentSessionId, second);
     expect(assistant.sessionTitle, '第二段');
@@ -1182,7 +1196,7 @@ void main() {
   test('完整任务编辑保留归属且只提交一次，取消有独立回执', () async {
     settings.permissionMode = AssistantPermissionMode.full;
     await createMission('原标题');
-    final original = (await missions.findAllDetails()).single;
+    final original = (await missions.reader.findAllDetails()).single;
     final assistant = makeController(
       ScriptedModel([
         (_) => toolResponse('edit-mission', 'updateMission', {
@@ -1213,12 +1227,12 @@ void main() {
       isNotNull,
     );
     expect(
-      (await missions.findOperationReceipt(
+      (await missions.reader.findOperationReceipt(
         '${assistant.currentSessionId}:cancel-mission',
       ))?.kind,
       'cancelMission',
     );
-    expect((await missions.findAllDetails()), hasLength(1));
+    expect((await missions.reader.findAllDetails()), hasLength(1));
   });
 
   test('多服务目录保存后默认模型、凭据和历史身份互相独立', () async {
@@ -1240,13 +1254,17 @@ void main() {
     await assistant.saveProvider(
       provider: provider,
       models: [model],
+      baseline: assistant.providerCatalog,
       credential: 'fake-custom',
     );
     await assistant.setDefaultModels(main: 'custom');
     await assistant.startNewSession();
     expect(assistant.modelProfileId, 'custom');
     expect(assistant.hasCredential, isTrue);
-    expect(assistant.modelForProfile('custom')?.modelId, 'custom-model');
+    expect(
+      assistant.providerCatalog.modelOfProfile('custom')?.modelId,
+      'custom-model',
+    );
     expect(
       await settings.resolveCredential(
         settings.catalog.providerOf('custom').credentialRef,
@@ -1260,6 +1278,7 @@ void main() {
     await assistant.saveProvider(
       provider: provider,
       models: [model],
+      baseline: assistant.providerCatalog,
       clearCredential: true,
     );
     expect(assistant.hasCredential, isFalse);
@@ -1276,9 +1295,11 @@ void main() {
     await assistant.initialize();
     await assistant.startNewSession();
     paused.loadGate = Completer<void>();
-    final saving = assistant.saveCredentialForProvider(
-      'deepseek-api',
-      'replacement-test-key',
+    final saving = assistant.saveProvider(
+      provider: assistant.providerCatalog.providerOf('deepseek-api'),
+      models: assistant.providerCatalog.modelsOfProvider('deepseek-api'),
+      baseline: assistant.providerCatalog,
+      credential: 'replacement-test-key',
     );
     expect(assistant.configuring, isTrue);
     expect(assistant.isRunning, isFalse);
@@ -1347,7 +1368,7 @@ void main() {
     final messageId = assistant.transcript.last.id;
     store.hiddenId = originalId;
     // 触发一次列表刷新，让控制器持有的会话索引也确实缺少当前会话。
-    await assistant.renameCurrentSession('暂不刷新');
+    await assistant.renameConversation(originalId, '暂不刷新');
     await expectLater(
       assistant.branchFromMessage(messageId),
       throwsA(
@@ -1361,7 +1382,7 @@ void main() {
     expect(assistant.currentSessionId, originalId);
     // 列表恢复并刷新后同一操作可以继续，不需要重启应用。
     store.hiddenId = null;
-    await assistant.renameCurrentSession('恢复刷新');
+    await assistant.renameConversation(originalId, '恢复刷新');
     await assistant.branchFromMessage(messageId);
     expect(assistant.currentSessionId, isNot(originalId));
   });
@@ -1376,7 +1397,7 @@ void main() {
     final user = assistant.transcript.whereType<UserMessage>().single;
     store.hiddenId = originalId;
     // 触发一次列表刷新，让控制器持有的会话索引也确实缺少当前会话。
-    await assistant.renameCurrentSession('暂不刷新');
+    await assistant.renameConversation(originalId, '暂不刷新');
     await expectLater(
       assistant.editAndResend(user.id, UserMessage(text: '修改后的第一句')),
       throwsA(
@@ -1449,6 +1470,7 @@ void main() {
             modelId: 'new-model',
           ),
         ],
+        baseline: assistant.providerCatalog,
         credential: 'new-secret',
       ),
       throwsStateError,
@@ -1461,12 +1483,8 @@ void main() {
       ),
       isFalse,
     );
-    expect(
-      settings.credentials.containsKey(
-        ProviderCatalog.credentialRefFor('new-service'),
-      ),
-      isFalse,
-    );
+    // 保存失败的新服务不会在凭据存储里留下本次输入的 Key（服务保存时会轮换引用）。
+    expect(settings.credentials.containsValue('new-secret'), isFalse);
   });
 
   test('目录不再包含会话模型时历史仍可打开，发送前要求重新选择', () async {
@@ -1544,6 +1562,7 @@ void main() {
         assistant.saveProvider(
           provider: settings.catalog.providerOf('deepseek-api'),
           models: settings.catalog.modelsOfProvider('deepseek-api'),
+          baseline: assistant.providerCatalog,
           credential: clear ? null : 'replacement-key',
           clearCredential: clear,
         ),
@@ -1554,7 +1573,7 @@ void main() {
       await assistant.close();
       final reopened = makeController(ScriptedModel([]));
       await reopened.initialize();
-      expect(reopened.profileHasCredential('deepseek-chat'), isTrue);
+      expect(reopened.providerHasCredential('deepseek-api'), isTrue);
     });
   }
 
@@ -1564,6 +1583,7 @@ void main() {
     await assistant.saveProvider(
       provider: settings.catalog.providerOf('deepseek-api'),
       models: settings.catalog.modelsOfProvider('deepseek-api'),
+      baseline: assistant.providerCatalog,
       credential: 'new-key',
     );
     final ref = settings.catalog.providerOf('deepseek-api').credentialRef;
@@ -1573,11 +1593,12 @@ void main() {
     await assistant.saveProvider(
       provider: settings.catalog.providerOf('deepseek-api'),
       models: settings.catalog.modelsOfProvider('deepseek-api'),
+      baseline: assistant.providerCatalog,
       clearCredential: true,
     );
     expect(settings.credentials.containsKey(ref), isFalse);
-    expect(assistant.profileHasCredential('deepseek-chat'), isFalse);
-    expect(assistant.profileHasCredential('deepseek'), isTrue);
+    expect(assistant.providerHasCredential('deepseek-api'), isFalse);
+    expect(assistant.providerHasCredential('deepseek-anthropic'), isTrue);
   });
 
   test('目录已提交后返回异常时读回核实，不能删除正在使用的新 Key', () async {
@@ -1587,6 +1608,7 @@ void main() {
     final receipt = await assistant.saveProvider(
       provider: settings.catalog.providerOf('deepseek-api'),
       models: settings.catalog.modelsOfProvider('deepseek-api'),
+      baseline: assistant.providerCatalog,
       credential: 'committed-key',
     );
     expect(receipt.warnings.single, contains('读回确认'));
@@ -1594,7 +1616,7 @@ void main() {
         .providerOf('deepseek-api')
         .credentialRef;
     expect(await settings.resolveCredential(ref), 'committed-key');
-    expect(assistant.profileHasCredential('deepseek-chat'), isTrue);
+    expect(assistant.providerHasCredential('deepseek-api'), isTrue);
   });
 
   for (final kind in ['mission', 'goal', 'node']) {
@@ -1605,7 +1627,7 @@ void main() {
       await assistant.initialize();
       if (kind == 'mission') {
         await createMission('分支任务');
-        final mission = (await missions.findAllDetails()).single;
+        final mission = (await missions.reader.findAllDetails()).single;
         await assistant.openMissionReference(mission.mission.id);
       } else {
         final goal = goals.prepareCreation(title: '分支目标');

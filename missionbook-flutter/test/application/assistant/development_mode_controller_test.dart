@@ -275,7 +275,7 @@ class _SilentClient extends _FakeClient {
 
 class _ModelCarrier extends _FakeCarrier {
   _ModelCarrier(this.config);
-  final DevelopmentModelConfig config;
+  final shared.ProviderCatalog config;
   final selections = <Map<String, Object?>>[];
   bool failSelection = false;
   Completer<void>? selectionGate;
@@ -341,8 +341,7 @@ class _ModelCarrier extends _FakeCarrier {
   }
 }
 
-DevelopmentModelConfig _sharedConfig() => DevelopmentModelConfig.fromCatalog(
-  shared.ProviderCatalog(
+shared.ProviderCatalog _sharedConfig() => shared.ProviderCatalog(
     providers: [
       shared.ProviderConfig(
         providerId: 'fixture',
@@ -372,7 +371,6 @@ DevelopmentModelConfig _sharedConfig() => DevelopmentModelConfig.fromCatalog(
       ),
     ],
     selection: const shared.ModelSelection(defaultProfileId: 'shared'),
-  ),
 );
 
 typedef _CapabilityRead = ({
@@ -642,7 +640,7 @@ void main() {
     expect(controller.offeredReasoningEfforts, isEmpty);
     expect(settings.value.modelProfileId, 'plain');
     expect(settings.value.reasoningEffort, isNull);
-    expect(config.selectedProfileId, 'shared');
+    expect(config.selection.defaultProfileId, 'shared');
     client.snapshots['old'] = client.snapshots['s1'] = const ModelSelection(
       provider: 'mb-fixture',
       model: 'shared-api',
@@ -775,13 +773,13 @@ void main() {
       supported: true,
     );
     await controller.initialize();
-    expect(controller.isInstalled, isFalse);
+    expect(controller.runtimeStatus.installed, isFalse);
 
     await controller.install(connect: false);
 
     expect(runtime.installCalls, 1);
     expect(runtime.startCalls, 0);
-    expect(controller.isInstalled, isTrue);
+    expect(controller.runtimeStatus.installed, isTrue);
     expect(controller.connected, isFalse);
     expect(controller.error, isNull);
   });
@@ -799,7 +797,7 @@ void main() {
 
     expect(runtime.installCalls, 1);
     expect(runtime.startCalls, 1);
-    expect(controller.isInstalled, isTrue);
+    expect(controller.runtimeStatus.installed, isTrue);
     expect(controller.installing, isFalse);
   });
 
@@ -850,7 +848,7 @@ void main() {
     expect(runtime.stopCalls, 0);
     // 控制器仍然可用：设置页只消费状态，不拥有运行时。
     await controller.refreshStatus();
-    expect(controller.isInstalled, isTrue);
+    expect(controller.runtimeStatus.installed, isTrue);
   });
 
   test('显式选择的权限会持久化，未激活时恢复前台不自动启动', () async {
@@ -965,7 +963,7 @@ void main() {
     await controller.activate();
     expect(runtime.installCalls, 0);
     expect(runtime.startCalls, 0);
-    expect(controller.isInstalled, isFalse);
+    expect(controller.runtimeStatus.installed, isFalse);
   });
 
   test('回到前台会为已激活的环境重新尝试启动', () async {
@@ -1378,6 +1376,7 @@ void main() {
         abi: 'x86_64',
         installed: true,
         dshVersion: '0.2.2-rc.1',
+        nodeVersion: '24.22.1',
       );
     final gate = Completer<void>();
     final controller = _TestController(
@@ -1413,8 +1412,8 @@ void main() {
     expect(controller.featureSupport.canReadSkillFiles, isTrue);
     expect(controller.featureSupport.canReadRuntimeCapabilities, isTrue);
     expect(controller.featureSupport.canReachNativeUi, isTrue);
-    expect(controller.runtimePlatform, 'linux');
-    expect(controller.runtimeNodeVersion, '24.22.1');
+    expect(controller.diagnosticsText, contains('platform: linux'));
+    expect(controller.diagnosticsText, contains('nodeVersion: 24.22.1'));
     expect(controller.compatibility, DevelopmentCompatibilityState.verified);
     controller.dispose();
   });
@@ -1443,7 +1442,7 @@ void main() {
     expect(controller.featureSupport.canReadPluginBundles, isTrue);
     expect(controller.featureSupport.canReadRuntimeCapabilities, isFalse);
     expect(controller.featureSupport.canReachNativeUi, isFalse);
-    expect(controller.runtimePlatform, isEmpty);
+    expect(controller.diagnosticsText, contains('platform: unknown'));
     expect(controller.compatibility, DevelopmentCompatibilityState.verified);
     controller.dispose();
   });
@@ -1481,14 +1480,14 @@ void main() {
 
     await controller.disconnect(stopRuntime: false);
     expect(controller.featureSupport.canReadPluginBundles, isFalse);
-    expect(controller.runtimePlatform, isEmpty);
-    expect(controller.runtimeNodeVersion, isEmpty);
+    expect(controller.diagnosticsText, contains('platform: unknown'));
+    expect(controller.diagnosticsText, contains('nodeVersion: unknown'));
 
     // 旧连接的能力响应在断开后到达，必须被代际与客户端身份校验丢弃。
     gate.complete();
     await _flushMicrotasks();
-    expect(controller.runtimePlatform, isEmpty);
-    expect(controller.runtimeNodeVersion, isEmpty);
+    expect(controller.diagnosticsText, contains('platform: unknown'));
+    expect(controller.diagnosticsText, contains('nodeVersion: unknown'));
     expect(controller.featureSupport.canReadPluginBundles, isFalse);
     controller.dispose();
   });
@@ -1878,7 +1877,7 @@ void main() {
     await controller.disconnect(stopRuntime: true);
 
     expect(runtime.stopCalls, 1);
-    expect(controller.runtimeRunning, isTrue);
+    expect(controller.runtimeStatus.running, isTrue);
     // 旧实现会在此清掉标记，dispose 不再尝试停止；修复后必须再停一次。
     runtime.failStop = false;
     controller.dispose();
@@ -2123,7 +2122,7 @@ void main() {
     expect(carrier.selections.length, selectionCountBefore);
   });
 
-  test('sendSteer 与并发 sendQueued、队列操作及 syncModelsToDsh 关闭均正常协作', () async {
+  test('send(duringRun) 的插话与并发排队、队列操作及 syncModelsToDsh 关闭均正常协作', () async {
     final client = _InteractiveClient();
     client.sessionSummaries.add(
       SessionSummary(
@@ -2149,11 +2148,11 @@ void main() {
 
     await controller.activate();
 
-    await controller.sendSteer('插话指令');
+    await controller.send('插话指令', duringRun: PromptMode.steer);
     // 连续两次并发排队不能相互打断抛出“会话已切换”。
     await Future.wait([
-      controller.sendQueued('排队一'),
-      controller.sendQueued('排队二'),
+      controller.send('排队一', duringRun: PromptMode.queue),
+      controller.send('排队二', duringRun: PromptMode.queue),
     ]);
 
     expect(

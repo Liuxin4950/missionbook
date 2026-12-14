@@ -34,10 +34,9 @@ void main() {
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text('23:00'), findsOneWidget);
     expect(service.queries, hasLength(1));
-    expect(service.queries.single.range, 'custom');
-    expect(service.queries.single.start, '2026-12-01');
-    expect(service.queries.single.end, '2026-12-01');
     expect(service.queries.single.groupBy, 'hour');
+    expect(service.queries.single.start, DateTime(2026, 12, 1));
+    expect(service.queries.single.end, DateTime(2026, 12, 2));
     expect(tester.takeException(), isNull);
   });
 

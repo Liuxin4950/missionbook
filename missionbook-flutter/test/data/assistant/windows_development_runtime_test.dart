@@ -484,9 +484,9 @@ void main() {
 
     final status = await runtime.status();
     expect(status.dshVersion, '0.3.0-rc.1');
-    expect(status.gitVersion, '2.54.0.windows.1');
-    expect(status.pythonVersion, '3.12.15');
-    expect(status.pnpmVersion, '11.28.5');
+    expect(status.toolchain['git'], '2.54.0.windows.1');
+    expect(status.toolchain['python'], '3.12.15');
+    expect(status.toolchain['pnpm'], '11.28.5');
     expect(status.runtimeWarning, contains('24.22.3'));
     expect(status.missingCoreTools, isEmpty);
 

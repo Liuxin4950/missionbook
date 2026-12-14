@@ -12,8 +12,10 @@ import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
 
 import 'assistant_fakes.dart';
+import 'service_fixtures.dart';
 
 /// 性能审查专用隔离数据；不打开应用文件、不读取凭据、不调用真实模型。
 class PerformanceAuditFixture {
@@ -22,7 +24,7 @@ class PerformanceAuditFixture {
       executor: NativeDatabase.memory().interceptWith(queries),
     );
     missions = MissionService(DriftMissionRepository(database));
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     sessions = AuditSessionStore(database);
   }
 
@@ -34,6 +36,15 @@ class PerformanceAuditFixture {
   AssistantController? assistant;
   static final epoch = DateTime.utc(2026, 1, 1);
   static const goalId = 'performance-audit-goal';
+
+  /// 与 [seedGoalNodes] 直接写入的目标行同一身份与标题；页面只需要这份投影。
+  static final auditGoal = Goal(
+    id: goalId,
+    title: '性能审查目标',
+    status: GoalStatus.active,
+    createdAt: epoch,
+    updatedAt: epoch,
+  );
 
   AssistantController createAssistant() => assistant = AssistantController(
     sessionStore: sessions,
@@ -48,11 +59,10 @@ class PerformanceAuditFixture {
     required int turns,
     required String reply,
     String? lastReply,
-    bool referenced = false,
     String? imageUrl,
   }) async {
     final records = <SessionRecord>[];
-    final start = referenced ? epoch.add(const Duration(days: 1)) : epoch;
+    final start = epoch;
     void add(String type, Map<String, Object?> data) {
       records.add(
         SessionRecord(
@@ -102,7 +112,6 @@ class PerformanceAuditFixture {
     }
     final handle = await sessions.create(id, initialRecords: records);
     await handle.close();
-    if (referenced) await sessions.attachReference(id, goalId: goalId);
   }
 
   Future<void> seedGoalNodes(int count) async {

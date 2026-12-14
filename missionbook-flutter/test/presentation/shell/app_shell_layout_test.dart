@@ -23,6 +23,7 @@ import 'package:mission_book/presentation/today/today_page.dart';
 import 'package:mission_book/presentation/motion/app_motion_widgets.dart';
 import '../../support/assistant_fakes.dart';
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 Finder navItem(String label) => switch (label) {
   '今天' => find.byKey(const ValueKey('navigation-item-0')),
@@ -55,7 +56,7 @@ void main() {
 
   setUp(() {
     database = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     missions = MissionService(DriftMissionRepository(database));
   });
   tearDown(() async {

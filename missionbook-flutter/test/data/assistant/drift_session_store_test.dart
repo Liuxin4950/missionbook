@@ -229,9 +229,19 @@ void main() {
     await handle.close();
   });
 
-  test('关联引用可重建，活跃会话不能删除', () async {
-    final handle = await store.create('referenced');
-    await store.attachReference('referenced', missionId: 'mission-1');
+  test('会话创建时的关联引用可读回，活跃会话不能删除', () async {
+    // 关联引用随首条记录一起落库，不再有独立的 attachReference 入口。
+    final handle = await store.create(
+      'referenced',
+      initialRecords: [
+        SessionRecord(
+          sequence: 0,
+          timestamp: DateTime.utc(2026, 11, 3),
+          type: 'session_created',
+          data: const {'id': 'referenced', 'missionId': 'mission-1'},
+        ),
+      ],
+    );
     expect((await store.listConversations()).single.missionId, 'mission-1');
     await expectLater(store.delete('referenced'), throwsStateError);
     await handle.close();

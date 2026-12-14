@@ -10,13 +10,16 @@ import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
+import '../../support/service_fixtures.dart';
+
 void main() {
   test('日程工具投影保留分页和完整派生阶段，不返回正文、摘要和重复引用', () async {
     final db = AppDatabase(executor: NativeDatabase.memory());
     final missions = MissionService(DriftMissionRepository(db));
     try {
       for (var i = 0; i < 21; i++) {
-        await missions.create(
+        await createMissionForTest(
+          missions,
           title: '日程 $i',
           scheduledDate: '2026-10-29',
           timeZone: 'UTC',
@@ -57,14 +60,15 @@ void main() {
     final missions = MissionService(DriftMissionRepository(db));
     try {
       final notes = List.filled(5500, '中😀').join();
-      await missions.create(
+      await createMissionForTest(
+        missions,
         title: '原始标题',
         scheduledDate: '2026-10-29',
         timeZone: 'UTC',
         plannedDurationMinutes: 30,
         notes: notes,
       );
-      final id = (await missions.findAllDetails()).single.mission.id;
+      final id = (await missions.reader.findAllDetails()).single.mission.id;
       final reader = DriftAssistantReader(db);
       final reconstructed = StringBuffer();
       int? offset = 0;
@@ -92,7 +96,8 @@ void main() {
     final db = AppDatabase(executor: NativeDatabase.memory());
     final missions = MissionService(DriftMissionRepository(db));
     try {
-      await missions.create(
+      await createMissionForTest(
+        missions,
         title: '记录任务',
         scheduledDate: '2026-10-29',
         timeZone: 'UTC',
@@ -100,7 +105,7 @@ void main() {
         verificationPolicy: VerificationPolicy.optionalEvidence,
         verificationCriteria: '说明这次结果',
       );
-      var detail = (await missions.findAllDetails()).single;
+      var detail = (await missions.reader.findAllDetails()).single;
       final id = detail.mission.id;
       await missions.execute(
         missions.prepareExecution(

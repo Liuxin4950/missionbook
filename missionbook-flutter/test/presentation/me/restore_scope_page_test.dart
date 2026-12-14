@@ -5,6 +5,7 @@ import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/backup/backup_manifest.dart';
 import 'package:mission_book/presentation/me/restore_scope_page.dart';
 
+/// 可替换分区由备份内容推导；开发会话归档只归档，不进可替换集合。
 RestorePreview _preview() => RestorePreview(
   exportedAt: DateTime.utc(2026, 12, 8),
   formatVersion: 3,
@@ -14,6 +15,12 @@ RestorePreview _preview() => RestorePreview(
       entry: 'database.json',
       rows: const {'missions': 3},
       bytes: 3072,
+    ),
+    BackupSectionInfo(
+      section: BackupSection.assistant,
+      entry: 'database.json',
+      rows: const {'assistant_sessions': 2},
+      bytes: 1024,
     ),
     BackupSectionInfo(
       section: BackupSection.developmentSessions,
@@ -28,12 +35,6 @@ RestorePreview _preview() => RestorePreview(
   attachmentBytes: 0,
   developmentSessionCount: 2,
   developmentArchiveBytes: 2048,
-  replaceable: const {
-    BackupSection.business,
-    BackupSection.assistant,
-    BackupSection.developmentSessions,
-  },
-  kept: const {BackupSection.assistantSettings},
   warnings: const [],
 );
 
@@ -91,6 +92,11 @@ void main() {
     expect(find.textContaining('备份 3 行 · 当前 1 行'), findsOneWidget);
     expect(find.byKey(const Key('restore-scope-business')), findsOneWidget);
     expect(find.byKey(const Key('restore-scope-assistant')), findsOneWidget);
+    // 开发会话归档只写入归档目录，不提供替换开关。
+    expect(
+      find.byKey(const Key('restore-scope-developmentSessions')),
+      findsNothing,
+    );
 
     await tester.ensureVisible(
       find.byKey(const Key('restore-scope-business')),
@@ -114,10 +120,7 @@ void main() {
     await tester.tap(find.byKey(const Key('restore-scope-confirm')));
     await tester.pumpAndSettle();
 
-    expect(result, {
-      BackupSection.business,
-      BackupSection.developmentSessions,
-    });
+    expect(result, {BackupSection.business});
   });
 
 

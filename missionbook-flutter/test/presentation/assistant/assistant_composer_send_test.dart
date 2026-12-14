@@ -29,6 +29,7 @@ import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 /// 语音服务替身：本文件只关心麦克风入口占位，不触发真实识别。
 class _TestSpeech implements AssistantSpeech {
@@ -92,7 +93,7 @@ void main() {
       DriftMissionRepository(database),
       clock: () => DateTime.utc(2026, 11, 23),
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     voice = AssistantVoiceController(_TestSpeech());
   });
 
@@ -136,17 +137,19 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
+    final store = settingsStore ?? MemoryAssistantSettingsStore();
+    // 服务的凭据引用仍是 legacy 键；用例显式准备 Key，避免依赖替身默认值。
+    await store.saveCredential('DEEPSEEK_API_KEY', 'test-key');
     assistant = AssistantController(
       unifiedReader: DriftUnifiedReader(database),
       sessionStore: DriftSessionStore(database),
-      settingsStore: settingsStore ?? MemoryAssistantSettingsStore(),
+      settingsStore: store,
       missions: missions,
       goals: goals,
       modelOverrides: {'deepseek-chat': model},
       clock: () => DateTime.utc(2026, 11, 23, 9),
     );
     await assistant.initialize();
-    await assistant.saveCredentialForProvider('deepseek-api', 'test-key');
     if (attachments.isNotEmpty) {
       assistant.saveAttachments(assistant.draftKey, attachments);
     }

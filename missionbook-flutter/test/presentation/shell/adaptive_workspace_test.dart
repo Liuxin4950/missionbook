@@ -21,6 +21,7 @@ import 'package:mission_book/presentation/missions/execution/mission_execution_p
 import 'package:mission_book/presentation/missions/all/mission_timetable.dart';
 import 'package:mission_book/presentation/missions/form/mission_form_page.dart';
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 // 可选的真实字体截图只用于本机视觉复核，普通 CI 不依赖系统字体或输出目录。
 const _captureDir = String.fromEnvironment('UI_CAPTURE_DIR');
@@ -89,7 +90,8 @@ void main() {
     DateTime? deadline,
   }) async {
     now = DateTime.parse('${date}T02:00:00Z');
-    await missions.create(
+    final detail = await createMissionForTest(
+      missions,
       title: title,
       scheduledDate: date,
       timeZone: 'Asia/Shanghai',
@@ -99,9 +101,6 @@ void main() {
           ? '提交运行结果'
           : null,
       evidenceDeadlineAt: deadline,
-    );
-    final detail = (await missions.findAllDetails()).firstWhere(
-      (item) => item.mission.title == title,
     );
     await missions.execute(
       missions.prepareExecution(detail: detail, type: ExecutionEventType.start),
@@ -124,7 +123,7 @@ void main() {
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     for (final title in ['系统学习 Flutter', '完善个人技术网站', '提升软件测试能力']) {
       final goal = goals.prepareCreation(
         title: title,
@@ -155,7 +154,8 @@ void main() {
       ('整理项目需求', 2, 60),
       ('练习 Spring Boot API', 6, 60),
     ]) {
-      await missions.create(
+      await createMissionForTest(
+        missions,
         title: title,
         scheduledDate: '2030-10-26',
         timeZone: 'Asia/Shanghai',
@@ -324,7 +324,7 @@ void main() {
   }
 
   testWidgets('目标空态与已放弃分类视觉复核', (tester) async {
-    for (final goal in await goals.findAll()) {
+    for (final goal in await goals.reader.findGoals()) {
       await goals.setGoalStatus(goal, GoalStatus.dropped);
     }
     // 下一天没有测试排期；只改变注入时钟，不删除任务，更不读取用户数据库。
@@ -443,7 +443,7 @@ void main() {
   });
 
   testWidgets('独立导入工作区在缩放中保留草稿，返回前确认丢弃', (tester) async {
-    for (final goal in await goals.findAll()) {
+    for (final goal in await goals.reader.findGoals()) {
       await goals.setGoalStatus(goal, GoalStatus.dropped);
     }
     await open(tester, const Size(1280, 900));
@@ -455,26 +455,36 @@ void main() {
     await tester.pumpAndSettle();
     const draft = '{"尚未保存的目标草稿":true}';
     final input = find.byKey(const Key('goal-import-input'));
+    // 粘贴入口默认收起，先展开再输入，草稿才落在独立导入工作区里。
+    await tester.tap(find.byKey(const Key('goal-import-paste-toggle')));
+    await tester.pumpAndSettle();
     await tester.enterText(input, draft);
-    expect(find.byKey(const Key('goal-import-section')), findsOneWidget);
+    String draftText() => tester
+        .widget<TextField>(
+          find.descendant(of: input, matching: find.byType(TextField)),
+        )
+        .controller!
+        .text;
+    expect(find.text('导入目标与计划'), findsOneWidget);
+    expect(draftText(), draft);
     for (final width in [390.0, 768.0, 1536.0]) {
       tester.view.physicalSize = Size(width, 900);
       await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(input).controller!.text, draft);
+      expect(draftText(), draft);
       expect(tester.takeException(), isNull);
     }
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('离开目标导入？'), findsOneWidget);
-    await tester.tap(find.text('继续填写'));
+    await tester.tap(find.text('继续查看'));
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(input).controller!.text, draft);
-    expect(await goals.findAll(), isEmpty);
+    expect(draftText(), draft);
+    expect(await goals.reader.findGoals(), isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('执行工作区视觉复核：底部紧凑任务栏与结束后左右一致', (tester) async {
-    final task = (await missions.findAllDetails()).firstWhere(
+    final task = (await missions.reader.findAllDetails()).firstWhere(
       (detail) => detail.mission.title == '整理项目需求',
     );
     await missions.execute(
@@ -556,7 +566,7 @@ void main() {
     await tester.tap(find.text('返回原页面'));
     await tester.pumpAndSettle();
     expect(find.byType(MissionFormPage), findsNothing);
-    final saved = (await missions.findAllDetails())
+    final saved = (await missions.reader.findAllDetails())
         .where((detail) => detail.mission.title.endsWith('项新任务'))
         .toList();
     expect(saved, hasLength(2));

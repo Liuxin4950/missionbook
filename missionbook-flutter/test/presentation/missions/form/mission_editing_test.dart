@@ -356,14 +356,15 @@ void main() {
     final database = AppDatabase(executor: NativeDatabase.memory());
     final repository = DriftMissionRepository(database);
     final service = MissionService(repository);
-    await tester.runAsync(
-      () => service.create(
+    await tester.runAsync<void>(() async {
+      final request = service.prepareCreation(
         title: '原任务',
         scheduledDate: '2026-10-23',
         timeZone: 'Asia/Shanghai',
         plannedDurationMinutes: 20,
-      ),
-    );
+      );
+      await service.createPrepared(request);
+    });
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,

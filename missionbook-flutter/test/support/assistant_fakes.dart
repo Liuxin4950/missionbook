@@ -115,6 +115,9 @@ class MemoryAssistantSettingsStore implements AssistantSettingsStore {
   }
 
   @override
+  Future<ProviderCatalog?> readCatalog() async => catalog;
+
+  /// 用例准备数据用：生产侧选择已并入整份目录，保存目录时一起提交。
   Future<void> saveSelection(ModelSelection selection) async =>
       catalog = catalog.copyWith(selection: selection);
 

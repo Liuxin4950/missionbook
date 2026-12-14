@@ -10,27 +10,44 @@ import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
 import 'package:mission_book/domain/repositories/repositories.dart';
 
-class _Unused
-    implements
-        RecordService,
-        MissionService,
-        AnalysisStore,
-        WebService,
-        MemoryRepository {
+/// 各业务入口互不相同的 `reader` 返回类型不能共用一个 noSuchMethod 桩，
+/// 因此按接口拆成独立桩；任何误用都会立即失败。
+class _UnusedRecords implements RecordService {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw StateError('不应调用 ${invocation.memberName}');
 }
 
-class _Memory extends MemoryService {
-  _Memory() : super(_Unused());
+class _UnusedMissions implements MissionService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('不应调用 ${invocation.memberName}');
+}
+
+class _UnusedAnalysis implements AnalysisStore {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('不应调用 ${invocation.memberName}');
+}
+
+class _UnusedWeb implements WebService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('不应调用 ${invocation.memberName}');
+}
+
+class _Memory implements MemoryRepository {
   final writes = <Map<String, Object?>>[];
   bool? lastUserEdited;
   bool? lastCorrection;
   final usage = <({List<String> ids, bool injected})>[];
 
   @override
-  Future<Map<String, Object?>> save(
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('不应调用 ${invocation.memberName}');
+
+  @override
+  Future<Map<String, Object?>> saveMemory(
     Map<String, Object?> entry, {
     bool userEdited = false,
     bool explicitCorrection = false,
@@ -43,7 +60,7 @@ class _Memory extends MemoryService {
   }
 
   @override
-  Future<Map<String, Object?>> select({
+  Future<Map<String, Object?>> selectMemory({
     required String sessionId,
     required String selectionId,
     String? goalId,
@@ -81,13 +98,12 @@ void main() {
   setUp(() {
     memory = _Memory();
     usage = MemoryUsageRecorder(memory);
-    final unused = _Unused();
     tools = contextTools(
-      records: unused,
-      missions: unused,
+      records: _UnusedRecords(),
+      missions: _UnusedMissions(),
       memory: memory,
-      analysis: unused,
-      web: unused,
+      analysis: _UnusedAnalysis(),
+      web: _UnusedWeb(),
       analyze: (prompt, {imageKey, mime, json = true}) async => '',
       userStatement: () => original,
       usageRecorder: usage,

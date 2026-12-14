@@ -183,31 +183,23 @@ extension _AssistantToolPreparation on AssistantTools {
       } on ArgumentError catch (error) {
         throw ToolRejected('too_many', error.message?.toString() ?? '请缩小日期范围');
       }
-      final eligible =
-          past
-              .where(
-                (d) => isHistoricalCompletionCandidate(
-                  d,
-                  beforeDate: date,
-                  goalId: goal.id,
-                ),
-              )
-              .toList()
-            ..sort((a, b) => a.mission.id.compareTo(b.mission.id));
       if (past.length > 10000) {
         throw const ToolRejected('too_many', '请缩小日期范围，每批最多10000项');
       }
-      final excluded =
-          past
-              .where(
-                (d) => !isHistoricalCompletionCandidate(
-                  d,
+      final eligible = <MissionDetail>[];
+      final excluded = <MissionDetail>[];
+      for (final detail in past) {
+        (isHistoricalCompletionCandidate(
+                  detail,
                   beforeDate: date,
                   goalId: goal.id,
-                ),
-              )
-              .toList()
-            ..sort((a, b) => a.mission.id.compareTo(b.mission.id));
+                )
+                ? eligible
+                : excluded)
+            .add(detail);
+      }
+      eligible.sort((a, b) => a.mission.id.compareTo(b.mission.id));
+      excluded.sort((a, b) => a.mission.id.compareTo(b.mission.id));
       return PreparedToolCall(
         input,
         snapshot: {

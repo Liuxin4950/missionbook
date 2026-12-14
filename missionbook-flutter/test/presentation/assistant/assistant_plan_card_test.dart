@@ -9,7 +9,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -19,6 +18,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/operations/assistant_schedule_card.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 const _captureDir = String.fromEnvironment('PLAN_CAPTURE_DIR');
 
@@ -40,7 +40,7 @@ void main() {
   testWidgets('计划卡在手机大字和平板不溢出，逐项编辑和移除接通控制器', (tester) async {
     final database = AppDatabase(executor: NativeDatabase.memory());
     final missions = MissionService(DriftMissionRepository(database));
-    final goals = GoalService(DriftGoalRepository(database));
+    final goals = goalServiceForTest(DriftGoalRepository(database));
     final model = ScriptedModel([
       (_) => toolResponse('plan-ui', 'planMissions', {
         'title': '今天的学习安排',

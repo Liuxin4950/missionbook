@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
@@ -21,18 +20,14 @@ void main() {
   late AppDatabase db;
   late MissionService missions;
   late RecordService records;
-  late MemoryService memory;
+  late DriftMemoryRepository memory;
   late AnalysisService analysis;
 
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
-    memory = MemoryService(DriftMemoryRepository(db, clock: () => now));
+    records = RecordService(DriftRecordRepository(db), missions);
+    memory = DriftMemoryRepository(db, clock: () => now);
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),
       mainBusy: () => true,
@@ -76,7 +71,7 @@ void main() {
   }
 
   testWidgets('真实 episodic 编辑不再触发下拉断言，保存保留 extraction 来源', (tester) async {
-    await memory.save({
+    await memory.saveMemory({
       'id': 'episode',
       'content': '上次复盘发现晚间效果更好',
       'topic': '上次复盘',
@@ -102,7 +97,7 @@ void main() {
     expect(layer.items.map((item) => item.value), contains('episodic'));
     await tester.enterText(find.byKey(const Key('memory-content')), '更正后的情节');
     await saveEditor(tester);
-    final saved = ((await memory.query())['items'] as List).single as Map;
+    final saved = ((await memory.queryMemory())['items'] as List).single as Map;
     expect(saved['layer'], 'episodic');
     expect(saved['content'], '更正后的情节');
     expect(saved['importance'], 73);
@@ -113,7 +108,7 @@ void main() {
   });
 
   testWidgets('重要度通过现有下拉交互修改，持久化并回显，保留 reflection 来源', (tester) async {
-    await memory.save({
+    await memory.saveMemory({
       'id': 'fact',
       'content': '喜欢早上学习',
       'topic': '学习习惯',
@@ -138,7 +133,7 @@ void main() {
     await tester.tap(find.text('51').hitTestable());
     await tester.pumpAndSettle();
     await saveEditor(tester);
-    final saved = ((await memory.query())['items'] as List).single as Map;
+    final saved = ((await memory.queryMemory())['items'] as List).single as Map;
     expect(saved['importance'], 51);
     expect(saved['source_kind'], 'reflection');
     expect(find.textContaining('重要度 51'), findsOneWidget);
@@ -162,7 +157,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('memory-content')), '新增事实');
     await saveEditor(tester);
-    final saved = ((await memory.query())['items'] as List).single as Map;
+    final saved = ((await memory.queryMemory())['items'] as List).single as Map;
     expect(saved['source_kind'], 'manual');
     expect(saved['importance'], 50);
     await tester.pumpWidget(const SizedBox.shrink());

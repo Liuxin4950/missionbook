@@ -5,7 +5,9 @@ import 'package:mission_book/domain/rules/mission_history_summary_rules.dart';
 import 'package:mission_book/presentation/me/me_page.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 
-MissionHistoryFacts _finishedFacts({
+/// 按历史快照逐条喂给分批汇总；焦点时长与展示日期都来自同一份事件事实。
+void _addFinished(
+  MissionActivitySummary summary, {
   required String id,
   required String scheduledDate,
   required DateTime endAt,
@@ -47,14 +49,10 @@ MissionHistoryFacts _finishedFacts({
             userReportedResult: UserReportedResult.completed,
           ),
         ];
-  return MissionHistoryFacts(
-    mission: Mission(
-      id: id,
-      title: id,
-      createdAt: createdAt,
-      updatedAt: createdAt,
-    ),
-    schedule: MissionScheduleRevision(
+  summary.add(
+    id,
+    id,
+    MissionScheduleRevision(
       id: revisionId,
       missionId: id,
       revisionNumber: 1,
@@ -63,8 +61,8 @@ MissionHistoryFacts _finishedFacts({
       plannedDurationMinutes: 30,
       changedAt: createdAt,
     ),
-    events: events,
-    userReports: [?report],
+    events,
+    [?report],
   );
 }
 
@@ -81,39 +79,44 @@ void main() {
       actualStart: DateTime.utc(2026, 11, 28, 16),
       actualEnd: DateTime.utc(2026, 11, 28, 17, 15),
     );
-    final week = summarizeActivityWeek([
-      _finishedFacts(
-        id: 'december-first',
-        scheduledDate: '2026-12-01',
-        startAt: DateTime.utc(2026, 12, 1, 15),
-        endAt: DateTime.utc(2026, 12, 1, 15, 30),
-      ),
-      _finishedFacts(
-        id: 'after-midnight-shanghai',
-        scheduledDate: '2026-12-02',
-        startAt: DateTime.utc(2026, 12, 1, 16),
-        endAt: DateTime.utc(2026, 12, 1, 16, 30),
-      ),
-      _finishedFacts(
-        id: 'retrospective',
-        scheduledDate: '2026-11-27',
-        endAt: DateTime.utc(2026, 12, 2, 1),
-        retrospective: true,
-      ),
-      _finishedFacts(
-        id: 'reported-date',
-        scheduledDate: '2026-12-01',
-        startAt: DateTime.utc(2026, 12, 1, 17),
-        endAt: DateTime.utc(2026, 12, 1, 17, 10),
-        report: reported,
-      ),
-      _finishedFacts(
-        id: 'too-old',
-        scheduledDate: '2026-11-25',
-        startAt: DateTime.utc(2026, 11, 25, 15),
-        endAt: DateTime.utc(2026, 11, 25, 15, 30),
-      ),
-    ], now: DateTime.utc(2026, 12, 2, 2));
+    final summary = MissionActivitySummary(DateTime.utc(2026, 12, 2, 2));
+    _addFinished(
+      summary,
+      id: 'december-first',
+      scheduledDate: '2026-12-01',
+      startAt: DateTime.utc(2026, 12, 1, 15),
+      endAt: DateTime.utc(2026, 12, 1, 15, 30),
+    );
+    _addFinished(
+      summary,
+      id: 'after-midnight-shanghai',
+      scheduledDate: '2026-12-02',
+      startAt: DateTime.utc(2026, 12, 1, 16),
+      endAt: DateTime.utc(2026, 12, 1, 16, 30),
+    );
+    _addFinished(
+      summary,
+      id: 'retrospective',
+      scheduledDate: '2026-11-27',
+      endAt: DateTime.utc(2026, 12, 2, 1),
+      retrospective: true,
+    );
+    _addFinished(
+      summary,
+      id: 'reported-date',
+      scheduledDate: '2026-12-01',
+      startAt: DateTime.utc(2026, 12, 1, 17),
+      endAt: DateTime.utc(2026, 12, 1, 17, 10),
+      report: reported,
+    );
+    _addFinished(
+      summary,
+      id: 'too-old',
+      scheduledDate: '2026-11-25',
+      startAt: DateTime.utc(2026, 11, 25, 15),
+      endAt: DateTime.utc(2026, 11, 25, 15, 30),
+    );
+    final week = summary.finish().week;
 
     expect(week.days, hasLength(7));
     expect(week.days.first.accessibleDateLabel, '11月26日');
@@ -133,10 +136,9 @@ void main() {
   });
 
   test('零时长与时长格式精简且不合并用户自报时间', () {
-    final week = summarizeActivityWeek(
-      const [],
-      now: DateTime.utc(2026, 12, 1),
-    );
+    final week = MissionActivitySummary(
+      DateTime.utc(2026, 12, 1),
+    ).finish().week;
 
     expect(week.totalFocusMinutes, 0);
     expect(week.activeDays, 0);

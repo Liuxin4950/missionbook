@@ -47,14 +47,15 @@ void main() {
       await fixture.dispose();
     });
     await assistant.initialize();
-    await fixture.missions.create(
+    final creation = fixture.missions.prepareCreation(
       title: '隔离截图验证',
       scheduledDate: '2026-11-09',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 15,
     );
+    await fixture.missions.createPrepared(creation);
     await assistant.openMissionReference(
-      (await fixture.missions.findAllDetails()).single.mission.id,
+      (await fixture.missions.reader.findAllDetails()).single.mission.id,
     );
     await tester.pumpWidget(
       MaterialApp(

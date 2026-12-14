@@ -3,11 +3,10 @@ import 'package:mission_book/application/backup/backup_models.dart';
 import 'package:mission_book/application/backup/backup_service.dart';
 
 void main() {
-  test('默认范围固定业务全量、助手全部并关闭开发环境', () {
+  test('默认范围固定助手全部并关闭开发环境', () {
     const scope = BackupScope();
 
-    expect(scope.business, isTrue);
-    expect(scope.isEmpty, isFalse);
+    // 业务数据与材料原件是恢复必需的整体，始终全量导出，范围对象里已无对应开关。
     expect(scope.assistant.mode, AssistantScopeMode.all);
     expect(scope.assistant.sessionIds, isEmpty);
     expect(scope.assistant.folders, isEmpty);
@@ -16,7 +15,6 @@ void main() {
     expect(scope.development.includeSettings, isFalse);
     expect(scope.development.includeSessionLogs, isFalse);
     expect(scope.development.sessionIds, isEmpty);
-    expect(scope.development.includeWorkspaceFiles, isFalse);
     expect(scope.resources, defaultBackupResources);
   });
 
@@ -59,6 +57,6 @@ void main() {
     expect(development.includeSettings, isTrue);
     expect(development.includeSessionLogs, isTrue);
     expect(development.sessionIds, {'s1'});
-    expect(development.includeWorkspaceFiles, isFalse);
+    // 工作区文件按 v1 约定固定不导出内容，范围对象里不再有开关。
   });
 }

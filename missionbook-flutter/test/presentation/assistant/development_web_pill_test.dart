@@ -4,9 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
-import 'package:mission_book/application/assistant/development_model_sync.dart';
 import 'package:mission_book/application/assistant/development_runtime.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -19,6 +17,7 @@ import 'package:mission_book/presentation/assistant/chat/development_web_pill.da
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 class _NoopSpeech implements AssistantSpeech {
   @override
@@ -57,7 +56,7 @@ class _FakeWebDevelopmentController extends DevelopmentModeController {
   DevelopmentViewMode get viewMode => _mode;
 
   @override
-  Future<void> activate({DevelopmentModelConfig? config}) async {}
+  Future<void> activate({ProviderCatalog? config}) async {}
 
   @override
   Future<void> setViewMode(DevelopmentViewMode mode) async {
@@ -215,7 +214,7 @@ void main() {
       DriftMissionRepository(database),
       clock: () => DateTime.utc(2026, 12, 13),
     );
-    final goals = GoalService(DriftGoalRepository(database));
+    final goals = goalServiceForTest(DriftGoalRepository(database));
     final assistant = AssistantController(
       unifiedReader: DriftUnifiedReader(database),
       sessionStore: DriftSessionStore(database),

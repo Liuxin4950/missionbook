@@ -9,6 +9,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase db;
@@ -17,7 +18,7 @@ void main() {
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = DriftGoalRepository(db);
-    service = GoalService(repository);
+    service = goalServiceForTest(repository);
   });
   tearDown(() async {
     await service.dispose();
@@ -33,12 +34,12 @@ void main() {
       description: '  ',
       why: '  自己写应用  ',
     );
-    expect(await repository.findAll(), isEmpty);
+    expect(await repository.findGoals(filter: GoalFilter.all), isEmpty);
     expect(notifications, 0);
     expect(goal.description, isNull);
     await service.create(goal);
     await Future<void>.delayed(Duration.zero);
-    final saved = (await repository.findAll()).single;
+    final saved = (await repository.findGoals(filter: GoalFilter.all)).single;
     expect(saved.id, goal.id);
     expect(saved.title, '学 Flutter');
     expect(saved.why, '自己写应用');
@@ -50,10 +51,10 @@ void main() {
 
   test('失败和重复请求不增加目标，同编号不同内容不能覆盖', () async {
     expect(() => service.prepareCreation(title: '  '), throwsArgumentError);
-    expect(await repository.findAll(), isEmpty);
+    expect(await repository.findGoals(filter: GoalFilter.all), isEmpty);
     final goal = service.prepareCreation(title: '独立开发应用');
     await Future.wait([service.create(goal), service.create(goal)]);
-    expect(await repository.findAll(), hasLength(1));
+    expect(await repository.findGoals(filter: GoalFilter.all), hasLength(1));
     final conflicting = Goal(
       id: goal.id,
       title: '另一件事',
@@ -62,7 +63,10 @@ void main() {
       updatedAt: goal.updatedAt,
     );
     await expectLater(service.create(conflicting), throwsStateError);
-    expect((await repository.findAll()).single.title, '独立开发应用');
+    expect(
+      (await repository.findGoals(filter: GoalFilter.all)).single.title,
+      '独立开发应用',
+    );
     expect(await repository.findById('不存在'), isNull);
   });
 
@@ -79,11 +83,20 @@ void main() {
         ),
       );
     }
-    expect((await repository.findAll()).map((g) => g.id), ['b', 'c', 'a']);
+    expect(
+      (await repository.findGoals(filter: GoalFilter.all)).map((g) => g.id),
+      ['b', 'c', 'a'],
+    );
     await db.customStatement(
       "UPDATE goals SET status = 'DROPPED' WHERE id = 'b'",
     );
-    expect((await repository.findAll()).map((g) => g.id), ['c', 'a']);
+    // 默认查询（GoalFilter.current）不列出已放弃目标。
+    expect((await repository.findGoals()).map((g) => g.id), ['c', 'a']);
+    // all 仍包含已放弃目标，并排在最后，便于从隐藏列表找回。
+    expect(
+      (await repository.findGoals(filter: GoalFilter.all)).map((g) => g.id),
+      ['c', 'a', 'b'],
+    );
     expect((await repository.findById('b'))!.status, GoalStatus.dropped);
     await expectLater(
       db.customStatement("UPDATE goals SET status = 'UNKNOWN'"),
@@ -100,14 +113,16 @@ void main() {
     await service.create(goal);
     final missions = MissionService(DriftMissionRepository(db));
     addTearDown(missions.dispose);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '既有任务',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 25,
       ownership: MissionOwnership(goalId: goal.id),
     );
-    final existingMission = (await missions.findForGoal(goal.id)).single;
+    final existingMission =
+        (await missions.reader.findForGoal(goal.id)).single;
     final node = service.prepareNodeCreation(goalId: goal.id, title: '原节点');
     await service.createNode(node);
     await service.updateGoal(
@@ -116,7 +131,7 @@ void main() {
       description: '新说明',
       why: '保留原因',
     );
-    final edited = (await service.findById(goal.id))!;
+    final edited = (await service.reader.findById(goal.id))!;
     expect(edited.title, '更新后的目标');
     expect(edited.updatedAt.isAfter(goal.updatedAt), isTrue);
     await service.updateGoal(
@@ -125,46 +140,59 @@ void main() {
       description: '新说明',
       why: '保留原因',
     );
-    expect((await service.findById(goal.id))!.updatedAt, edited.updatedAt);
+    expect(
+      (await service.reader.findById(goal.id))!.updatedAt,
+      edited.updatedAt,
+    );
     await expectLater(
       service.updateGoal(goal, title: '错误覆盖'),
       throwsStateError,
     );
 
     await service.setGoalStatus(edited, GoalStatus.paused);
-    final paused = (await service.findById(goal.id))!;
+    final paused = (await service.reader.findById(goal.id))!;
     expect(paused.status, GoalStatus.paused);
     await expectLater(
-      missions.create(
-        title: '暂停后新任务',
-        scheduledDate: '2026-10-25',
-        timeZone: 'Asia/Shanghai',
-        plannedDurationMinutes: 25,
-        ownership: MissionOwnership(goalId: goal.id),
+      Future.sync(
+        () => missions.createPrepared(
+          missions.prepareCreation(
+            title: '暂停后新任务',
+            scheduledDate: '2026-10-25',
+            timeZone: 'Asia/Shanghai',
+            plannedDurationMinutes: 25,
+            ownership: MissionOwnership(goalId: goal.id),
+          ),
+        ),
       ),
       throwsArgumentError,
     );
     await service.setGoalStatus(paused, GoalStatus.achieved);
-    final achieved = (await service.findById(goal.id))!;
+    final achieved = (await service.reader.findById(goal.id))!;
     expect(achieved.status, GoalStatus.achieved);
     await service.setGoalStatus(achieved, GoalStatus.dropped);
-    final dropped = (await service.findById(goal.id))!;
-    expect(await service.findAll(), isEmpty);
-    expect((await service.findDropped()).single.id, goal.id);
+    final dropped = (await service.reader.findById(goal.id))!;
+    expect(await service.reader.findGoals(), isEmpty);
+    expect(
+      (await service.reader.findGoals(filter: GoalFilter.dropped)).single.id,
+      goal.id,
+    );
     await service.setGoalStatus(achieved, GoalStatus.dropped); // 同一命令重试。
-    expect((await service.findById(goal.id))!.updatedAt, dropped.updatedAt);
+    expect(
+      (await service.reader.findById(goal.id))!.updatedAt,
+      dropped.updatedAt,
+    );
     await expectLater(
       service.setGoalStatus(paused, GoalStatus.active),
       throwsStateError,
     );
-    expect((await service.findNodes(goal.id)).single.id, node.id);
+    expect((await service.reader.findNodes(goal.id)).single.id, node.id);
     expect(
-      (await missions.findForGoal(goal.id)).single.mission.id,
+      (await missions.reader.findForGoal(goal.id)).single.mission.id,
       existingMission.mission.id,
     );
     await service.setGoalStatus(dropped, GoalStatus.active);
-    expect((await service.findAll()).single.status, GoalStatus.active);
-    expect(await service.findDropped(), isEmpty);
+    expect((await service.reader.findGoals()).single.status, GoalStatus.active);
+    expect(await service.reader.findGoals(filter: GoalFilter.dropped), isEmpty);
   });
 
   test('独立文件关闭重开后目标仍可完整读取', () async {
@@ -175,7 +203,7 @@ void main() {
     try {
       final file = File('${directory.path}/goals.sqlite');
       final first = AppDatabase(executor: NativeDatabase(file));
-      final firstService = GoalService(DriftGoalRepository(first));
+      final firstService = goalServiceForTest(DriftGoalRepository(first));
       final goal = firstService.prepareCreation(
         title: '做自己的应用',
         description: '支持离线\n保留记录',

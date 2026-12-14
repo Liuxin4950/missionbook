@@ -10,6 +10,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase database;
@@ -25,7 +26,7 @@ void main() {
       DriftMissionRepository(database),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     settings = MemoryAssistantSettingsStore()..profileId = 'deepseek-chat';
   });
 

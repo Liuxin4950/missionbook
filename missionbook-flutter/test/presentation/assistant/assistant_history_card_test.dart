@@ -2,7 +2,6 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
@@ -13,12 +12,13 @@ import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/assistant/operations/assistant_operation_card.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   testWidgets('确认前可以滚动查看超过20项的历史跳过名单', (tester) async {
     final database = AppDatabase(executor: NativeDatabase.memory());
     final missions = MissionService(DriftMissionRepository(database));
-    final goals = GoalService(DriftGoalRepository(database));
+    final goals = goalServiceForTest(DriftGoalRepository(database));
     final controller = AssistantController(
       unifiedReader: DriftUnifiedReader(database),
       sessionStore: DriftSessionStore(database),
@@ -46,7 +46,7 @@ void main() {
       await missions.createPrepared(task);
       await missions.cancel(missionId: task.mission.id);
     }
-    final excluded = await missions.findHistoryScope(goal.id, '2026-10-29');
+    final excluded = await missions.reader.findHistoryScope(goal.id, '2026-10-29');
     final operation =
         AssistantOperation(
             callId: 'history',
@@ -54,7 +54,6 @@ void main() {
             input: const {},
           )
           ..status = AssistantOperationStatus.waitingConfirmation
-          ..historySkippedCount = excluded.length
           ..historyExcluded = excluded;
     await tester.pumpWidget(
       MaterialApp(

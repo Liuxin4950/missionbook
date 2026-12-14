@@ -47,11 +47,7 @@ class RecordingMissionRepository
   @override
   Future<List<MissionDetail>> findActive() async => [];
   @override
-  Future<List<MissionDetail>> findFinished() async => [];
-  @override
   Future<List<MissionDetail>> findAllDetails() async => [];
-  @override
-  Future<List<MissionDetail>> findCancelled() async => [];
 
   @override
   Future<void> edit({
@@ -114,11 +110,7 @@ class FailingMissionRepository
   @override
   Future<List<MissionDetail>> findActive() async => [];
   @override
-  Future<List<MissionDetail>> findFinished() async => [];
-  @override
   Future<List<MissionDetail>> findAllDetails() async => [];
-  @override
-  Future<List<MissionDetail>> findCancelled() async => [];
 
   @override
   Future<void> edit({
@@ -144,6 +136,27 @@ class FailingMissionRepository
     // 不会像同步方法那样直接在调用行抛出。
     throw StateError('模拟数据库保存失败');
   }
+}
+
+/// 走当前创建入口：prepareCreation 同步校验并固定请求，createPrepared 才写入仓储。
+Future<void> createMission(
+  MissionService service, {
+  required String title,
+  required String scheduledDate,
+  required String timeZone,
+  required int plannedDurationMinutes,
+  TimePolicy timePolicy = TimePolicy.flexible,
+  DateTime? fixedStartAt,
+}) async {
+  final request = service.prepareCreation(
+    title: title,
+    scheduledDate: scheduledDate,
+    timeZone: timeZone,
+    plannedDurationMinutes: plannedDurationMinutes,
+    timePolicy: timePolicy,
+    fixedStartAt: fixedStartAt,
+  );
+  await service.createPrepared(request);
 }
 
 void main() {
@@ -200,7 +213,8 @@ void main() {
 
     // 测试扮演未来页面的角色，提供用户填写的四个值。
     // 故意给标题两边加空格，检查业务方法是否清理输入。
-    await missionService.create(
+    await createMission(
+      missionService,
       title: '  阅读 20 分钟  ',
       scheduledDate: '2026-10-20',
       timeZone: 'Asia/Shanghai',
@@ -256,7 +270,8 @@ void main() {
       final repository = RecordingMissionRepository();
       final missionService = MissionService(repository);
 
-      await missionService.create(
+      await createMission(
+        missionService,
         title: '日历日期测试',
         scheduledDate: date,
         timeZone: 'Asia/Shanghai',
@@ -277,7 +292,8 @@ void main() {
     // 只把 title 换成全空格，其余参数保持合法。
     // 这样测试失败时，可以确定问题在标题校验。
     await expectLater(
-      missionService.create(
+      createMission(
+        missionService,
         title: '   ', //异常空是否正常处理
         scheduledDate: '2026-10-20',
         timeZone: 'Asia/Shanghai',
@@ -296,7 +312,8 @@ void main() {
 
     // 0 是 <= 0 的边界；负数走同一个判断，不需要为每个数值重复测试。
     await expectLater(
-      missionService.create(
+      createMission(
+        missionService,
         title: '阅读 20 分钟',
         scheduledDate: '2026-10-20',
         timeZone: 'Asia/Shanghai',
@@ -316,7 +333,8 @@ void main() {
     final invalidDates = ['2026/10/20', '2026-10-20\n', ' 2026-10-20'];
     for (final date in invalidDates) {
       await expectLater(
-        missionService.create(
+        createMission(
+          missionService,
           title: '阅读 20 分钟',
           scheduledDate: date,
           timeZone: 'Asia/Shanghai',
@@ -344,7 +362,8 @@ void main() {
     ];
     for (final date in invalidDates) {
       await expectLater(
-        missionService.create(
+        createMission(
+          missionService,
           title: '阅读 20 分钟',
           scheduledDate: date,
           timeZone: 'Asia/Shanghai',
@@ -364,7 +383,8 @@ void main() {
     // tz.getLocation 找不到该名称时抛出 LocationNotFoundException，
     // 业务代码把它转换成统一的 ArgumentError。
     await expectLater(
-      missionService.create(
+      createMission(
+        missionService,
         title: '阅读 20 分钟',
         scheduledDate: '2026-10-20',
         timeZone: 'Mars/Olympus',
@@ -383,7 +403,8 @@ void main() {
     // 所有输入都合法，失败只可能来自仓储。
     // create 没有 try/catch，await 会把仓储的错误继续交给测试。
     await expectLater(
-      missionService.create(
+      createMission(
+        missionService,
         title: '阅读 20 分钟',
         scheduledDate: '2026-10-20',
         timeZone: 'Asia/Shanghai',
@@ -399,7 +420,8 @@ void main() {
       '2020-01-02T00:15:00+08:00',
       '2020-01-02T23:59:00+08:00',
     ]) {
-      await service.create(
+      await createMission(
+        service,
         title: '固定任务',
         scheduledDate: '2020-01-02',
         timeZone: 'Asia/Shanghai',
@@ -428,7 +450,8 @@ void main() {
       (TimePolicy.fixed, DateTime.utc(2026, 10, 23, 15, 59)),
     ]) {
       await expectLater(
-        service.create(
+        createMission(
+          service,
           title: '非法排期',
           scheduledDate: '2026-10-24',
           timeZone: 'Asia/Shanghai',

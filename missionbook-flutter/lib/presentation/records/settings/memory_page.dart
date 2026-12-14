@@ -86,7 +86,11 @@ class _MemoryPageState extends State<MemoryPage> {
       _goals = goals;
       _goalChoices = goals.reader.findGoals(filter: GoalFilter.all);
       _goalChanges = goals.changes.listen((_) {
-        if (mounted) setState(() => _goalChoices = goals.reader.findGoals(filter: GoalFilter.all));
+        if (mounted) {
+          setState(() {
+            _goalChoices = goals.reader.findGoals(filter: GoalFilter.all);
+          });
+        }
       });
     }
     if (_data == null) {

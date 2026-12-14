@@ -12,6 +12,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 /// 在运行时已经构建、会话列表尚未读取成功时失败，并记录当时的运行时实例。
 class _FailingListStore extends DriftSessionStore {
@@ -46,7 +47,7 @@ void main() {
       DriftMissionRepository(database),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     settings = MemoryAssistantSettingsStore();
     sessionStore = _FailingListStore(database);
   });

@@ -12,6 +12,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/notifications/notification_models.dart';
+import '../support/service_fixtures.dart';
 
 /// 记录全部分发动作，测试按幂等键断言“调度不重复、补发只一次”。
 class _FakeDispatcher implements NotificationDispatcher {
@@ -80,7 +81,8 @@ void main() {
   });
 
   test('刷新失败与关闭重叠仍能释放流，关闭后不会重新刷新或接收动作', () async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '关闭边界',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -109,7 +111,8 @@ void main() {
   });
 
   test('提醒 UI 队列有界并保留最新操作，重复刷新保持当前版本编号', () async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '稳定编号',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -150,7 +153,8 @@ void main() {
     required String title,
     required DateTime fixedStartAt,
   }) async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: title,
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -184,7 +188,8 @@ void main() {
   });
 
   test('FLEXIBLE 与已取消任务不安排开始提醒', () async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '自选任务',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -355,13 +360,14 @@ void main() {
     expect(await reopened.notificationIdOf('any-key'), isPositive);
   });
   test('关闭提前提醒也保留到点冲突提醒，不自动暂停当前任务且反复刷新不重复弹出', () async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '当前任务',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 30,
     );
-    final current = (await missions.findAllDetails()).single;
+    final current = (await missions.reader.findAllDetails()).single;
     await missions.execute(
       missions.prepareExecution(
         detail: current,

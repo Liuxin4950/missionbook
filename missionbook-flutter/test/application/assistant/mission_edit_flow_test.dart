@@ -9,6 +9,8 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
+import '../../support/service_fixtures.dart';
+
 void main() {
   final now = DateTime.utc(2026, 11, 11, 2);
   late AppDatabase db;
@@ -27,7 +29,7 @@ void main() {
     missionRepository = DriftMissionRepository(db, clock: () => now);
     missions = MissionService(missionRepository, clock: () => now);
     goalRepository = DriftGoalRepository(db);
-    goals = GoalService(goalRepository);
+    goals = goalServiceForTest(goalRepository);
     tools = _buildTools(db, missions, goals, prepared);
     final creation = missions.prepareCreation(
       title: '回执校验任务',

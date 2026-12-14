@@ -1,162 +1,49 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/usage/app_usage_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:mission_book/data/usage/unsupported_app_usage_repository.dart';
 import 'package:mission_book/domain/entities/app_usage.dart';
 import 'package:mission_book/presentation/me/app_usage_page.dart';
 
-class _FakeUsageService extends AppUsageService {
-  _FakeUsageService()
-    : super(
-        const UnsupportedAppUsageRepository(),
-        clock: () => DateTime(2026, 12, 2, 18),
-      );
+import '../../support/usage_fakes.dart';
 
-  final requests = <String>[];
-  int clears = 0;
-
-  @override
-  bool get supported => true;
-
-  @override
-  Future<Map<String, Object?>> status() async => const {
-    'enabled': true,
-    'granted': true,
-    'paused': false,
-    'running': true,
-    'selfPackage': 'chat.liuxin.mission_book',
-  };
-
-  @override
-  Future<AppUsageResult> query({
-    String range = 'today',
-    String? start,
-    String? end,
-    String groupBy = 'app',
-    String? packageName,
-    int limit = 10,
-  }) async {
-    requests.add('$range/$groupBy/${packageName ?? ''}');
-    final from = DateTime(2026, 12, 2);
-    final to = DateTime(2026, 12, 3);
-    if (groupBy == 'hour') {
-      return AppUsageResult(
-        groupBy: groupBy,
-        start: from,
-        end: to,
-        totalSeconds: 3600,
-        screenOnSeconds: 5400,
-        screenOffSeconds: 1800,
-        elapsedSeconds: 7200,
-        screenCoverage: AppUsageScreenCoverage.full,
-        screenOnByHour: List<int>.generate(24, (hour) => hour == 17 ? 1800 : 0),
-        items: [
-          for (var hour = 0; hour < 24; hour++)
-            AppUsageItem(
-              key: '$hour',
-              label: '$hour:00',
-              seconds: hour == 17 ? 3600 : 0,
-              hour: hour,
-            ),
-        ],
-        hasData: true,
-      );
-    }
-    if (groupBy == 'day') {
-      return AppUsageResult(
-        groupBy: groupBy,
-        start: from,
-        end: to,
-        totalSeconds: 3600,
-        screenOnSeconds: 5400,
-        screenOffSeconds: 1800,
-        elapsedSeconds: 7200,
-        screenCoverage: AppUsageScreenCoverage.full,
-        screenOnByHour: List<int>.generate(24, (hour) => hour == 17 ? 1800 : 0),
-        days: [
-          AppUsageDay(
-            date: DateTime(2026, 12, 1),
-            appSeconds: 1200,
-            screenSeconds: 2400,
-          ),
-          AppUsageDay(
-            date: DateTime(2026, 12, 2),
-            appSeconds: 2400,
-            screenSeconds: 3000,
-          ),
-        ],
-        hasData: true,
-      );
-    }
-    if (groupBy == 'session') {
-      return AppUsageResult(
-        groupBy: groupBy,
-        start: from,
-        end: to,
-        totalSeconds: 3600,
-        screenOnSeconds: 0,
-        screenOffSeconds: null,
-        elapsedSeconds: 7200,
-        screenCoverage: AppUsageScreenCoverage.missing,
-        screenOnByHour: List<int>.filled(24, 0),
-        items: [
-          AppUsageItem(
-            key: 'com.example.a',
-            label: '应用A',
-            seconds: 1800,
-            start: DateTime(2026, 12, 2, 17),
-            end: DateTime(2026, 12, 2, 17, 30),
-          ),
-        ],
-        hasData: true,
-      );
-    }
-    if (range == 'yesterday') {
-      return AppUsageResult(
-        groupBy: groupBy,
-        start: from.subtract(const Duration(days: 1)),
-        end: from,
-        totalSeconds: 1800,
-        screenOnSeconds: 1800,
-        screenOffSeconds: 1800,
-        elapsedSeconds: 7200,
-        screenCoverage: AppUsageScreenCoverage.full,
-        screenOnByHour: List<int>.filled(24, 0),
-        items: const [],
-      );
-    }
-    return AppUsageResult(
-      groupBy: groupBy,
-      start: from,
-      end: to,
-      totalSeconds: 3600,
-      screenOnSeconds: 5400,
-      screenOffSeconds: 1800,
-      elapsedSeconds: 7200,
-      screenCoverage: AppUsageScreenCoverage.full,
-      screenOnByHour: List<int>.generate(24, (hour) => hour == 17 ? 1800 : 0),
-      items: const [
-        AppUsageItem(
-          key: 'com.example.a',
-          label: '应用A',
-          seconds: 1800,
-          share: 0.5,
-        ),
-        AppUsageItem(
-          key: 'com.example.b',
-          label: '应用B',
-          seconds: 1800,
-          share: 0.5,
-        ),
-      ],
-      hasData: true,
-    );
-  }
-
-  @override
-  Future<void> clear() async => clears++;
-}
+/// 今天（2026-12-02）的应用前台 1 小时、亮屏 1.5 小时，上一周期 30 分钟。
+FakeUsageService fakeUsageService() => FakeUsageService(
+  ranking: const [
+    AppUsageItem(
+      key: 'com.example.a',
+      label: '应用A',
+      seconds: 1800,
+      share: 0.5,
+    ),
+    AppUsageItem(
+      key: 'com.example.b',
+      label: '应用B',
+      seconds: 1800,
+      share: 0.5,
+    ),
+  ],
+  days: [
+    AppUsageDay(
+      date: DateTime(2026, 11, 27),
+      appSeconds: 1200,
+      screenSeconds: 2400,
+    ),
+    AppUsageDay(
+      date: DateTime(2026, 11, 28),
+      appSeconds: 2400,
+      screenSeconds: 3000,
+    ),
+  ],
+  sessions: [
+    AppUsageItem(
+      key: 'com.example.a',
+      label: '应用A',
+      seconds: 1800,
+      start: DateTime(2026, 12, 2, 17),
+      end: DateTime(2026, 12, 2, 17, 30),
+    ),
+  ],
+);
 
 void main() {
   testWidgets('应用使用页展示日/周/月、环比、排行与会话下钻', (tester) async {
@@ -164,7 +51,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final service = _FakeUsageService();
+    final service = fakeUsageService();
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
@@ -196,18 +83,40 @@ void main() {
       find.byKey(const ValueKey('usage-app-com.example.a')),
       findsOneWidget,
     );
-    expect(service.requests, contains('today/app/'));
+    // 日视图：按小时分组的当日趋势 + 带排行的同区间查询，环比读上一日。
+    expect(service.queries, hasLength(2));
+    expect(service.queries.first.groupBy, 'hour');
+    expect(service.queries.first.start, DateTime(2026, 12, 2));
+    expect(service.queries.first.end, DateTime(2026, 12, 3));
+    expect(service.queries.first.includeRanking, isTrue);
+    expect(service.queries.last.groupBy, 'day');
+    expect(service.queries.last.start, DateTime(2026, 12, 1));
+    expect(service.queries.last.end, DateTime(2026, 12, 2));
 
     await tester.tap(find.byKey(const ValueKey('usage-app-com.example.a')));
     await tester.pumpAndSettle();
     expect(find.textContaining('应用A 的时段'), findsOneWidget);
     expect(find.textContaining('17:00–17:30'), findsOneWidget);
-    expect(service.requests, contains('today/session/com.example.a'));
+    final sessions = service.queries.last;
+    expect(sessions.groupBy, 'session');
+    expect(sessions.packageName, 'com.example.a');
+    expect(sessions.start, DateTime(2026, 12, 2));
+    expect(sessions.end, DateTime(2026, 12, 3));
 
     await tester.tap(find.byKey(const ValueKey('usage-range-week')));
-await tester.pumpAndSettle();
-    expect(service.requests, contains('last7days/day/'));
+    await tester.pumpAndSettle();
     expect(find.text('近 7 天'), findsOneWidget);
+    final week = service.queries.lastWhere(
+      (query) => query.groupBy == 'day' && query.includeRanking,
+    );
+    expect(week.groupBy, 'day');
+    expect(week.start, DateTime(2026, 11, 26));
+    expect(week.end, DateTime(2026, 12, 3));
+    expect(week.includeRanking, isTrue);
+    // 周视图按每日应用前台绘制，日期来自真实分组结果。
+    expect(find.text('每日应用前台'), findsOneWidget);
+    expect(find.text('11/27'), findsOneWidget);
+    expect(find.text('11/28'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -216,7 +125,7 @@ await tester.pumpAndSettle();
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final service = _FakeUsageService();
+    final service = fakeUsageService();
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
@@ -232,7 +141,7 @@ await tester.pumpAndSettle();
     expect(find.text('清除应用使用记录？'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, '清除').last);
     await tester.pumpAndSettle();
-    expect(service.clears, 1);
+    expect(service.clearCount, 1);
     expect(tester.takeException(), isNull);
   });
 
@@ -241,7 +150,7 @@ await tester.pumpAndSettle();
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final service = _FakeUsageService();
+    final service = fakeUsageService();
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
@@ -269,7 +178,7 @@ await tester.pumpAndSettle();
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final service = _FakeUsageService();
+        final service = fakeUsageService();
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light,

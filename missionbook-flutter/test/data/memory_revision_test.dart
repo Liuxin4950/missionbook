@@ -2,11 +2,12 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
+
+import '../support/service_fixtures.dart';
 
 void main() {
   test('另一个连接更正后候选缓存和事实版本同时失效', () async {
@@ -82,7 +83,7 @@ void main() {
 
   test('单节点超长标题在目标与歧义候选中有界，编号保持原值', () async {
     final db = AppDatabase(executor: NativeDatabase.memory());
-    final goals = GoalService(DriftGoalRepository(db));
+    final goals = goalServiceForTest(DriftGoalRepository(db));
     try {
       final goal = goals.prepareCreation(title: '有界目标');
       await goals.create(goal);

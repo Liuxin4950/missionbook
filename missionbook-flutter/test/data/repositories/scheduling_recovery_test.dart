@@ -67,7 +67,7 @@ void main() {
       ExecutionEventType.end,
     );
     expect((await read(next.mission.id)).phase, MissionPhase.running);
-    expect((await service.findPlannedSnapshot()).candidates, isEmpty);
+    expect((await service.reader.findPlannedSnapshot()).candidates, isEmpty);
   });
   test('后一个 START 写入失败，先前到期 STOP 保留并通知页面，重试不重复停止', () async {
     final first = await create('先停止', start);
@@ -208,7 +208,7 @@ void main() {
     }
     expect((await read(detail.mission.id)).effectiveUserReport!.id, 'third');
     expect(
-      (await service.findAllDetails()).single.effectiveUserReport!.id,
+      (await service.reader.findAllDetails()).single.effectiveUserReport!.id,
       'third',
     );
   });

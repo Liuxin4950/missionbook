@@ -202,11 +202,7 @@ void main() {
         builder: (context, setState) {
           update = setState;
           return Scaffold(
-            body: MissionLiveStatus(
-              phase: MissionPhase.running,
-              events: detail.events,
-              clock: clock,
-            ),
+            body: MissionLiveStatus(detail: detail, clock: clock),
           );
         },
       ),

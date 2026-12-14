@@ -92,7 +92,7 @@ void main() {
     final times = calculateExecutionTimes(stopped.events, now);
     expect(times.focus, const Duration(minutes: 30));
     expect(times.elapsed, const Duration(minutes: 30));
-    expect((await service.findPlannedSnapshot()).nextEndAt, isNull);
+    expect((await service.reader.findPlannedSnapshot()).nextEndAt, isNull);
     final reminder = executionReminder(stopped, 7, now: now);
     expect(reminder.kind, ReminderKind.executionStopped);
     expect(reminder.body, contains('待确认'));

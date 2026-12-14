@@ -6,7 +6,6 @@ import 'package:mission_book/data/cloud/drift_mission_sync_replica.dart';
 import 'package:mission_book/data/cloud/missionbook_api.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:uuid/uuid.dart';
 
@@ -117,25 +116,15 @@ class _Replica {
           createdAt: now,
           updatedAt: now,
         ),
-        schedule: MissionScheduleRevision(
-          id: const Uuid().v4(),
-          missionId: id,
-          revisionNumber: 1,
-          scheduledDate: '2026-11-29',
-          timeZone: 'Asia/Shanghai',
-          plannedDurationMinutes: 30,
-          timePolicy: fixed ? TimePolicy.fixed : TimePolicy.flexible,
-          fixedStartAt: fixed ? now : null,
-          changedAt: now,
-        ),
-        plan: ExecutionPlan(
-          id: const Uuid().v4(),
-          missionId: id,
-          objective: '完成整理',
-          steps: ['阅读记录'],
-          createdAt: now,
-          updatedAt: now,
-        ),
+        scheduleId: const Uuid().v4(),
+        planId: const Uuid().v4(),
+        scheduledDate: '2026-11-29',
+        timeZone: 'Asia/Shanghai',
+        plannedDurationMinutes: 30,
+        timePolicy: fixed ? TimePolicy.fixed : TimePolicy.flexible,
+        fixedStartAt: fixed ? now : null,
+        objective: '完成整理',
+        steps: const ['阅读记录'],
       ),
     );
     return id;

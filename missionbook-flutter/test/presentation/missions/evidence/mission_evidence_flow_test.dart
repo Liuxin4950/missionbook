@@ -28,6 +28,8 @@ import 'package:mission_book/presentation/missions/record/mission_record_workspa
 import 'package:mission_book/presentation/today/today_page.dart';
 import 'package:mission_book/presentation/widgets/detail_pane.dart';
 
+import '../../../support/service_fixtures.dart';
+
 late Uint8List _png;
 
 class _Images implements AttachmentStore, ImageAttachmentPicker {
@@ -146,7 +148,7 @@ void main() {
   setUp(() {
     now = DateTime.utc(2030, 1, 1, 6);
     database = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     repository = _LostReply(database, clock: () => now);
     images = _Images();
     service = MissionService(
@@ -169,7 +171,8 @@ void main() {
     bool pending = false,
     String date = '2030-01-01',
   }) async {
-    await service.create(
+    await createMissionForTest(
+      service,
       title: '验证数据库事务',
       scheduledDate: date,
       timeZone: 'Asia/Shanghai',
@@ -182,11 +185,8 @@ void main() {
           ? now.add(const Duration(hours: 2))
           : null,
     );
-    var detail = (await repository.findFinished()).isEmpty
-        ? null
-        : (await repository.findFinished()).first;
     final id = (await repository.findScheduledOn(date)).last.mission.id;
-    detail = (await repository.findDetail(id))!;
+    var detail = (await repository.findDetail(id))!;
     if (pending) {
       await service.execute(
         service.prepareExecution(
@@ -548,8 +548,14 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPadding);
       final detail = await create(pending: true);
-      final first = (await service.pickEvidenceImage(detail.mission.id))!;
-      final second = (await service.pickEvidenceImage(detail.mission.id))!;
+      final first = (await service.pickEvidence(
+        detail.mission.id,
+        file: false,
+      ))!;
+      final second = (await service.pickEvidence(
+        detail.mission.id,
+        file: false,
+      ))!;
       await service.submitEvidence(
         service.prepareEvidenceSubmission(
           detail: detail,
@@ -807,7 +813,8 @@ void main() {
     await tap(tester, 'evidence-add-text');
     await tester.enterText(find.byType(TextField).last, '记录页里的待补材料');
     // 另一个入口提交事实后广播刷新，记录页正在输入的草稿不能随等待态消失。
-    await service.create(
+    await createMissionForTest(
+      service,
       title: '触发其他入口广播',
       scheduledDate: '2030-01-02',
       timeZone: 'Asia/Shanghai',
@@ -1027,7 +1034,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('只应在撤销历史出现的材料'), findsOneWidget);
     final state = key.currentState;
-    final proposal = await service.prepareMaintenance(
+    final proposal = await service.reader.prepareMaintenance(
       action: MissionMaintenanceAction.reset,
       ids: [detail.mission.id],
     );
@@ -1039,12 +1046,18 @@ void main() {
     expect(key.currentState, same(state));
     expect(find.text('只应在撤销历史出现的材料'), findsNothing);
     expect(find.text('任务材料 · 0 份'), findsOneWidget);
-    expect(await service.executionArchives(detail.mission.id), hasLength(1));
+    expect(
+      await service.reader.executionArchives(detail.mission.id),
+      hasLength(1),
+    );
   });
 
   testWidgets('正式文件读取失败后可重试，原材料引用保持不变', (tester) async {
     final detail = await create(pending: true);
-    final draft = (await service.pickEvidenceFile(detail.mission.id))!;
+    final draft = (await service.pickEvidence(
+      detail.mission.id,
+      file: true,
+    ))!;
     await service.submitEvidence(
       EvidenceSubmission(
         id: 'file-retry',

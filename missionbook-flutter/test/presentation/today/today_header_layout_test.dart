@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
@@ -25,11 +24,7 @@ void main() {
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    records = RecordService(DriftRecordRepository(db), missions);
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),
       mainBusy: () => false,
@@ -50,7 +45,7 @@ void main() {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     builder: (context, child) => RecordScope(
       service: records,
-      memory: MemoryService(DriftMemoryRepository(db)),
+      memory: DriftMemoryRepository(db),
       analysis: analysis,
       child: child!,
     ),

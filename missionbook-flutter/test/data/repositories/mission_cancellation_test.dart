@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
-import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 Future<void> seedMission(DriftMissionRepository repository, String id) {
@@ -20,23 +19,13 @@ Future<void> seedMission(DriftMissionRepository repository, String id) {
         createdAt: now,
         updatedAt: now,
       ),
-      schedule: MissionScheduleRevision(
-        id: '$id-1',
-        missionId: id,
-        revisionNumber: 1,
-        scheduledDate: '2026-10-23',
-        timeZone: 'Asia/Shanghai',
-        plannedDurationMinutes: 20,
-        changedAt: now,
-      ),
-      plan: ExecutionPlan(
-        id: '$id-plan',
-        missionId: id,
-        objective: '原方案不会丢失',
-        steps: const ['第一步', '第二步'],
-        createdAt: now,
-        updatedAt: now,
-      ),
+      scheduleId: '$id-1',
+      planId: '$id-plan',
+      scheduledDate: '2026-10-23',
+      timeZone: 'Asia/Shanghai',
+      plannedDurationMinutes: 20,
+      objective: '原方案不会丢失',
+      steps: const ['第一步', '第二步'],
     ),
   );
 }

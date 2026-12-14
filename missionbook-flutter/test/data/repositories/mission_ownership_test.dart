@@ -9,6 +9,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase db;
@@ -17,7 +18,7 @@ void main() {
   late String goalId, otherGoalId, parentId, nodeId;
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     missions = MissionService(DriftMissionRepository(db));
     final goal = goals.prepareCreation(title: '学习 Flutter', why: '独立完成项目');
     final other = goals.prepareCreation(title: '学习 Java');
@@ -97,7 +98,9 @@ void main() {
       nodeId,
     );
     expect(
-      (await missions.findForGoal(goalId)).map((detail) => detail.mission.id),
+      (await missions.reader.findForGoal(goalId)).map(
+        (detail) => detail.mission.id,
+      ),
       unorderedEquals([goalOnly.mission.id, linked.mission.id]),
     );
     expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
@@ -232,7 +235,7 @@ void main() {
     var detail = await create(
       MissionOwnership(goalId: goalId, goalNodeId: nodeId),
     );
-    final node = (await goals.findNodeById(nodeId))!;
+    final node = (await goals.reader.findNodeById(nodeId))!;
     await goals.updateNode(node, title: '布局基础', description: node.description);
     await goals.archiveNode(parentId);
     await db.customStatement(
@@ -265,7 +268,8 @@ void main() {
     expect(detail.ownershipInfo!.label, '学习 Flutter / 界面 / 布局基础');
     expect(detail.ownershipInfo!.available, isFalse);
     expect(detail.evidence.single.type, ContentType.text);
-    expect((await missions.findFinished()).single.mission.goalNodeId, nodeId);
+    final finished = (await missions.reader.findFinishedPage()).items.single;
+    expect(finished.mission.goalNodeId, nodeId);
   });
 
   test('原创建请求重试不重复，归档后仍能识别已提交请求', () async {
@@ -296,7 +300,7 @@ void main() {
     await db.customStatement('DROP TRIGGER fail_plan');
     await missions.createPrepared(pending);
     expect(
-      (await missions.findForGoal(goalId)).single.mission.id,
+      (await missions.reader.findForGoal(goalId)).single.mission.id,
       pending.mission.id,
     );
   });
@@ -339,7 +343,7 @@ void main() {
     await goals.dispose();
     await db.close();
     db = AppDatabase(executor: NativeDatabase(file));
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     missions = MissionService(DriftMissionRepository(db));
     final goal = goals.prepareCreation(title: '持久目标');
     await goals.create(goal);
@@ -353,7 +357,7 @@ void main() {
     await goals.dispose();
     await db.close();
     db = AppDatabase(executor: NativeDatabase(file));
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     missions = MissionService(DriftMissionRepository(db));
     final saved = (await missions.findDetail(missionId: pending.mission.id))!;
     expect(saved.ownershipInfo!.label, '持久目标 / 持久节点');
@@ -363,7 +367,7 @@ void main() {
     await goals.dispose();
     await db.close();
     db = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     missions = MissionService(DriftMissionRepository(db));
     await directory.delete(recursive: true);
   });

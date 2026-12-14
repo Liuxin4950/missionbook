@@ -15,8 +15,10 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart' show GoalFilter;
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 const outline = <String, Object?>{
   'title': '学会 Flutter',
@@ -44,7 +46,7 @@ void main() {
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     assistant = null;
   });
   tearDown(() async {
@@ -101,7 +103,8 @@ void main() {
       '2026-10-29',
       '2026-11-01',
     ]) {
-      await missions.create(
+      await createMissionForTest(
+        missions,
         title: '课程 $date',
         scheduledDate: date,
         timeZone: 'Asia/Shanghai',
@@ -121,16 +124,16 @@ void main() {
     });
     final sending = ai.send('把今天以前的任务全部永久删除');
     await waiting(ai);
-    expect(await missions.findForGoal(goalId), hasLength(4));
+    expect(await missions.reader.findForGoal(goalId), hasLength(4));
     expect(ai.operations.single.targetTitle, contains('2 项任务'));
     expect(ai.confirmProposal('action'), isNull);
     await sending;
-    expect(await missions.findForGoal(goalId), hasLength(2));
+    expect(await missions.reader.findForGoal(goalId), hasLength(2));
     final output = ai.transcript.whereType<ToolResultMessage>().single;
     expect(output.isError, isFalse);
     final result = jsonDecode(output.text) as Map;
     expect(result['counts']['changed'], 2);
-    final receipt = await missions.findOperationReceipt(
+    final receipt = await missions.reader.findOperationReceipt(
       result['operationId'] as String,
     );
     expect(receipt!.kind, 'missions_delete');
@@ -142,7 +145,7 @@ void main() {
       'action': 'delete',
     }, full: true);
     await ai.send('删除任务');
-    expect(await missions.findForGoal(goalId), hasLength(4));
+    expect(await missions.reader.findForGoal(goalId), hasLength(4));
     expect(ai.transcript.whereType<ToolResultMessage>().single.isError, isTrue);
   });
 
@@ -160,7 +163,7 @@ void main() {
     expect(ai.confirmProposal('action'), isNull);
     await sending;
     expect(ai.operations.single.status, AssistantOperationStatus.succeeded);
-    final finished = await missions.findFinished();
+    final finished = (await missions.reader.findFinishedPage()).items;
     expect(finished, hasLength(2));
     for (final detail in finished) {
       expect(detail.endReportedCompleted, isTrue);
@@ -171,7 +174,9 @@ void main() {
       expect(calculateExecutionTimes(detail.events, now).focus, Duration.zero);
     }
     expect(
-      (await missions.findForGoal(goalId)).where((d) => d.events.isEmpty),
+      (await missions.reader.findForGoal(
+        goalId,
+      )).where((d) => d.events.isEmpty),
       hasLength(2),
     );
   });
@@ -193,10 +198,10 @@ void main() {
     );
     expect(ai.confirmProposal('action'), isNull);
     await sending;
-    final finished = await missions.findFinished();
+    final finished = (await missions.reader.findFinishedPage()).items;
     expect(finished, hasLength(1));
     expect(finished.single.schedule.scheduledDate, '2026-10-21');
-    final untouched = (await missions.findForGoal(
+    final untouched = (await missions.reader.findForGoal(
       goalId,
     )).where((d) => d.schedule.scheduledDate == '2026-10-20').single;
     expect(untouched.events, isEmpty);
@@ -234,11 +239,12 @@ void main() {
 
   test('历史补记回执解释跳过原因，零候选仍保存完整范围结果', () async {
     final goalId = await seedHistory();
-    final old = (await missions.findForGoal(goalId))
+    final old = (await missions.reader.findForGoal(goalId))
         .where((d) => d.schedule.scheduledDate.compareTo('2026-10-29') < 0)
         .toList();
     await missions.cancel(missionId: old.first.mission.id);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '需要材料',
       scheduledDate: '2026-10-22',
       timeZone: 'Asia/Shanghai',
@@ -268,7 +274,7 @@ void main() {
       'required_evidence',
     });
     expect(result['page']['complete'], isTrue);
-    final past = (await missions.findForGoal(goalId))
+    final past = (await missions.reader.findForGoal(goalId))
         .where((d) => d.schedule.scheduledDate.compareTo('2026-10-29') < 0)
         .toList();
     final zero = await missions.completeHistory(
@@ -297,7 +303,7 @@ void main() {
 
   test('历史补记预览后范围新增任务，整批不写入', () async {
     final goalId = await seedHistory();
-    final originals = (await missions.findForGoal(goalId))
+    final originals = (await missions.reader.findForGoal(goalId))
         .where((d) => d.schedule.scheduledDate.compareTo('2026-10-29') < 0)
         .toList();
     final proposal = HistoricalCompletion(
@@ -308,7 +314,8 @@ void main() {
       originals: originals,
       excluded: const [],
     );
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '后来新增',
       scheduledDate: '2026-10-23',
       timeZone: 'Asia/Shanghai',
@@ -320,7 +327,7 @@ void main() {
   });
   test('历史补记预览后任务名称变化即使时间戳不变也拒绝', () async {
     final goalId = await seedHistory();
-    final originals = (await missions.findForGoal(goalId))
+    final originals = (await missions.reader.findForGoal(goalId))
         .where((d) => d.schedule.scheduledDate.compareTo('2026-10-29') < 0)
         .toList();
     final proposal = HistoricalCompletion(
@@ -341,7 +348,7 @@ void main() {
 
   test('历史范围按最新排期筛选，并在超过10000项时先拒绝', () async {
     final goalId = await seedHistory();
-    final initial = await missions.findHistoryScope(goalId, '2026-10-29');
+    final initial = await missions.reader.findHistoryScope(goalId, '2026-10-29');
     expect(initial, hasLength(2));
     final moved = initial.first;
     await db
@@ -357,7 +364,7 @@ void main() {
             changedAt: now.millisecondsSinceEpoch,
           ),
         );
-    final scope = await missions.findHistoryScope(goalId, '2026-10-29');
+    final scope = await missions.reader.findHistoryScope(goalId, '2026-10-29');
     expect(scope, hasLength(1));
     expect(scope.single.mission.id, isNot(moved.mission.id));
 
@@ -369,7 +376,7 @@ void main() {
       [goalId],
     );
     await expectLater(
-      missions.findHistoryScope(goalId, '2026-10-29'),
+      missions.reader.findHistoryScope(goalId, '2026-10-29'),
       throwsArgumentError,
     );
   });
@@ -399,7 +406,7 @@ void main() {
     final first = Map<String, Object?>.from(jsonDecode(output.text) as Map);
     expect((first['issues'] as List), hasLength(20));
     expect(first['page'], {'offset': 0, 'complete': false, 'nextOffset': 20});
-    final receipt = (await missions.findOperationReceipt(
+    final receipt = (await missions.reader.findOperationReceipt(
       first['operationId'] as String,
     ))!;
     final full = Map<String, Object?>.from(
@@ -414,7 +421,7 @@ void main() {
 
   test('补记整批回滚；固定请求重试不重复写入', () async {
     final goalId = await seedHistory();
-    final originals = (await missions.findForGoal(goalId))
+    final originals = (await missions.reader.findForGoal(goalId))
         .where((d) => d.schedule.scheduledDate.compareTo('2026-10-29') < 0)
         .toList();
     final request = HistoricalCompletion(
@@ -430,17 +437,17 @@ void main() {
     );
     await expectLater(missions.completeHistory(request), throwsA(anything));
     expect(await db.select(db.executionEvents).get(), isEmpty);
-    expect(await missions.findOperationReceipt('batch'), isNull);
+    expect(await missions.reader.findOperationReceipt('batch'), isNull);
     await db.customStatement('DROP TRIGGER reject_history');
     await missions.completeHistory(request);
     await missions.completeHistory(request);
     expect(await db.select(db.executionEvents).get(), hasLength(2));
-    expect(await missions.findOperationReceipt('batch'), isNotNull);
+    expect(await missions.reader.findOperationReceipt('batch'), isNotNull);
   });
 
   test('历史任务已开始后正常结束；旧预览遇到新执行事实时整批拒绝', () async {
     final goalId = await seedHistory();
-    var originals = (await missions.findForGoal(goalId))
+    var originals = (await missions.reader.findForGoal(goalId))
         .where((d) => d.schedule.scheduledDate.compareTo('2026-10-29') < 0)
         .toList();
     final stale = HistoricalCompletion(
@@ -459,7 +466,7 @@ void main() {
     );
     await expectLater(missions.completeHistory(stale), throwsA(anything));
     expect(await db.select(db.executionEvents).get(), hasLength(1));
-    originals = (await missions.findForGoal(goalId))
+    originals = (await missions.reader.findForGoal(goalId))
         .where((d) => d.schedule.scheduledDate.compareTo('2026-10-29') < 0)
         .toList();
     await missions.completeHistory(
@@ -472,7 +479,7 @@ void main() {
         excluded: const [],
       ),
     );
-    final finished = await missions.findFinished();
+    final finished = (await missions.reader.findFinishedPage()).items;
     expect(finished, hasLength(2));
     expect(
       finished
@@ -488,21 +495,21 @@ void main() {
     final ai = await controller('createGoalOutline', outline);
     final sending = ai.send('创建目标及分层大纲');
     await waiting(ai);
-    expect(await goals.findAll(), isEmpty);
+    expect(await goals.reader.findGoals(filter: GoalFilter.all), isEmpty);
     expect(ai.operations.single.isWrite, isTrue);
     final edited = {...outline, 'title': '我的 Flutter 目标'};
     expect(ai.updateProposal('action', edited), isNull);
     expect(ai.confirmProposal('action'), isNull);
     await sending;
-    final goal = (await goals.findAll()).single;
-    final nodes = await goals.findNodes(goal.id);
+    final goal = (await goals.reader.findGoals(filter: GoalFilter.all)).single;
+    final nodes = await goals.reader.findNodes(goal.id);
     expect(goal.title, '我的 Flutter 目标');
     expect(nodes, hasLength(3));
     expect(
       nodes.singleWhere((node) => node.title == '布局').parentNodeId,
       nodes.singleWhere((node) => node.title == '基础').id,
     );
-    expect(await missions.findAllDetails(), isEmpty);
+    expect(await missions.reader.findAllDetails(), isEmpty);
     final session = ai.currentSessionId!;
     await ai.startNewSession();
     await ai.openConversation(session);
@@ -516,7 +523,7 @@ void main() {
     await waiting(ai);
     ai.cancelProposal('action');
     await sending;
-    expect(await goals.findAll(), isEmpty);
+    expect(await goals.reader.findGoals(filter: GoalFilter.all), isEmpty);
     await ai.close();
     final automatic = await controller(
       'createGoalOutline',
@@ -524,7 +531,7 @@ void main() {
       full: true,
     );
     await automatic.send('创建整份目标');
-    expect(await goals.findAll(), hasLength(1));
+    expect(await goals.reader.findGoals(filter: GoalFilter.all), hasLength(1));
     expect(
       automatic.operations.single.status,
       AssistantOperationStatus.succeeded,
@@ -537,7 +544,7 @@ void main() {
     );
     final ai = await controller('createGoalOutline', outline, full: true);
     await ai.send('创建目标');
-    expect(await goals.findAll(), isEmpty);
+    expect(await goals.reader.findGoals(filter: GoalFilter.all), isEmpty);
     expect((await db.select(db.goalNodes).get()), isEmpty);
     expect(
       ai.operations.single.status,
@@ -552,8 +559,8 @@ void main() {
     );
     await goals.importOutline(request);
     await goals.importOutline(request);
-    expect(await goals.findAll(), hasLength(1));
-    expect(await goals.findNodes(request.goal.id), hasLength(3));
+    expect(await goals.reader.findGoals(filter: GoalFilter.all), hasLength(1));
+    expect(await goals.reader.findNodes(request.goal.id), hasLength(3));
     final same = goals.prepareOutlineImport(
       AssistantGoalOutline.parse(outline),
       requestId: 'outline-request',
@@ -587,20 +594,21 @@ void main() {
   });
 
   test('未完成任务生成关联的新尝试，保留原失败事实、方案及材料策略', () async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '练习布局',
       scheduledDate: '2026-10-29',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 30,
     );
-    var original = (await missions.findAllDetails()).single;
+    var original = (await missions.reader.findAllDetails()).single;
     await missions.execute(
       missions.prepareExecution(
         detail: original,
         type: ExecutionEventType.start,
       ),
     );
-    original = (await missions.findAllDetails()).single;
+    original = (await missions.reader.findAllDetails()).single;
     await missions.execute(
       missions.prepareExecution(
         detail: original,
@@ -609,7 +617,7 @@ void main() {
         userReasonText: '缺少练习',
       ),
     );
-    original = (await missions.findAllDetails()).single;
+    original = (await missions.reader.findAllDetails()).single;
     final ai = await controller('retryMission', {
       'missionId': original.mission.id,
       'scheduledDate': '2026-10-30',
@@ -617,10 +625,10 @@ void main() {
     });
     final sending = ai.send('明天重新练习');
     await waiting(ai);
-    expect(await missions.findAllDetails(), hasLength(1));
+    expect(await missions.reader.findAllDetails(), hasLength(1));
     expect(ai.confirmProposal('action'), isNull);
     await sending;
-    final all = await missions.findAllDetails();
+    final all = await missions.reader.findAllDetails();
     expect(all, hasLength(2));
     final retry = all.singleWhere(
       (detail) => detail.mission.id != original.mission.id,
@@ -643,19 +651,20 @@ void main() {
   });
 
   test('待开始任务不能伪装成再次尝试；强制材料缺少新截止时零写入', () async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '还没开始',
       scheduledDate: '2026-10-29',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 30,
     );
-    var original = (await missions.findAllDetails()).single;
+    var original = (await missions.reader.findAllDetails()).single;
     var ai = await controller('retryMission', {
       'missionId': original.mission.id,
       'scheduledDate': '2026-10-30',
     }, full: true);
     await ai.send('重做');
-    expect(await missions.findAllDetails(), hasLength(1));
+    expect(await missions.reader.findAllDetails(), hasLength(1));
     await ai.close();
     final request = missions.prepareCreation(
       title: '交代码',
@@ -674,7 +683,7 @@ void main() {
       'scheduledDate': '2026-10-30',
     }, full: true);
     await ai.send('重新做强制材料任务');
-    expect(await missions.findAllDetails(), hasLength(2));
+    expect(await missions.reader.findAllDetails(), hasLength(2));
     expect(
       ai.operations.every(
         (op) => op.status != AssistantOperationStatus.succeeded,
@@ -688,7 +697,7 @@ void main() {
       'evidenceDeadlineLocal': '2026-10-30 20:00',
     }, full: true);
     await ai.send('保留代码要求，明晚20点前提交新材料');
-    final retry = (await missions.findAllDetails()).singleWhere(
+    final retry = (await missions.reader.findAllDetails()).singleWhere(
       (detail) => detail.mission.sourceMissionId == original.mission.id,
     );
     expect(

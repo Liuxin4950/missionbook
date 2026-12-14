@@ -27,6 +27,7 @@ import 'package:mission_book/presentation/missions/execution/mission_execution_p
 import 'package:mission_book/presentation/records/shared/record_shared.dart';
 
 import '../../../support/assistant_fakes.dart';
+import '../../../support/service_fixtures.dart';
 
 class _TestSpeech implements AssistantSpeech {
   @override
@@ -59,11 +60,10 @@ void main() {
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     records = RecordService(
       DriftRecordRepository(db),
       missions,
-      missions.attachments,
     );
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),

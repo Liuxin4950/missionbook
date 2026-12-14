@@ -19,6 +19,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 class _Model implements AgentModel {
   _Model(this.respond);
@@ -126,7 +127,7 @@ void main() {
       ),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     assistant = null;
   });
 
@@ -262,7 +263,18 @@ void main() {
       summary: 'custom',
     );
 
-    await ai.setModelArchived('custom', true);
+    // 停用模型走与服务编辑一致的整份目录保存，历史引用仍保留。
+    final provider = ai.providerCatalog.providerOf('test-custom');
+    await ai.saveProvider(
+      provider: provider,
+      models: [
+        for (final item in ai.providerCatalog.modelsOfProvider(
+          provider.providerId,
+        ))
+          item.copyWith(archived: true),
+      ],
+      baseline: ai.providerCatalog,
+    );
     expect(await ai.analyze('source'), 'main');
     await ai.send('create session');
     expect((await sessionState(ai)).summaryProfileId, 'deepseek-chat');

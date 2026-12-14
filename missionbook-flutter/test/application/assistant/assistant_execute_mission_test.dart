@@ -12,6 +12,8 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
+import '../../support/service_fixtures.dart';
+
 class _LostResponseRepository extends DriftMissionRepository {
   _LostResponseRepository(super.database, {required super.clock});
   bool loseResponse = false;
@@ -39,7 +41,7 @@ void main() {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = _LostResponseRepository(db, clock: () => now);
     missions = MissionService(repository, clock: () => now);
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     tools = AssistantTools(
       unifiedReader: DriftUnifiedReader(db),
       missions: missions,

@@ -16,6 +16,8 @@ import 'package:mission_book/presentation/missions/detail/mission_detail_page.da
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
 import 'package:mission_book/presentation/widgets/detail_pane.dart';
 
+import '../../support/service_fixtures.dart';
+
 void main() {
   final now = DateTime.utc(2026, 11, 11, 2);
   DateTime clock() => now;
@@ -28,7 +30,7 @@ void main() {
       DriftMissionRepository(db, clock: clock),
       clock: clock,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
   });
   tearDown(() async {
     await missions.dispose();
@@ -94,8 +96,6 @@ void main() {
             body: SingleChildScrollView(
               child: GoalOutlineSection(
                 service: goals,
-                goalId: goal.id,
-                goalTitle: goal.title,
                 goal: goal,
                 missionService: withService ? missions : null,
                 active: false,
@@ -113,8 +113,6 @@ void main() {
           body: SingleChildScrollView(
             child: GoalOutlineSection(
               service: goals,
-              goalId: goal.id,
-              goalTitle: goal.title,
               goal: goal,
               missionService: missions,
             ),
@@ -169,7 +167,7 @@ void main() {
     await open(tester, pane);
     await tester.tap(find.byKey(const Key('week-day-2026-11-11')));
     await tester.pumpAndSettle();
-    final proposal = await missions.prepareMaintenance(
+    final proposal = await missions.reader.prepareMaintenance(
       action: MissionMaintenanceAction.delete,
       ids: [id],
     );

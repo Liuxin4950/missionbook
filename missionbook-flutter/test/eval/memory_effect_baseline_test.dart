@@ -16,7 +16,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -31,6 +30,7 @@ import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
 
 import '../support/assistant_fakes.dart';
+import '../support/service_fixtures.dart';
 
 final _enabled = Platform.environment['MEMORY_EVAL'] == '1';
 
@@ -43,7 +43,6 @@ void main() {
   late MissionService missions;
   late GoalService goals;
   late RecordService records;
-  late MemoryService memory;
   late DriftMemoryRepository repository;
   late DateTime now;
   AssistantController? assistant;
@@ -51,15 +50,13 @@ void main() {
   setUp(() {
     now = DateTime.utc(2030, 1, 1, 8);
     db = AppDatabase(executor: NativeDatabase.memory());
-    missions = MissionService(DriftMissionRepository(db, clock: () => now));
-    goals = GoalService(DriftGoalRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db, clock: () => now),
-      missions,
-      missions.attachments,
+    missions = MissionService(
+      DriftMissionRepository(db, clock: () => now),
+      clock: () => now,
     );
+    goals = goalServiceForTest(DriftGoalRepository(db));
+    records = RecordService(DriftRecordRepository(db, clock: () => now), missions);
     repository = DriftMemoryRepository(db, clock: () => now);
-    memory = MemoryService(repository);
   });
 
   tearDown(() async {
@@ -79,7 +76,7 @@ void main() {
       missions: missions,
       goals: goals,
       records: records,
-      memory: memory,
+      memory: repository,
       analysis: DriftAnalysisStore(db),
       web: WebService(
         settings: const SecureWebSettings(),
@@ -121,7 +118,7 @@ void main() {
   evalTest('[S2] 目标级记忆进入该目标的助手上下文', () async {
     final goal = goals.prepareCreation(title: '三个月通过考试');
     await goals.create(goal);
-    await memory.save({
+    await repository.saveMemory({
       'id': 'goal-memory',
       'content': '这个目标是为了三个月后通过考试',
       'layer': 'semantic',
@@ -276,7 +273,7 @@ void main() {
 
   // 能力 A：调用方（AI 工具/抽取任务）显式登记别名后按别名召回。
   evalTest('[S6-A] 显式登记别名后按别名召回（能力 A）', () async {
-    await memory.save({
+    await repository.saveMemory({
       'id': 'run',
       'content': '我习惯早上跑步',
       'layer': 'identity',
@@ -300,7 +297,7 @@ void main() {
   // 能力 B：不提供任何别名，系统自行把「晨跑」与「早上跑步」消解为同一主题。
   // 这是原始 S6 的场景；当前实现依赖显式别名，因此本用例失败即能力边界证据。
   evalTest('[S6-B] 未登记别名时自动同义消解（能力 B）', () async {
-    await memory.save({
+    await repository.saveMemory({
       'id': 'run-auto',
       'content': '我习惯早上跑步',
       'layer': 'identity',
@@ -361,7 +358,7 @@ void main() {
   });
 
   evalTest('[S8] 检索结果回传模型（实际采纳需真实模型验证）', () async {
-    await memory.save({
+    await repository.saveMemory({
       'id': 'allergy',
       'content': '对花生过敏，不能吃花生',
       'layer': 'identity',

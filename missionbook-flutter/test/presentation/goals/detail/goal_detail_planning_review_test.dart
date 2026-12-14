@@ -23,6 +23,7 @@ import 'package:mission_book/presentation/goals/detail/goal_detail_page.dart';
 import 'package:mission_book/presentation/records/shared/record_shared.dart';
 
 import '../../../support/assistant_fakes.dart';
+import '../../../support/service_fixtures.dart';
 
 const _replanPrompt =
     '请先读取本目标最近已结束任务的任务评价，再核对目标与未来任务；如无可用评价，说明后依据目标、用户要求和当前任务事实提出提案，不要编造评价。只提出未来 7 天的调整提案，未获明确委托不要执行。';
@@ -55,13 +56,9 @@ void main() {
 
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     missions = MissionService(DriftMissionRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    records = RecordService(DriftRecordRepository(db), missions);
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),
       mainBusy: () => false,

@@ -22,13 +22,11 @@ class _FailingSettings implements MemorySettingsStore {
 void main() {
   late AppDatabase db;
   late DriftMemoryRepository repository;
-  late MemoryService memory;
   late DriftMemorySettingsStore settings;
 
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = DriftMemoryRepository(db);
-    memory = MemoryService(repository);
     settings = DriftMemorySettingsStore(db);
   });
 
@@ -81,7 +79,7 @@ void main() {
     await appendUserMessage('session-off', 1);
     expect(await memoryJobs(), 1);
 
-    final assembler = MemoryContextAssembler(memory: memory);
+    final assembler = MemoryContextAssembler(memory: repository);
     final context = await assembler.assemble();
     expect(context.text, contains('已有偏好仍然可用'));
   });

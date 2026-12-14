@@ -3,6 +3,8 @@ import 'package:dsh_client/dsh_client.dart' hide ReasoningEffort;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_provider_catalog.dart'
     show ProviderConfig, ProviderModel;
+import 'package:mission_book/application/assistant/assistant_provider_catalog.dart'
+    as catalog_only show ProviderCatalog, ModelSelection;
 import 'package:mission_book/application/assistant/development_model_sync.dart';
 
 void main() {
@@ -81,15 +83,22 @@ void main() {
 
   test('DSH 目录反查同一服务与模型，并只传已声明档位', () {
     final config = provider();
-    final localModel = model();
+    final localModel = model(
+      efforts: const {
+        ReasoningEffort.off: null,
+        ReasoningEffort.max: 'xhigh',
+      },
+    );
     final selection = const ModelSelection(
       provider: 'mb-deepseek-api',
       model: 'deepseek-chat',
     );
-    final modelConfig = DevelopmentModelConfig(
+    final modelConfig = catalog_only.ProviderCatalog(
       providers: [config],
       models: [localModel],
-      selectedProfileId: localModel.profileId,
+      selection: const catalog_only.ModelSelection(
+        defaultProfileId: 'deepseek-chat',
+      ),
     );
     expect(
       missionBookModelForSelection(modelConfig, selection)?.profileId,
@@ -117,7 +126,15 @@ void main() {
     });
     final info = findDevelopmentModel(catalog, localModel);
     expect(info, isNotNull);
-    expect(developmentReasoningEffort(info!, 'high'), 'high');
-    expect(developmentReasoningEffort(info, 'max'), isNull);
+    expect(info!.efforts.map((option) => option.id), ['off', 'high']);
+    // 本地声明了 max，但目录未提供，交集只能保留双方都有的档位。
+    expect(
+      [
+        for (final effort in localModel.offeredEfforts)
+          if (info.efforts.any((option) => option.id == effort.name))
+            effort.name,
+      ],
+      ['off'],
+    );
   });
 }

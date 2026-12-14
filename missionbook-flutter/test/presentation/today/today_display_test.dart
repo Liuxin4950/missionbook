@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mission_book/domain/calendar_date.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/today/today_display.dart';
@@ -172,9 +173,9 @@ void main() {
 
   test('同一天的查询键与页头文字共用日历日期，空结果三个分区均为空', () {
     final selected = DateTime(2026, 1, 4, 23, 59);
-    expect(scheduleDateKey(selected), '2026-01-04');
+    expect(calendarDate(selected), '2026-01-04');
     expect(scheduleDateLabel(selected), '1月4日 · 周日');
-    expect(scheduleDateKey(DateTime(1, 1, 2)), '0001-01-02');
+    expect(calendarDate(DateTime(1, 1, 2)), '0001-01-02');
     expect(groupMissionsForDisplay([]).isEmpty, isTrue);
   });
 

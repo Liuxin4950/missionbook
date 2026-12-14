@@ -3,7 +3,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -19,6 +18,7 @@ import 'package:mission_book/data/web/web_settings_store.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 /// 已提交后丢失应答，不能被误当作可安全重试的参数错误。
 class _PostCommitFailureRepository extends DriftRecordRepository {
@@ -51,12 +51,8 @@ void main() {
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    goals = GoalService(DriftGoalRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    goals = goalServiceForTest(DriftGoalRepository(db));
+    records = RecordService(DriftRecordRepository(db), missions);
   });
 
   tearDown(() async {
@@ -76,7 +72,7 @@ void main() {
       missions: missions,
       goals: goals,
       records: records,
-      memory: MemoryService(DriftMemoryRepository(db)),
+      memory: DriftMemoryRepository(db),
       analysis: DriftAnalysisStore(db),
       web: WebService(
         settings: const SecureWebSettings(),
@@ -153,11 +149,7 @@ void main() {
   }
 
   test('真实提交后的异常仍停止后续操作，并按原回执核对成功', () async {
-    records = RecordService(
-      _PostCommitFailureRepository(db),
-      missions,
-      missions.attachments,
-    );
+    records = RecordService(_PostCommitFailureRepository(db), missions);
     await seedRecord();
     final goal = goals.prepareCreation(title: '隔离测试目标');
     await goals.create(goal);

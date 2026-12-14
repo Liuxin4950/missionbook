@@ -18,6 +18,8 @@ import 'package:mission_book/presentation/goals/detail/goal_detail_page.dart';
 import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/presentation/records/list/records_page.dart';
 
+import '../../../support/service_fixtures.dart';
+
 class _Records extends DriftRecordRepository {
   _Records(super.db);
   bool fail = false;
@@ -59,10 +61,10 @@ void main() {
 
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     missions = MissionService(DriftMissionRepository(db));
     repository = _Records(db);
-    records = RecordService(repository, missions, missions.attachments);
+    records = RecordService(repository, missions);
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),
       mainBusy: () => false,
@@ -74,8 +76,8 @@ void main() {
     final b = goals.prepareNodeCreation(goalId: goal.id, title: '马克思主义基本原理');
     await goals.createNode(a);
     await goals.createNode(b);
-    first = (await goals.findNodeById(a.id))!;
-    second = (await goals.findNodeById(b.id))!;
+    first = (await goals.reader.findNodeById(a.id))!;
+    second = (await goals.reader.findNodeById(b.id))!;
   });
 
   tearDown(() async {
@@ -101,6 +103,7 @@ void main() {
     WidgetTester tester, {
     double width = 390,
     double scale = 1,
+    bool withMissions = true,
     Widget? home,
   }) async {
     tester.view.physicalSize = Size(width, 844);
@@ -127,7 +130,7 @@ void main() {
             home ??
             GoalDetailPage(
               service: goals,
-              missionService: missions,
+              missionService: withMissions ? missions : null,
               goalId: goal.id,
             ),
       ),
@@ -179,11 +182,16 @@ void main() {
     await save('goal-note', goalId: goal.id);
     await save('first-note', nodeId: first.id);
     await save('unrelated');
-    await open(tester);
+    // 记录入口按节点归属显示，这里只用记录范围本身，不叠加任务工作区。
+    await open(tester, withMissions: false);
     expect(find.text('目标记录 · 2'), findsOneWidget);
-    // 节点记录入口属于节点展开内容；先展开当前节点，再验证入口范围。
-    await tap(tester, find.byKey(Key('node-title-${first.id}')));
-    expect(find.text('节点记录 · 1'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(Key('node-row-${first.id}')),
+        matching: find.text('节点记录 · 1'),
+      ),
+      findsOneWidget,
+    );
     await tap(tester, find.text('节点记录 · 1'));
     final page = tester.widget<RecordsPage>(find.byType(RecordsPage));
     expect(page.nodeId, first.id);
@@ -195,9 +203,14 @@ void main() {
     await tester.pumpAndSettle();
     await records.setOwnership('first-note', nodeId: second.id);
     await tester.pumpAndSettle();
-    // 归属变化后，重新展开新的节点即可看到记录入口。
-    await tap(tester, find.byKey(Key('node-title-${second.id}')));
-    expect(find.text('节点记录 · 1'), findsOneWidget);
+    // 归属变化后，记录入口跟随事实出现在新节点下。
+    expect(
+      find.descendant(
+        of: find.byKey(Key('node-row-${second.id}')),
+        matching: find.text('节点记录 · 1'),
+      ),
+      findsOneWidget,
+    );
     await records.delete('first-note');
     await records.delete('goal-note');
     await tester.pumpAndSettle();
@@ -233,8 +246,7 @@ void main() {
 
   testWidgets('320窄屏双倍字体，节点展开和摘要动作无溢出', (tester) async {
     await save('first-note', nodeId: first.id);
-    await open(tester, width: 320, scale: 2);
-    await tap(tester, find.byKey(Key('node-title-${first.id}')));
+    await open(tester, width: 320, scale: 2, withMissions: false);
     await tap(tester, find.byKey(Key('node-menu-${first.id}')));
     await tap(tester, find.text('节点摘要'));
     await tester.ensureVisible(

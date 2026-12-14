@@ -1,7 +1,6 @@
 import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/presentation/records/settings/memory_page.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +16,7 @@ import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/history/mission_history_page.dart';
 import 'package:mission_book/presentation/records/list/records_page.dart';
 import 'package:mission_book/presentation/missions/execution/execution_report_button.dart';
+import '../../../support/service_fixtures.dart';
 
 void main() {
   final testNow = DateTime.utc(2026, 10, 25, 2);
@@ -30,11 +30,7 @@ void main() {
       DriftMissionRepository(db, clock: () => testNow),
       clock: () => testNow,
     );
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    records = RecordService(DriftRecordRepository(db), missions);
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),
       mainBusy: () => false,
@@ -49,7 +45,7 @@ void main() {
   Widget app(Widget home) => MaterialApp(
     builder: (c, child) => RecordScope(
       service: records,
-      memory: MemoryService(DriftMemoryRepository(db)),
+      memory: DriftMemoryRepository(db),
       analysis: analysis,
       child: child!,
     ),
@@ -64,7 +60,8 @@ void main() {
         content: '可删除的记录',
       ),
     );
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '关联任务',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -141,7 +138,8 @@ void main() {
     expect(find.text('午餐：米饭和蔬菜'), findsOneWidget);
     expect(await db.select(db.missions).get(), isEmpty);
     final record = (await db.select(db.records).get()).single;
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '午餐任务',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -184,11 +182,12 @@ void main() {
     await tester.enterText(find.byType(TextField), '$body追加');
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await tester.pumpAndSettle();
-    expect((await records.readDraft('long-record')).content, '$body追加');
+    expect((await records.reader.readDraft('long-record')).content, '$body追加');
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('补记入口明确确认完成与日期，无START计时，并可再次更正时间', (tester) async {
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '上午课程',
       scheduledDate: '2026-10-24',
       timeZone: 'Asia/Shanghai',
@@ -243,8 +242,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('全局记忆页面查看、更正和忘记走同一业务入口', (tester) async {
-    final memory = MemoryService(DriftMemoryRepository(db));
-    await memory.save({
+    final memory = DriftMemoryRepository(db);
+    await memory.saveMemory({
       'id': 'ui-memory',
       'layer': 'identity',
       'content': '喜欢上午学习',
@@ -273,7 +272,7 @@ void main() {
     expect(find.textContaining('已导出的旧备份'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, '彻底清除').last);
     await tester.pumpAndSettle();
-    expect(((await memory.query())['items'] as List), isEmpty);
+    expect(((await memory.queryMemory())['items'] as List), isEmpty);
     final cleared = (await db.select(db.memoryItems).get()).single;
     expect(cleared.forgotten, true);
     expect(cleared.content, isEmpty);

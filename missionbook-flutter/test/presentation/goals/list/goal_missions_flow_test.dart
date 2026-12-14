@@ -20,6 +20,8 @@ import 'package:mission_book/presentation/goals/list/goals_page.dart';
 import 'package:mission_book/presentation/missions/form/mission_form_page.dart';
 import 'package:mission_book/presentation/missions/form/mission_ownership_field.dart';
 
+import '../../../support/service_fixtures.dart';
+
 class _UncertainMissionRepository extends DriftMissionRepository {
   _UncertainMissionRepository(super.database);
   bool loseReply = false;
@@ -44,7 +46,7 @@ void main() {
   late GoalNode parent, node;
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     repository = _UncertainMissionRepository(db);
     missions = MissionService(
       repository,
@@ -54,7 +56,7 @@ void main() {
     await goals.create(goal);
     final root = goals.prepareNodeCreation(goalId: goal.id, title: '界面');
     await goals.createNode(root);
-    parent = (await goals.findNodeById(root.id))!;
+    parent = (await goals.reader.findNodeById(root.id))!;
     final child = goals.prepareNodeCreation(
       goalId: goal.id,
       parentNodeId: root.id,
@@ -62,7 +64,7 @@ void main() {
       description: '理解约束',
     );
     await goals.createNode(child);
-    node = (await goals.findNodeById(child.id))!;
+    node = (await goals.reader.findNodeById(child.id))!;
   });
   tearDown(() async {
     await missions.dispose();
@@ -600,7 +602,7 @@ void main() {
     expect(saved.goalId, isNull);
     expect(saved.goalNodeId, isNull);
     expect(saved.description, '理解约束');
-    expect(await missions.findForGoal(goal.id), isEmpty);
+    expect(await missions.reader.findForGoal(goal.id), isEmpty);
     expect(tester.takeException(), isNull);
   });
 

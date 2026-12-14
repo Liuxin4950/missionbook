@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/context_tools.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/memory/memory_context.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/application/records/record_service.dart';
@@ -23,15 +22,18 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
 
-class _FailingMemory extends MemoryService {
-  _FailingMemory(super.repository);
+import '../support/service_fixtures.dart';
+
+class _FailingMemory extends DriftMemoryRepository {
+  _FailingMemory(super.db);
 
   @override
-  Future<Map<String, Object?>> query({
+  Future<Map<String, Object?>> queryMemory({
     String? goalId,
     String? search,
     int offset = 0,
     int limit = 20,
+    bool includeSourceText = true,
     bool includeExpired = false,
     String? layer,
     String? certainty,
@@ -43,7 +45,7 @@ void main() {
   late AppDatabase db;
   late DateTime now;
   late DriftMemoryRepository repository;
-  late MemoryService memory;
+  late DriftMemoryRepository memory;
   late MissionService missions;
   late GoalService goals;
 
@@ -51,9 +53,9 @@ void main() {
     now = DateTime.utc(2030, 1, 1, 8);
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = DriftMemoryRepository(db, clock: () => now);
-    memory = MemoryService(repository);
+    memory = repository;
     missions = MissionService(DriftMissionRepository(db, clock: () => now));
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
   });
 
   tearDown(() async {
@@ -412,11 +414,7 @@ void main() {
 
   test('观察与带 id 的未验证改写必须拒绝且零写入', () async {
     final tools = contextTools(
-      records: RecordService(
-        DriftRecordRepository(db),
-        missions,
-        missions.attachments,
-      ),
+      records: RecordService(DriftRecordRepository(db), missions),
       missions: missions,
       memory: memory,
       analysis: DriftAnalysisStore(db),
@@ -481,7 +479,8 @@ void main() {
   test('装配器输出稳定、目标、话题与观察块，并给出注入原因', () async {
     final goal = goals.prepareCreation(title: '三个月通过考试');
     await goals.create(goal);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '完成第一轮复习',
       scheduledDate: '2030-01-02',
       timeZone: 'Asia/Shanghai',
@@ -584,7 +583,7 @@ void main() {
       expect(((item as Map)['content'] as String).endsWith('…'), true);
     }
 
-    final failing = MemoryContextAssembler(memory: _FailingMemory(repository));
+    final failing = MemoryContextAssembler(memory: _FailingMemory(db));
     final empty = await failing.assemble();
     expect(empty.isEmpty, true);
     expect(empty.injected, isEmpty);

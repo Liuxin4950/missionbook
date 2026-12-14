@@ -150,10 +150,8 @@ void main() {
       final reminders = await missions.findReminderCandidates();
       expect(reminders.length, 64);
       expect((await missions.findPlannedSnapshot()).candidates.length, 1);
-      expect(
-        await missions.findFullyCompletedGoalNodeIds(result.goalId),
-        isEmpty,
-      );
+      final coverage = await missions.findGoalCoverage([result.goalId]);
+      expect(coverage[result.goalId], (total: 500, completed: 0));
       now = DateTime.utc(2030, 1, 1, 0, 3);
       final started = await missions.reconcileScheduledMissions();
       expect(started.length, 1);

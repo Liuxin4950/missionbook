@@ -19,6 +19,13 @@ ProviderConfig _provider(
   archived: archived,
 );
 
+/// 目录编译后的模型档案；未配置占位档案不属于任何真实目录条目。
+List<ModelProfile> _profiles(ProviderCatalog catalog) => [
+  for (final profile
+      in catalog.compileConfiguration(base: AgentConfiguration.deepSeek()).profiles)
+    if (profile.id != ProviderCatalog.unconfiguredProfileId) profile,
+];
+
 ProviderModel _model(
   String profileId,
   String providerId, {
@@ -43,7 +50,7 @@ void main() {
       }
     }
     final catalog = ProviderCatalog.fromJson(json);
-    for (final profile in catalog.compileProfiles()) {
+    for (final profile in _profiles(catalog)) {
       expect(profile.provider, 'deepseek');
       if (profile.protocol == ModelProtocol.messages) {
         expect(profile.endpoint.path, '/anthropic/v1/messages');
@@ -90,7 +97,7 @@ void main() {
       selection: const ModelSelection(defaultProfileId: 'alpha-model'),
     );
 
-    final profiles = catalog.compileProfiles();
+    final profiles = _profiles(catalog);
     final alpha = profiles.singleWhere((item) => item.id == 'alpha-model');
     final beta = profiles.singleWhere((item) => item.id == 'beta-model');
     expect(alpha.model, 'same-model');
@@ -119,7 +126,7 @@ void main() {
       selection: const ModelSelection(defaultProfileId: 'local-model'),
     );
 
-    final local = catalog.compileProfiles().singleWhere(
+    final local = _profiles(catalog).singleWhere(
       (item) => item.id == 'local-model',
     );
     expect(local.requiresCredential, isFalse);
@@ -127,11 +134,11 @@ void main() {
     expect(catalog.isSelectable('old-model'), isFalse);
     // 停用条目仍编译，历史会话才能找到原配置。
     expect(
-      catalog.compileProfiles().any((item) => item.id == 'old-model'),
+      _profiles(catalog).any((item) => item.id == 'old-model'),
       isTrue,
     );
     expect(
-      catalog.selectableModels.map((model) => model.profileId),
+      catalog.choices.map((choice) => choice.model.profileId),
       isNot(contains('old-model')),
     );
   });
@@ -215,7 +222,7 @@ void main() {
     expect(saved.temperature, 0.7);
     expect(saved.outputLimitField, OutputLimitField.maxCompletionTokens);
 
-    final profiles = restored.compileProfiles();
+    final profiles = _profiles(restored);
     final alpha = profiles.singleWhere((item) => item.id == 'alpha-model');
     final beta = profiles.singleWhere((item) => item.id == 'beta-model');
     expect(alpha.temperature, 0.7);
@@ -290,7 +297,7 @@ void main() {
     // 不思考的模型不提供任何档位。
     expect(restored.modelOfProfile('plain-model')!.offeredEfforts, isEmpty);
 
-    final profiles = restored.compileProfiles();
+    final profiles = _profiles(restored);
     final reasoning = profiles.singleWhere((item) => item.id == 'alpha-model');
     final plain = profiles.singleWhere((item) => item.id == 'plain-model');
     final request = ModelRequest(

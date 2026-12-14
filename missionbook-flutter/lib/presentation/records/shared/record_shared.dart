@@ -48,7 +48,9 @@ class _MaterialRecordSourceState extends State<MaterialRecordSource> {
   void _load() {
     final service = RecordScope.maybeOf(context)?.service;
     if (service != null) {
-      setState(() => _source = service.reader.readRecords(id: widget.recordId));
+      setState(() {
+        _source = service.reader.readRecords(id: widget.recordId);
+      });
     }
   }
 

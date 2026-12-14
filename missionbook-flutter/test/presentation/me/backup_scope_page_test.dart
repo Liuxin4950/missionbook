@@ -158,6 +158,7 @@ void main() {
     await tester.tap(find.byKey(const Key('backup-scope-confirm')));
     await tester.pumpAndSettle();
     expect(result.value!.development.includeSessionLogs, isTrue);
-    expect(result.value!.development.includeWorkspaceFiles, isFalse);
+    // 工作区文件在 v1 不导出，提交的范围里也不存在该开关位。
+    expect(result.value!.development.includeSettings, isFalse);
   });
 }

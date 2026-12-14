@@ -84,7 +84,7 @@ void main() {
       GoalImportSource.text(jsonEncode(original)),
     );
     final hash = preview.payloadHash;
-    await service.discard();
+    await service.discard(preview.jobId);
     final reordered = <String, dynamic>{
       for (final key in original.keys.toList().reversed) key: original[key],
     };
@@ -141,7 +141,7 @@ BEGIN SELECT RAISE(ABORT, 'research import failure'); END
     expect(await db.select(db.goalNodes).get(), isEmpty);
     expect(await db.select(db.missions).get(), isEmpty);
     expect(await db.select(db.importReceipts).get(), isEmpty);
-    expect((await service.recover())!.payloadHash, preview.payloadHash);
+    expect((await service.recover())!.preview!.payloadHash, preview.payloadHash);
     await db.customStatement('DROP TRIGGER research_import_fail');
     await service.commit(preview, const GoalImportOptions());
     expect(await db.select(db.missions).get(), hasLength(5));

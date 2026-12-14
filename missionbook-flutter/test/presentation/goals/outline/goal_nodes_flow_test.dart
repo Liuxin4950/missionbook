@@ -11,6 +11,8 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/presentation/goals/list/goals_page.dart';
 
+import '../../../support/service_fixtures.dart';
+
 // 在真实仓储周围模拟网络式响应不确定和慢保存，验证页面不会重复创建。
 class _UncertainNodes extends DriftGoalRepository {
   _UncertainNodes(super.database);
@@ -40,7 +42,7 @@ void main() {
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = _UncertainNodes(db);
-    service = GoalService(repository);
+    service = goalServiceForTest(repository);
     goal = service.prepareCreation(title: '独立开发 Flutter 应用');
     await service.create(goal);
   });
@@ -56,7 +58,7 @@ void main() {
       parentNodeId: parent,
     );
     await service.createNode(request);
-    return (await service.findNodeById(request.id))!;
+    return (await service.reader.findNodeById(request.id))!;
   }
 
   Future<void> open(
@@ -98,12 +100,12 @@ void main() {
     await tapKey(tester, 'node-save');
     expect(find.text('请填写节点名称'), findsOneWidget);
     await addFromSheet(tester, '状态管理');
-    final parent = (await service.findNodes(goal.id)).single;
+    final parent = (await service.reader.findNodes(goal.id)).single;
     expect(find.byKey(Key('node-row-${parent.id}')), findsOneWidget);
     await nodeAction(tester, parent.id, '添加子节点');
     expect(find.text('添加到 · 状态管理'), findsOneWidget);
     await addFromSheet(tester, 'Stream');
-    final child = (await service.findNodes(
+    final child = (await service.reader.findNodes(
       goal.id,
     )).singleWhere((node) => node.parentNodeId == parent.id);
     expect(find.byKey(Key('node-row-${child.id}')), findsOneWidget);
@@ -120,15 +122,15 @@ void main() {
       '通过控制器向页面发送事件',
     );
     await tapKey(tester, 'node-save');
-    expect((await service.findNodeById(child.id))!.description, '通过控制器向页面发送事件');
+    expect((await service.reader.findNodeById(child.id))!.description, '通过控制器向页面发送事件');
     await tapKey(tester, 'node-add-root-${goal.id}');
     await addFromSheet(tester, '数据存储');
-    final sibling = (await service.findNodes(
+    final sibling = (await service.reader.findNodes(
       goal.id,
     )).singleWhere((node) => node.title == '数据存储');
     await nodeAction(tester, sibling.id, '上移');
     expect(
-      (await service.findNodes(
+      (await service.reader.findNodes(
         goal.id,
       )).where((node) => node.parentNodeId == null).map((node) => node.id),
       [sibling.id, parent.id],
@@ -145,12 +147,12 @@ void main() {
     expect(find.textContaining('已有任务和执行历史会保留'), findsOneWidget);
     await tester.tap(find.text('保留节点'));
     await tester.pumpAndSettle();
-    expect((await service.findNodeById(parent.id))!.archivedAt, isNull);
+    expect((await service.reader.findNodeById(parent.id))!.archivedAt, isNull);
     await nodeAction(tester, parent.id, '归档节点及子节点');
     await tester.tap(find.text('归档').last);
     await tester.pumpAndSettle();
     expect(find.byKey(Key('node-row-${parent.id}')), findsNothing);
-    expect((await service.findNodeById(child.id))!.archivedAt, isNotNull);
+    expect((await service.reader.findNodeById(child.id))!.archivedAt, isNotNull);
     await tapKey(tester, 'node-show-archived-${goal.id}');
     expect(find.byKey(Key('node-row-${child.id}')), findsOneWidget);
     await tapKey(tester, 'node-menu-${child.id}');
@@ -200,7 +202,7 @@ void main() {
     expect(find.textContaining('已有任务和执行历史会保留'), findsOneWidget);
     await tester.tap(find.text('保留节点'));
     await tester.pumpAndSettle();
-    expect((await service.findNodeById(child.id))!.archivedAt, isNull);
+    expect((await service.reader.findNodeById(child.id))!.archivedAt, isNull);
     expect(tester.takeException(), isNull);
   });
 
@@ -239,7 +241,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('离开'));
     await tester.pumpAndSettle();
-    expect(await service.findNodes(goal.id), isEmpty);
+    expect(await service.reader.findNodes(goal.id), isEmpty);
     await tapKey(tester, 'node-add-root-${goal.id}');
     await tester.enterText(find.byKey(const Key('node-title-input')), '慢保存');
     repository.gate = Completer<void>();
@@ -252,7 +254,7 @@ void main() {
     expect(find.byKey(const Key('node-title-input')), findsOneWidget);
     repository.gate!.complete();
     await tester.pumpAndSettle();
-    expect(await service.findNodes(goal.id), hasLength(1));
+    expect(await service.reader.findNodes(goal.id), hasLength(1));
     expect(find.byKey(const Key('node-title-input')), findsNothing);
   });
 
@@ -289,9 +291,9 @@ void main() {
     repository.failBefore = false;
     repository.loseReply = true;
     await addFromSheet(tester, '原请求');
-    expect(await service.findNodes(goal.id), hasLength(1));
+    expect(await service.reader.findNodes(goal.id), hasLength(1));
     await tapKey(tester, 'node-save');
-    expect(await service.findNodes(goal.id), hasLength(1));
+    expect(await service.reader.findNodes(goal.id), hasLength(1));
     expect(find.byKey(const Key('node-title-input')), findsNothing);
     expect(find.text('原请求'), findsOneWidget);
   });
@@ -326,7 +328,7 @@ void main() {
     expect(find.text('确认后可见'), findsNothing);
     await tapKey(tester, 'goal-outline-toggle-${goal.id}');
     expect(find.text('确认后可见'), findsOneWidget);
-    expect(await service.findNodes(goal.id), hasLength(1));
+    expect(await service.reader.findNodes(goal.id), hasLength(1));
   });
 
   testWidgets('在已归档区添加顶层节点，保存后切回当前路径展示新节点', (tester) async {
@@ -348,13 +350,13 @@ void main() {
     await service.updateNode(node, title: '另一个入口的修改');
     await tester.pumpAndSettle();
     await tapKey(tester, 'node-save');
-    expect((await service.findNodeById(node.id))!.title, '另一个入口的修改');
+    expect((await service.reader.findNodeById(node.id))!.title, '另一个入口的修改');
     expect(find.textContaining('节点已在其他入口修改'), findsOneWidget);
     await tester.tap(find.text('确认结果并继续编辑'));
     await tester.pumpAndSettle();
     expect(find.text('已读取最新节点，当前输入仍保留，请核对后再保存。'), findsOneWidget);
     await tapKey(tester, 'node-save');
-    expect((await service.findNodeById(node.id))!.title, '我的修改');
+    expect((await service.reader.findNodeById(node.id))!.title, '我的修改');
   });
 
   testWidgets('320窄屏双倍字体：深层节点及带键盘编辑框可滚动，菜单不溢出', (tester) async {
@@ -374,7 +376,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('node-title-input')), '深层新名称');
     await tapKey(tester, 'node-save');
-    expect((await service.findNodeById(deepest.id))!.title, '深层新名称');
+    expect((await service.reader.findNodeById(deepest.id))!.title, '深层新名称');
     expect(tester.takeException(), isNull);
   });
 }

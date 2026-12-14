@@ -86,7 +86,7 @@ void main() {
       (await repo.findDetail(creation.mission.id))!.phase,
       MissionPhase.evidencePending,
     );
-    final proposal = await service.prepareMaintenance(
+    final proposal = await service.reader.prepareMaintenance(
       action: MissionMaintenanceAction.reset,
       ids: [closed, creation.mission.id],
     );
@@ -130,7 +130,7 @@ void main() {
     final stopped = (await repo.findDetail(creation.mission.id))!;
     expect(stopped.phase, MissionPhase.reportPending);
     await expectLater(
-      service.prepareMaintenance(
+      service.reader.prepareMaintenance(
         action: MissionMaintenanceAction.reset,
         ids: [creation.mission.id],
       ),
@@ -146,7 +146,7 @@ void main() {
 
   test('批量维护失败指出具体任务编号', () async {
     await expectLater(
-      service.prepareMaintenance(
+      service.reader.prepareMaintenance(
         action: MissionMaintenanceAction.delete,
         ids: ['missing-task'],
       ),
@@ -160,7 +160,7 @@ void main() {
     );
     final pending = await seed('未结束');
     await expectLater(
-      service.prepareMaintenance(
+      service.reader.prepareMaintenance(
         action: MissionMaintenanceAction.reset,
         ids: [pending],
       ),
@@ -179,7 +179,7 @@ void main() {
     final b = await seed('历史二');
     final today = await seed('今天', date: '2026-11-03');
     await complete(a);
-    final p = await service.prepareMaintenance(
+    final p = await service.reader.prepareMaintenance(
       action: MissionMaintenanceAction.delete,
       beforeDate: '2026-11-03',
     );
@@ -202,7 +202,6 @@ void main() {
     final records = RecordService(
       DriftRecordRepository(db, clock: () => now),
       service,
-      service.attachments,
     );
     await records.save(
       const RecordDraft(
@@ -216,7 +215,7 @@ void main() {
     await complete(id);
     final before = (await repo.findDetail(id))!;
     final materialId = before.evidence.single.id;
-    final reset = await service.prepareMaintenance(
+    final reset = await service.reader.prepareMaintenance(
       action: MissionMaintenanceAction.reset,
       ids: [id],
     );
@@ -242,12 +241,12 @@ void main() {
     expect(resubmitted.id, isNot(materialId));
     expect(resubmitted.content, '原始独立记录');
     expect((await reader.evidenceContent(materialId))['revoked'], isTrue);
-    final deletion = await service.prepareMaintenance(
+    final deletion = await service.reader.prepareMaintenance(
       action: MissionMaintenanceAction.delete,
       ids: [id],
     );
     await service.applyMaintenance(deletion);
-    expect(await service.executionArchives(id), isEmpty);
+    expect(await service.reader.executionArchives(id), isEmpty);
     expect((await db.select(db.records).get()).single.content, '原始独立记录');
     expect((await reader.evidenceContent(materialId))['ok'], isFalse);
     expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
@@ -255,7 +254,7 @@ void main() {
 
   test('预览后范围新增任务时整批零写入', () async {
     final a = await seed('原任务');
-    final p = await service.prepareMaintenance(
+    final p = await service.reader.prepareMaintenance(
       action: MissionMaintenanceAction.delete,
       beforeDate: '2026-11-03',
     );
@@ -271,7 +270,7 @@ void main() {
     final a = await seed('待取消');
     final b = await seed('已完成');
     await complete(b);
-    final p = await service.prepareMaintenance(
+    final p = await service.reader.prepareMaintenance(
       action: MissionMaintenanceAction.cancel,
       ids: [a, b],
     );
@@ -285,7 +284,7 @@ void main() {
     final id = await seed('误标任务');
     await complete(id);
     final old = (await repo.findDetail(id))!;
-    final p = await service.prepareMaintenance(
+    final p = await service.reader.prepareMaintenance(
       action: MissionMaintenanceAction.reset,
       ids: [id],
     );
@@ -295,7 +294,7 @@ void main() {
     expect(d.events, isEmpty);
     expect(d.userReports, isEmpty);
     expect(d.schedule.revisionNumber, old.schedule.revisionNumber + 1);
-    final archives = await service.executionArchives(id);
+    final archives = await service.reader.executionArchives(id);
     expect(archives, hasLength(1));
     expect(archives.single['execution_events'], hasLength(1));
     expect(archives.single['user_execution_reports'], hasLength(1));
@@ -312,7 +311,7 @@ void main() {
     final edited = (await repo.findDetail(id))!;
     expect(edited.schedule.scheduledDate, '2026-11-05');
     expect(edited.phase, MissionPhase.notStarted);
-    expect(await service.executionArchives(id), hasLength(1));
+    expect(await service.reader.executionArchives(id), hasLength(1));
     await expectLater(
       repo.execute(
         ExecutionCommand(

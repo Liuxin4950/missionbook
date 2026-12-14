@@ -20,6 +20,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/data/speech/speech_model_store.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 class FakeLocalSpeechBackend implements LocalSpeechBackend {
   bool hasModelResult = true;
@@ -98,7 +99,7 @@ void main() {
       DriftMissionRepository(database),
       clock: () => DateTime.utc(2026, 11, 23, 1),
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     settings = MemoryAssistantSettingsStore();
     assistant = AssistantController(
       sessionStore: DriftSessionStore(database),

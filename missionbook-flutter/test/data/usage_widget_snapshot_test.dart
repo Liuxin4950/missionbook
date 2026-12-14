@@ -17,35 +17,14 @@ class _SnapshotRepository implements AppUsageRepository {
   @override
   bool get supported => true;
 
+  /// 与 `FileAppUsageRepository` 同口径：`hour` 分组给出 24 个小时桶，
+  /// `includeRanking` 时另行给出排行，两者在同一次查询里返回。
   @override
   Future<AppUsageResult> query(AppUsageQuery query) async {
     final start = DateTime(2026, 12, 3);
     final end = DateTime(2026, 12, 4);
-    if (query.groupBy == 'hour') {
-      return AppUsageResult(
-        groupBy: 'hour',
-        start: start,
-        end: end,
-        totalSeconds: 3600,
-        screenOnSeconds: 5400,
-        screenOffSeconds: 3000,
-        elapsedSeconds: 8400,
-        screenCoverage: AppUsageScreenCoverage.full,
-        screenOnByHour: List<int>.generate(24, (hour) => hour == 9 ? 1800 : 0),
-        items: [
-          for (var hour = 0; hour < 24; hour++)
-            AppUsageItem(
-              key: '$hour',
-              label: '${hour.toString().padLeft(2, '0')}:00',
-              seconds: hour == 9 ? 3600 : 0,
-              hour: hour,
-            ),
-        ],
-        hasData: true,
-      );
-    }
     return AppUsageResult(
-      groupBy: 'app',
+      groupBy: query.groupBy,
       start: start,
       end: end,
       totalSeconds: empty ? 0 : 3600,
@@ -55,8 +34,20 @@ class _SnapshotRepository implements AppUsageRepository {
       screenCoverage: empty
           ? AppUsageScreenCoverage.missing
           : AppUsageScreenCoverage.full,
-      screenOnByHour: List<int>.generate(24, (hour) => empty ? 0 : 1800),
-      items: empty
+      screenOnByHour: List<int>.generate(
+        24,
+        (hour) => !empty && hour == 9 ? 1800 : 0,
+      ),
+      items: [
+        for (var hour = 0; hour < 24; hour++)
+          AppUsageItem(
+            key: '$hour',
+            label: '${hour.toString().padLeft(2, '0')}:00',
+            seconds: !empty && hour == 9 ? 3600 : 0,
+            hour: hour,
+          ),
+      ],
+      ranking: empty || !query.includeRanking
           ? const []
           : [
               const AppUsageItem(

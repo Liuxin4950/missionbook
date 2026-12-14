@@ -15,6 +15,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 // 1×1 PNG，仅用于生成稳定的 data URL 图片消息。
 const _imageDataUrl =
@@ -124,7 +125,9 @@ class _Workspace {
   late final MissionService missions = MissionService(
     DriftMissionRepository(database),
   );
-  late final GoalService goals = GoalService(DriftGoalRepository(database));
+  late final GoalService goals = goalServiceForTest(
+    DriftGoalRepository(database),
+  );
   final _controllers = <AssistantController>[];
   bool _closed = false;
 
@@ -132,16 +135,18 @@ class _Workspace {
     final model = ScriptedModel([
       for (var i = 0; i < responses; i++) (_) => textResponse('收到'),
     ]);
+    final settingsStore = MemoryAssistantSettingsStore();
+    // 服务的凭据引用仍是 legacy 键；用例显式准备 Key，避免依赖替身默认值。
+    await settingsStore.saveCredential('DEEPSEEK_API_KEY', 'test-key');
     final controller = AssistantController(
       unifiedReader: DriftUnifiedReader(database),
       sessionStore: DriftSessionStore(database),
-      settingsStore: MemoryAssistantSettingsStore(),
+      settingsStore: settingsStore,
       missions: missions,
       goals: goals,
       modelOverrides: {'deepseek-chat': model},
     );
     await controller.initialize();
-    await controller.saveCredentialForProvider('deepseek-api', 'test-key');
     _controllers.add(controller);
     return controller;
   }

@@ -1,6 +1,5 @@
 import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:agent_core/agent_core.dart';
 import 'package:mission_book/application/assistant/context_tools.dart';
 import 'package:mission_book/application/assistant/assistant_tools.dart';
@@ -24,6 +23,7 @@ import 'package:mission_book/data/assistant/drift_unified_reader.dart';
 import 'package:mission_book/data/backup/database_backup_service.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import '../support/backup_rows.dart';
+import '../support/service_fixtures.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
@@ -43,7 +43,7 @@ void main() {
     records = DriftRecordRepository(db, clock: () => now);
     repo = DriftMissionRepository(db, clock: () => now);
     missions = MissionService(repo, clock: () => now);
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
   });
   tearDown(() async {
     await missions.dispose();
@@ -402,7 +402,7 @@ void main() {
     expect(after.phase, MissionPhase.closed);
     expect(after.evidence, hasLength(2));
     expect(
-      (await repo.findFinished()).single.effectiveUserReport!.id,
+      (await repo.findFinishedPage(limit: 100)).items.single.effectiveUserReport!.id,
       'report1',
     );
   });
@@ -603,11 +603,11 @@ void main() {
   });
 
   test('材料提交回执区分按时与超时，超时保留失败事实', () async {
-    final service = RecordService(records, missions, missions.attachments);
+    final service = RecordService(records, missions);
     final tools = contextTools(
       records: service,
       missions: missions,
-      memory: MemoryService(DriftMemoryRepository(db)),
+      memory: DriftMemoryRepository(db),
       analysis: DriftAnalysisStore(db),
       analyze: (p, {imageKey, mime, json = false}) async => '摘要',
       web: WebService(
@@ -772,12 +772,12 @@ void main() {
   test('AI补记采用确认时快照；并发开始后拒绝旧提案，回执支持新写入恢复', () async {
     final id = await seed();
     final before = (await repo.findDetail(id))!;
-    final service = RecordService(records, missions, missions.attachments);
+    final service = RecordService(records, missions);
     final store = DriftAnalysisStore(db);
     final tools = contextTools(
       records: service,
       missions: missions,
-      memory: MemoryService(DriftMemoryRepository(db)),
+      memory: DriftMemoryRepository(db),
       analysis: store,
       analyze: (p, {imageKey, mime, json = false}) async => '摘要',
       web: WebService(
@@ -811,7 +811,7 @@ void main() {
       unifiedReader: DriftUnifiedReader(db),
       missions: missions,
       goals: goals,
-      memory: MemoryService(DriftMemoryRepository(db)),
+      memory: DriftMemoryRepository(db),
       extraTools: tools,
       resolveCall: (_) => throw StateError('未准备'),
     );
@@ -1122,9 +1122,9 @@ void main() {
           ),
         );
     final tools = contextTools(
-      records: RecordService(records, missions, missions.attachments),
+      records: RecordService(records, missions),
       missions: missions,
-      memory: MemoryService(DriftMemoryRepository(db)),
+      memory: DriftMemoryRepository(db),
       analysis: DriftAnalysisStore(db),
       analyze: (p, {imageKey, mime, json = false}) async => '',
       web: WebService(

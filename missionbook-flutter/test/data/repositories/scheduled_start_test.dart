@@ -46,7 +46,7 @@ void main() {
     DateTime? at,
     bool flexible = false,
   }) async {
-    await missions.create(
+    final request = missions.prepareCreation(
       title: title,
       scheduledDate: '2026-10-26',
       timeZone: 'Asia/Shanghai',
@@ -54,7 +54,8 @@ void main() {
       timePolicy: flexible ? TimePolicy.flexible : TimePolicy.fixed,
       fixedStartAt: flexible ? null : (at ?? plannedAt),
     );
-    return (await missions.findAllDetails()).singleWhere(
+    await missions.createPrepared(request);
+    return (await missions.reader.findAllDetails()).singleWhere(
       (item) => item.mission.title == title,
     );
   }
@@ -326,16 +327,18 @@ void main() {
     );
     try {
       for (final title in ['一', '二']) {
-        await one.create(
-          title: title,
-          scheduledDate: '2026-10-26',
-          timeZone: 'Asia/Shanghai',
-          plannedDurationMinutes: 30,
-          timePolicy: TimePolicy.fixed,
-          fixedStartAt: plannedAt,
+        await one.createPrepared(
+          one.prepareCreation(
+            title: title,
+            scheduledDate: '2026-10-26',
+            timeZone: 'Asia/Shanghai',
+            plannedDurationMinutes: 30,
+            timePolicy: TimePolicy.fixed,
+            fixedStartAt: plannedAt,
+          ),
         );
       }
-      await two.findAllDetails(); // 两连接都完成开库，随后竞争写事务。
+      await two.reader.findAllDetails(); // 两连接都完成开库，随后竞争写事务。
       now = plannedAt;
       Future<void> attempt(MissionService service) async {
         try {
@@ -347,7 +350,7 @@ void main() {
 
       await Future.wait([attempt(one), attempt(two)]);
       await one.reconcileScheduledMissions();
-      final details = await one.findAllDetails();
+      final details = await one.reader.findAllDetails();
       expect(
         details.where((item) => item.phase == MissionPhase.running),
         hasLength(1),

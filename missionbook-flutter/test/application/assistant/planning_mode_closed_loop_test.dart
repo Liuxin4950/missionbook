@@ -12,7 +12,6 @@ import 'package:mission_book/application/assistant/proactive_planner.dart';
 import 'package:mission_book/application/assistant/user_planning_profile.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/memory/memory_context.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_proactive_inbox_store.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -27,6 +26,7 @@ import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/domain/repositories/repositories.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 class _UnusedMemoryRepo implements MemoryRepository {
   @override
@@ -35,8 +35,7 @@ class _UnusedMemoryRepo implements MemoryRepository {
 }
 
 class _StubMemoryAssembler extends MemoryContextAssembler {
-  _StubMemoryAssembler(this.resultText)
-    : super(memory: MemoryService(_UnusedMemoryRepo()));
+  _StubMemoryAssembler(this.resultText) : super(memory: _UnusedMemoryRepo());
 
   final String resultText;
 
@@ -62,7 +61,7 @@ void main() {
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     inbox = DriftProactiveInboxStore(db);
     controller = null;
   });
@@ -599,7 +598,7 @@ void main() {
     expect(edited.mission.title, '核心联调与验收');
     expect(edited.schedule.scheduledDate, '2026-11-01');
     expect(edited.schedule.plannedDurationMinutes, 45);
-    final allGoalMissions = await missions.findForGoal(goal.id);
+    final allGoalMissions = await missions.reader.findForGoal(goal.id);
     expect(
       allGoalMissions.any((m) => m.mission.title == '上线前压测'),
       isTrue,
@@ -617,7 +616,7 @@ void main() {
     expect(restoredEdit.schedule.scheduledDate, '2026-10-31');
     expect(restoredEdit.schedule.plannedDurationMinutes, 30);
 
-    final afterUndoMissions = await missions.findForGoal(goal.id);
+    final afterUndoMissions = await missions.reader.findForGoal(goal.id);
     expect(
       afterUndoMissions.any(
         (m) => m.mission.title == '上线前压测' && m.mission.cancelledAt == null,
@@ -678,7 +677,7 @@ void main() {
     expect((await inbox.findById(item1.id))!.status, ProactiveInboxStatus.consumed);
     expect(scripted.requests, isEmpty);
     expect(
-      (await missions.findForGoal(goal.id)).any((m) => m.mission.title == '真题套卷'),
+      (await missions.reader.findForGoal(goal.id)).any((m) => m.mission.title == '真题套卷'),
       isTrue,
     );
 

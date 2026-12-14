@@ -16,6 +16,7 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
+import '../support/service_fixtures.dart';
 
 class _Picker implements ImageAttachmentPicker {
   _Picker(this.bytes);
@@ -69,6 +70,18 @@ class _DelayedRecordRepository extends DriftRecordRepository {
   }
 }
 
+/// 把材料草稿转成独立记录草稿；附件引用保持不变，便于验证两者共用同一原件。
+RecordDraft _asRecord(ContentDraft draft) => RecordDraft(
+  id: draft.id,
+  type: draft.type,
+  source: draft.source,
+  content: draft.content,
+  attachmentStorageKey: draft.attachmentStorageKey,
+  attachmentFileName: draft.attachmentFileName,
+  attachmentMimeType: draft.attachmentMimeType,
+  capturedAt: draft.capturedAt,
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Uint8List png;
@@ -111,7 +124,8 @@ void main() {
   });
 
   Future<(EvidenceDraft, EvidenceSubmission)> prepare() async {
-    await service.create(
+    await createMissionForTest(
+      service,
       title: '事务结果',
       scheduledDate: '2030-01-01',
       timeZone: 'Asia/Shanghai',
@@ -135,7 +149,7 @@ void main() {
       ),
     );
     detail = (await repository.findDetail(id))!;
-    final draft = (await service.pickEvidenceImage(id))!;
+    final draft = (await service.pickEvidence(id, file: false))!;
     return (
       draft,
       service.prepareEvidenceSubmission(detail: detail, items: [draft]),
@@ -174,15 +188,11 @@ void main() {
 
   test('删除图片来源再清理草稿，材料快照仍持有真实文件', () async {
     final (draft, command) = await prepare();
-    final records = RecordService(
-      DriftRecordRepository(database),
-      service,
-      service.attachments,
-    );
-    await records.save(RecordDraft.fromContent(draft));
+    final records = RecordService(DriftRecordRepository(database), service);
+    await records.save(_asRecord(draft));
     await records.useAsMaterial(draft.id, command.missionId);
     await records.delete(draft.id);
-    await service.discardEvidenceDrafts([draft]);
+    await service.attachments.discard([draft]);
     expect(await store.read(draft.attachmentStorageKey!), png);
     expect(
       (await repository.findDetail(
@@ -194,11 +204,14 @@ void main() {
 
   test('记录提交与任务材料草稿清理交错时，记录图片仍然可读', () async {
     final delayed = _DelayedRecordRepository(database);
-    final records = RecordService(delayed, service, service.attachments);
-    final draft = (await records.pickImage('independent-record'))!;
+    final records = RecordService(delayed, service);
+    final draft = (await records.attachments.pick(
+      'independent-record',
+      file: false,
+    ))!;
     final saving = records.save(draft);
     await delayed.entered.future;
-    final cleaning = service.discardEvidenceDrafts([
+    final cleaning = service.attachments.discard([
       EvidenceDraft.fromContent(draft),
     ]);
     delayed.release.complete();
@@ -206,26 +219,22 @@ void main() {
     await cleaning;
     expect(await store.read(draft.attachmentStorageKey!), orderedEquals(png));
     expect(
-      (await records.readDraft(draft.id)).attachmentStorageKey,
+      (await records.reader.readDraft(draft.id)).attachmentStorageKey,
       draft.attachmentStorageKey,
     );
   });
 
-  test('记录与任务使用不同附件协调器时明确拒绝', () {
-    final other = AttachmentCoordinator(
-      referencedKeys: repository.referencedAttachmentKeys,
-    );
-    expect(
-      () => RecordService(DriftRecordRepository(database), service, other),
-      throwsArgumentError,
-    );
+  test('记录与任务共用任务服务的同一附件协调器', () {
+    final records = RecordService(DriftRecordRepository(database), service);
+    // 共用同一协调器，记录保存与材料草稿清理才会进入同一条串行队列。
+    expect(identical(records.attachments, service.attachments), isTrue);
   });
 
   test('保存和草稿清理交错时，正式材料仍保有完整图片', () async {
     final (draft, command) = await prepare();
     final saving = service.submitEvidence(command);
     await repository.entered.future;
-    final cleaning = service.discardEvidenceDrafts([draft]);
+    final cleaning = service.attachments.discard([draft]);
     repository.release.complete();
     await saving;
     await cleaning;
@@ -241,7 +250,7 @@ void main() {
     final saving = service.submitEvidence(command);
     final failed = expectLater(saving, throwsStateError);
     await repository.entered.future;
-    final cleaning = service.discardEvidenceDrafts([draft]);
+    final cleaning = service.attachments.discard([draft]);
     repository.release.complete();
     await failed;
     await cleaning;
@@ -262,7 +271,7 @@ void main() {
     expect(draft.source, ContentSource.camera);
     expect(draft.capturedAt, capturedAt);
     expect(await store.read(draft.attachmentStorageKey!), orderedEquals(png));
-    await service.discardEvidenceDrafts([draft]);
+    await service.attachments.discard([draft]);
     expect(await store.listKeys(), isEmpty);
   });
 }

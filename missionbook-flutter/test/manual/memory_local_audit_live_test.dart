@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -22,6 +21,7 @@ import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
 
 import '../support/assistant_fakes.dart';
+import '../support/service_fixtures.dart';
 import 'assistant_memory_adoption_live_test.dart' show lastAssistantText;
 
 /// 本机真实模型补充验收，凭据由进程环境提供，所有业务数据使用内存库。
@@ -30,15 +30,15 @@ void main() {
   late AppDatabase db;
   late MissionService missions;
   late GoalService goals;
-  late MemoryService memory;
+  late DriftMemoryRepository memory;
   late AssistantController ai;
   AnalysisService? extraction;
 
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    goals = GoalService(DriftGoalRepository(db));
-    memory = MemoryService(DriftMemoryRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
+    memory = DriftMemoryRepository(db);
     final base = AgentConfiguration.deepSeek();
     ai = AssistantController(
       unifiedReader: DriftUnifiedReader(db),
@@ -48,11 +48,7 @@ void main() {
         ..permissionMode = AssistantPermissionMode.full,
       missions: missions,
       goals: goals,
-      records: RecordService(
-        DriftRecordRepository(db),
-        missions,
-        missions.attachments,
-      ),
+      records: RecordService(DriftRecordRepository(db), missions),
       memory: memory,
       analysis: DriftAnalysisStore(db),
       web: WebService(
@@ -150,7 +146,7 @@ void main() {
         reason:
             '抽取任务状态 ${jobs.map((row) => '${row.status}:${row.error}').join(',')}',
       );
-      final recalled = (await memory.query(search: '晨跑'))['items'] as List;
+      final recalled = (await memory.queryMemory(search: '晨跑'))['items'] as List;
       expect(recalled, isNotEmpty, reason: '后台抽取应补充晨跑别名');
       await ai.startNewSession();
       await send('我晨跑一般跑多远？请根据我的个人信息回答。');
@@ -167,7 +163,7 @@ void main() {
   test(
     '真实模型用过的记忆在忘记、立即压缩和重开后不再沿用',
     () async {
-      await memory.save({
+      await memory.saveMemory({
         'id': 'private-marker',
         'content': '我的验收标记是赤杉6814',
         'topic': '验收标记',
@@ -180,7 +176,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await send('第$i段资料，只回复收到：${'无关背景。' * 400}');
       }
-      await memory.forget('private-marker');
+      await memory.forgetMemory('private-marker');
       final compacted = await ai.compactConversation();
       expect(compacted, isNotNull);
       expect(compacted!.summary.text, isNot(contains('赤杉6814')));

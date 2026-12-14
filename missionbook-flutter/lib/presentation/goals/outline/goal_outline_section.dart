@@ -122,7 +122,11 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
   }
 
   void _refresh() {
-    if (mounted && widget.active) setState(() => _nodes = _load());
+    if (mounted && widget.active) {
+      setState(() {
+        _nodes = _load();
+      });
+    }
   }
 
   @override

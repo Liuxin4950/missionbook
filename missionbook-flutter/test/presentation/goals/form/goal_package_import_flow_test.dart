@@ -13,6 +13,8 @@ import 'package:mission_book/data/repositories/drift_goal_package_repository.dar
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/presentation/goals/list/goals_page.dart';
 
+import '../../../support/service_fixtures.dart';
+
 void main() {
   testWidgets('完整目标包从粘贴到预览确认，写入真实任务与排期', (tester) async {
     final db = AppDatabase(executor: NativeDatabase.memory());
@@ -24,7 +26,11 @@ void main() {
         clock: () => DateTime.utc(2026, 10, 27, 4),
       ),
     );
-    final goals = GoalService(DriftGoalRepository(db), packages: packages);
+    final goals = GoalService(
+      DriftGoalRepository(db),
+      filePicker: const CancelledGoalFilePicker(),
+      packages: packages,
+    );
     addTearDown(() async {
       await goals.dispose();
       await stage.close();
@@ -76,6 +82,7 @@ void main() {
       final stage = GoalImportDatabase(executor: NativeDatabase.memory());
       final goals = GoalService(
         DriftGoalRepository(db),
+        filePicker: const CancelledGoalFilePicker(),
         packages: GoalPackageImportService(
           stage: stage,
           repository: DriftGoalPackageRepository(db),

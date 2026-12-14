@@ -65,7 +65,7 @@ void main() {
     await dir.delete(recursive: true);
   });
   Future<String> create({int duration = 30}) async {
-    await missions.create(
+    final request = missions.prepareCreation(
       title: 'review',
       scheduledDate: '2026-10-25',
       timeZone: 'Asia/Shanghai',
@@ -73,6 +73,7 @@ void main() {
       timePolicy: TimePolicy.fixed,
       fixedStartAt: DateTime.utc(2026, 10, 25, 1),
     );
+    await missions.createPrepared(request);
     return (await missions.findScheduledOn(
       scheduledDate: '2026-10-25',
     )).single.mission.id;

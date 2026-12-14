@@ -8,6 +8,7 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
+import '../support/service_fixtures.dart';
 
 class _Repository extends DriftMissionRepository {
   _Repository(super.database, {required super.clock});
@@ -44,7 +45,8 @@ void main() {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = _Repository(db, clock: () => now);
     missions = MissionService(repository, clock: () => now);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '提交运行截图',
       scheduledDate: '2030-01-01',
       timeZone: 'Asia/Shanghai',
@@ -53,7 +55,7 @@ void main() {
       verificationCriteria: '一张运行截图',
       evidenceDeadlineAt: deadline,
     );
-    id = (await missions.findAllDetails()).single.mission.id;
+    id = (await missions.reader.findAllDetails()).single.mission.id;
     for (final type in [ExecutionEventType.start, ExecutionEventType.end]) {
       await missions.execute(
         missions.prepareExecution(

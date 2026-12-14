@@ -3,7 +3,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -20,6 +19,7 @@ import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 /// 已提交但应答丢失；用于构造真实的“未知结果”，再从回执核对。
 class _PostCommitFailureRepository extends DriftRecordRepository {
@@ -67,12 +67,8 @@ void main() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missionRepository = _CountingMissionRepository(db);
     missions = MissionService(missionRepository);
-    goals = GoalService(DriftGoalRepository(db));
-    records = RecordService(
-      _PostCommitFailureRepository(db),
-      missions,
-      missions.attachments,
-    );
+    goals = goalServiceForTest(DriftGoalRepository(db));
+    records = RecordService(_PostCommitFailureRepository(db), missions);
   });
 
   tearDown(() async {
@@ -95,7 +91,7 @@ void main() {
       missions: missions,
       goals: goals,
       records: records,
-      memory: MemoryService(DriftMemoryRepository(db)),
+      memory: DriftMemoryRepository(db),
       analysis: DriftAnalysisStore(db),
       web: WebService(
         settings: const SecureWebSettings(),

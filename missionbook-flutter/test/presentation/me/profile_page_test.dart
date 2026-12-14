@@ -17,6 +17,7 @@ import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/presentation/me/me_page.dart';
 import 'package:mission_book/presentation/today/today_page.dart';
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 import '../../data/repositories/mission_cancellation_test.dart'
     show seedMission;
 
@@ -52,7 +53,7 @@ void main() {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = DriftMissionRepository(db, clock: () => now);
     missions = MissionService(repository, clock: () => now);
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     device = _Device();
   });
   tearDown(() async {

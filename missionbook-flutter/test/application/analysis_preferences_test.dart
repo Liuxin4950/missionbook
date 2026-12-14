@@ -7,6 +7,7 @@ import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
+import '../support/service_fixtures.dart';
 import 'package:mission_book/data/analysis/analysis_preferences_store.dart';
 import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
@@ -54,12 +55,8 @@ void main() {
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    goals = GoalService(DriftGoalRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    goals = goalServiceForTest(DriftGoalRepository(db));
+    records = RecordService(DriftRecordRepository(db), missions);
     store = DriftAnalysisStore(db);
     preferences = _Preferences();
     prompts = [];

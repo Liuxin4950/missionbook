@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/presentation/shell/app_shell.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/local/app_database.dart';
@@ -13,6 +12,7 @@ import 'package:mission_book/presentation/goals/detail/goal_detail_page.dart';
 import 'package:mission_book/presentation/widgets/app_chrome.dart';
 import 'package:mission_book/presentation/widgets/app_inputs.dart';
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   testWidgets('短目标详情从顶栏下方开始，不随屏高垂直居中', (tester) async {
@@ -21,7 +21,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final db = AppDatabase(executor: NativeDatabase.memory());
-    final goals = GoalService(DriftGoalRepository(db));
+    final goals = goalServiceForTest(DriftGoalRepository(db));
     final goal = goals.prepareCreation(title: '短目标');
     await goals.create(goal);
     await tester.pumpWidget(
@@ -51,7 +51,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final db = AppDatabase(executor: NativeDatabase.memory());
       final missions = MissionService(DriftMissionRepository(db));
-      final goals = GoalService(DriftGoalRepository(db));
+      final goals = goalServiceForTest(DriftGoalRepository(db));
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light,

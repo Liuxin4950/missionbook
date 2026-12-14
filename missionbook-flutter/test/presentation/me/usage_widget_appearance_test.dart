@@ -259,7 +259,7 @@ void main() {
     expect(written!['showScreenOn'], isFalse);
     expect(written!['showChart'], isFalse);
     expect(written!['refreshMinutes'], 15);
-    expect(find.text('已保存，尚未添加使用统计组件'), findsWidgets);
+    expect(find.text('已保存，尚未添加使用统计小组件'), findsWidgets);
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 
   testWidgets('恢复默认只改草稿，保存前不写原生', (tester) async {
@@ -326,7 +326,7 @@ void main() {
     await openUsageEditor(tester);
     await tapVisible(tester, find.byKey(_themeDark));
     await tapVisible(tester, find.byKey(_close));
-    expect(find.text('放弃使用统计外观修改？'), findsOneWidget);
+    expect(find.text('放弃使用统计小组件外观修改？'), findsOneWidget);
     await tester.tap(find.text('继续编辑'));
     await tester.pumpAndSettle();
     expect(find.byKey(_close), findsOneWidget);

@@ -18,6 +18,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 class _Model implements AgentModel {
   _Model(this.respond);
@@ -76,7 +77,7 @@ void main() {
       ),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     settings = MemoryAssistantSettingsStore();
     assistant = null;
   });
@@ -374,13 +375,14 @@ void main() {
   test('对象入口先显示独立草稿，发送时关联原任务且不污染全局输入', () async {
     final ai = await create(_Model((r, n) => textResponse('继续')));
     ai.draft = '全局还没发的输入';
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '已有任务',
       scheduledDate: '2030-01-01',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 20,
     );
-    final id = (await missions.findAllDetails()).single.mission.id;
+    final id = (await missions.reader.findAllDetails()).single.mission.id;
     await ai.openMissionReference(id);
     expect(ai.currentSessionId, isNull);
     expect(ai.draft, isEmpty);

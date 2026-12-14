@@ -54,7 +54,12 @@ class _TodayUsageCardState extends State<TodayUsageCard>
     super.dispose();
   }
 
-  void _load() => setState(() => _usage = widget.service.daily(widget.date));
+  void _load() {
+    final usage = widget.service.daily(widget.date);
+    setState(() {
+      _usage = usage;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

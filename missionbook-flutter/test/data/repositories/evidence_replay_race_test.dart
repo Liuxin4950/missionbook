@@ -25,11 +25,7 @@ void main() {
     final db = AppDatabase(executor: NativeDatabase.memory());
     final repository = _DeleteBetweenReceiptAndRead(db);
     final missions = MissionService(repository);
-    final records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    final records = RecordService(DriftRecordRepository(db), missions);
     try {
       final request = missions.prepareCreation(
         title: '删除竞争',
@@ -51,7 +47,7 @@ void main() {
         request.mission.id,
         operationId: 'attach',
       );
-      final deletion = await missions.prepareMaintenance(
+      final deletion = await missions.reader.prepareMaintenance(
         action: MissionMaintenanceAction.delete,
         ids: [request.mission.id],
       );
@@ -67,7 +63,7 @@ void main() {
         throwsA(isA<EvidenceConflict>()),
       );
       expect(await missions.findDetail(missionId: request.mission.id), isNull);
-      expect((await records.readDraft('source')).content, '保留的独立来源');
+      expect((await records.reader.readDraft('source')).content, '保留的独立来源');
     } finally {
       await missions.dispose();
       await db.close();

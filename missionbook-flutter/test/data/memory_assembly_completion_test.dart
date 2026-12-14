@@ -7,13 +7,14 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/memory/memory_context.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
+
+import '../support/service_fixtures.dart';
 
 class _ReplyModel implements AgentModel {
   _ReplyModel(this.requests);
@@ -37,17 +38,18 @@ class _ReplyModel implements AgentModel {
   }
 }
 
-class _MeasuredMemory extends MemoryService {
-  _MeasuredMemory(super.repository);
+class _MeasuredMemory extends DriftMemoryRepository {
+  _MeasuredMemory(super.db, {super.clock});
   final queries = <Map<String, Object?>>[];
   final timings = <String, List<int>>{};
 
   @override
-  Future<Map<String, Object?>> query({
+  Future<Map<String, Object?>> queryMemory({
     String? goalId,
     String? search,
     int offset = 0,
     int limit = 20,
+    bool includeSourceText = true,
     bool includeExpired = false,
     String? layer,
     String? certainty,
@@ -61,11 +63,12 @@ class _MeasuredMemory extends MemoryService {
       'limit': limit,
       'candidateLimit': candidateLimit,
     });
-    final result = await super.query(
+    final result = await super.queryMemory(
       goalId: goalId,
       search: search,
       offset: offset,
       limit: limit,
+      includeSourceText: includeSourceText,
       includeExpired: includeExpired,
       layer: layer,
       certainty: certainty,
@@ -89,9 +92,9 @@ void main() {
 
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
-    memory = _MeasuredMemory(DriftMemoryRepository(db, clock: () => now));
+    memory = _MeasuredMemory(db, clock: () => now);
     missions = MissionService(DriftMissionRepository(db, clock: () => now));
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     assembler = MemoryContextAssembler(memory: memory, missions: missions);
   });
   tearDown(() async {
@@ -109,7 +112,7 @@ void main() {
     String? topic,
     int importance = 50,
   }) async {
-    await memory.save({
+    await memory.saveMemory({
       'id': id,
       'content': content ?? '记忆$id',
       'topic': topic ?? id,
@@ -146,7 +149,7 @@ void main() {
   }
 
   test('话题命中的较早身份偏好优先注入，整句可以命中已有别名', () async {
-    await memory.save({
+    await memory.saveMemory({
       'id': 'older',
       'content': '喜欢用番茄钟学习',
       'topic': '专注方法',
@@ -270,7 +273,8 @@ void main() {
     final goal = goals.prepareCreation(title: '测试预算');
     await goals.create(goal);
     for (var index = 0; index < 9; index++) {
-      await missions.create(
+      await createMissionForTest(
+        missions,
         title: index == 8 ? '短任务' : List.filled(250, '长标题😀').join(),
         scheduledDate: '2030-01-${index + 10}',
         timeZone: 'Asia/Shanghai',

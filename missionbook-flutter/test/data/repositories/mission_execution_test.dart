@@ -8,6 +8,7 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/domain/rules/execution_event_rules.dart';
 import 'mission_cancellation_test.dart' show seedMission;
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase database;
@@ -98,7 +99,7 @@ void main() {
     expect(service.changeRevision, 0);
     expect(detail.events, isEmpty);
     expect(detail.phase, MissionPhase.notStarted);
-    expect(await service.findActive(), isEmpty);
+    expect(await service.reader.findActive(), isEmpty);
 
     await database.customStatement('DROP TRIGGER fail_start');
     final notified = service.changes.first;
@@ -127,14 +128,15 @@ void main() {
     expect(notificationCount, 0);
     expect(service.changeRevision, revisionBefore);
     expect((await service.findDetail(missionId: 'b'))!.events, isEmpty);
-    expect((await service.findActive()).single.mission.id, 'a');
+    expect((await service.reader.findActive()).single.mission.id, 'a');
   });
 
   test('再次尝试只复制计划并保存来源，原事件报告及失败原因不被复制或修改', () async {
     await act(ExecutionEventType.start);
     await act(ExecutionEventType.end, report: UserReportedResult.notCompleted);
     final source = (await repository.findDetail('a'))!;
-    await service.create(
+    await createMissionForTest(
+      service,
       title: '新的尝试',
       objective: '调整后的目标',
       scheduledDate: '2026-10-25',
@@ -167,12 +169,15 @@ void main() {
   test('拒绝从未结束的任务创建重试，不留下任务、排期或方案', () async {
     final source = (await repository.findDetail('a'))!;
     await expectLater(
-      service.create(
-        title: '非法重试',
-        scheduledDate: '2026-10-25',
-        timeZone: 'Asia/Shanghai',
-        plannedDurationMinutes: 15,
-        retrySource: source,
+      Future.sync(
+        () => createMissionForTest(
+          service,
+          title: '非法重试',
+          scheduledDate: '2026-10-25',
+          timeZone: 'Asia/Shanghai',
+          plannedDurationMinutes: 15,
+          retrySource: source,
+        ),
       ),
       throwsArgumentError,
     );
@@ -226,7 +231,10 @@ void main() {
     expect(times.elapsed, const Duration(minutes: 90));
     expect(times.extensionMinutes, 30);
     expect(await repository.findActive(), isEmpty);
-    expect((await repository.findFinished()).single.mission.id, 'a');
+    expect(
+      (await repository.findFinishedPage()).items.single.mission.id,
+      'a',
+    );
     expect(detail.failures, isEmpty);
   });
 

@@ -5,7 +5,6 @@ import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
@@ -14,6 +13,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../support/assistant_fakes.dart';
+import '../support/service_fixtures.dart';
 
 /// 只在用户提供临时进程凭据时运行；隔离内存库，不读用户数据、不保存Key。
 void main() {
@@ -27,7 +27,7 @@ void main() {
         DriftMissionRepository(database, clock: () => now),
         clock: () => now,
       );
-      final goals = GoalService(DriftGoalRepository(database));
+      final goals = goalServiceForTest(DriftGoalRepository(database));
       final settings = MemoryAssistantSettingsStore()..credential = key;
       final base = AgentConfiguration.deepSeek();
       final configuration = AgentConfiguration(
@@ -80,14 +80,16 @@ void main() {
         await goals.create(goal);
         final node = goals.prepareNodeCreation(goalId: goal.id, title: '布局基础');
         await goals.createNode(node);
-        await missions.create(
-          title: '集成验收复习布局',
-          scheduledDate: '2026-10-30',
-          timeZone: 'Asia/Shanghai',
-          plannedDurationMinutes: 30,
-          ownership: MissionOwnership(goalId: goal.id, goalNodeId: node.id),
+        await missions.createPrepared(
+          missions.prepareCreation(
+            title: '集成验收复习布局',
+            scheduledDate: '2026-10-30',
+            timeZone: 'Asia/Shanghai',
+            plannedDurationMinutes: 30,
+            ownership: MissionOwnership(goalId: goal.id, goalNodeId: node.id),
+          ),
         );
-        final id = (await missions.findAllDetails()).single.mission.id;
+        final id = (await missions.reader.findAllDetails()).single.mission.id;
         assistant = controller();
         await assistant.initialize();
         await assistant.openMissionReference(id);
@@ -102,7 +104,7 @@ void main() {
           isTrue,
         );
         expect(
-          (await missions.findAllDetails())
+          (await missions.reader.findAllDetails())
               .single
               .schedule
               .plannedDurationMinutes,
@@ -154,7 +156,7 @@ void main() {
         expect(rename.input['nodeId'], node.id);
         assistant.confirmProposal(rename.callId);
         expect((await renaming)?.reason, AgentStopReason.completed);
-        expect((await goals.findNodeById(node.id))!.title, '响应式布局');
+        expect((await goals.reader.findNodeById(node.id))!.title, '响应式布局');
         final creating = assistant.send(
           '在2026-11-01创建一个自报完成的独立任务，名称集成验收取消项，计划20分钟，先提出提案。',
         );
@@ -162,7 +164,7 @@ void main() {
         expect(creation.toolName, 'createMission');
         assistant.cancelProposal(creation.callId);
         await creating;
-        expect(await missions.findAllDetails(), hasLength(1));
+        expect(await missions.reader.findAllDetails(), hasLength(1));
         // ignore: avoid_print
         print(
           'LIVE_ASSISTANT query=passed editedApproval=passed persistedInputs=passed nodeRename=passed cancellationZeroWrites=passed',

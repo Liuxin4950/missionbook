@@ -8,7 +8,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -23,6 +22,7 @@ import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/data/web/web_settings_store.dart';
 
 import '../support/assistant_fakes.dart';
+import '../support/service_fixtures.dart';
 
 final _enabled = Platform.environment['MEMORY_COMPACTION'] == '1';
 const _window = 20000;
@@ -61,21 +61,15 @@ void main() {
   late GoalService goals;
   late RecordService records;
   late DriftMemoryRepository repository;
-  late MemoryService memory;
   late _RecordingModel model;
   AssistantController? assistant;
 
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    goals = GoalService(DriftGoalRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
+    goals = goalServiceForTest(DriftGoalRepository(db));
+    records = RecordService(DriftRecordRepository(db), missions);
     repository = DriftMemoryRepository(db);
-    memory = MemoryService(repository);
     model = _RecordingModel();
   });
 
@@ -96,7 +90,7 @@ void main() {
       missions: missions,
       goals: goals,
       records: records,
-      memory: memory,
+      memory: repository,
       analysis: DriftAnalysisStore(db),
       web: WebService(
         settings: const SecureWebSettings(),
@@ -112,7 +106,7 @@ void main() {
     return controller;
   }
 
-  Future<void> seedCommute() => memory.save({
+  Future<void> seedCommute() => repository.saveMemory({
     'id': 'commute',
     'content': '我上班先坐42路公交再换7号线',
     'layer': 'semantic',
@@ -135,7 +129,7 @@ void main() {
     test(
       '[${auto ? '自动' : '手动'}压缩保留] 当前记忆存在于 transcript，重开可见且遗忘不复活',
       () async {
-        await memory.save({
+        await repository.saveMemory({
           'id': 'stable-core',
           'content': '我每天早上七点起床',
           'layer': 'identity',

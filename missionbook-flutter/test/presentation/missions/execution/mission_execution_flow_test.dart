@@ -50,7 +50,6 @@ void main() {
     recordService = RecordService(
       DriftRecordRepository(database),
       service,
-      service.attachments,
     );
     analysis = AnalysisService(
       store: DriftAnalysisStore(database),

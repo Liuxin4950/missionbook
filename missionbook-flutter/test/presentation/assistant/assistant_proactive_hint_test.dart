@@ -21,6 +21,7 @@ import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 ProactiveInboxItem _item({
   required String id,
@@ -203,15 +204,17 @@ void main() {
       bool credential = true,
     }) async {
       db = AppDatabase(executor: NativeDatabase.memory());
-      goals = GoalService(DriftGoalRepository(db));
+      goals = goalServiceForTest(DriftGoalRepository(db));
       missions = MissionService(DriftMissionRepository(db));
-      await missions.create(
+      await createMissionForTest(
+        missions,
         title: '写周报',
         scheduledDate: '2026-10-30',
         timeZone: 'Asia/Shanghai',
         plannedDurationMinutes: 30,
       );
-      missionId = (await missions.findAllDetails()).single.mission.id;
+      // 这里只准备一条任务；编号必须来自这条唯一记录。
+      missionId = (await missions.reader.findAllDetails()).single.mission.id;
       final settings = MemoryAssistantSettingsStore();
       if (!credential) settings.credential = null;
       final model = ScriptedModel([(_) => textResponse('收到')]);

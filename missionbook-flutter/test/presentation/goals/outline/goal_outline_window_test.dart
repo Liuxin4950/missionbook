@@ -9,6 +9,8 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
 import 'package:mission_book/presentation/goals/list/goals_page.dart';
 
+import '../../../support/service_fixtures.dart';
+
 void main() {
   late AppDatabase db;
   late GoalService service;
@@ -16,7 +18,7 @@ void main() {
 
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
-    service = GoalService(DriftGoalRepository(db));
+    service = goalServiceForTest(DriftGoalRepository(db));
     goal = service.prepareCreation(title: '包含大量节点的目标');
     await service.create(goal);
   });

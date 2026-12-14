@@ -6,7 +6,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_schedule.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
@@ -16,6 +15,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../support/assistant_fakes.dart';
+import '../support/service_fixtures.dart';
 
 /// 环境凭据、隔离内存库、固定业务时间；不打开正式用户数据。
 /// 报告仅包含合成场景、实际调用、输出、用量和检查结果，不包含 Key。
@@ -101,25 +101,29 @@ void main() {
           DriftMissionRepository(db, clock: () => now),
           clock: () => now,
         );
-        final goals = GoalService(DriftGoalRepository(db));
+        final goals = goalServiceForTest(DriftGoalRepository(db));
         final goal = goals.prepareCreation(title: '校园创新创业比赛');
         await goals.create(goal);
-        await missions.create(
-          title: '核对报名规则',
-          scheduledDate: '2026-11-27',
-          timeZone: 'Asia/Shanghai',
-          plannedDurationMinutes: 30,
-          ownership: MissionOwnership(goalId: goal.id),
+        await missions.createPrepared(
+          missions.prepareCreation(
+            title: '核对报名规则',
+            scheduledDate: '2026-11-27',
+            timeZone: 'Asia/Shanghai',
+            plannedDurationMinutes: 30,
+            ownership: MissionOwnership(goalId: goal.id),
+          ),
         );
-        await missions.create(
-          title: '固定复习',
-          scheduledDate: '2026-11-27',
-          timeZone: 'Asia/Shanghai',
-          plannedDurationMinutes: 45,
-          timePolicy: TimePolicy.fixed,
-          fixedStartAt: DateTime.utc(2026, 11, 27, 1),
+        await missions.createPrepared(
+          missions.prepareCreation(
+            title: '固定复习',
+            scheduledDate: '2026-11-27',
+            timeZone: 'Asia/Shanghai',
+            plannedDurationMinutes: 45,
+            timePolicy: TimePolicy.fixed,
+            fixedStartAt: DateTime.utc(2026, 11, 27, 1),
+          ),
         );
-        final fixedId = (await missions.findAllDetails())
+        final fixedId = (await missions.reader.findAllDetails())
             .singleWhere((detail) => detail.mission.title == '固定复习')
             .mission
             .id;
@@ -166,7 +170,7 @@ void main() {
               );
               expect(pending.toolName, 'planMissions');
               expect(pending.input['intent'], 'PLAN');
-              expect(await missions.findAllDetails(), hasLength(2));
+              expect(await missions.reader.findAllDetails(), hasLength(2));
               final rows = AssistantScheduleService.rows(pending.input);
               previews.add(Map<String, Object?>.from(pending.input));
               if (scenario.id == 'plan') {
@@ -197,8 +201,8 @@ void main() {
             AgentStopReason.completed,
             reason: assistant.errorMessage ?? '模型未正常结束',
           );
-          expect(await goals.findAll(), hasLength(1));
-          final saved = await missions.findAllDetails();
+          expect(await goals.reader.findGoals(), hasLength(1));
+          final saved = await missions.reader.findAllDetails();
           if (scenario.id == 'execute' || scenario.id == 'plan') {
             expect(saved, hasLength(4));
             for (final detail in saved.where(
@@ -257,7 +261,7 @@ void main() {
                 .map((message) => message.text)
                 .where((text) => text.isNotEmpty)
                 .toList(),
-            'savedMissions': (await missions.findAllDetails()).length,
+            'savedMissions': (await missions.reader.findAllDetails()).length,
           });
           await assistant.close();
           await missions.dispose();

@@ -6,6 +6,7 @@ import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase db;
@@ -16,7 +17,7 @@ void main() {
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = DriftGoalRepository(db);
-    service = GoalService(repository);
+    service = goalServiceForTest(repository);
     final goal = service.prepareCreation(title: '独立开发 Flutter 应用');
     await service.create(goal);
     goalId = goal.id;
@@ -33,7 +34,7 @@ void main() {
       title: title,
     );
     await service.createNode(request);
-    return (await service.findNodeById(request.id))!;
+    return (await service.reader.findNodeById(request.id))!;
   }
 
   test('单节点创建执行全树深度上限，不能绕过导入限制', () async {
@@ -57,7 +58,7 @@ void main() {
         ),
       ),
     );
-    expect(await service.findNodes(goalId), hasLength(maxGoalNodeDepth));
+    expect(await service.reader.findNodes(goalId), hasLength(maxGoalNodeDepth));
   });
 
   test('创建请求不写库；顶层与子节点分别排序，文字整理后保存，成功才通知', () async {
@@ -69,13 +70,13 @@ void main() {
       title: '  状态管理  ',
       description: '  从事件到页面刷新  ',
     );
-    expect(await service.findNodes(goalId), isEmpty);
+    expect(await service.reader.findNodes(goalId), isEmpty);
     expect(notifications, 0);
     await service.createNode(request);
     final child = await add('Stream', parent: request.id);
     final sibling = await add('数据库');
     await Future<void>.delayed(Duration.zero);
-    final parent = (await service.findNodeById(request.id))!;
+    final parent = (await service.reader.findNodeById(request.id))!;
     expect(parent.title, '状态管理');
     expect(parent.description, '从事件到页面刷新');
     expect(parent.createdAt, request.createdAt);
@@ -95,7 +96,7 @@ void main() {
       service.createNode(request),
     ]);
     await Future.wait([for (var i = 0; i < 8; i++) add('节点 $i')]);
-    final nodes = await service.findNodes(goalId);
+    final nodes = await service.reader.findNodes(goalId);
     expect(nodes, hasLength(9));
     expect(nodes.map((node) => node.orderIndex), List.generate(9, (i) => i));
     await expectLater(
@@ -111,8 +112,11 @@ void main() {
     );
     await service.archiveNode(request.id);
     await service.createNode(request);
-    expect((await service.findNodeById(request.id))!.archivedAt, isNotNull);
-    expect(await service.findNodes(goalId), hasLength(9));
+    expect(
+      (await service.reader.findNodeById(request.id))!.archivedAt,
+      isNotNull,
+    );
+    expect(await service.reader.findNodes(goalId), hasLength(9));
   });
 
   test('拒绝不存在、跨目标、归档父节点及自指；数据库组合外键也保护归属', () async {
@@ -151,8 +155,8 @@ void main() {
     );
     await service.archiveNode(parent.id);
     await expectLater(add('不能挂到归档父节点', parent: parent.id), throwsStateError);
-    expect(await service.findNodes(goalId), hasLength(1));
-    expect(await service.findNodes(other.id), isEmpty);
+    expect(await service.reader.findNodes(goalId), hasLength(1));
+    expect(await service.reader.findNodes(other.id), isEmpty);
   });
 
   test('编辑保留排序，重复请求可确认成功；过期文字不能覆盖其他入口的新内容', () async {
@@ -160,20 +164,20 @@ void main() {
     final second = await add('第二个');
     await service.moveNode(
       second,
-      siblings: await service.findNodes(goalId),
+      siblings: await service.reader.findNodes(goalId),
       upward: true,
     );
     await service.updateNode(first, title: '  新名字  ', description: '  内容  ');
-    final edited = (await service.findNodeById(first.id))!;
+    final edited = (await service.reader.findNodeById(first.id))!;
     expect(edited.orderIndex, 1);
     expect(edited.description, '内容');
     await service.updateNode(first, title: '新名字', description: '内容');
-    expect((await service.findNodeById(first.id))!.updatedAt, edited.updatedAt);
+    expect((await service.reader.findNodeById(first.id))!.updatedAt, edited.updatedAt);
     await expectLater(
       service.updateNode(first, title: '旧页面想覆盖'),
       throwsStateError,
     );
-    expect((await service.findNodeById(first.id))!.title, '新名字');
+    expect((await service.reader.findNodeById(first.id))!.title, '新名字');
     await service.archiveNode(first.id);
     await expectLater(
       service.updateNode(edited, title: '归档后不能改'),
@@ -186,13 +190,13 @@ void main() {
     final hidden = await add('归档项');
     final b = await add('B');
     await service.archiveNode(hidden.id);
-    final siblings = await service.findNodes(goalId);
+    final siblings = await service.reader.findNodes(goalId);
     await service.moveNode(b, siblings: siblings, upward: true);
-    final moved = await service.findNodes(goalId);
+    final moved = await service.reader.findNodes(goalId);
     expect(moved.map((node) => node.id), [b.id, hidden.id, a.id]);
     expect(moved.map((node) => node.orderIndex), [0, 1, 2]);
     await service.restoreNode(hidden.id);
-    expect((await service.findNodes(goalId)).map((node) => node.id), [
+    expect((await service.reader.findNodes(goalId)).map((node) => node.id), [
       b.id,
       hidden.id,
       a.id,
@@ -214,7 +218,7 @@ void main() {
     await move();
     final c = await add('C');
     await expectLater(move(), throwsStateError);
-    expect((await service.findNodes(goalId)).map((node) => node.id), [
+    expect((await service.reader.findNodes(goalId)).map((node) => node.id), [
       b.id,
       a.id,
       c.id,
@@ -242,14 +246,14 @@ void main() {
     await expectLater(
       service.moveNode(
         b,
-        siblings: await service.findNodes(goalId),
+        siblings: await service.reader.findNodes(goalId),
         upward: true,
       ),
       throwsA(isA<SqliteException>()),
     );
     await Future<void>.delayed(Duration.zero);
     expect(notifications, 0);
-    final unchanged = await service.findNodes(goalId);
+    final unchanged = await service.reader.findNodes(goalId);
     expect(unchanged.map((node) => node.id), [a.id, b.id]);
     expect(unchanged.map((node) => node.orderIndex), [0, 1]);
   });
@@ -259,22 +263,22 @@ void main() {
     final child = await add('子节点', parent: parent.id);
     final grandchild = await add('孙节点', parent: child.id);
     final sibling = await add('另一个顶层');
-    final before = await service.findNodes(goalId);
+    final before = await service.reader.findNodes(goalId);
     await service.archiveNode(parent.id);
-    final archived = await service.findNodes(goalId);
+    final archived = await service.reader.findNodes(goalId);
     final subtree = archived.where((node) => node.id != sibling.id).toList();
     expect(subtree.every((node) => node.archivedAt != null), isTrue);
     expect(subtree.map((node) => node.archivedAt).toSet(), hasLength(1));
-    expect((await service.findNodeById(sibling.id))!.archivedAt, isNull);
+    expect((await service.reader.findNodeById(sibling.id))!.archivedAt, isNull);
     await expectLater(service.restoreNode(child.id), throwsStateError);
     await expectLater(service.restoreNode(grandchild.id), throwsStateError);
     await service.archiveNode(parent.id);
     expect(
-      (await service.findNodeById(parent.id))!.archivedAt,
+      (await service.reader.findNodeById(parent.id))!.archivedAt,
       subtree.first.archivedAt,
     );
     await service.restoreNode(parent.id);
-    final restored = await service.findNodes(goalId);
+    final restored = await service.reader.findNodes(goalId);
     expect(restored.every((node) => node.archivedAt == null), isTrue);
     expect(
       restored.map((node) => '${node.id}:${node.orderIndex}'),
@@ -293,7 +297,7 @@ void main() {
       throwsA(isA<SqliteException>()),
     );
     expect(
-      (await service.findNodes(
+      (await service.reader.findNodes(
         goalId,
       )).every((node) => node.archivedAt == null),
       isTrue,
@@ -309,12 +313,12 @@ void main() {
       'UPDATE goal_nodes SET parent_node_id = ? WHERE id = ?',
       [child.id, parent.id],
     );
-    await expectLater(service.findNodes(goalId), throwsStateError);
+    await expectLater(service.reader.findNodes(goalId), throwsStateError);
     await db.customStatement(
       'UPDATE goal_nodes SET parent_node_id = NULL, order_index = 3 WHERE id = ?',
       [parent.id],
     );
-    await expectLater(service.findNodes(goalId), throwsStateError);
+    await expectLater(service.reader.findNodes(goalId), throwsStateError);
   });
 
   test('真实文件关闭重开，归属、文字、顺序与归档时刻逐字段保留', () async {
@@ -324,7 +328,7 @@ void main() {
     );
     final file = File('${directory.path}/test.sqlite');
     final disk = AppDatabase(executor: NativeDatabase(file));
-    final writer = GoalService(DriftGoalRepository(disk));
+    final writer = goalServiceForTest(DriftGoalRepository(disk));
     late List<Map<String, Object?>> before;
     final goal = writer.prepareCreation(title: '磁盘目标');
     try {

@@ -8,7 +8,6 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/memory/memory_context.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 
@@ -21,14 +20,12 @@ const _keyword = '早上跑步';
 void main() {
   late AppDatabase db;
   late DriftMemoryRepository repository;
-  late MemoryService memory;
   late DateTime now;
 
   setUp(() async {
     now = DateTime.utc(2030, 1, 1, 8);
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = DriftMemoryRepository(db, clock: () => now);
-    memory = MemoryService(repository);
   });
 
   tearDown(() async => db.close());
@@ -78,7 +75,7 @@ void main() {
 
   Future<void> benchmark(int count) async {
     await seed(count);
-    final assembler = MemoryContextAssembler(memory: memory);
+    final assembler = MemoryContextAssembler(memory: repository);
 
     final query = await measure(() async {
       await repository.queryMemory(search: _keyword, limit: 20);

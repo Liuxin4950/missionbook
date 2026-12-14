@@ -175,13 +175,14 @@ void main() {
     final disk = AppDatabase(executor: NativeDatabase(file));
     final missions = MissionService(DriftMissionRepository(disk));
     try {
-      await missions.create(
+      final request = missions.prepareCreation(
         title: '线下活动',
         scheduledDate: '2026-11-27',
         timeZone: 'Asia/Shanghai',
         plannedDurationMinutes: 30,
         location: '活动中心',
       );
+      await missions.createPrepared(request);
     } finally {
       await missions.dispose();
       await disk.close();

@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/memory/memory_context.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 
@@ -817,7 +816,7 @@ void main() {
       INSERT INTO memory_procedures(item_id,steps_json,source_refs_json)
       SELECT id, '["核对","执行"]', '[]' FROM memory_items WHERE layer='procedural'
     ''');
-    final assembler = MemoryContextAssembler(memory: MemoryService(repository));
+    final assembler = MemoryContextAssembler(memory: repository);
     for (var index = 0; index < 10; index++) {
       expect((await assembler.assemble(topic: 'alpha')).isEmpty, isFalse);
     }

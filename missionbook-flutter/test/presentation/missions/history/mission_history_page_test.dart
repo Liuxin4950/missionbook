@@ -10,6 +10,8 @@ import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/missions/history/mission_history_page.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../../support/service_fixtures.dart';
+
 /// 只模拟读取失败，创建与执行仍走真实仓储和事务。
 class _HistoryRepository extends DriftMissionRepository {
   _HistoryRepository(super.database, {required super.clock});
@@ -18,21 +20,9 @@ class _HistoryRepository extends DriftMissionRepository {
   final cancelledPageCalls = <(int, int)>[];
 
   @override
-  Future<List<MissionDetail>> findFinished() {
-    if (failReads) return Future.error(StateError('模拟历史读取失败'));
-    return super.findFinished();
-  }
-
-  @override
-  Future<List<MissionDetail>> findCancelled() {
-    if (failReads) return Future.error(StateError('模拟取消记录读取失败'));
-    return super.findCancelled();
-  }
-
-  @override
   Future<MissionPageData> findFinishedPage({
-    required int limit,
-    required int offset,
+    int limit = 30,
+    int offset = 0,
   }) {
     finishedPageCalls.add((limit, offset));
     if (failReads) return Future.error(StateError('模拟历史读取失败'));
@@ -41,8 +31,8 @@ class _HistoryRepository extends DriftMissionRepository {
 
   @override
   Future<MissionPageData> findCancelledPage({
-    required int limit,
-    required int offset,
+    int limit = 30,
+    int offset = 0,
   }) {
     cancelledPageCalls.add((limit, offset));
     if (failReads) return Future.error(StateError('模拟取消记录读取失败'));
@@ -72,7 +62,8 @@ void main() {
     final local = tz.TZDateTime.from(now, tz.getLocation(zone));
     String two(int value) => value.toString().padLeft(2, '0');
     final day = '${local.year}-${two(local.month)}-${two(local.day)}';
-    await service.create(
+    await createMissionForTest(
+      service,
       title: title,
       scheduledDate: day,
       timeZone: zone,

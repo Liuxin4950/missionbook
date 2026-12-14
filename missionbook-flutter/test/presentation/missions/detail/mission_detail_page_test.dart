@@ -40,11 +40,7 @@ class DetailRepository with UnusedMissionWrites implements MissionRepository {
   @override
   Future<List<MissionDetail>> findActive() async => [];
   @override
-  Future<List<MissionDetail>> findFinished() async => [];
-  @override
   Future<List<MissionDetail>> findAllDetails() async => [];
-  @override
-  Future<List<MissionDetail>> findCancelled() async => [];
   @override
   Future<List<MissionDetail>> findPendingEvidence() async => [];
   @override

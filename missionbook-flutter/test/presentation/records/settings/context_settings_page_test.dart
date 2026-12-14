@@ -10,7 +10,6 @@ import 'package:http/http.dart' as http;
 import 'package:mission_book/application/analysis/analysis_preferences.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
-import 'package:mission_book/application/memory/memory_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -28,6 +27,7 @@ import 'package:mission_book/presentation/records/analysis/analysis_settings_pag
 import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/presentation/widgets/app_top_bar.dart';
 import 'package:mission_book/presentation/widgets/app_chrome.dart';
+import '../../../support/service_fixtures.dart';
 
 class _WebSettings implements WebSettingsStore {
   String? value;
@@ -49,13 +49,14 @@ class _WebSettings implements WebSettingsStore {
   }
 }
 
-class _FailingMemory extends MemoryService {
-  _FailingMemory(super.repository);
+/// 记录页与日记本共用同一个记忆仓储；这里只在写入口注入受控失败。
+class _FailingMemory extends DriftMemoryRepository {
+  _FailingMemory(super.db, {super.clock});
   int saveFailures = 0;
   int forgetFailures = 0;
 
   @override
-  Future<Map<String, Object?>> save(
+  Future<Map<String, Object?>> saveMemory(
     Map<String, Object?> entry, {
     bool userEdited = false,
     bool explicitCorrection = false,
@@ -65,7 +66,7 @@ class _FailingMemory extends MemoryService {
       saveFailures--;
       throw StateError('这条记忆正在被其他操作占用，请稍后重试');
     }
-    return super.save(
+    return super.saveMemory(
       entry,
       userEdited: userEdited,
       explicitCorrection: explicitCorrection,
@@ -74,12 +75,12 @@ class _FailingMemory extends MemoryService {
   }
 
   @override
-  Future<void> forget(String id, {String? operationId}) async {
+  Future<void> forgetMemory(String id, {String? operationId}) async {
     if (forgetFailures > 0) {
       forgetFailures--;
       throw StateError('这条记忆仍被任务引用，不能忘记');
     }
-    return super.forget(id, operationId: operationId);
+    return super.forgetMemory(id, operationId: operationId);
   }
 }
 
@@ -96,7 +97,7 @@ void main() {
   late AppDatabase db;
   late MissionService missions;
   late RecordService records;
-  late MemoryService memory;
+  late DriftMemoryRepository memory;
   late AnalysisService analysis;
   late _Preferences preferences;
   late _WebSettings settings;
@@ -106,12 +107,8 @@ void main() {
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
-    records = RecordService(
-      DriftRecordRepository(db),
-      missions,
-      missions.attachments,
-    );
-    memory = MemoryService(DriftMemoryRepository(db, clock: () => testNow));
+    records = RecordService(DriftRecordRepository(db), missions);
+    memory = DriftMemoryRepository(db, clock: () => testNow);
     preferences = _Preferences();
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),
@@ -200,13 +197,13 @@ void main() {
     await tester.tap(find.byKey(const Key('memory-save')));
     await tester.pumpAndSettle();
     expect(find.text('喜欢分步骤学习'), findsOneWidget);
-    final saved = (await memory.query())['items'] as List;
+    final saved = (await memory.queryMemory())['items'] as List;
     expect(saved.map((item) => (item as Map)['content']), contains('喜欢分步骤学习'));
     await close(tester);
   });
 
   testWidgets('日记本按目标筛选并标注层级与观察范围', (tester) async {
-    final goals = GoalService(DriftGoalRepository(db));
+    final goals = goalServiceForTest(DriftGoalRepository(db));
     addTearDown(goals.dispose);
     final first = goals.prepareCreation(title: '目标甲');
     final second = goals.prepareCreation(title: '目标乙');
@@ -218,7 +215,7 @@ void main() {
       String? goalId,
       String layer = 'identity',
       String certainty = 'stated',
-    }) => memory.save({
+    }) => memory.saveMemory({
       'id': id,
       'content': content,
       'layer': layer,
@@ -354,7 +351,7 @@ void main() {
   }
 
   testWidgets('日记搜索无结果可清除并恢复已有记忆', (tester) async {
-    await memory.save({
+    await memory.saveMemory({
       'id': 'preference',
       'content': '喜欢分步骤学习',
       'layer': 'identity',
@@ -406,9 +403,7 @@ void main() {
   });
 
   testWidgets('记忆操作失败保留业务原因，下一次成功后清除旧错误', (tester) async {
-    final failing = _FailingMemory(
-      DriftMemoryRepository(db, clock: () => testNow),
-    );
+    final failing = _FailingMemory(db, clock: () => testNow);
     memory = failing;
     await open(tester, const MemoryPage());
 

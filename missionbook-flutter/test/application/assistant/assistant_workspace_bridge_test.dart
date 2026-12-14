@@ -16,6 +16,7 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -35,7 +36,7 @@ void main() {
       DriftMissionRepository(database, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     settings = MemoryAssistantSettingsStore();
     assistant = AssistantController(
       sessionStore: DriftSessionStore(database),

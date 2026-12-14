@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -14,6 +13,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 /// 记录某可控子树 build 次数的测试桩。
 class _BuildCounter extends StatefulWidget {
@@ -124,7 +124,7 @@ void main() {
 
     final database = AppDatabase(executor: NativeDatabase.memory());
     final missions = MissionService(DriftMissionRepository(database));
-    final goals = GoalService(DriftGoalRepository(database));
+    final goals = goalServiceForTest(DriftGoalRepository(database));
     final controller = AssistantController(
       unifiedReader: DriftUnifiedReader(database),
       sessionStore: DriftSessionStore(database),

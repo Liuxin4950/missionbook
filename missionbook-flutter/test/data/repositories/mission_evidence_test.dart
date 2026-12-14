@@ -47,28 +47,19 @@ void main() {
         createdAt: now,
         updatedAt: now,
       ),
-      schedule: MissionScheduleRevision(
-        id: '$id-schedule',
-        missionId: id,
-        revisionNumber: 1,
-        scheduledDate: '2026-10-24',
-        timeZone: 'Asia/Shanghai',
-        plannedDurationMinutes: 20,
-        evidenceDeadlineAt: policy == VerificationPolicy.requiredEvidence
-            ? deadline
-            : null,
-        changedAt: now,
-      ),
-      plan: ExecutionPlan(
-        id: '$id-plan',
-        missionId: id,
-        objective: '理解事务并给出运行结果',
-        verificationCriteria: policy == VerificationPolicy.requiredEvidence
-            ? '提交运行截图或文本解释'
-            : null,
-        createdAt: now,
-        updatedAt: now,
-      ),
+      scheduleId: '$id-schedule',
+      planId: '$id-plan',
+      scheduledDate: '2026-10-24',
+      timeZone: 'Asia/Shanghai',
+      plannedDurationMinutes: 20,
+      evidenceDeadlineAt: policy == VerificationPolicy.requiredEvidence
+          ? deadline
+          : null,
+      objective: '理解事务并给出运行结果',
+      steps: const [],
+      verificationCriteria: policy == VerificationPolicy.requiredEvidence
+          ? '提交运行截图或文本解释'
+          : null,
     ),
   );
 
@@ -470,8 +461,18 @@ void main() {
       await firstRepository.create(
         MissionCreation(
           mission: source.mission,
-          schedule: source.schedule,
-          plan: source.executionPlan,
+          scheduleId: source.schedule.id,
+          planId: source.executionPlan.id,
+          scheduledDate: source.schedule.scheduledDate,
+          timeZone: source.schedule.timeZone,
+          plannedDurationMinutes: source.schedule.plannedDurationMinutes,
+          timePolicy: source.schedule.timePolicy,
+          fixedStartAt: source.schedule.fixedStartAt,
+          evidenceDeadlineAt: source.schedule.evidenceDeadlineAt,
+          objective: source.executionPlan.objective,
+          steps: source.executionPlan.steps,
+          verificationCriteria: source.executionPlan.verificationCriteria,
+          notes: source.executionPlan.notes,
         ),
       );
       await first.customStatement('PRAGMA busy_timeout = 5000');
@@ -696,8 +697,8 @@ void main() {
       (await service.findDetail(missionId: 'pure-reads'))!.phase,
       MissionPhase.evidencePending,
     );
-    await service.findFinished();
-    await service.findAllDetails();
+    await service.reader.findFinishedPage();
+    await service.reader.findAllDetails();
     await service.findScheduledOn(scheduledDate: '2026-10-24');
     expect(await database.select(database.failureRecords).get(), isEmpty);
     expect(

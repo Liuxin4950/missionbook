@@ -17,6 +17,7 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 void main() {
   late AppDatabase db;
@@ -32,7 +33,7 @@ void main() {
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     plans = AssistantScheduleService(
       missions: missions,
       clock: () => now,
@@ -278,21 +279,22 @@ void main() {
   test('getPlanningReview 只读返回按 END 时间倒序的已结束任务与窗口', () async {
     final goal = goals.prepareCreation(title: '2026 秋季学期课表');
     await goals.create(goal);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '练习布局',
       scheduledDate: '2026-10-30',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 30,
       ownership: MissionOwnership(goalId: goal.id),
     );
-    final created = (await missions.findForGoal(goal.id)).single;
+    final created = (await missions.reader.findForGoal(goal.id)).single;
     await missions.execute(
       missions.prepareExecution(
         detail: created,
         type: ExecutionEventType.start,
       ),
     );
-    final started = (await missions.findForGoal(goal.id)).single;
+    final started = (await missions.reader.findForGoal(goal.id)).single;
     await missions.execute(
       missions.prepareExecution(
         detail: started,
@@ -386,7 +388,7 @@ void main() {
     final first = await review(goal.id, limit: 10);
     final recent = first['recentEnded'] as Map;
     final counts = first['counts'] as Map;
-    expect(await missions.findForGoal(goal.id), hasLength(22));
+    expect(await missions.reader.findForGoal(goal.id), hasLength(22));
     expect(recent['total'], 22);
     expect(recent['items'] as List, hasLength(10));
     expect(recent['nextOffset'], 10);
@@ -479,7 +481,7 @@ void main() {
     await sending;
 
     expect(operation.status, AssistantOperationStatus.succeeded);
-    final saved = (await missions.findForGoal(goal.id)).single;
+    final saved = (await missions.reader.findForGoal(goal.id)).single;
     expect(saved.schedule.scheduledDate, '2026-11-02');
     final basisJson =
         jsonDecode(operation.output!) as Map<String, Object?>;

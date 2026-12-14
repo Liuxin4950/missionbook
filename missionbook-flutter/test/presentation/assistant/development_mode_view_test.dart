@@ -3,6 +3,7 @@ import 'package:dsh_client/dsh_client.dart' hide ReasoningEffort;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
+import 'package:mission_book/application/assistant/development_runtime.dart';
 import 'package:mission_book/application/assistant/development_session_features.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/development_mode_view.dart';
@@ -75,13 +76,13 @@ class _DisconnectedWindowsController extends DevelopmentModeController {
   @override
   bool get isWindowsNative => true;
   @override
-  bool get isInstalled => installedOverride;
+  DevelopmentRuntimeStatus get runtimeStatus => DevelopmentRuntimeStatus(
+    installed: installedOverride,
+    dshVersion: dshOverride,
+    nodeVersion: nodeOverride,
+  );
   @override
   String? get error => errorOverride;
-  @override
-  String get dshVersion => dshOverride;
-  @override
-  String get nodeVersion => nodeOverride;
 }
 
 void main() {
@@ -589,13 +590,16 @@ class _RunningComposerController extends _ComposerController {
   }
 
   @override
-  Future<void> sendSteer(String text) async {
-    steered.add(text);
-  }
-
-  @override
-  Future<void> sendQueued(String text) async {
-    queued.add(text);
+  Future<void> send(
+    String text, {
+    List<DevelopmentPendingAttachment> attachments = const [],
+    PromptMode? duringRun,
+  }) async {
+    if (duringRun == PromptMode.steer) {
+      steered.add(text);
+    } else {
+      queued.add(text);
+    }
   }
 }
 

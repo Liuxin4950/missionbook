@@ -11,6 +11,7 @@ import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/me/me_page.dart';
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 import '../../data/repositories/mission_cancellation_test.dart'
     show seedMission;
 
@@ -18,10 +19,8 @@ class _SpyRepository extends DriftMissionRepository {
   _SpyRepository(super.database, {super.clock});
 
   int reconcileCalls = 0;
-  int finishedCalls = 0;
   int allDetailsCalls = 0;
-  int factsCalls = 0;
-  int weekCalls = 0;
+  int summaryCalls = 0;
   final pageCalls = <(int, int)>[];
 
   @override
@@ -31,36 +30,19 @@ class _SpyRepository extends DriftMissionRepository {
   }
 
   @override
-  Future<List<MissionDetail>> findFinished() {
-    finishedCalls++;
-    return super.findFinished();
-  }
-
-  @override
   Future<List<MissionDetail>> findAllDetails() {
     allDetailsCalls++;
     return super.findAllDetails();
   }
 
   @override
-  Future<List<MissionHistoryFacts>> findFinishedFacts() {
-    factsCalls++;
-    return super.findFinishedFacts();
+  Future<MissionStatistics> findActivitySummary(DateTime now) {
+    summaryCalls++;
+    return super.findActivitySummary(now);
   }
 
   @override
-  Future<List<MissionHistoryFacts>> findActivityWeekFacts({
-    required DateTime now,
-  }) {
-    weekCalls++;
-    return super.findActivityWeekFacts(now: now);
-  }
-
-  @override
-  Future<MissionPageData> findFinishedPage({
-    required int limit,
-    required int offset,
-  }) {
+  Future<MissionPageData> findFinishedPage({int limit = 30, int offset = 0}) {
     pageCalls.add((limit, offset));
     return super.findFinishedPage(limit: limit, offset: offset);
   }
@@ -78,7 +60,7 @@ void main() {
     db = AppDatabase(executor: NativeDatabase.memory());
     repository = _SpyRepository(db, clock: () => now);
     missions = MissionService(repository, clock: () => now);
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
   });
 
   tearDown(() async {
@@ -133,11 +115,10 @@ void main() {
       tester.widget<Text>(find.byKey(const ValueKey('profile-stat-累计专注'))).data,
       '5 分钟',
     );
-    expect(repository.pageCalls, [(3, 0)]);
-    expect(repository.factsCalls, greaterThanOrEqualTo(1));
-    expect(repository.weekCalls, greaterThanOrEqualTo(1));
+    // 我的页只取一份轻量汇总，不分页拉取已结束任务，也不触发全量详情。
+    expect(repository.summaryCalls, greaterThanOrEqualTo(1));
+    expect(repository.pageCalls, isEmpty);
     expect(repository.reconcileCalls, 0);
-    expect(repository.finishedCalls, 0);
     expect(repository.allDetailsCalls, 0);
     expect(tester.takeException(), isNull);
   });

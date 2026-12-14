@@ -9,7 +9,6 @@ import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/application/assistant/assistant_ports.dart';
-import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/assistant/drift_session_store.dart';
@@ -23,6 +22,7 @@ import 'package:mission_book/presentation/shell/app_shell.dart';
 
 import '../../support/assistant_fakes.dart';
 import '../../support/me_fakes.dart';
+import '../../support/service_fixtures.dart';
 
 ProactiveInboxItem _item(String id, {String missionId = 'missing'}) =>
     ProactiveInboxItem(
@@ -171,7 +171,7 @@ void main() {
 
     final database = AppDatabase(executor: NativeDatabase.memory());
     final missions = MissionService(DriftMissionRepository(database));
-    final goals = GoalService(DriftGoalRepository(database));
+    final goals = goalServiceForTest(DriftGoalRepository(database));
     final store = _FakeInboxStore([_item('inbox-1')]);
     final controller = AssistantController(
       unifiedReader: DriftUnifiedReader(database),

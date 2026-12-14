@@ -11,6 +11,7 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
+import '../../support/service_fixtures.dart';
 
 /// 单项、批量与延长入口共用同一时长上限；Schema 与领域规则一致。
 void main() {
@@ -24,7 +25,7 @@ void main() {
     db = AppDatabase(executor: NativeDatabase.memory());
     repo = DriftMissionRepository(db, clock: () => now);
     service = MissionService(repo, clock: () => now);
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     tools = AssistantTools(
       unifiedReader: DriftUnifiedReader(db),
       missions: service,

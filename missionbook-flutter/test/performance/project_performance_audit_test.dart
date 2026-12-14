@@ -113,12 +113,7 @@ void main() {
     addTearDown(fixture.dispose);
     await fixture.seedGoalNodes(0);
     await fixture.seedSession('global', turns: 200, reply: _paragraph);
-    await fixture.seedSession(
-      'linked',
-      turns: 200,
-      reply: _paragraph,
-      referenced: true,
-    );
+    await fixture.seedSession('linked', turns: 200, reply: _paragraph);
     final assistant = fixture.createAssistant();
     final load = Stopwatch()..start();
     await assistant.initialize();
@@ -171,8 +166,7 @@ void main() {
         SingleChildScrollView(
           child: GoalOutlineSection(
             service: fixture.goals,
-            goalId: PerformanceAuditFixture.goalId,
-            goalTitle: '性能审查目标',
+            goal: PerformanceAuditFixture.auditGoal,
             embedded: true,
           ),
         ),

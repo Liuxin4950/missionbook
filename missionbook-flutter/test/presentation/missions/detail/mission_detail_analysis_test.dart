@@ -25,6 +25,8 @@ import 'package:mission_book/presentation/missions/execution/mission_execution_p
 import 'package:mission_book/presentation/records/analysis/analysis_panel.dart';
 import 'package:mission_book/presentation/records/shared/record_shared.dart';
 
+import '../../../support/service_fixtures.dart';
+
 void main() {
   setUpAll(tzdata.initializeTimeZones);
 
@@ -44,11 +46,10 @@ void main() {
       DriftMissionRepository(database, clock: () => now),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
     records = RecordService(
       DriftRecordRepository(database),
       missions,
-      missions.attachments,
     );
     analysis = AnalysisService(
       store: DriftAnalysisStore(database),
@@ -60,7 +61,8 @@ void main() {
         '${local.year}-'
         '${local.month.toString().padLeft(2, '0')}-'
         '${local.day.toString().padLeft(2, '0')}';
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: '评价任务',
       scheduledDate: date,
       timeZone: 'Asia/Shanghai',
@@ -208,7 +210,8 @@ void main() {
     testWidgets('提交完成报告后在 ${policy.name} 结果页直接更新任务评价', (tester) async {
       useLargeSurface(tester);
       if (policy == VerificationPolicy.requiredEvidence) {
-        await missions.create(
+        await createMissionForTest(
+          missions,
           title: '需提交材料的任务',
           scheduledDate: date,
           timeZone: 'Asia/Shanghai',

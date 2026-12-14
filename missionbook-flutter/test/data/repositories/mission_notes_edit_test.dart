@@ -24,24 +24,14 @@ Future<void> seedNotesMission(DriftMissionRepository repository) {
         createdAt: now,
         updatedAt: now,
       ),
-      schedule: MissionScheduleRevision(
-        id: 'a-1',
-        missionId: 'a',
-        revisionNumber: 1,
-        scheduledDate: '2026-10-23',
-        timeZone: 'Asia/Shanghai',
-        plannedDurationMinutes: 20,
-        changedAt: now,
-      ),
-      plan: ExecutionPlan(
-        id: 'a-plan',
-        missionId: 'a',
-        objective: '原方案不会丢失',
-        steps: const ['第一步', '第二步'],
-        notes: '原备注',
-        createdAt: now,
-        updatedAt: now,
-      ),
+      scheduleId: 'a-1',
+      planId: 'a-plan',
+      scheduledDate: '2026-10-23',
+      timeZone: 'Asia/Shanghai',
+      plannedDurationMinutes: 20,
+      objective: '原方案不会丢失',
+      steps: const ['第一步', '第二步'],
+      notes: '原备注',
     ),
   );
 }
@@ -179,7 +169,7 @@ void main() {
         server: Uri.parse('https://missionbook.example.test'),
         onCommitted: () {},
       );
-      final state = await replica.read('a');
+      final state = (await replica.readBatch(['a']))['a']!;
       final task = MissionSyncTask.tryFromDetail(original);
       expect(task, isNotNull);
       final json = task!.toJson()..['notes'] = null;

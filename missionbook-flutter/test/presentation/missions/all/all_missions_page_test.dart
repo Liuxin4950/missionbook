@@ -19,6 +19,8 @@ import 'package:mission_book/presentation/missions/all/mission_week_timetable.da
 import 'package:mission_book/presentation/missions/all/all_missions_page.dart';
 import 'package:mission_book/presentation/today/today_page.dart';
 
+import '../../../support/service_fixtures.dart';
+
 const _captureDir = String.fromEnvironment('UI_CAPTURE_DIR');
 final _screen = GlobalKey();
 
@@ -58,7 +60,7 @@ void main() {
   late String goalId, doneId, oldId, cancelledId;
   setUp(() async {
     db = AppDatabase(executor: NativeDatabase.memory());
-    goals = GoalService(DriftGoalRepository(db));
+    goals = goalServiceForTest(DriftGoalRepository(db));
     now = DateTime.utc(2026, 10, 25, 10);
     missions = MissionService(DriftMissionRepository(db, clock: () => now));
     final goal = goals.prepareCreation(title: '学习目标');
@@ -69,7 +71,8 @@ void main() {
       String day, {
       MissionOwnership ownership = const MissionOwnership(),
     }) async {
-      await missions.create(
+      await createMissionForTest(
+        missions,
         title: title,
         scheduledDate: day,
         timeZone: 'Asia/Shanghai',
@@ -293,7 +296,8 @@ void main() {
     String day = '2026-10-25',
   }) async {
     final date = DateTime.parse(day);
-    await missions.create(
+    await createMissionForTest(
+      missions,
       title: title,
       scheduledDate: day,
       timeZone: 'Asia/Shanghai',
@@ -308,7 +312,7 @@ void main() {
       plannedDurationMinutes: duration,
       ownership: ownership,
     );
-    return (await missions.findAllDetails())
+    return (await missions.reader.findAllDetails())
         .singleWhere((detail) => detail.mission.title == title)
         .mission
         .id;

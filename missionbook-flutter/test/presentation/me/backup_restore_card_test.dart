@@ -37,6 +37,7 @@ class _FakeRestorer implements BackupRestorer {
   }
 }
 
+/// 可替换分区由备份内容推导：业务与助手会话可替换，开发会话只归档。
 RestorePreview _v3Preview() => RestorePreview(
   exportedAt: DateTime.utc(2026, 12, 8),
   formatVersion: 3,
@@ -46,6 +47,12 @@ RestorePreview _v3Preview() => RestorePreview(
       entry: 'database.json',
       rows: const {'missions': 2},
       bytes: 2048,
+    ),
+    BackupSectionInfo(
+      section: BackupSection.assistant,
+      entry: 'database.json',
+      rows: const {'assistant_sessions': 3},
+      bytes: 4096,
     ),
     BackupSectionInfo(
       section: BackupSection.developmentSessions,
@@ -60,12 +67,6 @@ RestorePreview _v3Preview() => RestorePreview(
   attachmentBytes: 1024,
   developmentSessionCount: 1,
   developmentArchiveBytes: 1024,
-  replaceable: const {
-    BackupSection.business,
-    BackupSection.assistant,
-    BackupSection.developmentSessions,
-  },
-  kept: const {BackupSection.assistantSettings},
   warnings: const ['附件 1 个缺失'],
 );
 
@@ -126,10 +127,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(restorer.restoreCalls, 1);
+    // 只提交可替换分区：开发会话归档不进恢复，避免误以为会注入开发环境。
     expect(restorer.restoredWith, {
       BackupSection.business,
       BackupSection.assistant,
-      BackupSection.developmentSessions,
     });
     expect(find.text('备份已恢复'), findsOneWidget);
   });

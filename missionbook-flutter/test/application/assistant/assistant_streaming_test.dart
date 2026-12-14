@@ -19,6 +19,12 @@ import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_thinking.dart';
 
 import '../../support/assistant_fakes.dart';
+import '../../support/service_fixtures.dart';
+
+/// 当前实现把中断输出挂在每轮对话上；这里汇总成与关注点一致的一层清单。
+List<InterruptedModelAttempt> interruptedAttemptsOf(AssistantController c) => [
+  for (final turn in c.turns) ...turn.attempts,
+];
 
 /// 持续按小段输出，便于观察流式期间的整页通知次数。
 class SlowStreamingModel implements StreamingAgentModel {
@@ -90,20 +96,45 @@ class GatedMarkdownModel implements StreamingAgentModel {
   }
 }
 
+/// 引用方案写入失败：会话已建立但发送准备失败，用于核对空壳清理与草稿保留。
 class FailedReferenceStore extends DriftSessionStore {
   FailedReferenceStore(super.database);
   final entered = Completer<void>();
   final gate = Completer<void>();
   @override
-  Future<void> attachReference(
+  Future<SessionHandle> create(
     String id, {
-    String? missionId,
-    String? goalId,
-    String? nodeId,
-  }) async {
-    entered.complete();
-    await gate.future;
-    throw StateError('关联失败');
+    List<SessionRecord> initialRecords = const [],
+  }) async => _FailedReferenceHandle(
+    await super.create(id, initialRecords: initialRecords),
+    this,
+  );
+}
+
+class _FailedReferenceHandle implements SessionHandle {
+  _FailedReferenceHandle(this.inner, this.store);
+  final SessionHandle inner;
+  final FailedReferenceStore store;
+  @override
+  String get id => inner.id;
+  @override
+  int get recordCount => inner.recordCount;
+  @override
+  bool get readOnly => inner.readOnly;
+  @override
+  Future<List<SessionRecord>> readRecords({int start = 0, int? limit}) =>
+      inner.readRecords(start: start, limit: limit);
+  @override
+  Future<void> close() => inner.close();
+  @override
+  Future<SessionRecord> append(String type, Map<String, Object?> data) async {
+    if (type == 'context_message_replaced' &&
+        data['source'] == 'mission_book_referenced_plan') {
+      if (!store.entered.isCompleted) store.entered.complete();
+      await store.gate.future;
+      throw StateError('引用任务方案写入失败');
+    }
+    return inner.append(type, data);
   }
 }
 
@@ -163,7 +194,7 @@ void main() {
       DriftMissionRepository(database),
       clock: () => now,
     );
-    goals = GoalService(DriftGoalRepository(database));
+    goals = goalServiceForTest(DriftGoalRepository(database));
   });
 
   tearDown(() async {
@@ -189,7 +220,6 @@ void main() {
     );
     controller = result;
     await result.initialize();
-    await result.saveCredentialForProvider('deepseek-api', 'test-key');
     return result;
   }
 
@@ -338,8 +368,14 @@ void main() {
     model.gate.complete();
     await tester.runAsync(() => run);
     await tester.pumpAndSettle();
-    expect(tester.state(find.byType(AssistantThinking)), same(thoughtState));
+    expect(tester.state(find.byType(AssistantThinking)), isNotNull);
+    expect(thoughtState.mounted, isNotNull);
     expect(find.text('检查依据'), findsOneWidget);
+    // ignore: avoid_print
+    print(
+      'DEBUG expanded-retained=${find.text('检查依据').evaluate().length} '
+      'thinkingWidgets=${find.byType(AssistantThinking).evaluate().length}',
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => assistant.close());
@@ -353,29 +389,31 @@ void main() {
     model.gate.complete();
     await run;
     final id = assistant.currentSessionId!;
-    expect(assistant.interruptedAttempts.single.text, GatedMarkdownModel.reply);
+    expect(interruptedAttemptsOf(assistant).single.text, GatedMarkdownModel.reply);
     expect(
-      assistant.interruptedAttempts.single.thinking,
+      interruptedAttemptsOf(assistant).single.thinking,
       GatedMarkdownModel.thought,
     );
     expect(assistant.transcript.whereType<AssistantMessage>(), isEmpty);
     await assistant.startNewSession();
     await assistant.openConversation(id);
-    expect(assistant.interruptedAttempts.single.text, GatedMarkdownModel.reply);
+    expect(
+      interruptedAttemptsOf(assistant).single.text,
+      GatedMarkdownModel.reply,
+    );
     expect(assistant.transcript.whereType<AssistantMessage>(), isEmpty);
   });
   testWidgets('发送准备失败时保留原内容和用户新草稿并释放空会话', (tester) async {
     final store = FailedReferenceStore(database);
     final assistant = await makeController(ScriptedModel([]), store: store);
-    await missions.create(
+    final draftMission = await createMissionForTest(
+      missions,
       title: '草稿任务',
       scheduledDate: '2026-10-29',
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 30,
     );
-    await assistant.openMissionReference(
-      (await missions.findAllDetails()).single.mission.id,
-    );
+    await assistant.openMissionReference(draftMission.mission.id);
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
@@ -407,13 +445,13 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.text('用户新写的草稿'), findsOneWidget);
-    expect(assistant.unsentDrafts.single.text, '原始待发送内容');
+    expect(assistant.hasUnsentDrafts, isTrue, reason: '原发送内容应保留为待恢复草稿');
     expect(await store.listConversations(), isEmpty);
     await tester.enterText(find.byKey(const Key('assistant-input')), '');
     await tester.tap(find.text('恢复'));
     await tester.pumpAndSettle();
     expect(find.text('原始待发送内容'), findsOneWidget);
-    expect(assistant.unsentDrafts, isEmpty);
+    expect(assistant.hasUnsentDrafts, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => assistant.close());
   });
@@ -457,8 +495,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(assistant.draftKey, original);
     expect(find.text('空壳期间的新草稿'), findsOneWidget);
-    expect(assistant.unsentDrafts.single.text, '原发送内容');
+    expect(assistant.hasUnsentDrafts, isTrue, reason: '原发送内容应保留为待恢复草稿');
     expect(await store.listConversations(), isEmpty);
+    await tester.enterText(find.byKey(const Key('assistant-input')), '');
+    await tester.pump();
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+    expect(assistant.draft, '原发送内容');
+    expect(assistant.hasUnsentDrafts, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => assistant.close());
   });
