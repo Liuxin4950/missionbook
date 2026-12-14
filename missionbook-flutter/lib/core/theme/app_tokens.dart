@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'colors.dart';
@@ -172,21 +173,35 @@ abstract final class AppTypography {
 
   /// 补齐 Material 所有文字档位，避免未指定的档位回落到系统的大字号。
   /// 正文阅读及输入用 bodyLarge；普通说明、日期和状态用 bodyMedium/Small。
-  static TextTheme textThemeFor(AppColors colors) => TextTheme(
-    displayLarge: executionTimer.copyWith(color: colors.textPrimary),
-    displayMedium: executionTimer.copyWith(color: colors.textPrimary),
-    displaySmall: executionTimer.copyWith(color: colors.textPrimary),
-    headlineLarge: pageTitle.copyWith(color: colors.textPrimary),
-    headlineMedium: pageTitle.copyWith(color: colors.textPrimary),
-    headlineSmall: pageTitle.copyWith(color: colors.textPrimary),
-    titleLarge: dialogTitle.copyWith(color: colors.textPrimary),
-    titleMedium: sectionTitle.copyWith(color: colors.textPrimary),
-    titleSmall: itemTitle.copyWith(color: colors.textPrimary),
-    bodyLarge: readingBody.copyWith(color: colors.textPrimary),
-    bodyMedium: metadata.copyWith(color: colors.textSecondary),
-    bodySmall: metadata.copyWith(color: colors.textSecondary),
-    labelLarge: primaryAction,
-    labelMedium: secondaryAction,
-    labelSmall: secondaryAction,
-  );
+  static TextTheme textThemeFor(AppColors colors) {
+    final theme = TextTheme(
+      displayLarge: executionTimer.copyWith(color: colors.textPrimary),
+      displayMedium: executionTimer.copyWith(color: colors.textPrimary),
+      displaySmall: executionTimer.copyWith(color: colors.textPrimary),
+      headlineLarge: pageTitle.copyWith(color: colors.textPrimary),
+      headlineMedium: pageTitle.copyWith(color: colors.textPrimary),
+      headlineSmall: pageTitle.copyWith(color: colors.textPrimary),
+      titleLarge: dialogTitle.copyWith(color: colors.textPrimary),
+      titleMedium: sectionTitle.copyWith(color: colors.textPrimary),
+      titleSmall: itemTitle.copyWith(color: colors.textPrimary),
+      bodyLarge: readingBody.copyWith(color: colors.textPrimary),
+      bodyMedium: metadata.copyWith(color: colors.textSecondary),
+      bodySmall: metadata.copyWith(color: colors.textSecondary),
+      labelLarge: primaryAction,
+      labelMedium: secondaryAction,
+      labelSmall: secondaryAction,
+    );
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.linux) return theme;
+    // Linux 桌面字体由 fontconfig 提供；中文缺字时显式回退到常见中文字体。
+    return theme.apply(
+      fontFamily: 'Noto Sans CJK SC',
+      fontFamilyFallback: const [
+        'Noto Sans CJK JP',
+        'Noto Sans CJK TC',
+        'Source Han Sans SC',
+        'WenQuanYi Micro Hei',
+        'Droid Sans Fallback',
+      ],
+    );
+  }
 }

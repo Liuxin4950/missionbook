@@ -28,9 +28,10 @@ dependencies:
     path: packages/dsh_client
   flutter_secure_storage: ^9.2.4
   uuid: ^4.6.0
-  # Windows 使用官方实现；Android 通过应用自身的系统 ACTION_OPEN_DOCUMENT
+  # 桌面端使用官方文件选择器实现；Android 通过应用自身的系统 ACTION_OPEN_DOCUMENT
   # 通道选择文件，避免插件子工程重复下载另一套 Android Gradle Plugin。
   file_selector_platform_interface: 2.7.0
+  file_selector_linux: ^0.9.4+1
   file_selector_windows: 0.9.3+6
   # Windows 端通过 Edge WebView2 内嵌完整 DSH 官方界面；仅引入 Windows 实现，
   # 不影响 Android Gradle 构建。

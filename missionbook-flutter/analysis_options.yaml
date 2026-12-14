@@ -16,6 +16,7 @@ analyzer:
     # vendored dsh_client 的测试/工具引用了 dsh-Go 上游仓库路径，不属于本应用。
     - packages/dsh_client/test/**
     - packages/dsh_client/tool/**
+    - linux/**
 
 include: package:flutter_lints/flutter.yaml
 

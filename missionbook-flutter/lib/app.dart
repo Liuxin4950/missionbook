@@ -98,7 +98,9 @@ import 'presentation/onboarding/android_permission_gateway.dart';
 part 'app_services.dart';
 
 void runMissionBook() {
-  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+  if (!kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux)) {
     runApp(const App());
     return;
   }
@@ -171,9 +173,11 @@ class _AppHostState extends State<App> {
     if (widget._runtime == null) {
       _lifecycle = AppLifecycleListener(onExitRequested: _handleExitRequested);
     }
-    if (widget._runtime != null ||
-        kIsWeb ||
-        defaultTargetPlatform != TargetPlatform.windows) {
+    final desktopHost =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux);
+    if (widget._runtime != null || !desktopHost) {
       _runtime = widget._runtime ?? _AppRuntime();
       return;
     }
@@ -865,6 +869,11 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     }
     if (defaultTargetPlatform == TargetPlatform.windows) {
       debugPrint('[notifications] $windowsNotificationUnavailableStatus');
+      return;
+    }
+    if (defaultTargetPlatform == TargetPlatform.linux) {
+      // Linux 端暂未实现系统提醒调度，避免初始化缺少 Linux 平台参数反复报错。
+      debugPrint('[notifications] 当前 Linux 版本暂不支持系统提醒');
       return;
     }
     final plugin = FlutterLocalNotificationsPlugin();
