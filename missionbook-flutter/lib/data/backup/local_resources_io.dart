@@ -52,7 +52,8 @@ class IoLocalResourceStore implements LocalResourceStore {
     if (resources.contains(BackupResource.localPreferences)) {
       for (final entry in _preferenceFiles.entries) {
         final value = await _readText(entry.value);
-        sections[entry.key] = entry.key == 'motion' && value != null
+        if (value == null) continue;
+        sections[entry.key] = entry.key == 'motion'
             ? _withoutPanePreference(value)
             : value;
       }
@@ -85,18 +86,24 @@ class IoLocalResourceStore implements LocalResourceStore {
       final decoded = jsonDecode(utf8.decode(raw));
       if (decoded is! Map) throw const FormatException('本机资源清单无效');
       await applySecureStorageSections(_storage, decoded, sections);
-      for (final entry in _preferenceFiles.entries) {
-        var value = decoded[entry.key];
-        if (value == null) continue;
-        if (value is! String) throw const FormatException('本机偏好内容无效');
-        if (entry.key == 'motion') {
-          value = _preservingLocalPanePreference(
-            await _readText(entry.value),
-            value,
-          );
+      if (sections == null ||
+          sections.contains(BackupSection.localPreferences)) {
+        for (final entry in _preferenceFiles.entries) {
+          var value = decoded[entry.key];
+          if (value == null) continue;
+          if (value is! String) throw const FormatException('本机偏好内容无效');
+          if (entry.key == 'motion') {
+            value = _preservingLocalPanePreference(
+              await _readText(entry.value),
+              value,
+            );
+          }
+          await _writeText(entry.value, value);
         }
-        await _writeText(entry.value, value);
       }
+    }
+    if (sections != null && !sections.contains(BackupSection.speechModel)) {
+      return;
     }
     final model = files.entries
         .where((entry) => entry.key.startsWith(speechEntryPrefix))

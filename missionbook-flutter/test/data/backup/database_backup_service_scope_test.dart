@@ -250,7 +250,7 @@ void main() {
     expect(readme, contains('本次未勾选，不生成该条目'));
   });
 
-  test('仅选中会话引用不影响业务附件闭包，关闭附件时整段剔除', () async {
+  test('关闭会话附件仍保留业务材料原件和对应清单', () async {
     final missions = MissionService(DriftMissionRepository(db));
     try {
       await missions.create(
@@ -295,9 +295,12 @@ void main() {
           return Uint8List.fromList([1, 2, 3]);
         },
       );
-      expect(reads, 0);
-      expect(bare.zip.findFile(key), isNull);
-      expect((bare.manifest['attachments'] as List), isEmpty);
+      expect(reads, 1);
+      expect(bare.zip.findFile(key)!.content, [1, 2, 3]);
+      expect(
+        bare.manifest['attachments'],
+        withAttachments.manifest['attachments'],
+      );
     } finally {
       await missions.dispose();
     }

@@ -5,7 +5,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../application/assistant/assistant_provider_catalog.dart';
 import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
-import 'backup_manifest.dart';
 import 'development_backup.dart';
 
 /// 备份包内本机资源的固定入口名；归档白名单与恢复共用同一份常量。
@@ -28,6 +27,11 @@ abstract interface class LocalResourceStore {
   Future<int> installedSpeechBytes();
 }
 
+bool _assistantSetting(String key) =>
+    key.startsWith('assistant_') &&
+    !key.startsWith('assistant_development_') &&
+    !isAssistantCredentialStorageKey(key);
+
 /// IO 与 Web 共用的安全存储备份采集：只带走非敏感助手设置与开发偏好白名单。
 Future<Map<String, Object?>> collectSecureStorageSections(
   FlutterSecureStorage storage,
@@ -38,8 +42,7 @@ Future<Map<String, Object?>> collectSecureStorageSections(
   if (resources.contains(BackupResource.assistantSettings)) {
     final settings = {
       for (final entry in (await storage.readAll()).entries)
-        if (!isAssistantCredentialStorageKey(entry.key))
-          entry.key: entry.value,
+        if (_assistantSetting(entry.key)) entry.key: entry.value,
     };
     if (settings.isNotEmpty) sections['assistantSettings'] = settings;
   }
@@ -56,46 +59,36 @@ Future<void> applySecureStorageSections(
   Map<Object?, Object?> decoded, [
   Set<BackupSection>? sections,
 ]) async {
-  final settings = decoded['assistantSettings'];
-  if (settings != null) {
-    if (settings is! Map) throw const FormatException('助手设置内容无效');
+  Future<void> replace(
+    BackupSection section,
+    bool Function(String) accepts,
+  ) async {
+    if (sections != null && !sections.contains(section)) return;
+    final data = decoded[section.name];
+    if (data == null) return;
+    if (data is! Map) throw const FormatException('备份设置内容无效');
     final entries = <String, String>{};
-    for (final entry in settings.entries) {
+    for (final entry in data.entries) {
+      final key = entry.key;
+      if (key is! String || !accepts(key)) continue;
       final value = entry.value;
-      if (entry.key is! String || value is! String) {
-        throw const FormatException('助手设置内容无效');
-      }
-      entries[entry.key as String] = value;
+      if (value is! String) throw const FormatException('备份设置内容无效');
+      entries[key] = value;
     }
-    for (final key in (await storage.readAll()).keys.toList()) {
-      if (!isAssistantCredentialStorageKey(key) && !entries.containsKey(key)) {
-        await storage.delete(key: key);
-      }
+    final keys = section == BackupSection.developmentSettings
+        ? developmentSettingsKeys
+        : (await storage.readAll()).keys.where(accepts);
+    for (final key in keys.toList()) {
+      if (!entries.containsKey(key)) await storage.delete(key: key);
     }
     for (final entry in entries.entries) {
-      if (isAssistantCredentialStorageKey(entry.key)) continue;
       await storage.write(key: entry.key, value: entry.value);
     }
   }
-  final development = decoded['developmentSettings'];
-  if (development != null &&
-      (sections == null ||
-          sections.contains(BackupSection.developmentSettings))) {
-    if (development is! Map) throw const FormatException('开发偏好内容无效');
-    final entries = <String, String>{};
-    for (final entry in development.entries) {
-      final value = entry.value;
-      if (!developmentSettingsKeys.contains(entry.key)) continue;
-      if (value is! String) throw const FormatException('开发偏好内容无效');
-      entries[entry.key as String] = value;
-    }
-    for (final key in developmentSettingsKeys) {
-      final value = entries[key];
-      if (value == null) {
-        await storage.delete(key: key);
-      } else {
-        await storage.write(key: key, value: value);
-      }
-    }
-  }
+
+  await replace(BackupSection.assistantSettings, _assistantSetting);
+  await replace(
+    BackupSection.developmentSettings,
+    developmentSettingsKeys.contains,
+  );
 }

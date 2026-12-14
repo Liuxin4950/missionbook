@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:drift/drift.dart' show Table, TableInfo;
 import 'package:uuid/uuid.dart';
 
 import '../../application/attachments/attachment_coordinator.dart';
@@ -12,6 +11,7 @@ import '../local/app_database.dart';
 import '../local/database_schema_helpers.dart';
 
 import 'backup_archive_v3.dart';
+import 'backup_schema.dart';
 import 'backup_manifest.dart' hide backupManifestEntry;
 import 'development_archive_store.dart';
 import 'development_backup.dart';
@@ -22,7 +22,6 @@ typedef _Rows = Map<String, List<Map<String, Object?>>>;
 /// 文件夹归属键与 [DriftSessionStore] 内的写入前缀保持一致；
 /// 开发偏好只走安全存储白名单，数据库内同前缀键不进入业务恢复。
 const _folderKeyPrefix = 'assistant.sessionFolder.';
-const _developmentSettingPrefix = 'assistant_development_';
 const _assistantSettingPrefix = 'assistant_';
 const _assistantTableNames = {
   'assistant_sessions',
@@ -32,13 +31,8 @@ const _appSettingsTableName = 'app_settings';
 
 /// 一次校验后保留的解析结果；用预览实例做身份键，恢复只能消费同一实例。
 class _PendingRestore {
-  _PendingRestore({
-    required this.owner,
-    required this.prepared,
-    required this.snapshotFingerprint,
-  });
+  _PendingRestore({required this.prepared, required this.snapshotFingerprint});
 
-  final DatabaseBackupRestorer owner;
   final PreparedBackup prepared;
   final String snapshotFingerprint;
   bool used = false;
@@ -72,7 +66,6 @@ class DatabaseBackupRestorer implements BackupRestorer {
     );
     final snapshot = await database.transaction(_fingerprint);
     _pending = _PendingRestore(
-      owner: this,
       prepared: prepared,
       snapshotFingerprint: snapshot,
     );
@@ -87,13 +80,14 @@ class DatabaseBackupRestorer implements BackupRestorer {
     final pending = _pending;
     if (pending == null ||
         !identical(preview, pending.prepared.preview) ||
-        !identical(pending.owner, this) ||
         pending.used) {
       throw StateError('请重新选择备份并校验');
     }
-    final prepared = pending.prepared;
-    final archive = prepared.archive;
-    final targets = selection;
+    final archive = pending.prepared.archive;
+    final targets = Set<BackupSection>.unmodifiable(selection);
+    if (!targets.any(preview.replaceable.contains)) {
+      throw StateError('请选择要恢复的分区');
+    }
     final available = {for (final info in archive.sections) info.section};
     if (!available.containsAll(targets)) {
       throw StateError('所选分区不在本次备份中，请重新校验备份');
@@ -106,7 +100,7 @@ class DatabaseBackupRestorer implements BackupRestorer {
         // 同名原件也换新键，失败或断电不会覆盖当前数据库正在引用的文件。
         final remap = <String, String>{};
         final owner = 'restore-${const Uuid().v4()}';
-        for (final key in _referencedAttachmentKeys(prepared.rows, targets)) {
+        for (final key in _referencedAttachmentKeys(archive.rows, targets)) {
           final content = archive.attachments[key];
           // 未导出或清单外的附件按“缺失附件”处理，保留原键交给上层提示。
           if (content == null) continue;
@@ -116,7 +110,7 @@ class DatabaseBackupRestorer implements BackupRestorer {
           written.add(newKey);
           remap[key] = newKey;
         }
-        final rows = _remapRows(prepared.rows, targets, remap);
+        final rows = _remapRows(archive.rows, targets, remap);
         await database.transaction(() async {
           // 先写一次空更新，确保后续指纹比对与替换在同一写事务内。
           await database.customStatement(
@@ -125,10 +119,11 @@ class DatabaseBackupRestorer implements BackupRestorer {
           if (await _fingerprint() != pending.snapshotFingerprint) {
             throw StateError('校验后当前数据已变化，本次未恢复，请重新校验备份');
           }
-          await _replaceSections(database, rows, targets);
-          // 本机待办队列不备份也不回填；恢复成功后必然为空。
-          await database.customStatement(
-            'DELETE FROM "$proactiveInboxTableName"',
+          await replaceBackupRows(
+            database,
+            rows,
+            business: targets.contains(BackupSection.business),
+            assistant: targets.contains(BackupSection.assistant),
           );
         });
         committed = true;
@@ -146,8 +141,11 @@ class DatabaseBackupRestorer implements BackupRestorer {
             '$backupRestoreCommittedMessage（$error）',
           );
         }
-        return BackupRestoreResult(preview.rows, written.length);
+        return BackupRestoreResult({
+          for (final entry in rows.entries) entry.key: entry.value.length,
+        }, written.length);
       } finally {
+        if (committed && identical(_pending, pending)) _pending = null;
         if (!committed) {
           // 写入阶段失败已整体回滚，同一份校验计划仍可重试。
           pending.used = false;
@@ -239,13 +237,20 @@ class DatabaseBackupRestorer implements BackupRestorer {
       }
       result[entry.key] = [
         for (final row in entry.value)
-          {
-            for (final field in row.entries)
-              field.key: _remapField(row, entry.key, field, remap),
-          },
+          if (entry.key != _appSettingsTableName ||
+              _restoreSetting(row['key'], targets))
+            {
+              for (final field in row.entries)
+                field.key: _remapField(row, entry.key, field, remap),
+            },
       ];
     }
     return result;
+  }
+
+  bool _restoreSetting(Object? key, Set<BackupSection> targets) {
+    if (_isFolderKey(key)) return targets.contains(BackupSection.assistant);
+    return targets.contains(BackupSection.business) && !_isAssistantKey(key);
   }
 
   Object? _remapField(
@@ -293,141 +298,19 @@ class DatabaseBackupRestorer implements BackupRestorer {
     return value;
   }
 
-  /// 只删除并写入选中分区的表；未选表与未选设置键保持当前值。
-  Future<void> _replaceSections(
-    AppDatabase db,
-    _Rows rows,
-    Set<BackupSection> targets,
-  ) async {
-    final triggers = await db
-        .customSelect("SELECT name,sql FROM sqlite_master WHERE type='trigger'")
-        .get();
-    await db.customStatement('PRAGMA defer_foreign_keys=ON');
-    for (final trigger in triggers) {
-      final name = trigger.read<String>('name').replaceAll('"', '""');
-      await db.customStatement('DROP TRIGGER "$name"');
-    }
-    final tableNames = _targetTables(targets);
-    for (final table in db.allTables.toList().reversed) {
-      final name = table.actualTableName;
-      if (name == _appSettingsTableName ||
-          !tableNames.contains(name) ||
-          !rows.containsKey(name)) {
-        continue;
-      }
-      await db.customStatement('DELETE FROM "$name"');
-    }
-    for (final table in db.allTables) {
-      final name = table.actualTableName;
-      if (name == _appSettingsTableName || !tableNames.contains(name)) {
-        continue;
-      }
-      final tableRows = rows[name];
-      if (tableRows == null) continue;
-      await _insertRows(db, table, tableRows);
-    }
-    final settingsTable = db.allTables
-        .where((table) => table.actualTableName == _appSettingsTableName)
-        .firstOrNull;
-    final settings = rows[_appSettingsTableName];
-    if (settingsTable != null && settings != null) {
-      // business 只替换业务设置键；文件夹、开发偏好与助手本机设置保留。
-      if (targets.contains(BackupSection.business)) {
-        await db.customStatement(
-          'DELETE FROM "$_appSettingsTableName" '
-          'WHERE key NOT GLOB ? AND key NOT GLOB ? AND key NOT GLOB ?',
-          [
-            '$_folderKeyPrefix*',
-            '$_developmentSettingPrefix*',
-            '$_assistantSettingPrefix*',
-          ],
-        );
-        await _insertRows(db, settingsTable, [
-          for (final row in settings)
-            if (!_isFolderKey(row['key']) &&
-                !_isDevelopmentKey(row['key']) &&
-                !_isAssistantKey(row['key']))
-              row,
-        ]);
-      }
-      // assistant 只替换选中会话的文件夹归属键，不触碰其他设置。
-      if (targets.contains(BackupSection.assistant)) {
-        await db.customStatement(
-          'DELETE FROM "$_appSettingsTableName" WHERE key GLOB ?',
-          ['$_folderKeyPrefix*'],
-        );
-        await _insertRows(db, settingsTable, [
-          for (final row in settings)
-            if (_isFolderKey(row['key'])) row,
-        ]);
-      }
-    }
-    for (final trigger in triggers) {
-      await db.customStatement(trigger.read<String>('sql'));
-    }
-    if ((await db.customSelect('PRAGMA foreign_key_check').get()).isNotEmpty) {
-      throw const FormatException('备份数据关联损坏，恢复已回滚');
-    }
-  }
-
-  Future<void> _insertRows(
-    AppDatabase db,
-    TableInfo<Table, dynamic> table,
-    List<Map<String, Object?>> rows,
-  ) async {
-    if (rows.isEmpty) return;
-    final columns = table.$columns.map((column) => column.$name).toList();
-    final sql =
-        'INSERT INTO "${table.actualTableName}" '
-        '(${columns.map((name) => '"$name"').join(',')}) '
-        'VALUES (${List.filled(columns.length, '?').join(',')})';
-    for (final row in rows) {
-      await db.customStatement(sql, [
-        for (final column in columns) row[column],
-      ]);
-    }
-  }
-
   DevelopmentArchive _developmentArchive(BackupArchiveV3 archive) =>
       DevelopmentArchive(
-        backupId: _developmentBackupId(archive),
-        sessions: [
-          for (final session in archive.developmentSessions)
-            DevelopmentSessionArchive(
-              sessionId: session.sessionId,
-              title: session.title,
-              updatedAt: session.updatedAt,
-              bytes: session.bytes,
-              sha256: session.sha256,
-              entry: session.entry,
-            ),
-        ],
-        failed: [for (final message in archive.developmentFailures) message],
+        backupId: archive.developmentBackupId ?? const Uuid().v4(),
+        sessions: archive.developmentSessions,
+        failed: archive.developmentFailures,
         workspaces: [
           for (final path in archive.workspaces)
             (path: path, sessionIds: const <String>[]),
         ],
       );
 
-  /// 归档目录沿用导出时写入清单的 backupId，便于追溯；缺失时退化为新 ID。
-  String _developmentBackupId(BackupArchiveV3 archive) {
-    final raw = archive.developmentFiles[developmentManifestEntry];
-    if (raw == null) return const Uuid().v4();
-    try {
-      final decoded = jsonDecode(utf8.decode(raw));
-      final id = decoded is Map ? decoded['backupId'] : null;
-      if (id is String && id.isNotEmpty) return id;
-    } catch (_) {
-      /* 清单结构已在校验阶段检查，这里只防御读取失败。 */
-    }
-    return const Uuid().v4();
-  }
-
   bool _isFolderKey(Object? key) =>
       key is String && key.startsWith(_folderKeyPrefix);
-
-  bool _isDevelopmentKey(Object? key) =>
-      key is String && key.startsWith(_developmentSettingPrefix);
 
   bool _isAssistantKey(Object? key) =>
       key is String && key.startsWith(_assistantSettingPrefix);

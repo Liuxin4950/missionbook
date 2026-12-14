@@ -28,6 +28,6 @@ Map<String, List<Map<String, Object?>>> backupTables(Uint8List bytes) {
 /// 用备份行数据重建内存库；结构与触发器来自当前应用，不执行备份中的任何 DDL。
 Future<AppDatabase> openBackupDatabase(Uint8List bytes) async {
   final db = AppDatabase(executor: NativeDatabase.memory());
-  await replaceAllRows(db, backupTables(bytes));
+  await db.transaction(() => replaceBackupRows(db, backupTables(bytes)));
   return db;
 }

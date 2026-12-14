@@ -32,7 +32,7 @@
 | [database_backup_service.dart](../../../missionbook-flutter/lib/data/backup/database_backup_service.dart) | 导出：事务内捕获一致快照（行/会话/附件引用），附件逐项流式写入；内存路径编码 `database.json`、清单与 ZIP |
 | [database_backup_restorer.dart](../../../missionbook-flutter/lib/data/backup/database_backup_restorer.dart) | 恢复：隔离校验、目标快照指纹、附件换新键重映射、按分区事务替换 |
 | [backup_manifest.dart](../../../missionbook-flutter/lib/data/backup/backup_manifest.dart) | `BackupManifestV3`、包内条目白名单、单条目/总量大小与校验值约束 |
-| [backup_schema.dart](../../../missionbook-flutter/lib/data/backup/backup_schema.dart) | `schemaFingerprint` 当前结构指纹、`replaceAllRows` 参数化写行 |
+| [backup_schema.dart](../../../missionbook-flutter/lib/data/backup/backup_schema.dart) | `schemaFingerprint` 当前结构指纹、`replaceBackupRows` 参数化写行 |
 | [backup_zip.dart](../../../missionbook-flutter/lib/data/backup/backup_zip.dart) | ZIP 中央目录/条目白名单校验与只读解析（`readBackupZipEntries`） |
 | [backup_archive_v3.dart](../../../missionbook-flutter/lib/data/backup/backup_archive_v3.dart) | v3 分区解析与校验，产出恢复器使用的统一解码结果（`prepareBackupArchive` 只接受 v3） |
 | [backup_writer.dart](../../../missionbook-flutter/lib/data/backup/backup_writer.dart) | 按平台分派的流式 ZIP 写入（`_native`/`_web`） |
@@ -92,3 +92,8 @@
 
 - 备份是纯本机 ZIP，不涉及任何远端上传或下载。
 - 导出与恢复都过滤本机同步状态（`app_settings` 中 `cloud.missionSync.v1.` 命名空间），恢复后由用户主动重新连接并比对版本，详见[远端服务](../远端服务/README.md)。
+## 分区恢复边界
+
+导出到内存与设备共用同一份快照和文件清单。会话附件选项只控制会话单独引用的文件，业务原件始终随业务表导出。隔离库验证与写入库共用按表写入、触发器恢复及外键检查。操作结束后释放已消费的包，提交前失败可用同一预览重试。
+
+只有勾选的设置分区会写回。助手设置排除凭据、其他应用键和全部开发键，开发偏好只写白名单。语音模型和偏好文件分别按勾选处理。开发会话只归档，同名归档保留旧目录，新的副本在完整写入后改名。

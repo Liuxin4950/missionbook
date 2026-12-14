@@ -8,6 +8,7 @@ import '../../application/backup/backup_service.dart';
 import '../assistant/drift_session_store.dart';
 import '../cloud/drift_mission_sync_replica.dart';
 import '../local/app_database.dart';
+import '../local/database_schema_helpers.dart';
 
 import '../repositories/drift_mission_repository.dart';
 import 'backup_manifest.dart' hide backupManifestEntry;
@@ -16,25 +17,6 @@ import 'backup_writer.dart';
 import 'backup_zip.dart' hide developmentManifestEntry;
 import 'development_backup.dart';
 import 'local_resources_base.dart';
-
-/// 开发会话归档元数据；ZIP 本身只保存字节，绝不解压执行。
-final class BackupDevelopmentSession {
-  const BackupDevelopmentSession({
-    required this.sessionId,
-    required this.title,
-    required this.updatedAt,
-    required this.bytes,
-    required this.sha256,
-    required this.entry,
-  });
-
-  final String sessionId;
-  final String title;
-  final DateTime updatedAt;
-  final int bytes;
-  final String sha256;
-  final String entry;
-}
 
 /// 一次性读取并校验后的 v3 包；还是原样字节与行数据，写库由恢复器负责。
 final class BackupArchiveV3 {
@@ -65,44 +47,16 @@ final class BackupArchiveV3 {
   final Map<String, Uint8List> resourceFiles;
   final Set<BackupResource> resourceKinds;
   final Map<String, Uint8List> developmentFiles;
-  final List<BackupDevelopmentSession> developmentSessions;
+  final List<DevelopmentSessionArchive> developmentSessions;
   final List<String> developmentFailures;
   final List<String> workspaces;
   final String? developmentBackupId;
 }
 
-/// T6 恢复器的唯一解码产物；同一实例只能被一次恢复消费。
-final class PreparedBackup {
-  const PreparedBackup({
-    required this.formatVersion,
-    required this.exportedAt,
-    required this.schemaFingerprint,
-    required this.sections,
-    required this.tables,
-    required this.attachments,
-    required this.resources,
-    required this.developmentFiles,
-    required this.developmentArchive,
-    required this.archive,
-    required this.rows,
-    required this.preview,
-  });
+/// 校验、预览和恢复共用解析后的归档，避免复制每一行。
+typedef PreparedBackup = ({BackupArchiveV3 archive, RestorePreview preview});
 
-  final int formatVersion;
-  final DateTime exportedAt;
-  final String schemaFingerprint;
-  final List<BackupSectionInfo> sections;
-  final Map<String, List<Map<String, Object?>>> tables;
-  final Map<String, Uint8List> attachments;
-  final Map<String, Uint8List> resources;
-  final Map<String, Uint8List> developmentFiles;
-  final DevelopmentArchive? developmentArchive;
-  final BackupArchiveV3 archive;
-  final Map<String, List<Map<String, Object?>>> rows;
-  final RestorePreview preview;
-}
-
-/// 分派 v2/v3；必须在 compute 中调用，故保持顶层单参数纯函数。
+/// 单参数纯函数，供 compute 在隔离区解码。
 BackupArchiveV3 decodeBackupArchiveV3(Uint8List bytes) {
   final entries = readBackupZipEntries(bytes);
   final manifestBytes = entries.files[backupManifestEntry];
@@ -119,47 +73,9 @@ BackupArchiveV3 decodeBackupArchiveV3(Uint8List bytes) {
     throw const FormatException('备份清单不是有效的对象');
   }
   final manifestJson = Map<String, Object?>.from(decoded);
-  if (manifestJson['format'] != 'mission-book-backup') {
-    throw const FormatException('不是支持的 MissionBook 备份');
-  }
-  final formatVersion = manifestJson['formatVersion'];
-
-  if (formatVersion != BackupManifestV3.formatVersion) {
-    throw const FormatException('不是受支持的备份格式版本');
-  }
-  return _decodeBackupArchiveV3(entries, manifestJson);
-}
-
-BackupManifestV3 _parseManifest(Map<String, Object?> json) {
-  try {
-    return BackupManifestV3.fromJson(json);
-  } catch (error) {
-    if (error is FormatException) rethrow;
-    throw const FormatException('备份清单不完整');
-  }
-}
-
-
-BackupArchiveV3 _decodeBackupArchiveV3(
-  BackupZipEntries entries,
-  Map<String, Object?> manifestJson,
-) {
-  final manifest = _parseManifest(manifestJson);
-
-  final fingerprint = manifestJson['schemaFingerprint'];
-  if (fingerprint is! String || fingerprint.isEmpty) {
-    throw const FormatException('备份清单缺少结构指纹');
-  }
-  if (manifest.sections.isEmpty) {
-    throw const FormatException('备份清单缺少分区');
-  }
-  final sectionMap = <BackupSection, BackupSectionInfo>{};
-  for (final info in manifest.sections) {
-    if (sectionMap.containsKey(info.section)) {
-      throw const FormatException('备份清单包含重复分区');
-    }
-    sectionMap[info.section] = info;
-  }
+  final manifest = BackupManifestV3.fromJson(manifestJson);
+  if (manifest.sections.isEmpty) throw const FormatException('备份清单缺少分区');
+  final sectionMap = {for (final info in manifest.sections) info.section: info};
   final declaredResources = manifestJson['resources'];
   if (declaredResources != null) {
     if (declaredResources is! List ||
@@ -186,46 +102,21 @@ BackupArchiveV3 _decodeBackupArchiveV3(
     throw const FormatException('备份包含未声明的数据库条目');
   }
 
-  for (final info in manifest.sections) {
-    final section = info.section;
-    if (section == BackupSection.business ||
-        section == BackupSection.assistant) {
-      if (info.entry != backupDatabaseEntry) {
-        throw const FormatException('数据库分区入口无效');
-      }
-    } else if (section == BackupSection.assistantReadable) {
-      if (info.entry != assistantConversationsEntry) {
-        throw const FormatException('可读日志分区入口无效');
-      }
-      final bytes = entries.files[assistantConversationsEntry];
-      if (bytes == null || bytes.isEmpty) {
-        throw const FormatException('备份缺少可读会话日志');
-      }
-      _validateConversations(bytes);
-    } else if (section == BackupSection.speechModel) {
-      if (info.entry != speechEntryPrefix) {
-        throw const FormatException('语音模型分区入口无效');
-      }
-      if (!entries.files.keys.any(
-        (name) => name.startsWith(speechEntryPrefix),
-      )) {
-        throw const FormatException('备份缺少语音模型文件');
-      }
-    } else if (section == BackupSection.developmentSessions) {
-      if (info.entry != developmentManifestEntry) {
-        throw const FormatException('开发归档分区入口无效');
-      }
-      if (!entries.files.containsKey(developmentManifestEntry)) {
-        throw const FormatException('备份缺少开发归档清单');
-      }
-    } else {
-      if (info.entry != '$localResourcesEntry#${section.name}') {
-        throw const FormatException('本机资源分区入口无效');
-      }
-      if (!entries.files.containsKey(localResourcesEntry)) {
-        throw const FormatException('备份缺少本机资源条目');
-      }
+  // 分区名、入口与上限由清单统一校验。这里仅核对归档中的实际文件。
+  if (sectionMap.containsKey(BackupSection.assistantReadable)) {
+    final bytes = entries.files[assistantConversationsEntry];
+    if (bytes == null || bytes.isEmpty) {
+      throw const FormatException('备份缺少可读会话日志');
     }
+    _validateConversations(bytes);
+  }
+  if (sectionMap.containsKey(BackupSection.speechModel) &&
+      !entries.files.keys.any((name) => name.startsWith(speechEntryPrefix))) {
+    throw const FormatException('备份缺少语音模型文件');
+  }
+  if (sectionMap.containsKey(BackupSection.developmentSessions) &&
+      !entries.files.containsKey(developmentManifestEntry)) {
+    throw const FormatException('备份缺少开发归档清单');
   }
 
   final localBytes = entries.files[localResourcesEntry];
@@ -342,23 +233,8 @@ BackupArchiveV3 _decodeBackupArchiveV3(
   }
 
   final attachments = <String, Uint8List>{};
-  final rawAttachments = manifestJson['attachments'];
-  if (rawAttachments is! List) {
-    throw const FormatException('备份清单缺少附件列表');
-  }
-  for (final value in rawAttachments) {
-    if (value is! Map) {
-      throw const FormatException('附件清单条目无效');
-    }
-    final key = value['key'];
-    final bytes = value['bytes'];
-    final digest = value['sha256'];
-    if (key is! String || bytes is! int || digest is! String) {
-      throw const FormatException('附件清单条目无效');
-    }
-    if (attachments.containsKey(key)) {
-      throw const FormatException('附件清单包含重复条目');
-    }
+  for (final BackupAttachmentInfo(:key, :bytes, sha256: digest)
+      in manifest.attachments) {
     try {
       validateAttachmentKey(key);
     } on ArgumentError {
@@ -387,7 +263,7 @@ BackupArchiveV3 _decodeBackupArchiveV3(
     for (final entry in entries.files.entries)
       if (entry.key.startsWith(developmentEntryPrefix)) entry.key: entry.value,
   };
-  final developmentSessions = <BackupDevelopmentSession>[];
+  final developmentSessions = <DevelopmentSessionArchive>[];
   final developmentFailures = <String>[];
   final workspaces = <String>[];
   String? developmentBackupId;
@@ -457,7 +333,7 @@ BackupArchiveV3 _decodeBackupArchiveV3(
         throw const FormatException('开发归档会话 sha256 与清单不一致');
       }
       developmentSessions.add(
-        BackupDevelopmentSession(
+        DevelopmentSessionArchive(
           sessionId: sessionId,
           title: title,
           updatedAt: updatedAt.toUtc(),
@@ -502,7 +378,7 @@ BackupArchiveV3 _decodeBackupArchiveV3(
   return BackupArchiveV3(
     formatVersion: BackupManifestV3.formatVersion,
     databaseVersion: manifest.schemaVersion,
-    schemaFingerprint: fingerprint,
+    schemaFingerprint: manifest.schemaFingerprint,
     exportedAt: manifest.exportedAt.toUtc(),
     sections: manifest.sections,
     rows: tables,
@@ -544,12 +420,20 @@ Future<PreparedBackup> prepareBackupArchive({
   if (archive.schemaFingerprint != await schemaFingerprint(database)) {
     throw const FormatException('备份结构指纹与当前应用不一致，请重新导出备份');
   }
-  final rows = <String, List<Map<String, Object?>>>{
-    for (final entry in archive.rows.entries)
-      entry.key: [
-        for (final row in entry.value) Map<String, Object?>.from(row),
-      ],
-  };
+  final rows = archive.rows;
+  // 选中的分区会先清表，缺表绝不能当成空表。
+  final sections = archive.sections.map((info) => info.section).toSet();
+  for (final table in database.allTables) {
+    final name = table.actualTableName;
+    if (name == proactiveInboxTableName) continue;
+    final section =
+        name == 'assistant_sessions' || name == 'assistant_session_records'
+        ? BackupSection.assistant
+        : BackupSection.business;
+    if (sections.contains(section) && !rows.containsKey(name)) {
+      throw FormatException('备份缺少数据表：$name');
+    }
+  }
   rows['app_settings']?.removeWhere(
     (row) =>
         DriftSessionStore.isDerivedSetting(row['key']) ||
@@ -585,23 +469,6 @@ Future<PreparedBackup> prepareBackupArchive({
   }
   _validateSessionSequences(rows);
   await _validateWithIsolatedDatabase(rows, archive);
-  final developmentArchive =
-      archive.developmentFiles.containsKey(developmentManifestEntry)
-      ? DevelopmentArchive(
-          backupId: archive.developmentBackupId ?? '',
-          sessions: [
-            for (final session in archive.developmentSessions)
-              DevelopmentSessionArchive(
-                sessionId: session.sessionId,
-                title: session.title,
-                updatedAt: session.updatedAt,
-                bytes: session.bytes,
-                sha256: session.sha256,
-                entry: session.entry,
-              ),
-          ],
-        )
-      : null;
   final currentRows = <String, int>{
     for (final table in database.allTables)
       table.actualTableName:
@@ -634,7 +501,6 @@ Future<PreparedBackup> prepareBackupArchive({
   final warnings = <String>[
     ...archive.developmentFailures,
     if (archive.attachments.isEmpty) '备份未包含附件',
-
   ];
   final preview = RestorePreview(
     exportedAt: archive.exportedAt,
@@ -655,20 +521,7 @@ Future<PreparedBackup> prepareBackupArchive({
     kept: kept,
     warnings: warnings,
   );
-  return PreparedBackup(
-    formatVersion: archive.formatVersion,
-    exportedAt: archive.exportedAt,
-    schemaFingerprint: archive.schemaFingerprint,
-    sections: archive.sections,
-    tables: rows,
-    attachments: archive.attachments,
-    resources: archive.resourceFiles,
-    developmentFiles: archive.developmentFiles,
-    developmentArchive: developmentArchive,
-    archive: archive,
-    rows: rows,
-    preview: preview,
-  );
+  return (archive: archive, preview: preview);
 }
 
 void _validateSessionSequences(Map<String, List<Map<String, Object?>>> rows) {
@@ -700,26 +553,15 @@ Future<void> _validateWithIsolatedDatabase(
 ) async {
   final stage = await openBackupValidationDatabase();
   try {
-    await replaceAllRows(stage, rows);
-    final referenced = await DriftMissionRepository(
-      stage,
-    ).referencedAttachmentKeys();
+    await stage.transaction(() => replaceBackupRows(stage, rows));
+    final missions = DriftMissionRepository(stage);
+    final referenced = await missions.referencedAttachmentKeys();
     if (!setEquals(referenced, archive.attachments.keys.toSet())) {
       throw const FormatException('备份附件缺失或引用与清单不一致');
     }
-    for (final key in referenced) {
-      try {
-        validateAttachmentKey(key);
-      } on ArgumentError {
-        throw const FormatException('备份附件引用无效');
-      }
-    }
-    final details = await DriftMissionRepository(stage).findAllDetails();
+    final details = await missions.findAllDetails();
     if (details.length != (rows['missions']?.length ?? 0)) {
       throw const FormatException('任务方案或排期缺失');
-    }
-    for (final detail in details) {
-      detail.phase;
     }
   } finally {
     await stage.close();

@@ -335,10 +335,7 @@ void _validateSectionEntry(BackupSection section, String entry) {
     BackupSection.localPreferences => '$localResourcesEntry#localPreferences',
     BackupSection.speechModel => speechEntryPrefix,
   };
-  final matches = section == BackupSection.speechModel
-      ? entry.startsWith(speechEntryPrefix)
-      : entry == expected;
-  if (!matches) {
+  if (entry != expected) {
     throw FormatException('备份分区 ${section.name} 的条目名称无效');
   }
 }

@@ -1,34 +1,16 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:drift/drift.dart' show Table, TableInfo;
 
 import '../local/app_database.dart';
 import '../local/database_schema_helpers.dart';
 
-/// `proactive_inbox` 是本机队列，不进备份也不参与结构指纹。
-const _inboxOmittedTables = <String>{proactiveInboxTableName};
-
-/// 当前结构的指纹：版本、表列集合、索引与触发器名称；只用于同版本完整性校验。
-Future<String> schemaFingerprint(AppDatabase db) => _schemaFingerprint(
-  db,
-  db.schemaVersion,
-  const {},
-  omittedTables: _inboxOmittedTables,
-  omittedObjects: proactiveInboxObjectNames,
-);
-
-Future<String> _schemaFingerprint(
-  AppDatabase db,
-  int version,
-  Map<String, Set<String>> omittedColumns, {
-  Set<String> omittedTables = const {},
-  Set<String> omittedObjects = const {},
-}) async {
+/// 当前版本只计算一份指纹，排除不参加备份的本机待办队列。
+Future<String> schemaFingerprint(AppDatabase db) async {
   final tables = [
     for (final table in db.allTables)
-      if (!omittedTables.contains(table.actualTableName))
-        '${table.actualTableName}(${_tableColumns(table, omittedColumns[table.actualTableName])})',
+      if (table.actualTableName != proactiveInboxTableName)
+        '${table.actualTableName}(${table.$columns.map((c) => c.$name).toList()..sort()})',
   ]..sort();
   final objects = await db
       .customSelect(
@@ -39,11 +21,13 @@ Future<String> _schemaFingerprint(
       .convert(
         utf8.encode(
           jsonEncode({
-            'version': version,
+            'version': db.schemaVersion,
             'tables': tables,
             'objects': [
               for (final row in objects)
-                if (!omittedObjects.contains(row.read<String>('name')))
+                if (!proactiveInboxObjectNames.contains(
+                  row.read<String>('name'),
+                ))
                   '${row.read<String>('type')}:${row.read<String>('name')}',
             ],
           }),
@@ -52,20 +36,14 @@ Future<String> _schemaFingerprint(
       .toString();
 }
 
-/// 保持表列文本格式（列表直接插入字符串），用于稳定复现结构指纹。
-String _tableColumns(TableInfo<Table, dynamic> table, Set<String>? omitted) {
-  final columns = [
-    for (final column in table.$columns)
-      if (!(omitted?.contains(column.$name) ?? false)) column.$name,
-  ]..sort();
-  return columns.toString();
-}
-
-/// 只用当前结构的表列与参数绑定写入行数据；触发器在写入期间停用，结束后重建。
-Future<void> replaceAllRows(
+/// 隔离校验库和正式库使用同样的表顺序、参数绑定及外键检查。
+/// 调用方在事务内提供已选分区。正式库须保留未选设置，隔离库直接写入所有行。
+Future<void> replaceBackupRows(
   AppDatabase db,
-  Map<String, List<Map<String, Object?>>> rows,
-) => db.transaction(() async {
+  Map<String, List<Map<String, Object?>>> rows, {
+  bool business = true,
+  bool assistant = true,
+}) async {
   final triggers = await db
       .customSelect("SELECT name,sql FROM sqlite_master WHERE type='trigger'")
       .get();
@@ -75,7 +53,25 @@ Future<void> replaceAllRows(
     await db.customStatement('DROP TRIGGER "$name"');
   }
   for (final table in db.allTables.toList().reversed) {
-    await db.customStatement('DELETE FROM "${table.actualTableName}"');
+    final name = table.actualTableName;
+    if (name == proactiveInboxTableName) {
+      await db.customStatement('DELETE FROM "$name"');
+    } else if (!rows.containsKey(name)) {
+      continue;
+    } else if (name == 'app_settings') {
+      if (business) {
+        await db.customStatement(
+          "DELETE FROM app_settings WHERE key NOT GLOB 'assistant.sessionFolder.*' AND key NOT GLOB 'assistant_*'",
+        );
+      }
+      if (assistant) {
+        await db.customStatement(
+          "DELETE FROM app_settings WHERE key GLOB 'assistant.sessionFolder.*'",
+        );
+      }
+    } else {
+      await db.customStatement('DELETE FROM "$name"');
+    }
   }
   for (final table in db.allTables) {
     // 本机队列由恢复器在所属事务内单独清空，备份行从不写回。
@@ -97,4 +93,4 @@ Future<void> replaceAllRows(
   if ((await db.customSelect('PRAGMA foreign_key_check').get()).isNotEmpty) {
     throw const FormatException('备份数据关联损坏，恢复已回滚');
   }
-});
+}

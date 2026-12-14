@@ -110,13 +110,17 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
     });
   }
 
-  bool _canRestore(RestorePreview preview) => _replaceableSelected.isNotEmpty;
-
-  Set<BackupSection> _selectionFor(RestorePreview preview) => _selected;
+  Set<BackupSection> _kept(RestorePreview preview) => {
+    ...preview.kept,
+    ...preview.replaceable.difference(_selected).difference(_archived),
+  };
 
   Future<void> _restore() async {
     final preview = _preview;
-    if (preview == null || _busy || _confirming || !_canRestore(preview)) {
+    if (preview == null ||
+        _busy ||
+        _confirming ||
+        _replaceableSelected.isEmpty) {
       return;
     }
     _confirming = true;
@@ -136,7 +140,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       _message = '正在恢复数据…';
     });
     try {
-      await widget.restorer.restore(preview, _selectionFor(preview));
+      await widget.restorer.restore(preview, _selected);
       if (mounted) {
         setState(() {
           _preview = null;
@@ -169,12 +173,14 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
   }
 
   String _confirmMessage(RestorePreview preview) {
-    final replace = preview.replaceable.difference(_archived);
+    final replace = _replaceableSelected;
+    final kept = _kept(preview);
     final lines = <String>[
       '备份时间：${_date(preview.exportedAt.toLocal())}。',
       '将替换：${replace.isEmpty ? '无分区' : replace.map(_label).join('、')}。',
-      if (preview.kept.isNotEmpty) '将保留：${preview.kept.map(_label).join('、')}。',
-      '附件：${preview.attachmentCount} 个 · ${_bytes(preview.attachmentBytes)}。',
+      if (kept.isNotEmpty) '将保留：${kept.map(_label).join('、')}。',
+      if (replace.contains(BackupSection.business))
+        '附件：${preview.attachmentCount} 个 · ${_bytes(preview.attachmentBytes)}。',
       if (preview.developmentSessionCount > 0)
         '开发会话归档 ${preview.developmentSessionCount} 个'
             '仅写入归档目录，不会自动导入开发环境。',
@@ -186,9 +192,8 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final preview = _preview;
-    final replace = preview == null
-        ? const <BackupSection>{}
-        : preview.replaceable.difference(_archived);
+    final replace = _replaceableSelected;
+    final kept = preview == null ? const <BackupSection>{} : _kept(preview);
     final archived =
         preview != null &&
         preview.sections.any(
@@ -240,7 +245,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
               const SizedBox(height: AppMetrics.spaceXs),
               Text(
                 '将保留：'
-                '${preview.kept.isEmpty ? '无分区' : preview.kept.map(_label).join('、')}',
+                '${kept.isEmpty ? '无分区' : kept.map(_label).join('、')}',
                 style: text.bodyMedium,
               ),
               if (archived) ...[
@@ -261,11 +266,12 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
                 ),
               ],
               const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                '附件：${preview.attachmentCount} 个 · '
-                '${_bytes(preview.attachmentBytes)}',
-                style: text.bodyMedium,
-              ),
+              if (replace.contains(BackupSection.business))
+                Text(
+                  '附件：${preview.attachmentCount} 个 · '
+                  '${_bytes(preview.attachmentBytes)}',
+                  style: text.bodyMedium,
+                ),
               if (preview.warnings.isNotEmpty) ...[
                 const SizedBox(height: AppMetrics.spaceSm),
                 for (final warning in preview.warnings)
@@ -286,7 +292,9 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
               const SizedBox(height: AppMetrics.spaceLg),
               FilledButton(
                 key: const Key('backup-confirm-import'),
-                onPressed: _busy || !_canRestore(preview) ? null : _restore,
+                onPressed: _busy || _replaceableSelected.isEmpty
+                    ? null
+                    : _restore,
                 child: const Text('替换选中分区并恢复'),
               ),
             ],

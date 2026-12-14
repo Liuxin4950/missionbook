@@ -59,8 +59,11 @@ class IoDevelopmentArchiveStore implements DevelopmentArchiveStore {
           throw FormatException('开发归档缺少会话文件：$entry');
         }
       }
-      if (await target.exists()) await target.delete(recursive: true);
-      await staging.rename(target.path);
+      // 同一备份重复导入时保留旧归档。只有全量写入完成才使新目录可见。
+      final destination = await target.exists()
+          ? '${target.path}-${const Uuid().v4()}'
+          : target.path;
+      await staging.rename(destination);
     } catch (_) {
       if (await staging.exists()) await staging.delete(recursive: true);
       rethrow;

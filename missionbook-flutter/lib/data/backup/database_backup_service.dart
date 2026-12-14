@@ -36,7 +36,6 @@ class _BackupSnapshot {
   const _BackupSnapshot({
     required this.tables,
     required this.sessions,
-    required this.records,
     required this.sessionTable,
     required this.recordTable,
     required this.references,
@@ -46,7 +45,6 @@ class _BackupSnapshot {
 
   final Map<String, List<Map<String, Object?>>> tables;
   final List<AssistantSession> sessions;
-  final List<AssistantSessionRecord> records;
   final String sessionTable;
   final String recordTable;
   final Set<String> references;
@@ -78,13 +76,10 @@ class DatabaseBackupService implements BackupExporter {
 
   @override
   Future<Uint8List> createScoped(BackupScope scope) async {
-    // 开发会话走网络导出，必须在附件共享互斥之外完成。
-    final developmentResult = await _collectDevelopment(scope);
-    final files =
-        await (attachments?.synchronized(
-              () => _collectFiles(scope, developmentResult),
-            ) ??
-            _collectFiles(scope, developmentResult));
+    final files = <String, Uint8List>{};
+    await _export(scope, (key, bytes) async {
+      files[key] = bytes;
+    });
     return compute(_encode, files);
   }
 
@@ -93,67 +88,39 @@ class DatabaseBackupService implements BackupExporter {
     BackupScope scope,
     AppDevice device,
     String fileName,
-  ) async {
-    final developmentResult = await _collectDevelopment(scope);
-    return writeBackup(
-      device: device,
-      fileName: fileName,
-      fill: (sink) =>
-          attachments?.synchronized(
-            () => _streamFiles(sink, scope, developmentResult),
-          ) ??
-          _streamFiles(sink, scope, developmentResult),
-    );
-  }
+  ) => writeBackup(
+    device: device,
+    fileName: fileName,
+    fill: (sink) => _export(scope, sink.addBytes),
+  );
 
-  /// 内存整包：附件读入后与元数据一并交给 isolate 编码。
-  Future<Map<String, Uint8List>> _collectFiles(
+  /// 内存包和设备流式导出使用同一份附件闭包、清单与快照。
+  Future<void> _export(
     BackupScope scope,
-    DevelopmentBackupResult? developmentResult,
+    Future<void> Function(String, Uint8List) write,
   ) async {
-    final snapshot = await _captureSnapshot(scope);
-    final attachmentBytes = <String, Uint8List>{};
-    final attachmentInfos = <BackupAttachmentInfo>[];
-    if (scope.assistant.includeAttachments) {
+    // 开发会话走网络导出，不占用附件互斥。
+    final development = await _collectDevelopment(scope);
+    Future<void> collect() async {
+      final snapshot = await _captureSnapshot(scope);
+      final infos = <BackupAttachmentInfo>[];
       for (final key in snapshot.references) {
         final bytes = await readAttachment(key);
-        attachmentBytes[key] = bytes;
-        attachmentInfos.add(_attachmentInfo(key, bytes));
+        infos.add(_attachmentInfo(key, bytes));
+        await write(key, bytes);
+      }
+      final metadata = await _metadataFiles(
+        scope: scope,
+        developmentResult: development,
+        snapshot: snapshot,
+        attachments: infos,
+      );
+      for (final entry in metadata.entries) {
+        await write(entry.key, entry.value);
       }
     }
-    final metadata = await _metadataFiles(
-      scope: scope,
-      developmentResult: developmentResult,
-      snapshot: snapshot,
-      attachments: attachmentInfos,
-    );
-    return {...metadata, ...attachmentBytes};
-  }
 
-  /// 设备导出：附件逐项读出即写入归档，避免把全部附件同时驻留内存。
-  Future<void> _streamFiles(
-    BackupWriteSink sink,
-    BackupScope scope,
-    DevelopmentBackupResult? developmentResult,
-  ) async {
-    final snapshot = await _captureSnapshot(scope);
-    final attachmentInfos = <BackupAttachmentInfo>[];
-    if (scope.assistant.includeAttachments) {
-      for (final key in snapshot.references) {
-        final bytes = await readAttachment(key);
-        attachmentInfos.add(_attachmentInfo(key, bytes));
-        await sink.addBytes(key, bytes);
-      }
-    }
-    final metadata = await _metadataFiles(
-      scope: scope,
-      developmentResult: developmentResult,
-      snapshot: snapshot,
-      attachments: attachmentInfos,
-    );
-    for (final entry in metadata.entries) {
-      await sink.addBytes(entry.key, entry.value);
-    }
+    await (attachments?.synchronized(collect) ?? collect());
   }
 
   BackupAttachmentInfo _attachmentInfo(String key, Uint8List bytes) =>
@@ -170,20 +137,22 @@ class DatabaseBackupService implements BackupExporter {
     return database.transaction(() async {
       final assistant = scope.assistant;
       final sessions = await database.select(database.assistantSessions).get();
-      final folderRows = await (database.select(
-        database.appSettings,
-      )..where((table) => table.key.like('$_folderKeyPrefix%'))).get();
-      final folderBySession = <String, String>{
-        for (final row in folderRows)
-          row.key.substring(_folderKeyPrefix.length): row.value,
-      };
+      final folderBySession = <String, String>{};
+      if (assistant.mode == AssistantScopeMode.folders) {
+        final folders = await (database.select(
+          database.appSettings,
+        )..where((table) => table.key.like('$_folderKeyPrefix%'))).get();
+        for (final row in folders) {
+          folderBySession[row.key.substring(_folderKeyPrefix.length)] =
+              row.value;
+        }
+      }
       // 范围在快照内先解析成会话集合，再据此裁剪行数据。
       final sessionIds = _selectSessionIds(
         sessions,
         folderBySession,
         assistant,
       );
-      final records = await _selectSessionRecords(sessionIds);
       final tables = <String, List<Map<String, Object?>>>{};
       for (final table in database.allTables) {
         final actual = table.actualTableName;
@@ -210,21 +179,24 @@ class DatabaseBackupService implements BackupExporter {
         'session_id',
         sessionIds,
       );
-      final references = <String>{
-        ...await DriftMissionRepository(database).referencedAttachmentKeys(),
-        // 会话记录当前不引用附件；保留扫描点，未来外置后自动纳入闭包。
-        ..._referencedAttachmentKeys(records),
-      };
+      // 业务材料必须完整。会话开关仅影响选中会话单独引用的附件。
+      final references = await DriftMissionRepository(
+        database,
+      ).referencedAttachmentKeys();
+      final records = tables[recordTable]!;
       return _BackupSnapshot(
         tables: tables,
         sessions: [
           for (final session in sessions)
             if (sessionIds.contains(session.id)) session,
         ],
-        records: records,
         sessionTable: sessionTable,
         recordTable: recordTable,
-        references: references,
+        references: {
+          ...references,
+          if (assistant.includeAttachments)
+            ..._referencedAttachmentKeys(records),
+        },
         fingerprint: await schemaFingerprint(database),
         capturedAt: DateTime.now().toUtc(),
       );
@@ -248,11 +220,14 @@ class DatabaseBackupService implements BackupExporter {
     );
     final result = <String, Uint8List>{backupDatabaseEntry: databaseJson};
     final sessions = snapshot.sessions;
-    final records = [...snapshot.records];
     Uint8List? conversationsJson;
     if (scope.assistant.includeReadableLog) {
       // 可阅读的会话日志与 SQL 使用同一事务快照，只含选中会话。
-      records.sort((a, b) => a.sequence.compareTo(b.sequence));
+      final records =
+          snapshot.tables[snapshot.recordTable]!
+              .map(database.assistantSessionRecords.map)
+              .toList()
+            ..sort((a, b) => a.sequence.compareTo(b.sequence));
       final bySession = <String, List<Map<String, Object?>>>{};
       for (final record in records) {
         (bySession[record.sessionId] ??= []).add({
@@ -443,52 +418,20 @@ class DatabaseBackupService implements BackupExporter {
     Map<String, String> folderBySession,
     AssistantScope scope,
   ) {
-    switch (scope.mode) {
-      case AssistantScopeMode.all:
-        return {for (final session in sessions) session.id};
-      case AssistantScopeMode.sessions:
-        if (scope.sessionIds.isEmpty) {
-          return {for (final session in sessions) session.id};
-        }
-        return {
-          for (final session in sessions)
-            if (scope.sessionIds.contains(session.id)) session.id,
-        };
-      case AssistantScopeMode.range:
-        final from = scope.from?.toUtc().millisecondsSinceEpoch;
-        final to = scope.to?.toUtc().millisecondsSinceEpoch;
-        return {
-          for (final session in sessions)
-            if ((from == null || session.updatedAt >= from) &&
-                (to == null || session.updatedAt <= to))
-              session.id,
-        };
-      case AssistantScopeMode.folders:
-        // 未分组会话的文件夹值为 null，按空串匹配。
-        return {
-          for (final session in sessions)
-            if (scope.folders.contains(folderBySession[session.id] ?? ''))
-              session.id,
-        };
-    }
-  }
-
-  Future<List<AssistantSessionRecord>> _selectSessionRecords(
-    Set<String> sessionIds,
-  ) async {
-    if (sessionIds.isEmpty) return const [];
-    final result = <AssistantSessionRecord>[];
-    final list = sessionIds.toList();
-    for (var start = 0; start < list.length; start += _queryBatch) {
-      final chunk = list.sublist(
-        start,
-        math.min(start + _queryBatch, list.length),
-      );
-      final query = database.select(database.assistantSessionRecords)
-        ..where((table) => table.sessionId.isIn(chunk));
-      result.addAll(await query.get());
-    }
-    return result;
+    final from = scope.from?.millisecondsSinceEpoch;
+    final to = scope.to?.millisecondsSinceEpoch;
+    bool includes(AssistantSession session) => switch (scope.mode) {
+      AssistantScopeMode.all => true,
+      AssistantScopeMode.sessions =>
+        scope.sessionIds.isEmpty || scope.sessionIds.contains(session.id),
+      AssistantScopeMode.range =>
+        (from == null || session.updatedAt >= from) &&
+            (to == null || session.updatedAt <= to),
+      AssistantScopeMode.folders => scope.folders.contains(
+        folderBySession[session.id] ?? '',
+      ),
+    };
+    return {for (final session in sessions.where(includes)) session.id};
   }
 
   Future<List<Map<String, Object?>>> _selectRows(
@@ -530,10 +473,10 @@ class DatabaseBackupService implements BackupExporter {
     return true;
   }
 
-  Set<String> _referencedAttachmentKeys(List<AssistantSessionRecord> records) {
+  Set<String> _referencedAttachmentKeys(List<Map<String, Object?>> records) {
     final keys = <String>{};
     for (final record in records) {
-      final data = jsonDecode(record.data);
+      final data = jsonDecode(record['data'] as String);
       final key = data is Map ? data['attachment_storage_key'] : null;
       if (key is String && key.isNotEmpty) keys.add(key);
     }
@@ -567,7 +510,7 @@ class DatabaseBackupService implements BackupExporter {
         '- 未发送草稿、临时文件与通知元数据。\n'
         '- 开发工作区源码、环境变量与依赖缓存（只记录路径清单）。\n'
         '记忆的“彻底清除”只清除数据库记忆表、版本、派生行与含正文的记忆操作回执；本包中的原始会话日志、对话简报与其中的工具回执不改写，模型服务商日志与助手已生成回复也不追溯。\n'
-        '在应用的数据备份页选择 ZIP，核对范围并确认后可恢复全部业务数据；包内存在的本机资源会一并写回，未包含的类别保留目标设备当前值。\n'
+        '在应用的数据备份页选择 ZIP，核对范围并确认后可恢复全部业务数据；只写回勾选的本机资源，其余类别保留目标设备当前值。\n'
         '不含未发送草稿与缓存文件。\n';
   }
 
