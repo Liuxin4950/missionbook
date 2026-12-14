@@ -12,6 +12,12 @@ final class CowList<T> extends ListBase<T> {
     return CowList._(_items).._shared = true;
   }
 
+  /// 只读视图固定在当前底层列表，后续写入仍由首次写时复制隔离。
+  List<T> snapshot() {
+    _shared = true;
+    return UnmodifiableListView(_items);
+  }
+
   List<T> get _writable {
     if (_shared) {
       _items = List.of(_items);

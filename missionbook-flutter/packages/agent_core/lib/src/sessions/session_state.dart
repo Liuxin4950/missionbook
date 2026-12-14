@@ -56,17 +56,26 @@ final class SessionState {
   CowSet<String> _legacyContextIds = CowSet();
   Map<String, ToolOutput> get resolvedOutcomes => Map.unmodifiable(_resolved);
   bool hasRequestSpec(String id) => _requestSpecs.contains(id);
-  List<AgentMessage> get transcript => List.unmodifiable(_transcript);
+  List<AgentMessage> get transcript => _transcript.snapshot();
   int get transcriptLength => _transcript.length;
   String? get lastTranscriptMessageId =>
       _transcript.isEmpty ? null : _transcript.last.id;
-  List<AgentMessage> get contextMessages => List.unmodifiable(_context);
+  List<AgentMessage> get contextMessages => _context.snapshot();
   Map<String, ToolCallBlock> get pendingCalls => Map.unmodifiable(_pending);
   Set<String> get startedCallIds => Set.unmodifiable(_started);
   Set<String> get readOnlyCallIds => Set.unmodifiable(_startedReadOnly);
   Map<String, ToolResultMessage> get unknownOutcomes =>
       Map.unmodifiable(_unknown);
   bool get needsOutcomeResolution => _unknown.isNotEmpty;
+  ToolCallBlock? executedCall(String id) => _executedCalls[id];
+
+  /// 结果核对只追加通知，原工具消息保留未知状态。
+  (String, ToolOutput)? resolutionForNotice(String noticeId) {
+    final id = _resolvedNoticeCalls[noticeId];
+    final output = _resolved[id];
+    return id == null || output == null ? null : (id, output);
+  }
+
   AgentMessage? messageById(String id) => _knownMessages[id];
 
   void apply(SessionRecord record) {

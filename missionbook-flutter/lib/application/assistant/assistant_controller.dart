@@ -120,7 +120,7 @@ class AssistantOperation {
   String? targetTitle;
   List<MissionDetail> historyMissions = const [];
   List<MissionDetail> historyExcluded = const [];
-  int historySkippedCount = 0;
+  PreparedToolCall? _prepared;
   List<ScheduleConflict> planConflicts = const [];
   Map<String, MissionDetail> planOriginals = const {};
   Map<String, Object?>? planningBasis;
@@ -134,14 +134,10 @@ class AssistantOperation {
 }
 
 class _PendingAuthorization {
-  _PendingAuthorization(
-    this.prepared,
-    this.operation, {
-    this.proactive = false,
-  });
+  _PendingAuthorization(this.operation, {this.proactive = false});
 
-  final PreparedToolCall prepared;
   final AssistantOperation operation;
+  PreparedToolCall get prepared => operation._prepared!;
   final bool proactive;
   final completer = Completer<ToolDecision>();
   bool get decided => completer.isCompleted;
@@ -238,7 +234,8 @@ class AssistantController extends ChangeNotifier {
               web: web,
               appUsage: usage,
               analyze: analyzeOnDemand,
-              snapshot: (id) => _preparedCalls[id]?.snapshot ?? const {},
+              snapshot: (id) =>
+                  _operations[id]?._prepared?.snapshot ?? const {},
               userStatement: statement,
               userMessageId: () => lastMessage()?.id,
             )
@@ -285,7 +282,6 @@ class AssistantController extends ChangeNotifier {
   final _drafts = <String, _AssistantDraft>{};
   final _unsentDrafts = <String, List<_AssistantDraft>>{};
 
-  final _preparedCalls = <String, PreparedToolCall>{};
   final _pending = <String, _PendingAuthorization>{};
   final _operations = <String, AssistantOperation>{};
   final _proactiveInboxListenable = ValueNotifier<List<ProactiveInboxItem>>(
@@ -1163,12 +1159,14 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<String?> _restoreProactivePlan(ProactiveInboxItem item) async {
-    final sessionId = currentSessionId;
-    if (sessionId == null) {
+    final session = _sessions.active;
+    if (session == null) {
       return '会话尚未打开，无法还原草案';
     }
+    final sessionId = session.id;
     try {
       final prepared = await _prepareProactiveDraft(item, sessionId: sessionId);
+      if (_closed || _sessions.active != session) return '会话已切换，请重新打开草案';
       final callId = 'proactive-${const Uuid().v4()}';
       final operation = AssistantOperation(
         callId: callId,
@@ -1190,8 +1188,9 @@ class AssistantController extends ChangeNotifier {
           model: 'proactive',
         ),
       );
+      if (_closed || _sessions.active != session) return '会话已切换，请重新打开草案';
       _operationCoordinator.registerProactivePlan(prepared, operation);
-      _operationCoordinator._refreshOperations();
+      _notifyListeners();
       return null;
     } on ToolRejected catch (error) {
       return error.message;

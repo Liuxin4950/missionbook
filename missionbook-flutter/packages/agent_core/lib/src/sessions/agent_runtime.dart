@@ -717,6 +717,10 @@ final class AgentSession {
     });
   }
 
+  ToolCallBlock? executedCall(String id) => _state.executedCall(id);
+  (String, ToolOutput)? resolutionForNotice(String noticeId) =>
+      _state.resolutionForNotice(noticeId);
+
   AgentMessage? messageById(String messageId) => _state.messageById(messageId);
 
   Future<Map<String, Object?>> export() async {

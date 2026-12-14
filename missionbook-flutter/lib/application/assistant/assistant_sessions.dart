@@ -871,15 +871,20 @@ class _AssistantSessions {
     active = session;
     await _controller._applySummaryModel();
     await _controller._applyReasoningEffort();
-    _controller._preparedCalls.clear();
     _controller._pending.clear();
     _refreshSnapshot();
     _changes = session.changes.listen((_) => _refreshSnapshot());
     _events = session.events.listen((event) {
+      if (active != session || _controller._closed) return;
       if (event is ToolExecutionStarted) {
-        _controller._operationCoordinator._operationFor(event.call).status =
-            AssistantOperationStatus.running;
-        _controller._operationCoordinator._refreshOperations();
+        final operation = _controller._operationCoordinator._operationFor(
+          event.call,
+        );
+        if (operation.output != null) return;
+        operation
+          ..input = event.call.input
+          ..status = AssistantOperationStatus.running;
+        _controller._notifyListeners();
       }
     });
   }
@@ -900,7 +905,6 @@ class _AssistantSessions {
       pending.deny('会话已切换');
     }
     _controller._pending.clear();
-    _controller._preparedCalls.clear();
     final session = active;
     active = null;
     _transcript = const [];
@@ -925,7 +929,11 @@ class _AssistantSessions {
           session.lastTranscriptMessageId != previous.lastOrNull?.id;
       if (transcriptChanged) {
         _transcript = session.transcript;
-        _controller._operationCoordinator._refreshOperations();
+        _controller._operationCoordinator.appendMessages(
+          session,
+          _transcript.skip(previous.length),
+        );
+        if (session.modelRequestRunning) _controller._notifyListeners();
       }
     }
     if (session != null && session.modelRequestRunning) {

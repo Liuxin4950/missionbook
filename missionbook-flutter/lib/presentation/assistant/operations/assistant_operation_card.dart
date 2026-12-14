@@ -54,8 +54,8 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
   Widget build(BuildContext context) {
     final operation = widget.operation;
     final receiptCounts = _receipt?['counts'];
-    final skippedCount = operation.historySkippedCount > 0
-        ? operation.historySkippedCount
+    final skippedCount = operation.historyExcluded.isNotEmpty
+        ? operation.historyExcluded.length
         : receiptCounts is Map
         ? (receiptCounts['skipped'] as int? ?? 0)
         : 0;

@@ -214,7 +214,6 @@ extension _AssistantToolPreparation on AssistantTools {
           'targetTitle': goal.title,
           'historyMissions': eligible,
           'historyExcluded': excluded,
-          'historySkippedCount': excluded.length,
         },
       );
     }

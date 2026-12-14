@@ -4,7 +4,7 @@ class _AssistantOperations {
   _AssistantOperations(this._controller);
   final AssistantController _controller;
 
-  final _resolvingOutcomes = <String>{};
+  final _resolvingOutcomes = <AssistantOperation>{};
 
   bool _hasHistorySource(Map<String, Object?> input) {
     final statement = (input['statement'] as String?)?.trim() ?? '';
@@ -19,19 +19,21 @@ class _AssistantOperations {
 
   Future<void> resolveUnknownOutcome(String callId) async {
     final session = _controller._sessions._requireSession();
-    if (!_resolvingOutcomes.add(callId)) {
+    final operation = _controller._operations[callId];
+    if (operation == null ||
+        session.unknownOutcomes[callId] == null ||
+        !_resolvingOutcomes.add(operation)) {
       return;
     }
+    bool current() =>
+        _controller._sessions.active == session && !_controller._closed;
     try {
-      final operation = _controller._operations[callId];
-      if (operation == null || session.unknownOutcomes[callId] == null) {
-        return;
-      }
       final output = await _controller._tools.recoverOutcome(
         toolName: operation.toolName,
         idempotencyKey: '${session.id}:$callId',
         input: operation.input,
       );
+      if (!current()) return;
       if (output == null) {
         _controller._setError('暂时没有查到可确认的结果，请打开原任务或目标人工核对');
         return;
@@ -41,12 +43,15 @@ class _AssistantOperations {
         output,
         source: 'mission_book_recovery',
       );
+      if (!current()) return;
       _controller._sessions._errorMessage = null;
       _controller._sessions._refreshSnapshot();
     } catch (error) {
-      _controller._setError(userErrorMessage(error, fallback: '结果核对失败，请重试'));
+      if (current()) {
+        _controller._setError(userErrorMessage(error, fallback: '结果核对失败，请重试'));
+      }
     } finally {
-      _resolvingOutcomes.remove(callId);
+      _resolvingOutcomes.remove(operation);
     }
   }
 
@@ -224,25 +229,22 @@ class _AssistantOperations {
     AssistantOperation operation,
   ) {
     final callId = operation.callId;
-    _controller._preparedCalls[callId] = prepared;
+    _bindProposal(operation, prepared);
+    _controller._operations[callId] = operation;
     _controller._pending[callId] = _PendingAuthorization(
-      prepared,
       operation,
       proactive: true,
     );
-    _controller._operations[callId] = operation;
-    _bindProposal(operation, prepared);
   }
 
   void _bindProposal(AssistantOperation operation, PreparedToolCall prepared) {
     operation
+      .._prepared = prepared
       ..input = prepared.input
       ..targetTitle = prepared.snapshot['targetTitle'] as String?
       ..historyMissions =
           prepared.snapshot['historyMissions'] as List<MissionDetail>? ??
           const []
-      ..historySkippedCount =
-          prepared.snapshot['historySkippedCount'] as int? ?? 0
       ..historyExcluded =
           prepared.snapshot['historyExcluded'] as List<MissionDetail>? ??
           const []
@@ -263,7 +265,7 @@ class _AssistantOperations {
     final operation = pending.operation;
     final callId = operation.callId;
     final sessionId = _controller.currentSessionId;
-    ToolOutput? output;
+    late final ToolOutput output;
     try {
       final result = await _controller._tools.applyPreparedPlan(
         pending.prepared,
@@ -278,65 +280,35 @@ class _AssistantOperations {
             )
           : result.output;
     } on ToolRejected catch (error) {
-      operation
-        ..error = error.code
-        ..status = AssistantOperationStatus.failed;
-      await _appendProactiveResult(
-        sessionId,
-        callId,
-        error.message,
-        isError: true,
-        errorCode: error.code,
-      );
+      output = ToolOutput.failure(error.code, error.message);
     } catch (error) {
-      final message = userErrorMessage(error, fallback: '计划执行失败，请重试');
-      operation
-        ..error = message
-        ..status = AssistantOperationStatus.failed;
-      await _appendProactiveResult(sessionId, callId, message, isError: true);
-    }
-    if (output != null) {
-      operation
-        ..output = output.text
-        ..error = output.isError ? (output.errorCode ?? 'plan_failed') : null
-        ..status = output.isError
-            ? AssistantOperationStatus.failed
-            : AssistantOperationStatus.succeeded;
-      await _appendProactiveResult(
-        sessionId,
-        callId,
-        output.text,
-        isError: output.isError,
-        errorCode: output.errorCode,
+      output = ToolOutput.failure(
+        'plan_failed',
+        userErrorMessage(error, fallback: '计划执行失败，请重试'),
       );
     }
-    _controller._pending.remove(callId);
-    _refreshOperations();
-  }
-
-  Future<void> _appendProactiveResult(
-    String? sessionId,
-    String callId,
-    String text, {
-    required bool isError,
-    String? errorCode,
-  }) async {
-    if (sessionId == null) {
-      return;
+    if (sessionId != null) {
+      try {
+        await _controller._sessions.appendToolResultToSession(
+          sessionId,
+          ToolResultMessage(
+            toolCallId: callId,
+            toolName: 'planMissions',
+            text: output.text,
+            isError: output.isError,
+            errorCode: output.errorCode,
+          ),
+        );
+      } catch (error) {
+        debugPrint('主动计划结果写回失败：$error');
+      }
     }
-    try {
-      await _controller._sessions.appendToolResultToSession(
-        sessionId,
-        ToolResultMessage(
-          toolCallId: callId,
-          toolName: 'planMissions',
-          text: text,
-          isError: isError,
-          errorCode: errorCode,
-        ),
-      );
-    } catch (error) {
-      debugPrint('主动计划结果写回失败：$error');
+    if (_controller._pending[callId] == pending) {
+      _controller._pending.remove(callId);
+      if (operation.output == null) {
+        _finish(callId, output.text, output.isError, output.errorCode);
+      }
+      _controller._notifyListeners();
     }
   }
 
@@ -347,6 +319,7 @@ class _AssistantOperations {
     }
     pending.deny('用户取消了这份操作提案');
     if (pending.proactive) {
+      pending.operation._prepared = null;
       _controller._pending.remove(callId);
       unawaited(_controller._sessions.cancelProactiveTurn());
     }
@@ -407,6 +380,7 @@ class _AssistantOperations {
         )) {
       return const ToolDecision.allow();
     }
+    final session = _controller._sessions.active;
     final PreparedToolCall prepared;
     try {
       prepared = await _controller._tools.prepare(
@@ -418,7 +392,10 @@ class _AssistantOperations {
     } on ToolRejected catch (error) {
       return ToolDecision.deny(error.message, code: error.code);
     }
-    _controller._preparedCalls[call.id] = prepared;
+    cancellation.throwIfCancelled();
+    if (_controller._closed || session != _controller._sessions.active) {
+      return const ToolDecision.deny('会话已切换');
+    }
     final operation = _operationFor(call);
     _bindProposal(operation, prepared);
     final planOnly =
@@ -431,15 +408,17 @@ class _AssistantOperations {
       operation.status = AssistantOperationStatus.running;
       return ToolDecision.allowWithInput(prepared.input);
     }
-    final pending = _PendingAuthorization(prepared, operation);
+    final pending = _PendingAuthorization(operation);
     _controller._pending[call.id] = pending;
-    _refreshOperations();
+    _controller._notifyListeners();
     try {
       return await cancellation.wait(pending.completer.future);
     } finally {
-      _controller._pending.remove(call.id);
-      pending.deny('已取消');
-      _refreshOperations();
+      if (_controller._pending[call.id] == pending) {
+        _controller._pending.remove(call.id);
+        pending.deny('已取消');
+        _controller._notifyListeners();
+      }
     }
   }
 
@@ -448,7 +427,7 @@ class _AssistantOperations {
       _controller._pending[callId]?.completer.future;
 
   PreparedToolCall _resolveCall(String callId) {
-    final prepared = _controller._preparedCalls[callId];
+    final prepared = _controller._operations[callId]?._prepared;
     if (prepared == null) {
       throw StateError('找不到这次操作的固定提案');
     }
@@ -463,61 +442,51 @@ class _AssistantOperations {
         isWrite: _controller._tools.isWriteTool(call.name),
       );
 
-  void _refreshOperations() {
-    for (final message in _controller._sessions._transcript) {
+  /// 同一会话的日志只追加。首次进入重放全部，后续只处理新增调用、结果和核对通知。
+  void appendMessages(AgentSession session, Iterable<AgentMessage> messages) {
+    for (final message in messages) {
       if (message is AssistantMessage) {
         for (final call in message.toolCalls) {
-          final operation = _operationFor(call);
-          if (operation.output == null &&
-              !_controller._pending.containsKey(call.id)) {
-            operation.input =
-                _controller._sessions.active?.executedCalls[call.id]?.input ??
-                call.input;
-          }
+          _operationFor(session.executedCall(call.id) ?? call);
         }
       } else if (message is ToolResultMessage) {
-        final operation = _controller._operations[message.toolCallId];
-        if (operation == null) {
-          continue;
-        }
-        final resolved =
-            _controller._sessions.active?.resolvedOutcomes[message.toolCallId];
-        operation.output = resolved?.text ?? message.text;
-        operation.error =
-            resolved?.errorCode ??
-            (resolved == null ? message.errorCode : null);
-        var resultBlocked = false;
-        if (operation.error == null) {
-          try {
-            final decoded = jsonDecode(operation.output ?? '');
-            resultBlocked = decoded is Map && decoded['status'] == 'blocked';
-          } on FormatException {
-            // 结果不是 JSON，按普通文本处理。
-          }
-        }
-        operation.status = switch (operation.error) {
-          'outcome_unknown' => AssistantOperationStatus.unknown,
-          'permission_denied' => AssistantOperationStatus.cancelled,
-          'cancelled' => AssistantOperationStatus.cancelled,
-          null =>
-            ((resolved?.isError ?? message.isError) || resultBlocked)
-                ? AssistantOperationStatus.failed
-                : AssistantOperationStatus.succeeded,
-          _ => AssistantOperationStatus.failed,
-        };
+        _finish(
+          message.toolCallId,
+          message.text,
+          message.isError,
+          message.errorCode,
+        );
+      } else if (message is ContextMessage) {
+        final resolution = session.resolutionForNotice(message.id);
+        if (resolution == null) continue;
+        final (id, result) = resolution;
+        _finish(id, result.text, result.isError, result.errorCode);
       }
     }
-    for (final entry in _controller._pending.entries) {
-      if (entry.value.decided) {
-        continue;
-      }
-      final operation = _controller._operations[entry.key];
-      if (operation != null) {
-        operation
-          ..input = entry.value.prepared.input
-          ..status = AssistantOperationStatus.waitingConfirmation;
+  }
+
+  void _finish(String id, String text, bool isError, String? code) {
+    final operation = _controller._operations[id];
+    if (operation == null) return;
+    var blocked = false;
+    if (!isError && code == null) {
+      try {
+        final decoded = jsonDecode(text);
+        blocked = decoded is Map && decoded['status'] == 'blocked';
+      } on FormatException {
+        // 普通文本结果不含结构化状态。
       }
     }
-    _controller._notifyListeners();
+    operation
+      .._prepared = null
+      ..output = text
+      ..error = code
+      ..status = switch (code) {
+        'outcome_unknown' => AssistantOperationStatus.unknown,
+        'permission_denied' ||
+        'cancelled' => AssistantOperationStatus.cancelled,
+        null when !isError && !blocked => AssistantOperationStatus.succeeded,
+        _ => AssistantOperationStatus.failed,
+      };
   }
 }
