@@ -10,7 +10,7 @@ import '../../application/attachments/attachment_file_service.dart';
 import '../../application/backup/backup_service.dart';
 import '../local/app_database.dart';
 import '../local/database_schema_helpers.dart';
-import 'backup_archive.dart' hide developmentManifestEntry;
+
 import 'backup_archive_v3.dart';
 import 'backup_manifest.dart' hide backupManifestEntry;
 import 'development_archive_store.dart';
@@ -93,9 +93,7 @@ class DatabaseBackupRestorer implements BackupRestorer {
     }
     final prepared = pending.prepared;
     final archive = prepared.archive;
-    final legacy = preview.formatVersion == backupFormatVersion;
-    // v2 备份仍按全量替换：selection 由 preview.replaceable 决定。
-    final targets = legacy ? preview.replaceable : selection;
+    final targets = selection;
     final available = {for (final info in archive.sections) info.section};
     if (!available.containsAll(targets)) {
       throw StateError('所选分区不在本次备份中，请重新校验备份');
@@ -136,11 +134,8 @@ class DatabaseBackupRestorer implements BackupRestorer {
         committed = true;
         // 数据库已提交；本机资源与开发归档写回失败不能谎报“原数据已保留”。
         try {
-          await localResources?.apply(
-            archive.resourceFiles,
-            legacy ? null : targets,
-          );
-          if (!legacy && archive.developmentFiles.isNotEmpty) {
+          await localResources?.apply(archive.resourceFiles, targets);
+          if (archive.developmentFiles.isNotEmpty) {
             await developmentArchives.writeArchives(
               _developmentArchive(archive),
               archive.developmentFiles,

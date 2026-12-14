@@ -322,9 +322,7 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
       case 'onReceivedError':
         final message = (call.arguments as String?)?.trim() ?? '';
         setState(() {
-          _loadError = message.isEmpty
-              ? '页面加载失败，请确认本机 DSH 服务正在运行。'
-              : message;
+          _loadError = message.isEmpty ? '页面加载失败，请确认本机 DSH 服务正在运行。' : message;
         });
     }
     return null;
@@ -395,8 +393,7 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
       return _buildUnsupportedCard(
         context,
         title: '完整 DSH 官方界面',
-        description:
-            '当前平台暂不支持应用内嵌视图。本机 DSH 服务已在运行，你可以直接在系统浏览器中打开完整界面，或切回精简视图。',
+        description: '当前平台暂不支持应用内嵌视图。本机 DSH 服务已在运行，你可以直接在系统浏览器中打开完整界面，或切回精简视图。',
       );
     }
 

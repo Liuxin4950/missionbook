@@ -26,8 +26,6 @@ import '../detail/mission_detail_page.dart';
 import '../evidence/mission_evidence_section.dart';
 import '../../records/list/records_page.dart';
 
-/// 已 START 任务的独立执行页；离开页面不会停止或暂停真实执行。
-/// 结束报告与材料留在独立工作流中，旧自报独立页沿用原记录路由。
 class MissionExecutionPage extends StatefulWidget {
   const MissionExecutionPage({
     super.key,
@@ -46,10 +44,8 @@ class MissionExecutionPage extends StatefulWidget {
   State<MissionExecutionPage> createState() => _MissionExecutionPageState();
 }
 
-// 状态类只被本页 createState 创建；没有 GlobalKey 跨组件调用，保持私有。
 class _MissionExecutionPageState extends State<MissionExecutionPage>
     with WidgetsBindingObserver {
-  // 圆环和主要操作之间的基础留白。
   static const _executionRingGap = 40.0;
 
   late final MissionActionController _action;
@@ -90,17 +86,12 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
         (_action.detail.phase == MissionPhase.paused ||
             _action.detail.phase == MissionPhase.reportPending)) {
       _reportSequence = _action.detail.lastSequence;
-      _reportFocus = calculateExecutionTimes(
-        _action.detail.events,
-        widget.clock().toUtc(),
-        schedule: _action.detail.schedule,
-      ).focus;
+      _reportFocus = _focusAt(_action.detail);
     } else {
       _report = false;
     }
     _action.addListener(_changed);
     _changes = widget.service.changes.listen((_) {
-      // 自己提交时由 _run 重读；其它入口的变更同步界面，但不替旧报告换序号。
       if (!_action.busy && _action.pending == null) {
         unawaited(_refresh(acceptReportSequence: false));
       }
@@ -108,6 +99,24 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
     WidgetsBinding.instance.addObserver(this);
     _appVisible = isAppVisible(WidgetsBinding.instance.lifecycleState);
   }
+
+  Duration _focusAt(MissionDetail detail) => calculateExecutionTimes(
+    detail.events,
+    widget.clock().toUtc(),
+    schedule: detail.schedule,
+  ).focus;
+
+  Widget _choiceChip(
+    Key key,
+    String label,
+    bool selected,
+    VoidCallback select,
+  ) => ChoiceChip(
+    key: key,
+    label: Text(label),
+    selected: selected,
+    onSelected: _action.locked ? null : (_) => select(),
+  );
 
   void _changed() {
     if (mounted) {
@@ -133,8 +142,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
       _timer = null;
       return;
     }
-    // 已有刷新器就沿用，避免频繁重读或依赖更新把下一秒不断推迟。
-    // Timer 只要求重新绘制；Focus 始终从已保存时间线重新算，后台也不丢时长。
     _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && !_report) setState(() {});
     });
@@ -146,7 +153,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
     _appVisible = isAppVisible(state);
     _configureTimer();
     if (_appVisible) {
-      // 从隐藏恢复成 inactive 时也先追上时钟，不依赖用户再点一下窗口。
       setState(() {});
       if ((!wasVisible || state == AppLifecycleState.resumed) &&
           _action.pending == null) {
@@ -187,7 +193,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
       return;
     }
     _navigating = true;
-    // 结束后本执行页就地变成记录工作区，返回不再回到执行视图。
     openDetailPane<void>(
       context,
       label: '执行记录',
@@ -225,11 +230,7 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
     if (_action.detail.phase == MissionPhase.reportPending) {
       // 自动停止只冻结计时；已有报告草稿保留，STOP 不改变用户的报告意图。
       _reportSequence = _action.detail.lastSequence;
-      _reportFocus = calculateExecutionTimes(
-        _action.detail.events,
-        widget.clock().toUtc(),
-        schedule: _action.detail.schedule,
-      ).focus;
+      _reportFocus = _focusAt(_action.detail);
       _report = true;
       _extend = false;
       setState(() {});
@@ -248,11 +249,7 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
     } else if (_report) {
       if (_action.detail.phase == MissionPhase.paused && acceptReportSequence) {
         _reportSequence = _action.detail.lastSequence;
-        _reportFocus = calculateExecutionTimes(
-          _action.detail.events,
-          widget.clock().toUtc(),
-          schedule: _action.detail.schedule,
-        ).focus;
+        _reportFocus = _focusAt(_action.detail);
       } else if (_action.detail.lastSequence != _reportSequence) {
         // 报告草稿仍保留，但不能用旧报告结束已经恢复的任务。
         _action.stale = true;
@@ -291,7 +288,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
             VerificationPolicy.selfReport) {
       _showRecord();
     } else if (_action.detail.events.last.type == ExecutionEventType.end) {
-      // END 后在同一工作区接材料，不再多跳一页；计时已由 END 冻结。
       _report = false;
     } else if (openReport && _action.detail.phase == MissionPhase.paused) {
       _beginReport();
@@ -303,11 +299,7 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
     setState(() {
       _report = true;
       _reportSequence = _action.detail.lastSequence;
-      _reportFocus = calculateExecutionTimes(
-        _action.detail.events,
-        widget.clock().toUtc(),
-        schedule: _action.detail.schedule,
-      ).focus;
+      _reportFocus = _focusAt(_action.detail);
       _extend = false;
     });
   }
@@ -381,7 +373,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
           ? _failureReason.text
           : null,
     );
-    // 固定为打开报告时看到的序号；其它入口恢复后，旧报告必须被仓储拒绝。
     unawaited(
       _run(
         ExecutionCommand(
@@ -416,7 +407,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
     child: LayoutBuilder(builder: _buildWorkspace),
   );
 
-  /// 本任务的 ready recover 项以非阻塞横幅呈现；点击按钮复用主动待办打开链路。
   Widget _proactiveBanner(BuildContext context) {
     final controller = AssistantScope.maybeOf(context)?.controller;
     if (controller == null) return const SizedBox.shrink();
@@ -502,7 +492,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
   }) => openProactiveInboxUi(context, item.id, quickReply: quickReply);
 
   Widget _buildWorkspace(BuildContext context, BoxConstraints viewport) {
-    // 高屏只增加少量呼吸空间；小窗或键盘展开时收回，避免标题、圆环和控制区被拉散。
     final breathingSpace =
         (viewport.maxHeight - MediaQuery.viewInsetsOf(context).bottom - 680)
             .clamp(0.0, 120.0);
@@ -513,7 +502,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
       schedule: detail.schedule,
     );
     final original = detail.schedule.plannedDurationMinutes;
-    // 当前预算 = 原计划 + 已增加额度；口径统一走领域时间规则，页面不再手写加法。
     final budget = currentBudget(times, original).inMinutes;
     final theme = Theme.of(context);
     if (!_report &&
@@ -562,7 +550,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
                 ),
                 const SizedBox(height: AppMetrics.spaceMd),
                 Text(
-                  // 是否报告完成的判定口径统一走 MissionDetail 的派生属性。
                   detail.endReportedCompleted
                       ? '执行已结束 · 用户报告已完成'
                       : '执行已结束 · 用户报告未完成',
@@ -633,7 +620,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
             primary: FilledButton(
               key: const Key('report-confirm'),
               onPressed: canAct ? _confirmReport : null,
-              // 按钮只表达动作；“取消后保持暂停”的解释留在正文，避免双按钮挤成多行。
               child: const Text('确认结束', textAlign: TextAlign.center),
             ),
             secondary: OutlinedButton(
@@ -732,25 +718,17 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
             spacing: AppMetrics.spaceMd,
             runSpacing: AppMetrics.spaceMd,
             children: [
-              ChoiceChip(
-                key: const Key('report-completed'),
-                label: const Text('已完成'),
-                selected: _result == UserReportedResult.completed,
-                onSelected: _action.locked
-                    ? null
-                    : (_) => setState(
-                        () => _result = UserReportedResult.completed,
-                      ),
+              _choiceChip(
+                const Key('report-completed'),
+                '已完成',
+                _result == UserReportedResult.completed,
+                () => setState(() => _result = UserReportedResult.completed),
               ),
-              ChoiceChip(
-                key: const Key('report-not-completed'),
-                label: const Text('未完成'),
-                selected: _result == UserReportedResult.notCompleted,
-                onSelected: _action.locked
-                    ? null
-                    : (_) => setState(
-                        () => _result = UserReportedResult.notCompleted,
-                      ),
+              _choiceChip(
+                const Key('report-not-completed'),
+                '未完成',
+                _result == UserReportedResult.notCompleted,
+                () => setState(() => _result = UserReportedResult.notCompleted),
               ),
             ],
           ),
@@ -800,21 +778,17 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
               spacing: AppMetrics.spaceMd,
               runSpacing: AppMetrics.spaceSm,
               children: [
-                ChoiceChip(
-                  key: const Key('report-evidence-skip'),
-                  label: const Text('不交材料，直接结束'),
-                  selected: !_submitOptionalEvidence,
-                  onSelected: _action.locked
-                      ? null
-                      : (_) => setState(() => _submitOptionalEvidence = false),
+                _choiceChip(
+                  const Key('report-evidence-skip'),
+                  '不交材料，直接结束',
+                  !_submitOptionalEvidence,
+                  () => setState(() => _submitOptionalEvidence = false),
                 ),
-                ChoiceChip(
-                  key: const Key('report-evidence-submit'),
-                  label: const Text('提交文本或图片'),
-                  selected: _submitOptionalEvidence,
-                  onSelected: _action.locked
-                      ? null
-                      : (_) => setState(() => _submitOptionalEvidence = true),
+                _choiceChip(
+                  const Key('report-evidence-submit'),
+                  '提交文本或图片',
+                  _submitOptionalEvidence,
+                  () => setState(() => _submitOptionalEvidence = true),
                 ),
               ],
             ),
@@ -978,7 +952,6 @@ class _MissionExecutionPageState extends State<MissionExecutionPage>
                 ),
                 expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 摘要可以收起，展开后保留完整目标，长文本不会丢失。
                   Text(detail.executionPlan.objective),
                   for (var i = 0; i < detail.executionPlan.steps.length; i++)
                     Padding(

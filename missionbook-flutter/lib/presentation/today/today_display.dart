@@ -5,30 +5,21 @@ import '../../domain/entities/mission_entities.dart';
 import '../../domain/entities/execution_entities.dart';
 import '../missions/shared/mission_display_widgets.dart';
 
-// 今天页专用的显示工具。不依赖 Flutter，不访问数据库。
-// 页面通过这里取得日期文字；一次查询成功后通过 groupMissionsForDisplay 整理整份结果。
 const _weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
-/// 取得默认排期时区中的当前时间，供默认日期和“回到今天”使用。
 DateTime todayInScheduleTimeZone() =>
     tz.TZDateTime.now(tz.getLocation(defaultScheduleTimeZone));
 
-/// 将所选日历日期转换为查询和新建表单共用的 YYYY-MM-DD 日期键。
 String scheduleDateKey(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-'
     '${date.month.toString().padLeft(2, '0')}-'
     '${date.day.toString().padLeft(2, '0')}';
 
-/// 将所选日历日期转换为页头的月日和星期文字。
 String scheduleDateLabel(DateTime date) =>
     '${date.month}月${date.day}日 · ${_weekdays[date.weekday - 1]}';
 
-/// 窄屏页头只保留月日；所选星期的完整信息仍在下方周日期栏显示。
 String scheduleDateLabelCompact(DateTime date) => '${date.month}月${date.day}日';
 
-/// 为业务查询结果准备显示文字；自选任务先放未开始，再放执行中、待补和已结束。
-///
-/// 由 TodayPage._loadMissions 在查询成功后调用一次；不查询或写入数据库。
 TodayMissionGroups groupMissionsForDisplay(
   List<ScheduledMission> missions, {
   DateTime? now,
@@ -46,7 +37,6 @@ TodayMissionGroups groupMissionsForDisplay(
     } else if (item.isFixed) {
       fixed.add(item);
     } else {
-      // 只调整显示顺序，同阶段仍沿用仓储的创建顺序；不把排序写成业务状态。
       switch (item.phase) {
         case MissionPhase.notStarted:
           flexible.add(item);
@@ -74,12 +64,10 @@ TodayMissionGroups groupMissionsForDisplay(
   );
 }
 
-// 一项任务的展示文字集中在这里准备。Widget 只读取字段，不重复转换。
 TodayMissionItem _missionItem(ScheduledMission item, DateTime? now) {
   final schedule = item.schedule;
   final isFixed = schedule.timePolicy == TimePolicy.fixed;
   final isCancelled = item.mission.cancelledAt != null;
-  // 状态与计划时长分开，行内可分别用主文字色和次级说明色呈现。
   final String? statusLabel = isCancelled
       ? '已取消'
       : missionAttention(item.phase, schedule, now ?? DateTime.now()) ==
@@ -125,8 +113,6 @@ TodayMissionItem _missionItem(ScheduledMission item, DateTime? now) {
   );
 }
 
-/// 今天页整理后的三个显示分区，不拥有数据库或页面交互。
-// 页面只保存整理后的这一份结果。三个区域共用同一批数据，没有额外查询。
 class TodayMissionGroups {
   const TodayMissionGroups({
     required this.fixed,
@@ -158,8 +144,6 @@ class TodayNextAction {
   final MissionDetail detail;
 }
 
-/// 只把未出现在所选日期内的待补材料提升为直达入口。
-/// 所选日期的任务及阶段已经在日程行中呈现，不重复复制到另一张卡片。
 TodayNextAction? selectTodayNextAction(
   TodayMissionGroups missions,
   List<MissionDetail> pendingEvidence,
@@ -179,8 +163,6 @@ TodayNextAction? selectTodayNextAction(
   );
 }
 
-/// 一项任务的显示投影，不替代业务事实，也不写回数据库。
-// id 用于稳定的列表 Key，也在点击任务时传给详情查询入口。
 class TodayMissionItem {
   const TodayMissionItem({
     this.schedule,
@@ -211,7 +193,6 @@ class TodayMissionItem {
   final int plannedDurationMinutes;
   final String plannedDurationLabel;
 
-  /// 真实阶段或待处理提示；未开始的普通任务没有状态前缀。
   final String? statusLabel;
   final String durationLabel;
   final String? timeZoneLabel;
@@ -226,8 +207,6 @@ DateTime? plannedTimeSlotEnd(TodayMissionItem item) {
       : fixedTimeSlotEnd(start, item.plannedDurationMinutes, item.events);
 }
 
-/// 固定日程用起止时刻呈现计划区间；跨日时明确标注结束日期。
-/// 时长和已提交 EXTEND 都来自同一排期时间规则，不读取本地系统时区。
 String scheduleTimeRangeLabel(TodayMissionItem item) {
   final start = item.fixedStartAt;
   final end = plannedTimeSlotEnd(item);
@@ -255,8 +234,6 @@ String scheduleTimeRangeLabel(TodayMissionItem item) {
   return '${clock(localStart)}–$endLabel';
 }
 
-/// 一行日程显示的状态值：未开始固定任务显示计划时段状态，有执行事实后优先真实阶段。
-///
 /// 计划时段与执行阶段是两件事：STOP 后的待确认、已结束都不会显示成“执行中”。
 String scheduleRowStatus(TodayMissionItem item, DateTime now) {
   if (item.phase != MissionPhase.notStarted) {
@@ -271,15 +248,12 @@ String scheduleRowStatus(TodayMissionItem item, DateTime now) {
   return '待到时';
 }
 
-/// 当前计划时段剩余分钟，向上取整；不在当前时段时为 0。
 int plannedTimeSlotRemainingMinutes(TodayMissionItem item, DateTime now) {
   final end = plannedTimeSlotEnd(item);
   if (end == null || !isInPlannedTimeSlot(item, now)) return 0;
   return (end.difference(now).inMilliseconds / 60000).ceil();
 }
 
-/// 当前是否处于固定时间段（含明确加时）。仅用于视觉强调。
-/// 不表示用户已开始执行，也不生成执行、完成或取消事实。
 bool isInPlannedTimeSlot(TodayMissionItem item, DateTime now) {
   final start = item.fixedStartAt;
   if (!item.isFixed || item.isCancelled || start == null) return false;
@@ -287,7 +261,6 @@ bool isInPlannedTimeSlot(TodayMissionItem item, DateTime now) {
   return !now.isBefore(start) && now.isBefore(end);
 }
 
-/// 一条任务自身计划时段的经过比例，供与卡片等高的轨道段使用。
 double plannedTimeSlotProgress(TodayMissionItem item, DateTime now) {
   final start = item.fixedStartAt;
   if (!item.isFixed ||
@@ -299,8 +272,6 @@ double plannedTimeSlotProgress(TodayMissionItem item, DateTime now) {
   return timelineSegmentProgress(start, plannedTimeSlotEnd(item)!, now);
 }
 
-/// 将真实时刻投影到两个相邻开始节点之间；节点间距仍沿用紧凑排版。
-/// 同一时刻的多个节点一起到达，不进行除零运算。
 double timelineSegmentProgress(DateTime start, DateTime end, DateTime now) {
   if (now.isBefore(start)) return 0;
   if (!now.isBefore(end)) return 1;
@@ -309,8 +280,6 @@ double timelineSegmentProgress(DateTime start, DateTime end, DateTime now) {
   return now.difference(start).inMicroseconds / interval;
 }
 
-/// 首页展示当前时段（否则下一项）附近的连续窗口，保留一项前情。
-/// 列表已按开始时间排序；全部结束时展示末尾，空列表直接返回。
 List<TodayMissionItem> schedulePreview(
   List<TodayMissionItem> items,
   DateTime now, {

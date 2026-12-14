@@ -10,6 +10,13 @@ import 'package:mission_book/presentation/assistant/chat/development_transcript.
 import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
 
 class _ComposerController extends DevelopmentModeController {
+  _ComposerController({List<String>? efforts})
+    : _efforts = efforts ?? const ['low', 'max'],
+      _effort = ReasoningEffort.values.byName((efforts ?? const ['low']).first);
+
+  final List<String> _efforts;
+  ReasoningEffort _effort;
+
   @override
   bool get connected => true;
   @override
@@ -18,6 +25,16 @@ class _ComposerController extends DevelopmentModeController {
   bool syncingModels = false;
   @override
   String get modelDisplayName => '窄屏开发模型';
+  @override
+  List<String> get offeredReasoningEfforts => _efforts;
+  @override
+  String? get selectedReasoningEffort => _effort.name;
+  @override
+  Future<void> selectReasoningEffort(String effort) async {
+    _effort = ReasoningEffort.values.byName(effort);
+    notifyListeners();
+  }
+
   @override
   List<({String value, String name, String? description})>
   get permissionOptions => const [
@@ -79,28 +96,17 @@ void main() {
     addTearDown(input.dispose);
     addTearDown(focus.dispose);
     var picks = 0;
-    var selected = ReasoningEffort.low;
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
         home: Scaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) => DevelopmentComposer(
-              controller: controller,
-              input: input,
-              focusNode: focus,
-              onSend: () async {},
-              onStop: () {},
-              onOpenSettings: () {},
-              onPickModel: () => picks++,
-              reasoningEfforts: const [
-                ReasoningEffort.low,
-                ReasoningEffort.max,
-              ],
-              reasoningEffort: selected,
-              onSelectReasoningEffort: (value) =>
-                  setState(() => selected = value),
-            ),
+          body: DevelopmentComposer(
+            controller: controller,
+            input: input,
+            focusNode: focus,
+            onSend: () async {},
+            onStop: () {},
+            onOpenSettings: () => picks++,
           ),
         ),
       ),
@@ -129,14 +135,14 @@ void main() {
     await tester.tapAt(const Offset(8, 380));
     await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNothing);
-    expect(selected, ReasoningEffort.low);
+    expect(controller.selectedReasoningEffort, 'low');
 
     // 拖动滑杆到末端并松手，只提交一次并回显。
     await tester.tap(control);
     await tester.pumpAndSettle();
     await tester.drag(find.byType(Slider), const Offset(300, 0));
     await tester.pumpAndSettle();
-    expect(selected, ReasoningEffort.max);
+    expect(controller.selectedReasoningEffort, 'max');
     expect(find.byType(Slider), findsNothing);
     expect(
       find.descendant(
@@ -231,7 +237,7 @@ void main() {
   });
 
   testWidgets('开发模型只提供一个档位时直接打开模型目录', (tester) async {
-    final controller = _ComposerController();
+    final controller = _ComposerController(efforts: const ['max']);
     final input = TextEditingController(text: '测试');
     final focus = FocusNode();
     addTearDown(controller.dispose);
@@ -248,11 +254,7 @@ void main() {
             focusNode: focus,
             onSend: () async {},
             onStop: () {},
-            onOpenSettings: () {},
-            onPickModel: () => picks++,
-            reasoningEfforts: const [ReasoningEffort.max],
-            reasoningEffort: ReasoningEffort.max,
-            onSelectReasoningEffort: (_) {},
+            onOpenSettings: () => picks++,
           ),
         ),
       ),

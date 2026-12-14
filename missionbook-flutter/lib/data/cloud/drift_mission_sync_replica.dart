@@ -177,17 +177,23 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
         } else if (original.mission.cancelledAt == null) {
           await _repository.edit(
             original: original,
-            title: task.title,
-            objective: task.objective,
-            schedule: schedule,
-            content: ExecutionPlanContent(steps: task.steps, notes: task.notes),
-            verificationPolicy: task.verificationPolicy,
-            verificationCriteria: task.verificationCriteria,
-            description: task.description,
-            why: task.why,
-            location: task.location,
-            updateContext: true,
-            updateLocation: true,
+            input: MissionEditInput(
+              title: task.title,
+              objective: task.objective,
+              scheduledDate: task.scheduledDate,
+              plannedDurationMinutes: task.plannedDurationMinutes,
+              timePolicy: TimePolicy.flexible,
+              content: ExecutionPlanContent(
+                steps: task.steps,
+                notes: task.notes,
+              ),
+              verificationPolicy: task.verificationPolicy,
+              verificationCriteria: _textValue(task.verificationCriteria),
+              description: _textValue(task.description),
+              location: _textValue(task.location),
+              why: _textValue(task.why),
+              operationId: 'sync:$id:${snapshot.revision}',
+            ),
           );
         }
         if (task.cancelledAt case final cancelled?) {
@@ -217,6 +223,12 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
 
   static DateTime _utc(int millis) =>
       DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+
+  /// 同步任务的可空文本：trim 后为空按清空处理，否则写入具体值。
+  static EditValue<String> _textValue(String? value) {
+    final text = value?.trim() ?? '';
+    return text.isEmpty ? const ClearValue<String>() : SetValue<String>(text);
+  }
 
   static MissionSyncBaseline _baseline(RemoteMissionSnapshot snapshot) =>
       (revision: snapshot.revision, fingerprint: snapshot.fingerprint);

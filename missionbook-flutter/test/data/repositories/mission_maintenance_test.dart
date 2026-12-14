@@ -301,11 +301,13 @@ void main() {
     expect(archives.single['user_execution_reports'], hasLength(1));
     await service.edit(
       original: d,
-      title: d.mission.title,
-      objective: d.executionPlan.objective,
-      scheduledDate: '2026-11-05',
-      plannedDurationMinutes: 25,
-      timePolicy: TimePolicy.flexible,
+      input: MissionEditInput(
+        title: d.mission.title,
+        objective: d.executionPlan.objective,
+        scheduledDate: '2026-11-05',
+        plannedDurationMinutes: 25,
+        timePolicy: TimePolicy.flexible,
+      ),
     );
     final edited = (await repo.findDetail(id))!;
     expect(edited.schedule.scheduledDate, '2026-11-05');

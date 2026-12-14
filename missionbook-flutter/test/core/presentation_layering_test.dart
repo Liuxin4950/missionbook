@@ -23,19 +23,9 @@ void main() {
     expect(offenders, isEmpty);
   });
 
-  test('application 不依赖 presentation，data 出口仅保留已登记的五处迁移例外', () {
-    const facadeExports = <String, String>{
-      'lib/application/platform/assistant_attachment_picker.dart':
-          'lib/data/assistant/assistant_attachment_picker.dart',
-      'lib/application/platform/backup_file_picker.dart':
-          'lib/data/backup/backup_file_picker.dart',
-      'lib/application/platform/speech_model_store.dart':
-          'lib/data/speech/speech_model_store.dart',
-      'lib/application/platform/today_widget_appearance.dart':
-          'lib/data/settings/today_widget_appearance.dart',
-      'lib/application/platform/usage_widget_appearance.dart':
-          'lib/data/settings/usage_widget_appearance.dart',
-    };
+  test('application 不依赖 presentation，也不依赖或转导出 data', () {
+    // 1.0 起 application → data 的五个转导出例外全部消除，集合必须为空。
+    const facadeExports = <String, String>{};
     final foundFacadeExports = <String>{};
     final offenders = <String>[];
 
@@ -57,8 +47,9 @@ void main() {
       }
     }
 
+    expect(facadeExports, isEmpty);
     expect(offenders, isEmpty);
-    expect(foundFacadeExports, facadeExports.keys.toSet());
+    expect(foundFacadeExports, isEmpty);
   });
 
   test('data 不依赖 presentation 或 UI theme', () {

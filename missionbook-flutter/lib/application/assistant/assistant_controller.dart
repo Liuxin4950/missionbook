@@ -92,7 +92,6 @@ enum AssistantOperationStatus {
   unknown,
 }
 
-/// 打开持久化主动待办的结果。
 enum ProactiveOpenStatus { opened, blocked, degraded, missing }
 
 class ProactiveOpenResult {
@@ -131,7 +130,11 @@ class AssistantOperation {
 }
 
 class _PendingAuthorization {
-  _PendingAuthorization(this.prepared, this.operation, {this.proactive = false});
+  _PendingAuthorization(
+    this.prepared,
+    this.operation, {
+    this.proactive = false,
+  });
 
   final PreparedToolCall prepared;
   final AssistantOperation operation;
@@ -140,7 +143,6 @@ class _PendingAuthorization {
   bool decided = false;
 }
 
-/// App 级助手控制器：页面只读取快照，运行和会话生命周期长于页面。
 class AssistantController extends ChangeNotifier {
   late final _sessions = _AssistantSessions(this);
   late final _config = _AssistantConfiguration(this);
@@ -153,13 +155,16 @@ class AssistantController extends ChangeNotifier {
       _resumeWatchdog?.cancel();
       _resumeWatchdog = null;
     }
-    if (!_closed) notifyListeners();
+    if (!_closed) {
+      notifyListeners();
+    }
   }
 
-  /// 流式快照不触发整页重建；通知器可只让生成中的区域刷新。
   void _publishActivity(SessionActivity activity) {
     _activity = activity;
-    if (!_closed) liveActivity.value = activity;
+    if (!_closed) {
+      liveActivity.value = activity;
+    }
   }
 
   AssistantController({
@@ -240,7 +245,9 @@ class AssistantController extends ChangeNotifier {
           now: _clock(),
           timeZone: planningTimeZone,
         );
-        if (!_closed) _notifyListeners();
+        if (!_closed) {
+          _notifyListeners();
+        }
       },
     );
   }
@@ -256,11 +263,8 @@ class AssistantController extends ChangeNotifier {
   final ProactiveInboxStore? _proactiveInboxStore;
   final ProactiveDeliveryPolicy? _proactivePolicy;
 
-  /// 主动提醒投递策略；未装配时为 null，调用方自行降级。
   ProactiveDeliveryPolicy? get proactivePolicy => _proactivePolicy;
-  List<Map<String, Object?>> _lastMemoryInjection = const [];
   List<Map<String, Object?>> get lastMemoryInjection => _lastMemoryInjection;
-  String? _memoryWarning;
   String? get memoryWarning => _memoryWarning;
   final AgentConfiguration? _baseConfiguration;
   final Map<String, AgentModel> _modelOverrides;
@@ -268,14 +272,58 @@ class AssistantController extends ChangeNotifier {
   late final AssistantTools _tools;
 
   AgentRuntime? _runtime;
-  AgentSession? _session;
-  StreamSubscription<void>? _changes;
-  StreamSubscription<AgentEvent>? _events;
+
+  final _facts = _AssistantSessionFacts();
+
+  AgentSession? get _session => _facts.session;
+  List<AgentMessage> get _transcript => _facts.transcript;
+  List<AssistantConversationSummary> get _conversations => _facts.conversations;
+  SessionActivity get _activity => _facts.activity;
+  set _activity(SessionActivity value) => _facts.activity = value;
+  AssistantReference? get _reference => _facts.reference;
+  String? get _folderName => _facts.folderName;
+  String? get _unavailableReference => _facts.unavailableReference;
+  String? get _errorMessage => _facts.errorMessage;
+  set _errorMessage(String? value) => _facts.errorMessage = value;
+  String? get _lastUserInput => _facts.lastUserInput;
+  set _pendingProactiveDraft(String? value) =>
+      _facts.pendingProactiveDraft = value;
+  List<ScheduledMission>? get _localSchedule => _facts.localSchedule;
+  set _localSchedule(List<ScheduledMission>? value) =>
+      _facts.localSchedule = value;
+  String? get _localScheduleDate => _facts.localScheduleDate;
+  set _localScheduleDate(String? value) => _facts.localScheduleDate = value;
+  bool get _sending => _facts.sending;
+  set _sending(bool value) => _facts.sending = value;
+  bool get _sendCancelled => _facts.sendCancelled;
+  set _sendCancelled(bool value) => _facts.sendCancelled = value;
+  bool get _confirmExternalWrites => _facts.confirmExternalWrites;
+  set _confirmExternalWrites(bool value) =>
+      _facts.confirmExternalWrites = value;
+  bool get _changingConversation => _facts.changingConversation;
+  bool get _connectionInterrupted => _facts.connectionInterrupted;
+  set _connectionInterrupted(bool value) =>
+      _facts.connectionInterrupted = value;
+  StreamSubscription<void>? get _changes => _facts.changes;
+  StreamSubscription<AgentEvent>? get _events => _facts.events;
+  List<Map<String, Object?>> get _lastMemoryInjection =>
+      _facts.lastMemoryInjection;
+  String? get _memoryWarning => _facts.memoryWarning;
+  Map<String?, String> get _drafts => _facts.drafts;
+  Map<String?, List<AssistantAttachment>> get _attachmentDrafts =>
+      _facts.attachmentDrafts;
+  Map<String, List<AssistantUnsentDraft>> get _unsentDrafts =>
+      _facts.unsentDrafts;
+  bool get _draftNotificationPending => _facts.draftNotificationPending;
+  set _draftNotificationPending(bool value) =>
+      _facts.draftNotificationPending = value;
+
   final _preparedCalls = <String, PreparedToolCall>{};
   final _pending = <String, _PendingAuthorization>{};
   final _operations = <String, AssistantOperation>{};
-  final _proactiveInboxListenable =
-      ValueNotifier<List<ProactiveInboxItem>>(const []);
+  final _proactiveInboxListenable = ValueNotifier<List<ProactiveInboxItem>>(
+    const [],
+  );
   // ignore: cancel_subscriptions
   StreamSubscription<void>? _proactiveInboxChanges;
   bool _proactiveInboxSubscribed = false;
@@ -288,21 +336,9 @@ class AssistantController extends ChangeNotifier {
   AssistantSettings _settings = AssistantSettings(
     catalog: ProviderCatalog.defaults(),
   );
-  List<AssistantConversationSummary> _conversations = const [];
-  List<AgentMessage> _transcript = const [];
-  SessionActivity _activity = _idleActivity;
-  List<ScheduledMission>? _localSchedule;
-  String? _localScheduleDate;
-  AssistantReference? _reference;
-  String? _folderName;
 
-  /// 当前规划会话或空白草稿所属的自定义目录。
   String? get currentFolderName => _folderName;
-  String? _unavailableReference;
   String? get unavailableReference => _unavailableReference;
-  String? _errorMessage;
-  String? _lastUserInput;
-  String? _pendingProactiveDraft;
   static const _idleActivity = SessionActivity(
     isRunning: false,
     text: '',
@@ -310,48 +346,54 @@ class AssistantController extends ChangeNotifier {
     attempt: 0,
   );
 
-  /// 模型逐 token 推送的正文/思考只更新这里；正在生成的区域单独订阅，
-  /// 页面其余部分只在结构变化时重建，避免整页按帧重建。
   final liveActivity = ValueNotifier<SessionActivity>(_idleActivity);
-  final _unsentDrafts = <String, List<AssistantUnsentDraft>>{};
+
   List<AssistantUnsentDraft> get unsentDrafts =>
       List.unmodifiable(_unsentDrafts[draftKey] ?? const []);
   void retainUnsentDraft(String key, AssistantUnsentDraft draft) {
-    if (!_acceptsDraft(key)) return;
+    if (!_acceptsDraft(key)) {
+      return;
+    }
     (_unsentDrafts[key] ??= []).add(draft);
     _notifyListeners();
   }
 
   AssistantUnsentDraft? takeUnsentDraft() {
     final drafts = _unsentDrafts[draftKey];
-    if (drafts == null || drafts.isEmpty) return null;
+    if (drafts == null || drafts.isEmpty) {
+      return null;
+    }
     final draft = drafts.removeAt(0);
-    if (drafts.isEmpty) _unsentDrafts.remove(draftKey);
+    if (drafts.isEmpty) {
+      _unsentDrafts.remove(draftKey);
+    }
     _notifyListeners();
     return draft;
   }
 
-  /// 各窗口观察同一份草稿，合并同一调用内的文字和附件更新。
   final draftChanges = ValueNotifier<int>(0);
-  bool _draftNotificationPending = false;
 
   void _notifyDraftChanged() {
-    if (_draftNotificationPending || _closed) return;
+    if (_draftNotificationPending || _closed) {
+      return;
+    }
     _draftNotificationPending = true;
     scheduleMicrotask(() {
       _draftNotificationPending = false;
-      if (!_closed) draftChanges.value++;
+      if (!_closed) {
+        draftChanges.value++;
+      }
     });
   }
 
-  final _drafts = <String?, String>{};
-  final _attachmentDrafts = <String?, List<AssistantAttachment>>{};
   List<AssistantAttachment> attachmentsFor(String? id) =>
       List.unmodifiable(_attachmentDrafts[id ?? draftKey] ?? const []);
   void saveAttachments(String? id, List<AssistantAttachment> attachments) {
     final key = id ?? draftKey;
     if (attachments.isEmpty) {
-      if (_attachmentDrafts.remove(key) != null) _notifyDraftChanged();
+      if (_attachmentDrafts.remove(key) != null) {
+        _notifyDraftChanged();
+      }
     } else if (_acceptsDraft(key) &&
         !listEquals(_attachmentDrafts[key], attachments)) {
       _attachmentDrafts[key] = List.of(attachments);
@@ -359,10 +401,11 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  /// 系统截图经校验后加入当前草稿，通知已经打开的聊天页刷新。
   void addCapturedAttachment(AssistantAttachment attachment, {String? target}) {
     final key = target ?? draftKey;
-    if (!_acceptsDraft(key)) throw StateError('原会话已删除');
+    if (!_acceptsDraft(key)) {
+      throw StateError('原会话已删除');
+    }
     final files = attachmentsFor(key);
     if (files.length >= AssistantAttachment.maxCount ||
         files.fold<int>(
@@ -376,11 +419,12 @@ class AssistantController extends ChangeNotifier {
     _notifyListeners();
   }
 
-  /// 未发送的全局/对象聊天按草稿身份隔离，不需要先建立数据库会话。
   String get draftKey {
     final ref = _reference;
     final id = currentSessionId;
-    if (id != null) return id;
+    if (id != null) {
+      return id;
+    }
     if (_folderName != null) {
       return 'draft:folder:${jsonEncode([_folderName, ref?.type.name, ref?.id])}';
     }
@@ -390,7 +434,6 @@ class AssistantController extends ChangeNotifier {
   String get draft => draftFor(draftKey);
   String draftFor(String? id) => _drafts[id ?? draftKey] ?? '';
 
-  /// 已删除会话不能再通过旧页面的延迟保存复活草稿；当前空白草稿和现存会话仍保留。
   bool _acceptsDraft(String key) =>
       key == draftKey ||
       key.startsWith('draft:') ||
@@ -418,23 +461,21 @@ class AssistantController extends ChangeNotifier {
   bool _localLoading = false;
   bool _closed = false;
   bool _disposed = false;
-  bool _sending = false;
-  bool _confirmExternalWrites = false;
-  bool _changingConversation = false;
-  bool _sendCancelled = false;
+
   final Duration resumeGrace;
   final Duration analysisTimeout; // 单次分析包含图片读取的总等待上限。
   final Duration connectionTestTimeout; // 设置页连接检查的总等待上限。
   bool _backgrounded = false;
-  bool _connectionInterrupted = false;
+
   Timer? _resumeWatchdog;
 
   String get _progressFingerprint =>
       '${_transcript.length}:${_transcript.lastOrNull?.id}:${_activity.requestSerial}:${_activity.modelRequestRunning}:${_activity.attempt}:${_activity.toolName}:${_activity.text}:${_activity.thinking}';
 
-  /// 切后台不取消请求；回前台后若模型连接持续无进展，结束旧等待并开放继续入口。
   void setForeground(bool foreground) {
-    if (_closed) return;
+    if (_closed) {
+      return;
+    }
     if (!foreground) {
       _resumeWatchdog?.cancel();
       _backgrounded = true;
@@ -443,7 +484,9 @@ class AssistantController extends ChangeNotifier {
     final returning = _backgrounded;
     _backgrounded = false;
     _refreshSnapshot();
-    if (!returning || !isRunning) return;
+    if (!returning || !isRunning) {
+      return;
+    }
     _watchResumedConnection();
   }
 
@@ -451,11 +494,12 @@ class AssistantController extends ChangeNotifier {
     _resumeWatchdog?.cancel();
     final progress = _progressFingerprint;
     _resumeWatchdog = Timer(resumeGrace, () {
-      if (_closed || _backgrounded || !isRunning) return;
+      if (_closed || _backgrounded || !isRunning) {
+        return;
+      }
       if (_pending.isNotEmpty ||
           _activity.toolName != null ||
           _progressFingerprint != progress) {
-        // 恢复期间有输出或正在执行工具时继续观察，不能只检查一次后永久失去恢复入口。
         _watchResumedConnection();
         return;
       }
@@ -476,7 +520,9 @@ class AssistantController extends ChangeNotifier {
       ].contains(_session?.lastStopReason);
 
   Future<void> continueInterrupted() async {
-    if (!canContinueInterrupted) return;
+    if (!canContinueInterrupted) {
+      return;
+    }
     _resumeWatchdog?.cancel();
     _sending = true;
     _sendCancelled = false;
@@ -486,10 +532,13 @@ class AssistantController extends ChangeNotifier {
     try {
       final session = _requireSession();
       await _sessions._removeStaleRecentContext(session);
-      if (_sendCancelled) return;
-      // 中断后可能从另一入口恢复，未核实写操作重新确认。
+      if (_sendCancelled) {
+        return;
+      }
       _confirmExternalWrites = true;
-      if (_sendCancelled) return;
+      if (_sendCancelled) {
+        return;
+      }
       final result = await session.resume();
       _errorMessage = _connectionInterrupted
           ? '连接中断已恢复，可以继续本轮或发送新消息'
@@ -530,8 +579,6 @@ class AssistantController extends ChangeNotifier {
     final profile =
         session?.modelProfile ?? _configuration.profile(modelProfileId);
     final rawMessages = session?.contextMessages ?? const <AgentMessage>[];
-    // 工具正在运行时还没有结果，不能把半组调用交给严格的请求编码器。
-    // 完整前缀使用同一估算器；未结束组仅按已收到的内容估算，不添加虚构结果。
     var completeLength = 0;
     final pending = <String>{};
     for (var i = 0; i < rawMessages.length; i++) {
@@ -539,8 +586,12 @@ class AssistantController extends ChangeNotifier {
       if (message is AssistantMessage) {
         pending.addAll(message.toolCalls.map((c) => c.id));
       }
-      if (message is ToolResultMessage) pending.remove(message.toolCallId);
-      if (pending.isEmpty) completeLength = i + 1;
+      if (message is ToolResultMessage) {
+        pending.remove(message.toolCallId);
+      }
+      if (pending.isEmpty) {
+        completeLength = i + 1;
+      }
     }
     final messages = rawMessages.take(completeLength).toList();
     var pendingEstimate = 0.0;
@@ -575,11 +626,19 @@ class AssistantController extends ChangeNotifier {
   bool _compacting = false;
   bool get compacting => _compacting;
   Future<ContextCompaction?> compactConversation() async {
-    if (isBusy || _compacting || initializing) throw StateError('请等当前操作完成');
-    if (!hasCredential) throw StateError('请先配置模型');
+    if (isBusy || _compacting || initializing) {
+      throw StateError('请等当前操作完成');
+    }
+    if (!hasCredential) {
+      throw StateError('请先配置模型');
+    }
     final session = _session;
-    if (session == null || session.transcript.isEmpty) return null;
-    if (session.needsOutcomeResolution) throw StateError('请先核对未确认的操作结果');
+    if (session == null || session.transcript.isEmpty) {
+      return null;
+    }
+    if (session.needsOutcomeResolution) {
+      throw StateError('请先核对未确认的操作结果');
+    }
     _compacting = true;
     _notifyListeners();
     try {
@@ -589,7 +648,9 @@ class AssistantController extends ChangeNotifier {
     } finally {
       _compacting = false;
       _contextEstimateKey = null;
-      if (!_closed) _refreshSnapshot();
+      if (!_closed) {
+        _refreshSnapshot();
+      }
     }
   }
 
@@ -599,8 +660,12 @@ class AssistantController extends ChangeNotifier {
     final provider = _settings.catalog.providers
         .where((item) => item.providerId == providerId)
         .firstOrNull;
-    if (provider == null) return false;
-    if (!provider.requiresCredential) return true;
+    if (provider == null) {
+      return false;
+    }
+    if (!provider.requiresCredential) {
+      return true;
+    }
     return _settings.configuredCredentials.contains(provider.credentialRef);
   }
 
@@ -622,9 +687,10 @@ class AssistantController extends ChangeNotifier {
   ProviderConfig? providerForProfile(String profileId) =>
       _settings.catalog.providerForProfile(profileId);
 
-  /// 开发模式按服务临时解析凭据；Key 不进入目录、日志或开发会话。
   Future<String?> resolveProviderCredential(ProviderConfig provider) async {
-    if (!provider.requiresCredential) return null;
+    if (!provider.requiresCredential) {
+      return null;
+    }
     final value = await _settingsStore.resolveCredential(
       provider.credentialRef,
     );
@@ -635,20 +701,16 @@ class AssistantController extends ChangeNotifier {
   bool isProfileSelectable(String? profileId) =>
       _settings.catalog.isSelectable(profileId);
 
-  /// 当前模型提供的思考档位；模型不存在或未声明时为空列表。
   List<ReasoningEffort> get reasoningEfforts =>
       reasoningEffortsFor(modelProfileId);
 
-  /// 指定模型提供的思考档位；开发模式用它渲染自己的档位选择。
   List<ReasoningEffort> reasoningEffortsFor(String profileId) =>
       modelForProfile(profileId)?.offeredEfforts ?? const [];
 
-  /// 模型实际生效的思考档位：已保存的偏好优先，但必须是该模型提供的档位。
   ReasoningEffort reasoningEffortFor(String profileId) {
     final saved = _settings.reasoningEfforts[profileId];
     final offered = modelForProfile(profileId)?.offeredEfforts;
     if (saved != null && (offered?.contains(saved) ?? true)) return saved;
-    // 目录里已经没有这个模型时（会话仍引用它）不再查配置，避免抛错。
     final profile = _configuration.profiles
         .where((item) => item.id == profileId)
         .firstOrNull;
@@ -664,9 +726,10 @@ class AssistantController extends ChangeNotifier {
   bool get hasTranscriptionCredential => _settings.hasTranscriptionCredential;
   bool get supportsImages {
     for (final profile in _configuration.profiles) {
-      if (profile.id == modelProfileId) return profile.supportsImages;
+      if (profile.id == modelProfileId) {
+        return profile.supportsImages;
+      }
     }
-    // 旧会话或已删除的配置不应让能力查询抛错；按不支持图片处理。
     return false;
   }
 
@@ -731,7 +794,6 @@ class AssistantController extends ChangeNotifier {
     return _sessions.openNodeReference(nodeId);
   }
 
-  /// 目标规划入口：打开真实目标/节点引用后设置 7–14 天窗口；打开失败不残留范围。
   Future<void> beginGoalPlanning(
     String goalId, {
     AssistantPlanningMode mode = AssistantPlanningMode.rolling,
@@ -741,7 +803,9 @@ class AssistantController extends ChangeNotifier {
   }) async {
     _planningScope = null;
     final goal = await _goals.findById(goalId);
-    if (goal == null) throw StateError('目标不存在或已删除');
+    if (goal == null) {
+      throw StateError('目标不存在或已删除');
+    }
     await _sessions.openGoalReference(goalId);
     final days =
         windowDays ?? (mode == AssistantPlanningMode.adaptive ? 14 : 7);
@@ -774,10 +838,11 @@ class AssistantController extends ChangeNotifier {
         days: days,
       );
     }
-    if (!_closed) _notifyListeners();
+    if (!_closed) {
+      _notifyListeners();
+    }
   }
 
-  /// 读取目标现存未取消任务的最大排期，起点为该日期 +1 天；无任务或早于今天时取今天。
   Future<String> _nextPlanStart(String goalId) async {
     final today = AssistantPlanningScope.forGoal(
       goalId: goalId,
@@ -788,23 +853,26 @@ class AssistantController extends ChangeNotifier {
     final missions = await _missions.findForGoal(goalId);
     String? maxDate;
     for (final detail in missions) {
-      if (detail.mission.cancelledAt != null) continue;
+      if (detail.mission.cancelledAt != null) {
+        continue;
+      }
       final date = detail.schedule.scheduledDate;
-      if (maxDate == null || date.compareTo(maxDate) > 0) maxDate = date;
+      if (maxDate == null || date.compareTo(maxDate) > 0) {
+        maxDate = date;
+      }
     }
-    if (maxDate == null) return today;
-    final next = AssistantPlanningScope.addDays(
-      maxDate,
-      1,
-      planningTimeZone,
-    );
+    if (maxDate == null) {
+      return today;
+    }
+    final next = AssistantPlanningScope.addDays(maxDate, 1, planningTimeZone);
     return next.compareTo(today) < 0 ? today : next;
   }
 
-  /// 读取持久化主动待办：只暴露 ready/seen/failed，按创建时间升序。
   Future<void> _refreshProactiveInbox() async {
     final store = _proactiveInboxStore;
-    if (store == null || _closed || _disposed) return;
+    if (store == null || _closed || _disposed) {
+      return;
+    }
     try {
       final items = await store.list(
         statuses: {
@@ -813,7 +881,9 @@ class AssistantController extends ChangeNotifier {
           ProactiveInboxStatus.failed,
         },
       );
-      if (_closed || _disposed) return;
+      if (_closed || _disposed) {
+        return;
+      }
       _proactiveInboxListenable.value = List.unmodifiable(items);
     } catch (error) {
       debugPrint('主动待办读取失败：$error');
@@ -823,7 +893,9 @@ class AssistantController extends ChangeNotifier {
   int _nowMs() => _clock().millisecondsSinceEpoch;
 
   bool _isAutoAppliedReceipt(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return false;
+    if (raw == null || raw.trim().isEmpty) {
+      return false;
+    }
     try {
       final decoded = jsonDecode(raw);
       return decoded is Map && decoded['autoApplied'] == true;
@@ -844,7 +916,9 @@ class AssistantController extends ChangeNotifier {
     if (useGoal) {
       final goalId = item.goalId!.trim();
       final goal = await _goals.findById(goalId);
-      if (goal == null) return null;
+      if (goal == null) {
+        return null;
+      }
       return AssistantReference(
         type: AssistantReferenceType.goal,
         id: goalId,
@@ -852,7 +926,9 @@ class AssistantController extends ChangeNotifier {
       );
     }
     final detail = await _missions.findDetail(missionId: item.missionId);
-    if (detail == null) return null;
+    if (detail == null) {
+      return null;
+    }
     return AssistantReference(
       type: AssistantReferenceType.mission,
       id: detail.mission.id,
@@ -878,7 +954,9 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> _expireProactive(ProactiveInboxItem item) async {
     final store = _proactiveInboxStore;
-    if (store == null) return;
+    if (store == null) {
+      return;
+    }
     try {
       if (item.kind == ProactiveInboxKind.plan && item.goalId != null) {
         await store.expireForGoal(item.goalId!, now: _nowMs());
@@ -890,7 +968,6 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  /// 打开主动待办：写回问句、导航引用会话，并按类型消费或还原草案。
   Future<ProactiveOpenResult> openProactiveInbox(
     String id, {
     String? quickReply,
@@ -911,9 +988,7 @@ class AssistantController extends ChangeNotifier {
       );
     }
     final isAutoReceipt = _isAutoAppliedReceipt(item.draftPlanJson);
-    if (quickReply != null &&
-        quickReply.trim() == '撤销本次调整' &&
-        isAutoReceipt) {
+    if (quickReply != null && quickReply.trim() == '撤销本次调整' && isAutoReceipt) {
       final undoMsg = await undoProactiveAutoApply(id);
       final ref = await _proactiveReference(item);
       if (ref != null) {
@@ -1038,11 +1113,13 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> dismissProactiveInbox(String id) async {
     final store = _proactiveInboxStore;
-    if (store == null) return;
+    if (store == null) {
+      return;
+    }
     try {
       await store.dismiss(id, now: _nowMs());
     } on ProactiveInboxInvalidTransition {
-      // 已消费/已过期条目不再接受忽略，保持现状。
+      // 已消费或已过期，忽略。
     } on StateError {
       // 条目已被清理。
     }
@@ -1051,11 +1128,13 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> retryProactiveInbox(String id) async {
     final store = _proactiveInboxStore;
-    if (store == null) return;
+    if (store == null) {
+      return;
+    }
     try {
       await store.retryFailed(id, now: _nowMs());
     } on ProactiveInboxInvalidTransition {
-      // 非失败条目不能重试。
+      // 已消费或已过期，忽略。
     } on StateError {
       // 条目已被清理。
     }
@@ -1068,16 +1147,22 @@ class AssistantController extends ChangeNotifier {
     String? sessionId,
   }) async {
     final goalId = item.goalId?.trim() ?? '';
-    if (goalId.isEmpty) throw StateError('目标已删除，无法还原草案');
+    if (goalId.isEmpty) {
+      throw StateError('目标已删除，无法还原草案');
+    }
     final raw = (rawDraftJson ?? item.draftPlanJson)?.trim() ?? '';
-    if (raw.isEmpty) throw StateError('草案内容为空');
+    if (raw.isEmpty) {
+      throw StateError('草案内容为空');
+    }
     final Object? decoded;
     try {
       decoded = jsonDecode(raw);
     } catch (_) {
       throw StateError('草案格式无效');
     }
-    if (decoded is! Map) throw StateError('草案格式无效');
+    if (decoded is! Map) {
+      throw StateError('草案格式无效');
+    }
     final start = _today();
     final end = AssistantPlanningScope.addDays(start, 13, planningTimeZone);
     final review = await _unifiedReader.planningReview(
@@ -1102,9 +1187,13 @@ class AssistantController extends ChangeNotifier {
     final versions = <String, int>{};
     if (recentEnded is List) {
       for (final entry in recentEnded) {
-        if (entry is! Map) continue;
+        if (entry is! Map) {
+          continue;
+        }
         final missionId = entry['missionId'];
-        if (missionId is! String || missionId.isEmpty) continue;
+        if (missionId is! String || missionId.isEmpty) {
+          continue;
+        }
         reviewIds.add(missionId);
         final analysis = entry['analysis'];
         final version = analysis is Map ? analysis['source_version'] : null;
@@ -1138,10 +1227,11 @@ class AssistantController extends ChangeNotifier {
     );
   }
 
-  /// 用真实事实重新 prepare 草案并生成可编辑确认卡；不直接执行。
   Future<String?> _restoreProactivePlan(ProactiveInboxItem item) async {
     final sessionId = currentSessionId;
-    if (sessionId == null) return '会话尚未打开，无法还原草案';
+    if (sessionId == null) {
+      return '会话尚未打开，无法还原草案';
+    }
     try {
       final prepared = await _prepareProactiveDraft(item, sessionId: sessionId);
       final callId = 'proactive-${const Uuid().v4()}';
@@ -1177,7 +1267,6 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  /// 在悬浮球/通知/卡片原地一键应用待确认排期草案，无需切入聊天页。
   Future<ProactiveOpenResult> applyProactivePlanInPlace(String inboxId) async {
     final store = _proactiveInboxStore;
     if (store == null) {
@@ -1295,17 +1384,22 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  /// 完全权限模式下对高置信度、零冲突的草案自动落库，并返回可撤销回执。
   Future<Map<String, Object?>?> tryAutoApplyProactivePlan(
     ProactiveInboxItem item,
     String draftPlanJson,
   ) async {
     await initialize();
-    if (permissionMode != AssistantPermissionMode.full) return null;
+    if (permissionMode != AssistantPermissionMode.full) {
+      return null;
+    }
     final goalId = item.goalId?.trim() ?? '';
-    if (goalId.isEmpty) return null;
+    if (goalId.isEmpty) {
+      return null;
+    }
     final goal = await _goals.findById(goalId);
-    if (goal == null) return null;
+    if (goal == null) {
+      return null;
+    }
     final callId = 'proactive-auto-${const Uuid().v4()}';
     try {
       final reference = AssistantReference(
@@ -1322,7 +1416,9 @@ class AssistantController extends ChangeNotifier {
       final conflicts =
           prepared.snapshot['planConflicts'] as List<ScheduleConflict>? ??
           const [];
-      if (conflicts.isNotEmpty) return null;
+      if (conflicts.isNotEmpty) {
+        return null;
+      }
       final originals =
           prepared.snapshot['planOriginals'] as Map<String, MissionDetail>? ??
           const {};
@@ -1333,7 +1429,9 @@ class AssistantController extends ChangeNotifier {
         final itemId = row['itemId'] as String?;
         final kind = row['kind'] as String?;
         final original = itemId == null ? null : originals[itemId];
-        if (original == null) continue;
+        if (original == null) {
+          continue;
+        }
         if (kind == 'RESCHEDULE' || kind == 'UPDATE') {
           editedBefore.add({
             'missionId': original.mission.id,
@@ -1381,7 +1479,9 @@ class AssistantController extends ChangeNotifier {
         prepared.input,
         sessionId: sessionId,
       );
-      if (output.isError) return null;
+      if (output.isError) {
+        return null;
+      }
       final decoded = jsonDecode(output.text);
       if (decoded is! Map ||
           (decoded['status'] != 'success' && decoded['ok'] != true)) {
@@ -1399,9 +1499,7 @@ class AssistantController extends ChangeNotifier {
         sessionId,
         AssistantMessage(
           content: [
-            TextBlock(
-              text: '完全权限下已自动应用排期调整（可随时撤销）。',
-            ),
+            TextBlock(text: '完全权限下已自动应用排期调整（可随时撤销）。'),
             ToolCallBlock(
               id: callId,
               name: 'planMissions',
@@ -1433,15 +1531,20 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  /// 撤销完全权限自动应用的排期变更；已开始或已结束的任务保持原样。
   Future<String> undoProactiveAutoApply(String inboxId) async {
     final store = _proactiveInboxStore;
-    if (store == null) return '未找到待办存储';
+    if (store == null) {
+      return '未找到待办存储';
+    }
     await initialize();
     final item = await store.findById(inboxId);
-    if (item == null) return '未找到该条调整记录';
+    if (item == null) {
+      return '未找到该条调整记录';
+    }
     final raw = item.draftPlanJson?.trim() ?? '';
-    if (!_isAutoAppliedReceipt(raw)) return '该条目不支持自动撤销';
+    if (!_isAutoAppliedReceipt(raw)) {
+      return '该条目不支持自动撤销';
+    }
     final receipt = Map<String, Object?>.from(jsonDecode(raw) as Map);
     var partial = false;
     final createdIds = [
@@ -1452,7 +1555,9 @@ class AssistantController extends ChangeNotifier {
     final deleteIds = <String>[];
     for (final id in createdIds) {
       final detail = await _missions.findDetail(missionId: id);
-      if (detail == null) continue;
+      if (detail == null) {
+        continue;
+      }
       if (detail.events.isEmpty && detail.mission.cancelledAt == null) {
         deleteIds.add(id);
       } else {
@@ -1468,9 +1573,13 @@ class AssistantController extends ChangeNotifier {
     }
     if (receipt['editedBefore'] is List) {
       for (final rawEntry in receipt['editedBefore'] as List) {
-        if (rawEntry is! Map) continue;
+        if (rawEntry is! Map) {
+          continue;
+        }
         final id = rawEntry['missionId'] as String?;
-        if (id == null) continue;
+        if (id == null) {
+          continue;
+        }
         final detail = await _missions.findDetail(missionId: id);
         if (detail == null ||
             detail.events.isNotEmpty ||
@@ -1486,29 +1595,34 @@ class AssistantController extends ChangeNotifier {
         final fixedStr = rawEntry['fixedStartAt'] as String?;
         await _missions.edit(
           original: detail,
-          title: rawEntry['title'] as String? ?? detail.mission.title,
-          objective:
-              rawEntry['objective'] as String? ?? detail.executionPlan.objective,
-          scheduledDate:
-              rawEntry['scheduledDate'] as String? ??
-              detail.schedule.scheduledDate,
-          plannedDurationMinutes:
-              rawEntry['plannedMinutes'] as int? ??
-              detail.schedule.plannedDurationMinutes,
-          timePolicy: policy,
-          fixedStartAt: fixedStr == null ? null : DateTime.tryParse(fixedStr),
-          content: ExecutionPlanContent(
-            steps:
-                (rawEntry['steps'] as List?)?.cast<String>() ??
-                detail.executionPlan.steps,
-            notes: rawEntry['notes'] as String?,
+          input: MissionEditInput(
+            title: rawEntry['title'] as String? ?? detail.mission.title,
+            objective:
+                rawEntry['objective'] as String? ??
+                detail.executionPlan.objective,
+            scheduledDate:
+                rawEntry['scheduledDate'] as String? ??
+                detail.schedule.scheduledDate,
+            plannedDurationMinutes:
+                rawEntry['plannedMinutes'] as int? ??
+                detail.schedule.plannedDurationMinutes,
+            timePolicy: policy,
+            fixedStartAt: fixedStr == null ? null : DateTime.tryParse(fixedStr),
+            content: ExecutionPlanContent(
+              steps:
+                  (rawEntry['steps'] as List?)?.cast<String>() ??
+                  detail.executionPlan.steps,
+              notes: rawEntry['notes'] as String?,
+            ),
           ),
         );
       }
     }
     if (receipt['skippedBefore'] is List) {
       for (final rawEntry in receipt['skippedBefore'] as List) {
-        if (rawEntry is! Map) continue;
+        if (rawEntry is! Map) {
+          continue;
+        }
         final id = rawEntry['missionId'] as String?;
         if (id != null) {
           final detail = await _missions.findDetail(missionId: id);
@@ -1558,7 +1672,7 @@ class AssistantController extends ChangeNotifier {
       try {
         await store.consume(inboxId, now: _nowMs());
       } on ProactiveInboxInvalidTransition {
-        // 已被消费。
+        // 已消费，忽略。
       }
     }
     await _refreshProactiveInbox();
@@ -1570,13 +1684,11 @@ class AssistantController extends ChangeNotifier {
     await _sessions.openGlobalConversation();
   }
 
-  /// 系统入口接续当前会话；等待正在进行的导航，不抢占模型或切换对象。
   Future<void> prepareExternalEntry() async {
     await initialize();
     await _sessions._navigate(() async {});
   }
 
-  /// 创建指定目录的空白草稿，首次发送时持久化会话。
   Future<void> startNewSession({
     bool clearReference = true,
     String? folderName,
@@ -1588,29 +1700,24 @@ class AssistantController extends ChangeNotifier {
     );
   }
 
-  /// 将已有会话移至指定目录，传入 null 可移回未分组。
   Future<void> moveConversationToFolder(String id, String? folderName) {
     _planningScope = null;
     return _sessions.moveConversationToFolder(id, folderName);
   }
 
-  /// 切换历史会话时清除规划范围，避免旧目标的 7 天窗口泄漏到其它会话。
   Future<void> openConversation(String id) {
     _planningScope = null;
     return _sessions.openConversation(id);
   }
 
-  /// 从指定消息创建分支会话。
   Future<void> branchFromMessage(String messageId) =>
       _sessions.branchFromMessage(messageId);
 
-  /// 编辑用户消息并在新分支中发送，不修改原会话。
   Future<AgentRunResult?> editAndResend(
     String messageId,
     UserMessage message,
   ) => _sessions.editAndResend(messageId, message);
 
-  /// 重新回答最后一个轮次；含业务工具的轮次会被拒绝。
   Future<AgentRunResult?> regenerateLastAnswer() =>
       _sessions.regenerateLastAnswer();
 
@@ -1635,16 +1742,19 @@ class AssistantController extends ChangeNotifier {
     CancellationToken token,
   ) => _sessions.saveNotice(notice, token);
 
-  /// 分心提醒写入任务的引用会话；不切换当前会话，也不另建“主动提醒”会话。
   Future<String?> appendMissionNotice(
     String missionId,
     AssistantMessage notice,
     CancellationToken token,
   ) async {
     await initialize();
-    if (token.isCancelled || _closed || isBusy) return null;
+    if (token.isCancelled || _closed || isBusy) {
+      return null;
+    }
     final detail = await _missions.findDetail(missionId: missionId);
-    if (detail == null) return null;
+    if (detail == null) {
+      return null;
+    }
     final reference = AssistantReference(
       type: AssistantReferenceType.mission,
       id: detail.mission.id,
@@ -1667,7 +1777,6 @@ class AssistantController extends ChangeNotifier {
   String? updateProposal(String callId, Map<String, Object?> input) =>
       _operationCoordinator.updateProposal(callId, input);
 
-  /// 用户编辑后检查当前排期；旧检查返回时不能覆盖后来的一份预览。
   Future<String?> refreshPlanPreview(String callId) =>
       _operationCoordinator.refreshPlanPreview(callId);
 
@@ -1677,7 +1786,6 @@ class AssistantController extends ChangeNotifier {
   void cancelProposal(String callId) =>
       _operationCoordinator.cancelProposal(callId);
 
-  /// 测试用：直接走真实授权流程，验证取消时等待方都能拿到结果。
   @visibleForTesting
   Future<ToolDecision> authorizeToolCallForTesting(
     ToolDefinition tool,
@@ -1685,12 +1793,10 @@ class AssistantController extends ChangeNotifier {
     CancellationToken cancellation,
   ) => _operationCoordinator._authorize(tool, call, cancellation);
 
-  /// 测试用：等待确认中的决策 Future，验证取消后不会悬挂。
   @visibleForTesting
   Future<ToolDecision>? pendingDecision(String callId) =>
       _operationCoordinator.pendingDecision(callId);
 
-  /// 一次提交服务、模型与凭据；目录是唯一运行来源。
   Future<ProviderSaveReceipt> saveProvider({
     required ProviderConfig provider,
     required List<ProviderModel> models,
@@ -1705,14 +1811,12 @@ class AssistantController extends ChangeNotifier {
     clearCredential: clearCredential,
   );
 
-  /// 已删除模型的历史消息仍使用会话快照回放。
   Future<ProviderSaveReceipt> deleteProvider(String providerId) =>
       _config.deleteProvider(providerId);
 
   Future<void> setDefaultModels({required String? main, String? summary}) =>
       _config.setDefaultModels(main: main, summary: summary);
 
-  /// 只影响当前会话的主模型，不修改新会话默认值。
   Future<void> selectSessionModel(String profileId) =>
       _config.selectSessionModel(profileId);
 
@@ -1739,7 +1843,6 @@ class AssistantController extends ChangeNotifier {
     String? credential,
   }) => _config.saveSpeechSettings(settings, credential: credential);
 
-  /// 独立分析请求不携带会话、记忆或工具；主会话开始时取消并让队列恢复。
   Future<String> analyze(
     String prompt, {
     String? imageKey,
@@ -1766,7 +1869,6 @@ class AssistantController extends ChangeNotifier {
   AssistantPlanningScope? _planningScope;
   AssistantPlanningScope? get planningScope => _planningScope;
 
-  /// 优先使用表单中的 Key；留空时按该服务已保存的凭据引用解析。
   Future<List<String>> fetchProviderModels({
     required String address,
     required ModelProtocol protocol,
@@ -1794,7 +1896,9 @@ class AssistantController extends ChangeNotifier {
   void clearLocalSchedule() => _gateway.clearLocalSchedule();
 
   void clearError() {
-    if (_errorMessage == null) return;
+    if (_errorMessage == null) {
+      return;
+    }
     _errorMessage = null;
     _notifyListeners();
   }
@@ -1836,13 +1940,17 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> _close() async {
     _resumeWatchdog?.cancel();
-    if (_closed) return;
+    if (_closed) {
+      return;
+    }
     _closed = true;
     _gateway.interruptObsoleteRequests();
     stop();
     final inboxChanges = _proactiveInboxChanges;
     _proactiveInboxChanges = null;
-    if (inboxChanges != null) unawaited(inboxChanges.cancel());
+    if (inboxChanges != null) {
+      unawaited(inboxChanges.cancel());
+    }
     await _configurationDone?.future;
     await _sessions._navigation;
     await _changes?.cancel();
@@ -1855,7 +1963,9 @@ class AssistantController extends ChangeNotifier {
 
   @override
   void dispose() {
-    if (_disposed) return;
+    if (_disposed) {
+      return;
+    }
     _disposed = true;
     unawaited(close());
     liveActivity.dispose();

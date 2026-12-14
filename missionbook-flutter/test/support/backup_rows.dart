@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
-import 'package:mission_book/data/backup/backup_archive.dart';
 import 'package:mission_book/data/backup/backup_schema.dart';
+import 'package:mission_book/data/backup/backup_zip.dart';
 import 'package:mission_book/data/local/app_database.dart';
 
 Map<String, List<Map<String, Object?>>> backupTables(Uint8List bytes) {

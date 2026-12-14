@@ -3,12 +3,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/backup/backup_archive_v3.dart';
-import 'package:mission_book/data/backup/backup_manifest.dart';
-import 'package:mission_book/data/backup/backup_schema.dart';
-import 'package:mission_book/data/local/app_database.dart';
 
 void main() {
   test('v3 清单与开发归档被严格解析', () {
@@ -101,7 +97,7 @@ void main() {
     expect(archive.developmentFailures, isEmpty);
   });
 
-  test('v2 备份仍按兼容分支解析', () {
+  test('非 v3 备份被拒绝', () {
     final bytes = _zip({
       'manifest.json': _json({
         'format': 'mission-book-backup',
@@ -119,18 +115,7 @@ void main() {
       }),
     });
 
-    final archive = decodeBackupArchiveV3(bytes);
-
-    expect(archive.formatVersion, 2);
-    expect(archive.databaseVersion, 21);
-    expect(
-      archive.sections.map((section) => section.section),
-      containsAll([
-        BackupSection.business,
-        BackupSection.assistant,
-        BackupSection.assistantReadable,
-      ]),
-    );
+    expect(() => decodeBackupArchiveV3(bytes), throwsA(isA<FormatException>()));
   });
 
   test('附件 sha256 不一致被拒绝', () {
@@ -200,52 +185,7 @@ void main() {
     expect(() => decodeBackupArchiveV3(bytes), throwsA(isA<FormatException>()));
   });
 
-  test('PreparedBackup 同时提供 archive、rows 与 v2 预览', () async {
-    final database = AppDatabase(executor: NativeDatabase.memory());
-    addTearDown(database.close);
-    final tables = <String, Object?>{};
-    for (final table in database.allTables) {
-      tables[table.actualTableName] =
-          (await database
-                  .customSelect('SELECT * FROM "${table.actualTableName}"')
-                  .get())
-              .map((row) => row.data)
-              .toList();
-    }
-    final bytes = _zip({
-      'manifest.json': _json({
-        'format': 'mission-book-backup',
-        'formatVersion': 2,
-        'databaseVersion': database.schemaVersion,
-        'databaseFormat': 'json',
-        'schemaFingerprint': await schemaFingerprint(database),
-        'exportedAt': '2026-12-08T00:00:00.000Z',
-        'attachments': <Object?>[],
-        'resources': <Object?>[],
-      }),
-      'database.json': _json({
-        'schemaVersion': database.schemaVersion,
-        'tables': tables,
-      }),
-    });
 
-    final prepared = await prepareBackupArchive(
-      database: database,
-      bytes: bytes,
-    );
-
-    expect(prepared.archive, isA<BackupArchiveV3>());
-    expect(prepared.rows.keys, contains('missions'));
-    expect(prepared.tables, prepared.rows);
-    expect(prepared.preview.formatVersion, 2);
-    expect(prepared.preview.sections, prepared.archive.sections);
-    expect(prepared.preview.rows['missions'], 0);
-    expect(prepared.preview.currentRows, contains('missions'));
-    expect(prepared.preview.replaceable, contains(BackupSection.business));
-    expect(prepared.preview.kept, isEmpty);
-    expect(prepared.preview.attachmentCount, 0);
-    expect(prepared.preview.warnings, contains('备份未包含附件'));
-  });
 }
 
 Uint8List _json(Object? value) =>

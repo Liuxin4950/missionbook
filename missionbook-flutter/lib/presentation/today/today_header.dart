@@ -1,6 +1,5 @@
 part of 'today_page.dart';
 
-// 页面顶部。TodayPage 提供已准备好的日期文字和回调；这里只负责排版。
 class _TodayHeader extends StatelessWidget {
   const _TodayHeader({
     required this.dateLabel,
@@ -26,8 +25,6 @@ class _TodayHeader extends StatelessWidget {
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     return LayoutBuilder(
       builder: (context, box) {
-        // 页头按实际可用宽度取舍，不绑设备名称：窄屏省去星期与放不下的快捷入口，
-        // 星期仍由下方周日期栏完整显示。
         final compactDate = box.maxWidth < 402 * scale;
         final showReturnToday =
             showTodayShortcut && box.maxWidth >= 330 * scale;
@@ -114,7 +111,6 @@ class _TodayHeader extends StatelessWidget {
   }
 }
 
-/// 七天快捷选择与日历选择共用同一个查询入口，日期来自真正的日历运算。
 class _WeekStrip extends StatelessWidget {
   const _WeekStrip({
     required this.selectedDate,
@@ -265,7 +261,6 @@ class _WeekStrip extends StatelessWidget {
   }
 }
 
-// 任务卡片语义标签
 String _missionSemanticsLabel(display.TodayMissionItem item) {
   final parts = [
     item.isFixed ? item.startTime : '自选时间',
@@ -279,4 +274,3 @@ String _missionSemanticsLabel(display.TodayMissionItem item) {
   return parts.join('，');
 }
 
-/// 自选任务列表；展开状态留在本区域，查询和打开页面交给回调。

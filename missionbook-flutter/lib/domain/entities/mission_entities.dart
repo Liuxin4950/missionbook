@@ -317,6 +317,72 @@ class MissionEditConflict implements Exception {
   final String message;
 }
 
+/// 三态编辑值：保留原值、清空，或写入新值。
+///
+/// [KeepValue] 表示该字段本次不写库；[ClearValue] 写 null；[SetValue] 写具体值。
+/// 文本字段的 [SetValue] 会先 trim，trim 后为空按清空处理。
+sealed class EditValue<T> {
+  const EditValue();
+  const factory EditValue.keep() = KeepValue<T>;
+  const factory EditValue.clear() = ClearValue<T>;
+  const factory EditValue.set(T value) = SetValue<T>;
+}
+
+final class KeepValue<T> extends EditValue<T> {
+  const KeepValue();
+}
+
+final class ClearValue<T> extends EditValue<T> {
+  const ClearValue();
+}
+
+final class SetValue<T> extends EditValue<T> {
+  const SetValue(this.value);
+  final T value;
+}
+
+/// 一份任务编辑请求：所有创建、表单、助手与同步的编辑都收敛到这一个请求。
+///
+/// [title]、[objective]、[scheduledDate]、[plannedDurationMinutes] 与 [timePolicy]
+/// 为必填的完整值；其余字段用三态 [EditValue] 表达“保留/清空/写入”。
+/// [content] 为 null 表示保留原执行方案；[verificationPolicy] 为 null 表示保留
+/// 原策略与原材料截止，此时 [evidenceDeadlineAt] 必须为 [KeepValue]。
+class MissionEditInput {
+  const MissionEditInput({
+    required this.title,
+    required this.objective,
+    required this.scheduledDate,
+    required this.plannedDurationMinutes,
+    required this.timePolicy,
+    this.fixedStartAt,
+    this.content,
+    this.verificationPolicy,
+    this.verificationCriteria = const KeepValue<String>(),
+    this.ownership = const KeepValue<MissionOwnership>(),
+    this.description = const KeepValue<String>(),
+    this.location = const KeepValue<String>(),
+    this.why = const KeepValue<String>(),
+    this.evidenceDeadlineAt = const KeepValue<DateTime>(),
+    this.operationId,
+  });
+
+  final String title;
+  final String objective;
+  final String scheduledDate;
+  final int plannedDurationMinutes;
+  final TimePolicy timePolicy;
+  final DateTime? fixedStartAt; // flexible 时必须为 null
+  final ExecutionPlanContent? content; // null = 保留原执行方案
+  final VerificationPolicy? verificationPolicy; // null = 保留原策略与截止
+  final EditValue<String> verificationCriteria;
+  final EditValue<MissionOwnership> ownership;
+  final EditValue<String> description;
+  final EditValue<String> location;
+  final EditValue<String> why;
+  final EditValue<DateTime> evidenceDeadlineAt;
+  final String? operationId;
+}
+
 /// 【查询组合】一次任务详情查询的结果，供详情、执行和记录页共用。
 /// 仓储在同一读事务中组装，没有对应的独立数据库表。
 class MissionDetail {

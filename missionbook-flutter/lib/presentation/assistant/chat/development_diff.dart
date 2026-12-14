@@ -7,7 +7,6 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_top_bar.dart';
 
-/// 单个文件的改动摘要与其 unified diff 文本。
 class DevelopmentFileChange {
   const DevelopmentFileChange({
     required this.path,
@@ -19,8 +18,6 @@ class DevelopmentFileChange {
   final String path;
   final int added;
   final int removed;
-
-  /// unified diff 文本（可能为空，仅表示文件被改动）。
   final String? diff;
 }
 
@@ -45,45 +42,35 @@ final _applyPatchDirectivePattern = RegExp(
 final _gitOldFilePattern = RegExp(r'^--- a/(.+)$');
 final _gitNewFilePattern = RegExp(r'^\+\+\+ b/(.+)$');
 
-/// 从工具调用中提取文件改动，无法解析时返回空列表（不抛异常）。
 List<DevelopmentFileChange> extractDevelopmentFileChanges(ToolChatItem item) {
   try {
     final name = item.name.toLowerCase();
     if (!_toolHints.any(name.contains)) return const <DevelopmentFileChange>[];
-
     final args = _decodeArgs(item.arguments);
-    final raw = item.arguments;
-    final resultText = item.resultText;
 
-    // 多文件补丁（apply_patch / 标准 unified diff）优先。
-    final patchCandidates = <String>[
+    for (final candidate in <String>[
       for (final key in _patchKeys) ?_stringField(args, key),
-      raw,
-      resultText,
-    ];
-    for (final candidate in patchCandidates) {
+      item.arguments,
+      item.resultText,
+    ]) {
       if (!_looksLikeMultiFile(candidate)) continue;
       final sections = _parsePatchSections(candidate);
       if (sections.isNotEmpty) return sections;
     }
 
-    // 单文件改动。
     final path = _firstString(args, _pathKeys);
     if (path == null) return const <DevelopmentFileChange>[];
-
     String? diff = _firstString(args, _diffKeys);
     if (diff == null) {
       final oldText = _stringField(args, 'old_string');
       final newText = _stringField(args, 'new_string');
       if (oldText != null || newText != null) {
         diff = _diffFromPair(oldText ?? '', newText ?? '');
-      } else {
-        final content = _stringField(args, 'content');
-        if (content != null) diff = _prefixed(content, '+');
+      } else if (_stringField(args, 'content') case final content?) {
+        diff = _prefixed(content, '+');
       }
     }
-    diff ??= _extractDiffFromText(resultText);
-
+    diff ??= _extractDiffFromText(item.resultText);
     if (diff == null || diff.trim().isEmpty) {
       return const <DevelopmentFileChange>[];
     }
@@ -110,21 +97,20 @@ Map<String, dynamic> _decodeArgs(String raw) {
       return decoded.map((key, value) => MapEntry(key.toString(), value));
     }
   } on FormatException {
-    // 流式或非 JSON 参数直接忽略。
+    // 流式参数可能是半截 JSON。
   }
   return const <String, dynamic>{};
 }
 
 String? _stringField(Map<String, dynamic> args, String key) {
   final value = args[key];
-  if (value is String && value.isNotEmpty) return value;
-  return null;
+  return value is String && value.isNotEmpty ? value : null;
 }
 
 String? _firstString(Map<String, dynamic> args, List<String> keys) {
   for (final key in keys) {
-    final value = _stringField(args, key);
-    if (value != null && value.trim().isNotEmpty) return value.trim();
+    final value = _stringField(args, key)?.trim();
+    if (value != null && value.isNotEmpty) return value;
   }
   return null;
 }
@@ -137,40 +123,32 @@ bool _looksLikeMultiFile(String text) =>
 
 String _prefixed(String text, String prefix) {
   if (text.isEmpty) return '';
-  final body = text.endsWith('\n')
-      ? text.substring(0, text.length - 1)
-      : text;
+  final body = text.endsWith('\n') ? text.substring(0, text.length - 1) : text;
   if (body.isEmpty) return '';
   return body.split('\n').map((line) => '$prefix$line').join('\n');
 }
 
-String _diffFromPair(String oldText, String newText) {
-  final parts = <String>[
-    if (oldText.isNotEmpty) _prefixed(oldText, '-'),
-    if (newText.isNotEmpty) _prefixed(newText, '+'),
-  ];
-  return parts.where((part) => part.isNotEmpty).join('\n');
-}
+String _diffFromPair(String oldText, String newText) => <String>[
+  if (oldText.isNotEmpty) _prefixed(oldText, '-'),
+  if (newText.isNotEmpty) _prefixed(newText, '+'),
+].where((part) => part.isNotEmpty).join('\n');
 
 String? _extractDiffFromText(String text) {
   if (text.trim().isEmpty) return null;
-  if (text.contains('@@') || text.contains('+++ ') || text.contains('--- ')) {
-    return text;
-  }
-  return null;
+  return text.contains('@@') || text.contains('+++ ') || text.contains('--- ')
+      ? text
+      : null;
 }
 
-/// 解析 `*** Update/Add/Delete File:` 与标准 git unified diff 分段。
 List<DevelopmentFileChange> _parsePatchSections(String text) {
-  final lines = text.split('\n');
   final changes = <DevelopmentFileChange>[];
   String? currentPath;
   var currentDeleted = false;
-  final buffer = <String>[];
+  var buffer = <String>[];
 
   void flush() {
     if (currentPath == null) {
-      buffer.clear();
+      buffer = <String>[];
       currentDeleted = false;
       return;
     }
@@ -186,12 +164,12 @@ List<DevelopmentFileChange> _parsePatchSections(String text) {
         ),
       );
     }
-    buffer.clear();
+    buffer = <String>[];
     currentPath = null;
     currentDeleted = false;
   }
 
-  for (final line in lines) {
+  for (final line in text.split('\n')) {
     final directive = _applyPatchDirectivePattern.firstMatch(line);
     if (directive != null) {
       flush();
@@ -199,9 +177,7 @@ List<DevelopmentFileChange> _parsePatchSections(String text) {
       currentDeleted = line.startsWith('*** Delete File:');
       continue;
     }
-    if (line == '--- /dev/null' || line == '+++ /dev/null') {
-      continue;
-    }
+    if (line == '--- /dev/null' || line == '+++ /dev/null') continue;
     final aMatch = _gitOldFilePattern.firstMatch(line);
     final bMatch = _gitNewFilePattern.firstMatch(line);
     if (aMatch != null || bMatch != null) {
@@ -216,8 +192,6 @@ List<DevelopmentFileChange> _parsePatchSections(String text) {
         line.startsWith('index ') ||
         line.startsWith('new file mode ') ||
         line.startsWith('deleted file mode ') ||
-        line.startsWith('*** Begin Patch') ||
-        line.startsWith('*** End Patch') ||
         line.startsWith('***')) {
       continue;
     }
@@ -227,40 +201,22 @@ List<DevelopmentFileChange> _parsePatchSections(String text) {
   return changes;
 }
 
-/// 单遍统计 diff 的新增行数与删除行数，避免为计数再分配行列表。
 (int, int) _countDiffLines(String diff) {
   var added = 0;
   var removed = 0;
-  var lineStart = 0;
-  final length = diff.length;
-  while (lineStart < length) {
-    final nextNewline = diff.indexOf('\n', lineStart);
-    final lineEnd = nextNewline == -1 ? length : nextNewline;
-    final lineLen = lineEnd - lineStart;
-    if (lineLen > 0) {
-      final first = diff.codeUnitAt(lineStart);
-      if (first == 0x2B /* + */ &&
-          !(lineLen >= 3 &&
-              diff.codeUnitAt(lineStart + 1) == 0x2B &&
-              diff.codeUnitAt(lineStart + 2) == 0x2B)) {
-        added++;
-      } else if (first == 0x2D /* - */ &&
-          !(lineLen >= 3 &&
-              diff.codeUnitAt(lineStart + 1) == 0x2D &&
-              diff.codeUnitAt(lineStart + 2) == 0x2D)) {
-        removed++;
-      }
+  for (final line in diff.split('\n')) {
+    if (line.startsWith('+++') || line.startsWith('---')) continue;
+    if (line.startsWith('+')) {
+      added++;
+    } else if (line.startsWith('-')) {
+      removed++;
     }
-    if (nextNewline == -1) break;
-    lineStart = nextNewline + 1;
   }
   return (added, removed);
 }
 
-/// unified diff 渲染：增行绿、删行红、上下文与 hunk 中性，支持文字选择。
 class DevelopmentDiffView extends StatefulWidget {
   const DevelopmentDiffView({super.key, required this.diff});
-
   final String diff;
 
   @override
@@ -269,29 +225,23 @@ class DevelopmentDiffView extends StatefulWidget {
 
 class _DevelopmentDiffViewState extends State<DevelopmentDiffView> {
   static const _maxStyledLines = 2000;
-  late List<String> _lines;
+  late List<String> _lines = _split(widget.diff);
 
-  @override
-  void initState() {
-    super.initState();
-    _lines = widget.diff.isEmpty ? const <String>[] : widget.diff.split('\n');
-  }
+  static List<String> _split(String diff) =>
+      diff.isEmpty ? const <String>[] : diff.split('\n');
 
   @override
   void didUpdateWidget(covariant DevelopmentDiffView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.diff != widget.diff) {
-      _lines = widget.diff.isEmpty ? const <String>[] : widget.diff.split('\n');
-    }
+    if (oldWidget.diff != widget.diff) _lines = _split(widget.diff);
   }
 
   @override
   Widget build(BuildContext context) {
     if (widget.diff.isEmpty) return const SizedBox.shrink();
-    final monoStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
-      fontFamily: 'monospace',
-      height: 1.45,
-    );
+    final monoStyle = Theme.of(
+      context,
+    ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace', height: 1.45);
     if (_lines.length > _maxStyledLines) {
       return SelectionArea(
         child: SingleChildScrollView(
@@ -311,29 +261,20 @@ class _DevelopmentDiffViewState extends State<DevelopmentDiffView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final line in _lines) _DiffLine(line, style: monoStyle),
+              for (final line in _lines) _diffLine(context, line, monoStyle),
             ],
           ),
         ),
       ),
     );
   }
-}
 
-class _DiffLine extends StatelessWidget {
-  const _DiffLine(this.line, {required this.style});
-
-  final String line;
-  final TextStyle? style;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _diffLine(BuildContext context, String line, TextStyle? style) {
     final colors = context.appColors;
     var background = Colors.transparent;
     var foreground = colors.textSecondary;
     if (line.startsWith('@@')) {
       background = colors.surfaceMuted;
-      foreground = colors.textSecondary;
     } else if (line.startsWith('+') && !line.startsWith('+++')) {
       background = colors.primarySoft;
       foreground = colors.textPrimary;
@@ -357,7 +298,6 @@ class _DiffLine extends StatelessWidget {
   }
 }
 
-/// 工具卡内的改动摘要：文件数、增删统计与最多 5 个文件行。
 class DevelopmentChangeCard extends StatelessWidget {
   const DevelopmentChangeCard({
     super.key,
@@ -377,8 +317,6 @@ class DevelopmentChangeCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final added = changes.fold<int>(0, (sum, change) => sum + change.added);
     final removed = changes.fold<int>(0, (sum, change) => sum + change.removed);
-    final visible = changes.take(_maxFiles).toList(growable: false);
-
     return Material(
       color: colors.surfaceMuted,
       borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
@@ -407,56 +345,47 @@ class DevelopmentChangeCard extends StatelessWidget {
                   ),
               ],
             ),
-            for (final change in visible) _ChangeFileRow(change, onOpen),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ChangeFileRow extends StatelessWidget {
-  const _ChangeFileRow(this.change, this.onOpen);
-
-  final DevelopmentFileChange change;
-  final ValueChanged<DevelopmentFileChange> onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final textTheme = Theme.of(context).textTheme;
-    return InkWell(
-      key: Key('development-change-file-${change.path}'),
-      borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
-      onTap: () => onOpen(change),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          vertical: AppMetrics.spaceXs,
-          horizontal: AppMetrics.spaceXs,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                change.path,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                  color: colors.textPrimary,
+            for (final change in changes.take(_maxFiles))
+              InkWell(
+                key: Key('development-change-file-${change.path}'),
+                borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+                onTap: () => onOpen(change),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppMetrics.spaceXs,
+                    horizontal: AppMetrics.spaceXs,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          change.path,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(
+                            fontFamily: 'monospace',
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      Text(
+                        '+${change.added}',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: colors.primary,
+                        ),
+                      ),
+                      const SizedBox(width: AppMetrics.spaceXs),
+                      Text(
+                        '−${change.removed}',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: colors.error,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: AppMetrics.spaceSm),
-            Text(
-              '+${change.added}',
-              style: textTheme.labelSmall?.copyWith(color: colors.primary),
-            ),
-            const SizedBox(width: AppMetrics.spaceXs),
-            Text(
-              '−${change.removed}',
-              style: textTheme.labelSmall?.copyWith(color: colors.error),
-            ),
           ],
         ),
       ),
@@ -464,7 +393,6 @@ class _ChangeFileRow extends StatelessWidget {
   }
 }
 
-/// 独立 diff 页：文件胶囊横向切换 + 选中文件的 unified diff。
 class DevelopmentChangeDiffPage extends StatefulWidget {
   const DevelopmentChangeDiffPage({
     super.key,
@@ -481,25 +409,17 @@ class DevelopmentChangeDiffPage extends StatefulWidget {
 }
 
 class _DevelopmentChangeDiffPageState extends State<DevelopmentChangeDiffPage> {
-  late int _index;
-
-  @override
-  void initState() {
-    super.initState();
-    _index = _clampIndex(widget.initialIndex, widget.changes.length);
-  }
+  late int _index = _clamp(widget.initialIndex, widget.changes.length);
 
   @override
   void didUpdateWidget(covariant DevelopmentChangeDiffPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _index = _clampIndex(_index, widget.changes.length);
+    _index = _clamp(_index, widget.changes.length);
   }
 
-  static int _clampIndex(int index, int length) {
-    if (length <= 0) return 0;
-    if (index < 0) return 0;
-    if (index >= length) return length - 1;
-    return index;
+  static int _clamp(int index, int length) {
+    if (length <= 0 || index < 0) return 0;
+    return index >= length ? length - 1 : index;
   }
 
   @override

@@ -1,28 +1,65 @@
 part of 'assistant_page.dart';
 
-/// 助手输入区；页面状态仍由拥有它的 State 统一释放。
+abstract interface class AssistantComposerHost {
+  BuildContext get context;
+  bool get mounted;
+  AssistantPage get widget;
+
+  TextEditingController get composerInput;
+  FocusNode get composerInputFocus;
+  List<AssistantAttachment> get composerAttachments;
+  String? get composerDraftSession;
+
+  bool get composerPicking;
+  void composerSetPicking(bool value);
+
+  AssistantVoiceController? get composerVoice;
+  bool get composerRecordingVoice;
+  void composerSetRecordingVoice(bool value);
+  String? get composerVoiceInputError;
+  void composerSetVoiceInputError(String? value);
+
+  bool get composerFollowOutput;
+  void composerSetFollowOutput(bool value);
+  bool get composerHasNewOutput;
+  void composerSetHasNewOutput(bool value);
+  bool get composerShowJumpToLatest;
+  void composerSetShowJumpToLatest(bool value);
+
+  void composerUpdate(VoidCallback update);
+  void composerScrollToBottom({bool animate = true});
+  Future<void> composerOpenSpeechSettings();
+  Future<void> composerOpenModelSettings();
+  Future<void> composerSelectPlanningModel(String profileId);
+  Future<void> composerSwitchModel();
+  Future<void> composerCancelVoiceInput();
+  Future<void> composerStartVoiceFor({required bool busy});
+  List<ChatModelOption> composerSelectableModelOptions();
+}
+
 class _AssistantComposer {
-  _AssistantComposer(this._page);
-  final _AssistantPageState _page;
-  BuildContext get context => _page.context;
-  AssistantPage get widget => _page.widget;
-  bool get mounted => _page.mounted;
+  _AssistantComposer(this._host);
+  final AssistantComposerHost _host;
+  BuildContext get context => _host.context;
+  AssistantPage get widget => _host.widget;
+  bool get mounted => _host.mounted;
   Widget _buildComposer(
     AssistantController controller,
   ) => ValueListenableBuilder<TextEditingValue>(
-    valueListenable: _page._input,
+    valueListenable: _host.composerInput,
     builder: (context, value, _) {
       final desktopKeyboard = isDesktopKeyboardPlatform;
       final colors = Theme.of(context).colorScheme;
       final canSend =
-          (value.text.trim().isNotEmpty || _page._attachments.isNotEmpty) &&
+          (value.text.trim().isNotEmpty ||
+              _host.composerAttachments.isNotEmpty) &&
           !controller.isBusy &&
           !controller.needsOutcomeResolution &&
           !controller.compacting &&
           !controller.initializing &&
-          !_page._picking &&
-          !(_page._voice?.busy ?? false) &&
-          !(_page._voice?.listening ?? false);
+          !_host.composerPicking &&
+          !(_host.composerVoice?.busy ?? false) &&
+          !(_host.composerVoice?.listening ?? false);
       final canStop = controller.isRunning;
       final canSubmit = canSend && value.composing.isCollapsed;
       final action = canStop
@@ -36,210 +73,213 @@ class _AssistantComposer {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-                if (controller.unsentDrafts.isNotEmpty)
-                  Row(
-                    children: [
-                      const Expanded(child: Text('有未发送成功的内容，已保留')),
-                      TextButton(
-                        onPressed: () {
-                          if (_page._input.text.isNotEmpty ||
-                              _page._attachments.isNotEmpty) {
-                            _showNotice('请先发送或保存当前草稿，再恢复未发送内容');
-                            return;
-                          }
-                          final draft = controller.takeUnsentDraft();
-                          if (draft == null) return;
-                          _page._input.text = draft.text;
-                          controller.saveDraft(_page._draftSession, draft.text);
-                          _page._update(
-                            () => _page._attachments.addAll(draft.attachments),
-                          );
-                        },
-                        child: const Text('恢复'),
-                      ),
-                    ],
+            if (controller.unsentDrafts.isNotEmpty)
+              Row(
+                children: [
+                  const Expanded(child: Text('有未发送成功的内容，已保留')),
+                  TextButton(
+                    onPressed: () {
+                      if (_host.composerInput.text.isNotEmpty ||
+                          _host.composerAttachments.isNotEmpty) {
+                        _showNotice('请先发送或保存当前草稿，再恢复未发送内容');
+                        return;
+                      }
+                      final draft = controller.takeUnsentDraft();
+                      if (draft == null) {
+                        return;
+                      }
+                      _host.composerInput.text = draft.text;
+                      controller.saveDraft(
+                        _host.composerDraftSession,
+                        draft.text,
+                      );
+                      _host.composerUpdate(
+                        () =>
+                            _host.composerAttachments.addAll(draft.attachments),
+                      );
+                    },
+                    child: const Text('恢复'),
                   ),
-                if (_page._attachments.isNotEmpty)
-                  SizedBox(
-                    height: AppMetrics.touchTargetMin,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _page._attachments.length,
-                      separatorBuilder: (_, index) =>
-                          const SizedBox(width: AppMetrics.spaceSm),
-                      itemBuilder: (context, index) {
-                        final file = _page._attachments[index];
-                        if (file.isImage) {
-                          return Material(
-                            color: colors.surface,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                AppMetrics.radiusMd,
-                              ),
-                              side: BorderSide(color: colors.outlineVariant),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: Tooltip(
-                              message: '预览图片 ${file.name}',
-                              child: InkWell(
-                                onTap: () => _previewAttachment(file),
-                                child: SizedBox.square(
-                                  dimension: AppMetrics.touchTargetMin,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(
-                                      AppMetrics.spaceXs,
-                                    ),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(
-                                        AppMetrics.radiusSm,
-                                      ),
-                                      child: Image.memory(
-                                        file.bytes,
-                                        cacheWidth: 80,
-                                        fit: BoxFit.cover,
-                                        semanticLabel: '预览图片 ${file.name}',
-                                        errorBuilder: (_, _, _) => const Icon(
-                                          Icons.broken_image_outlined,
-                                        ),
-                                      ),
-                                    ),
+                ],
+              ),
+            if (_host.composerAttachments.isNotEmpty)
+              SizedBox(
+                height: AppMetrics.touchTargetMin,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _host.composerAttachments.length,
+                  separatorBuilder: (_, index) =>
+                      const SizedBox(width: AppMetrics.spaceSm),
+                  itemBuilder: (context, index) {
+                    final file = _host.composerAttachments[index];
+                    if (file.isImage) {
+                      return Material(
+                        color: colors.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            AppMetrics.radiusMd,
+                          ),
+                          side: BorderSide(color: colors.outlineVariant),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Tooltip(
+                          message: '预览图片 ${file.name}',
+                          child: InkWell(
+                            onTap: () => _previewAttachment(file),
+                            child: SizedBox.square(
+                              dimension: AppMetrics.touchTargetMin,
+                              child: Padding(
+                                padding: const EdgeInsets.all(
+                                  AppMetrics.spaceXs,
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(
+                                    AppMetrics.radiusSm,
+                                  ),
+                                  child: Image.memory(
+                                    file.bytes,
+                                    cacheWidth: 80,
+                                    fit: BoxFit.cover,
+                                    semanticLabel: '预览图片 ${file.name}',
+                                    errorBuilder: (_, _, _) =>
+                                        const Icon(Icons.broken_image_outlined),
                                   ),
                                 ),
                               ),
                             ),
-                          );
-                        }
-                        return InputChip(
-                          avatar: const Icon(
-                            Icons.description_outlined,
-                            size: AppMetrics.iconMd,
                           ),
-                          label: SizedBox(
-                            width: 108,
-                            child: Text(
-                              file.name,
-                              overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }
+                    return InputChip(
+                      avatar: const Icon(
+                        Icons.description_outlined,
+                        size: AppMetrics.iconMd,
+                      ),
+                      label: SizedBox(
+                        width: 108,
+                        child: Text(file.name, overflow: TextOverflow.ellipsis),
+                      ),
+                      onPressed: () => _previewAttachment(file),
+                      onDeleted: controller.isBusy
+                          ? null
+                          : () => _host.composerUpdate(
+                              () => _host.composerAttachments.removeAt(index),
                             ),
-                          ),
-                          onPressed: () => _previewAttachment(file),
-                          onDeleted: controller.isBusy
-                              ? null
-                              : () => _page._update(
-                                  () => _page._attachments.removeAt(index),
-                                ),
-                          deleteButtonTooltipMessage: '移除 ${file.name}',
-                        );
-                      },
-                    ),
-                  ),
-                if (_page._recordingVoice && _page._voice != null) ...[
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  AssistantVoiceStatus(voice: _page._voice!),
-                ],
-                CallbackShortcuts(
-                  bindings: canSubmit
-                      ? {
-                          const SingleActivator(LogicalKeyboardKey.enter): () {
-                            if (_page._input.value.composing.isCollapsed) {
-                              unawaited(_send());
-                            }
-                          },
-                          const SingleActivator(
-                            LogicalKeyboardKey.enter,
-                            control: true,
-                          ): () {
-                            if (_page._input.value.composing.isCollapsed) {
-                              unawaited(_send());
-                            }
-                          },
-                        }
-                      : const {},
-                  child: TextField(
-                    key: const Key('assistant-input'),
-                    controller: _page._input,
-                    autofocus:
-                        widget.showBack &&
-                        AppLayout.windowClassOf(context) == WindowClass.compact,
-                    focusNode: _page._inputFocus,
-                    readOnly:
-                        (_page._voice?.listening ?? false) ||
-                        (_page._voice?.busy ?? false),
-                    onChanged: (text) {
-                      _page._voiceInputError = null;
-                      controller.saveDraft(_page._draftSession, text);
-                    },
-                    minLines: 1,
-                    maxLines: chatComposerMaxLines(context),
-                    textInputAction: desktopKeyboard
-                        ? TextInputAction.newline
-                        : TextInputAction.send,
-                    onSubmitted: !desktopKeyboard && canSubmit
-                        ? (_) => _send()
-                        : null,
-                    decoration: InputDecoration(
-                      hintText: '发消息给${controller.persona.name}…',
-                      filled: false,
-                      contentPadding: chatComposerInputPadding(context),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                    ),
-                  ),
+                      deleteButtonTooltipMessage: '移除 ${file.name}',
+                    );
+                  },
                 ),
-                if (_page._voiceInputError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-                    child: Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: AppMetrics.spaceSm,
-                      runSpacing: AppMetrics.spaceXs,
-                      children: [
-                        Text(
-                          _page._voiceInputError!,
-                          style: TextStyle(color: context.appColors.error),
-                        ),
-                        TextButton.icon(
-                          key: const Key('assistant-voice-open-settings'),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppMetrics.spaceSm,
-                            ),
-                          ),
-                          onPressed: _page._openSpeechSettings,
-                          icon: Icon(
-                            _page._voiceInputError!.contains('下载')
-                                ? Icons.download_outlined
-                                : Icons.settings_voice_outlined,
-                            size: AppMetrics.iconSm,
-                          ),
-                          label: Text(
-                            _page._voiceInputError!.contains('下载')
-                                ? '去下载模型'
-                                : '语音设置',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (_page._recordingVoice)
-                  _voiceActions()
-                else
-                  _composerTools(controller, canStop: canStop, action: action),
-              ],
+              ),
+            if (_host.composerRecordingVoice &&
+                _host.composerVoice != null) ...[
+              const SizedBox(height: AppMetrics.spaceSm),
+              AssistantVoiceStatus(voice: _host.composerVoice!),
+            ],
+            CallbackShortcuts(
+              bindings: canSubmit
+                  ? {
+                      const SingleActivator(LogicalKeyboardKey.enter): () {
+                        if (_host.composerInput.value.composing.isCollapsed) {
+                          unawaited(_send());
+                        }
+                      },
+                      const SingleActivator(
+                        LogicalKeyboardKey.enter,
+                        control: true,
+                      ): () {
+                        if (_host.composerInput.value.composing.isCollapsed) {
+                          unawaited(_send());
+                        }
+                      },
+                    }
+                  : const {},
+              child: TextField(
+                key: const Key('assistant-input'),
+                controller: _host.composerInput,
+                autofocus:
+                    widget.showBack &&
+                    AppLayout.windowClassOf(context) == WindowClass.compact,
+                focusNode: _host.composerInputFocus,
+                readOnly:
+                    (_host.composerVoice?.listening ?? false) ||
+                    (_host.composerVoice?.busy ?? false),
+                onChanged: (text) {
+                  _host.composerSetVoiceInputError(null);
+                  controller.saveDraft(_host.composerDraftSession, text);
+                },
+                minLines: 1,
+                maxLines: chatComposerMaxLines(context),
+                textInputAction: desktopKeyboard
+                    ? TextInputAction.newline
+                    : TextInputAction.send,
+                onSubmitted: !desktopKeyboard && canSubmit
+                    ? (_) => _send()
+                    : null,
+                decoration: InputDecoration(
+                  hintText: '发消息给${controller.persona.name}…',
+                  filled: false,
+                  contentPadding: chatComposerInputPadding(context),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                ),
+              ),
             ),
+            if (_host.composerVoiceInputError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppMetrics.spaceSm,
+                  runSpacing: AppMetrics.spaceXs,
+                  children: [
+                    Text(
+                      _host.composerVoiceInputError!,
+                      style: TextStyle(color: context.appColors.error),
+                    ),
+                    TextButton.icon(
+                      key: const Key('assistant-voice-open-settings'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppMetrics.spaceSm,
+                        ),
+                      ),
+                      onPressed: _host.composerOpenSpeechSettings,
+                      icon: Icon(
+                        _host.composerVoiceInputError!.contains('下载')
+                            ? Icons.download_outlined
+                            : Icons.settings_voice_outlined,
+                        size: AppMetrics.iconSm,
+                      ),
+                      label: Text(
+                        _host.composerVoiceInputError!.contains('下载')
+                            ? '去下载模型'
+                            : '语音设置',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (_host.composerRecordingVoice)
+              _voiceActions()
+            else
+              _composerTools(controller, canStop: canStop, action: action),
+          ],
+        ),
       );
     },
   );
   Widget _voiceActions() {
-    final voice = _page._voice!;
+    final voice = _host.composerVoice!;
     return Row(
       children: [
         Tooltip(
           message: '取消本次语音',
           child: TextButton.icon(
             key: const Key('assistant-composer-voice'),
-            onPressed: _page._cancelVoiceInput,
+            onPressed: _host.composerCancelVoiceInput,
             icon: const Icon(Icons.close_rounded, size: AppMetrics.iconMd),
             label: const Text('取消'),
           ),
@@ -258,7 +298,6 @@ class _AssistantComposer {
     );
   }
 
-  /// 工具行图标按钮的局部样式：48dp 触控、20dp 图标，不改全局 IconButton 主题。
   ButtonStyle get _toolStyle => chatComposerToolStyle(context);
 
   Widget _composerTools(
@@ -270,10 +309,9 @@ class _AssistantComposer {
     return ChatComposerTools(
       leading: [
         _attachmentMenu(controller),
-        if (_page._voice != null) _voiceButton(controller),
+        if (_host.composerVoice != null) _voiceButton(controller),
       ],
 
-      // 上下文环与开发模式一致，靠在模型入口右侧组里。
       trailing: [_contextIndicator(controller)],
 
       model: ChatModelControl(
@@ -288,12 +326,12 @@ class _AssistantComposer {
         onSelect: enabled
             ? (effort) => _selectReasoning(controller, effort)
             : null,
-        modelOptions: _page._selectableModelOptions(),
+        modelOptions: _host.composerSelectableModelOptions(),
         selectedProfileId: controller.modelProfileId,
         onSelectModel: enabled
-            ? (id) => unawaited(_page._selectPlanningModel(id))
+            ? (id) => unawaited(_host.composerSelectPlanningModel(id))
             : null,
-        onPickModel: enabled ? _page._switchModel : null,
+        onPickModel: enabled ? _host.composerSwitchModel : null,
       ),
 
       send: ChatSendButton(
@@ -305,7 +343,6 @@ class _AssistantComposer {
     );
   }
 
-  /// 附件菜单保持原动作与可用条件，只把入口放进统一 48dp 工具槽。
   Widget _attachmentMenu(AssistantController controller) =>
       PopupMenuButton<String>(
         popUpAnimationStyle: AppMotion.overlayStyle(context),
@@ -319,41 +356,43 @@ class _AssistantComposer {
         enabled:
             !controller.isBusy &&
             !controller.compacting &&
-            !_page._picking &&
-            !(_page._voice?.busy ?? false) &&
-            !(_page._voice?.listening ?? false),
+            !_host.composerPicking &&
+            !(_host.composerVoice?.busy ?? false) &&
+            !(_host.composerVoice?.listening ?? false),
         onSelected: _composerAction,
-        icon: _page._picking
+        icon: _host.composerPicking
             ? const SizedBox.square(
                 dimension: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : const Icon(Icons.add_rounded, size: AppMetrics.iconMd),
         itemBuilder: (_) => [
-          //只有在android页面才显示拍照选项
           if (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
             _composerMenuItem(
               'camera',
               Icons.photo_camera_outlined,
               '拍照',
-              enabled: _page._attachments.length < AssistantAttachment.maxCount,
+              enabled:
+                  _host.composerAttachments.length <
+                  AssistantAttachment.maxCount,
             ),
           _composerMenuItem(
             'image',
             Icons.image_outlined,
             '添加图片',
-            enabled: _page._attachments.length < AssistantAttachment.maxCount,
+            enabled:
+                _host.composerAttachments.length < AssistantAttachment.maxCount,
           ),
           _composerMenuItem(
             'file',
             Icons.attach_file,
             '添加文件',
-            enabled: _page._attachments.length < AssistantAttachment.maxCount,
+            enabled:
+                _host.composerAttachments.length < AssistantAttachment.maxCount,
           ),
         ],
       );
 
-  /// 语音入口只在装配了语音服务时出现，可用条件保持原样。
   Widget _voiceButton(AssistantController controller) => IconButton(
     key: const Key('assistant-composer-voice'),
     tooltip: '语音输入',
@@ -363,9 +402,9 @@ class _AssistantComposer {
             controller.compacting ||
             controller.initializing ||
             controller.needsOutcomeResolution ||
-            _page._picking ||
-            _page._voice!.busy ||
-            _page._voice!.listening
+            _host.composerPicking ||
+            _host.composerVoice!.busy ||
+            _host.composerVoice!.listening
         ? null
         : _toggleVoice,
     icon: const Icon(Icons.mic_none_rounded, size: AppMetrics.iconMd),
@@ -480,41 +519,41 @@ class _AssistantComposer {
       );
 
   Future<void> _send() async {
-    final text = _page._input.text.trim();
-    if ((text.isEmpty && _page._attachments.isEmpty) ||
+    final text = _host.composerInput.text.trim();
+    if ((text.isEmpty && _host.composerAttachments.isEmpty) ||
         widget.controller.isBusy ||
         widget.controller.needsOutcomeResolution) {
       return;
     }
     if (!widget.controller.hasCredential) {
-      await _page._openModelSettings();
+      await _host.composerOpenModelSettings();
       return;
     }
     final sourceDraft = widget.controller.draftKey;
-    final files = List<AssistantAttachment>.of(_page._attachments);
+    final files = List<AssistantAttachment>.of(_host.composerAttachments);
     final message = UserMessage.withContent(
       content: [
         if (text.isNotEmpty) TextBlock(text: text),
         ...files.map((file) => file.block),
       ],
     );
-    _page._input.clear();
-    _page._update(() => _page._attachments.clear());
-    _page._recordingVoice = false;
+    _host.composerInput.clear();
+    _host.composerUpdate(() => _host.composerAttachments.clear());
+    _host.composerSetRecordingVoice(false);
     widget.controller.draft = '';
-    widget.controller.saveAttachments(_page._draftSession, []);
-    _page._followOutput = true;
-    _page._hasNewOutput = false;
-    _page._showJumpToLatest = false;
+    widget.controller.saveAttachments(_host.composerDraftSession, []);
+    _host.composerSetFollowOutput(true);
+    _host.composerSetHasNewOutput(false);
+    _host.composerSetShowJumpToLatest(false);
     await widget.controller.sendMessage(message);
     if (!widget.controller.transcript.any((item) => item.id == message.id)) {
       if (mounted &&
           widget.controller.draftKey == sourceDraft &&
-          _page._input.text.isEmpty &&
-          _page._attachments.isEmpty) {
-        _page._input.text = text;
+          _host.composerInput.text.isEmpty &&
+          _host.composerAttachments.isEmpty) {
+        _host.composerInput.text = text;
         widget.controller.saveDraft(sourceDraft, text);
-        _page._update(() => _page._attachments.addAll(files));
+        _host.composerUpdate(() => _host.composerAttachments.addAll(files));
       } else {
         widget.controller.retainUnsentDraft(
           sourceDraft,
@@ -522,17 +561,21 @@ class _AssistantComposer {
         );
       }
     }
-    if (mounted && _page._followOutput) _page._scrollToBottom();
+    if (mounted && _host.composerFollowOutput) {
+      _host.composerScrollToBottom();
+    }
   }
 
   Future<void> _toggleVoice() =>
-      _page._startVoiceFor(busy: widget.controller.isBusy);
+      _host.composerStartVoiceFor(busy: widget.controller.isBusy);
 
   Future<AssistantAttachment?> _compressImage(
     String name,
     Uint8List bytes,
   ) async {
-    if (!mounted) return null;
+    if (!mounted) {
+      return null;
+    }
     final accepted = await AppConfirmDialog.show(
       context: context,
       title: '图片超过 4 MiB',
@@ -541,7 +584,9 @@ class _AssistantComposer {
       confirmText: '压缩并添加',
       cancelText: '取消',
     );
-    if (!accepted || !mounted) return null;
+    if (!accepted || !mounted) {
+      return null;
+    }
     return compressAssistantImage(name, bytes);
   }
 
@@ -558,10 +603,9 @@ class _AssistantComposer {
               onCancel: () => Navigator.pop(cameraContext),
               onChooseFile: () async {
                 try {
-                  final file = await pickAssistantAttachment(
-                    image: true,
-                    onOversizedImage: _compressImage,
-                  );
+                  final file = await PlatformPortsScope.of(
+                    cameraContext,
+                  ).attachments.pickImage(onOversizedImage: _compressImage);
                   if (cameraContext.mounted && file != null) {
                     Navigator.pop(cameraContext, file);
                   }
@@ -593,21 +637,25 @@ class _AssistantComposer {
       return;
     }
     final draftKey = widget.controller.draftKey;
-    _page._update(() => _page._picking = true);
+    final attachmentsPort = PlatformPortsScope.of(context).attachments;
+    _host.composerSetPicking(true);
     try {
       final captured = capture ? await _captureImage() : null;
       final files = capture
           ? [?captured]
-          : await pickAssistantAttachments(
+          : await attachmentsPort.pickAttachments(
               image: image,
               maxCount:
-                  AssistantAttachment.maxCount - _page._attachments.length,
+                  AssistantAttachment.maxCount -
+                  _host.composerAttachments.length,
               onOversizedImage: _compressImage,
             );
-      if (files.isEmpty) return;
+      if (files.isEmpty) {
+        return;
+      }
       final current = mounted && draftKey == widget.controller.draftKey;
       final target = current
-          ? _page._attachments
+          ? _host.composerAttachments
           : widget.controller.attachmentsFor(draftKey);
       if (target.length + files.length > AssistantAttachment.maxCount) {
         throw const FormatException('每条消息最多添加 12 个附件');
@@ -634,17 +682,21 @@ class _AssistantComposer {
         throw const FormatException('本条消息文本附件合计不能超过 32000 字符');
       }
       if (current) {
-        _page._update(() => _page._attachments.addAll(files));
+        _host.composerUpdate(() => _host.composerAttachments.addAll(files));
       } else {
         widget.controller.saveAttachments(draftKey, [...target, ...files]);
-        if (mounted) _showNotice('附件已加入原会话草稿');
+        if (mounted) {
+          _showNotice('附件已加入原会话草稿');
+        }
       }
     } catch (error) {
       if (mounted) {
         _showNotice(userErrorMessage(error, fallback: '附件未能加入，请重新选择或检查文件'));
       }
     } finally {
-      if (mounted) _page._update(() => _page._picking = false);
+      if (mounted) {
+        _host.composerSetPicking(false);
+      }
     }
   }
 
@@ -670,8 +722,8 @@ class _AssistantComposer {
                       onPressed: widget.controller.isBusy
                           ? null
                           : () {
-                              _page._update(
-                                () => _page._attachments.remove(file),
+                              _host.composerUpdate(
+                                () => _host.composerAttachments.remove(file),
                               );
                               Navigator.pop(context);
                             },

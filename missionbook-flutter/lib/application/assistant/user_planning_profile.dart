@@ -19,10 +19,7 @@ class UserPlanningProfileBuilder {
   final MemoryContextAssembler? _memory;
   final DateTime Function() _clock;
 
-  Future<Map<String, Object?>> build({
-    String? goalId,
-    String? topic,
-  }) async {
+  Future<Map<String, Object?>> build({String? goalId, String? topic}) async {
     final telemetry = await _buildTelemetry();
     String? memoryText;
     if (_memory != null) {
@@ -33,10 +30,7 @@ class UserPlanningProfileBuilder {
         // 记忆读取失败不影响客观执行统计返回。
       }
     }
-    return {
-      'telemetry': telemetry,
-      'memory': ?memoryText,
-    };
+    return {'telemetry': telemetry, 'memory': ?memoryText};
   }
 
   Future<Map<String, Object?>> _buildTelemetry() async {
@@ -121,11 +115,11 @@ class UserPlanningProfileBuilder {
       if (activeDays.isNotEmpty)
         'avgDailyFocusMinutes': (totalFocusMinutes / activeDays.length).round(),
       if (weekdays.isNotEmpty)
-        'weekdayAvgFocusMinutes':
-            (weekdayFocusMinutes / weekdays.length).round(),
+        'weekdayAvgFocusMinutes': (weekdayFocusMinutes / weekdays.length)
+            .round(),
       if (weekends.isNotEmpty)
-        'weekendAvgFocusMinutes':
-            (weekendFocusMinutes / weekends.length).round(),
+        'weekendAvgFocusMinutes': (weekendFocusMinutes / weekends.length)
+            .round(),
       if (biasPlanned > 0)
         'durationBiasRatio': double.parse(
           (biasActual / biasPlanned).toStringAsFixed(2),

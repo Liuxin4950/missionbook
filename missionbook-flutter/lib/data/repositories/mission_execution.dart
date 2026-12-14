@@ -43,13 +43,21 @@ class _MissionExecution {
       changedAt: now,
       changeReason: '用户现在补做；保留原排期 ${current.schedule.id}',
     );
-    await _repository.edit(
+    await _repository._commands.editWithSchedule(
       original: current,
-      title: current.mission.title,
-      objective: current.executionPlan.objective,
+      input: MissionEditInput(
+        title: current.mission.title,
+        objective: current.executionPlan.objective,
+        scheduledDate: schedule.scheduledDate,
+        plannedDurationMinutes: schedule.plannedDurationMinutes,
+        timePolicy: schedule.timePolicy,
+        fixedStartAt: schedule.fixedStartAt,
+        verificationPolicy: current.mission.verificationPolicy,
+        evidenceDeadlineAt: deadline == null
+            ? const ClearValue<DateTime>()
+            : SetValue<DateTime>(deadline),
+      ),
       schedule: schedule,
-      verificationPolicy: current.mission.verificationPolicy,
-      verificationCriteria: current.executionPlan.verificationCriteria,
     );
     return execute(
       ExecutionCommand(

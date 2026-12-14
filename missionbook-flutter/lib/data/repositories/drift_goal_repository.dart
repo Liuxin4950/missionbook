@@ -203,12 +203,7 @@ class DriftGoalRepository implements GoalRepository {
           current.status == expected.status) {
         return; // 上次保存成功但回复丢失时，重试同一内容不会再覆盖或改写时间。
       }
-      if (current.updatedAt != expected.updatedAt ||
-          current.status != expected.status ||
-          current.title != expected.title ||
-          current.description != expected.description ||
-          current.why != expected.why ||
-          current.desireLevel != expected.desireLevel) {
+      if (_goalStale(current, expected)) {
         throw StateError('目标已在其他入口修改，请读取最新内容后再编辑');
       }
       await (database.update(
@@ -237,11 +232,7 @@ class DriftGoalRepository implements GoalRepository {
           current.why == expected.why) {
         return; // 同一状态命令可以安全重试；不修改已有任务或节点。
       }
-      if (current.updatedAt != expected.updatedAt ||
-          current.status != expected.status ||
-          current.title != expected.title ||
-          current.description != expected.description ||
-          current.why != expected.why) {
+      if (_goalStale(current, expected, includeDesire: false)) {
         throw StateError('目标状态已变化，请刷新后重新选择');
       }
       await (database.update(
@@ -621,6 +612,15 @@ class DriftGoalRepository implements GoalRepository {
     }
     return time; // 系统时钟回拨时不把最近编辑时间写到已有编辑时间之前。
   }
+
+  /// 判断页面读到的目标版本是否已被其他入口改写；状态命令不比较希望程度。
+  bool _goalStale(Goal current, Goal expected, {bool includeDesire = true}) =>
+      current.updatedAt != expected.updatedAt ||
+      current.status != expected.status ||
+      current.title != expected.title ||
+      current.description != expected.description ||
+      current.why != expected.why ||
+      (includeDesire && current.desireLevel != expected.desireLevel);
 
   bool _sameIds(List<String> left, List<String> right) {
     if (left.length != right.length) return false;

@@ -51,6 +51,8 @@ import 'package:mission_book/presentation/motion/app_motion_widgets.dart';
 
 import '../../support/assistant_fakes.dart';
 import '../../support/me_fakes.dart';
+import '../../support/platform_ports_fakes.dart';
+import 'package:mission_book/application/platform/platform_ports.dart';
 import 'package:mission_book/presentation/shell/app_shell.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_page.dart';
 import 'package:mission_book/presentation/widgets/detail_pane.dart';
@@ -157,6 +159,9 @@ class _UnavailableGoalRepository extends DriftGoalRepository {
 }
 
 void main() {
+  setUpAll(
+    () => PlatformPortsScope.installFallback(buildTestPlatformPorts()),
+  );
   var currentTextScale = 1.0;
   setUpAll(() async {
     if (_captureDir.isEmpty) return;

@@ -1,21 +1,9 @@
 import 'dart:typed_data';
-
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/widgets.dart';
 
-/// 开发模式 `/` 指令来源。
-enum DevelopmentSlashCommandKind {
-  /// 由 DSH Host（`commands/list`）执行，调用 `commands/execute`。
-  host,
+enum DevelopmentSlashCommandKind { host, app, skill }
 
-  /// 由 MissionBook 客户端自身接管（如 `/new`、`/model`、`/export`、`/workbench`）。
-  app,
-
-  /// 会话可用技能（`skills/list`）：以 `/name ...` 发送消息触发加载。
-  skill,
-}
-
-/// 开发模式斜杠命令或技能条目。
 class DevelopmentSlashCommand {
   const DevelopmentSlashCommand({
     required this.name,
@@ -25,50 +13,27 @@ class DevelopmentSlashCommand {
     this.kind = DevelopmentSlashCommandKind.host,
     this.acceptsAttachments = false,
   });
-
-  /// 不带 `/` 的指令名（例如 `compact`、`goal` 或技能名）。
-  final String name;
-
-  /// 中文展示名（例如 `压缩`）；技能默认同 [name]。
-  final String label;
-  final String description;
-
-  /// 若非 null，表示该指令接收后续输入参数，选中后写入 `/<name> ` 并保留在输入框。
+  final String name, label, description;
   final String? hint;
   final DevelopmentSlashCommandKind kind;
   final bool acceptsAttachments;
-
   bool get takesInput => hint != null;
 }
 
-/// 始终可用的应用级斜杠指令。
-List<DevelopmentSlashCommand> appDevelopmentSlashCommands() => const [
-  DevelopmentSlashCommand(
-    name: 'new',
-    label: '新会话',
-    description: '在当前工作目录新建开发会话',
-    kind: DevelopmentSlashCommandKind.app,
-  ),
-  DevelopmentSlashCommand(
-    name: 'model',
-    label: '模型',
-    description: '选择当前开发会话使用的模型',
-    kind: DevelopmentSlashCommandKind.app,
-  ),
-  DevelopmentSlashCommand(
-    name: 'export',
-    label: '下载日志',
-    description: '将当前开发会话导出为 ZIP',
-    kind: DevelopmentSlashCommandKind.app,
-  ),
-  DevelopmentSlashCommand(
-    name: 'workbench',
-    label: '插件与技能',
-    description: '打开开发工作台管理插件与技能',
-    kind: DevelopmentSlashCommandKind.app,
-  ),
+List<DevelopmentSlashCommand> appDevelopmentSlashCommands() => [
+  for (final (name, label, description) in const [
+    ('new', '新会话', '在当前工作目录新建开发会话'),
+    ('model', '模型', '选择当前开发会话使用的模型'),
+    ('export', '下载日志', '将当前开发会话导出为 ZIP'),
+    ('workbench', '插件与技能', '打开开发工作台管理插件与技能'),
+  ])
+    DevelopmentSlashCommand(
+      name: name,
+      label: label,
+      description: description,
+      kind: DevelopmentSlashCommandKind.app,
+    ),
 ];
-
 const Map<
   String,
   ({String name, String label, String description, String? hint})
@@ -111,10 +76,7 @@ _firstPartyCommands = {
     hint: '输入想在支线中快速确认的问题',
   ),
 };
-
-/// Host 自身的 `/export` 返回浏览器下载动作，客户端无法接收；改由应用内置 `/export` 导出 ZIP。
 const _hiddenHostCommands = {'export'};
-
 const _paletteOrder = [
   'compact',
   'permission',
@@ -127,8 +89,6 @@ const _paletteOrder = [
   'new',
   'workbench',
 ];
-
-/// 解析一条 `commands/list` 项；无效时返回 null。
 DevelopmentSlashCommand? developmentSlashCommandFromJson(Object? json) {
   if (json is! Map) return null;
   final name = json['name'];
@@ -164,16 +124,15 @@ DevelopmentSlashCommand? developmentSlashCommandFromJson(Object? json) {
   );
 }
 
-List<DevelopmentSlashCommand> parseDevelopmentCommandList(Object? value) {
-  if (value is! List) return const [];
-  return [
-    for (final item in value)
-      if (developmentSlashCommandFromJson(item) case final command?
-          when !_hiddenHostCommands.contains(command.name))
-        command,
-  ];
-}
-
+List<DevelopmentSlashCommand> parseDevelopmentCommandList(Object? value) =>
+    value is! List
+    ? const []
+    : [
+        for (final item in value)
+          if (developmentSlashCommandFromJson(item) case final command?
+              when !_hiddenHostCommands.contains(command.name))
+            command,
+      ];
 List<DevelopmentSlashCommand> skillsToSlashCommands(List<SkillInfo> skills) => [
   for (final skill in skills)
     if (skill.name.trim().isNotEmpty)
@@ -188,8 +147,6 @@ List<DevelopmentSlashCommand> skillsToSlashCommands(List<SkillInfo> skills) => [
         acceptsAttachments: true,
       ),
 ];
-
-/// 按应用指令 -> Host 指令 -> 技能优先级合并去重。
 List<DevelopmentSlashCommand> mergeDevelopmentSlashCommands(
   List<DevelopmentSlashCommand> host, {
   List<SkillInfo> skills = const [],
@@ -197,11 +154,10 @@ List<DevelopmentSlashCommand> mergeDevelopmentSlashCommands(
   final app = appDevelopmentSlashCommands();
   final appNames = {for (final command in app) command.name};
   final hostNames = {for (final command in host) command.name};
-  final skillCommands = skillsToSlashCommands(skills);
   final all = [
     ...host.where((command) => !appNames.contains(command.name)),
     ...app,
-    ...skillCommands.where(
+    ...skillsToSlashCommands(skills).where(
       (command) =>
           !appNames.contains(command.name) && !hostNames.contains(command.name),
     ),
@@ -211,7 +167,7 @@ List<DevelopmentSlashCommand> mergeDevelopmentSlashCommands(
       return _paletteOrder.length + 1;
     }
     final index = _paletteOrder.indexOf(command.name);
-    return index < 0 ? _paletteOrder.length : index;
+    return index >= 0 ? index : _paletteOrder.length;
   }
 
   final indexed = all.indexed.toList()
@@ -222,13 +178,10 @@ List<DevelopmentSlashCommand> mergeDevelopmentSlashCommands(
   return [for (final (_, command) in indexed) command];
 }
 
-/// 输入框以 `/` 开头时的拆解结果。
 class DevelopmentSlashInput {
   const DevelopmentSlashInput(this.token, this.rest);
-
   final String token;
   final String? rest;
-
   bool get hasArgs => rest != null;
 }
 
@@ -252,13 +205,11 @@ List<DevelopmentSlashCommand> filterDevelopmentSlashCommands(
   int? score(DevelopmentSlashCommand command) {
     final name = command.name.toLowerCase();
     final label = command.label.toLowerCase();
-    final description = command.description.toLowerCase();
     if (name.startsWith(query)) return 0;
     if (label.startsWith(query)) return 1;
     if (name.contains(query) || label.contains(query)) return 2;
-    if (description.contains(query)) return 3;
-    if (_isSubsequence(query, name)) return 4;
-    return null;
+    if (command.description.toLowerCase().contains(query)) return 3;
+    return _isSubsequence(query, name) ? 4 : null;
   }
 
   final scored = <(int, int, DevelopmentSlashCommand)>[
@@ -274,13 +225,13 @@ DevelopmentSlashCommand? resolveDevelopmentSlashCommand(
 ) {
   final query = token.trim().toLowerCase();
   if (query.isEmpty) return null;
-  for (final command in all) {
-    if (command.name.toLowerCase() == query ||
-        command.label.toLowerCase() == query) {
-      return command;
-    }
-  }
-  return null;
+  return all
+      .where(
+        (command) =>
+            command.name.toLowerCase() == query ||
+            command.label.toLowerCase() == query,
+      )
+      .firstOrNull;
 }
 
 bool _isSubsequence(String needle, String haystack) {
@@ -291,7 +242,6 @@ bool _isSubsequence(String needle, String haystack) {
   return i == needle.length;
 }
 
-/// 输入框光标处检测到的 `@` 引用区间。
 class DevelopmentMentionTrigger {
   const DevelopmentMentionTrigger({
     required this.start,
@@ -299,14 +249,11 @@ class DevelopmentMentionTrigger {
     required this.query,
     required this.quoted,
   });
-
-  final int start;
-  final int end;
+  final int start, end;
   final String query;
   final bool quoted;
 }
 
-/// 识别光标前的 `@query`（或 `@"query with spaces`）；要求 `@` 在行首或空白之后。
 DevelopmentMentionTrigger? detectDevelopmentMention(TextEditingValue value) {
   final selection = value.selection;
   if (!selection.isValid || !selection.isCollapsed) return null;
@@ -314,29 +261,18 @@ DevelopmentMentionTrigger? detectDevelopmentMention(TextEditingValue value) {
   if (cursor <= 0 || cursor > value.text.length) return null;
   final before = value.text.substring(0, cursor);
   final quotedMatch = RegExp(r'(?:^|\s)(@"([^\n"]*))$').firstMatch(before);
-  if (quotedMatch != null) {
-    final token = quotedMatch.group(1)!;
-    return DevelopmentMentionTrigger(
-      start: cursor - token.length,
-      end: cursor,
-      query: quotedMatch.group(2)!,
-      quoted: true,
-    );
-  }
   final plainMatch = RegExp(r'(?:^|\s)(@([^\s@"\[\]]*))$').firstMatch(before);
-  if (plainMatch != null) {
-    final token = plainMatch.group(1)!;
-    return DevelopmentMentionTrigger(
-      start: cursor - token.length,
-      end: cursor,
-      query: plainMatch.group(2)!,
-      quoted: false,
-    );
-  }
-  return null;
+  final match = quotedMatch ?? plainMatch;
+  if (match == null) return null;
+  final token = match.group(1)!;
+  return DevelopmentMentionTrigger(
+    start: cursor - token.length,
+    end: cursor,
+    query: match.group(2)!,
+    quoted: quotedMatch != null,
+  );
 }
 
-/// 将选中的 `@` 候选文本替换回输入框的 trigger 区间，末尾补一个空格并把光标放到结尾。
 TextEditingValue applyDevelopmentMention(
   TextEditingValue value,
   DevelopmentMentionTrigger trigger,
@@ -350,7 +286,6 @@ TextEditingValue applyDevelopmentMention(
   );
 }
 
-/// 开发会话实时 token 用量与上下文占用。
 class DevelopmentSessionUsage {
   const DevelopmentSessionUsage({
     this.uncachedInput = 0,
@@ -365,20 +300,13 @@ class DevelopmentSessionUsage {
     this.messageTokens,
     this.turns,
   });
-
   static const empty = DevelopmentSessionUsage();
-
   factory DevelopmentSessionUsage.fromProjections(Map<String, Object?> values) {
-    Map<String, Object?> map(String key) {
-      final raw = values[key];
-      return raw is Map<String, Object?> ? raw : const {};
-    }
-
-    int? number(Map<String, Object?> source, String key) {
-      final raw = source[key];
-      return raw is num ? raw.toInt() : null;
-    }
-
+    Map<String, Object?> map(String key) => values[key] is Map<String, Object?>
+        ? values[key]! as Map<String, Object?>
+        : const {};
+    int? number(Map<String, Object?> source, String key) =>
+        source[key] is num ? (source[key]! as num).toInt() : null;
     final tokens = map('tokenUsage');
     final pressure = map('contextPressure');
     final breakdown = map('contextBreakdown');
@@ -397,25 +325,12 @@ class DevelopmentSessionUsage {
       turns: number(stats, 'turns'),
     );
   }
-
-  final int uncachedInput;
-  final int output;
-  final int cacheRead;
-  final int cacheWrite;
-  final int? pressureTokens;
-  final int? projectedTokens;
-  final int? contextWindow;
-  final int? systemTokens;
-  final int? toolsTokens;
-  final int? messageTokens;
-  final int? turns;
-
+  final int uncachedInput, output, cacheRead, cacheWrite;
+  final int? pressureTokens, projectedTokens, contextWindow;
+  final int? systemTokens, toolsTokens, messageTokens, turns;
   int get input => uncachedInput + cacheRead + cacheWrite;
-
   double? get cacheHitRate => input == 0 ? null : cacheRead / input;
-
   int? get contextTokens => projectedTokens ?? pressureTokens;
-
   double? get contextFraction {
     final window = contextWindow;
     final tokens = contextTokens;
@@ -428,7 +343,6 @@ class DevelopmentSessionUsage {
       hasTokens || contextTokens != null || contextWindow != null;
 }
 
-/// 开发模式待发送附件：支持图片直传和任意文件先上传换取 receiptId。
 class DevelopmentPendingAttachment {
   const DevelopmentPendingAttachment({
     required this.name,
@@ -436,15 +350,10 @@ class DevelopmentPendingAttachment {
     required this.isImage,
     this.mediaType = 'application/octet-stream',
   });
-
   final String name;
   final Uint8List bytes;
   final bool isImage;
   final String mediaType;
-
-  PromptImage toPromptImage() => PromptImage.fromBytes(
-    bytes,
-    mediaType: mediaType,
-    name: name,
-  );
+  PromptImage toPromptImage() =>
+      PromptImage.fromBytes(bytes, mediaType: mediaType, name: name);
 }

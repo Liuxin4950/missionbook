@@ -227,7 +227,7 @@ class _GoalFormPageState extends State<GoalFormPage> {
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                maxWidth: pageContentMaxWidth(context, AppLayout.maxPageWidth),
+                maxWidth: pageContentMaxWidth(context, AppLayout.dashboardMaxWidth),
               ),
               child: SingleChildScrollView(
                 padding: AppLayout.pagePadding(context),

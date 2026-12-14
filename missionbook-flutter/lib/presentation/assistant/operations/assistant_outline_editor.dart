@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import '../../../application/assistant/assistant_goal_outline.dart';
 import '../../../core/theme/app_tokens.dart';
 
-/// 整份目标大纲的草稿编辑，不在编辑过程中写业务数据。
 class AssistantOutlineEditor extends StatefulWidget {
   const AssistantOutlineEditor({
     super.key,
@@ -37,7 +36,6 @@ class _AssistantOutlineEditorState extends State<AssistantOutlineEditor> {
   void _remove(String key) {
     setState(() {
       _removed.add(key);
-      // 父节点先于子节点，顺序扫描即可移除整棵草稿子树。
       for (final node in _nodes) {
         if (_removed.contains(node['parentKey'])) {
           _removed.add(node['key'] as String);

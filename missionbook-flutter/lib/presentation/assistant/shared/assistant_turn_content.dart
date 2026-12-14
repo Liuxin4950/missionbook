@@ -19,7 +19,6 @@ typedef AssistantReplyBuilder =
       bool last,
     );
 
-/// 主聊天与浮窗共同使用的时间线，展示内容始终保持请求和块的原始顺序。
 class AssistantTurnContent extends StatelessWidget {
   const AssistantTurnContent({
     super.key,
@@ -255,7 +254,6 @@ class AssistantTurnContent extends StatelessWidget {
         }
       }
       if (section.process) {
-        // 只有一段思考且无工具调用时，直接展示思考行，不再套一层多余的“处理过程”。
         if (calls.isEmpty &&
             content.length == 1 &&
             content.single is AssistantThinking) {
@@ -311,7 +309,9 @@ class AssistantTurnContent extends StatelessWidget {
         ),
       );
     }
-    if (splitReplies) return children;
+    if (splitReplies) {
+      return children;
+    }
     return [
       Padding(
         key: ValueKey(key),

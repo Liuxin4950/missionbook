@@ -13,9 +13,7 @@ import '../../missions/execution/mission_execution_page.dart';
 import '../../missions/shared/mission_display_widgets.dart';
 import '../../../core/theme/app_tokens.dart';
 
-/// 目标或节点下的直接关联任务，操作转入独立任务页面。
 class GoalMissionsSection extends StatefulWidget {
-  // 节点标记与树线共用定位尺寸，文字换行只增加行高，不移动标记。
   static const markerExtent = AppMetrics.touchTargetMin;
 
   const GoalMissionsSection({
@@ -78,42 +76,8 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
     try {
       await openDetailPane<void>(
         context,
-        label: detail == null
-            ? '新建任务'
-            : detail.phase == MissionPhase.running ||
-                  (detail.phase == MissionPhase.paused ||
-                      detail.phase == MissionPhase.reportPending)
-            ? '任务执行'
-            : detail.phase == MissionPhase.closed
-            ? '执行记录'
-            : '任务详情',
-        builder: (_) {
-          if (detail == null) {
-            return MissionFormPage.forGoal(
-              missionService: widget.service,
-              goal: widget.goal,
-              node: widget.node,
-            );
-          }
-          if (detail.phase == MissionPhase.running ||
-              (detail.phase == MissionPhase.paused ||
-                  detail.phase == MissionPhase.reportPending)) {
-            return MissionExecutionPage(
-              detail: detail,
-              service: widget.service,
-            );
-          }
-          if (detail.phase == MissionPhase.closed) {
-            return MissionRecordWorkspace(
-              detail: detail,
-              service: widget.service,
-            );
-          }
-          return MissionDetailPage(
-            missionId: detail.mission.id,
-            missionService: widget.service,
-          );
-        },
+        label: _pageLabel(detail),
+        builder: (_) => _page(detail),
       );
     } finally {
       if (mounted) {
@@ -127,6 +91,39 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
         widget.onRefresh();
       }
     }
+  }
+
+  static bool _live(MissionDetail detail) =>
+      detail.phase == MissionPhase.running ||
+      detail.phase == MissionPhase.paused ||
+      detail.phase == MissionPhase.reportPending;
+
+  String _pageLabel(MissionDetail? detail) => detail == null
+      ? '新建任务'
+      : _live(detail)
+      ? '任务执行'
+      : detail.phase == MissionPhase.closed
+      ? '执行记录'
+      : '任务详情';
+
+  Widget _page(MissionDetail? detail) {
+    if (detail == null) {
+      return MissionFormPage.forGoal(
+        missionService: widget.service,
+        goal: widget.goal,
+        node: widget.node,
+      );
+    }
+    if (_live(detail)) {
+      return MissionExecutionPage(detail: detail, service: widget.service);
+    }
+    if (detail.phase == MissionPhase.closed) {
+      return MissionRecordWorkspace(detail: detail, service: widget.service);
+    }
+    return MissionDetailPage(
+      missionId: detail.mission.id,
+      missionService: widget.service,
+    );
   }
 
   @override
@@ -174,7 +171,6 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
           }
           return a.mission.id.compareTo(b.mission.id);
         });
-        // 完成记录与任务状态的口径集中在 domain/rules/goal_node_record_rules.dart。
         final pageCount = direct.isEmpty
             ? 1
             : (direct.length + _pageSize - 1) ~/ _pageSize;
@@ -204,7 +200,6 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
                 label: Text(widget.node == null ? '为目标建任务' : '新建任务'),
               )
             : null;
-        // 目标直属任务为空时保留真实创建入口；节点使用标题行的加号和菜单。
         if (widget.node == null && direct.isEmpty && !snapshot.hasError) {
           return createButton == null
               ? const SizedBox.shrink()
@@ -239,7 +234,6 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
             children: [
               LayoutBuilder(
                 builder: (context, box) {
-                  // 窄面板把创建入口收进已有菜单，为名称和任务计数留出空间。
                   final showCreate =
                       available &&
                       (widget.trailing == null || box.maxWidth >= 360);
@@ -406,7 +400,6 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
                 ),
               if (_expanded)
                 Padding(
-                  // 任务已有独立表面，只保留节点内边距；树层级由外层缩进表达。
                   padding: EdgeInsets.symmetric(
                     horizontal: widget.node == null ? 0 : AppMetrics.spaceSm,
                   ),

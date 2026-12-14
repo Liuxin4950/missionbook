@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import 'package:mission_book/data/assistant/configured_assistant_speech.dart';
 import 'package:mission_book/data/speech/local_speech_types.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_markdown.dart';
+import 'package:mission_book/presentation/assistant/chat/assistant_chat_helpers.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
@@ -20,6 +22,7 @@ import 'package:mission_book/presentation/missions/history/mission_history_page.
 import '../support/performance_audit_fixture.dart';
 import '../support/me_fakes.dart';
 import '../support/assistant_fakes.dart';
+import '../support/widget_readiness.dart';
 
 const _enabled = bool.fromEnvironment('RUN_PERFORMANCE_AUDIT');
 const _paragraph = '这是一段用于性能测量的中文说明，包含 **重点**、`代码` 和普通段落。\n\n';
@@ -175,7 +178,7 @@ void main() {
         ),
       );
       await tester.pumpWidget(page());
-      await _flushDatabase(tester);
+      await flushRealAsync(tester);
       final build = Stopwatch()..start();
       await tester.pump();
       build.stop();
@@ -189,7 +192,7 @@ void main() {
           .length;
       fixture.queries.reset();
       await tester.pumpWidget(page());
-      await _flushDatabase(tester);
+      await flushRealAsync(tester);
       emitPerformanceSample('goal_outline', {
         'nodes': nodes,
         'mounted_rows': mountedRows,
@@ -197,7 +200,14 @@ void main() {
         'build_pump_ms': build.elapsedMicroseconds / 1000,
         'parent_rebuild_selects': fixture.queries.statements.length,
       });
-      expect(mountedRows, nodes);
+      // 可见窗口只挂载视口内的行：这是 1.0 对 100/500 节点的既定优化，
+      // 不再将全部节点一次性挂载。
+      expect(mountedRows, greaterThan(0));
+      expect(
+        mountedRows,
+        lessThan(nodes),
+        reason: '可见窗口只挂载视口内的行，避免 $nodes 个节点全部构建',
+      );
       expect(fixture.queries.statements, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(fixture.dispose);
@@ -213,7 +223,7 @@ void main() {
       await tester.pumpWidget(
         _host(MissionHistoryPage(service: fixture.missions)),
       );
-      await _flushDatabase(tester);
+      await flushRealAsync(tester);
       final build = Stopwatch()..start();
       await tester.pump();
       build.stop();
@@ -243,9 +253,16 @@ void main() {
         imageUrl: png,
       );
       await fixture.createAssistant().initialize();
+      // 页面只负责展示，先显式打开全局会话，避免把会话加载时序算进首帧等待。
+      await fixture.assistant!.openGlobalConversation();
     });
     final speech = _AuditSpeech();
     final voice = AssistantVoiceController(speech);
+    // 用同步解码器替代 isolate 解码：_MessageImage 的 setState 由真实 isolate 完成，
+    // 在帧驱动的 widget 测试里无法有界等待，注入后缓存复用语义保持不变。
+    final imageCache = AssistantImageCache(
+      decoder: (base64) async => base64Decode(base64),
+    );
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
@@ -259,11 +276,16 @@ void main() {
             controller: fixture.assistant!,
             development: DevelopmentModeController(supported: false),
             showBack: true,
+            imageCache: imageCache,
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await pumpUntil(
+      tester,
+      () => find.byType(Image).evaluate().isNotEmpty,
+      reason: '聊天图片消息未完成首帧',
+    );
     final first = tester.widget<Image>(find.byType(Image).first).image;
     voice.editText('模拟共享语音状态变化');
     await tester.pump();
@@ -308,7 +330,11 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await pumpUntil(
+      tester,
+      () => find.byType(AssistantMarkdown).evaluate().isNotEmpty,
+      reason: '聊天长回复未渲染',
+    );
     final markdown = find.byType(AssistantMarkdown).last;
     expect(
       find.descendant(of: markdown, matching: find.byType(ListView)),
@@ -326,11 +352,19 @@ void main() {
         )
         .position;
     scroll.jumpTo(scroll.maxScrollExtent);
-    await tester.pumpAndSettle();
+    await pumpUntil(
+      tester,
+      () => !original.mounted,
+      reason: '滚动到底后长回复未被回收',
+    );
     final disposedAway = !original.mounted;
     scroll.jumpTo(scroll.minScrollExtent);
     final rebuild = Stopwatch()..start();
-    await tester.pumpAndSettle();
+    await pumpUntil(
+      tester,
+      () => find.byType(AssistantMarkdown).evaluate().isNotEmpty,
+      reason: '返回顶部后长回复未重建',
+    );
     rebuild.stop();
     emitPerformanceSample('chat_scroll_cache', {
       'messages': fixture.assistant!.transcript.length,
@@ -364,14 +398,21 @@ void main() {
         ),
       ),
     );
-    await _flushDatabase(tester);
+    await flushRealAsync(tester);
     await tester.pump();
-    await _flushDatabase(tester);
-    await tester.pumpAndSettle();
+    await flushRealAsync(tester);
+    await pumpUntil(
+      tester,
+      () =>
+          find.byKey(const ValueKey('navigation-icon-2')).evaluate().isNotEmpty,
+      reason: 'AppShell 未渲染',
+    );
     int finishedQueries() => fixture.queries.statements
         .where(
           (sql) => sql.contains(
-            "SELECT DISTINCT mission_id FROM execution_events WHERE type = 'END'",
+            "SELECT COUNT(*) n FROM missions m WHERE EXISTS "
+            "(SELECT 1 FROM execution_events e "
+            "WHERE e.mission_id = m.id AND e.type = 'END')",
           ),
         )
         .length;
@@ -380,8 +421,8 @@ void main() {
     fixture.queries.reset();
     fixture.missions.refreshAfterExternalCommit();
     await tester.pump();
-    await _flushDatabase(tester);
-    await tester.pumpAndSettle();
+    await flushRealAsync(tester);
+    await pumpUntilIdle(tester, reason: '历史页刷新未稳定');
     emitPerformanceSample('hidden_pages', {
       'history_records': 100,
       'initial_finished_queries': initial,
@@ -393,21 +434,25 @@ void main() {
     expect(finishedQueries(), 0);
     fixture.queries.reset();
     await tester.tap(find.byKey(const ValueKey('navigation-icon-2')));
-    await tester.pumpAndSettle();
-    await _flushDatabase(tester);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await flushRealAsync(tester);
+    await pumpUntil(
+      tester,
+      () => finishedQueries() >= 1,
+      reason: '打开历史页后未读取已结束事实',
+    );
     expect(finishedQueries(), 1);
     fixture.queries.reset();
     fixture.missions.refreshAfterExternalCommit();
     await tester.pump();
-    await _flushDatabase(tester);
-    await tester.pumpAndSettle();
+    await flushRealAsync(tester);
+    await pumpUntilIdle(tester, reason: '历史页外部提交刷新未稳定');
     expect(finishedQueries(), 1);
     fixture.queries.reset();
     await tester.tap(find.byKey(const ValueKey('navigation-icon-3')));
-    await tester.pumpAndSettle();
-    await _flushDatabase(tester);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await flushRealAsync(tester);
+    await pumpUntilIdle(tester, reason: '我的页面切换未稳定');
     expect(finishedQueries(), 1);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -427,11 +472,6 @@ void _phoneViewport(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-Future<void> _flushDatabase(WidgetTester tester) async {
-  await tester.runAsync(
-    () => Future<void>.delayed(const Duration(milliseconds: 150)),
-  );
-}
 
 class _AuditSpeech implements AssistantSpeech, WarmUpSpeech {
   int warmups = 0;

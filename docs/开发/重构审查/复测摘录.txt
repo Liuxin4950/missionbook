@@ -1,0 +1,93 @@
+[final-analyze]
+No issues found! (ran in 8.8s)
+
+[core-analyze]
+No issues found!
+
+[core-test]
+00:11 +157 ~1: All tests passed!
+
+[dsh-lib]
+No issues found!
+
+[dsh-test]
+00:14 +94: All tests passed!
+
+[test-all]
+00:43 +487 -1: test/application/goal_package_import_test.dart: 目标包地点从预览传递到保存，空白归一化，超长输入拒绝 [E]
+00:43 +487 -2: test/application/goal_package_import_test.dart: 完整目标包预览零写入，提交完整三件套、默认截止及稳定回执 [E]
+00:43 +487 -3: test/application/goal_package_import_test.dart: 字段顺序和空白不改变 JCS，节点 children 省略与空数组仍保留区别 [E]
+00:43 +487 -4: test/application/goal_package_import_test.dart: 重复原始字段、悬空归属、非法日期和无效文本整包拒绝且可重试 [E]
+00:43 +487 -5: test/application/goal_package_import_test.dart: 任务写入中途失败回滚整包，保留同一预览可重试 [E]
+00:43 +487 -6: test/application/goal_package_import_test.dart: 旧大纲仍创建目标和节点，不生成任务 [E]
+00:50 +558 -7: test/core/design_token_contract_test.dart: 页面使用统一的字号、圆角和常用操作图标 [E]
+00:59 +677 -8: test/data/assistant/windows_development_runtime_test.dart: install 成功发送进度并在 cancelInstall 时抛出取消错误 [E]
+00:59 +682 -9: test/data/assistant/windows_development_runtime_test.dart: prepareDshHomeAt 在主目录不可写时回退临时目录且启动错误优先保留非栈行 [E]
+02:07 +1190 ~55 -10: test/presentation/assistant/assistant_entry_test.dart: 角色置顶且操作权限默认折叠并可保存 1106.0 [E]
+02:46 +1383 ~55 -11: test/presentation/goals/form/goal_package_import_flow_test.dart: 完整目标包从粘贴到预览确认，写入真实任务与排期 [E]
+04:42 +1809 ~55 -12: test/presentation/today/schedule_section_test.dart: 零、一、多日程按窗口展示，单项不留占位行 [E]
+04:43 +1813 ~55 -13: test/presentation/today/schedule_section_test.dart: 查看全部沿用所选日期，返回重读，重复点击不叠页 [E]
+05:16 +1956 ~56 -13: Some tests failed.
+
+[head-five]
+00:00 +0 -1: test/application/goal_package_import_test.dart: 目标包地点从预览传递到保存，空白归一化，超长输入拒绝 [E]
+00:00 +0 -2: test/application/goal_package_import_test.dart: 完整目标包预览零写入，提交完整三件套、默认截止及稳定回执 [E]
+00:00 +0 -3: test/application/goal_package_import_test.dart: 字段顺序和空白不改变 JCS，节点 children 省略与空数组仍保留区别 [E]
+00:00 +0 -4: test/application/goal_package_import_test.dart: 重复原始字段、悬空归属、非法日期和无效文本整包拒绝且可重试 [E]
+00:00 +0 -5: test/application/goal_package_import_test.dart: 任务写入中途失败回滚整包，保留同一预览可重试 [E]
+00:00 +0 -6: test/application/goal_package_import_test.dart: 旧大纲仍创建目标和节点，不生成任务 [E]
+00:01 +0 -7: test/core/design_token_contract_test.dart: 页面使用统一的字号、圆角和常用操作图标 [E]
+00:02 +4 -8: test/data/assistant/windows_development_runtime_test.dart: install 成功发送进度并在 cancelInstall 时抛出取消错误 [E]
+00:02 +8 -9: test/data/assistant/windows_development_runtime_test.dart: prepareDshHomeAt 在主目录不可写时回退临时目录且启动错误优先保留非栈行 [E]
+00:02 +8 -10: test/presentation/goals/form/goal_package_import_flow_test.dart: 完整目标包从粘贴到预览确认，写入真实任务与排期 [E]
+00:21 +30 -11: test/presentation/assistant/assistant_entry_test.dart: 角色置顶且操作权限默认折叠并可保存 1106.0 [E]
+01:02 +103 -11: Some tests failed.
+
+[fixtures]
+00:05 +10: All tests passed!
+
+[withfixtures-all]
+00:44 +564 -1: test/core/design_token_contract_test.dart: 页面使用统一的字号、圆角和常用操作图标 [E]
+00:51 +683 -2: test/data/assistant/windows_development_runtime_test.dart: install 成功发送进度并在 cancelInstall 时抛出取消错误 [E]
+00:51 +688 -3: test/data/assistant/windows_development_runtime_test.dart: prepareDshHomeAt 在主目录不可写时回退临时目录且启动错误优先保留非栈行 [E]
+01:50 +1196 ~55 -4: test/presentation/assistant/assistant_entry_test.dart: 角色置顶且操作权限默认折叠并可保存 1106.0 [E]
+04:21 +1815 ~55 -5: test/presentation/today/schedule_section_test.dart: 零、一、多日程按窗口展示，单项不留占位行 [E]
+04:22 +1829 ~55 -6: test/presentation/today/schedule_section_test.dart: 查看全部沿用所选日期，返回重读，重复点击不叠页 [E]
+04:58 +1963 ~56 -6: Some tests failed.
+
+[perf]
+PERF_AUDIT {"scenario":"analysis_fanout","direct_nodes":500,"selects":6,"elapsed_ms":30.618}
+PERF_AUDIT {"scenario":"speech_lifetime","prepares":1,"backend_disposals_after_voice_dispose":1}
+PERF_AUDIT {"scenario":"session","turns":20,"messages":40,"load_ms":90.272,"read_pages":1,"read_rows":81,"query_rows":88,"cold_estimate_ms":11.875,"warm_estimate_mean_ms":0.04974}
+PERF_AUDIT {"scenario":"session","turns":200,"messages":400,"load_ms":55.593,"read_pages":7,"read_rows":801,"query_rows":808,"cold_estimate_ms":9.429,"warm_estimate_mean_ms":0.22475}
+PERF_AUDIT {"scenario":"session","turns":1000,"messages":2000,"load_ms":137.007,"read_pages":32,"read_rows":4001,"query_rows":4008,"cold_estimate_ms":14.265,"warm_estimate_mean_ms":0.19814}
+PERF_AUDIT {"scenario":"cold_global_after_linked","opened":["linked","global"],"read_pages":14,"read_rows":1602,"load_ms":52.322}
+PERF_AUDIT {"scenario":"markdown","sections":4,"characters":364,"first_pump_ms":273.252,"mounted_elements":683,"plain_pump_ms":366.277,"plain_mounted_elements":198}
+PERF_AUDIT {"scenario":"markdown","sections":40,"characters":3700,"first_pump_ms":448.059,"mounted_elements":5039,"plain_pump_ms":25.503,"plain_mounted_elements":198}
+PERF_AUDIT {"scenario":"markdown","sections":160,"characters":14980,"first_pump_ms":1565.59,"mounted_elements":19559,"plain_pump_ms":38.626,"plain_mounted_elements":198}
+PERF_AUDIT {"scenario":"goal_outline","nodes":100,"mounted_rows":100,"mounted_elements":10606,"build_pump_ms":878.871,"parent_rebuild_selects":0}
+PERF_AUDIT {"scenario":"goal_outline","nodes":500,"mounted_rows":500,"mounted_elements":51806,"build_pump_ms":2112.656,"parent_rebuild_selects":0}
+PERF_AUDIT {"scenario":"mission_history","records":100,"query_rows":151,"selects":8,"build_pump_ms":103.337,"mounted_elements":888}
+PERF_AUDIT {"scenario":"mission_history","records":500,"query_rows":151,"selects":8,"build_pump_ms":55.401,"mounted_elements":888}
+00:17 +13 -1: 文字聊天不预热语音，重建复用图片解码缓存 [E]
+PERF_AUDIT {"scenario":"chat_scroll_cache","messages":40,"markdown_state_disposed_away":true,"state_recreated_after_return":true,"mounted_elements_after_return":1447,"return_pump_ms":561.791}
+PERF_AUDIT {"scenario":"hidden_pages","history_records":100,"initial_finished_queries":0,"initial_returned_rows":0,"finished_queries_after_change":0,"returned_rows_after_change":0}
+00:21 +14 -2: 未访问的历史和我的不读取，打开后才按需加载 [E]
+00:21 +14 -2: Some tests failed.
+
+[probe-client]
+  Actual: [0, 0, 0]
+00:02 +0 -1: 同日自选任务从 51 项缩至 3 项，已展开的第二页仍应显示剩余任务 [E]
+补算 2 次，读取日期 [2026-10-21, 2026-10-21]
+00:02 +0 -2: 首次补算有一次变更，无外部提交时只发起一次当日读取 [E]
+00:02 +0 -2: Some tests failed.
+
+[probe-committed]
+  Actual: [0, 0, 0]
+00:02 +0 -1: 同日自选任务从 51 项缩至 3 项，已展开的第二页仍应显示剩余任务 [E]
+补算 2 次，读取日期 [2026-10-21, 2026-10-21]
+00:02 +0 -2: 首次补算有一次变更，无外部提交时只发起一次当日读取 [E]
+00:02 +0 -2: Some tests failed.
+
+[today-final]
+00:25 +102 ~1: All tests passed!

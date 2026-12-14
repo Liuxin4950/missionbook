@@ -1,7 +1,9 @@
-/// 备份文件选择的统一平台出口。
-///
-/// 页面只依赖本文件；原生、Web 的具体实现仍在 data 层按条件导入选择，
-/// presentation 不再直接引用 data。
-library;
+import 'file_source.dart';
 
-export '../../data/backup/backup_file_picker.dart';
+/// 备份文件选择的来源类型；与通用文件选择共用只读文件流。
+typedef BackupFileSource = PickedFileSource;
+
+/// 备份文件选择的抽象端口；具体实现留在 data 层。
+abstract interface class BackupFilePicker {
+  Future<BackupFileSource?> pickBackupFileSource();
+}

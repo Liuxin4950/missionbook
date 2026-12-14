@@ -48,7 +48,8 @@ class _StubProcess implements WindowsManagedProcess {
 
 void main() {
   test('status 优先探测应用托管目录的 bin.js 并报告已安装', () async {
-    final runtimeDir = r'C:\Users\Tester\AppData\Local\MissionBook\development_runtime';
+    final runtimeDir =
+        r'C:\Users\Tester\AppData\Local\MissionBook\development_runtime';
     final managedBin =
         '$runtimeDir\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js';
     final runtime = WindowsDevelopmentRuntime(
@@ -60,7 +61,12 @@ void main() {
       fileExists: (path) => path == managedBin,
       runProcess: (exe, args, {environment, workingDirectory}) async {
         if (exe == 'where.exe' && args.first == 'node.exe') {
-          return ProcessResult(1, 0, 'C:\\Program Files\\nodejs\\node.exe\r\n', '');
+          return ProcessResult(
+            1,
+            0,
+            'C:\\Program Files\\nodejs\\node.exe\r\n',
+            '',
+          );
         }
         if (exe == r'C:\Program Files\nodejs\node.exe' &&
             args.length == 1 &&
@@ -99,7 +105,12 @@ void main() {
       fileExists: (path) => path == globalBin,
       runProcess: (exe, args, {environment, workingDirectory}) async {
         if (exe == 'where.exe' && args.first == 'node.exe') {
-          return ProcessResult(1, 0, 'D:\\Environment\\nodejs\\node.exe\r\n', '');
+          return ProcessResult(
+            1,
+            0,
+            'D:\\Environment\\nodejs\\node.exe\r\n',
+            '',
+          );
         }
         if (exe == 'where.exe' && args.first == 'dsh.cmd') {
           return ProcessResult(
@@ -169,8 +180,12 @@ void main() {
     addTearDown(() async {
       if (await tempDir.exists()) await tempDir.delete(recursive: true);
     });
-    final managedBin =
-        '${tempDir.path}\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js';
+
+    // 托管 bin.js 的绝对前缀随平台目录变化，按固定后缀识别，避免把 Linux
+    // 临时目录误当成 Windows 盘符路径。
+    bool isManagedBin(String path) => path
+        .replaceAll('/', '\\')
+        .endsWith(r'\node_modules\@deepseek-ai\dsh\lib\bin.js');
     var installedOnDisk = false;
     final installProc = _StubProcess(pid: 8801);
     final phases = <String>[];
@@ -178,7 +193,7 @@ void main() {
     final runtime = WindowsDevelopmentRuntime(
       runtimeDirResolver: () async => tempDir.path,
       environment: const {'PROCESSOR_ARCHITECTURE': 'AMD64'},
-      fileExists: (path) => installedOnDisk && path == managedBin,
+      fileExists: (path) => installedOnDisk && isManagedBin(path),
       runProcess: (exe, args, {environment, workingDirectory}) async {
         if (exe == 'where.exe' && args.first == 'node.exe') {
           return ProcessResult(1, 0, 'C:\\nodejs\\node.exe\r\n', '');
@@ -189,7 +204,10 @@ void main() {
         if (exe == r'C:\nodejs\node.exe' && args.first == '--version') {
           return ProcessResult(3, 0, 'v24.21.0\r\n', '');
         }
-        if (exe == r'C:\nodejs\node.exe' && args.first == managedBin) {
+        if (exe == r'C:\nodejs\node.exe' &&
+            args.length == 2 &&
+            isManagedBin(args.first) &&
+            args[1] == '--version') {
           return ProcessResult(4, 0, '0.2.2-rc.5\r\n', '');
         }
         return ProcessResult(5, 1, '', '');
@@ -216,6 +234,9 @@ void main() {
     // 验证 cancelInstall 会中止安装进程并抛出 runtime_install_cancelled
     final cancelProc = _StubProcess(pid: 8802);
     final taskkillCalls = <List<String>>[];
+    // 只有安装进程真正启动后 cancelInstall 才能终止它；用启动信号替代固定延时，
+    // 避免慢环境在进程尚未拉起时就取消而误判。
+    final started = Completer<void>();
     final cancelRuntime = WindowsDevelopmentRuntime(
       runtimeDirResolver: () async => tempDir.path,
       environment: const {},
@@ -234,12 +255,14 @@ void main() {
         }
         return ProcessResult(4, 1, '', '');
       },
-      startProcess: (exe, args, {environment, workingDirectory}) async =>
-          cancelProc,
+      startProcess: (exe, args, {environment, workingDirectory}) async {
+        if (!started.isCompleted) started.complete();
+        return cancelProc;
+      },
     );
 
     final installing = cancelRuntime.install();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await started.future.timeout(const Duration(seconds: 2));
     await cancelRuntime.cancelInstall();
 
     await expectLater(
@@ -292,7 +315,9 @@ void main() {
           '--no-open',
         ]);
         Future<void>.delayed(const Duration(milliseconds: 10), () {
-          dshProc.emitStdout('dsh web: http://127.0.0.1:43123/?token=secret-tk\n');
+          dshProc.emitStdout(
+            'dsh web: http://127.0.0.1:43123/?token=secret-tk\n',
+          );
         });
         return dshProc;
       },
@@ -326,7 +351,9 @@ void main() {
       },
       startProcess: (exe, args, {environment, workingDirectory}) async {
         Future<void>.delayed(const Duration(milliseconds: 10), () {
-          nonLoopbackProc.emitStdout('dsh web: http://192.168.1.5:3080/?token=abc\n');
+          nonLoopbackProc.emitStdout(
+            'dsh web: http://192.168.1.5:3080/?token=abc\n',
+          );
         });
         return nonLoopbackProc;
       },
@@ -474,10 +501,11 @@ void main() {
       if (await root.exists()) await root.delete(recursive: true);
     });
 
-    final primaryDir = '${root.path}\\primary';
+    final sep = Platform.isWindows ? '\\' : '/';
+    final primaryDir = '${root.path}${sep}primary';
     final first = await WindowsDevelopmentRuntime.preparePatchFileAt(
       primaryDir,
-      fallbackDir: '${root.path}\\fallback',
+      fallbackDir: '${root.path}${sep}fallback',
     );
     final file = File(first);
     expect(await file.exists(), isTrue);
@@ -487,7 +515,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 25));
     final second = await WindowsDevelopmentRuntime.preparePatchFileAt(
       primaryDir,
-      fallbackDir: '${root.path}\\fallback',
+      fallbackDir: '${root.path}${sep}fallback',
     );
     expect(second, first);
     final afterStat = await file.stat();
@@ -495,11 +523,11 @@ void main() {
 
     // 主路径是一个普通文件（不是目录）时 create(recursive: true) 抛 FileSystemException，
     // 必须自动回退到 fallback/missionbook_dsh/dsh-web.patch.yml。
-    final blockedPath = '${root.path}\\blocked_file';
+    final blockedPath = '${root.path}${sep}blocked_file';
     await File(blockedPath).writeAsString('not-a-dir');
     final fallbackPatch = await WindowsDevelopmentRuntime.preparePatchFileAt(
       blockedPath,
-      fallbackDir: '${root.path}\\fallback',
+      fallbackDir: '${root.path}${sep}fallback',
     );
     expect(fallbackPatch, contains('missionbook_dsh'));
     expect(await File(fallbackPatch).exists(), isTrue);
@@ -511,18 +539,20 @@ void main() {
       if (await root.exists()) await root.delete(recursive: true);
     });
 
+    final sep = Platform.isWindows ? '\\' : '/';
     final okHome = await WindowsDevelopmentRuntime.prepareDshHomeAt(
-      '${root.path}\\primary',
-      fallbackDir: '${root.path}\\fallback',
+      '${root.path}${sep}primary',
+      fallbackDir: '${root.path}${sep}fallback',
     );
-    expect(okHome, '${root.path}\\primary\\dsh_home');
+    // 落盘 helper 在非 Windows 上按平台分隔符返回真实路径，Windows 生产路径保持反斜杠。
+    expect(okHome, '${root.path}${sep}primary${sep}dsh_home');
     expect(await Directory(okHome).exists(), isTrue);
 
-    final blocked = '${root.path}\\blocked_file';
+    final blocked = '${root.path}${sep}blocked_file';
     await File(blocked).writeAsString('not-a-dir');
     final fallbackHome = await WindowsDevelopmentRuntime.prepareDshHomeAt(
       blocked,
-      fallbackDir: '${root.path}\\fallback',
+      fallbackDir: '${root.path}${sep}fallback',
     );
     expect(fallbackHome, contains('missionbook_dsh'));
     expect(await Directory(fallbackHome).exists(), isTrue);
@@ -545,7 +575,9 @@ void main() {
         Future<void>.delayed(const Duration(milliseconds: 10), () {
           crashProc.emitStderr('Error: EACCES: permission denied\n');
           for (var i = 0; i < 15; i++) {
-            crashProc.emitStderr('    at frame$i (file:///dsh/lib/boot.js:$i:1)\n');
+            crashProc.emitStderr(
+              '    at frame$i (file:///dsh/lib/boot.js:$i:1)\n',
+            );
           }
           crashProc.complete(1);
         });
@@ -558,7 +590,11 @@ void main() {
       throwsA(
         isA<PlatformException>()
             .having((e) => e.code, 'code', 'windows_start_failed')
-            .having((e) => e.message, 'message', contains('EACCES: permission denied'))
+            .having(
+              (e) => e.message,
+              'message',
+              contains('EACCES: permission denied'),
+            )
             .having((e) => e.message, 'message', isNot(contains('at frame14'))),
       ),
     );

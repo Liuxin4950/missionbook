@@ -82,12 +82,14 @@ void main() {
     final detail = (await missions.findDetail(missionId: id))!;
     await missions.edit(
       original: detail,
-      title: detail.mission.title,
-      objective: detail.executionPlan.objective,
-      scheduledDate: '2026-10-25',
-      plannedDurationMinutes: 30,
-      timePolicy: flexible ? TimePolicy.flexible : TimePolicy.fixed,
-      fixedStartAt: flexible ? null : DateTime.utc(2026, 10, 25, 5),
+      input: MissionEditInput(
+        title: detail.mission.title,
+        objective: detail.executionPlan.objective,
+        scheduledDate: '2026-10-25',
+        plannedDurationMinutes: 30,
+        timePolicy: flexible ? TimePolicy.flexible : TimePolicy.fixed,
+        fixedStartAt: flexible ? null : DateTime.utc(2026, 10, 25, 5),
+      ),
     );
   }
 

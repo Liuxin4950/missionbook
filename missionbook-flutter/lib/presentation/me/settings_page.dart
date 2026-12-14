@@ -67,23 +67,16 @@ class _SettingsPageState extends State<SettingsPage>
   bool _savingScheduleSettings = false;
   String? _scheduleSettingsError;
 
+  void _message(String text) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(text)));
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refresh());
   }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // 宽屏从侧栏换页时，详情右栏守卫与顶栏/系统返回都询问编辑器的未保存草稿。
-    DetailPaneScope.maybeOf(
-      context,
-    )?.registerTopGuard(_mayLeaveSettings, route: ModalRoute.of(context));
-  }
-
-  Future<bool> _mayLeaveSettings() async => true;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -122,15 +115,11 @@ class _SettingsPageState extends State<SettingsPage>
       await widget.notifications?.refresh();
       await _refresh();
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('已刷新通知状态，送达情况请在系统通知栏确认')));
+        _message('已刷新通知状态，送达情况请在系统通知栏确认');
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('通知更新失败，请检查权限后重试')));
+        _message('通知更新失败，请检查权限后重试');
       }
     } finally {
       if (mounted) setState(() => _refreshingNotifications = false);
@@ -295,7 +284,6 @@ class _SettingsPageState extends State<SettingsPage>
     );
   }
 
-  /// 统一分区节奏：标签 → 8 → 卡片 → 20；行内容由卡片自己的行组件控制。
   Widget _section(String title, {required Widget child, bool card = true}) =>
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -325,7 +313,6 @@ class _SettingsPageState extends State<SettingsPage>
     '界面',
     child: Column(
       children: [
-        // 界面比例放最前：它同时决定文字、边距和卡片密度。
         if (uiScale != null) ..._uiScaleRows(uiScale),
         if (uiScale != null &&
             (themeSettings != null || motion != null || showTodayWidget))
@@ -375,7 +362,6 @@ class _SettingsPageState extends State<SettingsPage>
     ),
   );
 
-  /// 界面比例排在所有界面项之前：它同时影响文字与整体密度。
   List<Widget> _uiScaleRows(UiScaleSettingsScope scope) {
     final settings = scope.settings;
     return [
@@ -399,7 +385,6 @@ class _SettingsPageState extends State<SettingsPage>
         builder: (_) => UiScalePreferencesSheet(settings: scope.settings),
       );
 
-  /// 外观排在动效之前：它决定整页配色，动效只影响切换过程。
   List<Widget> _themeRows(ThemeSettingsScope scope) {
     final settings = scope.settings;
     final note = settings.preference == ThemePreference.system
@@ -417,23 +402,7 @@ class _SettingsPageState extends State<SettingsPage>
         ),
         onTap: settings.saving ? null : () => _chooseTheme(scope),
       ),
-      if (settings.error case final error?) ...[
-        _rowDivider,
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppMetrics.spaceLg,
-            AppMetrics.spaceSm,
-            AppMetrics.spaceLg,
-            AppMetrics.spaceMd,
-          ),
-          child: Text(
-            error,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
-          ),
-        ),
-      ],
+      if (settings.error case final error?) ..._errorRow(error),
     ];
   }
 
@@ -488,25 +457,27 @@ class _SettingsPageState extends State<SettingsPage>
                 !settings.openSubpagesInPane,
               ),
       ),
-      if (settings.error case final error?) ...[
-        _rowDivider,
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppMetrics.spaceLg,
-            AppMetrics.spaceSm,
-            AppMetrics.spaceLg,
-            AppMetrics.spaceMd,
-          ),
-          child: Text(
-            error,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
-          ),
-        ),
-      ],
+      if (settings.error case final error?) ..._errorRow(error),
     ];
   }
+
+  List<Widget> _errorRow(String error) => [
+    _rowDivider,
+    Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppMetrics.spaceLg,
+        AppMetrics.spaceSm,
+        AppMetrics.spaceLg,
+        AppMetrics.spaceMd,
+      ),
+      child: Text(
+        error,
+        style: Theme.of(
+          context,
+        ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
+      ),
+    ),
+  ];
 
   Widget _selectionValue(String value) => Row(
     mainAxisSize: MainAxisSize.min,
@@ -832,12 +803,10 @@ class _SettingsPageState extends State<SettingsPage>
         return;
       }
     } catch (_) {
-      // 当系统没有可用的链接处理器时展示反馈。
+      // 无可用链接处理器时退回提示。
     }
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('无法打开更新链接')));
+      _message('无法打开更新链接');
     }
   }
 
@@ -930,18 +899,12 @@ class _SettingsPageState extends State<SettingsPage>
     if (capabilities.islandSupported == false) {
       return '当前系统未提供小米超级岛，使用普通通知。';
     }
-    if (capabilities.islandSupported == true) {
-      if (capabilities.focusConfigured == false) {
-        return '超级岛待平台开通，使用普通通知';
-      }
-      if (capabilities.focusPermission == false) {
-        return '超级岛焦点通知未授权';
-      }
-      if (capabilities.focusPermission == true) {
-        return '超级岛已就绪';
-      }
-      return '超级岛权限未知';
-    }
-    return '当前平台无法确认小米超级岛能力。';
+    if (capabilities.islandSupported != true) return '当前平台无法确认小米超级岛能力。';
+    if (capabilities.focusConfigured == false) return '超级岛待平台开通，使用普通通知';
+    return switch (capabilities.focusPermission) {
+      false => '超级岛焦点通知未授权',
+      true => '超级岛已就绪',
+      null => '超级岛权限未知',
+    };
   }
 }

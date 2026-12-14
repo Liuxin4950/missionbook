@@ -60,7 +60,9 @@ class _DevelopmentModeSettingsPageState
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 520),
                     child: Padding(
-                      padding: EdgeInsets.all(AppLayout.horizontalPadding(context)),
+                      padding: EdgeInsets.all(
+                        AppLayout.horizontalPadding(context),
+                      ),
                       child: AppSectionCard(
                         padding: const EdgeInsets.all(AppMetrics.spaceLg),
                         child: Column(
@@ -80,9 +82,10 @@ class _DevelopmentModeSettingsPageState
                             const SizedBox(height: AppMetrics.spaceSm),
                             Text(
                               '开发模式目前支持 Android 与 Windows 安装包。',
-                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: context.appColors.textSecondary,
-                              ),
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    color: context.appColors.textSecondary,
+                                  ),
                               textAlign: TextAlign.center,
                             ),
                           ],
@@ -162,110 +165,110 @@ class _DevelopmentModeSettingsPageState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-          AppSettingsRow(
-            icon: Icons.terminal_rounded,
-            title: DevelopmentBackend.proot.label,
-            subtitle: DevelopmentBackend.proot.description,
-            trailing: _controller.backend == DevelopmentBackend.proot
-                ? Icon(
-                    Icons.check_circle_rounded,
-                    color: context.appColors.primary,
-                  )
-                : null,
-            onTap: (busy || _controller.backend == DevelopmentBackend.proot)
-                ? null
-                : () => unawaited(
-                    _controller.selectBackend(DevelopmentBackend.proot),
-                  ),
-          ),
-          const Divider(height: 1),
-          AppSettingsRow(
-            icon: Icons.admin_panel_settings_rounded,
-            title: DevelopmentBackend.chroot.label,
-            subtitle: _chrootSubtitle(root, probing),
-            trailing: probing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : _controller.backend == DevelopmentBackend.chroot
-                ? Icon(
-                    Icons.check_circle_rounded,
-                    color: context.appColors.primary,
-                  )
-                : chrootReady
-                ? null
-                : Icon(
-                    root.checked
-                        ? Icons.refresh_rounded
-                        : Icons.lock_outline_rounded,
-                    color: context.appColors.textSecondary,
-                  ),
-            enabled: !busy,
-            // chroot 行始终可点：点击即自动探测 Root 并拉起授权弹窗；
-            // 失败后再次点击就是重试，不把用户困在“找不到入口”的状态。
-            onTap: (!busy && _controller.backend != DevelopmentBackend.chroot)
-                ? () => unawaited(
-                    _controller.selectBackend(DevelopmentBackend.chroot),
-                  )
-                : null,
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.all(AppMetrics.spaceMd),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      !root.checked
-                          ? Icons.help_outline_rounded
-                          : root.available
-                          ? Icons.check_circle_outline_rounded
-                          : Icons.error_outline_rounded,
-                      size: AppMetrics.iconSm,
-                      color: !root.checked
-                          ? context.appColors.textSecondary
-                          : root.available
-                          ? context.appColors.primary
-                          : context.appColors.error,
-                    ),
-                    const SizedBox(width: AppMetrics.spaceSm),
-                    Expanded(child: Text(_rootStatusText(root))),
-                  ],
+        AppSettingsRow(
+          icon: Icons.terminal_rounded,
+          title: DevelopmentBackend.proot.label,
+          subtitle: DevelopmentBackend.proot.description,
+          trailing: _controller.backend == DevelopmentBackend.proot
+              ? Icon(
+                  Icons.check_circle_rounded,
+                  color: context.appColors.primary,
+                )
+              : null,
+          onTap: (busy || _controller.backend == DevelopmentBackend.proot)
+              ? null
+              : () => unawaited(
+                  _controller.selectBackend(DevelopmentBackend.proot),
                 ),
-                const SizedBox(height: AppMetrics.spaceSm),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: _controller.probingRoot
-                        ? null
-                        : () => unawaited(_controller.probeRoot()),
-                    icon: const Icon(Icons.security_rounded),
-                    label: Text(
-                      _controller.probingRoot ? '正在检测 Root…' : '检测 Root 权限',
-                    ),
+        ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          icon: Icons.admin_panel_settings_rounded,
+          title: DevelopmentBackend.chroot.label,
+          subtitle: _chrootSubtitle(root, probing),
+          trailing: probing
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : _controller.backend == DevelopmentBackend.chroot
+              ? Icon(
+                  Icons.check_circle_rounded,
+                  color: context.appColors.primary,
+                )
+              : chrootReady
+              ? null
+              : Icon(
+                  root.checked
+                      ? Icons.refresh_rounded
+                      : Icons.lock_outline_rounded,
+                  color: context.appColors.textSecondary,
+                ),
+          enabled: !busy,
+          // chroot 行始终可点：点击即自动探测 Root 并拉起授权弹窗；
+          // 失败后再次点击就是重试，不把用户困在“找不到入口”的状态。
+          onTap: (!busy && _controller.backend != DevelopmentBackend.chroot)
+              ? () => unawaited(
+                  _controller.selectBackend(DevelopmentBackend.chroot),
+                )
+              : null,
+        ),
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.all(AppMetrics.spaceMd),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    !root.checked
+                        ? Icons.help_outline_rounded
+                        : root.available
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.error_outline_rounded,
+                    size: AppMetrics.iconSm,
+                    color: !root.checked
+                        ? context.appColors.textSecondary
+                        : root.available
+                        ? context.appColors.primary
+                        : context.appColors.error,
+                  ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Expanded(child: Text(_rootStatusText(root))),
+                ],
+              ),
+              const SizedBox(height: AppMetrics.spaceSm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: _controller.probingRoot
+                      ? null
+                      : () => unawaited(_controller.probeRoot()),
+                  icon: const Icon(Icons.security_rounded),
+                  label: Text(
+                    _controller.probingRoot ? '正在检测 Root…' : '检测 Root 权限',
                   ),
                 ),
+              ),
+              const SizedBox(height: AppMetrics.spaceSm),
+              Text(
+                'PRoot 无需 Root；chroot 切换前停止当前环境，失败保留数据。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.appColors.textSecondary,
+                ),
+              ),
+              if (_controller.error != null) ...[
                 const SizedBox(height: AppMetrics.spaceSm),
                 Text(
-                  'PRoot 无需 Root；chroot 切换前停止当前环境，失败保留数据。',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appColors.textSecondary,
-                  ),
+                  _controller.error!,
+                  style: TextStyle(color: context.appColors.error),
                 ),
-                if (_controller.error != null) ...[
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  Text(
-                    _controller.error!,
-                    style: TextStyle(color: context.appColors.error),
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
+        ),
       ],
     );
   }
@@ -409,168 +412,167 @@ class _DevelopmentModeSettingsPageState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-          AppSettingsRow(
-            icon: Icons.memory_rounded,
-            title: _controller.isWindowsNative ? '本机 DSH 运行环境' : '本机 Linux 运行环境',
-            subtitle: corrupt
-                ? '环境不完整，需要重新安装'
-                : installed
-                ? [
-                    '已安装',
-                    if (_controller.runtimeVersion.isNotEmpty)
-                      _controller.runtimeVersion,
-                    if (_controller.deviceAbi.isNotEmpty) _controller.deviceAbi,
-                  ].join(' · ')
-                : _controller.isWindowsNative
-                ? '未安装 · 需本机 Node.js，自动安装 @deepseek-ai/dsh'
-                : '未安装 · 约 233 MiB',
-          ),
+        AppSettingsRow(
+          icon: Icons.memory_rounded,
+          title: _controller.isWindowsNative ? '本机 DSH 运行环境' : '本机 Linux 运行环境',
+          subtitle: corrupt
+              ? '环境不完整，需要重新安装'
+              : installed
+              ? [
+                  '已安装',
+                  if (_controller.runtimeVersion.isNotEmpty)
+                    _controller.runtimeVersion,
+                  if (_controller.deviceAbi.isNotEmpty) _controller.deviceAbi,
+                ].join(' · ')
+              : _controller.isWindowsNative
+              ? '未安装 · 需本机 Node.js，自动安装 @deepseek-ai/dsh'
+              : '未安装 · 约 233 MiB',
+        ),
+        const Divider(height: 1),
+        AppSettingsRow(
+          icon: _controller.connected
+              ? Icons.link_rounded
+              : Icons.link_off_rounded,
+          title: _controller.connected
+              ? 'DSH 已连接'
+              : _controller.runtimeRunning
+              ? 'DSH 进程已启动'
+              : 'DSH 未启动',
+          subtitle: _controller.connected ? '共享本机 DSH 服务' : '启动后由聊天页连接',
+        ),
+        if (update != null) ...[
           const Divider(height: 1),
           AppSettingsRow(
-            icon: _controller.connected
-                ? Icons.link_rounded
-                : Icons.link_off_rounded,
-            title: _controller.connected
-                ? 'DSH 已连接'
-                : _controller.runtimeRunning
-                ? 'DSH 进程已启动'
-                : 'DSH 未启动',
-            subtitle: _controller.connected
-                ? '共享本机 DSH 服务'
-                : '启动后由聊天页连接',
+            icon: Icons.system_update_alt_rounded,
+            title: update.updateAvailable ? '有可用运行环境更新' : '运行环境已是最新',
+            subtitle: [
+              if (update.installedVersion != null)
+                '当前 ${update.installedVersion}',
+              if (update.remoteVersion != null) '远端 ${update.remoteVersion}',
+            ].join(' · '),
           ),
-          if (update != null) ...[
-            const Divider(height: 1),
-            AppSettingsRow(
-              icon: Icons.system_update_alt_rounded,
-              title: update.updateAvailable ? '有可用运行环境更新' : '运行环境已是最新',
-              subtitle: [
-                if (update.installedVersion != null)
-                  '当前 ${update.installedVersion}',
-                if (update.remoteVersion != null) '远端 ${update.remoteVersion}',
-              ].join(' · '),
-            ),
-          ],
-          if (_controller.installing) ...[
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(AppMetrics.spaceMd),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  LinearProgressIndicator(
-                    value: _controller.isWindowsNative ||
-                            progress == null ||
-                            progress.total <= 0 ||
-                            progress.received <= 0
-                        ? null
-                        : (progress.received / progress.total).clamp(0.0, 1.0),
-                  ),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  Text(
-                    _controller.isWindowsNative
-                        ? (progress == null || progress.phase == 'preparing'
-                              ? '正在检查本机 Node.js 与 npm…'
-                              : progress.phase == 'installed'
-                              ? '安装完成，正在启动…'
-                              : '正在通过 npm 安装 @deepseek-ai/dsh…')
-                        : (progress == null || progress.phase == 'preparing'
-                              ? '正在获取运行环境清单…'
-                              : progress.extracting
-                              ? '下载完成，正在解压安装…'
-                              : '已下载 ${(progress.received / 1048576).toStringAsFixed(0)} / ${(progress.total / 1048576).toStringAsFixed(0)} MiB'),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: _controller.cancelling
-                          ? null
-                          : () => unawaited(_controller.cancelInstall()),
-                      icon: const Icon(Icons.close_rounded),
-                      label: Text(_controller.cancelling ? '正在取消' : '取消安装'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (_controller.error != null) ...[
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(AppMetrics.spaceMd),
-              child: Text(
-                _controller.error!,
-                style: TextStyle(color: context.appColors.error),
-              ),
-            ),
-          ],
+        ],
+        if (_controller.installing) ...[
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.all(AppMetrics.spaceMd),
-            child: Wrap(
-              spacing: AppMetrics.spaceSm,
-              runSpacing: AppMetrics.spaceSm,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!installed || corrupt)
-                  FilledButton.icon(
-                    onPressed: busy
+                LinearProgressIndicator(
+                  value:
+                      _controller.isWindowsNative ||
+                          progress == null ||
+                          progress.total <= 0 ||
+                          progress.received <= 0
+                      ? null
+                      : (progress.received / progress.total).clamp(0.0, 1.0),
+                ),
+                const SizedBox(height: AppMetrics.spaceSm),
+                Text(
+                  _controller.isWindowsNative
+                      ? (progress == null || progress.phase == 'preparing'
+                            ? '正在检查本机 Node.js 与 npm…'
+                            : progress.phase == 'installed'
+                            ? '安装完成，正在启动…'
+                            : '正在通过 npm 安装 @deepseek-ai/dsh…')
+                      : (progress == null || progress.phase == 'preparing'
+                            ? '正在获取运行环境清单…'
+                            : progress.extracting
+                            ? '下载完成，正在解压安装…'
+                            : '已下载 ${(progress.received / 1048576).toStringAsFixed(0)} / ${(progress.total / 1048576).toStringAsFixed(0)} MiB'),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _controller.cancelling
                         ? null
-                        : () => unawaited(_controller.install(connect: false)),
-                    icon: const Icon(Icons.download_rounded),
-                    label: Text(
-                      corrupt
-                          ? '重新安装'
-                          : _controller.installing
-                          ? '安装中'
-                          : '下载并安装',
-                    ),
-                  )
-                else ...[
-                  if (!running)
-                    FilledButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () => unawaited(_controller.startRuntimeOnly()),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: Text(_controller.starting ? '启动中' : '启动环境'),
-                    )
-                  else ...[
-                    OutlinedButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () => unawaited(_controller.stopEnvironment()),
-                      icon: const Icon(Icons.stop_rounded),
-                      label: const Text('停止环境'),
-                    ),
-                    TextButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () => unawaited(_controller.restart()),
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: const Text('重启'),
-                    ),
-                  ],
-                  TextButton.icon(
-                    onPressed: busy
-                        ? null
-                        : () => unawaited(_controller.checkUpdate()),
-                    icon: const Icon(Icons.system_update_alt_rounded),
-                    label: Text(_controller.checkingUpdate ? '检查中' : '检查更新'),
+                        : () => unawaited(_controller.cancelInstall()),
+                    icon: const Icon(Icons.close_rounded),
+                    label: Text(_controller.cancelling ? '正在取消' : '取消安装'),
                   ),
-                  if (update?.updateAvailable == true)
-                    FilledButton.tonalIcon(
-                      onPressed: busy
-                          ? null
-                          : () => unawaited(_controller.upgrade()),
-                      icon: const Icon(Icons.upgrade_rounded),
-                      label: const Text('升级环境'),
-                    ),
-                ],
+                ),
               ],
             ),
           ),
         ],
-      );
+        if (_controller.error != null) ...[
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.all(AppMetrics.spaceMd),
+            child: Text(
+              _controller.error!,
+              style: TextStyle(color: context.appColors.error),
+            ),
+          ),
+        ],
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.all(AppMetrics.spaceMd),
+          child: Wrap(
+            spacing: AppMetrics.spaceSm,
+            runSpacing: AppMetrics.spaceSm,
+            children: [
+              if (!installed || corrupt)
+                FilledButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => unawaited(_controller.install(connect: false)),
+                  icon: const Icon(Icons.download_rounded),
+                  label: Text(
+                    corrupt
+                        ? '重新安装'
+                        : _controller.installing
+                        ? '安装中'
+                        : '下载并安装',
+                  ),
+                )
+              else ...[
+                if (!running)
+                  FilledButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => unawaited(_controller.startRuntimeOnly()),
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(_controller.starting ? '启动中' : '启动环境'),
+                  )
+                else ...[
+                  OutlinedButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => unawaited(_controller.stopEnvironment()),
+                    icon: const Icon(Icons.stop_rounded),
+                    label: const Text('停止环境'),
+                  ),
+                  TextButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => unawaited(_controller.restart()),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('重启'),
+                  ),
+                ],
+                TextButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => unawaited(_controller.checkUpdate()),
+                  icon: const Icon(Icons.system_update_alt_rounded),
+                  label: Text(_controller.checkingUpdate ? '检查中' : '检查更新'),
+                ),
+                if (update?.updateAvailable == true)
+                  FilledButton.tonalIcon(
+                    onPressed: busy
+                        ? null
+                        : () => unawaited(_controller.upgrade()),
+                    icon: const Icon(Icons.upgrade_rounded),
+                    label: const Text('升级环境'),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _permissionCard(BuildContext context) {
@@ -667,9 +669,7 @@ class _DevelopmentModeSettingsPageState
           key: const Key('development-sync-models-row'),
           icon: Icons.sync_rounded,
           title: '自动同步助手模型到 DSH',
-          subtitle: syncEnabled
-              ? '同步助手模型与密钥到 DSH'
-              : '关闭后由 DSH 独立管理模型',
+          subtitle: syncEnabled ? '同步助手模型与密钥到 DSH' : '关闭后由 DSH 独立管理模型',
           trailing: Switch.adaptive(
             key: const Key('development-sync-models-switch'),
             value: syncEnabled,
@@ -712,9 +712,8 @@ class _DevelopmentModeSettingsPageState
               : null,
           onTap: viewMode == DevelopmentViewMode.web
               ? null
-              : () => unawaited(
-                  _controller.setViewMode(DevelopmentViewMode.web),
-                ),
+              : () =>
+                    unawaited(_controller.setViewMode(DevelopmentViewMode.web)),
         ),
       ],
     );
@@ -739,9 +738,7 @@ class _DevelopmentModeSettingsPageState
   /// `generic` 不是真实管理器名，副标题里不展示。
   String _rootManagerName(DevelopmentRootStatus root) {
     final manager = root.manager.trim();
-    return manager.isEmpty || manager.toLowerCase() == 'generic'
-        ? ''
-        : manager;
+    return manager.isEmpty || manager.toLowerCase() == 'generic' ? '' : manager;
   }
 
   String _rootStatusText(DevelopmentRootStatus root) {
@@ -769,7 +766,6 @@ class _DevelopmentModeSettingsPageState
       };
 
   String _displayVersion(String value) => value.trim().isEmpty ? '未读取' : value;
-
 
   Future<void> _copyDiagnostics(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: _controller.diagnosticsText));

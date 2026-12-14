@@ -1,7 +1,28 @@
-/// 助手附件选择的统一平台出口。
-///
-/// 页面只依赖本文件；原生、Web 的具体实现仍在 data 层按条件导入选择，
-/// presentation 不再直接引用 data。
-library;
+import 'dart:typed_data';
 
-export '../../data/assistant/assistant_attachment_picker.dart';
+import '../assistant/assistant_media.dart';
+
+/// 助手附件选择的抽象端口；原生、Web 的具体实现在 data 层按条件导入。
+///
+/// presentation 只通过 [PlatformPortsScope] 或构造参数拿到实现，不直接依赖 data。
+abstract interface class AssistantAttachmentPicker {
+  Future<AssistantAttachment?> pickImage({
+    String confirmButtonText = '添加到对话',
+    Future<AssistantAttachment?> Function(String name, Uint8List bytes)?
+    onOversizedImage,
+  });
+
+  Future<List<AssistantAttachment>> pickAttachments({
+    required bool image,
+    int maxCount = AssistantAttachment.maxCount,
+    String confirmButtonText = '添加到对话',
+    Future<AssistantAttachment?> Function(String name, Uint8List bytes)?
+    onOversizedImage,
+  });
+
+  Future<List<({String name, Uint8List bytes})>> pickDevelopmentFiles({
+    int maxCount = AssistantAttachment.maxCount,
+    int maxFileBytes = 20 * 1024 * 1024,
+    String confirmButtonText = '添加到对话',
+  });
+}

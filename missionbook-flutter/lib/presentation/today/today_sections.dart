@@ -21,17 +21,32 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
   bool _expanded = false;
   int _page = 0;
 
+  int get _lastPage =>
+      widget.items.isEmpty ? 0 : (widget.items.length - 1) ~/ 50;
+
+  /// 分页页码必须夹在当前列表范围内：刷新后条目变少时沿用旧页会渲染出空列表。
+  int get _pageInRange => _page.clamp(0, _lastPage);
+
+  @override
+  void didUpdateWidget(covariant _FlexibleMissionSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_expanded) {
+      _page = 0;
+    } else {
+      _page = _pageInRange;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // 折叠只影响排版，完整数据仍由 widget.items 提供，不再查询或转换。
+    final page = _pageInRange;
     final hasMore = widget.items.length > _previewCount;
     final visibleItems = _expanded
-        ? widget.items.skip(_page * 50).take(50)
+        ? widget.items.skip(page * 50).take(50)
         : widget.items.take(_previewCount);
     return LayoutBuilder(
       builder: (context, box) {
-        // 同一列的分区取同一级内边距，卡头动作才能和日期带各靠一端对齐。
         final inset = todaySectionInset(box.maxWidth);
         return Material(
           key: const Key('today-flexible-section'),
@@ -71,14 +86,11 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
                     ),
                   ],
                 ),
-                // 没有自选任务时同样保留标题，空态与固定区用同一套插画排版；
-                // 创建入口仍在卡头右侧，空态里不再重复放按钮。
                 if (widget.items.isEmpty)
                   const AppEmptyState(
                     title: '这一天还没有自选任务',
                     asset: 'assets/illustrations/flexible-plan.png',
                     illustrationKey: Key('today-flexible-empty-illustration'),
-                    // 与固定区空态同一间距，两张空卡的高度差只剩创建按钮。
                     illustrationGap: AppMetrics.spaceSm,
                   )
                 else ...[
@@ -99,16 +111,16 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         TextButton(
-                          onPressed: _page == 0
+                          onPressed: page == 0
                               ? null
-                              : () => setState(() => _page--),
+                              : () => setState(() => _page = page - 1),
                           child: const Text('上一页自选任务'),
                         ),
                         Text('每页 50 项，共 ${widget.items.length} 项'),
                         TextButton(
-                          onPressed: (_page + 1) * 50 >= widget.items.length
+                          onPressed: (page + 1) * 50 >= widget.items.length
                               ? null
-                              : () => setState(() => _page++),
+                              : () => setState(() => _page = page + 1),
                           child: const Text('下一页自选任务'),
                         ),
                       ],
@@ -121,8 +133,10 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
                           expanded: _expanded,
                           child: TextButton.icon(
                             key: const Key('flexible-missions-toggle'),
-                            onPressed: () =>
-                                setState(() => _expanded = !_expanded),
+                            onPressed: () => setState(() {
+                              _expanded = !_expanded;
+                              if (!_expanded) _page = 0;
+                            }),
                             style: TextButton.styleFrom(
                               textStyle: theme.textTheme.labelSmall,
                               minimumSize: const Size(48, 48),
@@ -148,7 +162,6 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
   }
 }
 
-// 自选任务行只负责展示与详情入口。
 class _FlexibleMissionRow extends StatelessWidget {
   const _FlexibleMissionRow({required this.item, required this.onTap});
 
@@ -164,7 +177,6 @@ class _FlexibleMissionRow extends StatelessWidget {
         label: _missionSemanticsLabel(item),
         hint: missionOpenLabel(item.phase),
         onTap: onTap,
-        // 留白放在点击容器内部，悬停、按下和键盘焦点的底色都会包住留白。
         // 外层 bottom: 8 只负责行间距，不能替代背景与图标/文字之间的距离。
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -185,8 +197,6 @@ class _FlexibleMissionRow extends StatelessWidget {
   }
 }
 
-// 固定、自选、取消项共用的阅读入口；不改变原行高和时间轴测量。
-// InkWell 提供触屏、键盘焦点和 Enter 动作，外层 Semantics 提供完整标题与读屏点击。
 class _MissionDetailLink extends StatelessWidget {
   const _MissionDetailLink({
     required this.label,
@@ -221,8 +231,6 @@ class _MissionDetailLink extends StatelessWidget {
   }
 }
 
-// 自选任务文字已由显示转换函数准备好。
-// 这是布局复用，不做类型转换、分组或查询。
 class _MissionDetails extends StatelessWidget {
   const _MissionDetails({required this.item});
 
@@ -233,7 +241,6 @@ class _MissionDetails extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final metaStyle = _todayMetadataStyle(context);
-    // 状态取主文字色，计划时长与地点保持次级说明；同一行在窄屏内省略。
     final meta = Text.rich(
       TextSpan(
         children: [
@@ -277,7 +284,6 @@ class _MissionDetails extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: _todayTitleStyle(context).copyWith(
             fontWeight: FontWeight.w600,
-            // 已取消由分区和状态文字表达，保留可阅读的完整标题。
             color: item.isCancelled
                 ? colors.onSurfaceVariant
                 : colors.onSurface,
@@ -298,7 +304,6 @@ class _MissionDetails extends StatelessWidget {
   }
 }
 
-// 任务名按日程行的强调级别加粗；同级任务保持一致，系统字体缩放照常生效。
 TextStyle _todayTitleStyle(BuildContext context) =>
     Theme.of(context).textTheme.titleSmall!;
 

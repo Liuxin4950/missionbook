@@ -1,26 +1,19 @@
 import 'dart:async';
-
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-
 import 'assistant_provider_catalog.dart' show ProviderConfig, ProviderModel;
 import 'development_compatibility.dart';
 import 'development_model_sync.dart';
 import 'development_runtime.dart';
 import 'development_session_features.dart';
 import 'development_workbench.dart';
-
 part 'development_mode_controller_model_sync.dart';
 
 typedef DevelopmentCredentialResolver =
     Future<String?> Function(ProviderConfig provider);
-
-/// 建立 DSH 客户端的方式；测试可注入一个不访问网络的实现。
 typedef DevelopmentClientConnector =
     Future<DshClient> Function(String launchUrl);
-
-/// DSH 权限预设的稳定中文名称；未知值保留 Host 名称。
 String developmentPermissionLabel(String value, [String? fallback]) =>
     switch (value) {
       'read-only' => '只读',
@@ -31,8 +24,6 @@ String developmentPermissionLabel(String value, [String? fallback]) =>
       _ => (fallback == null || fallback.trim().isEmpty) ? value : fallback,
     };
 
-/// 首次连接的默认权限：优先 DSH 自己的默认值，其次更保守的受限预设。
-///
 /// 这里绝不自动选择 `danger-full-access`；完全访问只能由用户在设置中显式选择。
 String chooseInitialPermissionPreset({
   required String dshDefault,
@@ -50,8 +41,6 @@ String chooseInitialPermissionPreset({
       '';
 }
 
-/// 开发模式唯一的状态所有者：原生环境、DSH 客户端、工作区、会话订阅、
-/// 模型同步和审批都从这里进出，页面只消费状态并调用动作。
 class DevelopmentModeController extends ChangeNotifier {
   DevelopmentModeController({
     LocalDevelopmentRuntime? runtime,
@@ -71,14 +60,12 @@ class DevelopmentModeController extends ChangeNotifier {
            workbenchLoaderFactory ?? DshDevelopmentWorkbenchLoader.new,
        _reconnectBackoff = reconnectBackoff ?? _defaultReconnectBackoff,
        _supportedOverride = supported;
-
   static const _newDraftKey = '__development_new__';
   static const List<Duration> _defaultReconnectBackoff = [
     Duration(milliseconds: 500),
     Duration(seconds: 1),
     Duration(seconds: 2),
   ];
-
   final LocalDevelopmentRuntime _runtime;
   final DevelopmentModeSettingsStore _settingsStore;
   final DevelopmentCredentialResolver _resolveCredential;
@@ -86,178 +73,61 @@ class DevelopmentModeController extends ChangeNotifier {
   final DevelopmentWorkbenchLoaderFactory _workbenchLoaderFactory;
   final List<Duration> _reconnectBackoff;
   final bool? _supportedOverride;
-
-  StreamSubscription<DevelopmentRuntimeProgress>? _progressEvents;
-  DshClient? _client;
-  StreamSubscription<DshEvent>? _sessionEvents;
-  StreamSubscription<WorkspaceUpdate>? _workspaceEvents;
-  StreamSubscription<SessionControlUpdate>? _sessionControlEvents;
-  Completer<void>? _workspaceReady;
-  Completer<void>? _sessionReady;
-  Timer? _refreshDebounce;
-
-  DevelopmentRuntimeStatus _runtimeStatus = const DevelopmentRuntimeStatus();
-  DevelopmentRootStatus _rootStatus = const DevelopmentRootStatus();
-  DevelopmentFeatureSupport _featureSupport = const DevelopmentFeatureSupport();
-  String _runtimePlatform = '';
-  String _runtimeArch = '';
-  String _runtimeNodeVersion = '';
-  DevelopmentRuntimeProgress? _progress;
-  DevelopmentModeSettings _settings = const DevelopmentModeSettings();
-  ChatTranscript _transcript = ChatTranscript();
-  List<Workspace> _workspaces = const [];
-  Set<String> _archivedSessionIds = const {};
-  List<SessionSummary> _sessions = const [];
-  List<({String value, String name, String? description})> _permissionOptions =
-      const [];
-  final Map<String, String> _drafts = {};
-  final Set<String> _answeringApprovals = {};
-  final Set<String> _answeringQuestions = {};
-  final Map<String, String> _lastResolvedKeys = {};
-  DevelopmentWorkbenchLoader? _workbenchLoader;
-  DevelopmentWorkbenchSnapshot? _workbench;
-  final Set<String> _workbenchBusy = {};
-  bool _workbenchLoading = false;
-  String? _workbenchError;
-  bool _workbenchNeedsRestart = false;
-  int _workbenchGeneration = 0;
-
-  List<DevelopmentSlashCommand> _hostCommands = const [];
-  List<SkillInfo> _sessionSkills = const [];
-  List<DevelopmentSlashCommand> _slashCommands = appDevelopmentSlashCommands();
-  bool _runningCommand = false;
-  bool _planModeActive = false;
-  bool _updatingGoal = false;
-  DevelopmentSessionUsage _sessionUsage = DevelopmentSessionUsage.empty;
-  Map<String, Object?> _usageProjectionValues = const {};
-  final Map<String, int> _usageKeySeq = {};
-  int _usageSeedTicket = 0;
-  bool _hasUsageControlCut = false;
-  int _commandsGeneration = 0;
-
-  String? _currentSessionId;
-  String? _launchUrl;
-  Workspace? _preferredWorkspace;
-  DevelopmentModelConfig? _modelConfig;
-  ModelSelection? _activeModelSelection;
-  ModelCatalog? _hostModels;
-  bool _changingModel = false;
-  bool _openingSession = false;
-  bool _awaitingRestoredModel = false;
-  bool _sessionNeedsResubscribe = false;
-  bool _sessionReconnecting = false;
-  Future<void> _settingsWrites = Future.value();
-  String? _error;
-  String? _modelWarning;
-  String? _settingsError;
-  bool _sandboxUnavailable = false;
-  /// 当前会话最新的权限预设，来自 `permission/preset` 事件或
-  /// `session/control` 的 `permissions` 投影；快照到达时清空回退到投影值。
-  String? _livePermissionPreset;
-  int _permissionPresetSeq = -1;
-  DevelopmentRuntimeUpdate? _update;
-
-  bool _statusLoaded = false;
-  bool _loading = true;
-  bool _activating = false;
-  bool _installing = false;
-  bool _cancelling = false;
-  bool _checkingUpdate = false;
-  bool _starting = false;
-  bool _connecting = false;
-  bool _probingRoot = false;
-  /// 正在进行的 Root 探测；授权弹窗期间重复点击 chroot 直接复用同一次请求，
-  /// 避免对同一个 Root 管理器叠加弹窗。
-  Future<void>? _rootProbeOperation;
-  bool _syncingModels = false;
-  bool _modelsDirty = true;
-  bool _providersSynced = false;
-  bool _refreshingSessions = false;
-  bool _workspaceBaselineReady = false;
-  bool _runtimeStartedByController = false;
-  bool _foreground = true;
-  bool _wantsConnection = false;
-  bool _sending = false;
-  bool _disposed = false;
-  int _activationGeneration = 0;
-  int _modelSyncGeneration = 0;
-  int _sendGeneration = 0;
-  int _connectionGeneration = 0;
-  int _sessionGeneration = 0;
-  int _sessionSequence = -1;
-  int _sandboxNoticeAfterSequence = -1;
-  Future<bool>? _syncOperation;
-
-  /// 打开已有会话时等待首帧快照的时长；测试可缩短以验证超时回退。
+  final _DevConnection _conn = _DevConnection();
+  final _DevWorkspace _ws = _DevWorkspace();
+  final _DevSession _sess = _DevSession();
+  final _DevModelSync _models = _DevModelSync();
+  final _DevWorkbench _wb = _DevWorkbench();
+  final _DevSettings _st = _DevSettings();
+  final _DevApprovals _appr = _DevApprovals();
   @visibleForTesting
   Duration sessionSnapshotTimeout = const Duration(seconds: 12);
-
   bool get supported =>
       _supportedOverride ??
       (!kIsWeb &&
           (defaultTargetPlatform == TargetPlatform.android ||
               defaultTargetPlatform == TargetPlatform.windows));
-
   bool get isWindowsNative =>
       _runtime.hostKind == DevelopmentRuntimeHostKind.windowsNative;
-
   bool get supportsBackendSelection => _runtime.supportsBackendSelection;
-
-  /// 当前平台是否支持应用内嵌完整 DSH WebView（支持 Windows WebView2 与 Android 原生 WebView）。
   bool get supportsEmbeddedWebView =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.windows);
-
-  /// 是否自动把 MissionBook 助手配置的模型与 Key 同步到 DSH。
-  bool get syncModelsToDsh => _settings.syncModelsToDsh;
-
-  /// 开发模式当前选择的视图形态（精简原生视图 / 完整 DSH 官方界面）。
-  DevelopmentViewMode get viewMode => _settings.viewMode;
-
-  /// 本机 `dsh web` 的已认证回环入口（仅内存持有，不落盘、不写入诊断日志）。
+  bool get syncModelsToDsh => _st.settings.syncModelsToDsh;
+  DevelopmentViewMode get viewMode => _st.settings.viewMode;
   String? get webLaunchUrl {
-    final candidate = (_launchUrl ?? _runtimeStatus.launchUrl)?.trim();
+    final candidate = (_conn.launchUrl ?? _conn.runtimeStatus.launchUrl)
+        ?.trim();
     if (candidate == null || candidate.isEmpty) return null;
     return candidate;
   }
 
-  /// 本机 DSH Web 界面已可打开：进程已运行且拿到了带令牌的回环地址。
   bool get webReady => runtimeRunning && webLaunchUrl != null;
-
-  bool get loading => _loading;
-  bool get activating => _activating;
-  bool get installing => _installing;
-  bool get cancelling => _cancelling;
-  bool get checkingUpdate => _checkingUpdate;
-  bool get starting => _starting;
-  bool get connecting => _connecting;
-  bool get sending => _sending;
-  bool get probingRoot => _probingRoot;
-  /// 当前 DSH 客户端；备份适配器据此读取会话列表与导出会话日志。
-  DshClient? get client => _client;
-
-  bool get connected => _client != null;
-  bool get isRunning => _transcript.running;
-  bool get syncingModels => _syncingModels;
-  bool get isInstalled => _runtimeStatus.installed;
-  bool get runtimeCorrupt => _runtimeStatus.corrupt;
-  bool get runtimeRunning => _runtimeStatus.running;
-  DevelopmentRuntimeStatus get runtimeStatus => _runtimeStatus;
-  DevelopmentRuntimeProgress? get progress => _progress;
-  DevelopmentRuntimeUpdate? get update => _update;
-  String? get error => _error;
-  String? get modelWarning => _modelWarning;
-
-  /// 开发设置读取失败（尤其安全存储里的 JSON 损坏）时的可见告警；
-  /// 只有“无值”时才为 null。
-  String? get settingsError => _settingsError;
-
-  /// DSH 报告沙箱后端不可用（PRoot 中常见）；聊天页据此给出权限操作入口。
-  ///
-  /// 直接检查当前 transcript，避免快照重放或工具结果后补时错过事件。
+  bool get loading => _conn.loading;
+  bool get activating => _conn.activating;
+  bool get installing => _conn.installing;
+  bool get cancelling => _conn.cancelling;
+  bool get checkingUpdate => _conn.checkingUpdate;
+  bool get starting => _conn.starting;
+  bool get connecting => _conn.connecting;
+  bool get sending => _sess.sending;
+  bool get probingRoot => _conn.probingRoot;
+  DshClient? get client => _conn.client;
+  bool get connected => _conn.client != null;
+  bool get isRunning => _sess.transcript.running;
+  bool get syncingModels => _models.syncingModels;
+  bool get isInstalled => _conn.runtimeStatus.installed;
+  bool get runtimeCorrupt => _conn.runtimeStatus.corrupt;
+  bool get runtimeRunning => _conn.runtimeStatus.running;
+  DevelopmentRuntimeStatus get runtimeStatus => _conn.runtimeStatus;
+  DevelopmentRuntimeProgress? get progress => _conn.progress;
+  DevelopmentRuntimeUpdate? get update => _conn.update;
+  String? get error => _conn.error;
+  String? get modelWarning => _models.modelWarning;
+  String? get settingsError => _conn.settingsError;
   bool get sandboxUnavailable {
-    return _sandboxUnavailable;
+    return _conn.sandboxUnavailable;
   }
 
   static bool _isSandboxFailure(String result) =>
@@ -266,52 +136,41 @@ class DevelopmentModeController extends ChangeNotifier {
       result.contains('no sandbox backend') ||
       (result.contains('sandbox mode') && result.contains('requested')) ||
       result.contains('沙箱不可用');
-  String get runtimeVersion => _runtimeStatus.runtimeVersion ?? '';
-  String get dshVersion => _runtimeStatus.dshVersion ?? '';
-  String get nodeVersion => _runtimeStatus.nodeVersion ?? '';
-  String get ubuntuVersion => _runtimeStatus.ubuntuVersion ?? '';
-  String get bridgeVersion => _runtimeStatus.bridgeVersion ?? '';
-  String get deviceAbi => _runtimeStatus.abi;
-  Map<String, String> get toolchain => _runtimeStatus.toolchain;
-  String get gitVersion => _runtimeStatus.gitVersion ?? '';
-  String get pythonVersion => _runtimeStatus.pythonVersion ?? '';
-  String get pnpmVersion => _runtimeStatus.pnpmVersion ?? '';
-  String? get runtimeWarning => _runtimeStatus.runtimeWarning;
-
-  /// 当前开发会话可用的 `/` 指令与技能列表。
-  List<DevelopmentSlashCommand> get slashCommands => _slashCommands;
-  List<SkillInfo> get sessionSkills => _sessionSkills;
-  bool get runningCommand => _runningCommand;
-  bool get planModeActive => _planModeActive;
-  bool get updatingGoal => _updatingGoal;
-  DevelopmentSessionUsage get sessionUsage => _sessionUsage;
-  bool get canExportSessionLog => _client?.canExportSessionLog ?? false;
-  bool get canListReferences => _client?.canListReferences ?? false;
-  bool get canManageGoal => _client?.canChangeGoal ?? false;
-
-  /// 连接后读取的本机能力快照；断开时恢复为全部不可用。
-  DevelopmentFeatureSupport get featureSupport => _featureSupport;
-
-  /// 当前工作台快照；断开、重连或切换会话后为 null。
-  DevelopmentWorkbenchSnapshot? get workbench => _workbench;
-  bool get workbenchLoading => _workbenchLoading;
-  String? get workbenchError => _workbenchError;
-  bool get workbenchNeedsRestart => _workbenchNeedsRestart;
-
-  /// 插件开关的去重键：同一项操作进行中时禁止重复点击。
+  String get runtimeVersion => _conn.runtimeStatus.runtimeVersion ?? '';
+  String get dshVersion => _conn.runtimeStatus.dshVersion ?? '';
+  String get nodeVersion => _conn.runtimeStatus.nodeVersion ?? '';
+  String get ubuntuVersion => _conn.runtimeStatus.ubuntuVersion ?? '';
+  String get bridgeVersion => _conn.runtimeStatus.bridgeVersion ?? '';
+  String get deviceAbi => _conn.runtimeStatus.abi;
+  Map<String, String> get toolchain => _conn.runtimeStatus.toolchain;
+  String get gitVersion => _conn.runtimeStatus.gitVersion ?? '';
+  String get pythonVersion => _conn.runtimeStatus.pythonVersion ?? '';
+  String get pnpmVersion => _conn.runtimeStatus.pnpmVersion ?? '';
+  String? get runtimeWarning => _conn.runtimeStatus.runtimeWarning;
+  List<DevelopmentSlashCommand> get slashCommands => _sess.slashCommands;
+  List<SkillInfo> get sessionSkills => _sess.sessionSkills;
+  bool get runningCommand => _sess.runningCommand;
+  bool get planModeActive => _sess.planModeActive;
+  bool get updatingGoal => _sess.updatingGoal;
+  DevelopmentSessionUsage get sessionUsage => _sess.sessionUsage;
+  bool get canExportSessionLog => _conn.client?.canExportSessionLog ?? false;
+  bool get canListReferences => _conn.client?.canListReferences ?? false;
+  bool get canManageGoal => _conn.client?.canChangeGoal ?? false;
+  DevelopmentFeatureSupport get featureSupport => _conn.featureSupport;
+  DevelopmentWorkbenchSnapshot? get workbench => _wb.workbench;
+  bool get workbenchLoading => _wb.workbenchLoading;
+  String? get workbenchError => _wb.workbenchError;
+  bool get workbenchNeedsRestart => _wb.workbenchNeedsRestart;
   static String workbenchBundleKey(String name) => 'bundle:$name';
   static String workbenchPluginKey(String entryId) => 'plugin:$entryId';
-
-  bool isWorkbenchBusy(String key) => _workbenchBusy.contains(key);
+  bool isWorkbenchBusy(String key) => _wb.workbenchBusy.contains(key);
   DevelopmentCompatibilityState get compatibility =>
-      classifyDshVersion(_runtimeStatus.dshVersion);
-  String get runtimePlatform => _runtimePlatform;
-  String get runtimeNodeVersion => _runtimeNodeVersion;
-
-  /// 设置页可复制的脱敏诊断摘要；不包含 token、完整启动 URL 或 Key。
+      classifyDshVersion(_conn.runtimeStatus.dshVersion);
+  String get runtimePlatform => _conn.runtimePlatform;
+  String get runtimeNodeVersion => _conn.runtimeNodeVersion;
   String get diagnosticsText {
-    final support = _featureSupport;
-    final root = _rootStatus;
+    final support = _conn.featureSupport;
+    final root = _conn.rootStatus;
     final rootText = !root.checked
         ? 'unchecked'
         : root.available
@@ -327,8 +186,8 @@ class DevelopmentModeController extends ChangeNotifier {
       'nodeVersion: ${_orUnknown(nodeVersion)}',
       'ubuntuVersion: ${_orUnknown(ubuntuVersion)}',
       'bridgeVersion: ${_orUnknown(bridgeVersion)}',
-      'platform: ${_orUnknown(_runtimePlatform)}',
-      'arch: ${_orUnknown(deviceAbi.isNotEmpty ? deviceAbi : _runtimeArch)}',
+      'platform: ${_orUnknown(_conn.runtimePlatform)}',
+      'arch: ${_orUnknown(deviceAbi.isNotEmpty ? deviceAbi : _conn.runtimeArch)}',
       if (toolchain.isNotEmpty)
         'toolchain: ${toolchain.entries.map((e) => '${e.key}=${e.value}').join(', ')}',
       if (runtimeWarning != null) 'runtimeWarning: $runtimeWarning',
@@ -341,49 +200,41 @@ class DevelopmentModeController extends ChangeNotifier {
           'skillFiles=${support.canReadSkillFiles}, '
           'runtimeCapabilities=${support.canReadRuntimeCapabilities}, '
           'nativeUi=${support.canReachNativeUi}',
-      if (_error case final error?) 'error: $error',
+      if (_conn.error case final error?) 'error: $error',
     ];
     return redactDevelopmentDiagnostics(lines.join('\n'));
   }
 
   static String _orUnknown(String value) => value.isEmpty ? 'unknown' : value;
-
-  /// 当前选择的运行方式；未选择过时为 PRoot。
-  DevelopmentBackend get backend => _settings.backend;
-
-  /// 最近一次显式 Root 探测结果；未检测时 `checked == false`。
-  DevelopmentRootStatus get rootStatus => _rootStatus;
-  List<Workspace> get workspaces => _workspaces;
-  List<SessionSummary> get sessions => _sessions;
-  String? get currentSessionId => _currentSessionId;
-  bool get openingSession => _openingSession;
+  DevelopmentBackend get backend => _st.settings.backend;
+  DevelopmentRootStatus get rootStatus => _conn.rootStatus;
+  List<Workspace> get workspaces => _ws.workspaces;
+  List<SessionSummary> get sessions => _sess.sessions;
+  String? get currentSessionId => _sess.currentSessionId;
+  bool get openingSession => _sess.openingSession;
   bool get isCurrentSessionBlank => currentSession?.blank == true;
-  ChatTranscript get transcript => _transcript;
+  ChatTranscript get transcript => _sess.transcript;
   List<ApprovalRequest> get pendingApprovals =>
-      _transcript.pendingApprovals.values.toList(growable: false);
-  List<TodoItem> get todos => _transcript.todos ?? const <TodoItem>[];
+      _sess.transcript.pendingApprovals.values.toList(growable: false);
+  List<TodoItem> get todos => _sess.transcript.todos ?? const <TodoItem>[];
   List<UserQuestionRequest> get pendingQuestions =>
-      _transcript.pendingQuestions.values.toList(growable: false);
-  List<QueuedPrompt> get queuedPrompts => _transcript.inbox;
-  bool get sessionReconnecting => _sessionReconnecting;
+      _sess.transcript.pendingQuestions.values.toList(growable: false);
+  List<QueuedPrompt> get queuedPrompts => _sess.transcript.inbox;
+  bool get sessionReconnecting => _sess.sessionReconnecting;
   List<({String value, String name, String? description})>
-  get permissionOptions => _permissionOptions;
-
+  get permissionOptions => _sess.permissionOptions;
   String get permissionPreset =>
-      _livePermissionPreset ??
-      _transcript.projections.permissionPreset ??
-      _settings.permissionPreset;
-
+      _sess.livePermissionPreset ??
+      _sess.transcript.projections.permissionPreset ??
+      _st.settings.permissionPreset;
   bool isAnsweringApproval(String eventId) =>
-      _answeringApprovals.contains(eventId);
-
+      _appr.answeringApprovals.contains(eventId);
   bool isAnsweringQuestion(String eventId) =>
-      _answeringQuestions.contains(eventId);
-
+      _appr.answeringQuestions.contains(eventId);
   SessionSummary? get currentSession {
-    final id = _currentSessionId;
+    final id = _sess.currentSessionId;
     if (id == null) return null;
-    for (final session in _sessions) {
+    for (final session in _sess.sessions) {
       if (session.sessionId == id) return session;
     }
     return null;
@@ -396,93 +247,92 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   String get workspacePath =>
-      _transcript.header?.cwd ??
+      _sess.transcript.header?.cwd ??
       currentSession?.cwd ??
       preferredWorkspace?.path ??
       '';
-
   Workspace? get preferredWorkspace {
-    final preferred = _preferredWorkspace;
+    final preferred = _ws.preferredWorkspace;
     if (preferred != null &&
-        _workspaces.any((item) => item.workspaceId == preferred.workspaceId)) {
+        _ws.workspaces.any(
+          (item) => item.workspaceId == preferred.workspaceId,
+        )) {
       return preferred;
     }
-    if (_workspaces.isNotEmpty) return _workspaces.first;
+    if (_ws.workspaces.isNotEmpty) return _ws.workspaces.first;
     return preferred;
   }
 
   Workspace? get currentWorkspace {
     final path = workspacePath;
     if (path.isEmpty) return preferredWorkspace;
-    for (final workspace in _workspaces) {
+    for (final workspace in _ws.workspaces) {
       if (workspace.path == path) return workspace;
     }
-    for (final workspace in _workspaces) {
-      if (workspace.sessionIds.contains(_currentSessionId)) return workspace;
+    for (final workspace in _ws.workspaces) {
+      if (workspace.sessionIds.contains(_sess.currentSessionId)) {
+        return workspace;
+      }
     }
     return preferredWorkspace;
   }
 
   ProviderModel? _targetModel(DevelopmentModelConfig config) =>
-      missionBookModelForSelection(config, _activeModelSelection) ??
-      config.modelOfProfile(_settings.modelProfileId) ??
+      missionBookModelForSelection(config, _models.activeModelSelection) ??
+      config.modelOfProfile(_st.settings.modelProfileId) ??
       config.modelOfProfile(config.selectedProfileId) ??
       config.models.firstOrNull;
-
   ProviderModel? get _selectedModel =>
-      _modelConfig == null ? null : _targetModel(_modelConfig!);
-
+      _models.modelConfig == null ? null : _targetModel(_models.modelConfig!);
   String get modelDisplayName {
-    if (!_settings.syncModelsToDsh) {
-      final hostModel = _activeModelSelection?.model.trim();
+    if (!_st.settings.syncModelsToDsh) {
+      final hostModel = _models.activeModelSelection?.model.trim();
       if (hostModel != null && hostModel.isNotEmpty) return hostModel;
       return '由 DSH 管理';
     }
     return _selectedModel?.label ?? '未选择模型';
   }
-  String? get selectedProfileId => _selectedModel?.profileId;
 
+  String? get selectedProfileId => _selectedModel?.profileId;
   bool get canChangeModel =>
       connected &&
-      !_disposed &&
+      !_conn.disposed &&
       !loading &&
       !isRunning &&
       !sending &&
       !syncingModels &&
-      !_changingModel &&
-      !_openingSession &&
-      !_awaitingRestoredModel &&
+      !_models.changingModel &&
+      !_sess.openingSession &&
+      !_sess.awaitingRestoredModel &&
       !activating &&
       !installing &&
       !starting &&
       !connecting;
-
   List<String> _offeredEfforts(ProviderModel target, ModelInfo? info) => [
     for (final effort in target.offeredEfforts)
       if (info != null && developmentReasoningEffort(info, effort.name) != null)
         effort.name,
   ];
-
   List<String> get offeredReasoningEfforts {
     final model = _selectedModel;
-    final catalog = _hostModels;
+    final catalog = _models.hostModels;
     if (model == null || catalog == null) return const [];
     return _offeredEfforts(model, findDevelopmentModel(catalog, model));
   }
 
   String? get selectedReasoningEffort {
-    final effort = _activeModelSelection?.reasoningEffort;
+    final effort = _models.activeModelSelection?.reasoningEffort;
     return offeredReasoningEfforts.contains(effort) ? effort : null;
   }
 
-  String get draft => _drafts[_currentSessionId ?? _newDraftKey] ?? '';
-
+  String get draft =>
+      _sess.drafts[_sess.currentSessionId ?? _newDraftKey] ?? '';
   void saveDraft(String text) {
-    final key = _currentSessionId ?? _newDraftKey;
+    final key = _sess.currentSessionId ?? _newDraftKey;
     if (text.isEmpty) {
-      _drafts.remove(key);
+      _sess.drafts.remove(key);
     } else {
-      _drafts[key] = text;
+      _sess.drafts[key] = text;
     }
   }
 
@@ -495,7 +345,7 @@ class DevelopmentModeController extends ChangeNotifier {
   String sessionPath(SessionSummary session) {
     final cwd = session.cwd;
     if (cwd != null && cwd.isNotEmpty) return cwd;
-    for (final workspace in _workspaces) {
+    for (final workspace in _ws.workspaces) {
       if (workspace.sessionIds.contains(session.sessionId)) {
         return workspace.path;
       }
@@ -505,7 +355,7 @@ class DevelopmentModeController extends ChangeNotifier {
 
   Workspace? workspaceForSession(SessionSummary session) {
     final path = sessionPath(session);
-    for (final workspace in _workspaces) {
+    for (final workspace in _ws.workspaces) {
       if (workspace.path == path ||
           workspace.sessionIds.contains(session.sessionId)) {
         return workspace;
@@ -516,9 +366,9 @@ class DevelopmentModeController extends ChangeNotifier {
 
   List<SessionSummary> sessionsMatching(String query) {
     final normalized = query.trim().toLowerCase();
-    if (normalized.isEmpty) return _sessions;
+    if (normalized.isEmpty) return _sess.sessions;
     return [
-      for (final session in _sessions)
+      for (final session in _sess.sessions)
         if (sessionTitle(session).toLowerCase().contains(normalized) ||
             sessionPath(session).toLowerCase().contains(normalized))
           session,
@@ -526,31 +376,26 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   void updateModelConfig(DevelopmentModelConfig config) {
-    if (_modelConfig?.fingerprint == config.fingerprint) return;
-    _modelConfig = config;
-    _modelSyncGeneration++;
-    _modelsDirty = true;
-    _providersSynced = false;
+    if (_models.modelConfig?.fingerprint == config.fingerprint) return;
+    _models.modelConfig = config;
+    _models.modelSyncGeneration++;
+    _models.modelsDirty = true;
+    _models.providersSynced = false;
     _notify();
   }
 
-  Future<void>? _settingsLoad;
-
-  Future<void> _loadSettings() => _settingsLoad ??= _settingsStore
+  Future<void> _loadSettings() => _st.settingsLoad ??= _settingsStore
       .load()
       .timeout(const Duration(seconds: 2))
       .then<void>((settings) {
-        _settings = settings;
-        _settingsError = null;
+        _st.settings = settings;
+        _conn.settingsError = null;
       })
       .catchError((Object error) {
-        // 区分“无值”和“损坏/读取失败”：保留可见告警，避免用户原有开发偏好
-        // 被静默替换为默认值；下一次连接仍可重试读取。
-        _settingsError = _describeSettingsLoadFailure(error);
-        _settingsLoad = null;
+        _conn.settingsError = _describeSettingsLoadFailure(error);
+        _st.settingsLoad = null;
         _notify();
       });
-
   String _describeSettingsLoadFailure(Object error) {
     if (error is FormatException || error is TypeError) {
       return '开发模式设置已损坏，已使用默认值；请重新选择模型与运行方式。';
@@ -564,154 +409,146 @@ class DevelopmentModeController extends ChangeNotifier {
   Future<void> initialize() async {
     await _loadSettings();
     if (!supported) {
-      _loading = false;
+      _conn.loading = false;
       _notify();
       return;
     }
-    // 不支持开发模式的平台没有原生进度通道；先判断再订阅，
-    // 避免在 Web 等不支持平台上反复触发被静默吞掉的 MissingPluginException。
-    _progressEvents ??= _runtime.progress.listen(
+    _conn.progressEvents ??= _runtime.progress.listen(
       _onProgress,
       onError: (Object _) {},
     );
-    if (!_statusLoaded) await refreshStatus();
+    if (!_conn.statusLoaded) await refreshStatus();
   }
 
   void _onProgress(DevelopmentRuntimeProgress progress) {
-    _progress = progress;
+    _conn.progress = progress;
     _notify();
   }
 
   Future<void> refreshStatus() async {
     if (!supported) {
-      _loading = false;
-      _statusLoaded = true;
+      _conn.loading = false;
+      _conn.statusLoaded = true;
       _notify();
       return;
     }
     try {
-      _runtimeStatus = await _runtime
-          .status(backend: _settings.backend)
+      _conn.runtimeStatus = await _runtime
+          .status(backend: _st.settings.backend)
           .timeout(const Duration(seconds: 5));
-      _statusLoaded = true;
+      _conn.statusLoaded = true;
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
     } finally {
-      _loading = false;
+      _conn.loading = false;
       _notify();
     }
   }
 
-  /// 切入开发模式时调用：读取环境，已安装则启动并连接。
   Future<void> activate({DevelopmentModelConfig? config}) async {
     if (config != null) updateModelConfig(config);
-    if (!supported || _disposed) {
-      _loading = false;
+    if (!supported || _conn.disposed) {
+      _conn.loading = false;
       _notify();
       return;
     }
-    if (_installing ||
-        _activating ||
-        _connecting ||
-        _starting ||
-        _changingModel ||
-        _openingSession) {
+    if (_conn.installing ||
+        _conn.activating ||
+        _conn.connecting ||
+        _conn.starting ||
+        _models.changingModel ||
+        _sess.openingSession) {
       return;
     }
-    final generation = ++_activationGeneration;
-    _activating = true;
+    final generation = ++_conn.activationGeneration;
+    _conn.activating = true;
     _notify();
     try {
       await initialize();
-      if (generation != _activationGeneration || _disposed) return;
-      if (!_runtimeStatus.installed) return;
-      if (_client != null) {
-        if (_modelsDirty) await _syncModels();
+      if (generation != _conn.activationGeneration || _conn.disposed) return;
+      if (!_conn.runtimeStatus.installed) return;
+      if (_conn.client != null) {
+        if (_models.modelsDirty) await _syncModels();
         return;
       }
       await _connect();
     } catch (error) {
-      if (generation != _activationGeneration || _disposed) return;
-      _error = describeError(error);
+      if (generation != _conn.activationGeneration || _conn.disposed) return;
+      _conn.error = describeError(error);
       await _refreshStatusQuiet();
     } finally {
-      if (generation == _activationGeneration) {
-        _activating = false;
+      if (generation == _conn.activationGeneration) {
+        _conn.activating = false;
         _notify();
       }
     }
   }
 
   Future<void> install({bool connect = true}) async {
-    if (_installing || !supported) return;
-    _installing = true;
+    if (_conn.installing || !supported) return;
+    _conn.installing = true;
     _invalidateConnectionOperations();
-    _cancelling = false;
-    _error = null;
-    _progress = null;
-    _update = null;
+    _conn.cancelling = false;
+    _conn.error = null;
+    _conn.progress = null;
+    _conn.update = null;
     _notify();
     try {
-      // 升级前先断开聊天客户端并停止旧环境，避免在运行中的 rootfs 上替换文件。
-      if (_client != null) await _closeClientOnly();
-      if (_runtimeStatus.running) {
+      if (_conn.client != null) await _closeClientOnly();
+      if (_conn.runtimeStatus.running) {
         try {
           await _runtime.stop();
-        } catch (_) {
-          // 进程可能已退出；安装器会再次按 pid 文件清理。
-        }
+        } catch (_) {}
       }
-      _wantsConnection = false;
-      _runtimeStartedByController = false;
+      _conn.wantsConnection = false;
+      _conn.runtimeStartedByController = false;
       await _refreshStatusQuiet();
-      _runtimeStatus = await _runtime.install();
-      _statusLoaded = true;
-      _progress = null;
+      _conn.runtimeStatus = await _runtime.install();
+      _conn.statusLoaded = true;
+      _conn.progress = null;
       if (connect) {
-        // 安装流程自身持有 _installing 标记；这里必须显式放行连接，
-        // 否则安装成功后不会启动环境，connect 参数形同虚设。
         await _connect(allowWhileInstalling: true);
       } else {
         await _refreshStatusQuiet();
       }
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       await _refreshStatusQuiet();
     } finally {
-      _installing = false;
-      _cancelling = false;
+      _conn.installing = false;
+      _conn.cancelling = false;
       _notify();
     }
   }
 
-  /// 取消正在进行的下载或解包；只清理临时文件，不破坏已安装环境。
   Future<void> cancelInstall() async {
-    if (!_installing || _cancelling) return;
-    _cancelling = true;
+    if (!_conn.installing || _conn.cancelling) return;
+    _conn.cancelling = true;
     _notify();
     try {
       await _runtime.cancelInstall();
     } catch (error) {
-      _error = describeError(error);
-      _cancelling = false;
+      _conn.error = describeError(error);
+      _conn.cancelling = false;
       _notify();
     }
   }
 
-  /// 读取远端清单并更新可用的升级提示；不下载 rootfs。
   Future<DevelopmentRuntimeUpdate?> checkUpdate() async {
-    if (!supported || _installing || _checkingUpdate) return _update;
-    _checkingUpdate = true;
-    _error = null;
+    if (!supported || _conn.installing || _conn.checkingUpdate) {
+      return _conn.update;
+    }
+    _conn.checkingUpdate = true;
+    _conn.error = null;
     _notify();
     try {
-      _update = await _runtime.checkUpdate();
-      return _update;
+      _conn.update = await _runtime.checkUpdate();
+      return _conn.update;
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       return null;
     } finally {
-      _checkingUpdate = false;
+      _conn.checkingUpdate = false;
       _notify();
     }
   }
@@ -721,47 +558,40 @@ class DevelopmentModeController extends ChangeNotifier {
     await install(connect: true);
   }
 
-  /// 显式探测 Root；只在用户点击时执行。
-  /// 只有“已确认可用”或确定性的拒绝结果才复用缓存。
-  ///
-  /// 超时、su 执行失败等情形界面会提示重试，必须允许再次探测，
-  /// 否则按钮看起来可点但实际没有任何效果。
   static const _retryableRootReasons = {'root_timeout', 'root_exec_failed'};
-
   Future<void> probeRoot({bool force = false}) {
-    final running = _rootProbeOperation;
+    final running = _conn.rootProbeOperation;
     if (running != null) return running;
-    if (!supported || !supportsBackendSelection || _disposed) {
+    if (!supported || !supportsBackendSelection || _conn.disposed) {
       return Future<void>.value();
     }
     if (!force &&
-        _rootStatus.checked &&
-        !_retryableRootReasons.contains(_rootStatus.reasonCode)) {
+        _conn.rootStatus.checked &&
+        !_retryableRootReasons.contains(_conn.rootStatus.reasonCode)) {
       return Future<void>.value();
     }
     final operation = _runRootProbe(force: force);
-    _rootProbeOperation = operation;
+    _conn.rootProbeOperation = operation;
     return operation;
   }
 
   Future<void> _runRootProbe({required bool force}) async {
-    _probingRoot = true;
-    _error = null;
+    _conn.probingRoot = true;
+    _conn.error = null;
     _notify();
     try {
-      _rootStatus = await _runtime.probeRoot(force: force);
-      if (_rootStatus.checked && !_rootStatus.available) {
-        _error = _rootFailureText(_rootStatus);
+      _conn.rootStatus = await _runtime.probeRoot(force: force);
+      if (_conn.rootStatus.checked && !_conn.rootStatus.available) {
+        _conn.error = _rootFailureText(_conn.rootStatus);
       }
     } catch (error) {
-      // 平台调用失败不算“已检测”，保留重试入口；成功结果才在当前进程内复用。
-      _rootStatus = const DevelopmentRootStatus(
+      _conn.rootStatus = const DevelopmentRootStatus(
         reasonCode: 'root_probe_failed',
       );
-      _error = describeError(error);
+      _conn.error = describeError(error);
     } finally {
-      _probingRoot = false;
-      _rootProbeOperation = null;
+      _conn.probingRoot = false;
+      _conn.rootProbeOperation = null;
       _notify();
     }
   }
@@ -776,82 +606,82 @@ class DevelopmentModeController extends ChangeNotifier {
   String _rootFailureText(DevelopmentRootStatus status) {
     final manager = _rootManagerLabel(status);
     return switch (status.reasonCode) {
-      'root_timeout' =>
-        '$manager 授权等待超时，请在 KernelSU / Magisk 弹窗中点“允许”后重试。',
+      'root_timeout' => '$manager 授权等待超时，请在 KernelSU / Magisk 弹窗中点“允许”后重试。',
       'root_unavailable' => '设备未安装 Root 管理器；继续用标准模式即可。',
       'root_probe_failed' => 'Root 检测失败，请稍后重试。',
       'root_denied' => '$manager 授权被拒绝，请在弹窗中允许后重试。',
-      'chroot_unavailable' => '当前系统缺少 chroot/mount/umount，无法使用 chroot；继续用标准模式即可。',
+      'chroot_unavailable' =>
+        '当前系统缺少 chroot/mount/umount，无法使用 chroot；继续用标准模式即可。',
       _ => 'Root 授权被拒绝，chroot 运行方式不可用；继续用标准模式即可。',
     };
   }
 
-  /// 切换运行方式：先关闭客户端并停止当前环境，失败时恢复旧方式。
-  ///
-  /// 返回值只表示选择是否生效；环境由用户后续显式启动或连接。
   Future<bool> selectBackend(DevelopmentBackend backend) async {
-    if (!supported || !supportsBackendSelection || _disposed) return false;
-    if (backend == _settings.backend) return true;
+    if (!supported || !supportsBackendSelection || _conn.disposed) return false;
+    if (backend == _st.settings.backend) return true;
     if (backend == DevelopmentBackend.chroot) {
-      // 选择 chroot 本身就是一次授权请求：未检测或上次失败时先自动 probe，
-      // 由原生层触发 KernelSU/Magisk 弹窗；只有本进程内已确认可用才跳过。
-      if (!_rootStatus.available) {
-        await probeRoot(force: _rootStatus.checked);
+      if (!_conn.rootStatus.available) {
+        await probeRoot(force: _conn.rootStatus.checked);
       }
-      if (!_rootStatus.available) {
-        _error = _rootFailureText(_rootStatus);
+      if (!_conn.rootStatus.available) {
+        _conn.error = _rootFailureText(_conn.rootStatus);
         _notify();
         return false;
       }
     }
-    if (_installing || _activating || _starting || _connecting) {
-      _error = '开发环境正在忙，请等待当前操作结束后再切换运行方式。';
+    if (_conn.installing ||
+        _conn.activating ||
+        _conn.starting ||
+        _conn.connecting) {
+      _conn.error = '开发环境正在忙，请等待当前操作结束后再切换运行方式。';
       _notify();
       return false;
     }
-    final previous = _settings.backend;
-    _error = null;
+    final previous = _st.settings.backend;
+    _conn.error = null;
     _notify();
-    // 两个后端共用同一 rootfs 与端口，切换前必须停掉客户端和进程，避免双进程。
     await disconnect(stopRuntime: true);
     try {
-      _settings = _settings.copyWith(backend: backend);
-      await _enqueueSettingsWrite(() => _settingsStore.save(_settings));
-      _runtimeStatus = await _runtime
+      _st.settings = _st.settings.copyWith(backend: backend);
+      await _enqueueSettingsWrite(() => _settingsStore.save(_st.settings));
+      _conn.runtimeStatus = await _runtime
           .status(backend: backend)
           .timeout(const Duration(seconds: 2));
-      _statusLoaded = true;
-      _loading = false;
+      _conn.statusLoaded = true;
+      _conn.loading = false;
       _notify();
       return true;
     } catch (error) {
-      _settings = _settings.copyWith(backend: previous);
+      _st.settings = _st.settings.copyWith(backend: previous);
       await _saveSettingsQuiet();
-      _error = describeError(error);
+      _conn.error = describeError(error);
       await _refreshStatusQuiet();
       _notify();
       return false;
     }
   }
 
-  /// 设置页只管理环境时使用：启动原生 DSH，不建立聊天客户端和会话。
   Future<void> startRuntimeOnly() async {
-    if (!supported || _installing || _activating || _starting || _connecting) {
+    if (!supported ||
+        _conn.installing ||
+        _conn.activating ||
+        _conn.starting ||
+        _conn.connecting) {
       return;
     }
-    _starting = true;
-    _error = null;
+    _conn.starting = true;
+    _conn.error = null;
     _notify();
     try {
-      final launchUrl = await _runtime.start(backend: _settings.backend);
-      _launchUrl = launchUrl;
-      _runtimeStartedByController = true;
+      final launchUrl = await _runtime.start(backend: _st.settings.backend);
+      _conn.launchUrl = launchUrl;
+      _conn.runtimeStartedByController = true;
       await _refreshStatusQuiet();
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       await _refreshStatusQuiet();
     } finally {
-      _starting = false;
+      _conn.starting = false;
       _notify();
     }
   }
@@ -859,101 +689,98 @@ class DevelopmentModeController extends ChangeNotifier {
   Future<void> stopEnvironment() => disconnect(stopRuntime: true);
 
   Future<void> _connect({bool allowWhileInstalling = false}) async {
-    if (_client != null) {
-      if (_modelsDirty) await _syncModels();
+    if (_conn.client != null) {
+      if (_models.modelsDirty) await _syncModels();
       return;
     }
-    if ((_installing && !allowWhileInstalling) || _starting || _connecting) {
+    if ((_conn.installing && !allowWhileInstalling) ||
+        _conn.starting ||
+        _conn.connecting) {
       return;
     }
-    final generation = ++_connectionGeneration;
-    _wantsConnection = true;
-    _error = null;
-    _starting = true;
+    final generation = ++_conn.connectionGeneration;
+    _conn.wantsConnection = true;
+    _conn.error = null;
+    _conn.starting = true;
     _notify();
     String launchUrl;
     try {
-      launchUrl = await _runtime.start(backend: _settings.backend);
-      _runtimeStartedByController = true;
-      if (generation != _connectionGeneration || _disposed) return;
-      _launchUrl = launchUrl;
-      _runtimeStatus = _runtimeStatus.copyWith(
-        backend: _settings.backend,
+      launchUrl = await _runtime.start(backend: _st.settings.backend);
+      _conn.runtimeStartedByController = true;
+      if (generation != _conn.connectionGeneration || _conn.disposed) return;
+      _conn.launchUrl = launchUrl;
+      _conn.runtimeStatus = _conn.runtimeStatus.copyWith(
+        backend: _st.settings.backend,
         installed: true,
         running: true,
         launchUrl: launchUrl,
       );
     } catch (error) {
-      if (generation != _connectionGeneration || _disposed) return;
-      _error = describeError(error);
+      if (generation != _conn.connectionGeneration || _conn.disposed) return;
+      _conn.error = describeError(error);
       await _refreshStatusQuiet();
-      _starting = false;
+      _conn.starting = false;
       _notify();
       return;
     }
-    _starting = false;
-    _connecting = true;
+    _conn.starting = false;
+    _conn.connecting = true;
     _notify();
     DshClient? client;
     try {
       client = await _connectClient(launchUrl);
-      if (generation != _connectionGeneration || _disposed) {
+      if (generation != _conn.connectionGeneration || _conn.disposed) {
         await client.close();
         return;
       }
-      _client = client;
-      _workbenchLoader = _workbenchLoaderFactory(client);
-      _lastResolvedKeys.clear();
-      // 能力探测独立进行：失败只降低功能可用性，不阻断聊天与会话建立。
+      _conn.client = client;
+      _wb.workbenchLoader = _workbenchLoaderFactory(client);
+      _models.lastResolvedKeys.clear();
       unawaited(_loadConnectionCapabilities(client, generation));
       _subscribeToWorkspaces(client);
       _subscribeToSessionControl(client);
       await _waitForWorkspaces();
-      if (generation != _connectionGeneration || _disposed) return;
+      if (generation != _conn.connectionGeneration || _conn.disposed) return;
       await _loadSettings();
       try {
         final presets = await client.permissionPresets();
-        if (generation != _connectionGeneration || _disposed) return;
-        _permissionOptions = presets.options;
-        if (_settings.permissionPreset.isEmpty) {
-          // 首次连接只采用 DSH 自己的默认预设（通常是 workspace-write），
-          // 不静默选择完全访问，也不把它写成用户默认值。
+        if (generation != _conn.connectionGeneration || _conn.disposed) return;
+        _sess.permissionOptions = presets.options;
+        if (_st.settings.permissionPreset.isEmpty) {
           final preset = chooseInitialPermissionPreset(
             dshDefault: presets.defaultPreset,
             values: [for (final option in presets.options) option.value],
           );
           if (preset.isNotEmpty) {
-            _settings = _settings.copyWith(permissionPreset: preset);
+            _st.settings = _st.settings.copyWith(permissionPreset: preset);
           }
         }
       } catch (_) {
-        _permissionOptions = const [];
+        _sess.permissionOptions = const [];
       }
       await refreshSessions();
-      if (generation != _connectionGeneration || _disposed) return;
+      if (generation != _conn.connectionGeneration || _conn.disposed) return;
       final sessionId = _chooseSessionToOpen();
       if (sessionId != null) {
         await openSession(sessionId);
       } else {
         await _createDefaultSession();
       }
-      if (generation != _connectionGeneration || _disposed) return;
-      _error = null;
+      if (generation != _conn.connectionGeneration || _conn.disposed) return;
+      _conn.error = null;
     } catch (error) {
-      if (generation != _connectionGeneration || _disposed) return;
-      _error = describeError(error);
+      if (generation != _conn.connectionGeneration || _conn.disposed) return;
+      _conn.error = describeError(error);
       await _closeClientOnly();
       await _refreshStatusQuiet();
     } finally {
-      if (generation == _connectionGeneration) {
-        _connecting = false;
+      if (generation == _conn.connectionGeneration) {
+        _conn.connecting = false;
         _notify();
       }
     }
   }
 
-  /// 读取当前连接的能力快照；两个端点各自失败只返回 null，不抛出。
-  ///
   /// 使用 `@protected` 暴露窄接口，测试可覆盖它来模拟迟到或失败响应。
   @protected
   Future<
@@ -988,95 +815,84 @@ class DevelopmentModeController extends ChangeNotifier {
     try {
       final result = await readConnectionCapabilities(client);
       // 连接已切换、关闭或控制器已释放时丢弃迟到结果。
-      if (generation != _connectionGeneration ||
-          !identical(client, _client) ||
-          _disposed) {
+      if (generation != _conn.connectionGeneration ||
+          !identical(client, _conn.client) ||
+          _conn.disposed) {
         return;
       }
-      _featureSupport = DevelopmentFeatureSupport.fromClient(
+      _conn.featureSupport = DevelopmentFeatureSupport.fromClient(
         client,
         runtimeCapabilities: result.runtimeCapabilities,
         bridgeCapabilities: result.bridgeCapabilities,
       );
-      _runtimePlatform = result.runtimeCapabilities?.platform ?? '';
-      _runtimeArch = result.runtimeCapabilities?.arch ?? '';
-      _runtimeNodeVersion = result.runtimeCapabilities?.nodeVersion ?? '';
-      // 工作台已经打开过时，用真实能力重新读取，避免首次加载落在能力探测前。
-      if (_workbench != null || _workbenchLoading) {
+      _conn.runtimePlatform = result.runtimeCapabilities?.platform ?? '';
+      _conn.runtimeArch = result.runtimeCapabilities?.arch ?? '';
+      _conn.runtimeNodeVersion = result.runtimeCapabilities?.nodeVersion ?? '';
+      if (_wb.workbench != null || _wb.workbenchLoading) {
         unawaited(loadWorkbench());
       }
       _notify();
-    } catch (_) {
-      // 能力探测失败只意味着功能降级，不覆盖聊天状态。
-    }
+    } catch (_) {}
   }
 
-  /// 读取工作台快照。
-  ///
-  /// 当前没有会话时仍读取插件；技能为空并由页面给出原因。未连接时只设置
-  /// 可读错误，不发送任何请求。
   Future<void> loadWorkbench() async {
-    final client = _client;
-    final loader = _workbenchLoader;
-    final generation = ++_workbenchGeneration;
+    final client = _conn.client;
+    final loader = _wb.workbenchLoader;
+    final generation = ++_wb.workbenchGeneration;
     if (client == null || loader == null) {
-      _workbench = null;
-      _workbenchLoading = false;
-      _workbenchError = '开发环境尚未连接，请先连接并启动本机 DSH。';
+      _wb.workbench = null;
+      _wb.workbenchLoading = false;
+      _wb.workbenchError = '开发环境尚未连接，请先连接并启动本机 DSH。';
       _notify();
       return;
     }
-    final connectionGeneration = _connectionGeneration;
-    _workbenchLoading = true;
-    _workbenchError = null;
+    final connectionGeneration = _conn.connectionGeneration;
+    _wb.workbenchLoading = true;
+    _wb.workbenchError = null;
     _notify();
     try {
       final snapshot = await loader.load(
-        sessionId: _currentSessionId ?? '',
+        sessionId: _sess.currentSessionId ?? '',
         workspacePath: workspacePath,
-        features: _featureSupport,
+        features: _conn.featureSupport,
       );
-      if (generation != _workbenchGeneration ||
-          connectionGeneration != _connectionGeneration ||
-          !identical(client, _client) ||
-          _disposed) {
+      if (generation != _wb.workbenchGeneration ||
+          connectionGeneration != _conn.connectionGeneration ||
+          !identical(client, _conn.client) ||
+          _conn.disposed) {
         return;
       }
-      _workbench = snapshot;
+      _wb.workbench = snapshot;
     } catch (error) {
-      if (generation != _workbenchGeneration ||
-          connectionGeneration != _connectionGeneration ||
-          !identical(client, _client) ||
-          _disposed) {
+      if (generation != _wb.workbenchGeneration ||
+          connectionGeneration != _conn.connectionGeneration ||
+          !identical(client, _conn.client) ||
+          _conn.disposed) {
         return;
       }
-      _workbenchError = _describeWorkbenchError(error);
+      _wb.workbenchError = _describeWorkbenchError(error);
     } finally {
-      if (generation == _workbenchGeneration &&
-          connectionGeneration == _connectionGeneration &&
-          !_disposed) {
-        _workbenchLoading = false;
+      if (generation == _wb.workbenchGeneration &&
+          connectionGeneration == _conn.connectionGeneration &&
+          !_conn.disposed) {
+        _wb.workbenchLoading = false;
         _notify();
       }
     }
   }
 
-  /// 切换 bundle；成功后重新读取快照，`restart-required` 时保留重启提示。
   Future<bool> setWorkbenchBundleEnabled(String name, bool enabled) =>
       _setWorkbenchEnabled(
         key: workbenchBundleKey(name),
-        toggleSupported: _featureSupport.canTogglePluginBundles,
+        toggleSupported: _conn.featureSupport.canTogglePluginBundles,
         operation: (loader) => loader.setBundleEnabled(name, enabled),
       );
-
-  /// 切换一个 Loader 条目；去重与刷新规则同 bundle。
   Future<bool> setWorkbenchPluginEnabled(String entryId, bool enabled) =>
       _setWorkbenchEnabled(
         key: workbenchPluginKey(entryId),
-        toggleSupported: _featureSupport.canTogglePluginEntries,
+        toggleSupported: _conn.featureSupport.canTogglePluginEntries,
         operation: (loader) => loader.setPluginEnabled(entryId, enabled),
       );
-
   Future<bool> _setWorkbenchEnabled({
     required String key,
     required bool toggleSupported,
@@ -1085,46 +901,45 @@ class DevelopmentModeController extends ChangeNotifier {
     )
     operation,
   }) async {
-    final client = _client;
-    final loader = _workbenchLoader;
+    final client = _conn.client;
+    final loader = _wb.workbenchLoader;
     if (client == null || loader == null) {
-      _workbenchError = '开发环境尚未连接，无法修改插件。';
+      _wb.workbenchError = '开发环境尚未连接，无法修改插件。';
       _notify();
       return false;
     }
     if (!toggleSupported) {
-      _workbenchError = '当前 DSH 不支持插件开关端点，无法修改这项设置。';
+      _wb.workbenchError = '当前 DSH 不支持插件开关端点，无法修改这项设置。';
       _notify();
       return false;
     }
-    if (!_workbenchBusy.add(key)) return false;
+    if (!_wb.workbenchBusy.add(key)) return false;
     _notify();
     try {
       final result = await operation(loader);
-      if (!identical(client, _client) || _disposed) return false;
+      if (!identical(client, _conn.client) || _conn.disposed) return false;
       if (!result.succeeded) {
-        _workbenchError = _describePluginFailure(result);
+        _wb.workbenchError = _describePluginFailure(result);
         return false;
       }
-      if (result.needsRestart) _workbenchNeedsRestart = true;
-      _workbenchError = null;
+      if (result.needsRestart) _wb.workbenchNeedsRestart = true;
+      _wb.workbenchError = null;
       await loadWorkbench();
       return true;
     } catch (error) {
-      if (!identical(client, _client) || _disposed) return false;
-      _workbenchError = _describeWorkbenchError(error);
+      if (!identical(client, _conn.client) || _conn.disposed) return false;
+      _wb.workbenchError = _describeWorkbenchError(error);
       return false;
     } finally {
-      _workbenchBusy.remove(key);
+      _wb.workbenchBusy.remove(key);
       _notify();
     }
   }
 
-  /// 读取技能 `SKILL.md`；失败抛出保留 Host code 的异常，由页面显示原因。
   Future<String> loadSkillDocument(SkillInfo skill) async {
-    final client = _client;
-    final loader = _workbenchLoader;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final loader = _wb.workbenchLoader;
+    final sessionId = _sess.currentSessionId;
     if (client == null || loader == null) {
       throw StateError('开发环境尚未连接，无法读取技能文档。');
     }
@@ -1135,13 +950,13 @@ class DevelopmentModeController extends ChangeNotifier {
     if (path.isEmpty) {
       throw StateError('该技能没有可读取的 SKILL.md 路径。');
     }
-    if (!_featureSupport.canReadSkillFiles) {
+    if (!_conn.featureSupport.canReadSkillFiles) {
       throw const DshRemoteException(
         'workspace-file/unsupported',
         '当前 DSH 不支持读取技能文件。',
       );
     }
-    final snapshot = _workbench;
+    final snapshot = _wb.workbench;
     if (snapshot == null ||
         snapshot.sessionId != sessionId ||
         !snapshot.skills.any(
@@ -1150,20 +965,18 @@ class DevelopmentModeController extends ChangeNotifier {
         )) {
       throw StateError('请从当前开发会话的技能列表重新选择技能。');
     }
-    final sessionGeneration = _sessionGeneration;
+    final sessionGeneration = _sess.sessionGeneration;
     final content = await loader.readSkillDocument(sessionId, path);
-    if (!identical(client, _client) ||
-        sessionGeneration != _sessionGeneration ||
-        _workbench?.sessionId != sessionId ||
-        _disposed) {
+    if (!identical(client, _conn.client) ||
+        sessionGeneration != _sess.sessionGeneration ||
+        _wb.workbench?.sessionId != sessionId ||
+        _conn.disposed) {
       throw StateError('开发会话已切换，请重新打开技能。');
     }
     return content;
   }
 
-  /// 工作台错误文案：DSH 错误保留 code，本地状态错误直接显示原因。
   String workbenchErrorText(Object error) => _describeWorkbenchError(error);
-
   String _describeWorkbenchError(Object error) {
     if (error is DshRemoteException) {
       final message = error.message.trim();
@@ -1186,30 +999,44 @@ class DevelopmentModeController extends ChangeNotifier {
     return '插件操作未生效（${application.isEmpty ? 'unknown' : application}）';
   }
 
+  void _resetSessionView() {
+    _sess.transcript = ChatTranscript();
+    _sess.livePermissionPreset = null;
+    _sess.permissionPresetSeq = -1;
+    _models.activeModelSelection = null;
+    _sess.planModeActive = false;
+    _sess.sessionUsage = DevelopmentSessionUsage.empty;
+    _sess.usageProjectionValues = const {};
+    _sess.usageKeySeq.clear();
+    _sess.hostCommands = const [];
+    _sess.sessionSkills = const [];
+    _sess.slashCommands = appDevelopmentSlashCommands();
+  }
+
   /// 清空工作台状态并递增代际；迟到响应据此丢弃。
   void _invalidateWorkbench() {
-    _workbenchGeneration++;
-    _workbench = null;
-    _workbenchLoading = false;
-    _workbenchError = null;
-    _workbenchNeedsRestart = false;
+    _wb.workbenchGeneration++;
+    _wb.workbench = null;
+    _wb.workbenchLoading = false;
+    _wb.workbenchError = null;
+    _wb.workbenchNeedsRestart = false;
   }
 
   String? _chooseSessionToOpen() {
-    final last = _settings.lastSessionId;
+    final last = _st.settings.lastSessionId;
     if (last != null && last.isNotEmpty) {
-      for (final session in _sessions) {
+      for (final session in _sess.sessions) {
         if (session.sessionId == last) return last;
       }
     }
-    for (final session in _sessions) {
+    for (final session in _sess.sessions) {
       if (!session.blank) return session.sessionId;
     }
     return null;
   }
 
   Future<void> _createDefaultSession() async {
-    final client = _client;
+    final client = _conn.client;
     if (client == null) return;
     final workspace = await _ensurePreferredWorkspace();
     if (workspace == null) {
@@ -1218,9 +1045,9 @@ class DevelopmentModeController extends ChangeNotifier {
     final created = await client.createSession(
       workspaceId: workspace.workspaceId,
     );
-    if (!identical(client, _client) || _disposed) return;
-    final pendingDraft = _drafts.remove(_newDraftKey);
-    if (pendingDraft != null) _drafts[created.sessionId] = pendingDraft;
+    if (!identical(client, _conn.client) || _conn.disposed) return;
+    final pendingDraft = _sess.drafts.remove(_newDraftKey);
+    if (pendingDraft != null) _sess.drafts[created.sessionId] = pendingDraft;
     _upsertSessionSummary(
       SessionSummary(
         sessionId: created.sessionId,
@@ -1235,26 +1062,26 @@ class DevelopmentModeController extends ChangeNotifier {
       _applySavedPermission(client, created.sessionId),
       _subscribeToSession(created.sessionId, restoreSelection: false),
     ]);
-    if (!identical(client, _client) || _disposed) return;
+    if (!identical(client, _conn.client) || _conn.disposed) return;
     unawaited(refreshSessions());
   }
 
   void _upsertSessionSummary(SessionSummary session) {
     final next = [
       session,
-      for (final item in _sessions)
+      for (final item in _sess.sessions)
         if (item.sessionId != session.sessionId) item,
     ];
-    _sessions = List.unmodifiable(next);
+    _sess.sessions = List.unmodifiable(next);
   }
 
   Future<Workspace?> _ensurePreferredWorkspace() async {
     final available = preferredWorkspace;
     if (available != null) {
-      _preferredWorkspace = available;
+      _ws.preferredWorkspace = available;
       return available;
     }
-    final client = _client;
+    final client = _conn.client;
     if (client == null) return null;
     var defaultPath = _runtime.defaultWorkspacePath?.trim() ?? '';
     try {
@@ -1262,47 +1089,43 @@ class DevelopmentModeController extends ChangeNotifier {
       if (level.path.trim().isNotEmpty) {
         defaultPath = level.path.trim();
       }
-    } catch (_) {
-      // 旧版 Host 或测试桩不支持 directoryPicker/list 时回退到运行时默认目录。
-    }
+    } catch (_) {}
     if (defaultPath.isEmpty) {
       defaultPath = '/root';
     }
     final created = await client.createWorkspace(defaultPath);
     _upsertWorkspace(created.workspace);
-    _preferredWorkspace = created.workspace;
+    _ws.preferredWorkspace = created.workspace;
     _notify();
     return created.workspace;
   }
 
   Future<void> _applySavedPermission(DshClient client, String sessionId) async {
-    final preset = _settings.permissionPreset.trim();
+    final preset = _st.settings.permissionPreset.trim();
     // 没有已保存或 DSH 给出的默认值时保留会话自身预设，绝不静默提升为完全访问。
     if (preset.isEmpty) return;
     try {
       await client.setPermissionPreset(sessionId, preset);
-    } catch (_) {
-      // 权限预设过期时保留会话默认值，不阻断会话打开。
-    }
+    } catch (_) {}
   }
 
   void _subscribeToWorkspaces(DshClient client) {
-    _workspaceBaselineReady = false;
-    _workspaceReady = Completer<void>();
-    _workspaceEvents?.cancel();
-    _workspaceEvents = client.watchWorkspaces().listen(
+    _ws.workspaceBaselineReady = false;
+    _ws.workspaceReady = Completer<void>();
+    _ws.workspaceEvents?.cancel();
+    _ws.workspaceEvents = client.watchWorkspaces().listen(
       (update) {
         _applyWorkspaceUpdate(update);
-        if (!_workspaceBaselineReady) {
-          _workspaceBaselineReady = true;
-          if (_workspaceReady case final ready? when !ready.isCompleted) {
+        if (!_ws.workspaceBaselineReady) {
+          _ws.workspaceBaselineReady = true;
+          if (_ws.workspaceReady case final ready? when !ready.isCompleted) {
             ready.complete();
           }
         }
         _notify();
       },
       onError: (Object error) {
-        if (_workspaceReady case final ready? when !ready.isCompleted) {
+        if (_ws.workspaceReady case final ready? when !ready.isCompleted) {
           ready.completeError(error);
         }
       },
@@ -1312,28 +1135,29 @@ class DevelopmentModeController extends ChangeNotifier {
   void _applyWorkspaceUpdate(WorkspaceUpdate update) {
     switch (update) {
       case WorkspaceBaseline(:final workspaces, :final archivedSessionIds):
-        _workspaces = List.unmodifiable(workspaces);
-        _archivedSessionIds = archivedSessionIds.toSet();
+        _ws.workspaces = List.unmodifiable(workspaces);
+        _ws.archivedSessionIds = archivedSessionIds.toSet();
         _reconcilePreferredWorkspace();
       case WorkspaceUpsert(:final workspace):
         _upsertWorkspace(workspace);
       case WorkspaceRemoved(:final workspaceId):
-        _workspaces = [
-          for (final workspace in _workspaces)
+        _ws.workspaces = [
+          for (final workspace in _ws.workspaces)
             if (workspace.workspaceId != workspaceId) workspace,
         ];
         _reconcilePreferredWorkspace();
       case WorkspaceOrder(:final workspaceIds):
         final byId = {
-          for (final workspace in _workspaces) workspace.workspaceId: workspace,
+          for (final workspace in _ws.workspaces)
+            workspace.workspaceId: workspace,
         };
-        _workspaces = [
+        _ws.workspaces = [
           for (final id in workspaceIds) ?byId[id],
-          for (final workspace in _workspaces)
+          for (final workspace in _ws.workspaces)
             if (!workspaceIds.contains(workspace.workspaceId)) workspace,
         ];
       case WorkspaceArchivedUpdate(:final archivedSessionIds):
-        _archivedSessionIds = archivedSessionIds.toSet();
+        _ws.archivedSessionIds = archivedSessionIds.toSet();
         unawaited(refreshSessions());
       case WorkspacePinnedUpdate():
       case UnknownWorkspaceUpdate():
@@ -1343,91 +1167,85 @@ class DevelopmentModeController extends ChangeNotifier {
 
   void _upsertWorkspace(Workspace workspace) {
     final next = [
-      for (final item in _workspaces)
+      for (final item in _ws.workspaces)
         if (item.workspaceId != workspace.workspaceId) item,
       workspace,
     ];
-    _workspaces = List.unmodifiable(next);
+    _ws.workspaces = List.unmodifiable(next);
     _reconcilePreferredWorkspace();
   }
 
   void _reconcilePreferredWorkspace() {
-    final preferred = _preferredWorkspace;
+    final preferred = _ws.preferredWorkspace;
     if (preferred == null) {
-      if (_workspaces.isNotEmpty) _preferredWorkspace = _workspaces.first;
+      if (_ws.workspaces.isNotEmpty) {
+        _ws.preferredWorkspace = _ws.workspaces.first;
+      }
       return;
     }
-    final match = _workspaces
+    final match = _ws.workspaces
         .where((item) => item.workspaceId == preferred.workspaceId)
         .firstOrNull;
-    _preferredWorkspace = match ?? _workspaces.firstOrNull;
+    _ws.preferredWorkspace = match ?? _ws.workspaces.firstOrNull;
   }
 
   Future<void> _waitForWorkspaces() async {
-    final ready = _workspaceReady;
-    if (ready == null || _workspaceBaselineReady) return;
+    final ready = _ws.workspaceReady;
+    if (ready == null || _ws.workspaceBaselineReady) return;
     try {
       await ready.future.timeout(const Duration(seconds: 4));
-    } catch (_) {
-      // 工作区列表稍后仍可通过 follow 帧补齐，不阻塞会话打开。
-    }
+    } catch (_) {}
   }
 
   Future<void> refreshSessions() async {
-    final client = _client;
-    if (client == null || _refreshingSessions) return;
-    _refreshingSessions = true;
+    final client = _conn.client;
+    if (client == null || _sess.refreshingSessions) return;
+    _sess.refreshingSessions = true;
     try {
       final items = await client.listSessions();
       // 连接已切换或控制器已释放时丢弃迟到的列表，避免覆盖新状态。
-      if (!identical(client, _client) || _disposed) return;
+      if (!identical(client, _conn.client) || _conn.disposed) return;
       final visible = [
         for (final session in items)
           if (!session.isSubagent &&
-              !_archivedSessionIds.contains(session.sessionId) &&
+              !_ws.archivedSessionIds.contains(session.sessionId) &&
               (!session.blank ||
-                  session.sessionId == _currentSessionId ||
-                  (_currentSessionId == null &&
-                      session.sessionId == _settings.lastSessionId)))
+                  session.sessionId == _sess.currentSessionId ||
+                  (_sess.currentSessionId == null &&
+                      session.sessionId == _st.settings.lastSessionId)))
             session,
       ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      _sessions = List.unmodifiable(visible);
+      _sess.sessions = List.unmodifiable(visible);
       _notify();
     } catch (_) {
-      // 会话列表刷新失败不覆盖当前会话的真实错误。
     } finally {
-      _refreshingSessions = false;
+      _sess.refreshingSessions = false;
     }
   }
 
   void _scheduleRefreshSessions() {
-    _refreshDebounce?.cancel();
-    _refreshDebounce = Timer(
+    _sess.refreshDebounce?.cancel();
+    _sess.refreshDebounce = Timer(
       const Duration(milliseconds: 350),
       () => unawaited(refreshSessions()),
     );
   }
 
   Future<void> openSession(String sessionId, {bool resubscribe = false}) =>
-      _openSession(
-        sessionId,
-        restoreSelection: true,
-        resubscribe: resubscribe,
-      );
-
+      _openSession(sessionId, restoreSelection: true, resubscribe: resubscribe);
   Future<void> _openSession(
     String sessionId, {
     required bool restoreSelection,
     bool resubscribe = false,
   }) async {
-    if (_openingSession || _changingModel || _sending) return;
-    if (resubscribe) _sessionNeedsResubscribe = true;
-    _openingSession = true;
+    if (_sess.openingSession || _models.changingModel || _sess.sending) return;
+    if (resubscribe) _sess.sessionNeedsResubscribe = true;
+    _sess.openingSession = true;
     _notify();
     try {
       await _subscribeToSession(sessionId, restoreSelection: restoreSelection);
     } finally {
-      _openingSession = false;
+      _sess.openingSession = false;
       _notify();
     }
   }
@@ -1436,123 +1254,102 @@ class DevelopmentModeController extends ChangeNotifier {
     String sessionId, {
     required bool restoreSelection,
   }) async {
-    final client = _client;
+    final client = _conn.client;
     if (client == null || sessionId.isEmpty) return;
-    // 事件流报错后保留当前会话用于展示，但必须允许再次打开并重建订阅。
-    final resubscribe = _sessionNeedsResubscribe && _currentSessionId == sessionId;
-    if (_currentSessionId == sessionId && !resubscribe) return;
-    if (_transcript.running && !resubscribe) {
-      // 事件订阅属于单个会话；运行中切走会丢失旧会话的停止与审批入口，
-      // 但旧 Agent 仍可能继续执行，因此必须先由用户停止当前轮次。
-      _error = '当前会话仍在运行，请先停止后再切换会话。';
+    final resubscribe =
+        _sess.sessionNeedsResubscribe && _sess.currentSessionId == sessionId;
+    if (_sess.currentSessionId == sessionId && !resubscribe) return;
+    if (_sess.transcript.running && !resubscribe) {
+      _conn.error = '当前会话仍在运行，请先停止后再切换会话。';
       _notify();
       return;
     }
-    // 先同步清空工作台，保证切换会话的调用方立刻看到旧快照已失效。
-    final reloadWorkbench = _workbench != null;
+    final reloadWorkbench = _wb.workbench != null;
     _invalidateWorkbench();
-    await _sessionEvents?.cancel();
-    _sessionEvents = null;
-    _sessionNeedsResubscribe = false;
-    if (_currentSessionId != sessionId) {
-      _sessionReconnecting = false;
+    await _sess.sessionEvents?.cancel();
+    _sess.sessionEvents = null;
+    _sess.sessionNeedsResubscribe = false;
+    if (_sess.currentSessionId != sessionId) {
+      _sess.sessionReconnecting = false;
     }
-    _answeringQuestions.clear();
-    _currentSessionId = sessionId;
-    _modelSyncGeneration++;
-    final generation = ++_sessionGeneration;
-    _transcript = ChatTranscript();
-    _livePermissionPreset = null;
-    _permissionPresetSeq = -1;
-    _activeModelSelection = null;
-    _sandboxUnavailable = false;
-    _planModeActive = false;
-    _sessionUsage = DevelopmentSessionUsage.empty;
-    _usageProjectionValues = const {};
-    _usageKeySeq.clear();
-    _hostCommands = const [];
-    _sessionSkills = const [];
-    _slashCommands = appDevelopmentSlashCommands();
-    _sessionSequence = -1;
-    _sandboxNoticeAfterSequence = -1;
-    _awaitingRestoredModel = restoreSelection;
-    _sessionReady = Completer<void>();
-    _sessionEvents = client
+    _appr.answeringQuestions.clear();
+    _sess.currentSessionId = sessionId;
+    _models.modelSyncGeneration++;
+    final generation = ++_sess.sessionGeneration;
+    _resetSessionView();
+    _conn.sandboxUnavailable = false;
+    _sess.sessionSequence = -1;
+    _sess.sandboxNoticeAfterSequence = -1;
+    _sess.awaitingRestoredModel = restoreSelection;
+    _sess.sessionReady = Completer<void>();
+    _sess.sessionEvents = client
         .watch(sessionId)
         .listen(_onSessionEvent, onError: _onSessionError);
     _notify();
-    final ready = _sessionReady;
+    final ready = _sess.sessionReady;
     var snapshotArrived = false;
     if (ready != null) {
       try {
         await ready.future.timeout(sessionSnapshotTimeout);
         snapshotArrived = true;
       } catch (_) {
-        // 快照迟迟不到时不能永久锁死模型同步：解除门闩，随后用
-        // `_settings.modelProfileId` 作为回退目标同步；后续事件仍会补齐内容。
-        if (generation == _sessionGeneration &&
-            identical(client, _client) &&
-            !_disposed) {
-          _awaitingRestoredModel = false;
-          _modelsDirty = true;
+        if (generation == _sess.sessionGeneration &&
+            identical(client, _conn.client) &&
+            !_conn.disposed) {
+          _sess.awaitingRestoredModel = false;
+          _models.modelsDirty = true;
         }
       }
     }
-    if (generation != _sessionGeneration ||
-        !identical(client, _client) ||
-        _disposed) {
+    if (generation != _sess.sessionGeneration ||
+        !identical(client, _conn.client) ||
+        _conn.disposed) {
       return;
     }
-    if (_sessionNeedsResubscribe) {
-      // 初始订阅在拿到快照前就报错：错误已由 `_onSessionError` 记录，
-      // 这里不再同步模型，等待用户重新打开会话。
+    if (_sess.sessionNeedsResubscribe) {
       _notify();
       return;
     }
-    final workspace = workspaceForSession(currentSession ?? _emptySession);
-    if (workspace != null) _preferredWorkspace = workspace;
-    _settings = _settings.copyWith(lastSessionId: sessionId);
+    final session = currentSession;
+    final workspace = session == null ? null : workspaceForSession(session);
+    if (workspace != null) _ws.preferredWorkspace = workspace;
+    _st.settings = _st.settings.copyWith(lastSessionId: sessionId);
     unawaited(_saveSettingsQuiet());
-    if (resubscribe && snapshotArrived) _error = null;
+    if (resubscribe && snapshotArrived) _conn.error = null;
     await _syncModels();
-    if (generation != _sessionGeneration || _disposed) return;
+    if (generation != _sess.sessionGeneration || _conn.disposed) return;
     unawaited(_refreshSessionCommandsAndSkills(client, sessionId, generation));
     unawaited(_seedSessionUsage(client, sessionId, generation));
-    // 技能跟随会话目录；工作台已经打开过时按新会话重新读取。
     if (reloadWorkbench) unawaited(loadWorkbench());
     _notify();
   }
 
-  static final _emptySession = SessionSummary(
-    sessionId: '',
-    updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
-    running: false,
-    blank: true,
-    agentAvailable: false,
-  );
-
   void _onSessionEvent(DshEvent event) {
     if (event is HostReadyEvent) {
-      final client = _client;
-      final sessionId = _currentSessionId;
+      final client = _conn.client;
+      final sessionId = _sess.currentSessionId;
       if (client != null && sessionId != null) {
         unawaited(
-          _refreshSessionCommandsAndSkills(client, sessionId, _sessionGeneration),
+          _refreshSessionCommandsAndSkills(
+            client,
+            sessionId,
+            _sess.sessionGeneration,
+          ),
         );
       }
     }
     if (event case UnknownEvent(:final type, :final data)) {
       if (type == 'plan/mode') {
-        _planModeActive = data['active'] == true;
+        _sess.planModeActive = data['active'] == true;
       } else if (type == 'commands/change' || type == 'agent-preset/selected') {
-        final client = _client;
-        final sessionId = _currentSessionId;
+        final client = _conn.client;
+        final sessionId = _sess.currentSessionId;
         if (client != null && sessionId != null) {
           unawaited(
             _refreshSessionCommandsAndSkills(
               client,
               sessionId,
-              _sessionGeneration,
+              _sess.sessionGeneration,
             ),
           );
         }
@@ -1560,137 +1357,131 @@ class DevelopmentModeController extends ChangeNotifier {
     }
     if (event is PermissionPresetChangedEvent &&
         event.preset.isNotEmpty &&
-        event.seq > _permissionPresetSeq) {
-      _permissionPresetSeq = event.seq;
-      _livePermissionPreset = event.preset;
+        event.seq > _sess.permissionPresetSeq) {
+      _sess.permissionPresetSeq = event.seq;
+      _sess.livePermissionPreset = event.preset;
     }
-    if (!_transcript.apply(event)) return;
+    if (!_sess.transcript.apply(event)) return;
     if (event case ConnectionStateEvent(:final state)) {
-      final wasReconnecting = _sessionReconnecting;
-      _sessionReconnecting = state == DshConnectionState.reconnecting;
+      final wasReconnecting = _sess.sessionReconnecting;
+      _sess.sessionReconnecting = state == DshConnectionState.reconnecting;
       if (wasReconnecting && state == DshConnectionState.connected) {
-        _error = null;
+        _conn.error = null;
       }
     }
     _observeSandboxFailure(event);
     if (event is SessionSnapshotEvent) {
-      _sessionReconnecting = false;
-      _livePermissionPreset = null;
-      _permissionPresetSeq = _sessionSequence;
-      final planValue = _transcript.projections.values['plan'];
-      _planModeActive = planValue is Map && planValue['active'] == true;
-      if (!_hasUsageControlCut && _usageProjectionValues.isEmpty) {
-        _sessionUsage = DevelopmentSessionUsage.fromProjections(
-          _transcript.projections.values,
+      _sess.sessionReconnecting = false;
+      _sess.livePermissionPreset = null;
+      _sess.permissionPresetSeq = _sess.sessionSequence;
+      final planValue = _sess.transcript.projections.values['plan'];
+      _sess.planModeActive = planValue is Map && planValue['active'] == true;
+      if (!_sess.hasUsageControlCut && _sess.usageProjectionValues.isEmpty) {
+        _sess.sessionUsage = DevelopmentSessionUsage.fromProjections(
+          _sess.transcript.projections.values,
         );
       }
-      if (_awaitingRestoredModel) {
-        _activeModelSelection = _transcript.projections.nextModel;
-        _awaitingRestoredModel = false;
-        if (!_openingSession && !_connecting) unawaited(_syncModels());
+      if (_sess.awaitingRestoredModel) {
+        _models.activeModelSelection = _sess.transcript.projections.nextModel;
+        _sess.awaitingRestoredModel = false;
+        if (!_sess.openingSession && !_conn.connecting) {
+          unawaited(_syncModels());
+        }
       }
-      if (_sessionReady case final ready? when !ready.isCompleted) {
+      if (_sess.sessionReady case final ready? when !ready.isCompleted) {
         ready.complete();
       }
     }
-    if (_currentSessionId != null) {
-      _settings = _settings.copyWith(lastSessionId: _currentSessionId);
+    if (_sess.currentSessionId != null) {
+      _st.settings = _st.settings.copyWith(
+        lastSessionId: _sess.currentSessionId,
+      );
     }
     _scheduleRefreshSessions();
     _notify();
   }
 
-  /// DSH 在 PRoot 里可能报告沙箱后端不可用；标记后由聊天页给出权限操作入口。
   void _observeSandboxFailure(DshEvent event) {
     if (event case SessionSnapshotEvent(:final cursor)) {
-      _sessionSequence = cursor;
-      _sandboxNoticeAfterSequence = cursor;
-      _sandboxUnavailable = false;
+      _sess.sessionSequence = cursor;
+      _sess.sandboxNoticeAfterSequence = cursor;
+      _conn.sandboxUnavailable = false;
       return;
     }
     if (event is! SessionLogEvent) return;
-    if (event.seq > _sessionSequence) _sessionSequence = event.seq;
+    if (event.seq > _sess.sessionSequence) _sess.sessionSequence = event.seq;
     if (event is ToolResultEvent &&
-        event.seq > _sandboxNoticeAfterSequence &&
+        event.seq > _sess.sandboxNoticeAfterSequence &&
         _isSandboxFailure(event.message.text)) {
-      _sandboxUnavailable = true;
+      _conn.sandboxUnavailable = true;
     }
   }
 
   void _onSessionError(Object error) {
     final detail = describeError(error);
-    // 关闭失效订阅但保留 transcript 供界面展示；标记需要重订阅，
-    // 让用户再次点击同一会话时可以重建事件流。
-    unawaited(_sessionEvents?.cancel());
-    _sessionEvents = null;
-    _sessionNeedsResubscribe = _currentSessionId != null;
-    _awaitingRestoredModel = false;
-    // 正在等待首帧快照的 openSession 不再空等超时；是否恢复由重开流程决定。
-    if (_sessionReady case final ready? when !ready.isCompleted) {
+    unawaited(_sess.sessionEvents?.cancel());
+    _sess.sessionEvents = null;
+    _sess.sessionNeedsResubscribe = _sess.currentSessionId != null;
+    _sess.awaitingRestoredModel = false;
+    if (_sess.sessionReady case final ready? when !ready.isCompleted) {
       ready.complete();
     }
-    _error = '开发会话连接已断开（$detail），请重新打开会话或重启开发环境。';
+    _conn.error = '开发会话连接已断开（$detail），请重新打开会话或重启开发环境。';
     _notify();
-    if (_sessionNeedsResubscribe && !_sessionReconnecting) {
+    if (_sess.sessionNeedsResubscribe && !_sess.sessionReconnecting) {
       unawaited(_autoReconnect());
     }
   }
 
-  /// 会话事件流断开后按退避重订阅当前会话，最多重试 `_reconnectBackoff.length` 次。
-  ///
-  /// 任一次重订阅拿到快照或连接恢复后立即退出；切换会话或断开连接时自动中止，
-  /// 全部失败则清除重连状态并保留 `_error` 供用户手动重试。
   Future<void> _autoReconnect() async {
-    final sessionId = _currentSessionId;
-    final connectionGeneration = _connectionGeneration;
-    if (_sessionReconnecting ||
-        _disposed ||
+    final sessionId = _sess.currentSessionId;
+    final connectionGeneration = _conn.connectionGeneration;
+    if (_sess.sessionReconnecting ||
+        _conn.disposed ||
         sessionId == null ||
-        _client == null ||
-        !_wantsConnection) {
+        _conn.client == null ||
+        !_conn.wantsConnection) {
       return;
     }
-    _sessionReconnecting = true;
+    _sess.sessionReconnecting = true;
     _notify();
     for (final delay in _reconnectBackoff) {
       await Future<void>.delayed(delay);
-      if (_disposed ||
-          _client == null ||
-          !_wantsConnection ||
-          _connectionGeneration != connectionGeneration ||
-          _currentSessionId != sessionId) {
-        _sessionReconnecting = false;
+      if (_conn.disposed ||
+          _conn.client == null ||
+          !_conn.wantsConnection ||
+          _conn.connectionGeneration != connectionGeneration ||
+          _sess.currentSessionId != sessionId) {
+        _sess.sessionReconnecting = false;
         _notify();
         return;
       }
-      if (!_sessionReconnecting) return;
+      if (!_sess.sessionReconnecting) return;
       try {
         await openSession(sessionId, resubscribe: true);
-      } catch (_) {
-        // 单次失败交由下一轮退避继续；最终错误由订阅流程保留。
-      }
-      if (_disposed ||
-          _connectionGeneration != connectionGeneration ||
-          _currentSessionId != sessionId) {
-        _sessionReconnecting = false;
+      } catch (_) {}
+      if (_conn.disposed ||
+          _conn.connectionGeneration != connectionGeneration ||
+          _sess.currentSessionId != sessionId) {
+        _sess.sessionReconnecting = false;
         _notify();
         return;
       }
-      if (!_sessionReconnecting) return;
-      if (!_sessionNeedsResubscribe) {
-        _sessionReconnecting = false;
+      if (!_sess.sessionReconnecting) return;
+      if (!_sess.sessionNeedsResubscribe) {
+        _sess.sessionReconnecting = false;
         _notify();
         return;
       }
     }
-    _sessionReconnecting = false;
+    _sess.sessionReconnecting = false;
     _notify();
   }
 
   Future<void> startNewSession() async {
-    final client = _client;
+    final client = _conn.client;
     if (client == null) {
-      await activate(config: _modelConfig);
+      await activate(config: _models.modelConfig);
       return;
     }
     final current = currentSession;
@@ -1699,19 +1490,18 @@ class DevelopmentModeController extends ChangeNotifier {
       return;
     }
     if (!canChangeModel) return;
-    _openingSession = true;
+    _sess.openingSession = true;
     _notify();
     try {
       await _createDefaultSession();
     } finally {
-      _openingSession = false;
+      _sess.openingSession = false;
       _notify();
     }
   }
 
-  /// 通过 DSH `session/rename` 固定会话标题；自动标题不再覆盖。
   Future<void> renameSession(String sessionId, String title) async {
-    final client = _client;
+    final client = _conn.client;
     if (client == null) throw StateError('本地开发环境尚未连接');
     final value = title.trim();
     if (value.isEmpty) return;
@@ -1724,23 +1514,25 @@ class DevelopmentModeController extends ChangeNotifier {
     String text, {
     List<DevelopmentPendingAttachment> attachments = const [],
   }) async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null || sessionId == null) {
       throw StateError('本地开发环境尚未连接');
     }
     final value = text.trim();
     if (value.isEmpty && attachments.isEmpty) return;
-    if (_changingModel || _openingSession) throw StateError('开发会话正在切换，请稍后发送');
-    if (_sending || _transcript.running) return;
-    final generation = ++_sendGeneration;
-    _sending = true;
-    _error = null;
+    if (_models.changingModel || _sess.openingSession) {
+      throw StateError('开发会话正在切换，请稍后发送');
+    }
+    if (_sess.sending || _sess.transcript.running) return;
+    final generation = ++_sess.sendGeneration;
+    _sess.sending = true;
+    _conn.error = null;
     _notify();
     try {
       final ready = await _syncModels();
       if (!ready) {
-        throw StateError(_modelWarning ?? '开发环境没有可用的模型');
+        throw StateError(_models.modelWarning ?? '开发环境没有可用的模型');
       }
       final images = <PromptImage>[];
       final receiptIds = <String>[];
@@ -1758,9 +1550,9 @@ class DevelopmentModeController extends ChangeNotifier {
           }
         }
       }
-      if (generation != _sendGeneration ||
-          !identical(client, _client) ||
-          sessionId != _currentSessionId) {
+      if (generation != _sess.sendGeneration ||
+          !identical(client, _conn.client) ||
+          sessionId != _sess.currentSessionId) {
         throw StateError('开发会话已切换，请重新发送这条消息');
       }
       await client.prompt(
@@ -1771,14 +1563,14 @@ class DevelopmentModeController extends ChangeNotifier {
       );
       _scheduleRefreshSessions();
     } catch (error) {
-      if (generation == _sendGeneration) {
-        _error = describeError(error);
+      if (generation == _sess.sendGeneration) {
+        _conn.error = describeError(error);
         _notify();
       }
       rethrow;
     } finally {
-      if (generation == _sendGeneration) {
-        _sending = false;
+      if (generation == _sess.sendGeneration) {
+        _sess.sending = false;
         _notify();
       }
     }
@@ -1790,18 +1582,15 @@ class DevelopmentModeController extends ChangeNotifier {
     'contextBreakdown',
     'sessionStats',
   };
-
   void _subscribeToSessionControl(DshClient client) {
-    _sessionControlEvents?.cancel();
-    _hasUsageControlCut = false;
+    _conn.sessionControlEvents?.cancel();
+    _sess.hasUsageControlCut = false;
     try {
-      _sessionControlEvents = client.watchSessionControl().listen(
+      _conn.sessionControlEvents = client.watchSessionControl().listen(
         (update) => _onSessionControlUpdate(update, client),
         onError: (Object _) {},
       );
-    } catch (_) {
-      // 不支持多路复用订阅的测试桩通道忽略控制流。
-    }
+    } catch (_) {}
   }
 
   Future<void> _seedSessionUsage(
@@ -1809,63 +1598,70 @@ class DevelopmentModeController extends ChangeNotifier {
     String sessionId,
     int generation,
   ) async {
-    final ticket = ++_usageSeedTicket;
+    final ticket = ++_sess.usageSeedTicket;
     final readyGeneration = client.mux.lastReadyGenerationNumber;
     try {
       final projections = await client.projections(sessionId);
-      if (_disposed ||
-          !identical(client, _client) ||
-          generation != _sessionGeneration ||
-          sessionId != _currentSessionId ||
-          ticket != _usageSeedTicket ||
+      if (_conn.disposed ||
+          !identical(client, _conn.client) ||
+          generation != _sess.sessionGeneration ||
+          sessionId != _sess.currentSessionId ||
+          ticket != _sess.usageSeedTicket ||
           client.mux.lastReadyGenerationNumber != readyGeneration ||
           projections == null) {
         return;
       }
       _mergeUsageProjections(projections);
-    } catch (_) {
-      // 投影读取失败静默忽略，等待控制流补充。
-    }
+    } catch (_) {}
   }
 
   void _onSessionControlUpdate(SessionControlUpdate update, DshClient client) {
-    final sessionId = _currentSessionId;
-    if (_disposed || !identical(client, _client) || sessionId == null) return;
+    final sessionId = _sess.currentSessionId;
+    if (_conn.disposed || !identical(client, _conn.client) || sessionId == null) {
+      return;
+    }
     switch (update) {
       case SessionControlBaseline(:final projections):
-        if (_hasUsageControlCut) ++_usageSeedTicket;
-        _hasUsageControlCut = true;
+        if (_sess.hasUsageControlCut) ++_sess.usageSeedTicket;
+        _sess.hasUsageControlCut = true;
         final mine = projections[sessionId];
         if (mine != null) {
           _replaceUsageProjections(mine);
         } else {
-          _usageKeySeq.clear();
-          unawaited(_seedSessionUsage(client, sessionId, _sessionGeneration));
+          _sess.usageKeySeq.clear();
+          unawaited(
+            _seedSessionUsage(client, sessionId, _sess.sessionGeneration),
+          );
         }
       case SessionControlProjection(
-        sessionId: final id,
-        :final key,
-        :final value,
-        :final seq,
-      ) when id == sessionId && _usageKeys.contains(key):
-        if (seq <= (_usageKeySeq[key] ?? -1)) return;
-        _usageKeySeq[key] = seq;
-        _usageProjectionValues = {..._usageProjectionValues, key: value};
-        _sessionUsage = DevelopmentSessionUsage.fromProjections(
-          _usageProjectionValues,
+            sessionId: final id,
+            :final key,
+            :final value,
+            :final seq,
+          )
+          when id == sessionId && _usageKeys.contains(key):
+        if (seq <= (_sess.usageKeySeq[key] ?? -1)) return;
+        _sess.usageKeySeq[key] = seq;
+        _sess.usageProjectionValues = {
+          ..._sess.usageProjectionValues,
+          key: value,
+        };
+        _sess.sessionUsage = DevelopmentSessionUsage.fromProjections(
+          _sess.usageProjectionValues,
         );
         _notify();
       case SessionControlProjection(
-        sessionId: final id,
-        :final key,
-        :final value,
-        :final seq,
-      ) when id == sessionId && key == 'permissions':
+            sessionId: final id,
+            :final key,
+            :final value,
+            :final seq,
+          )
+          when id == sessionId && key == 'permissions':
         final current = value is Map ? value['currentValue'] : null;
         if (current is! String || current.isEmpty) return;
-        if (seq <= _permissionPresetSeq) return;
-        _permissionPresetSeq = seq;
-        _livePermissionPreset = current;
+        if (seq <= _sess.permissionPresetSeq) return;
+        _sess.permissionPresetSeq = seq;
+        _sess.livePermissionPreset = current;
         _notify();
       default:
         break;
@@ -1874,25 +1670,25 @@ class DevelopmentModeController extends ChangeNotifier {
 
   void _replaceUsageProjections(SessionProjections projections) {
     for (final key in _usageKeys) {
-      _usageKeySeq[key] = projections.asOfSeq;
+      _sess.usageKeySeq[key] = projections.asOfSeq;
     }
-    _usageProjectionValues = {
+    _sess.usageProjectionValues = {
       for (final key in _usageKeys)
         if (projections.values.containsKey(key)) key: projections.values[key],
     };
-    _sessionUsage = DevelopmentSessionUsage.fromProjections(
-      _usageProjectionValues,
+    _sess.sessionUsage = DevelopmentSessionUsage.fromProjections(
+      _sess.usageProjectionValues,
     );
     _notify();
   }
 
   void _mergeUsageProjections(SessionProjections projections) {
-    var next = Map<String, Object?>.of(_usageProjectionValues);
+    var next = Map<String, Object?>.of(_sess.usageProjectionValues);
     var changed = false;
     for (final key in _usageKeys) {
-      final seen = _usageKeySeq[key] ?? -1;
+      final seen = _sess.usageKeySeq[key] ?? -1;
       if (projections.asOfSeq < seen) continue;
-      _usageKeySeq[key] = projections.asOfSeq;
+      _sess.usageKeySeq[key] = projections.asOfSeq;
       if (projections.values.containsKey(key)) {
         next[key] = projections.values[key];
       } else {
@@ -1901,8 +1697,8 @@ class DevelopmentModeController extends ChangeNotifier {
       changed = true;
     }
     if (!changed) return;
-    _usageProjectionValues = next;
-    _sessionUsage = DevelopmentSessionUsage.fromProjections(next);
+    _sess.usageProjectionValues = next;
+    _sess.sessionUsage = DevelopmentSessionUsage.fromProjections(next);
     _notify();
   }
 
@@ -1911,9 +1707,9 @@ class DevelopmentModeController extends ChangeNotifier {
     String sessionId,
     int sessionGeneration,
   ) async {
-    final generation = ++_commandsGeneration;
-    List<DevelopmentSlashCommand> hostCommands = _hostCommands;
-    List<SkillInfo> skills = _sessionSkills;
+    final generation = ++_sess.commandsGeneration;
+    List<DevelopmentSlashCommand> hostCommands = _sess.hostCommands;
+    List<SkillInfo> skills = _sess.sessionSkills;
     await Future.wait([
       () async {
         try {
@@ -1921,40 +1717,35 @@ class DevelopmentModeController extends ChangeNotifier {
             'agentId': sessionId,
           });
           hostCommands = parseDevelopmentCommandList(raw);
-        } catch (_) {
-          // 端点不可用时保留应用内置指令。
-        }
+        } catch (_) {}
       }(),
       () async {
         try {
           if (client.supportsEndpoint('skills/list')) {
             skills = await client.listSkills(sessionId);
           }
-        } catch (_) {
-          // 技能读取失败时不影响指令列表。
-        }
+        } catch (_) {}
       }(),
     ]);
-    if (_disposed ||
-        !identical(client, _client) ||
-        generation != _commandsGeneration ||
-        sessionGeneration != _sessionGeneration ||
-        sessionId != _currentSessionId) {
+    if (_conn.disposed ||
+        !identical(client, _conn.client) ||
+        generation != _sess.commandsGeneration ||
+        sessionGeneration != _sess.sessionGeneration ||
+        sessionId != _sess.currentSessionId) {
       return;
     }
-    _hostCommands = hostCommands;
-    _sessionSkills = skills;
-    _slashCommands = mergeDevelopmentSlashCommands(
+    _sess.hostCommands = hostCommands;
+    _sess.sessionSkills = skills;
+    _sess.slashCommands = mergeDevelopmentSlashCommands(
       hostCommands,
       skills: skills,
     );
     _notify();
   }
 
-  /// 执行 DSH `/` 指令（例如 `/compact`、`/plan`、`/goal ...`、`/feedback ...`）。
   Future<CommandResult> executeSlashCommand(String line) async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null || sessionId == null) {
       throw StateError('本地开发环境尚未连接');
     }
@@ -1962,40 +1753,41 @@ class DevelopmentModeController extends ChangeNotifier {
     if (trimmed.isEmpty) {
       throw ArgumentError('指令不能为空');
     }
-    if (_runningCommand) {
+    if (_sess.runningCommand) {
       throw StateError('上一条指令仍在执行，请稍候');
     }
-    _runningCommand = true;
-    _error = null;
+    _sess.runningCommand = true;
+    _conn.error = null;
     _notify();
     try {
       final result = await client.executeCommand(sessionId, trimmed);
       if (trimmed == '/plan' || trimmed.startsWith('/plan ')) {
         if (trimmed == '/plan off') {
-          _planModeActive = false;
+          _sess.planModeActive = false;
         } else if (result.success) {
-          _planModeActive = true;
+          _sess.planModeActive = true;
         }
       }
       _scheduleRefreshSessions();
       return result;
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       rethrow;
     } finally {
-      _runningCommand = false;
+      _sess.runningCommand = false;
       _notify();
     }
   }
 
   Future<void> togglePlanMode() async {
-    await executeSlashCommand(_planModeActive ? '/plan off' : '/plan');
+    await executeSlashCommand(_sess.planModeActive ? '/plan off' : '/plan');
   }
 
-  /// `@` 引用：检索工作区文件与目录。
-  Future<List<FileReferenceCandidate>> searchFileReferences(String query) async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+  Future<List<FileReferenceCandidate>> searchFileReferences(
+    String query,
+  ) async {
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null ||
         sessionId == null ||
         !client.supportsEndpoint('fileReferences/list')) {
@@ -2004,12 +1796,11 @@ class DevelopmentModeController extends ChangeNotifier {
     return client.fileReferences(sessionId, query);
   }
 
-  /// `@` 引用：检索历史会话与子代理。
   Future<List<SessionReferenceCandidate>> searchSessionReferences(
     String query,
   ) async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null ||
         sessionId == null ||
         !client.supportsEndpoint('sessionReferenceResolver/candidates')) {
@@ -2018,7 +1809,6 @@ class DevelopmentModeController extends ChangeNotifier {
     return client.sessionReferences(sessionId, query);
   }
 
-  /// 目标管理（创建/编辑/暂停/继续/完成/清除）。
   Future<void> createGoal(String objective, {int? maxGoalRounds}) =>
       _runGoalAction((client, sessionId) async {
         await client.createGoal(
@@ -2027,10 +1817,9 @@ class DevelopmentModeController extends ChangeNotifier {
           maxGoalRounds: maxGoalRounds,
         );
       });
-
   Future<void> editGoal(String objective, {int? maxGoalRounds}) =>
       _runGoalAction((client, sessionId) async {
-        final goal = _transcript.goal?.goal;
+        final goal = _sess.transcript.goal?.goal;
         if (goal == null) throw StateError('当前会话还没有设定目标');
         await client.editGoal(
           sessionId,
@@ -2039,58 +1828,52 @@ class DevelopmentModeController extends ChangeNotifier {
           maxGoalRounds: maxGoalRounds,
         );
       });
-
   Future<void> pauseGoal() => _runGoalAction((client, sessionId) async {
-    final goal = _transcript.goal?.goal;
+    final goal = _sess.transcript.goal?.goal;
     if (goal == null) throw StateError('当前会话还没有设定目标');
     await client.pauseGoal(sessionId, goal.ref);
   });
-
   Future<void> resumeGoal() => _runGoalAction((client, sessionId) async {
-    final goal = _transcript.goal?.goal;
+    final goal = _sess.transcript.goal?.goal;
     if (goal == null) throw StateError('当前会话还没有设定目标');
     await client.resumeGoal(sessionId, goal.ref);
   });
-
   Future<void> completeGoal() => _runGoalAction((client, sessionId) async {
-    final goal = _transcript.goal?.goal;
+    final goal = _sess.transcript.goal?.goal;
     if (goal == null) throw StateError('当前会话还没有设定目标');
     await client.completeGoal(sessionId, goal.ref);
   });
-
   Future<void> clearGoal() => _runGoalAction((client, sessionId) async {
-    final goal = _transcript.goal?.goal;
+    final goal = _sess.transcript.goal?.goal;
     if (goal == null) throw StateError('当前会话还没有设定目标');
     await client.clearGoal(sessionId, goal.ref);
   });
-
   Future<void> _runGoalAction(
     Future<void> Function(DshClient client, String sessionId) action,
   ) async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null || sessionId == null) {
       throw StateError('本地开发环境尚未连接');
     }
-    if (_updatingGoal) return;
-    _updatingGoal = true;
-    _error = null;
+    if (_sess.updatingGoal) return;
+    _sess.updatingGoal = true;
+    _conn.error = null;
     _notify();
     try {
       await action(client, sessionId);
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       rethrow;
     } finally {
-      _updatingGoal = false;
+      _sess.updatingGoal = false;
       _notify();
     }
   }
 
-  /// 导出当前开发会话完整 ZIP 日志。
   Future<({Uint8List bytes, String fileName})> exportCurrentSessionLog() async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null || sessionId == null) {
       throw StateError('本地开发环境尚未连接');
     }
@@ -2099,13 +1882,13 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> stop() async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null || sessionId == null) return;
     try {
       await client.cancel(sessionId);
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       _notify();
     }
   }
@@ -2114,24 +1897,23 @@ class DevelopmentModeController extends ChangeNotifier {
     ApprovalRequest request,
     ApprovalDecision decision,
   ) async {
-    final client = _client;
-    if (client == null || _answeringApprovals.contains(request.eventId)) {
+    final client = _conn.client;
+    if (client == null || _appr.answeringApprovals.contains(request.eventId)) {
       return;
     }
-    _answeringApprovals.add(request.eventId);
+    _appr.answeringApprovals.add(request.eventId);
     _notify();
     try {
       await client.respondApproval(request, decision);
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       _notify();
     } finally {
-      _answeringApprovals.remove(request.eventId);
+      _appr.answeringApprovals.remove(request.eventId);
       _notify();
     }
   }
 
-  /// 回传用户对 `user-questions/request` 的应答，以 `eventId` 幂等去重。
   Future<void> answerQuestion(
     UserQuestionRequest request,
     List<QuestionAnswer> answers,
@@ -2139,93 +1921,82 @@ class DevelopmentModeController extends ChangeNotifier {
     request,
     (client) => client.answerQuestion(request, answers),
   );
-
-  /// 拒绝一次用户提问，去重与失败处理同 [answerQuestion]。
   Future<void> rejectQuestion(UserQuestionRequest request) =>
       _respondQuestion(request, (client) => client.rejectQuestion(request));
-
   Future<void> _respondQuestion(
     UserQuestionRequest request,
     Future<void> Function(DshClient client) action,
   ) async {
-    final client = _client;
-    if (client == null || _answeringQuestions.contains(request.eventId)) {
+    final client = _conn.client;
+    if (client == null || _appr.answeringQuestions.contains(request.eventId)) {
       return;
     }
-    _answeringQuestions.add(request.eventId);
+    _appr.answeringQuestions.add(request.eventId);
     _notify();
     try {
       await action(client);
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       _notify();
     } finally {
-      _answeringQuestions.remove(request.eventId);
+      _appr.answeringQuestions.remove(request.eventId);
       _notify();
     }
   }
 
-  /// 以“插话”方式发送：并入运行中轮次的下一步。
   Future<void> sendSteer(String text) => _sendWithMode(text, PromptMode.steer);
-
-  /// 以“排队”方式发送：进入下一轮发送队列。
   Future<void> sendQueued(String text) => _sendWithMode(text, PromptMode.queue);
-
   Future<void> _sendWithMode(String text, PromptMode mode) async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null || sessionId == null) {
       throw StateError('本地开发环境尚未连接');
     }
     final value = text.trim();
     if (value.isEmpty) return;
-    if (_changingModel || _openingSession) {
+    if (_models.changingModel || _sess.openingSession) {
       throw StateError('开发会话正在切换，请稍后发送');
     }
-    final connectionGeneration = _connectionGeneration;
-    final sessionGeneration = _sessionGeneration;
-    _error = null;
+    final connectionGeneration = _conn.connectionGeneration;
+    final sessionGeneration = _sess.sessionGeneration;
+    _conn.error = null;
     _notify();
     try {
       final ready = await _syncModels();
       if (!ready) {
-        throw StateError(_modelWarning ?? '开发环境没有可用的模型');
+        throw StateError(_models.modelWarning ?? '开发环境没有可用的模型');
       }
-      if (_disposed ||
-          !identical(client, _client) ||
-          connectionGeneration != _connectionGeneration ||
-          sessionGeneration != _sessionGeneration ||
-          sessionId != _currentSessionId) {
+      if (_conn.disposed ||
+          !identical(client, _conn.client) ||
+          connectionGeneration != _conn.connectionGeneration ||
+          sessionGeneration != _sess.sessionGeneration ||
+          sessionId != _sess.currentSessionId) {
         throw StateError('开发会话已切换，请重新发送这条消息');
       }
       await client.prompt(sessionId, value, mode: mode);
       _scheduleRefreshSessions();
     } catch (error) {
-      if (!_disposed &&
-          connectionGeneration == _connectionGeneration &&
-          sessionGeneration == _sessionGeneration) {
-        _error = describeError(error);
+      if (!_conn.disposed &&
+          connectionGeneration == _conn.connectionGeneration &&
+          sessionGeneration == _sess.sessionGeneration) {
+        _conn.error = describeError(error);
         _notify();
       }
       rethrow;
     }
   }
 
-  /// 把某个排队项立即插队（并入运行中轮次）。
   Future<void> steerQueuedPrompt(QueuedPrompt prompt) =>
       _updateQueue(prompt, steer: true);
-
-  /// 撤回某个排队项。
   Future<void> withdrawQueuedPrompt(QueuedPrompt prompt) =>
       _updateQueue(prompt, steer: false, remove: true);
-
   Future<void> _updateQueue(
     QueuedPrompt prompt, {
     required bool steer,
     bool remove = false,
   }) async {
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client == null || sessionId == null) return;
     try {
       await client.updateQueue(
@@ -2235,7 +2006,7 @@ class DevelopmentModeController extends ChangeNotifier {
         remove: remove,
       );
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       _notify();
     }
   }
@@ -2243,62 +2014,56 @@ class DevelopmentModeController extends ChangeNotifier {
   Future<void> setPermissionPreset(String preset) async {
     final value = preset.trim();
     if (value.isEmpty) return;
-    _settings = _settings.copyWith(permissionPreset: value);
-    _livePermissionPreset = value;
-    _sandboxUnavailable = false;
-    _sandboxNoticeAfterSequence = _sessionSequence;
+    _st.settings = _st.settings.copyWith(permissionPreset: value);
+    _sess.livePermissionPreset = value;
+    _conn.sandboxUnavailable = false;
+    _sess.sandboxNoticeAfterSequence = _sess.sessionSequence;
     unawaited(_saveSettingsQuiet());
-    final client = _client;
-    final sessionId = _currentSessionId;
+    final client = _conn.client;
+    final sessionId = _sess.currentSessionId;
     if (client != null && sessionId != null) {
       try {
         final result = await client.setPermissionPreset(sessionId, value);
         if (!result.success) {
-          // DSH 拒绝时撤回乐观回显，避免界面显示一个并未生效的预设。
-          _livePermissionPreset = null;
+          _sess.livePermissionPreset = null;
           final detail = result.text?.trim();
-          _error = detail == null || detail.isEmpty
+          _conn.error = detail == null || detail.isEmpty
               ? 'DSH 未接受权限预设「$value」，当前仍使用原预设。'
               : 'DSH 未接受权限预设「$value」：$detail';
         }
       } catch (error) {
-        _livePermissionPreset = null;
-        _error = describeError(error);
+        _sess.livePermissionPreset = null;
+        _conn.error = describeError(error);
       }
     }
     _notify();
   }
 
-  /// 开关「自动同步助手模型到 DSH」。
-  /// 关闭后停止写入 `mb-*` provider/凭据，由 DSH 自身独立管理模型与 Key；
-  /// 重新开启且已连接时立即触发一次模型同步。
   Future<void> setSyncModelsToDsh(bool enabled) async {
-    if (_disposed || _settings.syncModelsToDsh == enabled) return;
-    _settings = _settings.copyWith(syncModelsToDsh: enabled);
+    if (_conn.disposed || _st.settings.syncModelsToDsh == enabled) return;
+    _st.settings = _st.settings.copyWith(syncModelsToDsh: enabled);
     if (!enabled) {
-      _modelWarning = null;
-      _modelsDirty = false;
+      _models.modelWarning = null;
+      _models.modelsDirty = false;
     } else {
-      _modelsDirty = true;
-      _providersSynced = false;
+      _models.modelsDirty = true;
+      _models.providersSynced = false;
     }
     _notify();
     await _saveSettingsQuiet();
-    if (enabled && _client != null && !_disposed) {
+    if (enabled && _conn.client != null && !_conn.disposed) {
       await _syncModels();
     }
   }
 
-  /// 切换开发模式展示视图（精简原生视图 / 完整 DSH 官方界面）并记住本机偏好。
   Future<void> setViewMode(DevelopmentViewMode mode) async {
-    if (_disposed || _settings.viewMode == mode) return;
-    _settings = _settings.copyWith(viewMode: mode);
+    if (_conn.disposed || _st.settings.viewMode == mode) return;
+    _st.settings = _st.settings.copyWith(viewMode: mode);
     _notify();
     await _saveSettingsQuiet();
   }
 
   Future<void> selectModel(String profileId) => _changeModel(profileId);
-
   Future<void> selectReasoningEffort(String effort) async {
     final profile = selectedProfileId;
     if (profile == null || !offeredReasoningEfforts.contains(effort)) {
@@ -2308,57 +2073,57 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> _changeModel(String profileId, {String? effort}) async {
-    if (!_settings.syncModelsToDsh) {
+    if (!_st.settings.syncModelsToDsh) {
       throw StateError('已关闭自动同步模型到 DSH，请在完整 DSH 界面中切换模型，或在开发模式设置中开启同步');
     }
     if (!canChangeModel) throw StateError('请等待开发会话空闲后再切换模型或思考档位');
-    final model = _modelConfig?.modelOfProfile(profileId);
+    final model = _models.modelConfig?.modelOfProfile(profileId);
     if (model == null) throw StateError('模型不在当前共享配置中');
-    _changingModel = true;
+    _models.changingModel = true;
     _notify();
     try {
       final ready = await _performSyncModels(requested: model, effort: effort);
-      if (!ready) throw StateError(_modelWarning ?? '开发会话模型切换失败');
-      final selectedEffort = _activeModelSelection?.reasoningEffort;
+      if (!ready) throw StateError(_models.modelWarning ?? '开发会话模型切换失败');
+      final selectedEffort = _models.activeModelSelection?.reasoningEffort;
       try {
         await _enqueueSettingsWrite(() async {
           await _settingsStore.save(
-            _settings.withModel(profileId, selectedEffort),
+            _st.settings.withModel(profileId, selectedEffort),
           );
-          _settings = _settings.withModel(profileId, selectedEffort);
+          _st.settings = _st.settings.withModel(profileId, selectedEffort);
         });
       } catch (_) {
         throw StateError('当前开发会话已切换，但新会话默认选择保存失败，请重试');
       }
     } finally {
-      _changingModel = false;
+      _models.changingModel = false;
       _notify();
     }
   }
 
   Future<void> selectPreferredWorkspace(Workspace workspace) async {
-    _preferredWorkspace = workspace;
+    _ws.preferredWorkspace = workspace;
     _notify();
   }
 
   Future<Workspace> createWorkspace(String path) async {
-    final client = _client;
+    final client = _conn.client;
     if (client == null) throw StateError('本地开发环境尚未连接');
     final created = await client.createWorkspace(path);
     _upsertWorkspace(created.workspace);
-    _preferredWorkspace = created.workspace;
+    _ws.preferredWorkspace = created.workspace;
     _notify();
     return created.workspace;
   }
 
   Future<DirectoryLevel> browseDirectory(String? path) async {
-    final client = _client;
+    final client = _conn.client;
     if (client == null) throw StateError('本地开发环境尚未连接');
     return client.browseDirectory(path);
   }
 
   Future<String> createDirectory(String parent, String name) async {
-    final client = _client;
+    final client = _conn.client;
     if (client == null) throw StateError('本地开发环境尚未连接');
     return client.createDirectory(parent, name);
   }
@@ -2371,15 +2136,11 @@ class DevelopmentModeController extends ChangeNotifier {
       try {
         await _runtime.stop();
         stopped = true;
-      } catch (_) {
-        // 原生进程可能已经退出；下面用真实状态确认，不能凭异常推断。
-      }
+      } catch (_) {}
       await _refreshStatusQuiet();
-      // 只有 stop 成功或状态确认未运行时才清标记，否则保留给 dispose
-      // 再尝试一次，避免孤儿进程失去清理入口。
-      if (stopped || !_runtimeStatus.running) {
-        _runtimeStartedByController = false;
-        _launchUrl = null;
+      if (stopped || !_conn.runtimeStatus.running) {
+        _conn.runtimeStartedByController = false;
+        _conn.launchUrl = null;
       }
     } else {
       await _refreshStatusQuiet();
@@ -2388,160 +2149,136 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   void _invalidateConnectionOperations() {
-    _wantsConnection = false;
-    _activationGeneration++;
-    _connectionGeneration++;
-    _sessionGeneration++;
-    _sendGeneration++;
-    _activating = false;
-    _starting = false;
-    _connecting = false;
-    _sending = false;
+    _conn.wantsConnection = false;
+    _conn.activationGeneration++;
+    _conn.connectionGeneration++;
+    _sess.sessionGeneration++;
+    _sess.sendGeneration++;
+    _conn.activating = false;
+    _conn.starting = false;
+    _conn.connecting = false;
+    _sess.sending = false;
   }
 
-  /// 应用前后台切换：后台保留本机进程，回到前台按需恢复连接。
-  ///
-  /// 这里不主动启动从未使用过的环境；只有用户此前激活过开发模式时才恢复。
   void setForeground(bool foreground) {
-    if (_foreground == foreground) return;
-    _foreground = foreground;
+    if (_conn.foreground == foreground) return;
+    _conn.foreground = foreground;
     if (foreground) unawaited(_recoverAfterResume());
   }
 
   Future<void> _recoverAfterResume() async {
-    if (!supported || _disposed || !_wantsConnection) return;
-    if (_starting ||
-        _connecting ||
-        _activating ||
-        _changingModel ||
-        _openingSession) {
+    if (!supported || _conn.disposed || !_conn.wantsConnection) return;
+    if (_conn.starting ||
+        _conn.connecting ||
+        _conn.activating ||
+        _models.changingModel ||
+        _sess.openingSession) {
       return;
     }
     try {
-      final status = await _runtime.status(backend: _settings.backend);
-      if (_disposed || !_foreground) return;
-      _runtimeStatus = status;
-      _statusLoaded = true;
+      final status = await _runtime.status(backend: _st.settings.backend);
+      if (_conn.disposed || !_conn.foreground) return;
+      _applyRuntimeStatus(status);
       if (!status.installed) {
         _notify();
         return;
       }
-      final hadClient = _client != null;
+      final hadClient = _conn.client != null;
       if (!status.running) {
-        _launchUrl = null;
         if (hadClient) await _closeClientOnly();
         await _connect();
       } else {
-        if (status.launchUrl != null && status.launchUrl!.trim().isNotEmpty) {
-          _launchUrl = status.launchUrl;
-        }
         if (!hadClient) {
           await _connect();
-        } else if (_modelsDirty) {
+        } else if (_models.modelsDirty) {
           await _syncModels();
         }
       }
     } catch (error) {
-      _error = describeError(error);
+      _conn.error = describeError(error);
       _notify();
     }
   }
 
   Future<void> restart() async {
     await disconnect(stopRuntime: true);
-    await activate(config: _modelConfig);
+    await activate(config: _models.modelConfig);
   }
 
   Future<void> _closeClientOnly() async {
-    _refreshDebounce?.cancel();
-    _refreshDebounce = null;
-    await _sessionEvents?.cancel();
-    _sessionEvents = null;
-    await _workspaceEvents?.cancel();
-    _workspaceEvents = null;
-    await _sessionControlEvents?.cancel();
-    _sessionControlEvents = null;
-    _workspaceReady = null;
-    if (_sessionReady case final ready? when !ready.isCompleted) {
+    _sess.refreshDebounce?.cancel();
+    _sess.refreshDebounce = null;
+    await _sess.sessionEvents?.cancel();
+    _sess.sessionEvents = null;
+    await _ws.workspaceEvents?.cancel();
+    _ws.workspaceEvents = null;
+    await _conn.sessionControlEvents?.cancel();
+    _conn.sessionControlEvents = null;
+    _ws.workspaceReady = null;
+    if (_sess.sessionReady case final ready? when !ready.isCompleted) {
       ready.complete();
     }
-    _sessionReady = null;
-    _sessionReconnecting = false;
-    _answeringQuestions.clear();
-    _awaitingRestoredModel = false;
-    _workspaceBaselineReady = false;
-    final client = _client;
-    _client = null;
-    _workbenchLoader = null;
+    _sess.sessionReady = null;
+    _sess.sessionReconnecting = false;
+    _appr.answeringQuestions.clear();
+    _sess.awaitingRestoredModel = false;
+    _ws.workspaceBaselineReady = false;
+    final client = _conn.client;
+    _conn.client = null;
+    _wb.workbenchLoader = null;
     _invalidateWorkbench();
-    _lastResolvedKeys.clear();
-    _featureSupport = const DevelopmentFeatureSupport();
-    _runtimePlatform = '';
-    _runtimeArch = '';
-    _runtimeNodeVersion = '';
-    _currentSessionId = null;
-    _modelSyncGeneration++;
-    _transcript = ChatTranscript();
-    _livePermissionPreset = null;
-    _permissionPresetSeq = -1;
-    _activeModelSelection = null;
-    _hostModels = null;
-    _hostCommands = const [];
-    _sessionSkills = const [];
-    _slashCommands = appDevelopmentSlashCommands();
-    _planModeActive = false;
-    _runningCommand = false;
-    _sessionUsage = DevelopmentSessionUsage.empty;
-    _usageProjectionValues = const {};
-    _usageKeySeq.clear();
-    _hasUsageControlCut = false;
-    _modelsDirty = true;
-    _providersSynced = false;
+    _models.lastResolvedKeys.clear();
+    _conn.featureSupport = const DevelopmentFeatureSupport();
+    _conn.runtimePlatform = '';
+    _conn.runtimeArch = '';
+    _conn.runtimeNodeVersion = '';
+    _sess.currentSessionId = null;
+    _models.modelSyncGeneration++;
+    _models.hostModels = null;
+    _sess.runningCommand = false;
+    _sess.hasUsageControlCut = false;
+    _resetSessionView();
+    _models.modelsDirty = true;
+    _models.providersSynced = false;
     if (client != null) {
       try {
         await client.close();
-      } catch (_) {
-        // 关闭失败不掩盖原错误。
-      }
+      } catch (_) {}
     }
   }
 
   Future<void> _refreshStatusQuiet() async {
     if (!supported) return;
     try {
-      _runtimeStatus = await _runtime.status(backend: _settings.backend);
-      if (!_runtimeStatus.running) {
-        _launchUrl = null;
-      } else if (_runtimeStatus.launchUrl != null &&
-          _runtimeStatus.launchUrl!.trim().isNotEmpty) {
-        _launchUrl = _runtimeStatus.launchUrl;
-      }
-      _statusLoaded = true;
-    } catch (_) {
-      // 保留上次已知状态。
-    }
+      _applyRuntimeStatus(await _runtime.status(backend: _st.settings.backend));
+    } catch (_) {}
     _notify();
   }
 
-  int _settingsSaveGeneration = 0;
+  void _applyRuntimeStatus(DevelopmentRuntimeStatus status) {
+    _conn.runtimeStatus = status;
+    _conn.statusLoaded = true;
+    if (!status.running) {
+      _conn.launchUrl = null;
+    } else if (status.launchUrl?.trim().isNotEmpty ?? false) {
+      _conn.launchUrl = status.launchUrl;
+    }
+  }
 
   Future<void> _enqueueSettingsWrite(Future<void> Function() write) {
-    final result = _settingsWrites.then((_) => write());
-    _settingsWrites = result.catchError((Object _) {});
+    final result = _st.settingsWrites.then((_) => write());
+    _st.settingsWrites = result.catchError((Object _) {});
     return result;
   }
 
   Future<void> _saveSettingsQuiet() async {
-    final generation = ++_settingsSaveGeneration;
+    final generation = ++_st.settingsSaveGeneration;
     try {
       await _enqueueSettingsWrite(() async {
-        // 连续快速点击时跳过已经被后续操作覆盖的旧快照，只写入最新设置。
-        if (_disposed || generation != _settingsSaveGeneration) return;
-        await _settingsStore.save(_settings);
+        if (_conn.disposed || generation != _st.settingsSaveGeneration) return;
+        await _settingsStore.save(_st.settings);
       });
-    } catch (_) {
-      // 偏好保存失败不影响当前会话，下一次保存会重试。
-    }
+    } catch (_) {}
   }
 
   String describeError(Object error) {
@@ -2619,35 +2356,35 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   void _notify() {
-    if (!_disposed) notifyListeners();
+    if (!_conn.disposed) notifyListeners();
   }
 
   @override
   void dispose() {
-    if (_disposed) return;
-    _disposed = true;
-    _activationGeneration++;
-    _sendGeneration++;
-    ++_connectionGeneration;
-    ++_sessionGeneration;
-    _activating = false;
-    _starting = false;
-    _connecting = false;
-    _sending = false;
-    _refreshDebounce?.cancel();
-    unawaited(_progressEvents?.cancel());
-    unawaited(_sessionEvents?.cancel());
-    unawaited(_workspaceEvents?.cancel());
-    unawaited(_sessionControlEvents?.cancel());
-    _workbenchLoader = null;
-    _workbenchGeneration++;
-    _workbench = null;
-    _workbenchLoading = false;
-    _workbenchBusy.clear();
-    final client = _client;
-    _client = null;
-    final cancelInstall = _installing || _cancelling;
-    final stopRuntime = _runtimeStartedByController || client != null;
+    if (_conn.disposed) return;
+    _conn.disposed = true;
+    _conn.activationGeneration++;
+    _sess.sendGeneration++;
+    ++_conn.connectionGeneration;
+    ++_sess.sessionGeneration;
+    _conn.activating = false;
+    _conn.starting = false;
+    _conn.connecting = false;
+    _sess.sending = false;
+    _sess.refreshDebounce?.cancel();
+    unawaited(_conn.progressEvents?.cancel());
+    unawaited(_sess.sessionEvents?.cancel());
+    unawaited(_ws.workspaceEvents?.cancel());
+    unawaited(_conn.sessionControlEvents?.cancel());
+    _wb.workbenchLoader = null;
+    _wb.workbenchGeneration++;
+    _wb.workbench = null;
+    _wb.workbenchLoading = false;
+    _wb.workbenchBusy.clear();
+    final client = _conn.client;
+    _conn.client = null;
+    final cancelInstall = _conn.installing || _conn.cancelling;
+    final stopRuntime = _conn.runtimeStartedByController || client != null;
     unawaited(
       _releaseResources(
         client: client,
@@ -2658,7 +2395,6 @@ class DevelopmentModeController extends ChangeNotifier {
     super.dispose();
   }
 
-  /// 释放原生资源：安装中先取消并等待（最多 5 秒），再关闭客户端与运行时。
   Future<void> _releaseResources({
     required DshClient? client,
     required bool cancelInstall,
@@ -2667,27 +2403,114 @@ class DevelopmentModeController extends ChangeNotifier {
     if (cancelInstall) {
       try {
         await _runtime.cancelInstall().timeout(const Duration(seconds: 5));
-      } catch (_) {
-        // 安装可能已完成或原生层不可用；继续释放其余资源。
-      }
+      } catch (_) {}
     }
     if (client != null) {
       try {
         await client.close();
-      } catch (_) {
-        // 关闭失败不应阻止停止运行时。
-      }
+      } catch (_) {}
     }
     if (stopRuntime) await _stopRuntimeQuietly();
   }
 
-  /// 带超时停止运行时；只有确认停止成功才丢弃“由控制器启动”标记。
   Future<void> _stopRuntimeQuietly() async {
     try {
       await _runtime.stop().timeout(const Duration(seconds: 3));
-      _runtimeStartedByController = false;
-    } catch (_) {
-      // 保留标记，等待系统回收或用户下一次显式停止。
-    }
+      _conn.runtimeStartedByController = false;
+    } catch (_) {}
   }
+}
+
+class _DevConnection {
+  // ignore: cancel_subscriptions
+  StreamSubscription<DevelopmentRuntimeProgress>? progressEvents;
+  // ignore: cancel_subscriptions
+  StreamSubscription<SessionControlUpdate>? sessionControlEvents;
+  DshClient? client;
+  DevelopmentRuntimeStatus runtimeStatus = const DevelopmentRuntimeStatus();
+  DevelopmentRootStatus rootStatus = const DevelopmentRootStatus();
+  DevelopmentFeatureSupport featureSupport = const DevelopmentFeatureSupport();
+  String runtimePlatform = '', runtimeArch = '', runtimeNodeVersion = '';
+  String? launchUrl, error, settingsError;
+  DevelopmentRuntimeProgress? progress;
+  DevelopmentRuntimeUpdate? update;
+  Future<void>? rootProbeOperation;
+  bool sandboxUnavailable = false, statusLoaded = false, loading = true;
+  bool activating = false, installing = false, cancelling = false;
+  bool checkingUpdate = false, starting = false, connecting = false;
+  bool probingRoot = false, runtimeStartedByController = false;
+  bool foreground = true, wantsConnection = false, disposed = false;
+  int activationGeneration = 0, connectionGeneration = 0;
+}
+
+class _DevWorkspace {
+  // ignore: cancel_subscriptions
+  StreamSubscription<WorkspaceUpdate>? workspaceEvents;
+  Completer<void>? workspaceReady;
+  Workspace? preferredWorkspace;
+  List<Workspace> workspaces = const [];
+  Set<String> archivedSessionIds = const {};
+  bool workspaceBaselineReady = false;
+}
+
+/// 会话、会话代次、会话事件订阅、指令/技能、用量与草稿的状态所有者。
+
+class _DevSession {
+  // ignore: cancel_subscriptions
+  StreamSubscription<DshEvent>? sessionEvents;
+  Completer<void>? sessionReady;
+  Timer? refreshDebounce;
+  String? currentSessionId, livePermissionPreset;
+  ChatTranscript transcript = ChatTranscript();
+  List<({String value, String name, String? description})> permissionOptions =
+      const [];
+  List<SessionSummary> sessions = const [];
+  List<DevelopmentSlashCommand> hostCommands = const [];
+  List<SkillInfo> sessionSkills = const [];
+  List<DevelopmentSlashCommand> slashCommands = appDevelopmentSlashCommands();
+  DevelopmentSessionUsage sessionUsage = DevelopmentSessionUsage.empty;
+  Map<String, Object?> usageProjectionValues = const {};
+  final Map<String, int> usageKeySeq = {};
+  final Map<String, String> drafts = {};
+  int permissionPresetSeq = -1, sessionGeneration = 0;
+  int sessionSequence = -1, sandboxNoticeAfterSequence = -1;
+  int usageSeedTicket = 0, commandsGeneration = 0, sendGeneration = 0;
+  bool openingSession = false, awaitingRestoredModel = false;
+  bool sessionNeedsResubscribe = false, sessionReconnecting = false;
+  bool refreshingSessions = false, runningCommand = false;
+  bool planModeActive = false, updatingGoal = false, hasUsageControlCut = false;
+  bool sending = false;
+}
+
+class _DevModelSync {
+  DevelopmentModelConfig? modelConfig;
+  ModelSelection? activeModelSelection;
+  ModelCatalog? hostModels;
+  String? modelWarning;
+  Future<bool>? syncOperation;
+  final Map<String, String> lastResolvedKeys = {};
+  bool changingModel = false, syncingModels = false, modelsDirty = true;
+  bool providersSynced = false;
+  int modelSyncGeneration = 0;
+}
+
+class _DevWorkbench {
+  DevelopmentWorkbenchLoader? workbenchLoader;
+  DevelopmentWorkbenchSnapshot? workbench;
+  String? workbenchError;
+  final Set<String> workbenchBusy = {};
+  bool workbenchLoading = false, workbenchNeedsRestart = false;
+  int workbenchGeneration = 0;
+}
+
+class _DevSettings {
+  DevelopmentModeSettings settings = const DevelopmentModeSettings();
+  Future<void>? settingsLoad;
+  Future<void> settingsWrites = Future.value();
+  int settingsSaveGeneration = 0;
+}
+
+class _DevApprovals {
+  final Set<String> answeringApprovals = {};
+  final Set<String> answeringQuestions = {};
 }

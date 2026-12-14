@@ -29,7 +29,6 @@ import '../widgets/detail_pane.dart';
 import 'app_usage_page.dart';
 import 'settings_page.dart';
 
-/// 活跃周的界面标签；日期本身由领域汇总提供。
 extension MissionActivityDayLabels on MissionActivityDay {
   String get weekdayLabel => switch (date.weekday) {
     DateTime.monday => '一',
@@ -194,7 +193,6 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     _refreshStatsWhenActive = false;
     final generation = ++_statsGeneration;
     try {
-      // 只读统计与分页摘要：不触发截止对账，也不装配全部任务详情。
       final goals = await widget.goals.findAll();
       final stats = await widget.missions.findFinishedStatistics();
       final activityWeek = await widget.missions.findActivityWeek(
@@ -436,7 +434,6 @@ String _usageDuration(int seconds) {
   return '$rest 分钟';
 }
 
-/// 我的页的紧凑使用摘要；详情在独立页面，不阻塞其他卡片加载。
 class _AppUsageCard extends StatelessWidget {
   const _AppUsageCard({
     required this.loading,
@@ -575,7 +572,6 @@ class _ProfileCard extends StatelessWidget {
   }
 }
 
-/// 最近记录使用现有历史查询结果，点击复用正式执行记录页面。
 class _RecentRecords extends StatelessWidget {
   const _RecentRecords({required this.records, required this.onOpen});
   final List<MissionDetail> records;

@@ -15,10 +15,10 @@ import '../cloud/drift_mission_sync_replica.dart';
 import '../local/app_database.dart';
 import '../local/database_schema_helpers.dart';
 import '../repositories/drift_mission_repository.dart';
-import 'backup_archive.dart' hide backupManifestEntry;
 import 'backup_manifest.dart';
 import 'backup_schema.dart';
 import 'backup_writer.dart';
+import 'backup_zip.dart' hide backupManifestEntry;
 import 'development_backup.dart';
 import 'local_resources.dart';
 
@@ -31,7 +31,30 @@ const _developmentSettingPrefix = 'assistant_development_';
 /// SQLite 参数上限前分批，避免选中会话很多时占位符超限。
 const _queryBatch = 500;
 
-/// 事务只捕获数据库快照；附件在共享互斥保护下读取，编码和压缩不占写锁。
+/// 一次数据库事务捕获的一致快照；附件键闭包与行数据来自同一快照。
+class _BackupSnapshot {
+  const _BackupSnapshot({
+    required this.tables,
+    required this.sessions,
+    required this.records,
+    required this.sessionTable,
+    required this.recordTable,
+    required this.references,
+    required this.fingerprint,
+    required this.capturedAt,
+  });
+
+  final Map<String, List<Map<String, Object?>>> tables;
+  final List<AssistantSession> sessions;
+  final List<AssistantSessionRecord> records;
+  final String sessionTable;
+  final String recordTable;
+  final Set<String> references;
+  final String fingerprint;
+  final DateTime capturedAt;
+}
+
+/// 事务只捕获数据库快照；附件在共享互斥保护下逐项读取，编码和压缩不占写锁。
 class DatabaseBackupService implements BackupExporter {
   DatabaseBackupService({
     required this.database,
@@ -75,43 +98,76 @@ class DatabaseBackupService implements BackupExporter {
     return writeBackup(
       device: device,
       fileName: fileName,
-      fill: (sink) => _fillSink(sink, scope, developmentResult),
+      fill: (sink) =>
+          attachments?.synchronized(
+            () => _streamFiles(sink, scope, developmentResult),
+          ) ??
+          _streamFiles(sink, scope, developmentResult),
     );
   }
 
-  Future<void> _fillSink(
-    BackupWriteSink sink,
-    BackupScope scope,
-    DevelopmentBackupResult? developmentResult,
-  ) async {
-    final files =
-        await (attachments?.synchronized(
-              () => _collectFiles(scope, developmentResult),
-            ) ??
-            _collectFiles(scope, developmentResult));
-    for (final entry in files.entries) {
-      await sink.addBytes(entry.key, entry.value);
-    }
-  }
-
-  Future<DevelopmentBackupResult?> _collectDevelopment(
-    BackupScope scope,
-  ) async {
-    if (!scope.development.includeSessionLogs) return null;
-    final exporter = development;
-    if (exporter == null) {
-      throw const DevelopmentExportException('开发环境未连接，无法导出会话归档');
-    }
-    return exporter.collect(scope.development, developmentSource);
-  }
-
+  /// 内存整包：附件读入后与元数据一并交给 isolate 编码。
   Future<Map<String, Uint8List>> _collectFiles(
     BackupScope scope,
     DevelopmentBackupResult? developmentResult,
   ) async {
+    final snapshot = await _captureSnapshot(scope);
+    final attachmentBytes = <String, Uint8List>{};
+    final attachmentInfos = <BackupAttachmentInfo>[];
+    if (scope.assistant.includeAttachments) {
+      for (final key in snapshot.references) {
+        final bytes = await readAttachment(key);
+        attachmentBytes[key] = bytes;
+        attachmentInfos.add(_attachmentInfo(key, bytes));
+      }
+    }
+    final metadata = await _metadataFiles(
+      scope: scope,
+      developmentResult: developmentResult,
+      snapshot: snapshot,
+      attachments: attachmentInfos,
+    );
+    return {...metadata, ...attachmentBytes};
+  }
+
+  /// 设备导出：附件逐项读出即写入归档，避免把全部附件同时驻留内存。
+  Future<void> _streamFiles(
+    BackupWriteSink sink,
+    BackupScope scope,
+    DevelopmentBackupResult? developmentResult,
+  ) async {
+    final snapshot = await _captureSnapshot(scope);
+    final attachmentInfos = <BackupAttachmentInfo>[];
+    if (scope.assistant.includeAttachments) {
+      for (final key in snapshot.references) {
+        final bytes = await readAttachment(key);
+        attachmentInfos.add(_attachmentInfo(key, bytes));
+        await sink.addBytes(key, bytes);
+      }
+    }
+    final metadata = await _metadataFiles(
+      scope: scope,
+      developmentResult: developmentResult,
+      snapshot: snapshot,
+      attachments: attachmentInfos,
+    );
+    for (final entry in metadata.entries) {
+      await sink.addBytes(entry.key, entry.value);
+    }
+  }
+
+  BackupAttachmentInfo _attachmentInfo(String key, Uint8List bytes) =>
+      BackupAttachmentInfo(
+        key: key,
+        bytes: bytes.length,
+        sha256: sha256.convert(bytes).toString(),
+      );
+
+  /// 在一个事务内读取行数据与附件键闭包，保证导出侧一致快照。
+  Future<_BackupSnapshot> _captureSnapshot(BackupScope scope) async {
     final sessionTable = database.assistantSessions.actualTableName;
     final recordTable = database.assistantSessionRecords.actualTableName;
-    final snapshot = await database.transaction(() async {
+    return database.transaction(() async {
       final assistant = scope.assistant;
       final sessions = await database.select(database.assistantSessions).get();
       final folderRows = await (database.select(
@@ -159,8 +215,7 @@ class DatabaseBackupService implements BackupExporter {
         // 会话记录当前不引用附件；保留扫描点，未来外置后自动纳入闭包。
         ..._referencedAttachmentKeys(records),
       };
-      return (
-        fingerprint: await schemaFingerprint(database),
+      return _BackupSnapshot(
         tables: tables,
         sessions: [
           for (final session in sessions)
@@ -170,9 +225,19 @@ class DatabaseBackupService implements BackupExporter {
         sessionTable: sessionTable,
         recordTable: recordTable,
         references: references,
+        fingerprint: await schemaFingerprint(database),
         capturedAt: DateTime.now().toUtc(),
       );
     });
+  }
+
+  /// 除附件字节外的全部条目；附件只以清单信息参与，字节由调用方按需写出。
+  Future<Map<String, Uint8List>> _metadataFiles({
+    required BackupScope scope,
+    required DevelopmentBackupResult? developmentResult,
+    required _BackupSnapshot snapshot,
+    required List<BackupAttachmentInfo> attachments,
+  }) async {
     final databaseJson = Uint8List.fromList(
       utf8.encode(
         jsonEncode({
@@ -231,11 +296,6 @@ class DatabaseBackupService implements BackupExporter {
       );
       result['assistant-conversations.json'] = conversationsJson;
     }
-    if (scope.assistant.includeAttachments) {
-      for (final key in snapshot.references) {
-        result[key] = await readAttachment(key);
-      }
-    }
     final local =
         await localResources?.collect(
           scope.resources,
@@ -268,15 +328,6 @@ class DatabaseBackupService implements BackupExporter {
         : null;
     final sessionRows = snapshot.tables[snapshot.sessionTable]?.length ?? 0;
     final recordRows = snapshot.tables[snapshot.recordTable]?.length ?? 0;
-    final attachments = <BackupAttachmentInfo>[
-      for (final entry in result.entries)
-        if (entry.key.startsWith('attachments/'))
-          BackupAttachmentInfo(
-            key: entry.key,
-            bytes: entry.value.length,
-            sha256: sha256.convert(entry.value).toString(),
-          ),
-    ];
     final sections = <BackupSectionInfo>[
       BackupSectionInfo(
         section: BackupSection.business,
@@ -373,6 +424,17 @@ class DatabaseBackupService implements BackupExporter {
       ),
     );
     return result;
+  }
+
+  Future<DevelopmentBackupResult?> _collectDevelopment(
+    BackupScope scope,
+  ) async {
+    if (!scope.development.includeSessionLogs) return null;
+    final exporter = development;
+    if (exporter == null) {
+      throw const DevelopmentExportException('开发环境未连接，无法导出会话归档');
+    }
+    return exporter.collect(scope.development, developmentSource);
   }
 
   /// 按 [AssistantScope] 把会话行收窄成会话编号集合；空指定会话等价于全部。

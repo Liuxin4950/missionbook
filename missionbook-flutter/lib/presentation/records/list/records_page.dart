@@ -222,15 +222,7 @@ class _RecordsPageState extends State<RecordsPage> {
                   return ListView(
                     padding: AppLayout.pagePadding(context),
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppMetrics.spaceLg,
-                        ),
-                        child: Text(
-                          '共 ${data.total} 条记录',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ),
+
                       for (
                         var index = 0;
                         index < data.items.length;

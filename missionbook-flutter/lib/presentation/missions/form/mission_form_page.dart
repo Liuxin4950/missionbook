@@ -1,4 +1,4 @@
-// material.dart 提供页面、输入框、按钮、对话框等 Material 风格组件。
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -18,11 +18,7 @@ import '../../../domain/entities/goal_entities.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../../widgets/app_expansion.dart';
 
-/// 创建、编辑或再次尝试任务，共用排期、材料要求及未保存输入保护。
-// Widget 描述页面配置；可变化的输入与资源交给下面的 State 管理。
 class MissionFormPage extends StatefulWidget {
-  // required 要求打开本页的调用者提供业务对象；this 将参数存到同名属性。
-  // super.key 将组件身份标识交给父类；本页目前无需手动指定 key。
   const MissionFormPage({
     super.key,
     required this.missionService,
@@ -47,7 +43,6 @@ class MissionFormPage extends StatefulWidget {
        initialScheduledDate = null,
        initialTimePolicy = null;
 
-  /// 详情页传入读到的完整快照，既用于带入原值，也用于保存时检查冲突。
   const MissionFormPage.edit({
     super.key,
     required this.missionService,
@@ -78,26 +73,20 @@ class MissionFormPage extends StatefulWidget {
   final Goal? initialGoal; // 从目标/节点“建任务”传入，只预填草稿，不会自动创建。
   final GoalNode? initialNode;
 
-  // 从 TodayPage 传来的同一个业务对象；后续保存时调用，不在本页重新创建。
   final MissionService missionService;
-  // 今天页选择了其他日期时，将该日期作为表单默认值；仍允许手动修改。
   final String? initialScheduledDate;
 
-  /// 分区创建入口传入的时间类型；编辑或再次尝试时以原任务的策略为准。
   final TimePolicy? initialTimePolicy;
 
-  /// 生成默认排期日期的时钟；先按排期时区转换，再取日历日期。
   final DateTime Function() clock;
 
   @override
   State<MissionFormPage> createState() {
-    // Flutter 将此 State 与当前页面配置关联，再调用它的 build。
     return _MissionFormPageState();
   }
 }
 
 class _MissionFormPageState extends State<MissionFormPage> {
-  // 当前约定的排期时区，默认日期和保存参数都使用它。
   String get _timeZone =>
       widget.original?.schedule.timeZone ??
       widget.retrySource?.schedule.timeZone ??
@@ -107,50 +96,37 @@ class _MissionFormPageState extends State<MissionFormPage> {
   bool _continuing = false;
   bool _createdAny = false;
 
-  // 两个状态分别表示“正在等待保存”和“已经成功保存”。
   bool _isSaving = false;
   bool _isCreated = false;
   // 防止快速返回时重复打开丢弃确认框。
   bool _isClosing = false;
 
-  // null 表示没有错误；有错误时保存要显示给用户的文字。
   String? _errorText;
-  // 控制器连接输入框，保存文字、光标等编辑状态；.text 可读取当前文字。
-  // 在 State 创建时初始化，避免 build 重复执行时丢失输入。
-  // final 固定控制器引用，不妨碍控制器内部的文字变化；下划线表示库内私有。
   final _formScroll = ScrollController();
   final _titleController = TextEditingController();
   final _objectiveController = TextEditingController();
   final _stepsController = TextEditingController();
   final _notesController = TextEditingController();
-  late String _initialSteps, _initialNotes;
   bool _objectiveEdited = false; // 用户亲自改过具体目标后，不再用任务名称覆盖它。
   final _descriptionController = TextEditingController();
   final _locationController = TextEditingController();
-  late String _initialLocation;
   final _whyController = TextEditingController();
   late MissionOwnership _ownership;
-  late MissionOwnership _initialOwnership;
-  late String _initialDescription, _initialWhy;
+  late _MissionFormSnapshot _initial;
   MissionCreation? _pendingCreation; // 保存结果未知时保留原请求，重试沿用原任务编号。
   final _durationController = TextEditingController();
   // 只保存用户填写的钟面时间；切回自选可保留草稿，但保存时不会传出。
   final _hourController = TextEditingController();
   final _minuteController = TextEditingController();
   TimePolicy _timePolicy = TimePolicy.flexible;
-  // 普通新任务允许自愿留材料；旧任务和再次尝试会在 initState 带入原策略。
   VerificationPolicy _verificationPolicy = VerificationPolicy.optionalEvidence;
   final _criteriaController = TextEditingController();
   final _deadlineHourController = TextEditingController();
   final _deadlineMinuteController = TextEditingController();
   DateTime? _deadlineDate; // 只装年月日；保存时再按任务时区转为绝对时刻。
 
-  // late 表示在 initState 中初始化；final 保留打开表单时的日期，供返回时比较。
-  late String _initialDateText;
-  // 日期保存在 State 中，不随 build 重建而重置；用 UTC 日历容器避开设备时区跳日。
   late DateTime _scheduledDate;
 
-  // 这是日历日期键，不是 UTC 开始时刻；年月日不经过设备时区换算。
   String get _dateText {
     final year = _scheduledDate.year.toString().padLeft(4, '0');
     final month = _scheduledDate.month.toString().padLeft(2, '0');
@@ -161,7 +137,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
   List<String> _planSteps() {
     final original = widget.original ?? widget.retrySource;
     // 多行步骤未编辑时保留原数组，不能因修改标题而把一个步骤拆成两条。
-    if (original != null && _stepsController.text == _initialSteps) {
+    if (original != null && _stepsController.text == _initial.steps) {
       return original.executionPlan.steps;
     }
     return _stepsController.text
@@ -177,40 +153,35 @@ class _MissionFormPageState extends State<MissionFormPage> {
   @override
   void initState() {
     super.initState();
-    // 业务对象已初始化时区资料；按排期时区取得今天，不随设备时区改变。
     final today = tz.TZDateTime.from(widget.clock(), tz.getLocation(_timeZone));
-    // padLeft 向左补零，例如 3 → '03'，使日期符合 YYYY-MM-DD 格式。
     final year = today.year.toString().padLeft(4, '0');
     final month = today.month.toString().padLeft(2, '0');
     final day = today.day.toString().padLeft(2, '0');
     final original = widget.original;
-    _initialDateText =
+    final initialDateText =
         original?.schedule.scheduledDate ??
         widget.initialScheduledDate ??
         '$year-$month-$day';
-    validateScheduledDate(_initialDateText);
-    final parts = _initialDateText.split('-');
+    validateScheduledDate(initialDateText);
+    final parts = initialDateText.split('-');
     _scheduledDate = DateTime.utc(
       int.parse(parts[0]),
       int.parse(parts[1]),
       int.parse(parts[2]),
     );
     final seed = original ?? widget.retrySource;
-    // 编辑沿用原任务；再次尝试和新建都重新选择，新建可采用入口预选类型。
     _timePolicy =
         original?.schedule.timePolicy ??
         (widget.retrySource != null
             ? TimePolicy.flexible
             : widget.initialTimePolicy ?? TimePolicy.flexible);
     _locationController.text = seed?.mission.location ?? '';
-    _initialLocation = _locationController.text;
     _ownership =
         seed?.mission.ownership ??
         MissionOwnership(
           goalId: widget.initialGoal?.id,
           goalNodeId: widget.initialNode?.id,
         );
-    _initialOwnership = _ownership;
     _descriptionController.text =
         seed?.mission.description ?? widget.initialNode?.description ?? '';
     _whyController.text = seed?.mission.why ?? widget.initialGoal?.why ?? '';
@@ -236,7 +207,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
         _minuteController.text = local.minute.toString().padLeft(2, '0');
       }
     }
-    // 编辑保留原截止；再次尝试必须重新选截止，不复制已过去的日期。
     final deadline = original?.schedule.evidenceDeadlineAt;
     if (deadline != null) {
       final local = tz.TZDateTime.from(deadline, tz.getLocation(_timeZone));
@@ -244,58 +214,15 @@ class _MissionFormPageState extends State<MissionFormPage> {
       _deadlineHourController.text = local.hour.toString().padLeft(2, '0');
       _deadlineMinuteController.text = local.minute.toString().padLeft(2, '0');
     } else if (_verificationPolicy == VerificationPolicy.requiredEvidence) {
-      // 再次尝试沿用材料要求，但截止随本次新排期计算，不复制旧任务的期限。
       _setDefaultEvidenceDeadline();
     }
-    _initialTitle = _titleController.text;
-    _initialDescription = _descriptionController.text;
-    _initialWhy = _whyController.text;
-    _initialObjective = _objectiveController.text;
-    _initialSteps = _stepsController.text;
-    _initialNotes = _notesController.text;
-    _initialDuration = _durationController.text;
-    _initialPolicy = _timePolicy;
-    _initialHour = _hourController.text;
-    _initialMinute = _minuteController.text;
-    _initialVerificationPolicy = _verificationPolicy;
-    _initialCriteria = _criteriaController.text;
-    _initialDeadlineDate = _deadlineDate;
-    _initialDeadlineHour = _deadlineHourController.text;
-    _initialDeadlineMinute = _deadlineMinuteController.text;
+    _initial = _snapshot();
     _titleController.addListener(() {
       if (!_isEditing && !_isRetry && !_objectiveEdited) {
         _objectiveController.text = _titleController.text;
       }
     }); // 新任务的默认具体目标跟随名称；监听只整理草稿，不会保存任务。
   }
-
-  late String _initialTitle, _initialObjective, _initialDuration;
-  late String _initialHour, _initialMinute;
-  late TimePolicy _initialPolicy;
-  late VerificationPolicy _initialVerificationPolicy;
-  late String _initialCriteria, _initialDeadlineHour, _initialDeadlineMinute;
-  late DateTime? _initialDeadlineDate;
-
-  bool get _hasChanges =>
-      _ownership != _initialOwnership ||
-      _pendingCreation != null ||
-      _descriptionController.text != _initialDescription ||
-      _locationController.text != _initialLocation ||
-      _whyController.text != _initialWhy ||
-      _titleController.text != _initialTitle ||
-      _objectiveController.text != _initialObjective ||
-      _stepsController.text != _initialSteps ||
-      _notesController.text != _initialNotes ||
-      _durationController.text != _initialDuration ||
-      _dateText != _initialDateText ||
-      _timePolicy != _initialPolicy ||
-      _hourController.text != _initialHour ||
-      _minuteController.text != _initialMinute ||
-      _verificationPolicy != _initialVerificationPolicy ||
-      _criteriaController.text != _initialCriteria ||
-      _deadlineDate != _initialDeadlineDate ||
-      _deadlineHourController.text != _initialDeadlineHour ||
-      _deadlineMinuteController.text != _initialDeadlineMinute;
 
   /// 默认给到排期日结束；这里只填写可见草稿，用户仍可改日期和钟面时间。
   void _setDefaultEvidenceDeadline() {
@@ -310,7 +237,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
 
   @override
   void dispose() {
-    // Flutter 永久移除此 State 时调用；释放控制器的监听等资源。
     // 关闭确认框不会销毁创建页，也不会执行这里。
     _formScroll.dispose();
     _titleController.dispose();
@@ -329,13 +255,11 @@ class _MissionFormPageState extends State<MissionFormPage> {
     super.dispose();
   }
 
-  // 点击按钮后读取输入，再等待业务层的三表事务；不在 build 中发起保存。
   Future<void> _save() async {
     if (_isSaving || _isCreated || _isClosing) return;
     FocusScope.of(context).unfocus();
     final title = _titleController.text.trim();
     final date = _dateText;
-    // 输入框给出字符串；转换失败（包括空值、超出整数范围）返回 null。
     final minutes = int.tryParse(_durationController.text.trim());
     if (minutes == null || minutes <= 0) {
       setState(() {
@@ -343,7 +267,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
       });
       return;
     }
-    // 立即锁定表单，再进入异步等待，重复点击不会重复提交。
     setState(() {
       _isSaving = true;
       _errorText = null;
@@ -379,10 +302,8 @@ class _MissionFormPageState extends State<MissionFormPage> {
           throw ArgumentError('所选开始时间在排期时区不存在，请重新填写');
         }
         fixedStartAt = localStart.toUtc();
-        // 表单只开放时、分。钟面值与日期未变时，保留原绝对时刻的秒/毫秒，
-        // 避免单纯改名称也意外制造一个排期版本。
         final oldStart = widget.original?.schedule.fixedStartAt;
-        if (oldStart != null && _dateText == _initialDateText) {
+        if (oldStart != null && _dateText == _initial.dateText) {
           final oldLocal = tz.TZDateTime.from(
             oldStart,
             tz.getLocation(_timeZone),
@@ -392,8 +313,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
           }
         }
       }
-      // widget 保存页面配置，其中的业务对象由今天页传入。
-      // 按本页模式选择创建或编辑；await 成功返回才代表事务已完成。
       final evidenceDeadlineAt = _readEvidenceDeadline();
       final criteria = _criteriaController.text.trim();
       if (_verificationPolicy == VerificationPolicy.requiredEvidence &&
@@ -433,27 +352,10 @@ class _MissionFormPageState extends State<MissionFormPage> {
       } else {
         await widget.missionService.edit(
           original: original,
-          title: title,
-          objective: _objectiveController.text,
-          content: ExecutionPlanContent(
-            steps: _planSteps(),
-            notes: _notesController.text.trim().isEmpty
-                ? null
-                : _notesController.text.trim(),
+          input: _buildEditInput(
+            fixedStartAt: fixedStartAt,
+            evidenceDeadlineAt: evidenceDeadlineAt,
           ),
-          scheduledDate: date,
-          plannedDurationMinutes: minutes,
-          timePolicy: _timePolicy,
-          fixedStartAt: fixedStartAt,
-          verificationPolicy: _verificationPolicy,
-          verificationCriteria: verificationCriteria,
-          evidenceDeadlineAt: evidenceDeadlineAt,
-          ownership: _ownership,
-          description: _descriptionController.text,
-          why: _whyController.text,
-          updateContext: true,
-          location: _locationController.text,
-          updateLocation: true,
         );
       }
       if (!mounted) return;
@@ -471,14 +373,12 @@ class _MissionFormPageState extends State<MissionFormPage> {
         _errorText = error.message;
       });
     } on ArgumentError catch (error) {
-      // 业务校验失败：显示原因，不清空控制器中的任何输入。
       if (!mounted) return;
       setState(() {
         _pendingCreation = null; // 明确的业务拒绝没有写入，可以修改归属或其他输入后重新保存。
         _errorText = error.message.toString();
       });
     } catch (error, stackTrace) {
-      // 技术细节留在开发日志中，用户只看到可恢复的失败提示。
       debugPrint('保存任务失败：$error\n$stackTrace');
       if (!mounted) return;
       setState(() {
@@ -543,10 +443,8 @@ class _MissionFormPageState extends State<MissionFormPage> {
       _objectiveController.clear();
       _stepsController.clear();
       _notesController.clear();
-      _initialSteps = _initialNotes = '';
       _descriptionController.clear();
       _locationController.clear();
-      _initialLocation = '';
       _whyController.clear();
       _durationController.clear();
       _hourController.clear();
@@ -558,16 +456,8 @@ class _MissionFormPageState extends State<MissionFormPage> {
       _verificationPolicy = VerificationPolicy.optionalEvidence;
       _deadlineDate = null;
       _errorText = null;
-      // 保留正在安排的日期与归属。它们是新草稿初值，直接返回无需再确认。
-      _initialDateText = _dateText;
-      _initialOwnership = _ownership;
-      _initialTitle = _initialObjective = _initialDescription = _initialWhy =
-          '';
-      _initialDuration = _initialHour = _initialMinute = _initialCriteria = '';
-      _initialDeadlineHour = _initialDeadlineMinute = '';
-      _initialPolicy = _timePolicy;
-      _initialVerificationPolicy = _verificationPolicy;
-      _initialDeadlineDate = null;
+      // 保留正在安排的日期与归属，作为新草稿初值并重置快照。
+      _initial = _snapshot();
     });
     if (_formScroll.hasClients) _formScroll.jumpTo(0);
   }
@@ -605,15 +495,99 @@ class _MissionFormPageState extends State<MissionFormPage> {
     }
     final oldDeadline = widget.original?.schedule.evidenceDeadlineAt;
     if (oldDeadline != null &&
-        _deadlineDate == _initialDeadlineDate &&
-        _deadlineHourController.text == _initialDeadlineHour &&
-        _deadlineMinuteController.text == _initialDeadlineMinute) {
+        _deadlineDate == _initial.deadlineDate &&
+        _deadlineHourController.text == _initial.deadlineHour &&
+        _deadlineMinuteController.text == _initial.deadlineMinute) {
       return oldDeadline; // 未改截止时保留原秒/毫秒，避免无意新增排期版本。
     }
     return local.toUtc();
   }
 
-  // 表单放进右栏后，切换/清空前由右栏导航先问这里；
+  /// 依据当前草稿与原始快照构造三态编辑请求；未变化的可空字段用 KeepValue，避免无谓写入。
+  MissionEditInput _buildEditInput({
+    required DateTime? fixedStartAt,
+    required DateTime? evidenceDeadlineAt,
+  }) {
+    final policyChanged = _verificationPolicy != _initial.verificationPolicy;
+    final deadlineChanged =
+        _deadlineDate != _initial.deadlineDate ||
+        _deadlineHourController.text != _initial.deadlineHour ||
+        _deadlineMinuteController.text != _initial.deadlineMinute;
+    // 策略与截止都未变时保留原策略与截止；否则按三态写入本次草稿。
+    final VerificationPolicy? policy =
+        !policyChanged && !deadlineChanged ? null : _verificationPolicy;
+    final EditValue<DateTime> deadlineValue = policy == null
+        ? const KeepValue<DateTime>()
+        : _verificationPolicy == VerificationPolicy.requiredEvidence
+        ? SetValue<DateTime>(evidenceDeadlineAt!)
+        : const ClearValue<DateTime>();
+    final EditValue<String> criteriaValue = _verificationPolicy ==
+            VerificationPolicy.selfReport
+        ? const ClearValue<String>()
+        : _textEditValue(_criteriaController.text, _initial.criteria);
+    final contentChanged =
+        _stepsController.text != _initial.steps ||
+        _notesController.text != _initial.notes;
+    return MissionEditInput(
+      title: _titleController.text.trim(),
+      objective: _objectiveController.text,
+      scheduledDate: _dateText,
+      plannedDurationMinutes: int.parse(_durationController.text.trim()),
+      timePolicy: _timePolicy,
+      fixedStartAt: _timePolicy == TimePolicy.fixed ? fixedStartAt : null,
+      content: contentChanged
+          ? ExecutionPlanContent(
+              steps: _planSteps(),
+              notes: _notesController.text.trim().isEmpty
+                  ? null
+                  : _notesController.text.trim(),
+            )
+          : null,
+      verificationPolicy: policy,
+      verificationCriteria: criteriaValue,
+      ownership: _ownership == _initial.ownership
+          ? const KeepValue<MissionOwnership>()
+          : SetValue<MissionOwnership>(_ownership),
+      description: _textEditValue(
+        _descriptionController.text,
+        _initial.description,
+      ),
+      location: _textEditValue(_locationController.text, _initial.location),
+      why: _textEditValue(_whyController.text, _initial.why),
+      evidenceDeadlineAt: deadlineValue,
+    );
+  }
+
+  EditValue<String> _textEditValue(String current, String initial) {
+    if (current == initial) return const KeepValue<String>();
+    if (current.trim().isEmpty) return const ClearValue<String>();
+    return SetValue<String>(current);
+  }
+
+  /// 采集当前草稿为一份快照，用于与原始快照比较是否有未保存改动。
+  _MissionFormSnapshot _snapshot() => _MissionFormSnapshot([
+    _titleController.text,
+    _objectiveController.text,
+    _stepsController.text,
+    _notesController.text,
+    _descriptionController.text,
+    _locationController.text,
+    _whyController.text,
+    _durationController.text,
+    _dateText,
+    _timePolicy,
+    _hourController.text,
+    _minuteController.text,
+    _verificationPolicy,
+    _criteriaController.text,
+    _deadlineDate,
+    _deadlineHourController.text,
+    _deadlineMinuteController.text,
+    _ownership,
+  ]);
+
+  bool get _hasChanges => _pendingCreation != null || _snapshot() != _initial;
+
   // 与顶部返回、系统返回共用同一套未保存确认，不允许绕过。
   @override
   void didChangeDependencies() {
@@ -652,7 +626,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
     }
   }
 
-  // 顶部返回与系统返回共用此方法。Future<void> 表示异步结束后不提供结果值。
   Future<void> _requestClose() async {
     // 保存期间不离开，确认框已打开时也不重复弹框。
     if (_isSaving || _isClosing) return;
@@ -660,24 +633,40 @@ class _MissionFormPageState extends State<MissionFormPage> {
       Navigator.of(context).pop(_createdAny ? true : null);
       return;
     }
-    // context 表示当前组件在树中的位置；查找所在焦点区域并取消焦点以收起键盘。
     FocusScope.of(context).unfocus();
-    // 只读取文字判断是否有输入，不保存任务。|| 表示任一条件成立即可。
     // 日期默认就有内容，因此与初始值比较；只修改或清空日期也需要确认丢弃。
     if (_hasChanges) {
-      // 公共框只返回选择；是否关闭表单仍由本页判断。
       final discard = await _confirmDiscard();
-      // await 期间页面可能被移除；mounted 表示 State 是否仍挂在组件树上。
-      // 仅在页面仍存在且明确选择 true 时继续，false 保留输入。
       if (!mounted || discard != true) return;
     }
 
-    // 没有输入会跳过上面的判断，因此在最终使用 context 前再检查一次。
     if (!mounted) return;
 
-    // pop 移除导航栈顶部的创建页，显示原来的今天页；此处不写数据库。
     Navigator.of(context).pop(_createdAny ? true : null);
   }
+
+  Widget _field(
+    Key key,
+    String label,
+    TextEditingController controller,
+    String hint, {
+    int minLines = 1,
+    int maxLines = 5,
+    bool emphasized = false,
+    ValueChanged<String>? onChanged,
+  }) => MissionInputLabel(
+    label: label,
+    child: TextField(
+      key: key,
+      controller: controller,
+      enabled: _canEdit,
+      minLines: minLines,
+      maxLines: maxLines,
+      onChanged: onChanged,
+      style: emphasized ? Theme.of(context).textTheme.bodyLarge : null,
+      decoration: missionInputDecoration(context, hint: hint),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -695,7 +684,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
         await _requestClose();
       },
       child: CallbackShortcuts(
-        // 桌面键盘（Phase 4）：Esc 与顶部返回同一关闭守卫；Ctrl+Enter 保存。
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): _requestClose,
           const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
@@ -719,8 +707,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
                     AppLayout.formMaxWidth,
                   ),
                 ),
-                // 本页只有少量固定输入区，整体滚动保留所有输入组件。
-                // 展开日历或滚到材料设置后，标题等离屏字段仍保持同一编辑状态。
                 child: SingleChildScrollView(
                   controller: _formScroll,
                   keyboardDismissBehavior:
@@ -748,10 +734,32 @@ class _MissionFormPageState extends State<MissionFormPage> {
                                 _errorText = null;
                               }),
                             ),
-                            _MissionFormFields(
-                              titleController: _titleController,
-                              enabled: _canEdit,
+                            MissionInputLabel(
+                              label: '任务名称',
+                              child: SizedBox(
+                                height: missionInputHeight(context),
+                                child: TextField(
+                                  key: const ValueKey('mission-title'),
+                                  expands: true,
+                                  minLines: null,
+                                  maxLines: null,
+                                  textAlignVertical: TextAlignVertical.center,
+                                  keyboardType: TextInputType.text,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.singleLineFormatter,
+                                  ],
+                                  controller: _titleController,
+                                  enabled: _canEdit,
+                                  style: Theme.of(context).textTheme.bodyLarge,
+                                  textInputAction: TextInputAction.next,
+                                  decoration: missionInputDecoration(
+                                    context,
+                                    hint: '例如：阅读 Flutter',
+                                  ),
+                                ),
+                              ),
                             ),
+                            const SizedBox(height: AppMetrics.sectionGap),
                             MissionInputLabel(
                               label: '地点（可选）',
                               child: TextField(
@@ -780,7 +788,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
                                 if (changed &&
                                     _verificationPolicy ==
                                         VerificationPolicy.requiredEvidence) {
-                                  // 改排期日时，按新日期重设并展示截止；保存后才形成新排期版本。
                                   _setDefaultEvidenceDeadline();
                                 }
                                 _errorText = null;
@@ -853,89 +860,46 @@ class _MissionFormPageState extends State<MissionFormPage> {
                                       '来自任务：${widget.retrySource!.mission.title}\n保存后创建新的尝试，原记录保持不变。',
                                     ),
                                   ),
-                                MissionInputLabel(
-                                  label: '具体目标',
-                                  child: TextField(
-                                    key: const Key('mission-objective'),
-                                    controller: _objectiveController,
-                                    enabled: _canEdit,
-                                    minLines: 1,
-                                    maxLines: 4,
-                                    onChanged: (_) => _objectiveEdited = true,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodyLarge,
-                                    decoration: missionInputDecoration(
-                                      context,
-                                      hint: '默认使用任务名称，可以单独修改',
-                                    ),
-                                  ),
+                                _field(
+                                  const Key('mission-objective'),
+                                  '具体目标',
+                                  _objectiveController,
+                                  '默认使用任务名称，可以单独修改',
+                                  maxLines: 4,
+                                  emphasized: true,
+                                  onChanged: (_) => _objectiveEdited = true,
                                 ),
                                 const SizedBox(height: AppMetrics.spaceXl),
-                                MissionInputLabel(
-                                  label: '执行步骤',
-                                  child: TextField(
-                                    key: const Key('mission-steps'),
-                                    controller: _stepsController,
-                                    enabled: _canEdit,
-                                    minLines: 2,
-                                    maxLines: 8,
-                                    decoration: missionInputDecoration(
-                                      context,
-                                      hint: '每行一步，可留空',
-                                    ),
-                                  ),
+                                _field(
+                                  const Key('mission-steps'),
+                                  '执行步骤',
+                                  _stepsController,
+                                  '每行一步，可留空',
+                                  minLines: 2,
+                                  maxLines: 8,
                                 ),
                                 const SizedBox(height: AppMetrics.spaceXl),
-                                MissionInputLabel(
-                                  label: '方案备注',
-                                  child: TextField(
-                                    key: const Key('mission-notes'),
-                                    controller: _notesController,
-                                    enabled: _canEdit,
-                                    minLines: 1,
-                                    maxLines: 5,
-                                    decoration: missionInputDecoration(
-                                      context,
-                                      hint: '补充执行时需要注意的事项',
-                                    ),
-                                  ),
+                                _field(
+                                  const Key('mission-notes'),
+                                  '方案备注',
+                                  _notesController,
+                                  '补充执行时需要注意的事项',
                                 ),
                                 const SizedBox(height: AppMetrics.spaceXl),
-                                MissionInputLabel(
-                                  label: '任务说明',
-                                  child: TextField(
-                                    key: const Key('mission-description'),
-                                    controller: _descriptionController,
-                                    enabled: _canEdit,
-                                    minLines: 1,
-                                    maxLines: 5,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodyLarge,
-                                    decoration: missionInputDecoration(
-                                      context,
-                                      hint: '补充本次行动的范围',
-                                    ),
-                                  ),
+                                _field(
+                                  const Key('mission-description'),
+                                  '任务说明',
+                                  _descriptionController,
+                                  '补充本次行动的范围',
+                                  emphasized: true,
                                 ),
                                 const SizedBox(height: AppMetrics.spaceXl),
-                                MissionInputLabel(
-                                  label: '为什么做',
-                                  child: TextField(
-                                    key: const Key('mission-why'),
-                                    controller: _whyController,
-                                    enabled: _canEdit,
-                                    minLines: 1,
-                                    maxLines: 5,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodyLarge,
-                                    decoration: missionInputDecoration(
-                                      context,
-                                      hint: '这次行动对你有什么意义',
-                                    ),
-                                  ),
+                                _field(
+                                  const Key('mission-why'),
+                                  '为什么做',
+                                  _whyController,
+                                  '这次行动对你有什么意义',
+                                  emphasized: true,
                                 ),
                                 const SizedBox(height: AppMetrics.sectionGap),
                               ],
@@ -949,7 +913,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
               ),
             ),
           ),
-          // 主操作独立于滚动内容；键盘出现时跟随 Scaffold 上移，内容仍可滚动。
           bottomNavigationBar: SafeArea(
             top: false,
             child: PageFooterBar(
@@ -1004,39 +967,35 @@ class _MissionFormPageState extends State<MissionFormPage> {
   }
 }
 
-/// 任务名称输入；草稿控制器由表单持有，其余方案字段在表单的折叠区组装。
-class _MissionFormFields extends StatelessWidget {
-  const _MissionFormFields({
-    required this.titleController,
-    required this.enabled,
-  });
-  final TextEditingController titleController;
-  final bool enabled;
+class _MissionFormSnapshot {
+  const _MissionFormSnapshot(this.values);
+
+  final List<Object?> values;
+
+  String get title => values[0] as String;
+  String get objective => values[1] as String;
+  String get steps => values[2] as String;
+  String get notes => values[3] as String;
+  String get description => values[4] as String;
+  String get location => values[5] as String;
+  String get why => values[6] as String;
+  String get duration => values[7] as String;
+  String get dateText => values[8] as String;
+  TimePolicy get timePolicy => values[9] as TimePolicy;
+  String get hour => values[10] as String;
+  String get minute => values[11] as String;
+  VerificationPolicy get verificationPolicy =>
+      values[12] as VerificationPolicy;
+  String get criteria => values[13] as String;
+  DateTime? get deadlineDate => values[14] as DateTime?;
+  String get deadlineHour => values[15] as String;
+  String get deadlineMinute => values[16] as String;
+  MissionOwnership get ownership => values[17] as MissionOwnership;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: AppMetrics.sectionGap),
-    child: _titleField(context),
-  );
-  Widget _titleField(BuildContext context) {
-    return MissionInputLabel(
-      label: '任务名称',
-      child: SizedBox(
-        height: missionInputHeight(context),
-        child: TextField(
-          key: const ValueKey('mission-title'),
-          expands: true,
-          minLines: null,
-          maxLines: null,
-          textAlignVertical: TextAlignVertical.center,
-          keyboardType: TextInputType.text,
-          inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
-          controller: titleController,
-          enabled: enabled,
-          style: Theme.of(context).textTheme.bodyLarge,
-          textInputAction: TextInputAction.next,
-          decoration: missionInputDecoration(context, hint: '例如：阅读 Flutter'),
-        ),
-      ),
-    );
-  }
+  bool operator ==(Object other) =>
+      other is _MissionFormSnapshot && listEquals(values, other.values);
+
+  @override
+  int get hashCode => Object.hashAll(values);
 }

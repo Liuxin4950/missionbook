@@ -33,7 +33,6 @@ import '../widgets/app_common_widgets.dart';
 import '../widgets/detail_pane.dart';
 import '../motion/app_motion_widgets.dart';
 
-/// 管理顶层导航入口，并保留各页状态、转交共享业务对象。
 class AppShell extends StatefulWidget {
   const AppShell({
     super.key,
@@ -50,7 +49,6 @@ class AppShell extends StatefulWidget {
     this.proactiveOpenRequests = const Stream.empty(),
     this.clock = DateTime.now,
   });
-  // App 传入共享任务服务，本层转交给今天、历史及当前任务栏。
   final MissionService missionService;
   final GoalService goalService; // 由 App 装配并转交给目标页面。
   final BackupExporter backupService;
@@ -64,10 +62,8 @@ class AppShell extends StatefulWidget {
   final ReleaseChecker? releaseChecker;
   final MissionSyncService? missionSync;
 
-  /// 系统通知/冷启动点击转来的主动待办 ID；由 App 装配层提供并缓冲冷启动请求。
   final Stream<String> proactiveOpenRequests;
 
-  /// 今天页使用的日期时钟；测试传入固定时刻，避免随运行日期改变查询。
   final DateTime Function() clock;
 
   @override
@@ -80,11 +76,9 @@ class _AppShellState extends State<AppShell> {
   static const _overlayChannel = MethodChannel(
     'mission_book/assistant_overlay',
   );
-  // 索引
   int _selectedIndex = 0;
   final _visitedPages = <int>{0};
 
-  // 右栏导航控制器：外壳常驻持有。宽屏并排、窄屏全屏接管都是同一个栈，
   // 窗口缩放只换显示位置，不重建页面（草稿、返回链都留在栈里）。
   final _detailPane = DetailPaneController();
   final _pageStackKey = GlobalKey();
@@ -94,16 +88,27 @@ class _AppShellState extends State<AppShell> {
   bool _selectingPage = false;
   int _todayWidgetEntry = 0;
 
-  // 原生悬浮语音面板「打开语音设置」交给外壳的一次性路由值：
-  // 与 Kotlin 侧 AssistantOverlayVoiceActivity.ROUTE_VOICE_SETTINGS 同一语义。
   static const _voiceSettingsRoute = 'voiceSettings';
-  // 现有助手设置页里的「语音输入」行。设置页没有分段/锚点入参，
-  // 因此只按它自己的分组滚动定位，不新建页面、不复制设置 UI。
-  static const _voiceSettingsRowKey = Key('assistant-speech-settings-entry');
-  bool _openingVoiceSettings = false;
 
   bool get _openSubpagesInPane =>
       MotionSettingsScope.maybeOf(context)?.settings.openSubpagesInPane ?? true;
+
+  void _message(String text) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(text)));
+
+  /// 原生入口只在移动端存在：其它平台静默跳过，只有真正的读取失败才提示。
+  Future<void> _platformRead(Future<void> Function() read, String failure) async {
+    try {
+      await read();
+    } on MissingPluginException {
+      // 当前平台没有对应的原生入口。
+    } on PlatformException {
+      if (mounted) _message(failure);
+    } on StateError {
+      if (mounted) _message(failure);
+    }
+  }
 
   @override
   void initState() {
@@ -132,7 +137,6 @@ class _AppShellState extends State<AppShell> {
     if (call.method == 'pendingAssistantRoute') await _consumeAssistantRoute();
   }
 
-  /// 系统通知点击统一从外壳进入，避免各入口各自复制打开与提示逻辑。
   Future<void> _openProactiveInbox(String raw) async {
     final assistant = widget.assistant;
     if (!mounted || assistant == null) return;
@@ -153,22 +157,20 @@ class _AppShellState extends State<AppShell> {
           }
         }
       } catch (_) {
-        // 回退普通 inboxId。
+        // 非 JSON 载荷按纯 inboxId 处理。
       }
     }
     if (actionId == 'proactive_apply') {
       final result = await assistant.applyProactivePlanInPlace(inboxId);
       if (mounted && result.message != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(result.message!)));
+        _message(result.message!);
       }
       return;
     }
     if (actionId == 'proactive_undo') {
       final msg = await assistant.undoProactiveAutoApply(inboxId);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        _message(msg);
       }
       return;
     }
@@ -190,239 +192,125 @@ class _AppShellState extends State<AppShell> {
     await openProactiveInboxUi(context, inboxId);
   }
 
-  Future<void> _consumePendingAssistantOpen() async {
-    try {
-      final pending = await _overlayChannel.invokeMethod<bool>(
-        'consumePendingOpen',
-      );
-      if (pending == true && mounted) {
-        final id = await _overlayChannel.invokeMethod<String>(
-          'consumeAssistantSession',
+  Future<void> _consumePendingAssistantOpen() => _platformRead(() async {
+    final pending = await _overlayChannel.invokeMethod<bool>('consumePendingOpen');
+    if (pending != true || !mounted) return;
+    final id = await _overlayChannel.invokeMethod<String>(
+      'consumeAssistantSession',
+    );
+    if (!mounted) return;
+    if (id != null && widget.assistant != null) {
+      await widget.assistant!.initialize();
+      if (!mounted) return;
+      await widget.assistant!.openConversation(id);
+    }
+    if (!mounted) return;
+    final entry = _assistantEntry.currentState;
+    if (entry != null && ModalRoute.of(context)?.isCurrent == true) {
+      await entry.openGlobalAssistant();
+    } else {
+      await widget.assistant?.prepareExternalEntry();
+      if (mounted) await showAssistantConversation(context);
+    }
+  }, '当前会话正在运行，或提醒已删除');
+
+  Future<void> _consumeAssistantMission() => _platformRead(() async {
+    final id = await _overlayChannel.invokeMethod<String>('consumePendingMission');
+    if (!mounted || id == null) return;
+    await _openExternalMission(id);
+  }, '无法打开任务，请从日程重新查看');
+
+  Future<void> _consumeWidgetOpen() => _platformRead(() async {
+    final entry = await _overlayChannel.invokeMapMethod<String, String?>(
+      'consumeWidgetOpen',
+    );
+    if (!mounted || entry == null) return;
+    if (entry['route'] == 'usage') {
+      final usage = widget.usage;
+      if (usage != null) {
+        await _detailPane.openFromWorkspace<void>(
+          DetailPaneEntry(
+            '屏幕使用',
+            (_) => AppUsagePage(service: usage, clock: widget.clock),
+          ),
+          openInPane: _openSubpagesInPane,
         );
-        if (!mounted) return;
-        if (id != null && widget.assistant != null) {
-          await widget.assistant!.initialize();
-          if (!mounted) return;
-          await widget.assistant!.openConversation(id);
-        }
-        if (!mounted) return;
-        final entry = _assistantEntry.currentState;
-        if (entry != null && ModalRoute.of(context)?.isCurrent == true) {
-          await entry.openGlobalAssistant();
-        } else {
-          await widget.assistant?.prepareExternalEntry();
-          if (mounted) await showAssistantConversation(context);
-        }
       }
-    } on PlatformException {
-      // 桌面和 Web 没有 Android 悬浮入口。
-    } on MissingPluginException {
-      // 桌面和 Web 没有 Android 悬浮入口。
-    } on StateError {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('当前会话正在运行，或提醒已删除')));
-      }
+      return;
     }
-  }
-
-  Future<void> _consumeAssistantMission() async {
-    try {
-      final id = await _overlayChannel.invokeMethod<String>(
-        'consumePendingMission',
-      );
-      if (!mounted || id == null) return;
+    final id = entry['missionId'];
+    if (id != null) {
       await _openExternalMission(id);
-    } on MissingPluginException {
-      // 当前平台没有 Android 悬浮入口。
-    } on PlatformException {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法打开任务，请从日程重新查看')));
-      }
+    } else if (await _detailPane.clear() && mounted) {
+      _assistantEntry.currentState?.resetContext();
+      setState(() {
+        _selectedIndex = 0;
+        _todayWidgetEntry++;
+      });
     }
-  }
+  }, '无法打开桌面任务，请从日程重新查看');
 
-  Future<void> _consumeWidgetOpen() async {
-    try {
-      final entry = await _overlayChannel.invokeMapMethod<String, String?>(
-        'consumeWidgetOpen',
-      );
-      if (!mounted || entry == null) return;
-      if (entry['route'] == 'usage') {
-        final usage = widget.usage;
-        if (usage != null) {
-          await _detailPane.openFromWorkspace<void>(
-            DetailPaneEntry(
-              '屏幕使用',
-              (_) => AppUsagePage(service: usage, clock: widget.clock),
-            ),
-            openInPane: _openSubpagesInPane,
-          );
-        }
-        return;
-      }
-      final id = entry['missionId'];
-      if (id != null) {
-        await _openExternalMission(id);
-      } else if (await _detailPane.clear() && mounted) {
-        _assistantEntry.currentState?.resetContext();
-        setState(() {
-          _selectedIndex = 0;
-          _todayWidgetEntry++;
-        });
-      }
-    } on MissingPluginException {
-      // 非 Android 平台没有小组件入口。
-    } on PlatformException {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法打开桌面任务，请从日程重新查看')));
-      }
-    }
-  }
-
-  Future<void> _consumeAssistantRecord() async {
+  Future<void> _consumeAssistantRecord() {
     final bridge = widget.assistantWorkspace;
-    if (bridge == null) return;
-    try {
+    if (bridge == null) return Future<void>.value();
+    return _platformRead(() async {
       final id = await _overlayChannel.invokeMethod<String>(
         'consumeAssistantRecord',
       );
       if (!mounted || id == null) return;
       final draft = bridge.takeRecord(id);
       if (draft == null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('这张截图已失效')));
+        _message('这张截图已失效');
         return;
       }
       await _detailPane.openFromWorkspace<void>(
         DetailPaneEntry(
           '新建记录',
-          (_) => RecordEditor(
-            initialImage: draft.bytes,
-            missionId: draft.missionId,
-          ),
+          (_) => RecordEditor(initialImage: draft.bytes, missionId: draft.missionId),
         ),
         openInPane: _openSubpagesInPane,
       );
-    } on PlatformException {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法打开记录草稿')));
-      }
-    } on MissingPluginException {
-      // 当前设备没有悬浮记录入口。
-    }
+    }, '无法打开记录草稿');
   }
 
-  /// 一次性消费原生「打开语音设置」路由（冷启动拉取与热启动推送共用）。
-  ///
-  /// 没有待消费路由时直接结束，这是常态而不是失败；只有真正拿到路由却
-  /// 打不开（未知路由、未装配助手、导航异常）才提示，并保留当前页面。
-  Future<void> _consumeAssistantRoute() async {
-    try {
-      final entry = await _overlayChannel.invokeMapMethod<String, String?>(
-        'consumeAssistantRoute',
-      );
-      final route = entry?['route'];
-      if (!mounted || route == null) return;
-      if (route != _voiceSettingsRoute) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法识别该助手入口，请从助手设置进入')));
-        return;
-      }
-      await _openAssistantVoiceSettings();
-    } on MissingPluginException {
-      // 桌面和 Web 没有 Android 悬浮语音入口。
-    } on PlatformException {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法打开语音设置，请从助手设置进入')));
-      }
+  Future<void> _consumeAssistantRoute() => _platformRead(() async {
+    final entry = await _overlayChannel.invokeMapMethod<String, String?>(
+      'consumeAssistantRoute',
+    );
+    final route = entry?['route'];
+    if (!mounted || route == null) return;
+    if (route != _voiceSettingsRoute) {
+      _message('无法识别该助手入口，请从助手设置进入');
+      return;
     }
-  }
+    await _openAssistantVoiceSettings();
+  }, '无法打开语音设置，请从助手设置进入');
 
-  /// 在完整路由上打开现有助手设置页，并定位到它的「语音输入」分组。
-  ///
-  /// 用根 Navigator 而不是右栏，任意页面（含助手会话不可见时）都能打开，
-  /// 返回后仍停在原页面与原右栏栈；不新建设置页、不新建路由体系。
   Future<void> _openAssistantVoiceSettings() async {
     final controller = widget.assistant;
     if (controller == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('当前未装配助手，无法打开语音设置')));
+      _message('当前未装配助手，无法打开语音设置');
       return;
     }
-    if (_openingVoiceSettings) return;
-    _openingVoiceSettings = true;
-    final pageKey = GlobalKey();
     try {
-      final opened = _detailPane.openFromWorkspace<void>(
+      await _detailPane.openFromWorkspace<void>(
         DetailPaneEntry(
           '助手设置',
           (_) => AssistantSettingsPage(
-            key: pageKey,
             controller: controller,
             development: AssistantScope.maybeOf(context)?.development,
+            initialSection: AssistantSettingsSection.speech,
           ),
         ),
         replace: DetailPaneReplace.all,
         openInPane: _openSubpagesInPane,
       );
-      // 设置页先读本机配置再建表单，等它挂载后按首帧位置滚动一次。
-      unawaited(_revealVoiceSettingsRow(pageKey));
-      await opened;
     } catch (error, stack) {
       debugPrint('打开语音设置失败：$error\n$stack');
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法打开语音设置，请从助手设置进入')));
+        _message('无法打开语音设置，请从助手设置进入');
       }
-    } finally {
-      _openingVoiceSettings = false;
     }
-  }
-
-  /// 把现有设置页里的「语音输入」行滚入视野。
-  ///
-  /// 行要等设置加载完成才建出来，所以这里有限次等待；超时就停在设置页顶部，
-  /// 用户仍可自行滚动。用户已返回时立即结束，不在后台继续操作。
-  Future<void> _revealVoiceSettingsRow(GlobalKey pageKey) async {
-    for (var attempt = 0; attempt < 40; attempt++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      if (!mounted) return;
-      final page = pageKey.currentContext;
-      if (page == null) return;
-      final row = _findElementByKey(page as Element, _voiceSettingsRowKey);
-      if (row == null) continue;
-      await Scrollable.ensureVisible(
-        row,
-        alignment: 0.12,
-        duration: AppMotion.resolve(context, AppMotion.standard),
-        curve: AppMotion.curve,
-      );
-      return;
-    }
-  }
-
-  /// 在已挂载的子树上按键找元素：只用于设置页内部的滚动定位。
-  static Element? _findElementByKey(Element root, Key key) {
-    if (root.widget.key == key) return root;
-    Element? found;
-    root.visitChildren((child) {
-      found ??= _findElementByKey(child, key);
-    });
-    return found;
   }
 
   @override
@@ -438,7 +326,6 @@ class _AppShellState extends State<AppShell> {
     _uiActions = widget.notifications?.uiActions.listen((_) {
       _drainNotificationUi();
     });
-    // 冷启动意图等宿主 Navigator 挂载后再交付，不依赖450ms启动页的快慢。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _drainNotificationUi();
     });
@@ -447,12 +334,9 @@ class _AppShellState extends State<AppShell> {
   void _drainNotificationUi() {
     final notifications = widget.notifications;
     final actions = notifications?.takePendingUiActions() ?? [];
-    // 队列溢出后只提示一次：标志在读取时清除，后续刷新不会重复弹出。
     final overflowNotice = notifications?.consumeUiQueueOverflowNotice();
     if (overflowNotice != null && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(overflowNotice)));
+      _message(overflowNotice);
     }
     for (final action in actions) {
       unawaited(_handleNotificationUi(action));
@@ -473,20 +357,15 @@ class _AppShellState extends State<AppShell> {
         return;
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(action.message ?? '任务已有新进展，请刷新后重试')),
-      );
+      _message(action.message ?? '任务已有新进展，请刷新后重试');
     } catch (error, stack) {
       debugPrint('通知动作处理失败：$error\n$stack');
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('任务读取失败，请刷新后重试')));
+        _message('任务读取失败，请刷新后重试');
       }
     }
   }
 
-  // 路由变更方法
   Future<void> _selectPage(int index) async {
     if (_selectingPage || index == _selectedIndex) return;
     _selectingPage = true;
@@ -510,9 +389,7 @@ class _AppShellState extends State<AppShell> {
     final detail = await widget.missionService.findDetail(missionId: id);
     if (!mounted) return;
     if (detail == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('任务已不存在')));
+      _message('任务已不存在');
       return;
     }
     final executing = const {
@@ -549,10 +426,8 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  // 主要渲染内容
   @override
   Widget build(BuildContext context) {
-    // 通过 widget 读取 App 传入的服务引用；重建页面时不重新创建服务。
     final pages = <Widget>[
       if (_visitedPages.contains(0))
         TodayPage(
@@ -617,32 +492,30 @@ class _AppShellState extends State<AppShell> {
       child: pageBody,
     );
     final compact = AppLayout.windowClassOf(context) == WindowClass.compact;
-    // 右栏栈变化（打开/返回）会改变接管状态，这里需要跟着重建。
     return DetailPaneScope(
       controller: _detailPane,
       child: ListenableBuilder(
         listenable: _detailPane,
         builder: (context, _) {
           final paneFullScreen = _detailPane.isPaneFullScreen;
-          // 让位判断在构建外壳前就要有结论：页面正文的 TickerMode 依赖它。
-          // 侧栏只在隐藏页面上暂停动画，外壳操作（助手入口菜单收尾）继续走完。
           final windowWidth = MediaQuery.sizeOf(context).width;
-          final shellRailWidth = compact
-              ? 0.0
-              : AppLayout.railWidthForWindow(windowWidth);
-          final shellContentWidth = math.max(0.0, windowWidth - shellRailWidth);
-          final shellCanSplit = AppLayout.canSplitPane(shellContentWidth);
           final shellSplit =
-              _detailPane.hasContent && shellCanSplit && !paneFullScreen;
+              _detailPane.hasContent &&
+              !paneFullScreen &&
+              AppLayout.canSplitPane(
+                math.max(
+                  0.0,
+                  windowWidth -
+                      (compact ? 0.0 : AppLayout.railWidthForWindow(windowWidth)),
+                ),
+              );
           final shellPaused = _detailPane.hasContent && !shellSplit;
           final pageBodyPaused = TickerMode(enabled: !shellPaused, child: body);
-          // 手机形态：底部胶囊导航（现行稿）；宽屏形态在下方改为左侧导航栏。
           final shell = compact
               ? Scaffold(
                   key: const Key('nav-capsule'),
                   extendBody: true,
                   body: pageBodyPaused,
-                  // 右栏全屏接管时底部导航跟着下场：子页不复制底部导航。
                   bottomNavigationBar: _detailPane.hasContent && paneFullScreen
                       ? null
                       : Column(
@@ -683,7 +556,6 @@ class _AppShellState extends State<AppShell> {
           return LayoutBuilder(
             builder: (context, constraints) {
               final width = constraints.maxWidth;
-              // 侧栏占位与助手顶栏共用同一换算：常规 89、扩展 177（含 1dp 边线）。
               final railWidth = compact
                   ? 0.0
                   : AppLayout.railWidthForWindow(width);
@@ -702,7 +574,6 @@ class _AppShellState extends State<AppShell> {
                 workspaceWidth = split.workspaceWidth;
                 paneWidth = split.rightPaneWidth;
               } else if (_detailPane.hasContent) {
-                // 内容区不足或用户选择全屏时，右栏接管整个窗口。
                 paneWidth = width;
                 workspaceWidth = width;
               } else {
@@ -712,8 +583,6 @@ class _AppShellState extends State<AppShell> {
               final workspaceHidden = _detailPane.hasContent && split == null;
               final paneHidden = false;
               final showDoor = split != null;
-              // 键盘只在这里缩一次：两栏、橱窗门和右栏一同止于可用内容底部，
-              // 子树自己的 Scaffold 不再重复扣减，避免门铺到键盘下面。
               final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
               return _PaneLayoutGuard(
                 controller: _detailPane,
@@ -740,8 +609,6 @@ class _AppShellState extends State<AppShell> {
                               offstage: workspaceHidden,
                               child: ExcludeFocus(
                                 excluding: workspaceHidden,
-                                // 页面正文的 TickerMode 在 shell 内单独关闭；
-                                // 外壳（侧栏助手入口）保留一次动画收尾的机会。
                                 child: shell,
                               ),
                             ),
@@ -778,7 +645,6 @@ class _AppShellState extends State<AppShell> {
                               top: 0,
                               bottom: 0,
                               width: AppLayout.splitDoorWidth,
-                              // 从内容安全区顶接到底，键盘出现时止于可用内容底部。
                               child: SafeArea(
                                 left: false,
                                 right: false,
@@ -803,8 +669,6 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  // 平板保留紧凑侧栏，足够宽时才把图标与文字并排。
-  // 语义与底部胶囊完全一致（标签/按钮/选中态），读屏行为不分平台。
   static const _railDestinations =
       <({String label, IconData icon, IconData selected})>[
         (label: '今天', icon: Icons.home_outlined, selected: Icons.home_rounded),
@@ -817,11 +681,8 @@ class _AppShellState extends State<AppShell> {
         (label: '我的', icon: Icons.person_outline, selected: Icons.person),
       ];
 
-  /// 四个目的地的稳定 Key：选中底色按真实项边界移动，不再按 1/4 估算。
   final _railItemKeys = List.generate(4, (_) => GlobalKey());
 
-  /// 宽 rail 的标签槽：四项共用同一槽宽，按最宽标签（选中字重）实测。
-  /// 容器放不下时返回 vertical，让图文改为上下、文字可两行。
   ({double labelSlot, bool vertical}) _railLabelGeometry(
     BuildContext context,
     double itemWidth,
@@ -888,7 +749,6 @@ class _AppShellState extends State<AppShell> {
                           child: SizedBox(
                             width: double.infinity,
                             child: Align(
-                              // 品牌字标随侧栏中线对齐，不随宽度变化偏左。
                               alignment: Alignment.center,
                               child: expanded
                                   ? Text(
@@ -944,7 +804,6 @@ class _AppShellState extends State<AppShell> {
                               horizontal: AppMetrics.spaceLg,
                             ),
                             child: Align(
-                              // 展开与收起都以导航栏中线对齐，圆形入口不随宽度变化偏左。
                               alignment: Alignment.center,
                               child: AssistantLauncher(
                                 key: _assistantEntry,
@@ -964,7 +823,6 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  // 导航仍由 _selectedIndex 控制；这里只将标准横条改成当前稿的白色胶囊。
   Widget _buildNavigationBar() {
     final margin = AppLayout.horizontalPadding(context);
     return SafeArea(
@@ -1030,44 +888,27 @@ class _AppShellState extends State<AppShell> {
                         ),
                         Row(
                           children: [
-                            _navigationItem(
-                              0,
-                              '今天',
-                              Icons.home_outlined,
-                              Icons.home_rounded,
-                              inCapsule: true,
-                            ),
-                            _navigationItem(
-                              1,
-                              '目标',
-                              Icons.track_changes_outlined,
-                              Icons.track_changes,
-                              inCapsule: true,
-                            ),
-                            if (widget.assistant != null)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppMetrics.spaceSm,
+                            for (var index = 0;
+                                index < _railDestinations.length;
+                                index++) ...[
+                              if (index == 2 && widget.assistant != null)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppMetrics.spaceSm,
+                                  ),
+                                  child: AssistantLauncher(
+                                    key: _assistantEntry,
+                                    size: launcherSize,
+                                  ),
                                 ),
-                                child: AssistantLauncher(
-                                  key: _assistantEntry,
-                                  size: launcherSize,
-                                ),
+                              _navigationItem(
+                                index,
+                                _railDestinations[index].label,
+                                _railDestinations[index].icon,
+                                _railDestinations[index].selected,
+                                inCapsule: true,
                               ),
-                            _navigationItem(
-                              2,
-                              '历史',
-                              Icons.schedule_outlined,
-                              Icons.schedule,
-                              inCapsule: true,
-                            ),
-                            _navigationItem(
-                              3,
-                              '我的',
-                              Icons.person_outline,
-                              Icons.person,
-                              inCapsule: true,
-                            ),
+                            ],
                           ],
                         ),
                       ],
@@ -1096,8 +937,6 @@ class _AppShellState extends State<AppShell> {
     ),
   );
 
-  // 四个目的地共用同一排版与语义外壳；点击仍交给 _selectPage 切换 IndexedStack。
-  // inCapsule：胶囊导航里横向铺满一格；extended：侧栏加宽条（图标+文字并排）。
   Widget _navigationItem(
     int index,
     String label,
@@ -1113,7 +952,6 @@ class _AppShellState extends State<AppShell> {
         ? context.appColors.primary
         : context.appColors.textSecondary;
 
-    // 触屏和读屏都调用同一个入口，使用当前导航项的 index 切换页面。
     void selectPage() {
       _selectPage(index);
     }
@@ -1160,7 +998,6 @@ class _AppShellState extends State<AppShell> {
         softWrap: true,
       ),
     );
-    // 侧栏项：图文组在整项中线居中；宽 rail 的标签在自身等宽槽里居中。
     final content = inCapsule
         ? (extended
               ? Row(
@@ -1233,7 +1070,6 @@ class _AppShellState extends State<AppShell> {
         key: ValueKey('navigation-item-$index'),
         semanticsLabel: label,
         selected: selected,
-        // 选中底色由下方移动指示层绘制；交互表面只负责悬停和聚焦反馈。
         selectedColor: Colors.transparent,
         baseColor: Colors.transparent,
         onTap: selectPage,
@@ -1250,10 +1086,6 @@ class _AppShellState extends State<AppShell> {
   }
 }
 
-/// 侧栏选中底色：测量真实目的项的矩形，按该项边界移动。
-///
-/// 四项高度会随系统字号变化，因此不再用 1/4 估算；短窗口滚动时，
-/// 指示层与列表在同一滚动容器内一起移动。
 class _RailSelectionIndicator extends StatefulWidget {
   const _RailSelectionIndicator({
     required this.selectedIndex,
@@ -1277,14 +1109,11 @@ class _RailSelectionIndicatorState extends State<_RailSelectionIndicator> {
   @override
   void didUpdateWidget(covariant _RailSelectionIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 目的项换了：用上一帧布局立即瞄准新项，动画从本次构建就开始，
-    // 不会先停在旧位置一帧；布局本身变化时再由帧末测量校正。
     final rect = _measureNow();
     if (rect != null) _selectionRect = rect;
     if (oldWidget.selectedIndex != widget.selectedIndex) _scheduleMeasure();
   }
 
-  /// 读取选中项当前渲染盒相对指示层的矩形；尚未布局时返回 null。
   Rect? _measureNow() {
     final box =
         widget.itemKeys[widget.selectedIndex].currentContext?.findRenderObject()
@@ -1297,7 +1126,6 @@ class _RailSelectionIndicatorState extends State<_RailSelectionIndicator> {
     return box.localToGlobal(Offset.zero, ancestor: self) & box.size;
   }
 
-  /// 布局完成后测量选中项；只有矩形真的变化才重建，避免逐帧 setState。
   void _scheduleMeasure() {
     if (_measureScheduled) return;
     _measureScheduled = true;
@@ -1319,7 +1147,6 @@ class _RailSelectionIndicatorState extends State<_RailSelectionIndicator> {
       children: [
         if (rect != null)
           AnimatedPositioned(
-            // 策略变化时重置纯视觉指示器，进行中的动画直接到位。
             key: ValueKey(duration),
             duration: duration,
             curve: AppMotion.curve,
@@ -1337,7 +1164,6 @@ class _RailSelectionIndicatorState extends State<_RailSelectionIndicator> {
   }
 }
 
-/// 主导航移动的选中底色，形状与所在导航的按钮一致。
 Widget _railSelectionSurface(BuildContext context, {bool pill = false}) =>
     DecoratedBox(
       key: const Key('navigation-selection-surface'),
@@ -1352,7 +1178,6 @@ Widget _railSelectionSurface(BuildContext context, {bool pill = false}) =>
       child: const SizedBox.expand(),
     );
 
-/// 分屏布局守卫：窗口宽度或实际可见栈顶变化时丢弃拖动预览，保留提交比例。
 class _PaneLayoutGuard extends StatefulWidget {
   const _PaneLayoutGuard({
     required this.controller,
@@ -1381,7 +1206,6 @@ class _PaneLayoutGuardState extends State<_PaneLayoutGuard> {
         oldWidget.hasContent == widget.hasContent) {
       return;
     }
-    // 只在帧末丢弃预览：不在 build 里写控制器，也不把旧几何带进下一帧。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) widget.controller.cancelPaneResize();
     });

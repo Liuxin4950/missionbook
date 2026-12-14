@@ -1,4 +1,4 @@
-import 'package:mission_book/domain/entities/execution_entities.dart';
+
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'dart:async';
 
@@ -23,29 +23,52 @@ class EditingRepository extends PendingRepository {
   final objectives = <String>[];
   final locations = <String?>[];
   final locationUpdates = <bool>[];
+  final evidenceDeadlines = <DateTime?>[];
+  final policies = <VerificationPolicy>[];
+  final notes = <String?>[];
   Completer<void> saving = Completer<void>();
   @override
   Future<void> edit({
     required MissionDetail original,
-    required String title,
-    required String objective,
-    required MissionScheduleRevision schedule,
-    ExecutionPlanContent? content,
-    VerificationPolicy? verificationPolicy,
-    String? verificationCriteria,
-    MissionOwnership? ownership,
-    String? description,
-    String? why,
-    bool updateContext = false,
-    String? location,
-    bool updateLocation = false,
-    String? operationId,
+    required MissionEditInput input,
   }) {
-    locations.add(location);
-    locationUpdates.add(updateLocation);
+    // 与真实仓储一致：截止按三态解析，策略为 null 时沿用原策略。
+    final deadline = switch (input.evidenceDeadlineAt) {
+      KeepValue<DateTime>() => original.schedule.evidenceDeadlineAt,
+      ClearValue<DateTime>() => null,
+      SetValue<DateTime>(:final value) => value.toUtc(),
+    };
+    final policy =
+        input.verificationPolicy ?? original.mission.verificationPolicy;
+    final schedule = MissionScheduleRevision(
+      id: 'test-schedule-${edits.length}',
+      missionId: original.mission.id,
+      revisionNumber: original.schedule.revisionNumber + 1,
+      scheduledDate: input.scheduledDate,
+      timeZone: original.schedule.timeZone,
+      plannedDurationMinutes: input.plannedDurationMinutes,
+      timePolicy: input.timePolicy,
+      fixedStartAt: input.fixedStartAt?.toUtc(),
+      evidenceDeadlineAt: deadline,
+      changedAt: DateTime.now().toUtc(),
+    );
+    final locationValue = input.location;
+    locations.add(
+      locationValue is SetValue<String> ? locationValue.value : null,
+    );
+    locationUpdates.add(
+      locationValue is SetValue<String> || locationValue is ClearValue<String>,
+    );
     edits.add(schedule);
-    titles.add(title);
-    objectives.add(objective);
+    titles.add(input.title);
+    objectives.add(input.objective);
+    evidenceDeadlines.add(deadline);
+    policies.add(policy);
+    notes.add(
+      input.content == null
+          ? original.executionPlan.notes
+          : input.content!.notes,
+    );
     return saving.future;
   }
 }
@@ -182,6 +205,55 @@ void main() {
     await tester.pump();
     expect(repository.edits.single.timeZone, 'America/Los_Angeles');
     expect(repository.edits.single.fixedStartAt, start);
+    repository.saving.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('只改标题不改变备注/材料截止', (tester) async {
+    final repository = EditingRepository();
+    final detail = exampleDetail(full: true);
+    await openEditor(tester, repository, detail: detail);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('mission-title')),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await enter(tester, 'mission-title', '只改标题');
+    await tester.tap(find.text('保存修改'));
+    await tester.pump();
+    expect(
+      repository.edits.single.evidenceDeadlineAt,
+      detail.schedule.evidenceDeadlineAt,
+    );
+    expect(
+      repository.evidenceDeadlines.single,
+      detail.schedule.evidenceDeadlineAt,
+    );
+    expect(repository.policies.single, detail.mission.verificationPolicy);
+    expect(repository.notes.single, detail.executionPlan.notes);
+    repository.saving.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('required→optional 清空截止', (tester) async {
+    final repository = EditingRepository();
+    final detail = exampleDetail(full: true);
+    await openEditor(tester, repository, detail: detail);
+    final optionalOption = find.byKey(
+      const ValueKey('mission-evidence-policy-optionalEvidence'),
+    );
+    await tester.scrollUntilVisible(
+      optionalOption,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(optionalOption);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存修改'));
+    await tester.pump();
+    expect(repository.edits.single.evidenceDeadlineAt, isNull);
+    expect(repository.evidenceDeadlines.single, isNull);
+    expect(repository.policies.single, VerificationPolicy.optionalEvidence);
     repository.saving.complete();
     await tester.pumpAndSettle();
   });

@@ -94,7 +94,9 @@ class ProactiveOrchestrator {
     final now = _now();
     await _store.recoverGenerating(now: now);
     await _store.expireDue(now: now);
-    _missionSubscription = _missions.changes.listen((_) => _scheduleReconcile());
+    _missionSubscription = _missions.changes.listen(
+      (_) => _scheduleReconcile(),
+    );
     _goalSubscription = _goals.changes.listen((_) => _scheduleReconcile());
     _consumeTimer = Timer.periodic(_consumeInterval, (_) => unawaited(kick()));
     _maintenanceTimer = Timer.periodic(

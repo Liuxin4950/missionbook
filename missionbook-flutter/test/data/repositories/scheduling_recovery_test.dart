@@ -117,33 +117,32 @@ void main() {
 
   test('编辑版本时间取事务时钟，旧提案时间和回拨不使已提交版本倒退', () async {
     final original = await create('编辑时间', start);
-    final proposal = MissionScheduleRevision(
-      id: 'rescheduled',
-      missionId: original.mission.id,
-      revisionNumber: 2,
-      scheduledDate: original.schedule.scheduledDate,
-      timeZone: original.schedule.timeZone,
-      plannedDurationMinutes: 45,
-      timePolicy: TimePolicy.fixed,
-      fixedStartAt: start,
-      changedAt: now,
-    );
     now = now.add(const Duration(minutes: 5));
     final repository = DriftMissionRepository(db, clock: () => now);
     await repository.edit(
       original: original,
-      title: '事务时钟',
-      objective: original.executionPlan.objective,
-      schedule: proposal,
+      input: MissionEditInput(
+        title: '事务时钟',
+        objective: original.executionPlan.objective,
+        scheduledDate: original.schedule.scheduledDate,
+        plannedDurationMinutes: 45,
+        timePolicy: TimePolicy.fixed,
+        fixedStartAt: start,
+      ),
     );
     final edited = await read(original.mission.id);
     expect(edited.mission.updatedAt, now);
     now = now.subtract(const Duration(minutes: 20));
     await repository.edit(
       original: edited,
-      title: '回拨后编辑',
-      objective: edited.executionPlan.objective,
-      schedule: edited.schedule,
+      input: MissionEditInput(
+        title: '回拨后编辑',
+        objective: edited.executionPlan.objective,
+        scheduledDate: edited.schedule.scheduledDate,
+        plannedDurationMinutes: edited.schedule.plannedDurationMinutes,
+        timePolicy: edited.schedule.timePolicy,
+        fixedStartAt: edited.schedule.fixedStartAt,
+      ),
     );
     expect(
       (await read(original.mission.id)).mission.updatedAt,

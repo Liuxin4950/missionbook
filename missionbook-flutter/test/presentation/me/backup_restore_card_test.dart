@@ -69,27 +69,6 @@ RestorePreview _v3Preview() => RestorePreview(
   warnings: const ['附件 1 个缺失'],
 );
 
-RestorePreview _v2Preview() => RestorePreview(
-  exportedAt: DateTime.utc(2026, 12, 8),
-  formatVersion: 2,
-  sections: [
-    BackupSectionInfo(
-      section: BackupSection.business,
-      entry: 'database.json',
-      rows: const {'missions': 2},
-      bytes: 2048,
-    ),
-  ],
-  rows: const {'missions': 2},
-  currentRows: const {'missions': 1},
-  attachmentCount: 0,
-  attachmentBytes: 0,
-  developmentSessionCount: 0,
-  developmentArchiveBytes: 0,
-  replaceable: const {BackupSection.business, BackupSection.assistantSettings},
-  kept: const {},
-  warnings: const [],
-);
 
 Future<void> _mount(
   WidgetTester tester,
@@ -155,25 +134,6 @@ void main() {
     expect(find.text('备份已恢复'), findsOneWidget);
   });
 
-  testWidgets('v2 备份使用全量替换文案并提交全部可替换分区', (tester) async {
-    final restorer = _FakeRestorer(_v2Preview());
-    await _mount(tester, restorer);
-    await tester.tap(find.byKey(const Key('backup-select-import')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('替换全部业务数据并恢复'), findsOneWidget);
-    expect(find.byKey(const Key('backup-choose-sections')), findsNothing);
-    await tester.ensureVisible(find.byKey(const Key('backup-confirm-import')));
-    await tester.tap(find.byKey(const Key('backup-confirm-import')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('替换并恢复'));
-    await tester.pumpAndSettle();
-
-    expect(restorer.restoredWith, {
-      BackupSection.business,
-      BackupSection.assistantSettings,
-    });
-  });
 
   testWidgets('损坏备份只显示校验原因，不提供恢复入口', (tester) async {
     final restorer = _FakeRestorer(

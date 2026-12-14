@@ -17,6 +17,7 @@ class BatchSelector extends FileSelectorPlatform {
 void main() {
   final selector = BatchSelector();
   late FileSelectorPlatform original;
+  final picker = createAssistantAttachmentPicker();
   setUp(() {
     original = FileSelectorPlatform.instance;
     FileSelectorPlatform.instance = selector;
@@ -31,10 +32,10 @@ void main() {
         path: '$i.txt',
       ),
     );
-    final files = await pickAssistantAttachments(image: false);
+    final files = await picker.pickAttachments(image: false);
     expect(files.map((file) => file.name), List.generate(6, (i) => '$i.txt'));
     selector.files = [];
-    expect(await pickAssistantAttachments(image: true), isEmpty);
+    expect(await picker.pickAttachments(image: true), isEmpty);
   });
 
   test('批量超过剩余名额时拒绝整批', () async {
@@ -43,7 +44,7 @@ void main() {
       (i) => XFile.fromData(Uint8List.fromList([65]), path: '$i.txt'),
     );
     await expectLater(
-      pickAssistantAttachments(image: false, maxCount: 3),
+      picker.pickAttachments(image: false, maxCount: 3),
       throwsFormatException,
     );
   });

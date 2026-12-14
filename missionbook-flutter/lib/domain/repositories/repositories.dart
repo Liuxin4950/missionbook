@@ -244,22 +244,10 @@ abstract interface class MissionRepository
   /// 固定身份的动作意图；取得写权限后重读、校验并原子追加必要事实。
   Future<ExecutionEvent> execute(ExecutionCommand command);
 
-  /// 在同一事务中重读并检查可编辑性、旧快照，再更新任务信息与排期。
+  /// 在同一事务中重读并检查可编辑性、旧快照，再按 [MissionEditInput] 更新任务、方案与排期。
   Future<void> edit({
     required MissionDetail original,
-    required String title,
-    required String objective,
-    required MissionScheduleRevision schedule,
-    ExecutionPlanContent? content,
-    VerificationPolicy? verificationPolicy,
-    String? verificationCriteria,
-    MissionOwnership? ownership,
-    String? description,
-    String? why,
-    bool updateContext = false,
-    String? location,
-    bool updateLocation = false,
-    String? operationId,
+    required MissionEditInput input,
   });
 
   /// 在写事务中重读任务并取消，只修改 cancelledAt 和 updatedAt。

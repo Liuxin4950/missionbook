@@ -134,20 +134,34 @@ class _MissionScheduling {
             );
           } else if (item.isUpdate) {
             final original = item.original!;
-            await _repository.edit(
+            await _repository._commands.editWithSchedule(
               original: original,
-              title: item.updatedTitle ?? original.mission.title,
-              objective:
-                  item.updatedObjective ?? original.executionPlan.objective,
+              input: MissionEditInput(
+                title: item.updatedTitle ?? original.mission.title,
+                objective:
+                    item.updatedObjective ?? original.executionPlan.objective,
+                scheduledDate: item.schedule.scheduledDate,
+                plannedDurationMinutes:
+                    item.schedule.plannedDurationMinutes,
+                timePolicy: item.schedule.timePolicy,
+                fixedStartAt: item.schedule.fixedStartAt,
+                content: item.updatedContent,
+              ),
               schedule: item.schedule,
-              content: item.updatedContent,
             );
           } else {
             final original = item.original!;
-            await _repository.edit(
+            await _repository._commands.editWithSchedule(
               original: original,
-              title: original.mission.title,
-              objective: original.executionPlan.objective,
+              input: MissionEditInput(
+                title: original.mission.title,
+                objective: original.executionPlan.objective,
+                scheduledDate: item.schedule.scheduledDate,
+                plannedDurationMinutes:
+                    item.schedule.plannedDurationMinutes,
+                timePolicy: item.schedule.timePolicy,
+                fixedStartAt: item.schedule.fixedStartAt,
+              ),
               schedule: item.schedule,
             );
           }

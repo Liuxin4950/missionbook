@@ -1,0 +1,73 @@
+// 将此文件放在 today_page_test.dart 旁执行。用现有的页面装配和可控仓储。
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mission_book/presentation/today/today_page.dart';
+import 'today_page_test.dart' show ControlledQueryRepository, example, testApp;
+
+class _OneDeadline extends ControlledQueryRepository {
+  int checks = 0;
+  @override
+  Future<int> reconcileEvidenceDeadlines() async => ++checks == 1 ? 1 : 0;
+}
+
+void main() {
+  testWidgets('同日自选任务从 51 项缩至 3 项，已展开的第二页仍应显示剩余任务', (tester) async {
+    final repo = ControlledQueryRepository();
+    await tester.pumpWidget(testApp(repo));
+    repo.requests.single.complete([
+      for (var i = 1; i <= 51; i++)
+        example('任务${i.toString().padLeft(2, '0')}'),
+    ]);
+    await tester.pumpAndSettle();
+    for (final button in [
+      find.byKey(const Key('flexible-missions-toggle')),
+      find.text('下一页自选任务'),
+    ]) {
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('任务51'), findsOneWidget);
+    expect(find.text('任务01'), findsNothing);
+    tester
+        .widget<TodayPage>(find.byType(TodayPage))
+        .missionService
+        .refreshAfterExternalCommit();
+    await tester.pump();
+    expect(repo.requests, hasLength(2));
+    repo.requests.last.complete([
+      example('任务01'),
+      example('任务02'),
+      example('任务03'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('任务51'), findsNothing);
+    expect(find.text('下一页自选任务'), findsNothing);
+    expect(find.text('上一页自选任务'), findsNothing);
+    expect(
+      [
+        for (final title in ['任务01', '任务02', '任务03'])
+          find.text(title).evaluate().length,
+      ],
+      [1, 1, 1],
+      reason: '刷新后的三项任务各应可见一次',
+    );
+  });
+
+  testWidgets('首次补算有一次变更，无外部提交时只发起一次当日读取', (tester) async {
+    final repo = _OneDeadline();
+    await tester.pumpWidget(testApp(repo));
+    await tester.pump();
+    for (final request in repo.requests.toList()) {
+      request.complete([example('完成补算')]);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('完成补算'), findsOneWidget);
+    expect(
+      repo.requests,
+      hasLength(1),
+      reason: '补算 ${repo.checks} 次，读取日期 ${repo.dates}',
+    );
+  });
+}

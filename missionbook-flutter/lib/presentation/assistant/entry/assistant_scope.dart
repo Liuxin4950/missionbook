@@ -35,7 +35,6 @@ class AssistantScope extends InheritedWidget {
 
   final AssistantController controller;
 
-  /// 应用级唯一的开发模式状态所有者；聊天页、设置页共享同一个实例。
   final DevelopmentModeController development;
   final AssistantVoiceController voice;
   final MissionService missions;
@@ -49,7 +48,9 @@ class AssistantScope extends InheritedWidget {
 
   static AssistantScope of(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<AssistantScope>();
-    if (scope == null) throw StateError('当前页面未装配助手');
+    if (scope == null) {
+      throw StateError('当前页面未装配助手');
+    }
     return scope;
   }
 
@@ -65,7 +66,6 @@ class AssistantScope extends InheritedWidget {
       goals != oldWidget.goals;
 }
 
-/// 明确意图的自动发送去重键；同一提示重复点击只发送一次。
 final _autoSendInFlight = <String>{};
 
 Future<void> openAssistant(
@@ -91,7 +91,9 @@ Future<void> openAssistant(
     } else {
       await scope.controller.openGlobalConversation();
     }
-    if (!context.mounted) return;
+    if (!context.mounted) {
+      return;
+    }
     final controller = scope.controller;
     if (prompt != null && controller.draft.trim().isEmpty) {
       controller.draft = prompt;
@@ -137,14 +139,15 @@ Future<void> openAssistant(
   }
 }
 
-/// 系统通知/冷启动进入主动待办：打开引用会话，失效或占用只给温和提示。
 Future<void> openProactiveInboxUi(
   BuildContext context,
   String inboxId, {
   String? quickReply,
 }) async {
   final scope = AssistantScope.maybeOf(context);
-  if (scope == null) return;
+  if (scope == null) {
+    return;
+  }
   final ProactiveOpenResult result;
   try {
     result = await scope.controller.openProactiveInbox(
@@ -152,24 +155,28 @@ Future<void> openProactiveInboxUi(
       quickReply: quickReply,
     );
   } catch (error) {
-    if (!context.mounted) return;
+    if (!context.mounted) {
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          userErrorMessage(error, fallback: '无法打开主动建议，请稍后重试'),
-        ),
+        content: Text(userErrorMessage(error, fallback: '无法打开主动建议，请稍后重试')),
       ),
     );
     return;
   }
-  if (!context.mounted) return;
+  if (!context.mounted) {
+    return;
+  }
   final message = result.message;
   if (message != null) {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
   }
-  if (quickReply?.trim() == '撤销本次调整') return;
+  if (quickReply?.trim() == '撤销本次调整') {
+    return;
+  }
   if (result.status == ProactiveOpenStatus.opened) {
     await showAssistantConversation(context);
   }
@@ -196,7 +203,6 @@ bool assistantConversationIsOpen(BuildContext context) {
       null;
 }
 
-/// 在统一右栏中打开助手；没有工作区外壳时回退到独立路由，便于页面预览。
 Future<void> showAssistantConversation(
   BuildContext context, {
   String? initialText,
@@ -211,7 +217,6 @@ Future<void> showAssistantConversation(
     if (existing?.route?.isActive ?? false) {
       return detailPane.reveal(assistantConversationPaneIdentity).then((_) {});
     }
-    // 保留任务/目标详情作为返回目标，同时仍经统一的右栏入口打开。
     return openDetailPane<void>(
       context,
       label: '助手会话',
@@ -228,14 +233,14 @@ Future<void> showAssistantConversation(
     ).then((_) {});
   }
 
-  // 没有 AppShell 的独立预览仍使用根 Navigator，保持原有测试和预览入口。
   final navigator = Navigator.of(context, rootNavigator: true);
   final existing = _conversationRoutes[navigator];
   if (existing != null && existing.route.isActive) {
-    // 截图返回时聊天可能被设置、预览或详情覆盖；恢复原路由及原草稿。
     var protectedEditor = false;
     navigator.popUntil((route) {
-      if (identical(route, existing.route)) return true;
+      if (identical(route, existing.route)) {
+        return true;
+      }
       if (route.popDisposition == RoutePopDisposition.doNotPop) {
         protectedEditor = true;
         return true;

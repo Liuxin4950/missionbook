@@ -8,7 +8,6 @@ import '../../../domain/entities/mission_entities.dart';
 import '../shared/mission_execution_display.dart';
 import '../../widgets/app_expansion.dart';
 
-/// 详情正文和底部操作布局；只展示页面传入的事实与操作反馈。
 class MissionDetailContent extends StatelessWidget {
   const MissionDetailContent({
     super.key,
@@ -58,7 +57,6 @@ class MissionDetailContent extends StatelessWidget {
                           ).copyWith(bottom: AppMetrics.spaceXs)
                         : AppLayout.pagePadding(context),
                     children: [
-                      // 路径名称来自详情查询；没有归属时真实显示独立任务。
                       if (detail.ownershipInfo == null)
                         Text(
                           '独立任务',
@@ -96,7 +94,6 @@ class MissionDetailContent extends StatelessWidget {
                             ),
                           ),
                         ),
-                      // 这里只展示动作提交反馈；计时、报告和结果由各自页面承担。
                       actionFeedback,
                       if (isCancelling)
                         const Padding(
@@ -202,8 +199,6 @@ class MissionDetailContent extends StatelessWidget {
                     ],
                   ),
                 ),
-                // 主按钮在滚动区外，始终可见。
-                // 小窗或大字时底栏限高并可滚动，避免挤爆正文。
                 if (footer != null)
                   ConstrainedBox(
                     constraints: BoxConstraints(
@@ -451,11 +446,9 @@ class _DetailSection extends StatelessWidget {
   }
 }
 
-// 空白可选文字也不显示空标题；! 的使用位置均已由此判断检查过非空。
 bool _hasText(String? text) => text != null && text.trim().isNotEmpty;
 
 String _localTimeLabel(DateTime instant, String timeZone) {
-  // instant 是数据库还原的 UTC 时刻；使用记录的时区，不用设备的 toLocal()。
   final local = tz.TZDateTime.from(instant, tz.getLocation(timeZone));
   String twoDigits(int value) => value.toString().padLeft(2, '0');
   return '${local.year.toString().padLeft(4, '0')}-'
@@ -463,7 +456,6 @@ String _localTimeLabel(DateTime instant, String timeZone) {
       '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
 }
 
-/// 展示排期日期、固定时刻和计划时长；只读数据，不发起查询。
 class _ScheduleCard extends StatelessWidget {
   const _ScheduleCard({required this.schedule});
 
@@ -487,8 +479,6 @@ class _ScheduleCard extends StatelessWidget {
       key: const Key('mission-schedule-card'),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // constraints 是卡内可用宽度；系统放大文字后也需要更多横向空间。
-          // 普通手机左右并排，窄屏/大字体才上下排列，不压缩字号或截掉时间。
           final textScale = MediaQuery.textScalerOf(context).scale(18) / 18;
           final stacked = constraints.maxWidth < 280 * textScale;
           final divider = ColoredBox(
@@ -513,7 +503,6 @@ class _ScheduleCard extends StatelessWidget {
             );
           }
 
-          // IntrinsicHeight 让分隔线跟随实际文字高度，卡片不设置固定高度。
           return IntrinsicHeight(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -535,7 +524,6 @@ class _ScheduleCard extends StatelessWidget {
   }
 }
 
-// 每栏接收上面根据真实排期准备的图标、标签与数值，统一文字层级。
 class _ScheduleFact extends StatelessWidget {
   const _ScheduleFact({
     required this.icon,
@@ -553,7 +541,6 @@ class _ScheduleFact extends StatelessWidget {
     final foreground = theme.colorScheme.onSecondaryContainer;
     return Row(
       children: [
-        // 图标是文字的视觉提示，不单独重复朗读。
         ExcludeSemantics(
           child: Icon(icon, size: AppMetrics.iconLg, color: foreground),
         ),
@@ -591,7 +578,6 @@ String _scheduleTimeLabel(MissionScheduleRevision schedule) {
     final minute = local.minute.toString().padLeft(2, '0');
     return '${local.month}月${local.day}日 $hour:$minute';
   }
-  // 自选日期是经过业务入口校验的 YYYY-MM-DD 日历值，不转换时区。
   final parts = schedule.scheduledDate.split('-');
   return '${int.parse(parts[1])}月${int.parse(parts[2])}日';
 }

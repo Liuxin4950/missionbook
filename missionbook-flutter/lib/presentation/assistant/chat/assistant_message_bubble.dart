@@ -15,7 +15,6 @@ class _MessageBubble extends StatelessWidget {
   });
   final AgentMessage message;
 
-  /// 所属助手页持有的图片缓存；同一页内多个气泡复用它。
   final AssistantImageCache imageCache;
   final bool isUser;
   final List<ContentBlock>? visibleContent;
@@ -24,7 +23,6 @@ class _MessageBubble extends StatelessWidget {
   final bool firstSlice;
   final bool lastSlice;
 
-  /// 尾部“更多”按钮打开消息动作；为空表示不提供。
   final VoidCallback? onShowActions;
 
   @override
@@ -50,14 +48,12 @@ class _MessageBubble extends StatelessWidget {
             children: [
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  // AI 回答按阅读区铺开；只设上限会让短段落把整块回复收窄。
                   minWidth: isUser ? 0 : constraints.maxWidth,
                   maxWidth: isUser
                       ? (constraints.maxWidth * .88).clamp(0, 620)
                       : constraints.maxWidth,
                 ),
                 child: CustomPaint(
-                  // 切片回复只在整条首尾描边，中间接缝不画线。
                   foregroundPainter: isUser
                       ? null
                       : _BubbleBorderPainter(
@@ -80,7 +76,6 @@ class _MessageBubble extends StatelessWidget {
                       ),
                     ),
                     child: Padding(
-                      // 气泡内边距随比例收紧或放宽；消息阅读宽度上限不缩放。
                       padding: EdgeInsets.fromLTRB(
                         AppMetrics.spaceLg * factor,
                         (firstSlice ? AppMetrics.spaceMd : AppMetrics.spaceSm) *
@@ -197,7 +192,6 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
-/// 气泡描边：整条回复只在首片画上边、末片画下边，左右始终描边。
 class _BubbleBorderPainter extends CustomPainter {
   const _BubbleBorderPainter({
     required this.color,
@@ -278,7 +272,9 @@ class _CopyReplyButton extends StatelessWidget {
       } catch (_) {
         feedback = '复制失败，请重试';
       }
-      if (!context.mounted) return;
+      if (!context.mounted) {
+        return;
+      }
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(feedback)));
@@ -316,10 +312,11 @@ class _MessageImageState extends State<_MessageImage> {
     }
   }
 
-  /// 命中缓存直接装配；未命中先返回让首帧显示占位，后台解码完成后重建。
   void _load() {
     final url = widget.block.url;
-    if (!url.startsWith('data:image')) return;
+    if (!url.startsWith('data:image')) {
+      return;
+    }
     final request = ++_request;
     final cached = widget.cache.lookup(url);
     if (cached != null) {
@@ -327,7 +324,9 @@ class _MessageImageState extends State<_MessageImage> {
       return;
     }
     widget.cache.resolve(url).then((image) {
-      if (!mounted || request != _request) return;
+      if (!mounted || request != _request) {
+        return;
+      }
       setState(() {
         _image = image;
         _failed = image == null;
@@ -341,7 +340,9 @@ class _MessageImageState extends State<_MessageImage> {
     if (block.url.startsWith('data:image')) {
       final image = _image;
       if (image == null) {
-        if (_failed) return const Text('图片无法解码');
+        if (_failed) {
+          return const Text('图片无法解码');
+        }
         return const SizedBox(
           width: 240,
           height: 120,
@@ -396,7 +397,6 @@ class _MessageImageState extends State<_MessageImage> {
         child: Image.network(
           block.url,
           width: 240,
-          // 显示宽度 240，按 2x 密度缓存解码，避免远端大图按原尺寸解码。
           cacheWidth: 480,
           fit: BoxFit.contain,
           loadingBuilder: (context, child, progress) => progress == null
@@ -426,13 +426,11 @@ class _MessageImageState extends State<_MessageImage> {
   }
 }
 
-/// 会话列表的一项：内容在进入可视范围时才构建。
 class _ConversationEntry {
   const _ConversationEntry({required this.builder, this.tightJoin = false});
 
   final WidgetBuilder builder;
 
-  /// 与上一项之间不留间距，用于同一条回复的切片接缝。
   final bool tightJoin;
 }
 
@@ -461,7 +459,6 @@ class _AssistantTurn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 始终保留同一层级；实时请求完成后不会卸载用户展开的过程子树。
     final attempts = controller.interruptedAttempts
         .where((attempt) => attempt.userMessageId == userMessageId)
         .toList();

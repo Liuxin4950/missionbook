@@ -12,7 +12,6 @@ import '../../widgets/app_chrome.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_sheets.dart';
 
-/// `+` 菜单动作，复刻原版 DSH 网页端的「添加 + 指令」分组。
 enum DevelopmentPlusAction {
   camera,
   image,
@@ -28,7 +27,6 @@ enum DevelopmentPlusAction {
   workbench,
 }
 
-/// 输入区正上方悬浮卡片共用容器，风格对齐 `ChatModelControl` 浮层。
 class _ComposerPopoverCard extends StatelessWidget {
   const _ComposerPopoverCard({
     super.key,
@@ -42,10 +40,6 @@ class _ComposerPopoverCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appColors = context.appColors;
-    final effectiveMaxHeight = math.min(
-      maxHeight,
-      MediaQuery.sizeOf(context).height * 0.45,
-    );
     return Material(
       color: appColors.card,
       surfaceTintColor: Colors.transparent,
@@ -57,7 +51,12 @@ class _ComposerPopoverCard extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: effectiveMaxHeight),
+        constraints: BoxConstraints(
+          maxHeight: math.min(
+            maxHeight,
+            MediaQuery.sizeOf(context).height * 0.45,
+          ),
+        ),
         child: Padding(
           padding: const EdgeInsets.all(AppMetrics.spaceSm),
           child: child,
@@ -67,7 +66,17 @@ class _ComposerPopoverCard extends StatelessWidget {
   }
 }
 
-/// `+` 弹出面板：添加（图片、文件、引用、目标、计划、反馈）与指令（压缩、权限、模型、导出、工作台）。
+Widget _popoverHeader(BuildContext context, String title) => Padding(
+  padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+  child: Text(
+    title,
+    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: context.appColors.textSecondary,
+      fontWeight: FontWeight.w600,
+    ),
+  ),
+);
+
 class DevelopmentPlusPanel extends StatelessWidget {
   const DevelopmentPlusPanel({
     super.key,
@@ -93,93 +102,77 @@ class DevelopmentPlusPanel extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final colors = context.appColors;
 
-    Widget groupHeader(String title) => Padding(
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-      child: Text(
-        title,
-        style: text.labelSmall?.copyWith(
-          color: colors.textSecondary,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-
-    Widget row({
-      required DevelopmentPlusAction action,
-      required IconData icon,
-      required String title,
+    Widget row(
+      DevelopmentPlusAction action,
+      IconData icon,
+      String title, {
       String? alias,
       String? description,
       bool enabled = true,
       bool active = false,
-    }) => AppInteractiveSurface(
-      key: Key('development-plus-${action.name}'),
-      selected: active,
-      enabled: enabled,
-      borderRadius: AppMetrics.radiusMd,
-      minHeight: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      onTap: enabled
-          ? () {
-              onClose();
-              onSelect(action);
-            }
-          : null,
-      child: Row(
-        children: [
-          Icon(
-            icon,
-            size: AppMetrics.iconSm,
-            color: !enabled
-                ? colors.onDisabled
-                : active
-                ? colors.primary
-                : colors.textPrimary,
-          ),
-          const SizedBox(width: AppMetrics.spaceSm),
-          Text(
-            title,
-            style: text.bodyMedium?.copyWith(
-              color: !enabled
-                  ? colors.onDisabled
-                  : active
-                  ? colors.primary
-                  : colors.textPrimary,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            ),
-          ),
-          if (alias != null) ...[
-            const SizedBox(width: AppMetrics.spaceXs),
+    }) {
+      final color = !enabled
+          ? colors.onDisabled
+          : active
+          ? colors.primary
+          : colors.textPrimary;
+      return AppInteractiveSurface(
+        key: Key('development-plus-${action.name}'),
+        selected: active,
+        enabled: enabled,
+        borderRadius: AppMetrics.radiusMd,
+        minHeight: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        onTap: enabled
+            ? () {
+                onClose();
+                onSelect(action);
+              }
+            : null,
+        child: Row(
+          children: [
+            Icon(icon, size: AppMetrics.iconSm, color: color),
+            const SizedBox(width: AppMetrics.spaceSm),
             Text(
-              alias,
-              style: text.bodySmall?.copyWith(color: colors.textSecondary),
+              title,
+              style: text.bodyMedium?.copyWith(
+                color: color,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              ),
             ),
-          ],
-          const SizedBox(width: AppMetrics.spaceSm),
-          Expanded(
-            child: description == null
-                ? const SizedBox.shrink()
-                : Text(
-                    description,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: text.bodySmall?.copyWith(
-                      color: colors.textSecondary,
+            if (alias != null) ...[
+              const SizedBox(width: AppMetrics.spaceXs),
+              Text(
+                alias,
+                style: text.bodySmall?.copyWith(color: colors.textSecondary),
+              ),
+            ],
+            const SizedBox(width: AppMetrics.spaceSm),
+            Expanded(
+              child: description == null
+                  ? const SizedBox.shrink()
+                  : Text(
+                      description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: text.bodySmall?.copyWith(
+                        color: colors.textSecondary,
+                      ),
                     ),
-                  ),
-          ),
-          if (active) ...[
-            const SizedBox(width: AppMetrics.spaceXs),
-            Icon(
-              Icons.check_rounded,
-              size: AppMetrics.iconSm,
-              color: colors.primary,
             ),
+            if (active) ...[
+              const SizedBox(width: AppMetrics.spaceXs),
+              Icon(
+                Icons.check_rounded,
+                size: AppMetrics.iconSm,
+                color: colors.primary,
+              ),
+            ],
           ],
-        ],
-      ),
-    );
+        ),
+      );
+    }
 
     return _ComposerPopoverCard(
       key: const Key('development-plus-panel'),
@@ -190,93 +183,93 @@ class DevelopmentPlusPanel extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            groupHeader('添加'),
+            _popoverHeader(context, '添加'),
             if (showCamera)
               row(
-                action: DevelopmentPlusAction.camera,
-                icon: Icons.photo_camera_outlined,
-                title: '拍照',
+                DevelopmentPlusAction.camera,
+                Icons.photo_camera_outlined,
+                '拍照',
                 description: '拍摄照片发送给 DSH',
               ),
             row(
-              action: DevelopmentPlusAction.image,
-              icon: Icons.image_outlined,
-              title: '图片',
+              DevelopmentPlusAction.image,
+              Icons.image_outlined,
+              '图片',
               description: '上传图片到当前对话',
             ),
             row(
-              action: DevelopmentPlusAction.file,
-              icon: Icons.attach_file_rounded,
-              title: '文件',
+              DevelopmentPlusAction.file,
+              Icons.attach_file_rounded,
+              '文件',
               alias: 'file',
               description: '上传文件到工作区',
             ),
             row(
-              action: DevelopmentPlusAction.mention,
-              icon: Icons.alternate_email_rounded,
-              title: '引用',
+              DevelopmentPlusAction.mention,
+              Icons.alternate_email_rounded,
+              '引用',
               alias: '@',
               description: '引用项目文件或历史对话',
             ),
             row(
-              action: DevelopmentPlusAction.goal,
-              icon: Icons.flag_outlined,
-              title: '目标',
+              DevelopmentPlusAction.goal,
+              Icons.flag_outlined,
+              '目标',
               alias: 'goal',
               active: hasGoal,
               description: hasGoal ? '查看或调整长期目标' : '设置长期任务目标',
             ),
             row(
-              action: DevelopmentPlusAction.plan,
-              icon: Icons.edit_note_rounded,
-              title: '计划',
+              DevelopmentPlusAction.plan,
+              Icons.edit_note_rounded,
+              '计划',
               alias: 'plan',
               active: planModeActive,
               description: '进入或退出计划模式',
             ),
             row(
-              action: DevelopmentPlusAction.feedback,
-              icon: Icons.send_outlined,
-              title: '反馈',
+              DevelopmentPlusAction.feedback,
+              Icons.send_outlined,
+              '反馈',
               alias: 'feedback',
               description: '发送关于当前会话的反馈',
             ),
             const Divider(height: 10),
-            groupHeader('指令'),
+            _popoverHeader(context, '指令'),
             row(
-              action: DevelopmentPlusAction.compact,
-              icon: Icons.compress_rounded,
-              title: '压缩',
+              DevelopmentPlusAction.compact,
+              Icons.compress_rounded,
+              '压缩',
               alias: 'compact',
               description: '压缩以上对话内容',
             ),
             row(
-              action: DevelopmentPlusAction.permission,
-              icon: Icons.shield_outlined,
-              title: '权限',
+              DevelopmentPlusAction.permission,
+              Icons.shield_outlined,
+              '权限',
               alias: 'permission',
               description: '切换权限预设（沙箱与审批策略）',
             ),
             row(
-              action: DevelopmentPlusAction.model,
-              icon: Icons.tune_rounded,
-              title: '模型',
+              DevelopmentPlusAction.model,
+              Icons.tune_rounded,
+              '模型',
               alias: 'model',
               enabled: canChangeModel,
               description: '选择本会话使用的模型',
             ),
             row(
-              action: DevelopmentPlusAction.exportLog,
-              icon: Icons.download_rounded,
-              title: '下载日志',
+              DevelopmentPlusAction.exportLog,
+              Icons.download_rounded,
+              '下载日志',
               alias: 'export',
               enabled: canExport,
               description: '将当前会话内容导出为 ZIP',
             ),
             row(
-              action: DevelopmentPlusAction.workbench,
-              icon: Icons.widgets_outlined,
-              title: '插件与技能',
+              DevelopmentPlusAction.workbench,
+              Icons.widgets_outlined,
+              '插件与技能',
               alias: 'workbench',
               description: '查看并管理 DSH 插件与技能',
             ),
@@ -287,7 +280,6 @@ class DevelopmentPlusPanel extends StatelessWidget {
   }
 }
 
-/// `/` 斜杠命令与技能补全浮层：空查询分组展示「指令 / 技能」，有关键词时按相关性排序。
 class DevelopmentSlashPalette extends StatelessWidget {
   const DevelopmentSlashPalette({
     super.key,
@@ -345,10 +337,7 @@ class DevelopmentSlashPalette extends StatelessWidget {
                 ),
                 child: Text(
                   '技能',
-                  style: text.labelSmall?.copyWith(
-                    color: colors.primary,
-                    fontSize: 10,
-                  ),
+                  style: text.labelSmall?.copyWith(color: colors.primary),
                 ),
               ),
             ],
@@ -397,11 +386,11 @@ class DevelopmentSlashPalette extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (grouped && regular.isNotEmpty)
-                    _paletteHeader(context, '指令'),
+                    _popoverHeader(context, '指令'),
                   for (final entry in regular) row(entry.item, entry.index),
                   if (grouped && skills.isNotEmpty) ...[
                     if (regular.isNotEmpty) const Divider(height: 10),
-                    _paletteHeader(context, '技能 · Skills'),
+                    _popoverHeader(context, '技能 · Skills'),
                     for (final entry in skills) row(entry.item, entry.index),
                   ],
                 ],
@@ -409,17 +398,6 @@ class DevelopmentSlashPalette extends StatelessWidget {
             ),
     );
   }
-
-  Widget _paletteHeader(BuildContext context, String title) => Padding(
-    padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-    child: Text(
-      title,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: context.appColors.textSecondary,
-        fontWeight: FontWeight.w600,
-      ),
-    ),
-  );
 
   static IconData _commandIcon(DevelopmentSlashCommand command) {
     if (command.kind == DevelopmentSlashCommandKind.skill) {
@@ -441,7 +419,6 @@ class DevelopmentSlashPalette extends StatelessWidget {
   }
 }
 
-/// `@` 引用选择条目（文件/目录 或 历史会话/子代理）。
 sealed class DevelopmentMentionItem {
   const DevelopmentMentionItem();
 }
@@ -456,7 +433,6 @@ final class DevelopmentSessionMentionItem extends DevelopmentMentionItem {
   final SessionReferenceCandidate candidate;
 }
 
-/// `@` 文件与对话引用浮层：150ms 防抖查询，支持目录进入与键盘高亮。
 class DevelopmentMentionPicker extends StatelessWidget {
   const DevelopmentMentionPicker({
     super.key,
@@ -486,17 +462,6 @@ class DevelopmentMentionPicker extends StatelessWidget {
       for (final session in sessions) DevelopmentSessionMentionItem(session),
     ];
 
-    Widget header(String title) => Padding(
-      padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
-      child: Text(
-        title,
-        style: text.labelSmall?.copyWith(
-          color: colors.textSecondary,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-
     return _ComposerPopoverCard(
       key: const Key('development-mention-picker'),
       maxHeight: 280,
@@ -525,21 +490,52 @@ class DevelopmentMentionPicker extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (files.isNotEmpty) header('文件与目录'),
+                  if (files.isNotEmpty) _popoverHeader(context, '文件与目录'),
                   for (var i = 0; i < files.length; i++)
-                    _fileRow(
+                    _mentionRow(
                       context,
-                      files[i],
                       selected: i == highlightedIndex,
+                      icon: files[i].isDirectory
+                          ? Icons.folder_outlined
+                          : Icons.description_outlined,
+                      title: files[i].isDirectory
+                          ? '${files[i].name}/'
+                          : files[i].name,
+                      subtitle: files[i].parent.isEmpty
+                          ? null
+                          : files[i].parent,
+                      onTap: () => onSelectFile(files[i]),
+                      trailing: files[i].isDirectory
+                          ? IconButton(
+                              tooltip: '进入目录',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => onDrillDirectory(files[i]),
+                              icon: Icon(
+                                Icons.chevron_right_rounded,
+                                size: AppMetrics.iconSm,
+                                color: colors.textSecondary,
+                              ),
+                            )
+                          : null,
                     ),
                   if (sessions.isNotEmpty) ...[
                     if (files.isNotEmpty) const Divider(height: 10),
-                    header('历史对话'),
+                    _popoverHeader(context, '历史对话'),
                     for (var i = 0; i < sessions.length; i++)
-                      _sessionRow(
+                      _mentionRow(
                         context,
-                        sessions[i],
                         selected: files.length + i == highlightedIndex,
+                        icon: Icons.forum_outlined,
+                        title: sessions[i].title,
+                        onTap: () => onSelectSession(sessions[i]),
+                        trailing: sessions[i].sameWorkspace
+                            ? Text(
+                                '同工作区',
+                                style: text.bodySmall?.copyWith(
+                                  color: colors.primary,
+                                ),
+                              )
+                            : null,
                       ),
                   ],
                 ],
@@ -548,25 +544,28 @@ class DevelopmentMentionPicker extends StatelessWidget {
     );
   }
 
-  Widget _fileRow(
-    BuildContext context,
-    FileReferenceCandidate file, {
+  Widget _mentionRow(
+    BuildContext context, {
     required bool selected,
+    required IconData icon,
+    required String title,
+    required VoidCallback onTap,
+    String? subtitle,
+    Widget? trailing,
   }) {
-    final text = Theme.of(context).textTheme;
     final colors = context.appColors;
+    final text = Theme.of(context).textTheme;
+    final titleColor = selected ? colors.primary : colors.textPrimary;
     return AppInteractiveSurface(
       selected: selected,
       borderRadius: AppMetrics.radiusMd,
       minHeight: 38,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      onTap: () => onSelectFile(file),
+      onTap: onTap,
       child: Row(
         children: [
           Icon(
-            file.isDirectory
-                ? Icons.folder_outlined
-                : Icons.description_outlined,
+            icon,
             size: AppMetrics.iconSm,
             color: selected ? colors.primary : colors.textSecondary,
           ),
@@ -577,16 +576,14 @@ class DevelopmentMentionPicker extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  file.isDirectory ? '${file.name}/' : file.name,
+                  title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.bodyMedium?.copyWith(
-                    color: selected ? colors.primary : colors.textPrimary,
-                  ),
+                  style: text.bodyMedium?.copyWith(color: titleColor),
                 ),
-                if (file.parent.isNotEmpty)
+                if (subtitle != null)
                   Text(
-                    file.parent,
+                    subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: text.bodySmall?.copyWith(
@@ -596,60 +593,10 @@ class DevelopmentMentionPicker extends StatelessWidget {
               ],
             ),
           ),
-          if (file.isDirectory)
-            IconButton(
-              tooltip: '进入目录',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => onDrillDirectory(file),
-              icon: Icon(
-                Icons.chevron_right_rounded,
-                size: AppMetrics.iconSm,
-                color: colors.textSecondary,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sessionRow(
-    BuildContext context,
-    SessionReferenceCandidate session, {
-    required bool selected,
-  }) {
-    final text = Theme.of(context).textTheme;
-    final colors = context.appColors;
-    return AppInteractiveSurface(
-      selected: selected,
-      borderRadius: AppMetrics.radiusMd,
-      minHeight: 38,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      onTap: () => onSelectSession(session),
-      child: Row(
-        children: [
-          Icon(
-            Icons.forum_outlined,
-            size: AppMetrics.iconSm,
-            color: selected ? colors.primary : colors.textSecondary,
-          ),
-          const SizedBox(width: AppMetrics.spaceSm),
-          Expanded(
-            child: Text(
-              session.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: text.bodyMedium?.copyWith(
-                color: selected ? colors.primary : colors.textPrimary,
-              ),
-            ),
-          ),
-          if (session.sameWorkspace)
+          if (trailing != null)
             Padding(
               padding: const EdgeInsets.only(left: AppMetrics.spaceSm),
-              child: Text(
-                '同工作区',
-                style: text.bodySmall?.copyWith(color: colors.primary),
-              ),
+              child: trailing,
             ),
         ],
       ),
@@ -657,7 +604,6 @@ class DevelopmentMentionPicker extends StatelessWidget {
   }
 }
 
-/// 开发会话上下文与用量面板，对齐规划模式 `_AssistantContextSheet`。
 class DevelopmentContextSheet extends StatelessWidget {
   const DevelopmentContextSheet({super.key, required this.controller});
   final DevelopmentModeController controller;
@@ -789,7 +735,9 @@ class DevelopmentContextSheet extends StatelessWidget {
                           size: AppMetrics.iconSm,
                         ),
                         label: Text(
-                          controller.runningCommand ? '正在压缩…' : '压缩对话 (/compact)',
+                          controller.runningCommand
+                              ? '正在压缩…'
+                              : '压缩对话 (/compact)',
                         ),
                       ),
                       if (usage.hasTokens) ...[
@@ -838,7 +786,6 @@ class DevelopmentContextSheet extends StatelessWidget {
   );
 }
 
-/// 长期任务目标设置与操作面板（创建 / 编辑 / 暂停 / 继续 / 完成 / 清除）。
 class DevelopmentGoalSheet extends StatefulWidget {
   const DevelopmentGoalSheet({super.key, required this.controller});
   final DevelopmentModeController controller;
@@ -878,6 +825,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
     final goal = controller.transcript.goal;
     final snapshot = goal?.goal;
     final colors = context.appColors;
+    final disabled = controller.updatingGoal;
 
     return SafeArea(
       child: Padding(
@@ -928,7 +876,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                   const SizedBox(width: AppMetrics.spaceSm),
                   FilledButton(
                     key: const Key('development-goal-submit'),
-                    onPressed: controller.updatingGoal
+                    onPressed: disabled
                         ? null
                         : () {
                             final text = _objective.text.trim();
@@ -980,7 +928,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                 runSpacing: AppMetrics.spaceSm,
                 children: [
                   OutlinedButton.icon(
-                    onPressed: controller.updatingGoal
+                    onPressed: disabled
                         ? null
                         : () => setState(() {
                             _objective.text = snapshot.objective;
@@ -991,7 +939,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                   ),
                   if (snapshot.phase == GoalPhase.active)
                     OutlinedButton.icon(
-                      onPressed: controller.updatingGoal
+                      onPressed: disabled
                           ? null
                           : () => unawaited(_run(controller.pauseGoal)),
                       icon: const Icon(Icons.pause_rounded, size: 18),
@@ -1000,7 +948,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                   else if (snapshot.phase == GoalPhase.paused ||
                       snapshot.phase == GoalPhase.blocked)
                     FilledButton.tonalIcon(
-                      onPressed: controller.updatingGoal
+                      onPressed: disabled
                           ? null
                           : () => unawaited(_run(controller.resumeGoal)),
                       icon: const Icon(Icons.play_arrow_rounded, size: 18),
@@ -1008,14 +956,14 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                     ),
                   if (snapshot.phase != GoalPhase.complete)
                     FilledButton.icon(
-                      onPressed: controller.updatingGoal
+                      onPressed: disabled
                           ? null
                           : () => unawaited(_run(controller.completeGoal)),
                       icon: const Icon(Icons.check_rounded, size: 18),
                       label: const Text('完成'),
                     ),
                   TextButton.icon(
-                    onPressed: controller.updatingGoal
+                    onPressed: disabled
                         ? null
                         : () => unawaited(_run(controller.clearGoal)),
                     icon: Icon(
@@ -1023,10 +971,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                       size: 18,
                       color: colors.error,
                     ),
-                    label: Text(
-                      '清除目标',
-                      style: TextStyle(color: colors.error),
-                    ),
+                    label: Text('清除目标', style: TextStyle(color: colors.error)),
                   ),
                 ],
               ),
@@ -1045,7 +990,6 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
   };
 }
 
-/// 会话反馈弹窗，确认后提交 `/feedback <内容>`。
 Future<void> showDevelopmentFeedbackDialog(
   BuildContext context,
   DevelopmentModeController controller,
@@ -1092,16 +1036,15 @@ Future<void> showDevelopmentFeedbackDialog(
     }
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(controller.describeError(error))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(controller.describeError(error))));
     }
   } finally {
     input.dispose();
   }
 }
 
-/// 统一打开开发模式自适应弹层。
 Future<void> showDevelopmentGoalSheet(
   BuildContext context,
   DevelopmentModeController controller,

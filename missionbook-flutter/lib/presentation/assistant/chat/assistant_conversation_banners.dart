@@ -131,9 +131,11 @@ class _CredentialBanner extends StatelessWidget {
   );
 }
 
-/// 助手页内的主动待办入口；只展示 ready/seen，失败项留在任务复盘区。
 class _ProactiveInboxBanner extends StatelessWidget {
-  const _ProactiveInboxBanner({required this.controller, required this.padding});
+  const _ProactiveInboxBanner({
+    required this.controller,
+    required this.padding,
+  });
 
   final AssistantController controller;
   final double padding;
@@ -147,7 +149,9 @@ class _ProactiveInboxBanner extends StatelessWidget {
       item.id,
       quickReply: quickReply,
     );
-    if (!context.mounted) return;
+    if (!context.mounted) {
+      return;
+    }
     final message = result.message;
     if (message != null) {
       ScaffoldMessenger.of(
@@ -158,7 +162,9 @@ class _ProactiveInboxBanner extends StatelessWidget {
 
   Future<void> _apply(BuildContext context, ProactiveInboxItem item) async {
     final result = await controller.applyProactivePlanInPlace(item.id);
-    if (!context.mounted) return;
+    if (!context.mounted) {
+      return;
+    }
     final message = result.message;
     if (message != null) {
       ScaffoldMessenger.of(
@@ -178,7 +184,9 @@ class _ProactiveInboxBanner extends StatelessWidget {
                 item.status == ProactiveInboxStatus.seen)
               item,
         ];
-        if (visible.isEmpty) return const SizedBox.shrink();
+        if (visible.isEmpty) {
+          return const SizedBox.shrink();
+        }
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: padding),
           child: AssistantProactiveHintPanel(

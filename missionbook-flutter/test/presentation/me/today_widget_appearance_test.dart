@@ -12,6 +12,8 @@ import 'package:mission_book/presentation/me/widget_previews.dart';
 import 'package:mission_book/presentation/widgets/detail_pane.dart';
 
 import '../../support/me_fakes.dart';
+import '../../support/platform_ports_fakes.dart';
+import 'package:mission_book/application/platform/platform_ports.dart';
 
 const _entry = Key('settings-today-widget-entry');
 const _close = Key('today-widget-close');
@@ -287,6 +289,9 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(
+    () => PlatformPortsScope.installFallback(buildTestPlatformPorts()),
+  );
 
   group('外观模型', () {
     test('默认值与完整字段往返，未知多余字段忽略', () {

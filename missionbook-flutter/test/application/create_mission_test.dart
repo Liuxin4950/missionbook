@@ -56,19 +56,7 @@ class RecordingMissionRepository
   @override
   Future<void> edit({
     required MissionDetail original,
-    required String title,
-    required String objective,
-    required MissionScheduleRevision schedule,
-    ExecutionPlanContent? content,
-    VerificationPolicy? verificationPolicy,
-    String? verificationCriteria,
-    MissionOwnership? ownership,
-    String? description,
-    String? why,
-    bool updateContext = false,
-    String? location,
-    bool updateLocation = false,
-    String? operationId,
+    required MissionEditInput input,
   }) => throw UnsupportedError('本测试不编辑任务');
 
   @override
@@ -139,19 +127,7 @@ class FailingMissionRepository
   @override
   Future<void> edit({
     required MissionDetail original,
-    required String title,
-    required String objective,
-    required MissionScheduleRevision schedule,
-    ExecutionPlanContent? content,
-    VerificationPolicy? verificationPolicy,
-    String? verificationCriteria,
-    MissionOwnership? ownership,
-    String? description,
-    String? why,
-    bool updateContext = false,
-    String? location,
-    bool updateLocation = false,
-    String? operationId,
+    required MissionEditInput input,
   }) => throw UnsupportedError('本测试不编辑任务');
 
   @override

@@ -149,7 +149,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: pageContentMaxWidth(context, AppLayout.maxPageWidth),
+            maxWidth: pageContentMaxWidth(context, AppLayout.dashboardMaxWidth),
           ),
           child: FutureBuilder<Goal?>(
             future: _goal, // FutureBuilder 接收查询结果，等待、失败和成功分别展示。

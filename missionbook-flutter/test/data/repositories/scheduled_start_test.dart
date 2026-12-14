@@ -72,12 +72,14 @@ void main() {
     );
     await missions.edit(
       original: original,
-      title: original.mission.title,
-      objective: original.executionPlan.objective,
-      scheduledDate: '2026-10-26',
-      plannedDurationMinutes: 30,
-      timePolicy: TimePolicy.fixed,
-      fixedStartAt: plannedAt.add(const Duration(minutes: 10)),
+      input: MissionEditInput(
+        title: original.mission.title,
+        objective: original.executionPlan.objective,
+        scheduledDate: '2026-10-26',
+        plannedDurationMinutes: 30,
+        timePolicy: TimePolicy.fixed,
+        fixedStartAt: plannedAt.add(const Duration(minutes: 10)),
+      ),
     );
     now = plannedAt;
     expect(await missions.reconcileScheduledMissions(), isEmpty);
@@ -92,11 +94,13 @@ void main() {
     await expectLater(
       missions.edit(
         original: original,
-        title: '开始后不能改',
-        timePolicy: TimePolicy.flexible,
-        objective: '目标',
-        scheduledDate: '2026-10-26',
-        plannedDurationMinutes: 30,
+        input: MissionEditInput(
+          title: '开始后不能改',
+          objective: '目标',
+          scheduledDate: '2026-10-26',
+          plannedDurationMinutes: 30,
+          timePolicy: TimePolicy.flexible,
+        ),
       ),
       throwsA(isA<MissionEditConflict>()),
     );

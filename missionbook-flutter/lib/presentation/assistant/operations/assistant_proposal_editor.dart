@@ -260,7 +260,9 @@ class _AssistantProposalEditorState extends State<AssistantProposalEditor> {
 
   void _save() {
     for (final key in _editableKeys) {
-      if (!_draft.containsKey(key) && !_touched.contains(key)) continue;
+      if (!_draft.containsKey(key) && !_touched.contains(key)) {
+        continue;
+      }
       final text = _controllers[key]!.text.trim();
       if (key == 'plannedMinutes' || key == 'minutes') {
         final value = int.tryParse(text);
@@ -296,10 +298,16 @@ class _AssistantProposalEditorState extends State<AssistantProposalEditor> {
         _controllers['fixedStartLocal']!.text.trim().isEmpty) {
       _draft['timePolicy'] = 'FLEXIBLE';
     }
-    if (_draft['timePolicy'] == 'FLEXIBLE') _draft.remove('fixedStartLocal');
+    if (_draft['timePolicy'] == 'FLEXIBLE') {
+      _draft.remove('fixedStartLocal');
+    }
     if (widget.operation.toolName == 'executeMission') {
-      if (_draft['type'] != 'EXTEND') _draft.remove('minutes');
-      if (_draft['type'] != 'PAUSE') _draft.remove('reason');
+      if (_draft['type'] != 'EXTEND') {
+        _draft.remove('minutes');
+      }
+      if (_draft['type'] != 'PAUSE') {
+        _draft.remove('reason');
+      }
       if (_draft['type'] != 'END') {
         _draft.remove('report');
         _draft.remove('submitOptionalEvidence');
@@ -317,8 +325,12 @@ class _AssistantProposalEditorState extends State<AssistantProposalEditor> {
   }
 
   static String _textValue(Object? value) {
-    if (value == null) return '';
-    if (value is List) return value.join('\n');
+    if (value == null) {
+      return '';
+    }
+    if (value is List) {
+      return value.join('\n');
+    }
     return '$value';
   }
 }

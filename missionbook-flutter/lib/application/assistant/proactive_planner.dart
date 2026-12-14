@@ -73,7 +73,12 @@ class ProactivePlanner {
   static const _maxDraftTitleLength = 120;
   static const _maxDraftItems = 100;
   static const _maxReasonLength = 300;
-  static const _allowedKeys = {'decision', 'question', 'quickReplies', 'draftPlan'};
+  static const _allowedKeys = {
+    'decision',
+    'question',
+    'quickReplies',
+    'draftPlan',
+  };
   static final _datePattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
   final MissionService _missions;
@@ -379,8 +384,7 @@ class ProactivePlanner {
           );
         }
       } else {
-        if (scheduledDate is! String ||
-            !_datePattern.hasMatch(scheduledDate)) {
+        if (scheduledDate is! String || !_datePattern.hasMatch(scheduledDate)) {
           throw const ProactiveGenerationException(
             '计划草案条目的 scheduledDate 必须是 YYYY-MM-DD',
           );
@@ -399,9 +403,7 @@ class ProactivePlanner {
       } else {
         final missionId = item['missionId'];
         if (missionId is! String || missionId.trim().isEmpty) {
-          throw ProactiveGenerationException(
-            '计划草案的 $kind 条目缺少 missionId',
-          );
+          throw ProactiveGenerationException('计划草案的 $kind 条目缺少 missionId');
         }
         final rawMinutes = item['plannedMinutes'];
         if (rawMinutes != null &&

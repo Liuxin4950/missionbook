@@ -5,7 +5,6 @@ import 'package:markdown/markdown.dart' as md;
 
 import 'assistant_math.dart';
 
-/// Markdown 语法树的有界内存缓存；主题变化只重建样式和 Widget。
 class AssistantMarkdownAstCache {
   AssistantMarkdownAstCache({
     this.maxEntries = 8,
@@ -21,7 +20,6 @@ class AssistantMarkdownAstCache {
   final LinkedHashMap<String, _CachedAst> _entries = LinkedHashMap();
   int _weight = 0;
 
-  /// 行内公式语法只构造一次，避免每次解析都重新编译正则。
   static final _mathSyntax = AssistantMathInlineSyntax();
 
   int get entryCount => _entries.length;
@@ -55,7 +53,6 @@ class AssistantMarkdownAstCache {
     return nodes;
   }
 
-  /// 把受控围栏块和独占一行的块级公式提升为专用节点，其余结构原样重建。
   List<md.Node> _promoteBlocks(List<md.Node> nodes) => [
     for (final node in nodes)
       if (node is md.Element && node.tag == 'pre')
@@ -70,14 +67,20 @@ class AssistantMarkdownAstCache {
 
   md.Element? _fencedNode(md.Element pre) {
     for (final child in pre.children ?? const <md.Node>[]) {
-      if (child is! md.Element || child.tag != 'code') continue;
+      if (child is! md.Element || child.tag != 'code') {
+        continue;
+      }
       final language = switch (child.attributes['class']) {
         'language-missionbook-chart' => 'missionbook-chart',
         'language-missionbook-flow' => 'missionbook-flow',
         _ => null,
       };
-      if (language == null) return null;
-      if (child.textContent.length > 4096) return null;
+      if (language == null) {
+        return null;
+      }
+      if (child.textContent.length > 4096) {
+        return null;
+      }
       return md.Element.text(language, child.textContent);
     }
     return null;
@@ -85,7 +88,9 @@ class AssistantMarkdownAstCache {
 
   md.Element? _displayMathNode(md.Element paragraph) {
     final children = paragraph.children;
-    if (children == null || children.length != 1) return null;
+    if (children == null || children.length != 1) {
+      return null;
+    }
     final only = children.single;
     if (only is! md.Element ||
         only.tag != 'missionbook-math-inline' ||
@@ -111,7 +116,9 @@ class AssistantMarkdownAstCache {
     while (pending.isNotEmpty) {
       final node = pending.removeLast();
       count++;
-      if (node is md.Element) pending.addAll(node.children ?? const []);
+      if (node is md.Element) {
+        pending.addAll(node.children ?? const []);
+      }
     }
     return count;
   }

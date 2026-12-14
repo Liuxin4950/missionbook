@@ -99,6 +99,14 @@ class _AppServices {
       proactiveInboxStore: proactiveInboxStore,
       proactivePolicy: _proactivePolicy,
     );
+    // 平台端口的具体实现只在装配点创建，页面经 PlatformPortsScope 读取。
+    platformPorts = PlatformPorts(
+      attachments: createAssistantAttachmentPicker(),
+      backupFiles: createBackupFilePicker(),
+      speechModels: createSpeechModelStore(),
+      todayWidgetAppearance: const PlatformTodayWidgetAppearanceStore(),
+      usageWidgetAppearance: const PlatformUsageWidgetAppearanceStore(),
+    );
     // 开发模式只有一个状态所有者：这里创建，经 AssistantScope 注入聊天页
     // 与设置页，应用工作区关闭时释放一次。页面不得自行创建第二个控制器。
     _development = DevelopmentModeController(
@@ -178,6 +186,7 @@ class _AppServices {
   late final RecordService _records;
   late final WebService _web;
   late final AssistantController _assistant;
+  late final PlatformPorts platformPorts;
   late final DriftProactiveInboxStore _proactiveInboxStore;
   final ProactivePreferencesStore? _proactivePreferences;
   ProactiveDeliveryPolicy? _proactivePolicy;

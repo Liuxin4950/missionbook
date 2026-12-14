@@ -56,6 +56,8 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
   bool _refreshFailed = false;
   bool _loadMoreFailed = false;
   int _generation = 0;
+  // 服务一次提交可能连发多条通知，用变更版本号去重，避免重复读取。
+  int _lastHandledRevision = -1;
   final _thumbnails = <String, Future<Uint8List>>{};
 
   void _selectCancelled(bool value) {
@@ -89,7 +91,19 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
       if (takeLoading) _loading = true;
       unawaited(_refresh());
     }
-    _changes = widget.service.changes.listen((_) => _refresh());
+    _changes = widget.service.changes.listen((_) => _handleServiceChange());
+  }
+
+  // 按变更版本号去重服务通知：同一版本重复到达只处理一次。
+  void _handleServiceChange() {
+    final revision = widget.service.changeRevision;
+    if (revision == _lastHandledRevision) return;
+    _lastHandledRevision = revision;
+    if (widget.active) {
+      unawaited(_refresh());
+    } else {
+      _refreshWhenActive = true;
+    }
   }
 
   @override
@@ -105,6 +119,7 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
       _firstLoadFailed = false;
       _refreshFailed = false;
       _loadMoreFailed = false;
+      _lastHandledRevision = -1;
       _listen(takeLoading: true);
     }
     if (oldWidget.active != widget.active) {
@@ -123,6 +138,7 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
       return;
     }
     _refreshWhenActive = false;
+    _lastHandledRevision = widget.service.changeRevision;
     final generation = ++_generation;
     // 刷新时保留已加载条数，避免用户点开一条记录后回到第一页；
     // 超过仓储单次上限时截到 100 条，剩余部分仍可继续“加载更多”。
@@ -207,7 +223,13 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.active) _refresh();
+    // 从后台回来只在期间收到过服务变化时重读，避免与通知重复读取。
+    if (state == AppLifecycleState.resumed && widget.active) {
+      if (_refreshWhenActive ||
+          widget.service.changeRevision > _lastHandledRevision) {
+        _refresh();
+      }
+    }
   }
 
   Future<void> _open(MissionDetail detail) async {

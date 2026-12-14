@@ -40,7 +40,6 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
 
   Widget _dateField() {
     final colors = Theme.of(context).colorScheme;
-    // Semantics 将外置标签、日期值与按钮动作合成一个节点，避免图标重复朗读。
     return MissionInputLabel(
       label: '计划日期',
       fieldSemantics: false,
@@ -76,7 +75,6 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
                   builder: (context, constraints) {
                     final scale =
                         MediaQuery.textScalerOf(context).scale(18) / 18;
-                    // 大字体优先给完整日期留空间，必要时省去装饰性日历图标。
                     final showCalendarIcon =
                         constraints.maxWidth >= 240 * scale;
                     return Padding(
@@ -144,7 +142,6 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
   Widget _scheduleFields() {
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 日期和时长在正常宽度并排；窄屏/大字体改为纵排，保留完整日期和单位。
         final scale = MediaQuery.textScalerOf(context).scale(18) / 18;
         if (constraints.maxWidth < 340 * scale) {
           return Column(
@@ -169,7 +166,6 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
 
   Widget _timeFields() {
     final colors = Theme.of(context).colorScheme;
-    // 两个原生文字按钮共用柔和胶囊底；选中项自身也保留完整圆角和48像素触控高度。
     final selection = DecoratedBox(
       decoration: BoxDecoration(
         color: colors.primaryContainer,
@@ -210,7 +206,6 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
           },
         ),
         const SizedBox(height: AppMetrics.spaceLg),
-        // 条件字段原位出现，不打开新路由；自选时明确说明没有固定开始时刻。
         if (widget.timePolicy == TimePolicy.fixed) ...[
           Text('开始时间 · 24小时制', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: AppMetrics.spaceSm),
@@ -334,7 +329,6 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
       _scheduleFields(),
       if (_calendarExpanded) ...[
         const SizedBox(height: AppMetrics.spaceMd),
-        // 日历留在当前表单，选择后只更新日期；不会写库或额外增加页面往返。
         IgnorePointer(
           ignoring: !widget.enabled,
           child: AppCalendar(
@@ -360,13 +354,9 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
   );
 }
 
-// 本表单共用的输入样式与标签放在这里，避免再增加样式辅助文件。
-// 普通输入最小52像素；日期在大字体下允许换行并自然增高。
-// 随系统字号一起增长，确保真正绘制的边框等高，而不只扩大组件外部占位。
 double missionInputHeight(BuildContext context) =>
     22 * (MediaQuery.textScalerOf(context).scale(15) / 15) + 30;
 
-// 输入边界由本页组织，文字使用全站主题中的输入角色。
 InputDecoration missionInputDecoration(
   BuildContext context, {
   String? hint,
@@ -374,7 +364,6 @@ InputDecoration missionInputDecoration(
 }) {
   return InputDecoration(
     hintText: hint,
-    // suffixText 在空输入且未聚焦时会隐藏；单位需要一直可见，因此用 suffixIcon 槽位。
     suffixIcon: suffix == null
         ? null
         : Padding(
@@ -391,8 +380,6 @@ InputDecoration missionInputDecoration(
   );
 }
 
-/// 外置标签只作视觉展示；由同一个语义节点为编辑框提供用途名称。
-/// 日期是按钮而非编辑框，因此由调用者自行提供日期值和按钮语义。
 class MissionInputLabel extends StatelessWidget {
   const MissionInputLabel({
     super.key,

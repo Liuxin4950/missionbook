@@ -74,7 +74,6 @@ class _ExecutionPauseDialogState extends State<ExecutionPauseDialog> {
   );
 }
 
-/// 空间足够时并排，窄屏或大字体时纵向；按钮按内容增高，不截断中文。
 class MissionActionPair extends StatelessWidget {
   const MissionActionPair({
     super.key,
@@ -189,7 +188,6 @@ class ExecutionFocusRing extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: AppMetrics.spaceSm),
-                      // 将数值和单位作为整体换行，双倍字号下不留下单独的“钟”。
                       Wrap(
                         alignment: WrapAlignment.center,
                         spacing: AppMetrics.spaceXs,

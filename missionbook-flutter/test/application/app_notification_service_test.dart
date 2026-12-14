@@ -249,12 +249,14 @@ void main() {
     final before = (await missions.findDetail(missionId: id))!;
     await missions.edit(
       original: before,
-      title: '改期任务',
-      objective: before.executionPlan.objective,
-      scheduledDate: '2026-10-25',
-      plannedDurationMinutes: 30,
-      timePolicy: TimePolicy.fixed,
-      fixedStartAt: DateTime.utc(2026, 10, 25, 5),
+      input: MissionEditInput(
+        title: '改期任务',
+        objective: before.executionPlan.objective,
+        scheduledDate: '2026-10-25',
+        plannedDurationMinutes: 30,
+        timePolicy: TimePolicy.fixed,
+        fixedStartAt: DateTime.utc(2026, 10, 25, 5),
+      ),
     );
     await service.refresh();
     final pref = store.preferenceOf(id)!;

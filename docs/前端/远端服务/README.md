@@ -31,7 +31,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | [missionbook_api.dart](../../../missionbook-flutter/lib/data/cloud/missionbook_api.dart) | `MissionBookApi`：HTTP 客户端，实现 `ReleaseChecker` 与 `MissionSyncRemote`；`configured()` 读取编译期配置 |
-| [drift_mission_sync_replica.dart](../../../missionbook-flutter/lib/data/cloud/drift_mission_sync_replica.dart) | `DriftMissionSyncReplica`：本机副本、账号绑定、版本基线/未确认写入，存于 `app_settings` |
+| [drift_mission_sync_replica.dart](../../../missionbook-flutter/lib/data/cloud/drift_mission_sync_replica.dart) | `DriftMissionSyncReplica`：本机副本、账号绑定、版本基线/未确认写入，存于 `app_settings`；写回远端变更时经 `MissionRepository.edit(MissionEditInput)`，`operationId = 'sync:<missionId>:<revision>'` |
 
 **表现层（`lib/presentation/me/`）**
 

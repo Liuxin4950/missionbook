@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
-import '../../application/platform/backup_file_picker.dart';
+import '../../application/platform/platform_ports.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
@@ -37,6 +37,21 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
   Set<BackupSection> get _replaceableSelected =>
       _selected.difference(_archived);
 
+  /// 优先用注入的选文件回调；否则经平台端口取文件流再读入内存。
+  Future<Uint8List?> _pickBackupBytes(BuildContext context) async {
+    final injected = widget.selectBackup;
+    if (injected != null) return injected();
+    final source = await PlatformPortsScope.of(
+      context,
+    ).backupFiles.pickBackupFileSource();
+    if (source == null) return null;
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in source.openRead()) {
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
+  }
+
   Future<void> _select() async {
     if (_busy || _confirming) return;
     setState(() {
@@ -45,7 +60,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       _message = null;
     });
     try {
-      final bytes = await (widget.selectBackup ?? pickBackupFile)();
+      final bytes = await _pickBackupBytes(context);
       if (bytes == null) {
         if (mounted) setState(() => _message = '已取消选择');
         return;
@@ -83,7 +98,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
   Future<void> _chooseSections() async {
     final preview = _preview;
     if (preview == null || _busy || _confirming) return;
-    if (preview.formatVersion == 2) return;
+
     final selection = await showAdaptiveSheet<Set<BackupSection>>(
       context: context,
       builder: (_) => RestoreScopePage(preview: preview, initial: _selected),
@@ -95,12 +110,9 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
     });
   }
 
-  bool _canRestore(RestorePreview preview) => preview.formatVersion == 2
-      ? preview.replaceable.isNotEmpty
-      : _replaceableSelected.isNotEmpty;
+  bool _canRestore(RestorePreview preview) => _replaceableSelected.isNotEmpty;
 
-  Set<BackupSection> _selectionFor(RestorePreview preview) =>
-      preview.formatVersion == 2 ? {...preview.replaceable} : _selected;
+  Set<BackupSection> _selectionFor(RestorePreview preview) => _selected;
 
   Future<void> _restore() async {
     final preview = _preview;
@@ -108,10 +120,9 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       return;
     }
     _confirming = true;
-    final legacy = preview.formatVersion == 2;
     final accepted = await AppConfirmDialog.show(
       context: context,
-      title: legacy ? '用备份替换全部业务数据？' : '用所选分区替换当前数据？',
+      title: '用所选分区替换当前数据？',
       message: _confirmMessage(preview),
       cancelText: '保留当前数据',
       confirmText: '替换并恢复',
@@ -183,7 +194,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
         preview.sections.any(
           (info) => info.section == BackupSection.developmentSessions,
         );
-    final legacy = preview?.formatVersion == 2;
+
     return PopScope<void>(
       canPop: !_busy && !_confirming,
       onPopInvokedWithResult: (didPop, _) {
@@ -220,10 +231,7 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
                 style: text.bodyMedium,
               ),
               const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                legacy ? '备份格式：v2 旧备份（全量替换）' : '备份格式：v3 分区备份',
-                style: text.bodyMedium,
-              ),
+              Text('备份格式：v3 分区备份', style: text.bodyMedium),
               const SizedBox(height: AppMetrics.spaceMd),
               Text(
                 '将替换：${replace.isEmpty ? '无分区' : replace.map(_label).join('、')}',
@@ -268,20 +276,18 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
                     ),
                   ),
               ],
-              if (!legacy) ...[
-                const SizedBox(height: AppMetrics.spaceMd),
-                OutlinedButton.icon(
-                  key: const Key('backup-choose-sections'),
-                  onPressed: _busy ? null : _chooseSections,
-                  icon: const Icon(Icons.tune),
-                  label: const Text('调整恢复分区'),
-                ),
-              ],
+              const SizedBox(height: AppMetrics.spaceMd),
+              OutlinedButton.icon(
+                key: const Key('backup-choose-sections'),
+                onPressed: _busy ? null : _chooseSections,
+                icon: const Icon(Icons.tune),
+                label: const Text('调整恢复分区'),
+              ),
               const SizedBox(height: AppMetrics.spaceLg),
               FilledButton(
                 key: const Key('backup-confirm-import'),
                 onPressed: _busy || !_canRestore(preview) ? null : _restore,
-                child: Text(legacy ? '替换全部业务数据并恢复' : '替换选中分区并恢复'),
+                child: const Text('替换选中分区并恢复'),
               ),
             ],
             if (_busy)

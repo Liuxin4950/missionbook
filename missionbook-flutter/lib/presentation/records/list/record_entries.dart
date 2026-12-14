@@ -78,7 +78,7 @@ class _RelatedRecordsEntryState extends State<RelatedRecordsEntry> {
           icon: Icons.photo_library_outlined,
           title:
               '${widget.nodeId == null ? '目标记录' : '节点记录'} · ${snapshot.data!.total}',
-          subtitle: widget.nodeId == null ? '包含各节点的记录' : null,
+
           onTap: _open,
         );
       },

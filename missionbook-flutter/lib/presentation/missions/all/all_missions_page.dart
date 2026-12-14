@@ -24,7 +24,6 @@ import 'mission_week_timetable.dart';
 
 enum _TaskDateScope { thisWeek, selected, all, pastUnstarted }
 
-/// 跨日期读取全部任务，筛选只作用于查询结果，不另存一份可变阶段。
 class AllMissionsPage extends StatefulWidget {
   const AllMissionsPage({
     super.key,
@@ -51,6 +50,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
   String? _goalId; // null 全部；空字符串只看独立任务。
   bool _pastUnstarted = false;
   bool _opening = false;
+  int _lastHandledRevision = -1;
   List<String> get _filterLabels {
     final today = DateUtils.dateOnly(timetableNow(widget.clock()));
     final labels = <String>[];
@@ -68,29 +68,54 @@ class _AllMissionsPageState extends State<AllMissionsPage>
 
   int get _activeFilterCount => _filterLabels.length;
 
+  void _message(String text) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(text)));
+
+  bool _isLive(MissionDetail detail) =>
+      detail.phase == MissionPhase.running ||
+      detail.phase == MissionPhase.paused ||
+      detail.phase == MissionPhase.reportPending;
+
   @override
   void initState() {
     super.initState();
     _weekStart = timetableWeekStart(timetableNow(widget.clock()));
     WidgetsBinding.instance.addObserver(this);
     _read();
-    _missionChanges = widget.missions.changes.listen((_) => _refresh());
+    _missionChanges = widget.missions.changes.listen(
+      (_) => _handleServiceChange(),
+    );
     _goalChanges = widget.goals?.changes.listen((_) => _refreshGoals());
   }
 
+  void _handleServiceChange() {
+    final revision = widget.missions.changeRevision;
+    if (revision == _lastHandledRevision) return;
+    _lastHandledRevision = revision;
+    _refresh();
+  }
+
+  Future<List<Goal>> _loadGoalChoices() {
+    final goals = widget.goals;
+    if (goals == null) return Future.value(const []);
+    final result = Future.wait([
+      goals.findAll(),
+      goals.findDropped(),
+    ]).then((groups) => [...groups[0], ...groups[1]]);
+    result.ignore();
+    return result;
+  }
+
   void _read() {
+    _lastHandledRevision = widget.missions.changeRevision;
     _records = widget.missions.findAllDetailsAndReconcile()..ignore();
-    _goalChoices = widget.goals == null
-        ? Future.value(const [])
-        : Future.wait([
-            widget.goals!.findAll(),
-            widget.goals!.findDropped(),
-          ]).then((groups) => [...groups[0], ...groups[1]]);
-    _goalChoices.ignore();
+    _goalChoices = _loadGoalChoices();
   }
 
   void _refresh() {
     if (mounted) {
+      _lastHandledRevision = widget.missions.changeRevision;
       setState(() {
         _records = widget.missions.findAllDetailsAndReconcile()..ignore();
       });
@@ -98,24 +123,14 @@ class _AllMissionsPageState extends State<AllMissionsPage>
   }
 
   void _refreshGoals() {
-    if (mounted) {
-      setState(() {
-        _goalChoices = widget.goals == null
-            ? Future.value(const [])
-            : Future.wait([
-                widget.goals!.findAll(),
-                widget.goals!.findDropped(),
-              ]).then((groups) => [...groups[0], ...groups[1]]);
-        _goalChoices.ignore();
-      });
-    }
+    if (mounted) setState(() => _goalChoices = _loadGoalChoices());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _refresh();
       _refreshGoals();
+      if (widget.missions.changeRevision > _lastHandledRevision) _refresh();
     }
   }
 
@@ -151,16 +166,8 @@ class _AllMissionsPageState extends State<AllMissionsPage>
     try {
       final closed = openDetailPane<void>(
         context,
-        label:
-            detail.phase == MissionPhase.running ||
-                (detail.phase == MissionPhase.paused ||
-                    detail.phase == MissionPhase.reportPending)
-            ? '任务执行'
-            : '任务详情',
-        builder: (_) =>
-            detail.phase == MissionPhase.running ||
-                (detail.phase == MissionPhase.paused ||
-                    detail.phase == MissionPhase.reportPending)
+        label: _isLive(detail) ? '任务执行' : '任务详情',
+        builder: (_) => _isLive(detail)
             ? MissionExecutionPage(
                 detail: detail,
                 service: widget.missions,
@@ -191,12 +198,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
     }
   }
 
-  String _dateKey(DateTime value) =>
-      '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
-
   DateTime? _completionDay(MissionDetail detail) {
-    // 完成日期与日程共用北京时间的日历日；
-    // “是否报告完成”的判定口径统一走 MissionDetail 的派生属性。
     final report = detail.completionReport;
     return report == null
         ? null
@@ -329,7 +331,6 @@ class _AllMissionsPageState extends State<AllMissionsPage>
               final now = widget.clock();
               bool matches(MissionDetail detail) => _matches(detail, now);
               final rangeStart = _weekStart;
-              // 展示与顶栏批量操作共用筛选及区间，操作前使用当下时钟重算。
               final filtered = all
                   .where(
                     (detail) =>
@@ -401,9 +402,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                             unawaited(_open(detail));
                           } else {
                             _refresh();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('任务已变化，请从最新列表重新选择')),
-                            );
+                            _message('任务已变化，请从最新列表重新选择');
                           }
                         },
                         buildOtherRow: (detail) =>
@@ -491,7 +490,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                   _pastUnstarted = false;
                 }),
                 child: Text(
-                  _dateKey(day),
+                  timetableDateKey(day),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
@@ -589,7 +588,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
     DateTime today,
   ) {
     final theme = Theme.of(context);
-    final todayKey = _dateKey(today);
+    final todayKey = timetableDateKey(today);
     final selectedDay = _weekStart;
     final customDay =
         selectedDay != null &&
@@ -820,10 +819,10 @@ class _AllMissionsPageState extends State<AllMissionsPage>
     DateTime today,
   ) {
     final theme = Theme.of(context);
-    final sevenStart = _dateKey(
+    final sevenStart = timetableDateKey(
       DateTime(today.year, today.month, today.day - 6),
     );
-    final todayKey = _dateKey(today);
+    final todayKey = timetableDateKey(today);
     final planned = all
         .where(
           (item) =>
@@ -836,7 +835,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
     for (final item in all) {
       final day = _completionDay(item);
       if (day != null) {
-        final key = _dateKey(day);
+        final key = timetableDateKey(day);
         completedDays[key] = (completedDays[key] ?? 0) + 1;
       }
     }
@@ -883,15 +882,15 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                       for (final day in days)
                         Tooltip(
                           message:
-                              '${_dateKey(day)} · 报告完成 ${completedDays[_dateKey(day)] ?? 0} 项',
+                              '${timetableDateKey(day)} · 报告完成 ${completedDays[timetableDateKey(day)] ?? 0} 项',
                           child: Semantics(
                             label:
-                                '${_dateKey(day)} 报告完成 ${completedDays[_dateKey(day)] ?? 0} 项',
+                                '${timetableDateKey(day)} 报告完成 ${completedDays[timetableDateKey(day)] ?? 0} 项',
                             child: Container(
                               width: cell,
                               height: cell,
                               decoration: BoxDecoration(
-                                color: (completedDays[_dateKey(day)] ?? 0) > 0
+                                color: (completedDays[timetableDateKey(day)] ?? 0) > 0
                                     ? context.appColors.primary
                                     : context.appColors.primarySoft,
                                 borderRadius: BorderRadius.circular(
@@ -915,7 +914,6 @@ class _AllMissionsPageState extends State<AllMissionsPage>
   }
 }
 
-/// 大量任务时使用固定页容量，避免构建巨量时间轴交集和卡片。
 class _PagedMissionRows extends StatefulWidget {
   const _PagedMissionRows({
     super.key,

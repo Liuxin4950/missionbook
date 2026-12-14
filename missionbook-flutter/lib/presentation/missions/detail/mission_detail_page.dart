@@ -27,10 +27,8 @@ import '../shared/mission_review_section.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../evidence/mission_evidence_section.dart';
 
-// 入口意图与任务阶段分开：同一已结束任务，从任务列表读详情，从历史读执行记录。
 enum _MissionPageEntry { task, executionDetails, historyRecord, recordDetails }
 
-/// 完整任务信息的阅读入口；运行/暂停可直达执行，已结束保留详情与记录入口。
 class MissionDetailPage extends StatefulWidget {
   const MissionDetailPage({
     super.key,
@@ -38,21 +36,18 @@ class MissionDetailPage extends StatefulWidget {
     required this.missionService,
   }) : _entry = _MissionPageEntry.task;
 
-  /// 从专注页临时阅读方案，保留原执行路由；“返回执行”不会另开第二份执行页。
   const MissionDetailPage.fromExecution({
     super.key,
     required this.missionId,
     required this.missionService,
   }) : _entry = _MissionPageEntry.executionDetails;
 
-  /// 历史列表按最新事实直达记录；已取消仍阅读取消详情，不复用过期列表快照。
   const MissionDetailPage.fromHistory({
     super.key,
     required this.missionId,
     required this.missionService,
   }) : _entry = _MissionPageEntry.historyRecord;
 
-  /// 从执行记录临时阅读任务方案；返回原记录，不再压入同一任务的第二份记录页。
   const MissionDetailPage.fromRecord({
     super.key,
     required this.missionId,
@@ -69,7 +64,6 @@ class MissionDetailPage extends StatefulWidget {
 
 class _MissionDetailPageState extends State<MissionDetailPage>
     with WidgetsBindingObserver {
-  // Future 是“这一次读取的结果”，不是数据库连接；可能得到详情、null 或错误。
   late Future<MissionDetail?> _detail;
   MissionDetail? _lastDetail;
   bool _isConfirmingCancel = false;
@@ -96,6 +90,10 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       _isExecuting ||
       _isReporting;
 
+  void _message(String text) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(text)));
+
   @override
   void initState() {
     super.initState();
@@ -105,8 +103,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   }
 
   void _listenChanges() {
-    // 把回调登记到共享服务；服务发通知后，回调通过 _retry → _readDetail 重读。
-    // 不在回调里直接把阶段设成 running，因为变化也可能是暂停、取消或其他任务。
     _changes = widget.missionService.changes.listen((_) {
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       if (_lastReadChangeRevision >= widget.missionService.changeRevision) {
@@ -123,14 +119,11 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     }
   }
 
-  // 一次本地详情查询。
   Future<MissionDetail?> _readDetail() {
     _lastReadChangeRevision = widget.missionService.changeRevision;
-    // widget 指向与此 State 配对的 MissionDetailPage，两个参数由今天页提供。
     final result = widget.missionService.findDetailAndReconcile(
       missionId: widget.missionId,
     );
-    // 下一帧 FutureBuilder 才会订阅新查询；先接收可能提前到达的错误。
     // ignore 不改变原 Future 的结果，FutureBuilder 仍会显示读取失败和重试。
     result.ignore();
     return result;
@@ -139,8 +132,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   @override
   void didUpdateWidget(covariant MissionDetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 若父级让同一个页面改读另一个任务，就替换 Future。
-    // Flutter 随后会再次 build；FutureBuilder 也会忽略上一次尚未返回的结果。
     if (oldWidget.missionId != widget.missionId ||
         oldWidget.missionService != widget.missionService ||
         oldWidget._entry != widget._entry) {
@@ -168,14 +159,12 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     setState(() {
       _resetAction();
       _executionDetail = null;
-      // 收到通知、回到前台或手动重试时替换查询；普通 build 复用这个 Future。
       _detail = _readDetail();
     });
   }
 
   Future<void> _requestCancel() async {
     if (_isCancelBusy) return;
-    // 先固定这次操作的对象；await 期间 widget 可能已经改读另一个任务。
     final request = ++_cancelRequest;
     final missionId = widget.missionId;
     final service = widget.missionService;
@@ -197,14 +186,11 @@ class _MissionDetailPageState extends State<MissionDetailPage>
         _isConfirmingCancel = false;
         _isCancelling = true;
       });
-      // await 等待真实写事务完成；按钮禁用只防重复操作，不代替仓储校验。
       await service.cancel(missionId: missionId);
       if (!mounted || request != _cancelRequest) return;
       setState(() {
-        // 重新查询已保存的取消时间，不在页面伪造“已取消”。
         _executionDetail = null;
         _resetAction();
-        // 查询错误交给 FutureBuilder，不混成“取消保存失败”。
         _detail = _readDetail();
       });
     } catch (error, stackTrace) {
@@ -246,9 +232,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
         _detail = _readDetail();
       });
       if (saved == true) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('任务已更新')));
+        _message('任务已更新');
       }
     } finally {
       if (mounted && request == _cancelRequest) {
@@ -296,22 +280,18 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     final historyRecord =
         widget._entry == _MissionPageEntry.historyRecord &&
         detail.phase == MissionPhase.closed;
-    // 从今天等任务入口打开已结束任务时留在完整详情，不自动跳过原计划与方案。
     if (!executing && !historyRecord) return;
     _redirecting = true;
-    // 替换当前任务路由，避免“结束→返回→旧执行页→旧详情”这样的重复返回栈。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
           detail.mission.id != widget.missionId ||
           ModalRoute.of(context)?.isCurrent != true) {
         return;
       }
-      // 同步转场（等价原 pushReplacement），返回值由目标页自行承担。
       unawaited(
         openDetailPane<void>(
           context,
           label: executing ? '任务执行' : '执行记录',
-          // 从执行/记录返回不再回到本详情页。
           replace: DetailPaneReplace.top,
           builder: (_) => executing
               ? MissionExecutionPage(
@@ -332,7 +312,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     final request = _cancelRequest;
     setState(() => _isOpeningRecord = true);
     try {
-      // 此处用 push 保留详情；记录页返回时，原计划、Why和方案仍在原阅读上下文。
       await openDetailPane<void>(
         context,
         label: '执行记录',
@@ -420,6 +399,22 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     }
   }
 
+  String _archiveEventLabel(Map<String, Object?> event) {
+    final label = switch (event['type']) {
+      'START' => '开始',
+      'PAUSE' => '暂停',
+      'RESUME' => '继续',
+      'EXTEND' => '延长',
+      'STOP' => '到点停止',
+      'END' => event['user_reported_result'] == 'COMPLETED' ? '报告完成' : '报告未完成',
+      _ => '执行事件',
+    };
+    final at = DateTime.fromMillisecondsSinceEpoch(
+      event['occurred_at'] as int,
+    ).toLocal();
+    return '$label · $at';
+  }
+
   Future<void> _showArchives(String id) async {
     try {
       final archives = await widget.missionService.executionArchives(id);
@@ -444,36 +439,14 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                     style: Theme.of(sheetContext).textTheme.titleSmall,
                   ),
                   for (final raw in archive['execution_events'] as List)
-                    Builder(
-                      builder: (_) {
-                        final event = raw as Map;
-                        final label = switch (event['type']) {
-                          'START' => '开始',
-                          'PAUSE' => '暂停',
-                          'RESUME' => '继续',
-                          'EXTEND' => '延长',
-                          'STOP' => '到点停止',
-                          'END' =>
-                            event['user_reported_result'] == 'COMPLETED'
-                                ? '报告完成'
-                                : '报告未完成',
-                          _ => '执行事件',
-                        };
-                        return Text(
-                          '$label · ${DateTime.fromMillisecondsSinceEpoch(event['occurred_at'] as int).toLocal()}',
-                          style: Theme.of(sheetContext).textTheme.bodySmall,
-                        );
-                      },
+                    Text(
+                      _archiveEventLabel(raw as Map<String, Object?>),
+                      style: Theme.of(sheetContext).textTheme.bodySmall,
                     ),
                   for (final raw in archive['user_execution_reports'] as List)
-                    Builder(
-                      builder: (_) {
-                        final report = raw as Map;
-                        return Text(
-                          '原报告：${report['occurrence_date']} · ${report['basis']}',
-                          style: Theme.of(sheetContext).textTheme.bodyLarge,
-                        );
-                      },
+                    Text(
+                      '原报告：${(raw as Map)['occurrence_date']} · ${raw['basis']}',
+                      style: Theme.of(sheetContext).textTheme.bodyLarge,
                     ),
                   for (final raw in archive['evidence_records'] as List)
                     Builder(
@@ -519,28 +492,24 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('撤销历史读取失败，请重试')));
+        _message('撤销历史读取失败，请重试');
       }
     }
   }
 
-  Future<void> _submit(ExecutionCommand command) async {
+  Future<void> _applyAction(
+    Future<bool> Function(MissionActionController action) run,
+  ) async {
     final action = _action!;
-    if (await action.execute(command) &&
-        mounted &&
-        identical(action, _action)) {
+    if (await run(action) && mounted && identical(action, _action)) {
       _openCurrentPage(action.detail);
     }
   }
 
-  Future<void> _refreshExecution() async {
-    final action = _action!;
-    if (await action.refresh() && mounted && identical(action, _action)) {
-      _openCurrentPage(action.detail);
-    }
-  }
+  Future<void> _submit(ExecutionCommand command) =>
+      _applyAction((action) => action.execute(command));
+
+  Future<void> _refreshExecution() => _applyAction((action) => action.refresh());
 
   @override
   void dispose() {
@@ -557,7 +526,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
 
   Widget _buildPage(BuildContext context) {
     return PopScope<void>(
-      // 写入期间留在当前页，等待事务结果；对话框自身仍可用系统返回关闭。
       canPop: !_isCancelBusy,
       child: Scaffold(
         appBar: AppTopBar(
@@ -634,18 +602,14 @@ class _MissionDetailPageState extends State<MissionDetailPage>
             ),
           ],
         ),
-        // 详情是独立阅读页，有自己的返回按钮，不复制 AppShell 的底部导航。
         body: SafeArea(
           top: false,
           child: FutureBuilder<MissionDetail?>(
             key: ValueKey(
               '${widget.missionId}-${identityHashCode(widget.missionService)}-${widget._entry.name}',
             ),
-            // 监听 _detail，读取完成后由框架重新调用这里。
             future: _detail,
             builder: (context, snapshot) {
-              // FutureBuilder 监听 _detail，读取完成后由框架重新调用这里。
-              // 等待时不显示上一次结果，避免重试或换任务时短暂展示旧数据。
               if (snapshot.connectionState != ConnectionState.done &&
                   !snapshot.hasData &&
                   _lastDetail == null) {
@@ -880,7 +844,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   }
 }
 
-// 加载失败与“没有这个编号”是两种结果；只有读取失败提供重试按钮。
 class _DetailMessage extends StatelessWidget {
   const _DetailMessage({required this.message, this.onRetry});
 
