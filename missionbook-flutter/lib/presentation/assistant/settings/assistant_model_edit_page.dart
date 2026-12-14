@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:agent_core/agent_core.dart';
 
 import '../../../application/assistant/assistant_provider_catalog.dart';
@@ -104,51 +105,34 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     );
     _images = initial?.supportsImages ?? true;
     _outputLimitField = initial?.outputLimitField ?? OutputLimitField.maxTokens;
-    // 新模型默认不思考；未声明的旧模型沿用四档；空声明表示模型不思考。
-    if (initial == null) {
-      _thinking = false;
-      _offersOff = true;
-      _levels = {};
-    } else {
-      _thinking = declared?.isNotEmpty ?? true;
-      _offersOff = declared?.containsKey(ReasoningEffort.off) ?? true;
-      _levels = {
-        if (declared == null)
-          ...legacyReasoningEfforts.where(
-            (effort) => effort != ReasoningEffort.off,
-          )
-        else
-          ...declared.keys.where((effort) => effort != ReasoningEffort.off),
-      };
-    }
+    // 新建时默认关闭；已有模型未声明档位时使用原有四档。
+    _thinking = initial != null && (declared?.isNotEmpty ?? true);
+    _offersOff = declared?.containsKey(ReasoningEffort.off) ?? true;
+    _levels = {if (_thinking) ...(declared?.keys ?? legacyReasoningEfforts)}
+      ..remove(ReasoningEffort.off);
     _defaultEffort = initial?.reasoningEffort ?? ReasoningEffort.off;
     _spellings = {
       for (final effort in ReasoningEffort.values)
         effort: TextEditingController(text: declared?[effort] ?? ''),
     };
-    for (final field in [
-      _modelId,
-      _label,
-      _outputBudget,
-      _outputLimit,
-      _temperature,
-      ..._spellings.values,
-    ]) {
+    for (final field in _fields) {
       field.addListener(_markDirty);
     }
   }
 
+  List<TextEditingController> get _fields => [
+    _modelId,
+    _label,
+    _contextWindow,
+    _outputBudget,
+    _outputLimit,
+    _temperature,
+    ..._spellings.values,
+  ];
+
   @override
   void dispose() {
-    for (final field in [
-      _modelId,
-      _label,
-      _contextWindow,
-      _outputBudget,
-      _outputLimit,
-      _temperature,
-      ..._spellings.values,
-    ]) {
+    for (final field in _fields) {
       field.dispose();
     }
     super.dispose();
@@ -182,7 +166,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
       for (final effort in _declaredEfforts) effort: _spellingOf(effort),
     };
     if (widget.initial?.reasoningEfforts == null &&
-        _sameDeclaration(declared, const {
+        mapEquals(declared, const {
           ReasoningEffort.off: null,
           ReasoningEffort.low: 'low',
           ReasoningEffort.high: 'high',
@@ -193,48 +177,26 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     return declared;
   }
 
-  bool _sameDeclaration(
-    Map<ReasoningEffort, String?> left,
-    Map<ReasoningEffort, String?> right,
-  ) =>
-      left.length == right.length &&
-      left.entries.every((entry) => right[entry.key] == entry.value);
-
-  /// 档位集合变化后，默认档位必须仍是模型提供的档位。
-  void _ensureDefaultOffered() {
-    final declared = _declaredEfforts;
-    if (declared.contains(_defaultEffort)) return;
-    _defaultEffort = declared.contains(ReasoningEffort.off)
-        ? ReasoningEffort.off
-        : declared.first;
-  }
-
-  void _setThinking(bool value) {
+  /// 关闭思考时没有默认档位。开启时保留已有选择，禁止提交只有 off 的空配置。
+  void _changeEfforts(VoidCallback change) {
     setState(() {
-      _thinking = value;
-      if (value && _levels.isEmpty) _levels = {..._presetLevels};
-      _ensureDefaultOffered();
+      change();
+      final offered = _declaredEfforts;
+      if (!offered.contains(_defaultEffort)) {
+        _defaultEffort = offered.firstOrNull ?? ReasoningEffort.off;
+      }
       _dirty = true;
     });
   }
 
-  void _setOffersOff(bool value) {
-    setState(() {
-      _offersOff = value;
-      _ensureDefaultOffered();
-      _dirty = true;
-    });
-  }
+  void _setThinking(bool value) => _changeEfforts(() {
+    _thinking = value;
+    if (value && _levels.isEmpty) _levels.addAll(_presetLevels);
+  });
 
-  void _toggleLevel(ReasoningEffort effort) {
-    setState(() {
-      _levels = _levels.contains(effort)
-          ? ({..._levels}..remove(effort))
-          : {..._levels, effort};
-      _ensureDefaultOffered();
-      _dirty = true;
-    });
-  }
+  void _toggleLevel(ReasoningEffort effort) => _changeEfforts(() {
+    if (!_levels.remove(effort)) _levels.add(effort);
+  });
 
   void _submit() {
     final contextWindow = int.tryParse(_contextWindow.text.trim());
@@ -246,6 +208,9 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
         ? null
         : double.tryParse(temperatureText);
     try {
+      if (_thinking && _levels.isEmpty) {
+        throw ArgumentError('开启思考时至少要勾选一个档位');
+      }
       if (limitText.isNotEmpty && limit == null) {
         throw ArgumentError('输出硬上限需填写正整数');
       }
@@ -368,7 +333,8 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                     ),
                   ),
                   value: _offersOff,
-                  onChanged: _setOffersOff,
+                  onChanged: (value) =>
+                      _changeEfforts(() => _offersOff = value),
                 ),
                 const SizedBox(height: AppMetrics.spaceSm),
                 Text('可选档位', style: Theme.of(context).textTheme.titleSmall),
@@ -601,6 +567,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
   /// 默认档位：档位少时用块状点选，档位多时改用下拉。
   Widget _defaultPicker() {
     final declared = _declaredEfforts;
+    if (declared.isEmpty) return const Text('请至少选择一个思考档位');
     if (declared.length <= 4) {
       return AppSegmentedControl<ReasoningEffort>(
         key: const Key('assistant-model-default-effort'),

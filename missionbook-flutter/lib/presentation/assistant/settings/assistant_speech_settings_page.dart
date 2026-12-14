@@ -55,20 +55,9 @@ class _SpeechFormState extends State<_SpeechForm> {
   late bool _transcription = widget.controller.speechSettings.useTranscription;
   bool _saving = false, _showKey = false;
   String? _result, _error;
-  bool get _speechChanged =>
-      _transcription != widget.controller.speechSettings.useTranscription ||
-      _speechEndpoint.text.trim() !=
-          widget.controller.speechSettings.endpoint ||
-      _speechModel.text.trim() != widget.controller.speechSettings.model ||
-      _speechCredential.text.isNotEmpty;
-  AssistantSpeechSettings _readSpeechSettings() => AssistantSpeechSettings(
-    useTranscription: _transcription,
-    endpoint: _speechEndpoint.text.trim(),
-    model: _speechModel.text.trim(),
-  );
-  String? get _validationError {
+  String? _validationError(AssistantSpeechSettings draft) {
     try {
-      _readSpeechSettings().validate();
+      draft.validate();
       return null;
     } on ArgumentError catch (error) {
       return userErrorMessage(error, fallback: '请检查转写设置');
@@ -98,44 +87,61 @@ class _SpeechFormState extends State<_SpeechForm> {
   }
 
   @override
-  Widget build(BuildContext context) => AssistantSettingsForm(
-    title: '语音输入',
-    changed: _speechChanged,
-    busy: _saving || widget.controller.isBusy,
-    error: _error ?? (_speechChanged ? _validationError : null),
-    message: _result,
-    onSave: _speechChanged && _validationError == null ? _save : null,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildSpeechSection(),
-        if (widget.createVoiceTest != null) ...[
-          const SizedBox(height: AppMetrics.spaceLg),
-          AppSectionCard(
-            padding: EdgeInsets.zero,
-            child: AppSettingsRow(
-              key: const Key('assistant-speech-test'),
-              icon: Icons.mic_outlined,
-              title: '试用语音',
-              subtitle: _speechChanged ? '请先保存当前修改' : '录音并检查识别文字',
-              enabled: !_saving && !widget.controller.isBusy && !_speechChanged,
-              onTap: () => openDetailPane<void>(
-                context,
-                label: '试用语音',
-                builder: (_) => AssistantSpeechTestPage(
-                  createVoice: widget.createVoiceTest!,
+  Widget build(BuildContext context) {
+    final draft = AssistantSpeechSettings(
+      useTranscription: _transcription,
+      endpoint: _speechEndpoint.text.trim(),
+      model: _speechModel.text.trim(),
+    );
+    final saved = widget.controller.speechSettings;
+    final changed =
+        draft.useTranscription != saved.useTranscription ||
+        draft.endpoint != saved.endpoint ||
+        draft.model != saved.model ||
+        _speechCredential.text.isNotEmpty;
+    final validation = changed ? _validationError(draft) : null;
+    return AssistantSettingsForm(
+      title: '语音输入',
+      changed: changed,
+      busy: _saving || widget.controller.isBusy,
+      error: _error ?? validation,
+      message: _result,
+      onSave: changed && validation == null ? () => _save(draft) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildSpeechSection(),
+          if (widget.createVoiceTest != null) ...[
+            const SizedBox(height: AppMetrics.spaceLg),
+            AppSectionCard(
+              padding: EdgeInsets.zero,
+              child: AppSettingsRow(
+                key: const Key('assistant-speech-test'),
+                icon: Icons.mic_outlined,
+                title: '试用语音',
+                subtitle: changed ? '请先保存当前修改' : '录音并检查识别文字',
+                enabled: !_saving && !widget.controller.isBusy && !changed,
+                onTap: () => openDetailPane<void>(
+                  context,
+                  label: '试用语音',
+                  builder: (_) => AssistantSpeechTestPage(
+                    createVoice: widget.createVoiceTest!,
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ],
-      ],
-    ),
-  );
-  Future<void> _save() async {
+      ),
+    );
+  }
+
+  Future<void> _save(
+    AssistantSpeechSettings settings, {
+    bool clearKey = false,
+  }) async {
     if (_saving || widget.controller.isBusy) return;
     FocusScope.of(context).unfocus();
-    final settings = _readSpeechSettings();
     final credential = _speechCredential.text.trim();
     setState(() {
       _saving = true;
@@ -145,15 +151,24 @@ class _SpeechFormState extends State<_SpeechForm> {
     try {
       await widget.controller.saveSpeechSettings(
         settings,
-        credential: credential.isEmpty ? null : credential,
+        credential: clearKey
+            ? ''
+            : credential.isEmpty
+            ? null
+            : credential,
       );
       if (mounted) {
         _speechCredential.clear();
-        setState(() => _result = '设置已保存');
+        setState(() => _result = clearKey ? '已清除转写 Key' : '设置已保存');
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _error = userErrorMessage(error, fallback: '设置未保存，请重试'));
+        setState(
+          () => _error = userErrorMessage(
+            error,
+            fallback: clearKey ? '清除失败，请重试' : '设置未保存，请重试',
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -169,27 +184,8 @@ class _SpeechFormState extends State<_SpeechForm> {
       confirmText: '清除 Key',
     );
     if (!accepted || !mounted) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-      _result = null;
-    });
-    try {
-      await widget.controller.saveSpeechSettings(
-        widget.controller.speechSettings,
-        credential: '',
-      );
-      if (mounted) {
-        _speechCredential.clear();
-        setState(() => _result = '已清除转写 Key');
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(() => _error = userErrorMessage(error, fallback: '清除失败，请重试'));
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    // 清除凭据不会顺带提交尚未保存的转写地址或模型草稿。
+    await _save(widget.controller.speechSettings, clearKey: true);
   }
 
   Widget _buildSpeechSection() => AppSectionCard(

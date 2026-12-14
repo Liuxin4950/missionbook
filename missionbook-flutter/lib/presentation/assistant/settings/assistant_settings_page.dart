@@ -34,7 +34,6 @@ import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_inputs.dart';
-import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 
 const _rowDivider = Divider(
@@ -46,7 +45,7 @@ const _rowDivider = Divider(
 /// 助手设置页的初始定位分区；用于外壳一次性定位到语音设置，无需轮询扫描。
 enum AssistantSettingsSection { general, speech }
 
-class AssistantSettingsPage extends StatefulWidget {
+class AssistantSettingsPage extends StatelessWidget {
   const AssistantSettingsPage({
     super.key,
     required this.controller,
@@ -68,34 +67,45 @@ class AssistantSettingsPage extends StatefulWidget {
   final AssistantSettingsSection? initialSection;
 
   @override
-  State<AssistantSettingsPage> createState() => _AssistantSettingsPageState();
+  Widget build(BuildContext context) => AssistantSettingsLoader(
+    key: ObjectKey(controller),
+    controller: controller,
+    title: '助手设置',
+    builder: (_) => _GeneralSettings(this),
+  );
 }
 
-class _AssistantSettingsPageState extends State<AssistantSettingsPage>
+class _GeneralSettings extends StatefulWidget {
+  const _GeneralSettings(this.page);
+  final AssistantSettingsPage page;
+
+  @override
+  State<_GeneralSettings> createState() => _AssistantSettingsPageState();
+}
+
+class _AssistantSettingsPageState extends State<_GeneralSettings>
     with WidgetsBindingObserver {
+  final _speechEntry = GlobalKey();
+  late final _controller = widget.page.controller;
   late final _personaName = TextEditingController(
-    text: widget.controller.persona.name,
+    text: _controller.persona.name,
   );
   late final _userAddress = TextEditingController(
-    text: widget.controller.persona.userAddress,
+    text: _controller.persona.userAddress,
   );
-  late AssistantRole _role = widget.controller.persona.role;
-  late AssistantReplyStyle _replyStyle = widget.controller.persona.replyStyle;
-  late String? _customRole = widget.controller.persona.customRole;
-  late String? _customReplyStyle = widget.controller.persona.customReplyStyle;
-  late AssistantAvatar _avatar = widget.controller.persona.avatar;
-  late String? _customAvatarBase64 =
-      widget.controller.persona.customAvatarBase64;
+  late AssistantRole _role = _controller.persona.role;
+  late AssistantReplyStyle _replyStyle = _controller.persona.replyStyle;
+  late String? _customRole = _controller.persona.customRole;
+  late String? _customReplyStyle = _controller.persona.customReplyStyle;
+  late AssistantAvatar _avatar = _controller.persona.avatar;
+  late String? _customAvatarBase64 = _controller.persona.customAvatarBase64;
   bool _pickingAvatar = false;
-  late AssistantPermissionMode _permission = widget.controller.permissionMode;
+  late AssistantPermissionMode _permission = _controller.permissionMode;
   bool _saving = false;
-  bool _ready = false;
-  String? _loadError;
   String? _error;
   String? _result;
   bool? _overlayEnabled;
   bool _overlayBusy = false;
-  bool _revealedSpeech = false;
 
   bool get _overlaySupported =>
       !kIsWeb &&
@@ -146,11 +156,18 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
     for (final field in [_personaName, _userAddress]) {
       field.addListener(_fieldChanged);
     }
-    widget.controller.addListener(_fieldChanged);
-    _ready = widget.controller.initialized;
-    if (!_ready) {
+    _controller.addListener(_fieldChanged);
+    if (widget.page.initialSection == AssistantSettingsSection.speech) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_prepare());
+        final target = _speechEntry.currentContext;
+        if (target != null) {
+          Scrollable.ensureVisible(
+            target,
+            duration: AppMotion.standard,
+            curve: AppMotion.curve,
+            alignment: 0.2,
+          );
+        }
       });
     }
   }
@@ -164,103 +181,10 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
     }
   }
 
-  Future<void> _prepare() async {
-    _loadError = null;
-    try {
-      await widget.controller.initialize();
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () =>
-              _loadError = userErrorMessage(error, fallback: '设置未保存，请检查输入或重试'),
-        );
-      }
-      return;
-    }
-    if (!mounted) return;
-    if (!widget.controller.initialized) {
-      setState(
-        () => _loadError = widget.controller.errorMessage ?? '助手设置未能加载，请重试。',
-      );
-      return;
-    }
-    _applyLoadedSettings();
-    setState(() => _ready = true);
-  }
-
-  void _retryPrepare() {
-    setState(() => _loadError = null);
-    unawaited(_prepare());
-  }
-
-  /// 初始化会补读本机设置；先回填再开放表单，避免用过默认值覆盖已保存配置。
-  void _applyLoadedSettings() {
-    final controller = widget.controller;
-    _permission = controller.permissionMode;
-    _personaName.text = controller.persona.name;
-    _userAddress.text = controller.persona.userAddress;
-    _role = controller.persona.role;
-    _replyStyle = controller.persona.replyStyle;
-    _customRole = controller.persona.customRole;
-    _customReplyStyle = controller.persona.customReplyStyle;
-    _avatar = controller.persona.avatar;
-    _customAvatarBase64 = controller.persona.customAvatarBase64;
-  }
-
   void _fieldChanged() {
     if (mounted) setState(() {});
   }
 
-  Widget _buildPrepareState(BuildContext context) => Scaffold(
-    appBar: AppTopBar(
-      title: '助手设置',
-      maxContentWidth: AppLayout.settingsMaxWidth,
-      useDashboardWidthWhenFullScreen: false,
-    ),
-    body: SafeArea(
-      top: false,
-      child: Center(
-        child: _loadError == null
-            ? const CircularProgressIndicator()
-            : ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Padding(
-                  padding: AppLayout.pagePadding(context),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _loadError!,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: context.appColors.error,
-                        ),
-                      ),
-                      const SizedBox(height: AppMetrics.spaceLg),
-                      FilledButton(
-                        key: const Key('assistant-settings-retry'),
-                        onPressed: _retryPrepare,
-                        child: const Text('重试'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-      ),
-    ),
-  );
-
-  bool get _changed =>
-      _permission != widget.controller.permissionMode || _personaChanged;
-  bool get _personaChanged =>
-      _personaName.text.trim() != widget.controller.persona.name ||
-      _userAddress.text.trim() != widget.controller.persona.userAddress ||
-      _role != widget.controller.persona.role ||
-      _replyStyle != widget.controller.persona.replyStyle ||
-      _customRole != widget.controller.persona.customRole ||
-      _customReplyStyle != widget.controller.persona.customReplyStyle ||
-      _avatar != widget.controller.persona.avatar ||
-      _customAvatarBase64 != widget.controller.persona.customAvatarBase64;
   AssistantPersona _readPersona() => AssistantPersona(
     name: _personaName.text.trim(),
     userAddress: _userAddress.text.trim(),
@@ -271,79 +195,46 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
     avatar: _avatar,
     customAvatarBase64: _customAvatarBase64,
   );
-  String? get _validationError {
+  String? _validationError(AssistantPersona draft) {
     try {
-      _readPersona().validate();
+      draft.validate();
       return null;
     } on ArgumentError catch (error) {
       return userErrorMessage(error, fallback: '角色设置无效');
     }
   }
 
-  bool get _valid => _validationError == null;
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.controller.removeListener(_fieldChanged);
+    _controller.removeListener(_fieldChanged);
     _personaName.dispose();
     _userAddress.dispose();
     super.dispose();
   }
 
-  /// 内容就绪后对语音设置入口执行一次定位；找不到目标时停留在页面顶部。
-  void _revealInitialSection() {
-    if (_revealedSpeech ||
-        widget.initialSection != AssistantSettingsSection.speech) {
-      return;
-    }
-    _revealedSpeech = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final target = _elementByKey(
-        context,
-        const Key('assistant-speech-settings-entry'),
-      );
-      if (target == null || Scrollable.maybeOf(target) == null) return;
-      Scrollable.ensureVisible(
-        target,
-        duration: AppMotion.standard,
-        curve: AppMotion.curve,
-        alignment: 0.2,
-      );
-    });
-  }
-
-  BuildContext? _elementByKey(BuildContext root, Key key) {
-    Element? found;
-    void visit(Element element) {
-      if (found != null) return;
-      if (element.widget.key == key) {
-        found = element;
-        return;
-      }
-      element.visitChildren(visit);
-    }
-
-    if (root is Element) visit(root);
-    return found;
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (!_ready) return _buildPrepareState(context);
-    _revealInitialSection();
+    final draft = _readPersona();
+    final personaChanged = !mapEquals(
+      draft.toJson(),
+      _controller.persona.toJson(),
+    );
+    final changed = personaChanged || _permission != _controller.permissionMode;
+    final validation = changed ? _validationError(draft) : null;
     final scope = AssistantScope.maybeOf(context);
     final hasBackup = scope?.backup != null && scope?.device != null;
     final records = RecordScope.maybeOf(context);
     return AssistantSettingsForm(
       title: '助手设置',
       maxContentWidth: AppLayout.settingsMaxWidth,
-      changed: _changed,
+      changed: changed,
       busy: _saving || _pickingAvatar,
-      error: _error ?? (_changed ? _validationError : null),
+      error: _error ?? validation,
       message: _result,
-      onSave: widget.controller.isBusy || !_changed || !_valid ? null : _save,
+      onSave: _controller.isBusy || !changed || validation != null
+          ? null
+          : () => _save(personaChanged ? draft : null),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -352,7 +243,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
           AppSettingsSection(
             title: 'AI 助手',
             padding: EdgeInsets.zero,
-            child: _buildPersonaSection(),
+            child: _buildPersonaSection(draft),
           ),
           const SizedBox(height: AppMetrics.sectionGap),
           AppSettingsGrid(
@@ -367,36 +258,43 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                       icon: Icons.auto_awesome_outlined,
                       title: 'AI 模型',
                       subtitle:
-                          '${widget.controller.providerCatalog.modelOfProfile(widget.controller.defaultProfileId)?.label ?? '未选择默认模型'} · ${widget.controller.providerCatalog.providers.where((provider) => !provider.archived).length} 个服务',
-                      onTap: _saving || widget.controller.isBusy
+                          '${_controller.providerCatalog.modelOfProfile(_controller.defaultProfileId)?.label ?? '未选择默认模型'} · ${_controller.providerCatalog.providers.where((provider) => !provider.archived).length} 个服务',
+                      onTap: _saving || _controller.isBusy
                           ? null
                           : () => openDetailPane<void>(
                               context,
                               label: 'AI 模型',
                               builder: (_) => AssistantModelSettingsPage(
-                                controller: widget.controller,
+                                controller: _controller,
                               ),
                             ),
                     ),
                     _rowDivider,
-                    AppSettingsRow(
-                      key: const Key('assistant-speech-settings-entry'),
-                      icon: Icons.mic_outlined,
-                      title: '语音输入',
-                      subtitle:
-                          widget.controller.speechSettings.useTranscription
-                          ? '录音转写'
-                          : '离线识别',
-                      onTap: _saving || widget.controller.isBusy
-                          ? null
-                          : () => openDetailPane<void>(
-                              context,
-                              label: '语音输入',
-                              builder: (_) => AssistantSpeechSettingsPage(
-                                controller: widget.controller,
-                                createVoiceTest: scope?.createVoiceTest,
+                    KeyedSubtree(
+                      key: _speechEntry,
+                      child: AppSettingsRow(
+                        key: const Key('assistant-speech-settings-entry'),
+                        icon: Icons.mic_outlined,
+                        title: '语音输入',
+                        subtitle:
+                            widget
+                                .page
+                                .controller
+                                .speechSettings
+                                .useTranscription
+                            ? '录音转写'
+                            : '离线识别',
+                        onTap: _saving || _controller.isBusy
+                            ? null
+                            : () => openDetailPane<void>(
+                                context,
+                                label: '语音输入',
+                                builder: (_) => AssistantSpeechSettingsPage(
+                                  controller: _controller,
+                                  createVoiceTest: scope?.createVoiceTest,
+                                ),
                               ),
-                            ),
+                      ),
                     ),
                     if (records != null) ...[
                       _rowDivider,
@@ -487,7 +385,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                   ],
                 ],
               ),
-              if (widget.controller.proactivePolicy case final policy?)
+              if (_controller.proactivePolicy case final policy?)
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
@@ -515,7 +413,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                     ),
                   ),
                 ),
-              if (widget.development != null)
+              if (widget.page.development != null)
                 AppSettingsSection(
                   title: '开发',
                   padding: EdgeInsets.zero,
@@ -523,14 +421,14 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
                     key: const Key('assistant-development-mode-settings'),
                     icon: Icons.code_rounded,
                     title: '开发模式',
-                    subtitle: widget.development!.isWindowsNative
+                    subtitle: widget.page.development!.isWindowsNative
                         ? '本机 DSH 环境'
                         : '本机 Linux 环境',
                     onTap: () => openDetailPane<void>(
                       context,
                       label: '开发模式',
                       builder: (_) => DevelopmentModeSettingsPage(
-                        controller: widget.development!,
+                        controller: widget.page.development!,
                       ),
                     ),
                   ),
@@ -573,7 +471,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
     });
   }
 
-  Widget _buildPersonaSection() => AppSectionCard(
+  Widget _buildPersonaSection(AssistantPersona draft) => AppSectionCard(
     padding: EdgeInsets.zero,
     child: AppExpansionTile(
       key: const Key('assistant-persona-section'),
@@ -590,7 +488,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
       ),
       title: Text('角色与风格', style: Theme.of(context).textTheme.titleMedium),
       subtitle: Text(
-        '${_personaName.text.trim().isEmpty ? '书祺' : _personaName.text.trim()} · ${_readPersona().roleLabel} · ${_readPersona().replyStyleLabel}',
+        '${draft.name.isEmpty ? '书祺' : draft.name} · ${draft.roleLabel} · ${draft.replyStyleLabel}',
         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: context.appColors.textSecondary,
         ),
@@ -610,7 +508,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
               key: const Key('assistant-persona-name'),
               controller: _personaName,
               style: Theme.of(context).textTheme.bodyLarge,
-              enabled: !_saving && !widget.controller.isBusy,
+              enabled: !_saving && !_controller.isBusy,
               maxLength: 24,
               decoration: const InputDecoration(
                 labelText: '角色名称',
@@ -621,7 +519,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
               key: const Key('assistant-user-address'),
               controller: _userAddress,
               style: Theme.of(context).textTheme.bodyLarge,
-              enabled: !_saving && !widget.controller.isBusy,
+              enabled: !_saving && !_controller.isBusy,
               maxLength: 24,
               decoration: const InputDecoration(
                 labelText: '对我的称呼',
@@ -635,8 +533,8 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
           key: const Key('assistant-persona-role'),
           icon: Icons.badge_outlined,
           title: '角色定位',
-          subtitle: _readPersona().roleLabel,
-          onTap: _saving || widget.controller.isBusy
+          subtitle: draft.roleLabel,
+          onTap: _saving || _controller.isBusy
               ? null
               : () => _editPersonaText(AssistantPersonaTextKind.role),
         ),
@@ -645,8 +543,8 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
           key: const Key('assistant-reply-style'),
           icon: Icons.chat_bubble_outline_rounded,
           title: '回答风格',
-          subtitle: _readPersona().replyStyleLabel,
-          onTap: _saving || widget.controller.isBusy
+          subtitle: draft.replyStyleLabel,
+          onTap: _saving || _controller.isBusy
               ? null
               : () => _editPersonaText(AssistantPersonaTextKind.replyStyle),
         ),
@@ -666,7 +564,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
               (AssistantAvatar.compass, '指南针'),
             ])
               _buildAvatarChoice(choice.$1, choice.$2),
-            _buildCustomAvatarChoice(),
+            _buildAvatarChoice(null, _pickingAvatar ? '处理中' : '自定义'),
           ],
         ),
         if (_customAvatarBase64 != null)
@@ -674,7 +572,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
             alignment: Alignment.centerLeft,
             child: TextButton(
               key: const Key('assistant-avatar-reset'),
-              onPressed: _saving || _pickingAvatar || widget.controller.isBusy
+              onPressed: _saving || _pickingAvatar || _controller.isBusy
                   ? null
                   : () => setState(() {
                       _customAvatarBase64 = null;
@@ -687,10 +585,14 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
     ),
   );
 
-  Widget _buildAvatarChoice(AssistantAvatar avatar, String label) {
-    final enabled = !_saving && !_pickingAvatar && !widget.controller.isBusy;
+  Widget _buildAvatarChoice(AssistantAvatar? avatar, String label) {
+    final enabled = !_saving && !_pickingAvatar && !_controller.isBusy;
+    final custom = avatar == null;
+    final selected = custom
+        ? _customAvatarBase64 != null
+        : _customAvatarBase64 == null && _avatar == avatar;
     return TextButton(
-      key: Key('assistant-avatar-${avatar.name}'),
+      key: Key('assistant-avatar-${avatar?.name ?? 'custom'}'),
       style: TextButton.styleFrom(
         padding: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
@@ -698,25 +600,41 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
           side: BorderSide(color: context.appColors.hairline),
         ),
       ),
-      onPressed: enabled
-          ? () => setState(() {
+      onPressed: !enabled
+          ? null
+          : custom
+          ? _pickCustomAvatar
+          : () => setState(() {
               _avatar = avatar;
               _customAvatarBase64 = null;
-            })
-          : null,
+            }),
       child: AppSelectionOption(
-        selected: _customAvatarBase64 == null && _avatar == avatar,
+        selected: selected,
         enabled: enabled,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AssistantPersonaAvatar(
-              avatar: avatar,
-              size: 40,
-              color: enabled
-                  ? context.appColors.primary
-                  : context.appColors.onDisabled,
-            ),
+            if (custom && _pickingAvatar)
+              const SizedBox.square(
+                dimension: 40,
+                child: Padding(
+                  padding: EdgeInsets.all(AppMetrics.spaceSm),
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+            else if (custom && !selected)
+              const Icon(Icons.add_photo_alternate_outlined, size: 40)
+            else
+              AssistantPersonaAvatar(
+                avatar: avatar ?? AssistantAvatar.spark,
+                customAvatarBase64: custom ? _customAvatarBase64 : null,
+                size: 40,
+                color: custom
+                    ? null
+                    : enabled
+                    ? context.appColors.primary
+                    : context.appColors.onDisabled,
+              ),
             const SizedBox(height: AppMetrics.spaceSm),
             Text(label, textAlign: TextAlign.center),
           ],
@@ -725,54 +643,12 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
     );
   }
 
-  Widget _buildCustomAvatarChoice() {
-    final enabled = !_saving && !_pickingAvatar && !widget.controller.isBusy;
-    return TextButton(
-      key: const Key('assistant-avatar-custom'),
-      style: TextButton.styleFrom(
-        padding: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-          side: BorderSide(color: context.appColors.hairline),
-        ),
-      ),
-      onPressed: enabled ? _pickCustomAvatar : null,
-      child: AppSelectionOption(
-        selected: _customAvatarBase64 != null,
-        enabled: enabled,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_pickingAvatar)
-              const SizedBox.square(
-                dimension: 40,
-                child: Padding(
-                  padding: EdgeInsets.all(AppMetrics.spaceSm),
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            else if (_customAvatarBase64 != null)
-              AssistantPersonaAvatar(
-                avatar: AssistantAvatar.spark,
-                customAvatarBase64: _customAvatarBase64,
-                size: 40,
-              )
-            else
-              const Icon(Icons.add_photo_alternate_outlined, size: 40),
-            const SizedBox(height: AppMetrics.spaceSm),
-            Text(_pickingAvatar ? '处理中' : '自定义', textAlign: TextAlign.center),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<void> _pickCustomAvatar() async {
-    if (_pickingAvatar || _saving || widget.controller.isBusy) return;
+    if (_pickingAvatar || _saving || _controller.isBusy) return;
     setState(() => _pickingAvatar = true);
     try {
-      final image = widget.pickAvatar != null
-          ? await widget.pickAvatar!()
+      final image = widget.page.pickAvatar != null
+          ? await widget.page.pickAvatar!()
           : await PlatformPortsScope.of(context).attachments.pickImage(
               confirmButtonText: '选择头像',
               onOversizedImage: (name, bytes) async =>
@@ -783,7 +659,7 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
             );
       if (image == null || !mounted) return;
       final avatar = await prepareAssistantAvatar(image.bytes);
-      if (!mounted || widget.controller.isBusy) return;
+      if (!mounted || _controller.isBusy) return;
       setState(() {
         _avatar = AssistantAvatar.spark;
         _customAvatarBase64 = avatar;
@@ -834,8 +710,8 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
             key: Key('assistant-permission-${mode.name}'),
             semanticsLabel: mode.label,
             selected: _permission == mode,
-            enabled: !_saving && !widget.controller.isBusy,
-            onTap: _saving || widget.controller.isBusy
+            enabled: !_saving && !_controller.isBusy,
+            onTap: _saving || _controller.isBusy
                 ? null
                 : () => setState(() => _permission = mode),
             child: Row(
@@ -875,9 +751,8 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
     ),
   );
 
-  Future<void> _save() async {
+  Future<void> _save(AssistantPersona? persona) async {
     FocusScope.of(context).unfocus();
-    final persona = _readPersona();
     final permission = _permission;
     setState(() {
       _saving = true;
@@ -885,9 +760,10 @@ class _AssistantSettingsPageState extends State<AssistantSettingsPage>
       _result = null;
     });
     try {
-      persona.validate();
-      if (_personaChanged) await widget.controller.savePersona(persona);
-      await widget.controller.setPermissionMode(permission);
+      if (persona != null) await _controller.savePersona(persona);
+      if (permission != _controller.permissionMode) {
+        await _controller.setPermissionMode(permission);
+      }
       if (mounted) setState(() => _result = '设置已保存');
     } catch (error) {
       if (mounted) {

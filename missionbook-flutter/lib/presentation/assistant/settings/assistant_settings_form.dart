@@ -34,7 +34,13 @@ class _AssistantSettingsLoaderState extends State<AssistantSettingsLoader> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    _loading = !widget.controller.initialized;
+    if (_loading) {
+      // 初始化会通知同一控制器的其他页面，等当前构建结束后再启动。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_load());
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -63,16 +69,35 @@ class _AssistantSettingsLoaderState extends State<AssistantSettingsLoader> {
         maxContentWidth: AppLayout.settingsMaxWidth,
         useDashboardWidthWhenFullScreen: false,
       ),
-      body: Center(
-        child: _loading
-            ? const CircularProgressIndicator()
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(_error!),
-                  TextButton(onPressed: _load, child: const Text('重试')),
-                ],
-              ),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: _loading
+              ? const CircularProgressIndicator()
+              : ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Padding(
+                    padding: AppLayout.pagePadding(context),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: context.appColors.error),
+                        ),
+                        const SizedBox(height: AppMetrics.spaceLg),
+                        FilledButton(
+                          key: const Key('assistant-settings-retry'),
+                          onPressed: _load,
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+        ),
       ),
     );
   }
