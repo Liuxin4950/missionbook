@@ -841,7 +841,9 @@ class _AssistantSessions {
       final summary = _conversations.where((item) => item.id == id).firstOrNull;
       _folderName = summary?.folderName;
       if (summary?.nodeId != null) {
-        final node = await _controller._goals.reader.findNodeById(summary!.nodeId!);
+        final node = await _controller._goals.reader.findNodeById(
+          summary!.nodeId!,
+        );
         if (node != null) {
           _reference = AssistantReference(
             type: AssistantReferenceType.node,
@@ -948,8 +950,8 @@ class _AssistantSessions {
       await session.setSystemPrompt(_controller._effectiveSystemPrompt);
     }
     active = session;
-    await _controller._config._applySummaryModel();
-    await _controller._config._applyReasoningEffort();
+    await _controller._applySummaryModel();
+    await _controller._applyReasoningEffort();
     _controller._preparedCalls.clear();
     _controller._pending.clear();
     _refreshSnapshot();

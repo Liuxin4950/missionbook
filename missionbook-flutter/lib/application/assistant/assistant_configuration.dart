@@ -1,121 +1,101 @@
 part of 'assistant_controller.dart';
 
 final class ProviderSaveReceipt {
-  const ProviderSaveReceipt({
-    required this.providerId,
-    this.warnings = const [],
-  });
+  const ProviderSaveReceipt({required this.catalog, this.warnings = const []});
 
-  final String providerId;
+  final ProviderCatalog catalog;
   final List<String> warnings;
 }
 
-class _AssistantConfiguration {
-  _AssistantConfiguration(this._controller);
-  final AssistantController _controller;
-
+extension AssistantConfiguration on AssistantController {
   Future<void> _loadSettings() async {
-    final settings = await _controller._settingsStore.load();
-    _controller._settings = settings;
-    _controller._compiled = null;
+    final settings = await _settingsStore.load();
+    _settings = settings;
+    _compiled = null;
   }
 
-  Future<void> initialize() => _controller._initializeFuture ??= _initialize();
-
   Future<void> _initialize() async {
-    if (_controller._initialized ||
-        _controller._initializing ||
-        _controller._closed) {
+    if (_initialized || _initializing || _closed) {
       return;
     }
-    _controller._initializing = true;
-    _controller._notifyListeners();
+    _initializing = true;
+    _notifyListeners();
     AgentRuntime? runtime;
     try {
       await _loadSettings();
-      if (_controller._closed) {
+      if (_closed) {
         return;
       }
       runtime = _buildRuntime();
-      _controller._runtime = runtime;
-      await _controller._sessions._refreshConversations();
-      if (_controller._closed) {
+      _runtime = runtime;
+      await _sessions._refreshConversations();
+      if (_closed) {
         return;
       }
-      if (_controller._sessions._conversations.isNotEmpty) {
-        await _controller._sessions._openSession(
-          _controller._sessions._conversations.first.id,
-        );
+      if (_sessions._conversations.isNotEmpty) {
+        await _sessions._openSession(_sessions._conversations.first.id);
       }
-      _controller._initialized = true;
-      _controller._sessions._errorMessage = null;
+      _initialized = true;
+      _sessions._errorMessage = null;
     } catch (error) {
-      _controller._initializeFuture = null;
-      if (identical(_controller._runtime, runtime)) {
+      _initializeFuture = null;
+      if (identical(_runtime, runtime)) {
         await runtime?.close();
-        _controller._runtime = null;
+        _runtime = null;
       }
-      _controller._sessions._errorMessage = userErrorMessage(
+      _sessions._errorMessage = userErrorMessage(
         error,
         fallback: '助手初始化失败，请重试',
       );
     } finally {
-      _controller._initializing = false;
-      _controller._notifyListeners();
+      _initializing = false;
+      _notifyListeners();
     }
   }
 
   AgentRuntime _buildRuntime() {
-    final configuration = _controller._configuration;
+    final configuration = _configuration;
     return AgentRuntime(
       configuration: configuration,
-      store: _controller._sessionStore,
-      credentials: _controller._settingsStore.resolveCredential,
-      tools: _controller._tools.tools,
-      authorize: _controller._operationCoordinator._authorize,
-      modelOverrides: _controller._overridesFor(configuration),
+      store: _sessionStore,
+      credentials: _settingsStore.resolveCredential,
+      tools: _tools.tools,
+      authorize: _operationCoordinator._authorize,
+      modelOverrides: _overridesFor(configuration),
     );
   }
 
   Future<void> _rebuildRuntime({String? reopenSessionId}) async {
-    await _controller._sessions._closeSession();
-    await _controller._runtime?.close();
+    await _sessions._closeSession();
+    await _runtime?.close();
     await _loadSettings();
-    _controller._runtime = _buildRuntime();
+    _runtime = _buildRuntime();
     if (reopenSessionId != null) {
-      await _controller._sessions._openSession(reopenSessionId);
+      await _sessions._openSession(reopenSessionId);
     }
+  }
+
+  bool _sameCatalog(ProviderCatalog a, ProviderCatalog b) =>
+      identical(a, b) || jsonEncode(a.toJson()) == jsonEncode(b.toJson());
+
+  Future<ProviderCatalog> _catalogForEdit([ProviderCatalog? baseline]) async {
+    final stored = await _settingsStore.readCatalog();
+    if ((stored != null && !_sameCatalog(stored, providerCatalog)) ||
+        (baseline != null && !_sameCatalog(baseline, providerCatalog))) {
+      throw StateError('模型目录已发生变化，请重新加载助手后再编辑');
+    }
+    return providerCatalog;
   }
 
   Future<ProviderSaveReceipt> saveProvider({
     required ProviderConfig provider,
     required List<ProviderModel> models,
-    Set<String> deletedProfileIds = const {},
+    required ProviderCatalog baseline,
     String? credential,
     bool clearCredential = false,
-  }) => _updateConfiguration(
-    () => _saveProvider(
-      provider: provider,
-      models: models,
-      deletedProfileIds: Set.of(deletedProfileIds),
-      credential: credential,
-      clearCredential: clearCredential,
-    ),
-  );
-
-  Future<ProviderSaveReceipt> _saveProvider({
-    required ProviderConfig provider,
-    required List<ProviderModel> models,
-    Set<String> deletedProfileIds = const {},
-    String? credential,
-    bool clearCredential = false,
-  }) async {
-    final settings = _controller._settings;
-    final catalog = settings.catalog;
-    final warnings = <String>[];
-    final previous = catalog.providers
-        .where((item) => item.providerId == provider.providerId)
-        .firstOrNull;
+  }) => _updateConfiguration(() async {
+    final catalog = await _catalogForEdit(baseline);
+    final previous = catalog.findProvider(provider.providerId);
     final oldRef = previous?.credentialRef ?? provider.credentialRef;
     final newKey = clearCredential ? '' : credential?.trim() ?? '';
     final rotatesCredential = clearCredential || newKey.isNotEmpty;
@@ -133,28 +113,15 @@ class _AssistantConfiguration {
       }
     }
 
-    final incoming = {for (final model in models) model.profileId: model};
-    final existing = catalog.modelsOfProvider(
-      provider.providerId,
-      includeArchived: true,
-    );
-    for (final id in deletedProfileIds) {
-      if (incoming.containsKey(id) ||
-          !existing.any((model) => model.profileId == id)) {
-        throw ArgumentError('删除的模型不属于当前服务，或仍在保存列表中');
-      }
-      if (id == catalog.selection.defaultProfileId ||
-          id == _controller._sessions.active?.modelProfileId) {
-        throw StateError('请先切换默认模型或当前会话模型，再删除此模型');
-      }
+    final remaining = {for (final model in models) model.profileId};
+    final deleted = {
+      for (final old in catalog.modelsOfProvider(provider.providerId))
+        if (!remaining.contains(old.profileId)) old.profileId,
+    };
+    if (deleted.contains(catalog.selection.defaultProfileId) ||
+        deleted.contains(_sessions.active?.modelProfileId)) {
+      throw StateError('请先切换默认模型或当前会话模型，再删除此模型');
     }
-    final mergedModels = [
-      for (final model in existing)
-        if (!deletedProfileIds.contains(model.profileId))
-          incoming.remove(model.profileId) ?? model.copyWith(archived: true),
-      ...incoming.values,
-    ];
-
     final nextCatalog = ProviderCatalog(
       providers: [
         for (final item in catalog.providers)
@@ -164,12 +131,10 @@ class _AssistantConfiguration {
       models: [
         for (final item in catalog.models)
           if (item.providerId != provider.providerId) item,
-        ...mergedModels,
+        ...models,
       ],
       selection: catalog.selection.copyWith(
-        clearSummary: deletedProfileIds.contains(
-          catalog.selection.summaryProfileId,
-        ),
+        clearSummary: deleted.contains(catalog.selection.summaryProfileId),
       ),
     );
 
@@ -177,70 +142,73 @@ class _AssistantConfiguration {
         !nextCatalog.isSelectable(nextCatalog.selection.defaultProfileId)) {
       throw StateError('请先把默认模型切换到其他模型，再停用当前默认模型');
     }
-    final currentModel = _controller._sessions.active?.modelProfileId;
+    final currentModel = _sessions.active?.modelProfileId;
     if (currentModel != null &&
         catalog.isSelectable(currentModel) &&
         !nextCatalog.isSelectable(currentModel)) {
       throw StateError('请先为当前会话选择其他模型，再停用该模型或服务');
     }
 
-    final sessionId = _controller.currentSessionId;
     if (newKey.isNotEmpty) {
-      await _controller._settingsStore.saveCredential(
-        savedProvider.credentialRef,
-        newKey,
-      );
+      await _settingsStore.saveCredential(savedProvider.credentialRef, newKey);
     }
+    return _commitProvider(
+      nextCatalog,
+      previousRef: rotatesCredential ? previous?.credentialRef : null,
+      stagedRef: newKey.isEmpty ? null : savedProvider.credentialRef,
+    );
+  });
+
+  /// 保存和删除共用提交顺序。写入结果不明时先核对，不能清理仍在使用的凭据。
+  Future<ProviderSaveReceipt> _commitProvider(
+    ProviderCatalog next, {
+    String? previousRef,
+    String? stagedRef,
+  }) async {
+    final sessionId = currentSessionId;
+    final warnings = <String>[];
     try {
-      await _controller._settingsStore.saveCatalog(nextCatalog);
-    } on Object {
-      final AssistantSettings persisted;
+      await _settingsStore.saveCatalog(next);
+    } catch (_) {
+      final ProviderCatalog? stored;
       try {
-        persisted = await _controller._settingsStore.load();
-      } on Object {
+        stored = await _settingsStore.readCatalog();
+      } catch (_) {
         throw StateError('无法核实目录保存结果，凭据已保留，请重新打开模型设置');
       }
-      if (jsonEncode(persisted.catalog.toJson()) ==
-          jsonEncode(nextCatalog.toJson())) {
-        warnings.add('保存返回异常，已读回确认新配置生效');
-      } else {
-        if (newKey.isNotEmpty) {
+      if (stored == null || !_sameCatalog(stored, next)) {
+        if (stagedRef != null &&
+            stored != null &&
+            !stored.providers.any((p) => p.credentialRef == stagedRef)) {
           try {
-            await _controller._settingsStore.saveCredential(
-              savedProvider.credentialRef,
-              '',
-            );
-          } on Object {
-            throw StateError('目录保存失败，旧配置仍生效，本次新 Key 清理失败，该引用未被使用');
+            await _settingsStore.saveCredential(stagedRef, '');
+          } catch (_) {
+            throw StateError('目录保存失败，本次新 Key 清理失败，该引用未被使用');
           }
         }
         rethrow;
       }
+      warnings.add('保存返回异常，已读回确认新配置生效');
     }
-
     try {
       await _rebuildRuntime(reopenSessionId: sessionId);
-    } on Object {
+    } catch (_) {
       warnings.add('模型目录已保存，当前会话重载失败，请重新打开会话');
     }
-    if (rotatesCredential &&
-        !nextCatalog.providers.any((item) => item.credentialRef == oldRef)) {
+    if (previousRef != null &&
+        !next.providers.any((p) => p.credentialRef == previousRef)) {
       try {
-        await _controller._settingsStore.saveCredential(oldRef, '');
-      } on Object {
+        await _settingsStore.saveCredential(previousRef, '');
+      } catch (_) {
         warnings.add('新配置已生效，旧 Key 清理失败，该引用已停止使用');
       }
     }
-
-    return ProviderSaveReceipt(
-      providerId: provider.providerId,
-      warnings: warnings,
-    );
+    return ProviderSaveReceipt(catalog: next, warnings: warnings);
   }
 
   Future<ProviderSaveReceipt> deleteProvider(String providerId) =>
       _updateConfiguration(() async {
-        final catalog = _controller._settings.catalog;
+        final catalog = await _catalogForEdit();
         final provider = catalog.providerOf(providerId);
         final removed = catalog
             .modelsOfProvider(providerId)
@@ -258,107 +226,30 @@ class _AssistantConfiguration {
             clearSummary: removed.contains(catalog.selection.summaryProfileId),
           ),
         );
-        final store = _controller._settingsStore;
-        final sessionId = _controller.currentSessionId;
-        final warnings = <String>[];
-        _controller._gateway.cancelIndependentRequests();
-        try {
-          await store.saveCatalog(next);
-        } on Object {
-          final AssistantSettings persisted;
-          try {
-            persisted = await store.load();
-          } on Object {
-            throw StateError('无法核实删除结果，凭据已保留，请重新打开模型设置');
-          }
-          if (jsonEncode(persisted.catalog.toJson()) !=
-              jsonEncode(next.toJson())) {
-            rethrow;
-          }
-        }
-        try {
-          await _rebuildRuntime(reopenSessionId: sessionId);
-        } on Object {
-          warnings.add('当前会话未能重新打开，请从历史进入');
-        }
-        if (!next.providers.any(
-          (item) => item.credentialRef == provider.credentialRef,
-        )) {
-          try {
-            await store.saveCredential(provider.credentialRef, '');
-          } on Object {
-            warnings.add('旧 Key 未能清理，已停止使用该引用');
-          }
-        }
-        return ProviderSaveReceipt(providerId: providerId, warnings: warnings);
+        _gateway.cancelIndependentRequests();
+        return _commitProvider(next, previousRef: provider.credentialRef);
       });
 
-  Future<void> setProviderArchived(String providerId, bool archived) =>
-      _updateConfiguration(() async {
-        final settings = _controller._settings;
-        final catalog = settings.catalog;
-        catalog.providerOf(providerId);
-        if (archived) {
-          final selectableDefaults = catalog
-              .modelsOfProvider(providerId)
-              .where(
-                (model) =>
-                    model.profileId == catalog.selection.defaultProfileId,
-              );
-          if (selectableDefaults.isNotEmpty) {
-            throw StateError('请先把默认模型切换到其他服务，再停用该服务');
-          }
-          final sessionModelId = _controller._sessions.active?.modelProfileId;
-          if (sessionModelId != null &&
-              catalog.modelOfProfile(sessionModelId)?.providerId ==
-                  providerId) {
-            throw StateError('请先为当前会话选择其他模型，再停用该服务');
-          }
-        }
-        final next = catalog.copyWith(
-          providers: [
-            for (final item in catalog.providers)
-              item.providerId == providerId
-                  ? item.copyWith(archived: archived)
-                  : item,
-          ],
-        );
-        await _controller._settingsStore.saveCatalog(next);
-        await _reloadSettings();
-      });
-
-  Future<void> setModelArchived(String profileId, bool archived) =>
-      _updateConfiguration(() async {
-        final settings = _controller._settings;
-        final catalog = settings.catalog;
-        final model = catalog.modelOfProfile(profileId);
-        if (model == null) {
-          throw ArgumentError('不存在模型：$profileId');
-        }
-        if (archived) {
-          if (catalog.selection.defaultProfileId == profileId) {
-            throw StateError('请先把默认模型切换到其他模型，再停用该模型');
-          }
-          if (_controller._sessions.active?.modelProfileId == profileId) {
-            throw StateError('请先为当前会话选择其他模型，再停用该模型');
-          }
-        }
-        final next = catalog.copyWith(
-          models: [
-            for (final item in catalog.models)
-              item.profileId == profileId
-                  ? item.copyWith(archived: archived)
-                  : item,
-          ],
-        );
-        await _controller._settingsStore.saveCatalog(next);
-        await _reloadSettings();
-      });
+  Future<void> restoreModel(String profileId) => _updateConfiguration(() async {
+    final catalog = await _catalogForEdit();
+    final model = catalog.modelOfProfile(profileId);
+    if (model == null) throw ArgumentError('不存在模型：$profileId');
+    if (!model.archived) return;
+    await _settingsStore.saveCatalog(
+      catalog.copyWith(
+        models: [
+          for (final item in catalog.models)
+            if (item == model) item.copyWith(archived: false) else item,
+        ],
+      ),
+    );
+    await _reloadSettings();
+  });
 
   Future<void> setDefaultModels({required String? main, String? summary}) =>
       _updateConfiguration(() async {
-        final settings = _controller._settings;
-        final catalog = settings.catalog;
+        final settings = _settings;
+        final catalog = await _catalogForEdit();
         if (main != null && !catalog.isSelectable(main)) {
           throw StateError('该模型已停用，不能设为默认模型');
         }
@@ -373,17 +264,22 @@ class _AssistantConfiguration {
             throw StateError('摘要模型所属服务还没有配置凭据');
           }
         }
-        await _controller._settingsStore.saveSelection(
-          ModelSelection(defaultProfileId: main, summaryProfileId: summary),
+        await _settingsStore.saveCatalog(
+          catalog.copyWith(
+            selection: ModelSelection(
+              defaultProfileId: main,
+              summaryProfileId: summary,
+            ),
+          ),
         );
         await _reloadSettings();
       });
 
   Future<void> selectSessionModel(String profileId) =>
       _updateConfiguration(() async {
-        final settings = _controller._settings;
+        final settings = _settings;
         final catalog = settings.catalog;
-        final session = _controller._sessions.active;
+        final session = _sessions.active;
         if (session == null) {
           throw StateError('请先打开或新建一个会话');
         }
@@ -393,7 +289,7 @@ class _AssistantConfiguration {
         if (!settings.profileHasCredential(profileId)) {
           throw StateError('该服务还没有配置凭据');
         }
-        final summary = _controller._configuration.summaryModelProfile;
+        final summary = _configuration.summaryModelProfile;
         if (session.modelProfileId == profileId &&
             session.summaryProfileId == summary) {
           return;
@@ -403,63 +299,43 @@ class _AssistantConfiguration {
       });
 
   Future<void> _applySummaryModel() async {
-    final session = _controller._sessions.active;
+    final session = _sessions.active;
     if (session == null ||
-        !_controller._settings.catalog.isSelectable(session.modelProfileId)) {
+        !_settings.catalog.isSelectable(session.modelProfileId)) {
       return;
     }
-    final summary = _controller._configuration.summaryModelProfile;
+    final summary = _configuration.summaryModelProfile;
     if (summary != session.summaryProfileId) {
       await session.selectModels(summary: summary);
     }
   }
 
-  Future<void> saveCredentialForProvider(String providerId, String value) =>
-      _updateConfiguration(() async {
-        final catalog = _controller._settings.catalog;
-        await _saveProvider(
-          provider: catalog.providerOf(providerId),
-          models: catalog.modelsOfProvider(providerId),
-          credential: value,
-          clearCredential: value.trim().isEmpty,
-        );
-        await _controller._analysis?.resumeBlocked();
-      });
-
   Future<void> setReasoningEffort(ReasoningEffort effort) =>
       _updateConfiguration(() async {
-        final model = _controller._settings.catalog.modelOfProfile(
-          _controller.modelProfileId,
-        );
+        final model = _settings.catalog.modelOfProfile(modelProfileId);
         if (model != null && !model.offers(effort)) {
           throw StateError('当前模型不提供该思考档位');
         }
-        await _controller._settingsStore.saveReasoningEffort(
-          _controller.modelProfileId,
-          effort,
-        );
+        await _settingsStore.saveReasoningEffort(modelProfileId, effort);
         await _loadSettings();
         await _applyReasoningEffort();
       });
 
   Future<void> setRecentConversationSummaries(bool enabled) =>
       _updateConfiguration(() async {
-        await _controller._settingsStore.saveRecentConversationSummaries(
-          enabled,
-        );
+        await _settingsStore.saveRecentConversationSummaries(enabled);
         await _loadSettings();
       });
 
   Future<void> _applyReasoningEffort() async {
-    final session = _controller._sessions.active;
+    final session = _sessions.active;
     if (session == null) {
       return;
     }
-    if (_controller._settings.catalog.modelOfProfile(session.modelProfileId) ==
-        null) {
+    if (_settings.catalog.modelOfProfile(session.modelProfileId) == null) {
       return;
     }
-    final effort = _controller.reasoningEffortFor(session.modelProfileId);
+    final effort = reasoningEffortFor(session.modelProfileId);
     if (session.reasoningEffort != effort) {
       await session.configureGeneration(thinking: effort);
     }
@@ -467,19 +343,17 @@ class _AssistantConfiguration {
 
   Future<void> setPermissionMode(AssistantPermissionMode mode) =>
       _updateConfiguration(() async {
-        await _controller._settingsStore.savePermissionMode(mode);
+        await _settingsStore.savePermissionMode(mode);
         await _reloadSettings();
       });
 
   Future<void> savePersona(AssistantPersona persona) =>
       _updateConfiguration(() async {
         persona.validate();
-        await _controller._settingsStore.savePersona(persona);
+        await _settingsStore.savePersona(persona);
         await _reloadSettings();
-        if (_controller._sessions.active != null) {
-          await _controller._sessions.active!.setSystemPrompt(
-            _controller._effectiveSystemPrompt,
-          );
+        if (_sessions.active != null) {
+          await _sessions.active!.setSystemPrompt(_effectiveSystemPrompt);
         }
       });
 
@@ -489,33 +363,33 @@ class _AssistantConfiguration {
   }) => _updateConfiguration(() async {
     settings.validate();
     if (credential != null) {
-      await _controller._settingsStore.saveCredential(
+      await _settingsStore.saveCredential(
         'MISSIONBOOK_TRANSCRIPTION_API_KEY',
         credential,
       );
     }
-    await _controller._settingsStore.saveSpeechSettings(settings);
+    await _settingsStore.saveSpeechSettings(settings);
     await _reloadSettings();
   });
 
   Future<T> _updateConfiguration<T>(Future<T> Function() update) async {
-    if (!_controller._initialized && _controller._runtime == null) {
-      await initialize();
+    if (!_initialized && _runtime == null) {
+      await (_initializeFuture ??= _initialize());
     }
-    _controller._sessions._ensureUsable();
-    if (_controller.isRunning) {
+    _sessions._ensureUsable();
+    if (isRunning) {
       throw StateError('请先结束本轮，再修改助手设置');
     }
     final done = Completer<void>();
-    _controller._configurationDone = done;
-    _controller._notifyListeners();
+    _configurationDone = done;
+    _notifyListeners();
     try {
       return await update();
     } finally {
-      _controller._configurationDone = null;
+      _configurationDone = null;
       done.complete();
-      if (!_controller._closed) {
-        _controller._notifyListeners();
+      if (!_closed) {
+        _notifyListeners();
       }
     }
   }
@@ -523,9 +397,8 @@ class _AssistantConfiguration {
   Future<void> _reloadSettings() async {
     await _loadSettings();
     await _applySummaryModel();
-    await _controller._analysis?.resumeBlocked();
-    _controller._sessions._errorMessage = null;
-    _controller._notifyListeners();
+    await _analysis?.resumeBlocked();
+    _sessions._errorMessage = null;
   }
 }
 

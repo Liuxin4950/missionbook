@@ -250,7 +250,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
                                 icon: Icons.dns_outlined,
                                 title: provider.displayName,
                                 subtitle: [
-                                  '${catalog.modelsOfProvider(provider.providerId, includeArchived: false).length} 个模型',
+                                  '${catalog.modelsOfProvider(provider.providerId).where((model) => !model.archived).length} 个模型',
                                   if (provider.requiresCredential &&
                                       !_controller.providerHasCredential(
                                         provider.providerId,
@@ -458,7 +458,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
   }
 
   Future<void> _restoreModel(ProviderModel model) => _run(() async {
-    await _controller.setModelArchived(model.profileId, false);
+    await _controller.restoreModel(model.profileId);
     if (mounted) setState(() => _message = '已恢复 ${model.label}');
   });
 

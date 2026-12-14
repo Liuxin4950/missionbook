@@ -159,7 +159,6 @@ class _PendingAuthorization {
 
 class AssistantController extends ChangeNotifier {
   late final _sessions = _AssistantSessions(this);
-  late final _config = _AssistantConfiguration(this);
   late final _operationCoordinator = _AssistantOperations(this);
   late final _gateway = _AssistantModelGateway(this);
 
@@ -593,20 +592,9 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  bool get hasCredential => profileHasCredential(modelProfileId);
-  bool profileHasCredential(String id) => _settings.profileHasCredential(id);
-  bool providerHasCredential(String providerId) {
-    final provider = _settings.catalog.providers
-        .where((item) => item.providerId == providerId)
-        .firstOrNull;
-    if (provider == null) {
-      return false;
-    }
-    if (!provider.requiresCredential) {
-      return true;
-    }
-    return _settings.configuredCredentials.contains(provider.credentialRef);
-  }
+  bool get hasCredential => _settings.profileHasCredential(modelProfileId);
+  bool providerHasCredential(String providerId) =>
+      _settings.hasCredential(providerCatalog.findProvider(providerId));
 
   ProviderCatalog get providerCatalog => _settings.catalog;
 
@@ -615,16 +603,8 @@ class AssistantController extends ChangeNotifier {
       profile.id: ?_modelOverrides[profile.id],
   };
   bool get recentConversationSummaries => _settings.recentConversationSummaries;
-  Future<void> setRecentConversationSummaries(bool enabled) =>
-      _config.setRecentConversationSummaries(enabled);
-  List<ProviderConfig> get providers => _settings.catalog.providers;
-  List<ProviderModel> get providerModels => _settings.catalog.models;
   String? get defaultProfileId => _settings.defaultProfileId;
   String? get catalogWarning => _settings.catalogWarning;
-  ProviderModel? modelForProfile(String profileId) =>
-      _settings.catalog.modelOfProfile(profileId);
-  ProviderConfig? providerForProfile(String profileId) =>
-      _settings.catalog.providerForProfile(profileId);
 
   Future<String?> resolveProviderCredential(ProviderConfig provider) async {
     if (!provider.requiresCredential) {
@@ -644,11 +624,11 @@ class AssistantController extends ChangeNotifier {
       reasoningEffortsFor(modelProfileId);
 
   List<ReasoningEffort> reasoningEffortsFor(String profileId) =>
-      modelForProfile(profileId)?.offeredEfforts ?? const [];
+      providerCatalog.modelOfProfile(profileId)?.offeredEfforts ?? const [];
 
   ReasoningEffort reasoningEffortFor(String profileId) {
     final saved = _settings.reasoningEfforts[profileId];
-    final offered = modelForProfile(profileId)?.offeredEfforts;
+    final offered = providerCatalog.modelOfProfile(profileId)?.offeredEfforts;
     if (saved != null && (offered?.contains(saved) ?? true)) return saved;
     final profile = _configuration.profiles
         .where((item) => item.id == profileId)
@@ -677,7 +657,7 @@ class AssistantController extends ChangeNotifier {
       _settings.defaultProfileId ??
       ProviderCatalog.unconfiguredProfileId;
   String get modelDisplayName =>
-      modelForProfile(modelProfileId)?.label ??
+      providerCatalog.modelOfProfile(modelProfileId)?.label ??
       _sessions.active?.modelProfile.model ??
       '未选择模型';
   String get sessionTitle =>
@@ -714,7 +694,7 @@ class AssistantController extends ChangeNotifier {
       );
 
   Future<void> initialize() async {
-    await _config.initialize();
+    await (_initializeFuture ??= _initialize());
     if (_proactiveInboxChanges != null ||
         _closed ||
         _proactiveInboxStore == null) {
@@ -1745,52 +1725,6 @@ class AssistantController extends ChangeNotifier {
   @visibleForTesting
   Future<ToolDecision>? pendingDecision(String callId) =>
       _operationCoordinator.pendingDecision(callId);
-
-  Future<ProviderSaveReceipt> saveProvider({
-    required ProviderConfig provider,
-    required List<ProviderModel> models,
-    Set<String> deletedProfileIds = const {},
-    String? credential,
-    bool clearCredential = false,
-  }) => _config.saveProvider(
-    provider: provider,
-    models: models,
-    deletedProfileIds: deletedProfileIds,
-    credential: credential,
-    clearCredential: clearCredential,
-  );
-
-  Future<ProviderSaveReceipt> deleteProvider(String providerId) =>
-      _config.deleteProvider(providerId);
-
-  Future<void> setDefaultModels({required String? main, String? summary}) =>
-      _config.setDefaultModels(main: main, summary: summary);
-
-  Future<void> selectSessionModel(String profileId) =>
-      _config.selectSessionModel(profileId);
-
-  Future<void> setProviderArchived(String providerId, bool archived) =>
-      _config.setProviderArchived(providerId, archived);
-
-  Future<void> setModelArchived(String profileId, bool archived) =>
-      _config.setModelArchived(profileId, archived);
-
-  Future<void> saveCredentialForProvider(String providerId, String value) =>
-      _config.saveCredentialForProvider(providerId, value);
-
-  Future<void> setReasoningEffort(ReasoningEffort effort) =>
-      _config.setReasoningEffort(effort);
-
-  Future<void> setPermissionMode(AssistantPermissionMode mode) =>
-      _config.setPermissionMode(mode);
-
-  Future<void> savePersona(AssistantPersona persona) =>
-      _config.savePersona(persona);
-
-  Future<void> saveSpeechSettings(
-    AssistantSpeechSettings settings, {
-    String? credential,
-  }) => _config.saveSpeechSettings(settings, credential: credential);
 
   Future<String> analyze(
     String prompt, {

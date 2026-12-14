@@ -106,7 +106,7 @@ class _AssistantModelGateway {
     final profileId = imageKey == null
         ? configuration.summaryModelProfile
         : _controller.modelProfileId;
-    if (!_controller.profileHasCredential(profileId) &&
+    if (!_controller._settings.profileHasCredential(profileId) &&
         !_controller._modelOverrides.containsKey(profileId)) {
       throw const AnalysisUnavailable('未配置可用模型，请先保存助手API Key');
     }
@@ -192,7 +192,7 @@ class _AssistantModelGateway {
   Future<String?> summarizeRecentConversation(String source) async {
     final configuration = _controller._configuration;
     final id = configuration.summaryModelProfile;
-    if (!_controller.profileHasCredential(id) &&
+    if (!_controller._settings.profileHasCredential(id) &&
         !_controller._modelOverrides.containsKey(id)) {
       return null;
     }

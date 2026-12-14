@@ -400,6 +400,8 @@ class ProviderCatalog {
   final _providers = <String, ProviderConfig>{};
   final _profiles = <String, ProviderModel>{};
 
+  ProviderConfig? findProvider(String providerId) => _providers[providerId];
+
   ProviderConfig providerOf(String providerId) =>
       _providers[providerId] ?? (throw ArgumentError('不存在服务：$providerId'));
 
@@ -428,16 +430,18 @@ class ProviderCatalog {
             (provider: providerOf(model.providerId), model: model),
       ]);
 
-  List<ProviderModel> modelsOfProvider(
-    String providerId, {
-    bool includeArchived = true,
-  }) => models
-      .where(
-        (model) =>
-            model.providerId == providerId &&
-            (includeArchived || !model.archived),
-      )
-      .toList();
+  late final Map<String, List<ProviderModel>> _byProvider = _groupModels();
+
+  Map<String, List<ProviderModel>> _groupModels() {
+    final groups = <String, List<ProviderModel>>{};
+    for (final model in models) {
+      (groups[model.providerId] ??= []).add(model);
+    }
+    return groups.map((id, items) => MapEntry(id, List.unmodifiable(items)));
+  }
+
+  List<ProviderModel> modelsOfProvider(String providerId) =>
+      _byProvider[providerId] ?? const [];
 
   /// 编译为 Agent 核心配置。
   ///

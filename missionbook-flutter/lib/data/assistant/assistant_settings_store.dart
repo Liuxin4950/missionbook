@@ -42,9 +42,7 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
 
     if (catalogJson != null) {
       try {
-        catalog = ProviderCatalog.fromJson(
-          Map<String, Object?>.from(jsonDecode(catalogJson) as Map),
-        );
+        catalog = _decodeCatalog(catalogJson);
       } on Object {
         // 目录损坏不能拖垮助手初始化：先留备份，再用旧配置或默认值恢复。
         warning = '模型配置已损坏，已恢复为可用配置，请重新检查服务与凭据';
@@ -56,7 +54,7 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
       }
     }
 
-    catalog ??= await _migrateLegacy(persist: true);
+    catalog ??= await _migrateLegacy();
 
     final configured = <String>{};
     for (final ref in {
@@ -70,10 +68,6 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
         ? <String, dynamic>{}
         : jsonDecode(speechJson) as Map<String, dynamic>;
     final personaJson = await _storage.read(key: _personaKey);
-    final reasoningJson = await _storage.read(key: _reasoningKey);
-    final reasoning = reasoningJson == null
-        ? <String, Object?>{}
-        : Map<String, Object?>.from(jsonDecode(reasoningJson) as Map);
     final persona = personaJson == null
         ? const AssistantPersona()
         : AssistantPersona.fromJson(
@@ -81,15 +75,10 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
           );
     await syncAssistantOverlayPersona(persona);
     final permission = await _storage.read(key: _permissionKey);
-    final reasoningEfforts = <String, ReasoningEffort>{};
-    for (final entry in reasoning.entries) {
-      final effort = ReasoningEffort.values.asNameMap()[entry.value];
-      if (effort != null) reasoningEfforts[entry.key] = effort;
-    }
     return AssistantSettings(
       catalog: catalog,
       configuredCredentials: configured,
-      reasoningEfforts: reasoningEfforts,
+      reasoningEfforts: await _readEfforts(),
       recentConversationSummaries:
           await _storage.read(key: _recentSummariesKey) == 'true',
       persona: persona,
@@ -113,7 +102,7 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
   }
 
   /// 只在目录缺失（或损坏）时读取旧固定配置；成功后写回目录并清理旧键。
-  Future<ProviderCatalog> _migrateLegacy({required bool persist}) async {
+  Future<ProviderCatalog> _migrateLegacy() async {
     ModelProfile? custom;
     final customJson = await _storage.read(key: _legacyCustomProfileKey);
     if (customJson != null) {
@@ -130,7 +119,6 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
       legacyProfileId: legacyProfileId,
       legacyCustomProfile: custom,
     );
-    if (!persist) return catalog;
     try {
       await saveCatalog(catalog);
       // 目录成为唯一运行来源后再移除旧键，避免迁移失败时丢失用户配置。
@@ -171,11 +159,14 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
   }
 
   @override
-  Future<void> saveSelection(ModelSelection selection) async {
-    final current = await load();
-    final catalog = current.catalog.copyWith(selection: selection);
-    await saveCatalog(catalog);
+  Future<ProviderCatalog?> readCatalog() async {
+    final json = await _storage.read(key: _catalogKey);
+    return json == null ? null : _decodeCatalog(json);
   }
+
+  ProviderCatalog _decodeCatalog(String json) => ProviderCatalog.fromJson(
+    Map<String, Object?>.from(jsonDecode(json) as Map),
+  );
 
   @override
   Future<void> savePermissionMode(AssistantPermissionMode mode) async {
@@ -206,19 +197,26 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
     await syncAssistantOverlayPersona(persona);
   }
 
+  Future<Map<String, ReasoningEffort>> _readEfforts() async {
+    final raw = await _storage.read(key: _reasoningKey);
+    if (raw == null) return {};
+    final values = jsonDecode(raw) as Map<String, dynamic>;
+    final efforts = ReasoningEffort.values.asNameMap();
+    return {
+      for (final entry in values.entries) entry.key: ?efforts[entry.value],
+    };
+  }
+
   @override
   Future<void> saveReasoningEffort(
     String profileId,
     ReasoningEffort effort,
   ) async {
-    final saved = await load();
+    final saved = await _readEfforts();
+    saved[profileId] = effort;
     await _storage.write(
       key: _reasoningKey,
-      value: jsonEncode({
-        for (final entry in saved.reasoningEfforts.entries)
-          entry.key: entry.value.name,
-        profileId: effort.name,
-      }),
+      value: jsonEncode(saved.map((id, value) => MapEntry(id, value.name))),
     );
   }
 }

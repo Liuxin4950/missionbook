@@ -46,11 +46,11 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
   late final TextEditingController _credential;
   late ModelProtocol _protocol;
   late String _modelProvider;
-  ProviderConfig? _initialProvider;
+  late ProviderCatalog _baseline;
+  ProviderConfig? get _initialProvider => _baseline.findProvider(_providerId);
   late bool _requiresCredential;
   late bool _archived;
   final _models = <String, ProviderModel>{};
-  final _initialModels = <String, ProviderModel>{};
 
   bool _saving = false;
   bool get _fetching => _modelFetch != null;
@@ -67,10 +67,9 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
   @override
   void initState() {
     super.initState();
-    final catalog = widget.controller.providerCatalog;
-    final existing = widget.provider;
-    _initialProvider = existing;
-    _providerId = existing?.providerId ?? const Uuid().v4();
+    _baseline = widget.controller.providerCatalog;
+    _providerId = widget.provider?.providerId ?? const Uuid().v4();
+    final existing = _initialProvider;
     _name = TextEditingController(text: existing?.displayName ?? '');
     _address = TextEditingController(text: existing?.baseAddress ?? '');
     _protocol = existing?.protocol ?? ModelProtocol.chatCompletions;
@@ -78,7 +77,7 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
     _requiresCredential = existing?.requiresCredential ?? true;
     _archived = existing?.archived ?? false;
     _credential = TextEditingController();
-    if (existing != null) _loadModels(catalog);
+    if (existing != null) _loadModels();
     for (final field in [_name, _address, _credential]) {
       field.addListener(_onChanged);
     }
@@ -93,25 +92,17 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
     super.dispose();
   }
 
-  void _loadModels(ProviderCatalog catalog) {
-    _initialModels
-      ..clear()
-      ..addEntries(
-        catalog
-            .modelsOfProvider(_providerId)
-            .map((model) => MapEntry(model.profileId, model)),
-      );
-    _models
-      ..clear()
-      ..addAll(_initialModels);
+  void _loadModels() {
+    _models.clear();
+    for (final model in _baseline.modelsOfProvider(_providerId)) {
+      _models[model.profileId] = model;
+    }
   }
 
-  void _acceptSavedProvider() {
-    final catalog = widget.controller.providerCatalog;
-    final saved = catalog.providerOf(_providerId);
-    _initialProvider = saved;
-    _archived = saved.archived;
-    _loadModels(catalog);
+  void _acceptSavedProvider(ProviderCatalog catalog) {
+    _baseline = catalog;
+    _archived = catalog.providerOf(_providerId).archived;
+    _loadModels();
     _credential.clear();
     _clearCredential = false;
   }
@@ -141,9 +132,11 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
         _credential.text.trim().isNotEmpty) {
       return true;
     }
-    if (_models.length != _initialModels.length) return true;
+    if (_models.length != _baseline.modelsOfProvider(_providerId).length) {
+      return true;
+    }
     for (final model in _models.values) {
-      final original = _initialModels[model.profileId];
+      final original = _baseline.modelOfProfile(model.profileId);
       if (identical(model, original)) continue;
       if (original == null || !model.sameConfiguration(original)) return true;
     }
@@ -158,7 +151,7 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
     credentialRef: _credentialRef,
     modelProvider: _modelProvider,
     requiresCredential: _requiresCredential,
-    archived: _initialProvider?.archived ?? false,
+    archived: _archived,
   );
 
   @override
@@ -448,11 +441,6 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
       });
       return;
     }
-    var saved = false;
-    final archiveRequested = _archived;
-    final archiveChanged =
-        _initialProvider != null &&
-        archiveRequested != _initialProvider!.archived;
     setState(() {
       _saving = true;
       _error = null;
@@ -462,23 +450,13 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
       final receipt = await widget.controller.saveProvider(
         provider: provider,
         models: _models.values.toList(),
-        deletedProfileIds: _initialModels.keys.toSet().difference(
-          _models.keys.toSet(),
-        ),
+        baseline: _baseline,
         credential: _credential.text,
         clearCredential: _clearCredential,
       );
-      saved = true;
-      // 停用走既有目录事务，保留模型与历史引用并复用默认/会话模型校验。
-      if (archiveChanged) {
-        await widget.controller.setProviderArchived(
-          _providerId,
-          archiveRequested,
-        );
-      }
       if (!mounted) return;
       setState(() {
-        _acceptSavedProvider();
+        _acceptSavedProvider(receipt.catalog);
         _result = [
           _archived ? '服务已停用，模型与历史引用保留' : '服务已保存',
           ...receipt.warnings,
@@ -486,9 +464,7 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
       });
     } catch (error) {
       if (mounted) {
-        // 仅当目录已经提交时回读。写入前失败保留用户的模型和凭据草稿。
         setState(() {
-          if (saved) _acceptSavedProvider();
           _error = userErrorMessage(error, fallback: '服务未保存，请重试');
         });
       }
@@ -588,7 +564,7 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
   }
 
   Future<void> _deleteModel(ProviderModel model) async {
-    final saved = _initialModels.containsKey(model.profileId);
+    final saved = _baseline.modelOfProfile(model.profileId) != null;
     if (saved &&
         !await AppConfirmDialog.show(
           context: context,

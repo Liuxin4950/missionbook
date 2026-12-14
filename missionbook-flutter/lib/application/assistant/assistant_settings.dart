@@ -264,8 +264,10 @@ class AssistantSettings {
 
   String? get defaultProfileId => catalog.selection.defaultProfileId;
 
-  bool profileHasCredential(String? profileId) {
-    final provider = catalog.providerForProfile(profileId);
+  bool profileHasCredential(String? profileId) =>
+      hasCredential(catalog.providerForProfile(profileId));
+
+  bool hasCredential(ProviderConfig? provider) {
     if (provider == null) return false;
     if (!provider.requiresCredential) return true;
     return configuredCredentials.contains(provider.credentialRef);
@@ -279,7 +281,9 @@ abstract interface class AssistantSettingsStore {
 
   /// 整份目录一次写入；调用方负责在其中同时提交服务、模型与选择。
   Future<void> saveCatalog(ProviderCatalog catalog);
-  Future<void> saveSelection(ModelSelection selection);
+
+  /// 仅读取已保存的目录，核对写入结果时禁止触发迁移或恢复。
+  Future<ProviderCatalog?> readCatalog();
   Future<void> saveReasoningEffort(String profileId, ReasoningEffort effort);
   Future<void> savePermissionMode(AssistantPermissionMode mode);
   Future<void> saveRecentConversationSummaries(bool enabled);
