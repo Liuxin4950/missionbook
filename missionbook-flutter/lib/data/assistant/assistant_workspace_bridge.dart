@@ -161,34 +161,27 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     }
     if (!force && ready.id == _lastProactiveNoticeId) return;
     _lastProactiveNoticeId = ready.id;
-    final rawDraft = ready.draftPlanJson?.trim() ?? '';
-    var autoApplied = false;
-    var canApply = false;
+    final decoded = ready.plan;
+    final autoApplied = decoded?['autoApplied'] == true;
+    final canApply = decoded != null && !autoApplied;
     var preview = '';
-    if (rawDraft.isNotEmpty) {
+    if (canApply && decoded['items'] is List) {
       try {
-        final decoded = jsonDecode(rawDraft);
-        if (decoded is Map) {
-          autoApplied = decoded['autoApplied'] == true;
-          canApply = !autoApplied;
-          if (canApply && decoded['items'] is List) {
-            final lines = <String>[];
-            for (final raw in (decoded['items'] as List).take(3)) {
-              if (raw is! Map) continue;
-              final kind = raw['kind'] as String? ?? 'CREATE';
-              final title = raw['title'] as String? ?? '任务';
-              final date = raw['scheduledDate'] as String? ?? '';
-              if (kind == 'SKIP') {
-                lines.add('• [跳过] $title');
-              } else {
-                final mins = raw['plannedMinutes'];
-                final suffix = mins is int ? ' ${mins}m' : '';
-                lines.add('• ${date.isEmpty ? '' : '$date '}$title$suffix');
-              }
-            }
-            preview = lines.join('\n');
+        final lines = <String>[];
+        for (final raw in (decoded['items'] as List).take(3)) {
+          if (raw is! Map) continue;
+          final kind = raw['kind'] as String? ?? 'CREATE';
+          final title = raw['title'] as String? ?? '任务';
+          final date = raw['scheduledDate'] as String? ?? '';
+          if (kind == 'SKIP') {
+            lines.add('• [跳过] $title');
+          } else {
+            final mins = raw['plannedMinutes'];
+            final suffix = mins is int ? ' ${mins}m' : '';
+            lines.add('• ${date.isEmpty ? '' : '$date '}$title$suffix');
           }
         }
+        preview = lines.join('\n');
       } catch (_) {
         // 草案异常时降级为普通查看入口。
       }

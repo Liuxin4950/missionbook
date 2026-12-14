@@ -107,19 +107,27 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
                 },
             ],
           });
-          await database
-              .into(database.operationReceipts)
-              .insert(
-                OperationReceiptsCompanion.insert(
-                  id: plan.id,
-                  kind: 'planMissions',
-                  fingerprint: fingerprint,
-                  entityId: plan.id,
-                  resultJson: result,
-                  createdAt: _now().millisecondsSinceEpoch,
-                ),
-              );
-          return (await findOperationReceipt(plan.id))!;
+          return _savePlanReceipt(plan.id, fingerprint, result);
+        }
+        // 跳过也属于提案的一部分，不能取消预览后被用户改过的任务。
+        final skips = [
+          for (final item in plan.items)
+            if (item.isSkip) item.missionId,
+        ];
+        if (skips.isNotEmpty) {
+          final current = {
+            for (final d in await findDetailsByIds(skips)) d.mission.id: d,
+          };
+          for (final item in plan.items.where((item) => item.isSkip)) {
+            final saved = current[item.missionId];
+            if (saved == null ||
+                saved.mission.cancelledAt != null ||
+                saved.events.isNotEmpty ||
+                saved.editBase != item.original!.editBase ||
+                saved.editable != item.original!.editable) {
+              throw const MissionEditConflict('跳过的任务已变化，请重新核对计划');
+            }
+          }
         }
         for (final item in plan.items) {
           final creation = item.creation;
@@ -129,22 +137,9 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
             // 复用创建和编辑的业务校验；嵌套事务处于本次外层事务中。
             await create(creation);
           } else {
-            final original = item.original!;
-            final old = original.editable;
-            await _applyEdit(original, (
-              title: item.updatedTitle?.trim() ?? old.title,
-              objective: item.updatedObjective?.trim() ?? old.objective,
-              content: item.updatedContent ?? old.content,
-              criteria: old.criteria,
-              ownership: old.ownership,
-              policy: old.policy,
-              description: old.description,
-              location: old.location,
-              why: old.why,
-            ), item.schedule);
+            await _applyEdit(item.original!, item.plannedValues, item.schedule);
           }
         }
-        final now = _now();
         final result = jsonEncode({
           'ok': true,
           'operation': 'planMissions',
@@ -170,20 +165,38 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
               {'type': 'mission', 'id': item.missionId, 'title': item.title},
           ],
         });
-        await database
-            .into(database.operationReceipts)
-            .insert(
-              OperationReceiptsCompanion.insert(
-                id: plan.id,
-                kind: 'planMissions',
-                fingerprint: fingerprint,
-                entityId: plan.id,
-                resultJson: result,
-                createdAt: now.millisecondsSinceEpoch,
-              ),
-            );
-        return (await findOperationReceipt(plan.id))!;
+        return _savePlanReceipt(plan.id, fingerprint, result);
       });
+
+  Future<OperationReceiptInfo> _savePlanReceipt(
+    String id,
+    String fingerprint,
+    String result,
+  ) async {
+    final now = _now();
+    const kind = 'planMissions';
+    await database
+        .into(database.operationReceipts)
+        .insert(
+          OperationReceiptsCompanion.insert(
+            id: id,
+            kind: kind,
+            fingerprint: fingerprint,
+            entityId: id,
+            resultJson: result,
+            createdAt: now.millisecondsSinceEpoch,
+          ),
+        );
+    return OperationReceiptInfo(
+      id: id,
+      kind: kind,
+      fingerprint: fingerprint,
+      entityId: id,
+      resultJson: result,
+      createdAt: now,
+    );
+  }
+
   @override
   Future<List<String>> reconcileScheduledMissions() async {
     // 到期事实先独立提交；后面的自动开始失败不能撤销已完成的停止。

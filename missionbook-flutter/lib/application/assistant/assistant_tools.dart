@@ -149,19 +149,13 @@ class AssistantTools {
   Future<List<ScheduleConflict>> previewPlan(PreparedToolCall prepared) =>
       _previewPlan(prepared);
 
-  /// 直接执行已 prepare 并由用户确认的计划；快照与幂等身份仍由 _applyPlan 复核。
-  Future<ToolOutput> applyPreparedPlan(
-    String callId,
-    Map<String, Object?> input, {
+  /// 保留完整计划供宿主撤销，工具输出仅携带分页摘要。
+  Future<({ScheduleProposal plan, ToolOutput output, bool blocked})>
+  applyPreparedPlan(
+    PreparedToolCall prepared,
+    String callId, {
     String? sessionId,
-  }) => _applyPlan(
-    input,
-    ToolContext(
-      callId: callId,
-      cancellation: CancellationToken(),
-      sessionId: sessionId,
-    ),
-  );
+  }) => _commitPlan(prepared, '${sessionId ?? 'standalone'}:$callId');
 
   String _today() {
     final now = tz.TZDateTime.from(_clock(), _location);

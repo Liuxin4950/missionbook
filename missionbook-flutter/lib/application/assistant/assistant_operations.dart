@@ -284,11 +284,12 @@ class _AssistantOperations {
     final sessionId = _controller.currentSessionId;
     ToolOutput? output;
     try {
-      output = await _controller._tools.applyPreparedPlan(
+      final result = await _controller._tools.applyPreparedPlan(
+        pending.prepared,
         callId,
-        pending.prepared.input,
         sessionId: sessionId,
       );
+      output = result.output;
     } on ToolRejected catch (error) {
       operation
         ..error = error.code

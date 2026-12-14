@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -55,8 +54,7 @@ class ProactivePreferences {
   static ProactivePreferences fromJson(Map<String, Object?> json) {
     const fallback = ProactivePreferences();
     return ProactivePreferences(
-      systemNotificationsEnabled:
-          json['systemNotificationsEnabled'] is bool
+      systemNotificationsEnabled: json['systemNotificationsEnabled'] is bool
           ? json['systemNotificationsEnabled'] as bool
           : fallback.systemNotificationsEnabled,
       quietStartHour: _int(
@@ -173,19 +171,22 @@ class ProactiveDeliveryPolicy {
         ProactiveInboxStatus.consumed,
       },
     );
-    final recent = related
-        .where(
-          (candidate) =>
-              candidate.missionId == item.missionId ||
-              (item.goalId != null && candidate.goalId == item.goalId),
-        )
-        .toList()
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final recent =
+        related
+            .where(
+              (candidate) =>
+                  candidate.missionId == item.missionId ||
+                  (item.goalId != null && candidate.goalId == item.goalId),
+            )
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     if (recent.length < 3) return false;
     // 最新的三条全部被忽略才降频；中间有一次 consumed 即恢复系统通知。
     return recent
         .take(3)
-        .every((candidate) => candidate.status == ProactiveInboxStatus.dismissed);
+        .every(
+          (candidate) => candidate.status == ProactiveInboxStatus.dismissed,
+        );
   }
 
   bool _coolingDown(DateTime at, ProactivePreferences value) {
@@ -208,11 +209,14 @@ class ProactiveDeliveryPolicy {
   }
 
   void _pruneDelivered(DateTime at) {
-    final cutoff = at.subtract(const Duration(hours: 24)).millisecondsSinceEpoch;
+    final cutoff = at
+        .subtract(const Duration(hours: 24))
+        .millisecondsSinceEpoch;
     _deliveredAt.removeWhere((timestamp) => timestamp < cutoff);
   }
 
-  String _localDay(DateTime value) => '${value.year}-${value.month}-${value.day}';
+  String _localDay(DateTime value) =>
+      '${value.year}-${value.month}-${value.day}';
 }
 
 /// 把主动待办队列的 `ready` 项转成系统通知。
@@ -321,20 +325,9 @@ class ProactiveNotifier {
       ProactiveInboxKind.recover => ProactiveNotificationKind.recover,
       ProactiveInboxKind.plan => ProactiveNotificationKind.plan,
     };
-    var autoApplied = false;
-    var canApply = false;
-    final rawDraft = item.draftPlanJson?.trim() ?? '';
-    if (rawDraft.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(rawDraft);
-        if (decoded is Map) {
-          autoApplied = decoded['autoApplied'] == true;
-          canApply = !autoApplied;
-        }
-      } catch (_) {
-        // 草案格式异常时退回普通打开查看。
-      }
-    }
+    final draft = item.plan;
+    final autoApplied = draft?['autoApplied'] == true;
+    final canApply = draft != null && !autoApplied;
     final title = autoApplied
         ? '已自动调整排期'
         : canApply

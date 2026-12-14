@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/record_entities.dart';
@@ -70,11 +69,8 @@ class _ProactiveMissionStatus extends StatelessWidget {
 
   final String missionId;
 
-  Future<void> _open(
-    BuildContext context,
-    String id, {
-    String? quickReply,
-  }) => openProactiveInboxUi(context, id, quickReply: quickReply);
+  Future<void> _open(BuildContext context, String id, {String? quickReply}) =>
+      openProactiveInboxUi(context, id, quickReply: quickReply);
 
   Future<void> _apply(BuildContext context, String id) async {
     final controller = AssistantScope.of(context).controller;
@@ -116,9 +112,8 @@ class _ProactiveMissionStatus extends StatelessWidget {
                       ),
                       TextButton(
                         key: Key('mission-proactive-retry-${item.id}'),
-                        onPressed: () => unawaited(
-                          controller.retryProactiveInbox(item.id),
-                        ),
+                        onPressed: () =>
+                            unawaited(controller.retryProactiveInbox(item.id)),
                         child: const Text('重试'),
                       ),
                     ],
@@ -127,8 +122,7 @@ class _ProactiveMissionStatus extends StatelessWidget {
                     item.status == ProactiveInboxStatus.seen)
                   Builder(
                     builder: (context) {
-                      final canApply =
-                          AssistantProactiveHintPanel.hasPendingDraft(item);
+                      final canApply = item.hasPendingDraft;
                       final hasDraft =
                           item.draftPlanJson?.trim().isNotEmpty ?? false;
                       return Column(
@@ -178,7 +172,9 @@ class _ProactiveMissionStatus extends StatelessWidget {
                             children: [
                               if (canApply)
                                 FilledButton.tonal(
-                                  key: Key('mission-proactive-apply-${item.id}'),
+                                  key: Key(
+                                    'mission-proactive-apply-${item.id}',
+                                  ),
                                   onPressed: () =>
                                       unawaited(_apply(context, item.id)),
                                   child: const Text('一键应用'),
@@ -188,9 +184,7 @@ class _ProactiveMissionStatus extends StatelessWidget {
                                 onPressed: () =>
                                     unawaited(_open(context, item.id)),
                                 child: Text(
-                                  canApply
-                                      ? '微调'
-                                      : (hasDraft ? '查看新排期' : '查看'),
+                                  canApply ? '微调' : (hasDraft ? '查看新排期' : '查看'),
                                 ),
                               ),
                             ],

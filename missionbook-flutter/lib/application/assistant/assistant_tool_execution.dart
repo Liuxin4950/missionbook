@@ -359,7 +359,15 @@ extension _AssistantToolExecution on AssistantTools {
     Map<String, Object?> input,
     ToolContext context,
   ) async {
-    final prepared = _call(context, input);
+    final result = await _commitPlan(
+      _call(context, input),
+      context.idempotencyKey,
+    );
+    return result.output;
+  }
+
+  Future<({ScheduleProposal plan, ToolOutput output, bool blocked})>
+  _commitPlan(PreparedToolCall prepared, String fallbackId) async {
     final originals = prepared.snapshot['planOriginals'];
     if (originals is! Map<String, MissionDetail>) {
       // 应用重启或超时恢复后可能没有原任务快照；宁可要求重新提案，也不能用空快照写入。
@@ -368,13 +376,12 @@ extension _AssistantToolExecution on AssistantTools {
     try {
       await _verifyPlanningBasis(prepared);
       final operationId =
-          prepared.snapshot['planOperationId'] as String? ??
-          context.idempotencyKey;
+          prepared.snapshot['planOperationId'] as String? ?? fallbackId;
       final plan = _plans.build(prepared.input, originals, operationId);
       final receipt = await _missions.applyPlan(plan);
       final page = planOperationPage(_receiptMap(receipt), 0);
       final scope = prepared.scope;
-      return ToolOutput.success(
+      final output = ToolOutput.success(
         jsonEncode({
           ...page,
           if (prepared.snapshot['planningBasis'] != null)
@@ -387,6 +394,7 @@ extension _AssistantToolExecution on AssistantTools {
             },
         }),
       );
+      return (plan: plan, output: output, blocked: page['status'] == 'blocked');
     } on ToolRejected {
       // 依据过期、提案上下文丢失等已带用户可读码值，保留原码交由 Agent 恢复。
       rethrow;

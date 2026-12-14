@@ -311,19 +311,6 @@ class AssistantProactiveHintPanel extends StatelessWidget {
     );
   }
 
-  static bool hasPendingDraft(ProactiveInboxItem item) {
-    final raw = item.draftPlanJson?.trim() ?? '';
-    if (raw.isEmpty) {
-      return false;
-    }
-    try {
-      final decoded = jsonDecode(raw);
-      return decoded is Map && decoded['autoApplied'] != true;
-    } catch (_) {
-      return false;
-    }
-  }
-
   Widget _buildItem(
     BuildContext context,
     ProactiveInboxItem item,
@@ -331,7 +318,7 @@ class AssistantProactiveHintPanel extends StatelessWidget {
   ) {
     final question = item.question?.trim() ?? '';
     final replies = item.quickReplies;
-    final canApply = onApply != null && hasPendingDraft(item);
+    final canApply = onApply != null && item.hasPendingDraft;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

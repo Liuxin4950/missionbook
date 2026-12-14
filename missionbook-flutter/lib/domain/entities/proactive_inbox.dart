@@ -60,6 +60,23 @@ final class ProactiveInboxItem {
     }
   }
 
+  /// 损坏的草案只提供查看入口，不展示应用或撤销动作。
+  Map<String, Object?>? get plan {
+    final raw = draftPlanJson;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final value = jsonDecode(raw);
+      return value is Map<String, Object?> ? value : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  bool get hasPendingDraft {
+    final draft = plan;
+    return draft != null && draft['autoApplied'] != true;
+  }
+
   bool get isTerminal =>
       status == ProactiveInboxStatus.consumed ||
       status == ProactiveInboxStatus.dismissed ||

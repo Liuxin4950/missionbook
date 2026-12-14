@@ -184,3 +184,43 @@ MissionValuesSnapshot _values(Mission mission, ExecutionPlan plan) => (
   criteria: plan.verificationCriteria,
   content: ExecutionPlanContent(steps: plan.steps, notes: plan.notes),
 );
+
+/// 计划提交和撤销核对使用同一份预期值。未改排期时仓储不会追加新版本。
+extension PlannedMission on ScheduleProposalItem {
+  MissionValuesSnapshot get plannedValues {
+    if (creation case final request?) {
+      return _values(request.mission, request.plan);
+    }
+    final old = original!.editable;
+    return (
+      title: updatedTitle?.trim() ?? old.title,
+      objective: updatedObjective?.trim() ?? old.objective,
+      content: updatedContent ?? old.content,
+      criteria: old.criteria,
+      ownership: old.ownership,
+      policy: old.policy,
+      description: old.description,
+      location: old.location,
+      why: old.why,
+    );
+  }
+
+  String get plannedFingerprint {
+    final previous = original?.schedule;
+    final revision = previous != null && schedule.sameTiming(previous)
+        ? previous
+        : schedule;
+    return editFingerprint(
+      missionId,
+      revision.id,
+      null,
+      plannedValues,
+      revision,
+    );
+  }
+}
+
+extension PlanUndoCheck on MissionDetail {
+  String get planFingerprint =>
+      editFingerprint(mission.id, schedule.id, null, editable, schedule);
+}
