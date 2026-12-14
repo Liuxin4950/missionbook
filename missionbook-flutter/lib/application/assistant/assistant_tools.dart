@@ -28,12 +28,29 @@ part 'assistant_tool_queries.dart';
 part 'assistant_tool_execution.dart';
 
 class PreparedToolCall {
-  PreparedToolCall(this.input, {Map<String, Object?>? snapshot, this.scope})
-    : snapshot = snapshot ?? const {};
+  PreparedToolCall(
+    this.input, {
+    Map<String, Object?>? snapshot,
+    this.scope,
+    this.basis,
+  }) : snapshot = snapshot ?? const {};
 
   Map<String, Object?> input;
   final Map<String, Object?> snapshot;
   final AssistantPlanningScope? scope;
+  final PlanningBasis? basis;
+
+  Map<String, Object?>? get planningBasis {
+    final review = basis;
+    if (review == null) return null;
+    return {
+      ...scope!.toJson(),
+      'reviewMissionIds': review.reviewIds,
+      'analysisVersions': review.versions,
+      'missingAnalysisIds': review.missing,
+      'staleMissionIds': review.stale,
+    };
+  }
 }
 
 typedef AssistantCallResolver = PreparedToolCall Function(String callId);

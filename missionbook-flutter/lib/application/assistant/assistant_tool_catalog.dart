@@ -73,7 +73,7 @@ extension _AssistantToolCatalog on AssistantTools {
         'createGoalOutline',
         '一次创建新目标及1–20个分层大纲节点，最多4层。整份可编辑、删除子树并按权限一次确认，全部成功或全部回滚。适用于把新学习目标拆成阶段；不用于向已有目标追加，不创建任务、不标记掌握。只创建目标与阶段节点；随后首轮只安排未来 7 天的任务。后续有任务评价时据此滚动安排；暂无评价时说明后依据目标和当前任务事实提出计划，不要编造评价。',
         AssistantGoalOutline.schema,
-        _createGoalOutline,
+        (input, context) => _createGoal('createGoalOutline', input, context),
       ),
       AssistantTools._tool(
         'retryMission',
@@ -398,7 +398,7 @@ extension _AssistantToolCatalog on AssistantTools {
           },
           required: ['title'],
         ),
-        _createGoal,
+        (input, context) => _createGoal('createGoal', input, context),
       ),
       AssistantTools._tool(
         'createGoalNode',
@@ -412,7 +412,7 @@ extension _AssistantToolCatalog on AssistantTools {
           },
           required: ['goalId', 'title'],
         ),
-        _createGoalNode,
+        (input, context) => _createGoal('createGoalNode', input, context),
       ),
     ];
     // 扩展工具不得覆盖正式工具；重复名称由 AgentLoop 明确拒绝。

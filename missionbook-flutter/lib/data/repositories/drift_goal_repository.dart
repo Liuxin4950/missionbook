@@ -224,6 +224,16 @@ class DriftGoalRepository implements GoalRepository {
     });
   }
 
+  /// 重建助手请求时，以实际落库的目标创建时刻核对同一事务导入的节点。
+  @override
+  Future<bool> matchesOutline(GoalOutlineCreation request) =>
+      database.transaction(() async {
+        final saved = await findById(request.goal.id);
+        return saved != null &&
+            saved.matchesRequest(request.goal) &&
+            request.matchesNodes(await findNodes(saved.id), saved.createdAt);
+      });
+
   @override
   Future<void> importOutline(GoalOutlineCreation request) async {
     final goal = request.goal;
@@ -259,23 +269,8 @@ class DriftGoalRepository implements GoalRepository {
       await _lockGoals();
       final existing = await findById(goal.id);
       if (existing != null) {
-        final savedNodes = await findNodes(goal.id);
-        final savedById = {for (final node in savedNodes) node.id: node};
-        final sameNodes =
-            savedNodes.length == request.nodes.length &&
-            request.nodes.every((node) {
-              final saved = savedById[node.id];
-              return saved != null &&
-                  saved.goalId == node.goalId &&
-                  saved.parentNodeId == node.parentNodeId &&
-                  saved.title == node.title &&
-                  saved.description == node.description &&
-                  saved.orderIndex == node.orderIndex &&
-                  saved.archivedAt == null &&
-                  saved.createdAt == node.createdAt &&
-                  saved.updatedAt == node.updatedAt;
-            });
-        if (existing.matchesCreation(goal) && sameNodes) {
+        if (existing.matchesCreation(goal) &&
+            request.matchesNodes(await findNodes(goal.id), goal.createdAt)) {
           return; // 成功响应丢失时，原请求重复确认不会再创建。
         }
         throw StateError('这次导入编号已有不同内容，请先确认目标列表');
@@ -331,10 +326,7 @@ class DriftGoalRepository implements GoalRepository {
       await _lockNodes(); // 先取得写权限，再读取同级节点和分配顺序。
       final existing = await findNodeById(request.id);
       if (existing != null) {
-        if (existing.goalId == request.goalId &&
-            existing.parentNodeId == request.parentNodeId &&
-            existing.title == request.title &&
-            existing.description == request.description &&
+        if (existing.matchesRequest(request) &&
             existing.createdAt == request.createdAt) {
           return; // 同一创建请求已经落库，重试不会追加或恢复已归档的节点。
         }

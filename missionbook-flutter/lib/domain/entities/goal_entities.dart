@@ -7,8 +7,11 @@ enum GoalStatus { active, paused, achieved, dropped }
 /// 当前目标含暂停和已达成。全部列表将已放弃目标排在末尾。
 enum GoalFilter { current, dropped, all }
 
+/// 目标、节点和整份大纲三种可独立提交和核对的创建请求。
+sealed class GoalCreation {}
+
 /// 表达一个长期方向或希望达到的结果，不依赖 Flutter、Drift 或数据库行。
-class Goal {
+class Goal implements GoalCreation {
   const Goal({
     required this.id,
     required this.title,
@@ -51,6 +54,17 @@ class Goal {
         description: expected.description,
         why: expected.why,
         desireLevel: includeDesire ? expected.desireLevel : desireLevel,
+      );
+
+  /// 助手重建请求时创建时间不同，核对稳定编号及全部业务输入。
+  bool matchesRequest(Goal request) =>
+      id == request.id &&
+      status == request.status &&
+      matchesContent(
+        title: request.title,
+        description: request.description,
+        why: request.why,
+        desireLevel: request.desireLevel,
       );
 
   /// 重试创建必须能确认原始请求，不能只凭同一个编号判断成功。
@@ -109,7 +123,7 @@ class GoalNode extends GoalNodeCreation {
 }
 
 /// 保存前固定节点的编号和输入；同级顺序留给仓储在写入时分配。
-class GoalNodeCreation {
+class GoalNodeCreation implements GoalCreation {
   const GoalNodeCreation({
     required this.id,
     required this.goalId,
@@ -125,6 +139,13 @@ class GoalNodeCreation {
   final String title; // 用户填写并整理后的名称。
   final String? description; // 用户填写并整理后的说明。
   final DateTime createdAt; // 请求首次准备时固定的 UTC 毫秒时刻。
+
+  bool matchesRequest(GoalNodeCreation request) =>
+      id == request.id &&
+      goalId == request.goalId &&
+      parentNodeId == request.parentNodeId &&
+      title == request.title &&
+      description == request.description;
 
   void validate() {
     final identifiers = [id, goalId];
@@ -183,10 +204,24 @@ class GoalOutlineImport {
 }
 
 /// 一次固定的导入请求，失败重试使用同样的编号、父子关系与顺序。
-class GoalOutlineCreation {
+class GoalOutlineCreation implements GoalCreation {
   const GoalOutlineCreation({required this.goal, required this.nodes});
   final Goal goal;
   final List<GoalNode> nodes;
+
+  bool matchesNodes(List<GoalNode> savedNodes, DateTime createdAt) {
+    if (nodes.length != savedNodes.length) return false;
+    final byId = {for (final node in savedNodes) node.id: node};
+    return nodes.every((node) {
+      final saved = byId[node.id];
+      return saved != null &&
+          saved.matchesRequest(node) &&
+          saved.orderIndex == node.orderIndex &&
+          saved.archivedAt == null &&
+          saved.createdAt == createdAt &&
+          saved.updatedAt == createdAt;
+    });
+  }
 }
 
 /// 外部计划输入的资源预算；文件不能覆盖这些限制。

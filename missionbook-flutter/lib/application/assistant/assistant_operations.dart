@@ -62,27 +62,6 @@ class _AssistantOperations {
     return const {};
   }
 
-  void _refreshPlanIdentity(_PendingAuthorization pending) {
-    final scope = pending.prepared.scope;
-    final basis = pending.prepared.snapshot['planningBasis'];
-    if (scope == null || basis is! Map) {
-      return;
-    }
-    final versions = {
-      for (final entry
-          in (basis['analysisVersions'] as Map? ?? const {}).entries)
-        if (entry.value is int) '${entry.key}': entry.value as int,
-    };
-    pending.prepared.snapshot['planOperationId'] =
-        AssistantScheduleService.planningOperationId(
-          goalId: scope.goalId,
-          windowStartDate: scope.windowStartDate,
-          windowEndDate: scope.windowEndDate,
-          input: pending.prepared.input,
-          analysisVersions: versions,
-        );
-  }
-
   String? updateProposal(String callId, Map<String, Object?> input) {
     final pending = _controller._pending[callId];
     if (pending == null || pending.decided) {
@@ -104,6 +83,10 @@ class _AssistantOperations {
       }
     }
     if (pending.operation.toolName == 'planMissions') {
+      if (jsonEncode(input['basis']) !=
+          jsonEncode(pending.prepared.input['basis'])) {
+        return '规划依据变化后需要重新读取并提出计划';
+      }
       for (final field in ['intent', 'executionBasis']) {
         if (input[field] != pending.prepared.input[field]) {
           return '不能在编辑计划时更换规划意图或执行依据，请重新提出计划';
@@ -169,7 +152,6 @@ class _AssistantOperations {
         .._preview = null
         ..planPreviewReady = false
         ..planPreviewError = null;
-      _refreshPlanIdentity(pending);
     }
     _controller._notifyListeners();
     return null;
@@ -272,8 +254,7 @@ class _AssistantOperations {
             prepared.snapshot['planConflicts'] as List<ScheduleConflict>
         ..planOriginals =
             prepared.snapshot['planOriginals'] as Map<String, MissionDetail>
-        ..planningBasis =
-            prepared.snapshot['planningBasis'] as Map<String, Object?>?
+        ..planningBasis = prepared.planningBasis
         ..planPreviewReady = true;
     }
   }

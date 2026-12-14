@@ -605,11 +605,39 @@ class MissionActivityWeek {
 
 enum ScheduleProposalItemKind { create, reschedule, update, skip }
 
+/// 规划只采用准备时可用且版本相符的评价。其余任务仍须属于当前范围且已结束。
+class PlanningBasis {
+  PlanningBasis(
+    this.goalId,
+    this.nodeId,
+    List<String> ids,
+    Map<String, int> versions,
+    List<String> missing,
+    List<String> stale,
+  ) : reviewIds = List.unmodifiable(ids),
+      versions = Map.unmodifiable(versions),
+      missing = List.unmodifiable(missing),
+      stale = List.unmodifiable(stale);
+
+  final String goalId;
+  final String? nodeId;
+  final List<String> reviewIds;
+  final Map<String, int> versions;
+  final List<String> missing;
+  final List<String> stale;
+}
+
+class PlanningBasisConflict extends MissionEditConflict {
+  const PlanningBasisConflict(super.message);
+}
+
 /// 一份待保存的安排；任务创建、改期、内容调整与跳过在同一事务内一起提交。
 class ScheduleProposal {
   ScheduleProposal({
     required this.id,
     required List<ScheduleProposalItem> items,
+    this.basis,
+    this.callId,
   }) : items = List.unmodifiable(items) {
     if (id.trim().isEmpty || items.isEmpty || items.length > 100) {
       throw ArgumentError('一份计划需要 1–100 项安排和固定操作编号');
@@ -622,6 +650,8 @@ class ScheduleProposal {
 
   final String id; // 同一次保存和结果核对共用的身份。
   final List<ScheduleProposalItem> items;
+  final PlanningBasis? basis;
+  final String? callId; // 同一目标计划可由不同助手调用重试。
 }
 
 /// 条目保留原任务快照；用户修改预览时不能换成另一个任务。

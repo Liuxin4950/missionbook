@@ -196,10 +196,18 @@ extension _AssistantToolExecution on AssistantTools {
           (result) => historyOperationPage(result, 0),
         );
       case 'planMissions':
-        return _receiptPage(
-          idempotencyKey,
-          toolName,
-          (result) => planOperationPage(result, 0),
+        final link = await _receipt(idempotencyKey);
+        if (link == null) return null;
+        final receipt = link.kind == 'planCall'
+            ? await _receipt(link.entityId)
+            : link;
+        if (receipt == null ||
+            receipt.kind != toolName ||
+            receipt.fingerprint != link.fingerprint) {
+          return null;
+        }
+        return AssistantTools._success(
+          planOperationPage(_receiptMap(receipt), 0),
         );
       case 'updateGoal':
       case 'updateGoalNode':
@@ -272,85 +280,17 @@ extension _AssistantToolExecution on AssistantTools {
         return AssistantTools._success(_cancelResult(missionId));
       case 'createGoal':
       case 'createGoalOutline':
-        final goalId = uuid.v5(Namespace.url.value, '$idempotencyKey:goal');
-        final goal = await _goals.reader.findById(goalId);
-        if (goal == null ||
-            goal.title != _trimmedText(input['title']) ||
-            !_goalUpdateApplied(goal, input)) {
-          return null;
-        }
-        return AssistantTools._success({
-          'ok': true,
-          'operation': toolName,
-          'goalId': goal.id,
-          'title': goal.title,
-          'references': [
-            {'type': 'goal', 'id': goal.id, 'title': goal.title},
-          ],
-        });
       case 'createGoalNode':
-        final nodeId = uuid.v5(Namespace.url.value, '$idempotencyKey:node');
-        final node = await _goals.reader.findNodeById(nodeId);
-        if (node == null ||
-            node.goalId != input['goalId'] ||
-            (input.containsKey('parentNodeId') &&
-                node.parentNodeId != input['parentNodeId']) ||
-            !_nodeUpdateApplied(node, input)) {
+        try {
+          final request = _goalRequest(toolName, input, idempotencyKey);
+          return await _savedGoal(request) ? _goalResult(request) : null;
+        } on ArgumentError {
+          return null;
+        } on TypeError {
           return null;
         }
-        return AssistantTools._success({
-          'ok': true,
-          'operation': toolName,
-          'goalId': node.goalId,
-          'nodeId': node.id,
-        });
       default:
         return null;
-    }
-  }
-
-  /// 提交前重查规划依据：任务仍已结束、仍在范围内、评价仍是准备时的版本。
-  Future<void> _verifyPlanningBasis(PreparedToolCall prepared) async {
-    final basis = prepared.snapshot['planningBasis'];
-    final scope = prepared.scope;
-    if (basis is! Map || scope == null) return;
-    final reviewIds = basis['reviewMissionIds'];
-    final versions = basis['analysisVersions'];
-    if (reviewIds is! List || versions is! Map) return;
-    final goalId = scope.goalId;
-    final nodeId = scope.nodeId;
-    for (final raw in reviewIds) {
-      if (raw is! String) continue;
-      final expected = versions[raw];
-      final mission = await _unifiedReader.getMission(mission: raw);
-      if (mission['id'] == null ||
-          mission['goalId'] != goalId ||
-          (nodeId != null && mission['nodeId'] != nodeId)) {
-        throw ToolRejected(
-          'planning_basis_stale',
-          '任务 $raw 不存在或不属于当前规划目标，计划未保存；请重新调用 getPlanningReview 后再提出计划',
-        );
-      }
-      final detail = await _missions.findDetail(missionId: raw);
-      if (detail == null || detail.endEvent == null) {
-        throw ToolRejected(
-          'planning_basis_stale',
-          '任务 $raw 尚未结束，计划未保存；请重新读取后再提出计划',
-        );
-      }
-      // 只对实际采用的评价版本重查；未被采用的缺失/过期评价不阻断。
-      if (expected is! int) continue;
-      final analysis = mission['analysis'] is Map
-          ? Map<String, Object?>.from(mission['analysis'] as Map)
-          : const <String, Object?>{};
-      if (analysis['state'] != 'ready' ||
-          analysis['stale'] == true ||
-          analysis['source_version'] != expected) {
-        throw ToolRejected(
-          'planning_basis_stale',
-          '任务 $raw 的评价已更新或尚不可用，计划未保存；请重新调用 getPlanningReview 后再提出计划',
-        );
-      }
     }
   }
 
@@ -373,18 +313,34 @@ extension _AssistantToolExecution on AssistantTools {
       throw const ToolRejected('plan_rejected', '计划提案上下文已丢失，请重新查询任务并提出计划');
     }
     try {
-      await _verifyPlanningBasis(prepared);
-      final operationId =
-          prepared.snapshot['planOperationId'] as String? ?? fallbackId;
-      final plan = _plans.build(prepared.input, originals, operationId);
+      final scope = prepared.scope;
+      final basis = prepared.basis;
+      if (scope != null && basis == null) {
+        throw const ToolRejected('planning_basis_stale', '规划依据已丢失，请重新读取');
+      }
+      // 在提交时从最终编辑内容派生身份，避免另存一份需要手动刷新的编号。
+      final operationId = scope == null
+          ? fallbackId
+          : AssistantScheduleService.planningOperationId(
+              goalId: scope.goalId,
+              windowStartDate: scope.windowStartDate,
+              windowEndDate: scope.windowEndDate,
+              input: prepared.input,
+              analysisVersions: basis!.versions,
+            );
+      final plan = _plans.build(
+        prepared.input,
+        originals,
+        operationId,
+        basis: basis,
+        callId: scope == null ? null : fallbackId,
+      );
       final receipt = await _missions.applyPlan(plan);
       final page = planOperationPage(_receiptMap(receipt), 0);
-      final scope = prepared.scope;
       final output = ToolOutput.success(
         jsonEncode({
           ...page,
-          if (prepared.snapshot['planningBasis'] != null)
-            'planningBasis': prepared.snapshot['planningBasis'],
+          'planningBasis': ?prepared.planningBasis,
           if (scope != null)
             'planningWindow': {
               'startDate': scope.windowStartDate,
@@ -394,9 +350,8 @@ extension _AssistantToolExecution on AssistantTools {
         }),
       );
       return (plan: plan, output: output, blocked: page['status'] == 'blocked');
-    } on ToolRejected {
-      // 依据过期、提案上下文丢失等已带用户可读码值，保留原码交由 Agent 恢复。
-      rethrow;
+    } on PlanningBasisConflict catch (error) {
+      throw ToolRejected('planning_basis_stale', error.message);
     } on MissionEditConflict catch (error) {
       throw ToolRejected(
         'plan_changed',
@@ -611,56 +566,6 @@ extension _AssistantToolExecution on AssistantTools {
     return _missionResult(operation, saved);
   }
 
-  Future<ToolOutput> _createGoalOutline(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) async {
-    final values = _call(context, input).input;
-    final recovered = await recoverOutcome(
-      toolName: 'createGoalOutline',
-      idempotencyKey: context.idempotencyKey,
-      input: values,
-    );
-    if (recovered != null) return recovered;
-    final request = _prepareWithoutWrite(
-      () => _goals.prepareOutlineImport(
-        AssistantGoalOutline.parse(values),
-        requestId: context.idempotencyKey,
-      ),
-    );
-    try {
-      // 复用目标导入的单一事务，不逐个创建节点造成半份大纲。
-      await _goals.importOutline(request);
-    } catch (error) {
-      final saved = await recoverOutcome(
-        toolName: 'createGoalOutline',
-        idempotencyKey: context.idempotencyKey,
-        input: values,
-      );
-      if (saved != null) return saved;
-      if (error is ArgumentError || error is StateError) {
-        throw ToolRejected(
-          'outline_rejected',
-          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
-        );
-      }
-      rethrow;
-    }
-    // 导入事务实际成功后才把目标设为首轮规划范围；恢复旧回执不回调。
-    onGoalOutlineCreated?.call(request.goal.id);
-    return AssistantTools._success({
-      'ok': true,
-      'operation': 'createGoalOutline',
-      'goalId': request.goal.id,
-      'title': request.goal.title,
-      'nodeCount': request.nodes.length,
-      'references': [
-        {'type': 'goal', 'id': request.goal.id, 'title': request.goal.title},
-      ],
-      'nextStep': AssistantGoalOutline.nextStep,
-    });
-  }
-
   Future<ToolOutput> _rescheduleMission(
     Map<String, Object?> input,
     ToolContext context, {
@@ -847,108 +752,115 @@ extension _AssistantToolExecution on AssistantTools {
     return AssistantTools._success(_cancelResult(missionId));
   }
 
-  Future<ToolOutput> _createGoal(
+  // 首次提交与结果恢复使用同一份规范化、稳定编号和成功输出。
+  GoalCreation _goalRequest(
+    String tool,
     Map<String, Object?> input,
-    ToolContext context,
-  ) async {
-    final prepared = _call(context, input).input;
-    final goal = _prepareWithoutWrite(
-      () => _goals.prepareCreation(
-        title: prepared['title'] as String,
-        description: prepared['description'] as String?,
-        why: prepared['why'] as String?,
-        desireLevel: prepared['desireLevel'] as int?,
-        requestId: context.idempotencyKey,
-      ),
-    );
-    final expectedId = const Uuid().v5(
-      Namespace.url.value,
-      '${context.idempotencyKey}:goal',
-    );
-    try {
-      await _goals.create(goal);
-    } catch (error) {
-      final saved = await _goals.reader.findById(goal.id);
-      if (saved != null) {
-        if (_goalCreationApplied(saved, goal, expectedId)) {
-          return AssistantTools._success({
-            'ok': true,
-            'operation': 'createGoal',
-            'goalId': saved.id,
-            'title': saved.title,
-          });
-        }
-        throw const ToolRejected(
-          'createGoal_rejected',
-          '同一操作编号已保存为其他目标，或目标已被再次修改，请核对目标记录',
-        );
-      }
-      if (error is ArgumentError || error is StateError) {
-        throw ToolRejected(
-          'createGoal_rejected',
-          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
-        );
-      }
-      rethrow;
+    String id,
+  ) => switch (tool) {
+    'createGoalOutline' => _goals.prepareOutlineImport(
+      AssistantGoalOutline.parse(input),
+      requestId: id,
+    ),
+    'createGoalNode' => _goals.prepareNodeCreation(
+      goalId: input['goalId'] as String,
+      title: input['title'] as String,
+      parentNodeId: input['parentNodeId'] as String?,
+      description: input['description'] as String?,
+      requestId: id,
+    ),
+    'createGoal' => _goals.prepareCreation(
+      title: input['title'] as String,
+      description: input['description'] as String?,
+      why: input['why'] as String?,
+      desireLevel: input['desireLevel'] as int?,
+      requestId: id,
+    ),
+    _ => throw ArgumentError('未知目标操作'),
+  };
+
+  Future<bool> _savedGoal(GoalCreation request) async => switch (request) {
+    GoalOutlineCreation() => await _goals.reader.matchesOutline(request),
+    GoalNodeCreation() =>
+      (await _goals.reader.findNodeById(request.id))?.matchesRequest(request) ??
+          false,
+    Goal() =>
+      (await _goals.reader.findById(request.id))?.matchesRequest(request) ??
+          false,
+  };
+
+  ToolOutput _goalResult(GoalCreation request) {
+    if (request is GoalNodeCreation) {
+      return AssistantTools._success({
+        'ok': true,
+        'operation': 'createGoalNode',
+        'goalId': request.goalId,
+        'nodeId': request.id,
+      });
     }
+    final goal = request is GoalOutlineCreation
+        ? request.goal
+        : request as Goal;
     return AssistantTools._success({
       'ok': true,
-      'operation': 'createGoal',
+      'operation': request is GoalOutlineCreation
+          ? 'createGoalOutline'
+          : 'createGoal',
       'goalId': goal.id,
       'title': goal.title,
+      if (request is GoalOutlineCreation) ...{
+        'nodeCount': request.nodes.length,
+        'nextStep': AssistantGoalOutline.nextStep,
+      },
+      'references': [
+        {'type': 'goal', 'id': goal.id, 'title': goal.title},
+      ],
     });
   }
 
-  Future<ToolOutput> _createGoalNode(
+  Future<ToolOutput> _createGoal(
+    String tool,
     Map<String, Object?> input,
     ToolContext context,
   ) async {
-    final prepared = _call(context, input).input;
     final request = _prepareWithoutWrite(
-      () => _goals.prepareNodeCreation(
-        goalId: prepared['goalId'] as String,
-        title: prepared['title'] as String,
-        parentNodeId: prepared['parentNodeId'] as String?,
-        description: prepared['description'] as String?,
-        requestId: context.idempotencyKey,
+      () => _goalRequest(
+        tool,
+        _call(context, input).input,
+        context.idempotencyKey,
       ),
     );
-    final expectedId = const Uuid().v5(
-      Namespace.url.value,
-      '${context.idempotencyKey}:node',
-    );
+    if (request is GoalOutlineCreation && await _savedGoal(request)) {
+      return _goalResult(request);
+    }
     try {
-      await _goals.createNode(request);
-    } catch (error) {
-      final saved = await _goals.reader.findNodeById(request.id);
-      if (saved != null) {
-        if (_nodeCreationApplied(saved, request, expectedId)) {
-          return AssistantTools._success({
-            'ok': true,
-            'operation': 'createGoalNode',
-            'goalId': saved.goalId,
-            'nodeId': saved.id,
-          });
-        }
-        throw const ToolRejected(
-          'node_create_rejected',
-          '同一操作编号已保存为其他节点，或节点已被再次修改，请核对目标大纲',
-        );
+      switch (request) {
+        case GoalOutlineCreation():
+          await _goals.importOutline(request);
+        case GoalNodeCreation():
+          await _goals.createNode(request);
+        case Goal():
+          await _goals.create(request);
       }
+    } catch (error) {
+      if (await _savedGoal(request)) return _goalResult(request);
       if (error is ArgumentError || error is StateError) {
+        final code = switch (request) {
+          GoalOutlineCreation() => 'outline_rejected',
+          GoalNodeCreation() => 'node_create_rejected',
+          _ => 'createGoal_rejected',
+        };
         throw ToolRejected(
-          'node_create_rejected',
-          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
+          code,
+          userErrorMessage(error, fallback: '未能保存，请核对目标和大纲'),
         );
       }
       rethrow;
     }
-    return AssistantTools._success({
-      'ok': true,
-      'operation': 'createGoalNode',
-      'goalId': request.goalId,
-      'nodeId': request.id,
-    });
+    if (request is GoalOutlineCreation) {
+      onGoalOutlineCreated?.call(request.goal.id);
+    }
+    return _goalResult(request);
   }
 
   PreparedToolCall _call(ToolContext context, Map<String, Object?> input) {
@@ -963,26 +875,6 @@ extension _AssistantToolExecution on AssistantTools {
       input.containsKey(key)
       ? EditValue.replace(input[key] as String?)
       : const KeepValue();
-
-  bool _goalCreationApplied(Goal saved, Goal expected, String expectedId) =>
-      expected.id == expectedId &&
-      saved.id == expectedId &&
-      saved.title == expected.title &&
-      saved.description == expected.description &&
-      saved.why == expected.why &&
-      saved.desireLevel == expected.desireLevel;
-
-  bool _nodeCreationApplied(
-    GoalNode saved,
-    GoalNodeCreation request,
-    String expectedId,
-  ) =>
-      request.id == expectedId &&
-      saved.id == expectedId &&
-      saved.goalId == request.goalId &&
-      saved.parentNodeId == request.parentNodeId &&
-      saved.title == request.title &&
-      saved.description == request.description;
 
   /// 目标/节点更新的未知结果恢复：回执身份与权威内容同时吻合才返回成功。
   Future<ToolOutput?> _goalReceiptOutcome(

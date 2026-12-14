@@ -221,85 +221,26 @@ extension _AssistantToolPreparation on AssistantTools {
     if (toolName == 'planMissions') {
       try {
         final draft = await _plans.prepare(input, scope: planningScope);
-        String? operationId;
-        Map<String, Object?>? planningBasis;
+        PlanningBasis? basis;
         if (planningScope != null) {
-          final basis = Map<String, Object?>.from(input['basis'] as Map);
-          final reviewIds = (basis['reviewMissionIds'] as List).cast<String>();
-          final rawVersions = Map<String, Object?>.from(
-            basis['analysisVersions'] as Map,
+          final raw = draft.input['basis'] as Map;
+          basis = await _missions.reader.readPlanningBasis(
+            planningScope.goalId,
+            planningScope.nodeId,
+            (raw['reviewMissionIds'] as List).cast<String>(),
+            Map<String, int>.from(raw['analysisVersions'] as Map),
           );
-          final versions = <String, int>{};
-          final missingAnalysisIds = <String>[];
-          final staleMissionIds = <String>[];
-          for (final id in reviewIds) {
-            final mission = await _unifiedReader.getMission(mission: id);
-            if (mission['id'] == null) {
-              throw ToolRejected(
-                'planning_basis_stale',
-                '任务 $id 不存在，请重新调用 getPlanningReview 后再提出计划',
-              );
-            }
-            if (mission['goalId'] != planningScope.goalId ||
-                (planningScope.nodeId != null &&
-                    mission['nodeId'] != planningScope.nodeId)) {
-              throw ToolRejected(
-                'planning_basis_stale',
-                '任务 $id 不属于当前规划目标，请重新读取后再提出计划',
-              );
-            }
-            final detail = await _missions.findDetail(missionId: id);
-            if (detail == null || detail.endEvent == null) {
-              throw ToolRejected(
-                'planning_basis_stale',
-                '任务 $id 尚未结束，不能作为下一步依据，请重新读取',
-              );
-            }
-            final analysis = mission['analysis'] is Map
-                ? Map<String, Object?>.from(mission['analysis'] as Map)
-                : const <String, Object?>{};
-            final version = rawVersions[id];
-            final versionInt = version is int ? version : null;
-            final usable =
-                analysis['state'] == 'ready' &&
-                analysis['stale'] != true &&
-                versionInt != null &&
-                analysis['source_version'] == versionInt;
-            if (usable) {
-              versions[id] = versionInt;
-            } else if (analysis['state'] != 'ready' ||
-                analysis['source_version'] == null) {
-              missingAnalysisIds.add(id);
-            } else {
-              staleMissionIds.add(id);
-            }
-          }
-          operationId = AssistantScheduleService.planningOperationId(
-            goalId: planningScope.goalId,
-            windowStartDate: planningScope.windowStartDate,
-            windowEndDate: planningScope.windowEndDate,
-            input: draft.input,
-            analysisVersions: versions,
-          );
-          planningBasis = {
-            ...planningScope.toJson(),
-            'reviewMissionIds': reviewIds,
-            'analysisVersions': versions,
-            'missingAnalysisIds': missingAnalysisIds,
-            'staleMissionIds': staleMissionIds,
-          };
         }
         final prepared = PreparedToolCall(
           draft.input,
           scope: planningScope,
-          snapshot: {
-            'planOriginals': draft.originals,
-            'planOperationId': ?operationId,
-            'planningBasis': ?planningBasis,
-          },
+          basis: basis,
+          snapshot: {'planOriginals': draft.originals},
         );
         prepared.snapshot['planConflicts'] = await previewPlan(prepared);
         return prepared;
+      } on PlanningBasisConflict catch (error) {
+        throw ToolRejected('planning_basis_stale', error.message);
       } on ArgumentError catch (error) {
         throw ToolRejected(
           'invalid_plan',

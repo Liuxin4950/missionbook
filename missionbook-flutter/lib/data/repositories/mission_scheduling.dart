@@ -70,11 +70,81 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
     return scheduleProposalConflicts(plan, occupied);
   }
 
+  /// 按复盘范围读取结束事实和最新评价版本，无需任务详情、材料或评价正文。
+  @override
+  Future<PlanningBasis> readPlanningBasis(
+    String goalId,
+    String? nodeId,
+    List<String> reviewIds,
+    Map<String, int> versions,
+  ) async {
+    final ids = reviewIds.isEmpty
+        ? ''
+        : "AND m.id IN (${List.filled(reviewIds.length, '?').join(',')})";
+    final rows = await _support.rows(
+      """
+      SELECT m.id, j.status, j.source_version AS expected,
+        (SELECT MAX(v.source_version) FROM analysis_versions v
+         WHERE v.scope='mission' AND v.target_id=m.id) AS version
+      FROM missions m
+      LEFT JOIN analysis_jobs j ON j.scope='mission' AND j.target_id=m.id
+      WHERE m.goal_id=? ${nodeId == null ? '' : 'AND m.goal_node_id=?'} $ids
+        AND EXISTS (SELECT 1 FROM execution_events e WHERE e.mission_id=m.id AND e.type='END')
+      ${reviewIds.isEmpty ? 'LIMIT 1' : ''}
+    """,
+      [goalId, ?nodeId, ...reviewIds],
+    );
+    if (reviewIds.isEmpty && rows.isNotEmpty) {
+      throw const PlanningBasisConflict(
+        '目标下已有结束任务，请先通过 getPlanningReview 读取评价并填写 reviewMissionIds',
+      );
+    }
+    final byId = {for (final row in rows) row['id']: row};
+    final used = <String, int>{};
+    final missing = <String>[];
+    final stale = <String>[];
+    for (final id in reviewIds) {
+      final row = byId[id];
+      if (row == null) {
+        throw PlanningBasisConflict(
+          '任务 $id 不存在、尚未结束或不属于当前规划范围，请重新调用 getPlanningReview',
+        );
+      }
+      final version = row['version'];
+      if ((row['status'] != 'ready' && row['status'] != 'manual_ready') ||
+          version is! int) {
+        missing.add(id);
+      } else if (version != row['expected'] || version != versions[id]) {
+        stale.add(id);
+      } else {
+        used[id] = version;
+      }
+    }
+    return PlanningBasis(goalId, nodeId, reviewIds, used, missing, stale);
+  }
+
   @override
   Future<OperationReceiptInfo> applyPlan(ScheduleProposal plan) =>
       database.transaction(() async {
         await _acquireGlobalWrite();
         final fingerprint = _planFingerprint(plan);
+        // 目标计划按内容去重，助手重启后只知道会话调用编号。索引随事务一起提交或回滚。
+        if (plan.callId case final callId?) {
+          final link = await findOperationReceipt(callId);
+          if (link == null) {
+            await _insertPlanReceipt(
+              callId,
+              'planCall',
+              plan.id,
+              fingerprint,
+              '{}',
+            );
+          } else if (link.kind != 'planCall' ||
+              link.entityId != plan.id ||
+              link.fingerprint != fingerprint) {
+            throw const MissionEditConflict('本次调用已经提交过其他计划');
+          }
+        }
         final previous = await findOperationReceipt(plan.id);
         if (previous != null) {
           if (previous.kind != 'planMissions' ||
@@ -82,6 +152,22 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
             throw StateError('这份计划已经保存为其他内容，请核对结果后重新提出');
           }
           return previous;
+        }
+        // 先返回已经提交的回执。新写入必须在持锁后复查，避免预览后评价变化。
+        if (plan.basis case final basis?) {
+          final current = await readPlanningBasis(
+            basis.goalId,
+            basis.nodeId,
+            basis.reviewIds,
+            basis.versions,
+          );
+          for (final id in basis.versions.keys) {
+            if (!current.versions.containsKey(id)) {
+              throw PlanningBasisConflict(
+                '任务 $id 的评价已变化，计划未保存，请重新调用 getPlanningReview',
+              );
+            }
+          }
         }
         final conflicts = await _planConflicts(plan);
         if (conflicts.isNotEmpty) {
@@ -107,7 +193,13 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
                 },
             ],
           });
-          return _savePlanReceipt(plan.id, fingerprint, result);
+          return _insertPlanReceipt(
+            plan.id,
+            'planMissions',
+            plan.id,
+            fingerprint,
+            result,
+          );
         }
         // 跳过也属于提案的一部分，不能取消预览后被用户改过的任务。
         final skips = [
@@ -165,16 +257,23 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
               {'type': 'mission', 'id': item.missionId, 'title': item.title},
           ],
         });
-        return _savePlanReceipt(plan.id, fingerprint, result);
+        return _insertPlanReceipt(
+          plan.id,
+          'planMissions',
+          plan.id,
+          fingerprint,
+          result,
+        );
       });
 
-  Future<OperationReceiptInfo> _savePlanReceipt(
+  Future<OperationReceiptInfo> _insertPlanReceipt(
     String id,
+    String kind,
+    String entityId,
     String fingerprint,
     String result,
   ) async {
     final now = _now();
-    const kind = 'planMissions';
     await database
         .into(database.operationReceipts)
         .insert(
@@ -182,7 +281,7 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
             id: id,
             kind: kind,
             fingerprint: fingerprint,
-            entityId: id,
+            entityId: entityId,
             resultJson: result,
             createdAt: now.millisecondsSinceEpoch,
           ),
@@ -191,7 +290,7 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
       id: id,
       kind: kind,
       fingerprint: fingerprint,
-      entityId: id,
+      entityId: entityId,
       resultJson: result,
       createdAt: now,
     );

@@ -31,6 +31,7 @@ abstract interface class AppUsageRepository {
 abstract interface class GoalReader {
   Future<List<Goal>> findGoals({GoalFilter filter = GoalFilter.current});
   Future<Goal?> findById(String id);
+  Future<bool> matchesOutline(GoalOutlineCreation request);
   Future<List<GoalNode>> findNodes(String goalId);
   Future<GoalNode?> findNodeById(String id);
 }
@@ -223,6 +224,13 @@ abstract interface class MissionReader {
   Future<List<MissionGoalChoices>> findGoalChoices();
 
   Future<MissionOwnershipInfo?> findOwnershipInfo(MissionOwnership ownership);
+
+  Future<PlanningBasis> readPlanningBasis(
+    String goalId,
+    String? nodeId,
+    List<String> reviewIds,
+    Map<String, int> versions,
+  );
 
   Future<List<MissionDetail>> findForGoal(String goalId);
 

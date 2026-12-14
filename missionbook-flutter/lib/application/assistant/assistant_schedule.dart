@@ -1,10 +1,10 @@
+import '../../domain/entities/execution_entities.dart';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
-import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import '../missions/mission_service.dart';
@@ -173,6 +173,7 @@ class AssistantScheduleService {
       if (reviewIds is! List || versions is! Map) {
         return '规划依据格式无效，请重新调用 getPlanningReview';
       }
+      if (reviewIds.length > 50) return '规划最多引用 50 项任务';
       final seen = <String>{};
       for (final raw in reviewIds) {
         if (raw is! String || !seen.add(raw)) {
@@ -468,27 +469,6 @@ class AssistantScheduleService {
       }
       if (item['timePolicy'] == 'FLEXIBLE') item.remove('fixedStartLocal');
     }
-    if (scope != null) {
-      final basis = input['basis'];
-      final reviewIds = basis is Map ? basis['reviewMissionIds'] : null;
-      if (reviewIds is! List || reviewIds.isEmpty) {
-        // 已有结束任务时不能声明“未使用评价”：先读取事实再提出计划。
-        final ended = (await _missions.reader.findForGoal(scope.goalId)).where(
-          (detail) =>
-              (scope.nodeId == null ||
-                  detail.mission.goalNodeId == scope.nodeId) &&
-              detail.events.any(
-                (event) => event.type == ExecutionEventType.end,
-              ),
-        );
-        if (ended.isNotEmpty) {
-          throw ArgumentError(
-            '规划目标下已有结束任务，basis.reviewMissionIds 不能为空；'
-            '请先调用 getPlanningReview 读取评价',
-          );
-        }
-      }
-    }
     // 归属在读取原任务后才能校验，编辑与提交复用同一规则。
     final scopedError = validate(input, scope: scope, originals: originals);
     if (scopedError != null) throw ArgumentError(scopedError);
@@ -612,12 +592,16 @@ class AssistantScheduleService {
   ScheduleProposal build(
     Map<String, Object?> input,
     Map<String, MissionDetail> originals,
-    String operationId,
-  ) {
+    String operationId, {
+    PlanningBasis? basis,
+    String? callId,
+  }) {
     final error = validate(input);
     if (error != null) throw ArgumentError(error);
     return ScheduleProposal(
       id: operationId,
+      basis: basis,
+      callId: callId,
       items: [
         for (final item in rows(input))
           _buildItem(item, originals, operationId),
