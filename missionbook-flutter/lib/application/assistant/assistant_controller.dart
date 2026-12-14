@@ -78,8 +78,8 @@ class AssistantReference {
   final String title;
 }
 
-class AssistantUnsentDraft {
-  const AssistantUnsentDraft(this.text, this.attachments);
+class _AssistantDraft {
+  const _AssistantDraft(this.text, this.attachments);
   final String text;
   final List<AssistantAttachment> attachments;
 }
@@ -281,8 +281,8 @@ class AssistantController extends ChangeNotifier {
   AgentRuntime? _runtime;
 
   bool _draftNotificationPending = false;
-  final _drafts = <String, AssistantUnsentDraft>{};
-  final _unsentDrafts = <String, List<AssistantUnsentDraft>>{};
+  final _drafts = <String, _AssistantDraft>{};
+  final _unsentDrafts = <String, List<_AssistantDraft>>{};
 
   final _preparedCalls = <String, PreparedToolCall>{};
   final _pending = <String, _PendingAuthorization>{};
@@ -313,27 +313,51 @@ class AssistantController extends ChangeNotifier {
 
   final liveActivity = ValueNotifier<SessionActivity>(_idleActivity);
 
-  List<AssistantUnsentDraft> get unsentDrafts =>
-      List.unmodifiable(_unsentDrafts[draftKey] ?? const []);
-  void retainUnsentDraft(String key, AssistantUnsentDraft draft) {
-    if (!_acceptsDraft(key)) {
-      return;
+  bool get hasUnsentDrafts => _unsentDrafts.containsKey(draftKey);
+
+  void _restoreDraft(String key, _AssistantDraft draft) {
+    if (!acceptsDraft(key)) return;
+    if (_drafts.containsKey(key)) {
+      (_unsentDrafts[key] ??= []).add(draft);
+      _notifyListeners();
+    } else {
+      _drafts[key] = draft;
+      _notifyDraftChanged();
     }
-    (_unsentDrafts[key] ??= []).add(draft);
+  }
+
+  void restoreUnsentDraft() {
+    final key = draftKey;
+    final drafts = _unsentDrafts[key];
+    if (drafts == null || _drafts.containsKey(key)) return;
+    _drafts[key] = drafts.removeAt(0);
+    if (drafts.isEmpty) _unsentDrafts.remove(key);
+    _notifyDraftChanged();
     _notifyListeners();
   }
 
-  AssistantUnsentDraft? takeUnsentDraft() {
-    final drafts = _unsentDrafts[draftKey];
-    if (drafts == null || drafts.isEmpty) {
-      return null;
+  /// 聊天与悬浮窗按消息编号核对入库结果，后续输入优先保留在编辑框。
+  Future<void> sendDraft({bool confirmWrites = false}) async {
+    final key = draftKey;
+    final draft = _drafts[key];
+    if (draft == null) return;
+    final text = draft.text.trim();
+    if (text.isEmpty && draft.attachments.isEmpty) return;
+    final message = UserMessage.withContent(
+      content: [
+        if (text.isNotEmpty) TextBlock(text: text),
+        for (final file in draft.attachments) file.block,
+      ],
+    );
+    _drafts.remove(key);
+    _notifyDraftChanged();
+    try {
+      await sendMessage(message, confirmWrites: confirmWrites);
+    } finally {
+      if (!_closed && !transcript.any((item) => item.id == message.id)) {
+        _restoreDraft(key, draft);
+      }
     }
-    final draft = drafts.removeAt(0);
-    if (drafts.isEmpty) {
-      _unsentDrafts.remove(draftKey);
-    }
-    _notifyListeners();
-    return draft;
   }
 
   final draftChanges = ValueNotifier<int>(0);
@@ -357,22 +381,26 @@ class AssistantController extends ChangeNotifier {
   void saveAttachments(String? id, List<AssistantAttachment> attachments) =>
       _saveDraft(id ?? draftKey, attachments: attachments);
 
-  void addCapturedAttachment(AssistantAttachment attachment, {String? target}) {
+  void addAttachments(List<AssistantAttachment> additions, {String? target}) {
     final key = target ?? draftKey;
-    if (!_acceptsDraft(key)) {
-      throw StateError('原会话已删除');
+    if (!acceptsDraft(key)) throw StateError('原会话已删除');
+    final files = [...attachmentsFor(key), ...additions];
+    if (files.length > AssistantAttachment.maxCount) {
+      throw const FormatException('每条消息最多添加 12 个附件');
     }
-    final files = attachmentsFor(key);
-    if (files.length >= AssistantAttachment.maxCount ||
-        files.fold<int>(
-              attachment.bytes.length,
-              (sum, file) => sum + file.bytes.length,
-            ) >
-            AssistantAttachment.maxTotalBytes) {
-      throw const FormatException('当前草稿附件已达上限，请先移除部分附件');
+    var bytes = 0;
+    var characters = 0;
+    for (final file in files) {
+      bytes += file.bytes.length;
+      if (file.block case TextBlock(:final text)) characters += text.length;
     }
-    saveAttachments(key, [...files, attachment]);
-    _notifyListeners();
+    if (bytes > AssistantAttachment.maxTotalBytes) {
+      throw const FormatException('本条消息附件合计不能超过 24 MiB');
+    }
+    if (characters > AssistantAttachment.maxTextCharacters) {
+      throw const FormatException('本条消息文本附件合计不能超过 32000 字符');
+    }
+    saveAttachments(key, files);
   }
 
   String get draftKey {
@@ -390,7 +418,7 @@ class AssistantController extends ChangeNotifier {
   String get draft => draftFor(draftKey);
   String draftFor(String? id) => _drafts[id ?? draftKey]?.text ?? '';
 
-  bool _acceptsDraft(String key) =>
+  bool acceptsDraft(String key) =>
       key == draftKey ||
       key.startsWith('draft:') ||
       _sessions._conversations.any((conversation) => conversation.id == key);
@@ -403,15 +431,15 @@ class AssistantController extends ChangeNotifier {
     String? text,
     List<AssistantAttachment>? attachments,
   }) {
-    if (!_acceptsDraft(key)) return;
-    final old = _drafts[key] ?? const AssistantUnsentDraft('', []);
+    if (!acceptsDraft(key)) return;
+    final old = _drafts[key] ?? const _AssistantDraft('', []);
     final input = text ?? old.text;
     final files = attachments ?? old.attachments;
     if (input == old.text && listEquals(files, old.attachments)) return;
     if (input.isEmpty && files.isEmpty) {
       _drafts.remove(key);
     } else {
-      _drafts[key] = AssistantUnsentDraft(
+      _drafts[key] = _AssistantDraft(
         input,
         attachments == null ? old.attachments : List.unmodifiable(files),
       );

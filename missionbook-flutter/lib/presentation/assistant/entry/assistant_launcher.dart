@@ -169,7 +169,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
       if (!mounted) {
         return false;
       }
-      _scope!.controller.addCapturedAttachment(screenshot);
+      _scope!.controller.addAttachments([screenshot]);
       _bubbleIdentity = _scope!.controller.draftKey;
       _sentMessage = null;
       unawaited(_expand());

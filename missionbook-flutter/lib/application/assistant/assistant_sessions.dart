@@ -435,7 +435,6 @@ class _AssistantSessions {
       _controller._setError(userErrorMessage(error, fallback: '会话操作未完成，请重试'));
       return null;
     } finally {
-      _sending = false;
       final session = active;
       if (createdSessionId != null &&
           session?.id == createdSessionId &&
@@ -447,23 +446,13 @@ class _AssistantSessions {
           await _controller._sessionStore.delete(createdSessionId);
           await _refreshConversations();
           _controller._drafts.remove(createdSessionId);
-          if (shell != null) {
-            if (_controller._drafts.containsKey(originDraftKey)) {
-              _controller.retainUnsentDraft(originDraftKey, shell);
-            } else {
-              _controller._saveDraft(
-                originDraftKey,
-                text: shell.text,
-                attachments: shell.attachments,
-              );
-            }
-          }
+          if (shell != null) _controller._restoreDraft(originDraftKey, shell);
         } catch (cleanupError) {
           debugPrint('未发送空会话清理失败：$cleanupError');
         }
         _errorMessage = error;
-        _controller._notifyListeners();
       }
+      _sending = false;
       _refreshSnapshot();
     }
   }

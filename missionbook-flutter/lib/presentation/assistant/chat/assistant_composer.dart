@@ -31,7 +31,7 @@ extension _AssistantComposer on _AssistantPageState {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (controller.unsentDrafts.isNotEmpty)
+            if (controller.hasUnsentDrafts)
               Row(
                 children: [
                   const Expanded(child: Text('有未发送成功的内容，已保留')),
@@ -41,13 +41,7 @@ extension _AssistantComposer on _AssistantPageState {
                         _showNotice('请先发送或保存当前草稿，再恢复未发送内容');
                         return;
                       }
-                      final draft = controller.takeUnsentDraft();
-                      if (draft == null) {
-                        return;
-                      }
-                      _input.text = draft.text;
-                      controller.saveDraft(_draftSession, draft.text);
-                      _update(() => _attachments.addAll(draft.attachments));
+                      controller.restoreUnsentDraft();
                     },
                     child: const Text('恢复'),
                   ),
@@ -114,7 +108,10 @@ extension _AssistantComposer on _AssistantPageState {
                       onPressed: () => _previewAttachment(file),
                       onDeleted: controller.isBusy
                           ? null
-                          : () => _update(() => _attachments.removeAt(index)),
+                          : () => controller.saveAttachments(
+                              _draftSession,
+                              [..._attachments]..remove(file),
+                            ),
                       deleteButtonTooltipMessage: '移除 ${file.name}',
                     );
                   },
@@ -470,36 +467,11 @@ extension _AssistantComposer on _AssistantPageState {
       await _openModelSettings();
       return;
     }
-    final sourceDraft = widget.controller.draftKey;
-    final files = List<AssistantAttachment>.of(_attachments);
-    final message = UserMessage.withContent(
-      content: [
-        if (text.isNotEmpty) TextBlock(text: text),
-        ...files.map((file) => file.block),
-      ],
-    );
-    _input.clear();
-    _update(() => _attachments.clear());
+    widget.controller.saveDraft(_draftSession, _input.text);
     _recordingVoice = false;
-    widget.controller.draft = '';
     _followOutput = true;
     _hasNewOutput = false;
-    await widget.controller.sendMessage(message);
-    if (!widget.controller.transcript.any((item) => item.id == message.id)) {
-      if (mounted &&
-          widget.controller.draftKey == sourceDraft &&
-          _input.text.isEmpty &&
-          _attachments.isEmpty) {
-        _input.text = text;
-        widget.controller.saveDraft(sourceDraft, text);
-        _update(() => _attachments.addAll(files));
-      } else {
-        widget.controller.retainUnsentDraft(
-          sourceDraft,
-          AssistantUnsentDraft(text, List.unmodifiable(files)),
-        );
-      }
-    }
+    await widget.controller.sendDraft();
     if (mounted && _followOutput) {
       _scrollToBottom();
     }
@@ -574,7 +546,8 @@ extension _AssistantComposer on _AssistantPageState {
       _showNotice('当前模型未开启图片能力，请先在助手设置中切换支持图片的模型。');
       return;
     }
-    final draftKey = widget.controller.draftKey;
+    final controller = widget.controller;
+    final draftKey = controller.draftKey;
     final attachmentsPort = PlatformPortsScope.of(context).attachments;
     _refresh(() => _picking = true);
     try {
@@ -589,41 +562,9 @@ extension _AssistantComposer on _AssistantPageState {
       if (files.isEmpty) {
         return;
       }
-      final current = mounted && draftKey == widget.controller.draftKey;
-      final target = current
-          ? _attachments
-          : widget.controller.attachmentsFor(draftKey);
-      if (target.length + files.length > AssistantAttachment.maxCount) {
-        throw const FormatException('每条消息最多添加 12 个附件');
-      }
-      if (target.fold<int>(
-            files.fold<int>(0, (sum, file) => sum + file.bytes.length),
-            (total, file) => total + file.bytes.length,
-          ) >
-          AssistantAttachment.maxTotalBytes) {
-        throw const FormatException('本条消息附件合计不能超过 24 MiB');
-      }
-      if (target.fold<int>(
-            files.fold<int>(
-              0,
-              (sum, file) =>
-                  sum +
-                  (file.isImage ? 0 : (file.block as TextBlock).text.length),
-            ),
-            (total, file) =>
-                total +
-                (file.isImage ? 0 : (file.block as TextBlock).text.length),
-          ) >
-          AssistantAttachment.maxTextCharacters) {
-        throw const FormatException('本条消息文本附件合计不能超过 32000 字符');
-      }
-      if (current) {
-        _update(() => _attachments.addAll(files));
-      } else {
-        widget.controller.saveAttachments(draftKey, [...target, ...files]);
-        if (mounted) {
-          _showNotice('附件已加入原会话草稿');
-        }
+      controller.addAttachments(files, target: draftKey);
+      if (mounted && draftKey != controller.draftKey) {
+        _showNotice('附件已加入原会话草稿');
       }
     } catch (error) {
       if (mounted) {
@@ -658,7 +599,10 @@ extension _AssistantComposer on _AssistantPageState {
                       onPressed: widget.controller.isBusy
                           ? null
                           : () {
-                              _update(() => _attachments.remove(file));
+                              widget.controller.saveAttachments(
+                                _draftSession,
+                                [..._attachments]..remove(file),
+                              );
                               Navigator.pop(context);
                             },
                       icon: const Icon(Icons.delete_outline_rounded),

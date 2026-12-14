@@ -32,7 +32,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       draftKey: () => assistant.draftKey,
       draftFor: assistant.draftFor,
       saveDraft: assistant.saveDraft,
-      canWrite: _canWriteDraft,
+      canWrite: assistant.acceptsDraft,
     );
   }
 
@@ -419,10 +419,9 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           if (ticket == null || args['ticket'] != ticket.id) return false;
           _capture = null;
           if (args['bytes'] case final Uint8List bytes) {
-            assistant.addCapturedAttachment(
+            assistant.addAttachments([
               AssistantAttachment.fromBytes('截图-${ticket.id}.jpg', bytes),
-              target: ticket.draft,
-            );
+            ], target: ticket.draft);
           }
           return true;
         case 'voiceCancel':
@@ -508,18 +507,8 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           if (!assistant.supportsImages && files.any((file) => file.isImage)) {
             throw StateError('当前模型不支持图片，请在会话中切换模型');
           }
-          final message = UserMessage.withContent(
-            content: [
-              if (text.isNotEmpty) TextBlock(text: text),
-              for (final file in files) file.block,
-            ],
-          );
-          final key = assistant.draftKey;
-          final original = assistant.draft;
-          assistant.saveDraft(key, '');
-          assistant.saveAttachments(key, []);
           _sending = true;
-          unawaited(_send(message, key, original, files));
+          unawaited(_send());
           return _snapshot(compact: false);
         case 'confirm':
         case 'reject':
@@ -559,13 +548,6 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     }
   }
 
-  /// 与 AssistantController 的草稿写入边界一致：当前草稿、未提交的对象草稿和
-  /// 仍存在的会话可写；已删除会话的旧编号不能再被迟到文字复活。
-  bool _canWriteDraft(String key) =>
-      key == assistant.draftKey ||
-      key.startsWith('draft:') ||
-      assistant.conversations.any((conversation) => conversation.id == key);
-
   Future<void> _cancelDesktopVoice() async {
     _desktopVoiceDraft = null;
     _desktopVoiceRevision++;
@@ -573,27 +555,12 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     _changed();
   }
 
-  Future<void> _send(
-    UserMessage message,
-    String key,
-    String text,
-    List<AssistantAttachment> files,
-  ) async {
+  Future<void> _send() async {
     try {
-      await assistant.sendMessage(message, confirmWrites: true);
+      await assistant.sendDraft(confirmWrites: true);
     } catch (_) {
       if (_current) await _notifyHost('error', '消息未能发送，请查看会话');
     } finally {
-      // 与主聊天一致：只恢复没有写入会话的本次输入，不覆盖后来编辑的草稿。
-      if (_current && !assistant.transcript.any((m) => m.id == message.id)) {
-        if (assistant.draftFor(key).isEmpty &&
-            assistant.attachmentsFor(key).isEmpty) {
-          assistant.saveDraft(key, text);
-          assistant.saveAttachments(key, files);
-        } else {
-          assistant.retainUnsentDraft(key, AssistantUnsentDraft(text, files));
-        }
-      }
       _sending = false;
       _changed();
     }

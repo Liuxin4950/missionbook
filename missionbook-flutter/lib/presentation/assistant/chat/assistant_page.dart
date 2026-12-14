@@ -76,11 +76,6 @@ class AssistantPage extends StatefulWidget {
 }
 
 class _AssistantPageState extends State<AssistantPage> {
-  void _update(VoidCallback update) {
-    setState(update);
-    widget.controller.saveAttachments(_draftSession, _attachments);
-  }
-
   void _refresh([VoidCallback? update]) => setState(update ?? () {});
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -142,7 +137,7 @@ class _AssistantPageState extends State<AssistantPage> {
 
   static const _contentWidth = AppLayout.assistantPaneMaxWidth;
   static const _overlayCompactHeight = 440.0;
-  final _attachments = <AssistantAttachment>[];
+  List<AssistantAttachment> _attachments = const [];
   final _developmentAttachments = <DevelopmentPendingAttachment>[];
   bool _picking = false;
   AssistantVoiceController? _voice;
@@ -172,9 +167,7 @@ class _AssistantPageState extends State<AssistantPage> {
       _draftSession = id;
       _voiceInputError = null;
       _input.text = widget.controller.draftFor(id);
-      _attachments
-        ..clear()
-        ..addAll(widget.controller.attachmentsFor(id));
+      _attachments = widget.controller.attachmentsFor(id);
       final reading = _readingPositions[id];
       _followOutput = reading?.follow ?? true;
       _hasNewOutput = reading?.hasNewOutput ?? false;
@@ -246,7 +239,7 @@ class _AssistantPageState extends State<AssistantPage> {
       controller.needsOutcomeResolution,
       controller.compacting,
       controller.initializing,
-      controller.unsentDrafts.length,
+      controller.hasUnsentDrafts,
     );
   }
 
@@ -289,13 +282,7 @@ class _AssistantPageState extends State<AssistantPage> {
       );
     }
     final files = controller.attachmentsFor(_draftSession);
-    if (!listEquals(_attachments, files)) {
-      setState(
-        () => _attachments
-          ..clear()
-          ..addAll(files),
-      );
-    }
+    if (!identical(_attachments, files)) setState(() => _attachments = files);
   }
 
   void _liveActivityChanged() {
@@ -339,7 +326,7 @@ class _AssistantPageState extends State<AssistantPage> {
       widget.controller.saveDraft(_draftSession, _input.text);
     }
     widget.controller.draftChanges.addListener(_syncDraft);
-    _attachments.addAll(widget.controller.attachmentsFor(_draftSession));
+    _attachments = widget.controller.attachmentsFor(_draftSession);
     unawaited(widget.controller.initialize());
   }
 
@@ -429,8 +416,6 @@ class _AssistantPageState extends State<AssistantPage> {
     widget.controller.draftChanges.removeListener(_syncDraft);
     if (_developmentModeSelected) {
       _development.saveDraft(_input.text);
-    } else if (_input.text != widget.controller.draftFor(_draftSession)) {
-      widget.controller.saveDraft(_draftSession, _input.text);
     }
     _development.removeListener(_developmentChanged);
     _developmentScroll.removeListener(_developmentScrollChanged);
@@ -1061,9 +1046,7 @@ class _AssistantPageState extends State<AssistantPage> {
             offset: widget.controller.draftFor(_draftSession).length,
           ),
         );
-        _attachments
-          ..clear()
-          ..addAll(widget.controller.attachmentsFor(_draftSession));
+        _attachments = widget.controller.attachmentsFor(_draftSession);
       }
     });
     if (selected) {
