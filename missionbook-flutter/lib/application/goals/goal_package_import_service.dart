@@ -22,7 +22,6 @@ class GoalPackageImportService {
   final GoalPackageRepository repository;
   final void Function()? onCommitted;
   final _uuid = const Uuid();
-  GoalImportResult? lastResult;
   bool _busy = false;
   bool get busy => _busy;
 
@@ -94,11 +93,12 @@ class GoalPackageImportService {
       }
 
       Future<void> flush() async {
-        while (pending.isNotEmpty) {
+        for (var start = 0; start < pending.length; start += 100) {
           cancel.check();
-          final count = pending.length.clamp(1, 100);
-          final entries = pending.sublist(0, count);
-          pending.removeRange(0, count);
+          final entries = pending.sublist(
+            start,
+            (start + 100).clamp(0, pending.length),
+          );
           try {
             await stage.append(jobId, entries);
           } catch (error) {
@@ -112,6 +112,7 @@ class GoalPackageImportService {
             rethrow;
           }
         }
+        pending.clear();
       }
 
       var first = true;
@@ -237,24 +238,26 @@ class GoalPackageImportService {
     }
   }
 
-  Future<GoalImportPreview?> recover() async {
+  /// 只读一次暂存行，未封存的作业仍需保留编号供用户丢弃。
+  Future<({String jobId, GoalImportPreview? preview})?> recover() async {
     final job = await stage.pending();
-    if (job == null || job['state'] != 'READY') return null;
-    return _preview(
-      job['jobId']! as String,
-      job['goalId']! as String,
-      (job['root']! as Map<String, dynamic>).cast<String, Object?>(),
-      (job['summary']! as Map<String, dynamic>).cast<String, Object?>(),
-    );
+    if (job == null) return null;
+    final id = job['jobId']! as String;
+    final preview = job['state'] == 'READY'
+        ? _preview(
+            id,
+            job['goalId']! as String,
+            job['root']! as Map<String, Object?>,
+            job['summary']! as Map<String, Object?>,
+          )
+        : null;
+    return (jobId: id, preview: preview);
   }
 
-  Future<void> discard({String? expectedJobId}) async {
+  Future<void> discard(String jobId) async {
     if (_busy) throw StateError('请先等待当前操作结束');
-    final job = await stage.pending();
-    if (job != null && expectedJobId != null && job['jobId'] != expectedJobId) {
-      throw const GoalImportException('JOB_CHANGED', '/', '已有另一份导入草稿，请重新打开');
-    }
-    if (job != null) await stage.discard(job['jobId']! as String);
+    // 暂存库在删除事务内核对编号，旧页面不能丢弃后来新建的草稿。
+    await stage.discard(jobId);
   }
 
   Future<void> review(GoalImportPreview preview, GoalImportOptions options) =>
@@ -274,7 +277,6 @@ class GoalPackageImportService {
         options,
         cancellation ?? GoalImportCancellation(),
       );
-      lastResult = result;
       // 事实已提交，通知/清理异常不能把成功变成重新创建。
       try {
         onCommitted?.call();

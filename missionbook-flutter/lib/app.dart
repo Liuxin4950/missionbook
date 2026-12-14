@@ -940,7 +940,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     }
     if (_restoring ||
         _assistant.isBusy ||
-        _goalService.packages?.busy == true) {
+        _goalService.packages.busy) {
       throw StateError('请先结束助手或目标导入操作，再恢复备份');
     }
     // 关闭工作区须等待整次恢复，包括资源写回。发布结果后旧工作区不再接收写入。

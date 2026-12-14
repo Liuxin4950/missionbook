@@ -261,7 +261,7 @@ class _AppServices {
         (name: 'analysis', close: _analysis.dispose),
         (
           name: 'goal import',
-          close: () async => _goalService.packages?.dispose(),
+          close: _goalService.packages.dispose,
         ),
         (name: 'missions', close: _missionService.dispose),
         (name: 'goals', close: _goalService.dispose),

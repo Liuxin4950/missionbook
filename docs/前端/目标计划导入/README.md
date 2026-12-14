@@ -33,9 +33,8 @@
 |---|---|
 | [goal_package_import_service.dart](../../../missionbook-flutter/lib/application/goals/goal_package_import_service.dart) | 编排：流读 → 暂存 → 校验 → 预览 → 复核 → 提交；含 `prepare`/`recover`/`review`/`commit`/`discard`/`page`/`nodePaths`，确认前零写业务库 |
 | [goal_package_parser.dart](../../../missionbook-flutter/lib/application/goals/goal_package_parser.dart) | 逐块 JSON 解析，不建整包 AST，只保留单条 NODE/MISSION；强制字段集合与规模上限 |
-| [goal_outline_parser.dart](../../../missionbook-flutter/lib/application/goals/goal_outline_parser.dart) | 仅大纲 v1 内存严格解析（2 MiB / 500 节点 / `maxGoalNodeDepth` 层） |
 | [goal_file_picker.dart](../../../missionbook-flutter/lib/application/goals/goal_file_picker.dart) | `GoalFilePicker` 契约，返回可流读的 `GoalImportSource` |
-| [goal_service.dart](../../../missionbook-flutter/lib/application/goals/goal_service.dart) | 目标管理入口；暴露可空 `packages`（`GoalPackageImportService`）与 `pickImportSource`/`pickOutlineText`，大纲经 `prepareOutlineImport` + `importOutline` 提交 |
+| [goal_service.dart](../../../missionbook-flutter/lib/application/goals/goal_service.dart) | 目标管理入口；装配 `packages`（`GoalPackageImportService`）与 `pickImportSource`，助手创建大纲经 `prepareOutlineImport` + `importOutline` 提交 |
 
 **domain（协议规则与实体）**
 
@@ -60,21 +59,12 @@
 | 文件 | 职责 |
 |---|---|
 | [app_services.dart](../../../missionbook-flutter/lib/app_services.dart) | 装配 `GoalPackageImportService(stage: GoalImportDatabase(), repository: DriftGoalPackageRepository(_database), onCommitted: ...)` 并注入 `GoalService.packages` |
-| [presentation/goals/form/goal_import_page.dart](../../../missionbook-flutter/lib/presentation/goals/form/goal_import_page.dart) / [goal_import_section.dart](../../../missionbook-flutter/lib/presentation/goals/form/goal_import_section.dart) | 导入工作区入口：原位粘贴/选文件、预览、确认；大纲本地处理，目标包委托下一行 |
+| [presentation/goals/form/goal_import_page.dart](../../../missionbook-flutter/lib/presentation/goals/form/goal_import_page.dart) | 导入工作区入口，统一处理返回、草稿确认和成功退出 |
 | [presentation/goals/form/goal_package_import_section.dart](../../../missionbook-flutter/lib/presentation/goals/form/goal_package_import_section.dart) | 目标包 UI：`prepare → preview → review → commit`、导入选项与分页预览、草稿恢复 |
 
 ## 数据流概览
 
-仅大纲（小文件，内存解析）：
-
-```text
-GoalImportSection
-  → GoalOutlineParser.parseText/parseBytes（2 MiB / 500 节点 / 12 层）
-  → GoalOutlineImport 树预览 → 用户确认 → GoalService.prepareOutlineImport → GoalOutlineCreation
-  → GoalService.importOutline → GoalRepository 单事务创建 Goal + GoalNode（不建任务）
-```
-
-完整目标包（万级任务，流读 + 磁盘暂存）：
+手动导入大纲和完整目标包共用流式解析、暂存及分页预览。仅大纲限定 2 MiB、500 节点和 12 层，不创建任务。恢复时一次读取暂存作业，只有 READY 状态可继续预览。允许自动启动和排期冲突的选择只作用于本次预览。
 
 ```text
 选文件/粘贴 → GoalImportSource（流，不预分配整包字节）

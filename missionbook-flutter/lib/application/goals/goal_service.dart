@@ -1,28 +1,25 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/entities/goal_entities.dart';
 import '../../domain/repositories/repositories.dart';
 import 'goal_file_picker.dart';
-import 'goal_outline_parser.dart';
 import 'goal_package_import_service.dart';
 
 /// 组织目标的创建和查询；页面不直接调用数据库仓储。
 class GoalService {
-  GoalService(this._repository, {GoalFilePicker? filePicker, this.packages})
-    : _filePicker = filePicker;
+  GoalService(
+    this._repository, {
+    required GoalFilePicker filePicker,
+    required this.packages,
+  }) : _filePicker = filePicker;
   GoalReader get reader => _repository;
   final GoalRepository _repository; // 只依赖接口，App 决定传入哪种存储实现。
-  final GoalFilePicker? _filePicker;
-  final GoalPackageImportService? packages;
+  final GoalFilePicker _filePicker;
+  final GoalPackageImportService packages;
   void refreshAfterExternalCommit() => _notify();
 
-  Future<GoalImportSource?> pickImportSource() async {
-    final picker = _filePicker;
-    if (picker == null) throw UnsupportedError('当前环境无法选取文件，请粘贴 JSON');
-    return picker.pickSource();
-  }
+  Future<GoalImportSource?> pickImportSource() => _filePicker.pickSource();
 
   final _uuid = const Uuid();
   final _changes =
@@ -137,20 +134,6 @@ class GoalService {
   Future<void> importOutline(GoalOutlineCreation request) async {
     await _repository.importOutline(request);
     _notify();
-  }
-
-  /// 文件选择结果只填入页面草稿；预览和确认仍由目标页决定。
-  Future<String?> pickOutlineText() async {
-    final source = await pickImportSource();
-    if (source == null) return null;
-    final chunks = <int>[];
-    await for (final chunk in source.openRead()) {
-      if (chunks.length + chunk.length > GoalOutlineParser.maxBytes) {
-        throw const FormatException('文件超过 2 MiB 限制');
-      }
-      chunks.addAll(chunk);
-    }
-    return utf8.decode(chunks, allowMalformed: false);
   }
 
   /// 把节点编辑框的输入整理成固定请求，交回页面保留，尚未保存到数据库。

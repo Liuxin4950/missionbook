@@ -28,7 +28,7 @@
 | 查看一次任务的执行结果和时间线 | [missions/record/mission_record_workspace.dart](missions/record/mission_record_workspace.dart) | 单任务事件、用户声明、材料及结果工作区 |
 | 目标列表与新建入口 | [goals/list/goals_page.dart](goals/list/goals_page.dart) | 查询正式目标、卡内展开路径、创建和详情导航 |
 | 目标分类、编辑与状态 | [goals/list/goals_page.dart](goals/list/goals_page.dart)、[goals/detail/goal_detail_page.dart](goals/detail/goal_detail_page.dart) | 筛选四种状态、编辑文字、搁置、达成、放弃与恢复 |
-| JSON 目标大纲导入 | [goals/form/goal_import_section.dart](goals/form/goal_import_section.dart) | 原位选文件/粘贴、校验、完整树预览、明确确认后一次保存 |
+| JSON 目标大纲导入 | [goals/form/goal_package_import_section.dart](goals/form/goal_package_import_section.dart) | 原位选文件/粘贴、校验、分页预览、明确确认后一次保存 |
 | 创建目标 | [goals/form/goal_form_page.dart](goals/form/goal_form_page.dart) | 输入草稿、稳定请求重试、返回保护 |
 | 目标详情、路径与说明 | [goals/detail/goal_detail_page.dart](goals/detail/goal_detail_page.dart) | 按编号读取目标，展示节点、说明和原因 |
 | 节点树、展开、排序与归档恢复 | [goals/outline/goal_outline_section.dart](goals/outline/goal_outline_section.dart) | 列表/详情共用，独立查询、监听与节点菜单交互 |
@@ -57,7 +57,7 @@
 goals/
   list/goals_page.dart                 列表、筛选和导航
   form/goal_form_page.dart             创建与编辑
-  form/goal_import_section.dart        文件或粘贴导入目标
+  form/goal_package_import_section.dart        文件或粘贴导入目标
   detail/goal_detail_page.dart         详情阅读与状态操作
   outline/goal_outline_section.dart    列表和详情共用的节点树
   outline/goal_node_editor.dart        节点输入及草稿保护
@@ -121,7 +121,7 @@ goals/
 
 ### 2026-10-26 图形引导与工作区
 
-`goals/list/goals_page.dart` 同时承接手机单列、宽屏创建/导入并排和目标列表/行动路径并排；同一Wrap子树重排，不复制业务或节点树。该文件的私有 `_GoalJourneyHint` 用三个图标和一次顺序显现表达目标→行动→记录。`widgets/app_illustration.dart` 复用于目标、空日程与空历史，只控制首次可见入场及图片尺寸；事实、草稿、查询和保存仍由原页面与服务负责。`goal_import_section.dart` 在开始输入时通知页面保留导入工作区，以免缩成窄窗丢失草稿。
+`goals/list/goals_page.dart` 按可用宽度排列目标列表和行动路径。创建与导入使用独立页面，`goal_import_page.dart` 负责离开确认，`goal_package_import_section.dart` 负责草稿恢复、预览与提交。
 
 ## 首次体验
 

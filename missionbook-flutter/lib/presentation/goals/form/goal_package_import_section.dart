@@ -23,11 +23,9 @@ class GoalPackageImportSection extends StatefulWidget {
     super.key,
     required this.goals,
     required this.onImported,
-    this.onDraftChanged,
   });
   final GoalService goals;
   final ValueChanged<String> onImported;
-  final VoidCallback? onDraftChanged;
   @override
   State<GoalPackageImportSection> createState() =>
       GoalPackageImportSectionState();
@@ -55,13 +53,11 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
   bool _reviewing = false;
   bool _unknown = false;
   bool _saved = false;
-  final bool _keepPast = true;
   bool _allowDue = false;
   bool _allowOverlaps = false;
-  bool _settingInput = false;
-  GoalPackageImportService get _service => widget.goals.packages!;
+  GoalPackageImportService get _service => widget.goals.packages;
   GoalImportOptions get _options => GoalImportOptions(
-    keepPastSchedules: _keepPast,
+    keepPastSchedules: true,
     allowDueAutoStart: _allowDue,
     allowOverlaps: _allowOverlaps,
   );
@@ -69,16 +65,15 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
   @override
   void initState() {
     super.initState();
-    _input.addListener(_changed);
     unawaited(_recover());
   }
 
   Future<void> _recover() async {
     try {
-      final pending = await _service.stage.pending();
-      final preview = await _service.recover();
+      final pending = await _service.recover();
+      final preview = pending?.preview;
       if (!mounted) return;
-      _knownJobId = pending?['jobId'] as String?;
+      _knownJobId = pending?.jobId;
       if (preview != null) {
         await _showPreview(preview);
       } else if (pending != null) {
@@ -92,18 +87,18 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
     }
   }
 
-  void _changed() {
-    if (_settingInput || _busy || _unknown) return;
-    setState(() {
-      _preview = null;
-      _page = null;
-      _saved = false;
-      _sourceName = null;
-      _error = null;
-      _reviewError = null;
-      _reviewGeneration++;
-    });
-    widget.onDraftChanged?.call();
+  void _resetPreview() {
+    _preview = null;
+    _page = null;
+    _paths = const {};
+    _saved = false;
+    _unknown = false;
+    _reviewing = false;
+    // 对逾期启动和冲突的确认只适用于当前预览。
+    _allowDue = false;
+    _allowOverlaps = false;
+    _error = _reviewError = _reviewCode = _sourceName = null;
+    _reviewGeneration++;
   }
 
   Future<bool> prepareToCollapse() async {
@@ -120,99 +115,87 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
       confirmText: keep ? '保留预览并离开' : '放弃输入',
     );
     if (confirmed && !keep && _knownJobId != null) {
-      await _service.discard(expectedJobId: _knownJobId);
+      return _discard();
     }
     return confirmed;
   }
 
-  Future<void> _discard() async {
-    if (_busy) return;
+  Future<bool> _discard() async {
+    final id = _knownJobId;
+    if (_busy || id == null) return false;
+    setState(() {
+      _busy = true;
+      _progress = '正在丢弃导入草稿';
+    });
     try {
-      await _service.discard(expectedJobId: _knownJobId);
-      if (!mounted) return;
+      await _service.discard(id);
+      if (!mounted) return false;
       setState(() {
         _knownJobId = null;
-        _preview = null;
-        _page = null;
-        _unknown = false;
-        _error = null;
-        _reviewError = null;
-        _reviewGeneration++;
+        _resetPreview();
       });
+      return true;
     } catch (error) {
       if (mounted) setState(() => _error = _errorText(error));
+      return false;
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _pick() async {
+  Future<void> _prepare({required bool file}) async {
     if (_busy || _unknown || _restoring) return;
-    _cancellation = GoalImportCancellation();
+    final cancel = GoalImportCancellation();
     setState(() {
       _busy = true;
+      _cancellation = cancel;
       _error = null;
-      _progress = '选择 JSON 文件';
+      _progress = file ? '选择 JSON 文件' : '正在校验输入';
     });
     try {
-      // 先触发选择器，保留 Web 用户点击的激活时机；系统取消保留原预览。
-      final source = await widget.goals.pickImportSource();
+      // 先调用系统选择器，保留 Web 用户点击的激活时机。取消时保留原输入。
+      final source = file
+          ? await widget.goals.pickImportSource()
+          : GoalImportSource.text(_input.text);
       if (!mounted || source == null) return;
-      _cancellation!.check();
-      _settingInput = true;
-      _input.clear();
-      _settingInput = false;
-      await _prepare(source);
+      cancel.check();
+      final id = _knownJobId;
+      if (id != null) {
+        await _service.discard(id);
+        if (!mounted) return;
+        _knownJobId = null;
+        cancel.check();
+      }
+      if (file) _input.clear();
+      setState(() {
+        _resetPreview();
+        _sourceName = source.name;
+      });
+      final preview = await _service.prepare(
+        source,
+        cancellation: cancel,
+        onProgress: (message) {
+          if (mounted) setState(() => _progress = message);
+        },
+      );
+      if (mounted) await _showPreview(preview);
     } catch (error) {
       if (mounted) setState(() => _error = _errorText(error));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _cancellation = null;
+        });
+      }
     }
-  }
-
-  Future<void> _validate() async {
-    if (_busy || _unknown || _restoring || _input.text.trim().isEmpty) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await _prepare(GoalImportSource.text(_input.text));
-    } catch (error) {
-      if (mounted) setState(() => _error = _errorText(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _prepare(GoalImportSource source) async {
-    if (_knownJobId != null) {
-      await _service.discard(expectedJobId: _knownJobId);
-      _knownJobId = null;
-    }
-    _cancellation = GoalImportCancellation();
-    setState(() {
-      _preview = null;
-      _page = null;
-      _sourceName = source.name;
-      _saved = false;
-    });
-    widget.onDraftChanged?.call();
-    final preview = await _service.prepare(
-      source,
-      cancellation: _cancellation,
-      onProgress: (message) {
-        if (mounted) setState(() => _progress = message);
-      },
-    );
-    if (!mounted) return;
-    setState(() => _knownJobId = preview.jobId);
-    await _showPreview(preview);
   }
 
   Future<void> _showPreview(GoalImportPreview preview) async {
+    _knownJobId = preview.jobId;
     final paths = await _service.nodePaths(preview);
     if (!mounted) return;
     setState(() {
-      _knownJobId = preview.jobId;
       _preview = preview;
       _paths = paths;
       _kind = preview.missionCount == 0 ? 'NODE' : 'MISSION';
@@ -251,7 +234,7 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
 
   Future<void> _commit() async {
     final preview = _preview;
-    if (_busy || preview == null) return;
+    if (_busy || preview == null || _saved || _reviewing) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -280,8 +263,20 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
             error is! ArgumentError;
       });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _cancellation = null;
+        });
+      }
     }
+  }
+
+  void _selectKind(String kind) {
+    if (_kind == kind) return;
+    _kind = kind;
+    _previousOffsets.clear();
+    _turnPage(0, previous: true);
   }
 
   void _turnPage(int offset, {bool previous = false}) {
@@ -432,7 +427,9 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(AppMetrics.topBarHeight),
               ),
-              onPressed: _busy || _unknown || _restoring ? null : _pick,
+              onPressed: _busy || _unknown || _restoring
+                  ? null
+                  : () => _prepare(file: true),
               icon: const Icon(
                 Icons.upload_file_outlined,
                 size: AppMetrics.iconLg,
@@ -456,6 +453,7 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
                   label: 'JSON 内容',
                   hint: '粘贴目标或课表 JSON',
                   controller: _input,
+                  onChanged: (_) => setState(() => _error = null),
                   readOnly: _busy || _unknown || _restoring,
                   minLines: 3,
                   maxLines: 6,
@@ -481,7 +479,7 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
                           _restoring ||
                           _input.text.trim().isEmpty
                       ? null
-                      : _validate,
+                      : () => _prepare(file: false),
                   icon: const Icon(Icons.arrow_forward),
                   label: const Text('预览内容'),
                 ),
@@ -699,24 +697,12 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
                   selected: _kind == 'MISSION',
                   onSelected: _busy || preview.missionCount == 0
                       ? null
-                      : (_) => setState(() {
-                          _kind = 'MISSION';
-                          _offset = 0;
-                          _previousOffsets.clear();
-                          _page = _service.page(preview, _kind, 0);
-                        }),
+                      : (_) => _selectKind('MISSION'),
                 ),
                 ChoiceChip(
                   label: const Text('节点'),
                   selected: _kind == 'NODE',
-                  onSelected: _busy
-                      ? null
-                      : (_) => setState(() {
-                          _kind = 'NODE';
-                          _offset = 0;
-                          _previousOffsets.clear();
-                          _page = _service.page(preview, _kind, 0);
-                        }),
+                  onSelected: _busy ? null : (_) => _selectKind('NODE'),
                 ),
               ],
             ),

@@ -4,7 +4,7 @@ import '../../../application/goals/goal_service.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
-import 'goal_import_section.dart';
+import 'goal_package_import_section.dart';
 
 /// 独立导入工作区，列表不再混入文件输入和校验表单。
 class GoalImportPage extends StatefulWidget {
@@ -16,41 +16,36 @@ class GoalImportPage extends StatefulWidget {
 }
 
 class _GoalImportPageState extends State<GoalImportPage> {
-  final _section = GlobalKey<GoalImportSectionState>();
+  final _section = GlobalKey<GoalPackageImportSectionState>();
   bool _leaving = false;
   bool _allowPop = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    DetailPaneScope.maybeOf(context)?.registerTopGuard(
-      () async =>
-          !_leaving &&
-          await (_section.currentState?.prepareToCollapse() ??
-              Future.value(true)),
-      route: ModalRoute.of(context),
-    );
+    DetailPaneScope.maybeOf(
+      context,
+    )?.registerTopGuard(_canLeave, route: ModalRoute.of(context));
   }
 
-  Future<void> _back() async {
-    if (_leaving) return;
+  Future<bool> _canLeave() async {
+    if (_leaving) return false;
+    if (_allowPop) return true;
     _leaving = true;
     try {
-      if (!await (_section.currentState?.prepareToCollapse() ??
-              Future.value(true)) ||
-          !mounted) {
-        return;
-      }
-      setState(() => _allowPop = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) Navigator.of(context).pop();
-      });
+      final section = _section.currentState;
+      return section == null || await section.prepareToCollapse();
     } finally {
       _leaving = false;
     }
   }
 
-  void _imported(String id) {
+  Future<void> _back() async {
+    if (await _canLeave() && mounted) _close();
+  }
+
+  void _close([String? id]) {
+    if (_allowPop) return;
     setState(() => _allowPop = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) Navigator.of(context).pop(id);
@@ -72,10 +67,10 @@ class _GoalImportPageState extends State<GoalImportPage> {
             constraints: const BoxConstraints(maxWidth: 720),
             child: SingleChildScrollView(
               padding: AppLayout.pagePadding(context),
-              child: GoalImportSection(
+              child: GoalPackageImportSection(
                 key: _section,
-                service: widget.service,
-                onImported: _imported,
+                goals: widget.service,
+                onImported: _close,
               ),
             ),
           ),
