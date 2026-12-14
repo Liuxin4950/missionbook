@@ -229,7 +229,10 @@ void main() {
           (await restored.select(restored.missions).get()).single.title,
           '捕获时名称',
         );
-        expect((await service.reader.findAllDetails()).single.mission.title, '捕获后修改');
+        expect(
+          (await service.reader.findAllDetails()).single.mission.title,
+          '捕获后修改',
+        );
       } finally {
         await restored.close();
       }

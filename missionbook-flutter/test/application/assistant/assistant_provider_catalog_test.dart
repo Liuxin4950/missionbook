@@ -22,7 +22,9 @@ ProviderConfig _provider(
 /// 目录编译后的模型档案；未配置占位档案不属于任何真实目录条目。
 List<ModelProfile> _profiles(ProviderCatalog catalog) => [
   for (final profile
-      in catalog.compileConfiguration(base: AgentConfiguration.deepSeek()).profiles)
+      in catalog
+          .compileConfiguration(base: AgentConfiguration.deepSeek())
+          .profiles)
     if (profile.id != ProviderCatalog.unconfiguredProfileId) profile,
 ];
 
@@ -126,17 +128,14 @@ void main() {
       selection: const ModelSelection(defaultProfileId: 'local-model'),
     );
 
-    final local = _profiles(catalog).singleWhere(
-      (item) => item.id == 'local-model',
-    );
+    final local = _profiles(
+      catalog,
+    ).singleWhere((item) => item.id == 'local-model');
     expect(local.requiresCredential, isFalse);
     expect(catalog.isSelectable('local-model'), isTrue);
     expect(catalog.isSelectable('old-model'), isFalse);
     // 停用条目仍编译，历史会话才能找到原配置。
-    expect(
-      _profiles(catalog).any((item) => item.id == 'old-model'),
-      isTrue,
-    );
+    expect(_profiles(catalog).any((item) => item.id == 'old-model'), isTrue);
     expect(
       catalog.choices.map((choice) => choice.model.profileId),
       isNot(contains('old-model')),

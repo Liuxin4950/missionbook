@@ -289,9 +289,7 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(
-    () => PlatformPortsScope.installFallback(buildTestPlatformPorts()),
-  );
+  setUpAll(() => PlatformPortsScope.installFallback(buildTestPlatformPorts()));
 
   group('外观模型', () {
     test('默认值与完整字段往返，未知多余字段忽略', () {

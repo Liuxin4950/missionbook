@@ -172,7 +172,10 @@ void main() {
     expect(edited.orderIndex, 1);
     expect(edited.description, '内容');
     await service.updateNode(first, title: '新名字', description: '内容');
-    expect((await service.reader.findNodeById(first.id))!.updatedAt, edited.updatedAt);
+    expect(
+      (await service.reader.findNodeById(first.id))!.updatedAt,
+      edited.updatedAt,
+    );
     await expectLater(
       service.updateNode(first, title: '旧页面想覆盖'),
       throwsStateError,

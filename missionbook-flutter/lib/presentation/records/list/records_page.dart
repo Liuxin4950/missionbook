@@ -222,7 +222,6 @@ class _RecordsPageState extends State<RecordsPage> {
                   return ListView(
                     padding: AppLayout.pagePadding(context),
                     children: [
-
                       for (
                         var index = 0;
                         index < data.items.length;

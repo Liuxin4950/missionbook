@@ -165,9 +165,7 @@ void main() {
     );
 
     expect(assistant.confirmProposal(operation.callId), isNull);
-    await waitFor(
-      () => operation.status == AssistantOperationStatus.succeeded,
-    );
+    await waitFor(() => operation.status == AssistantOperationStatus.succeeded);
     final saved = await missions.reader.findForGoal(goal.id);
     expect(saved, hasLength(2));
     expect(
@@ -203,10 +201,7 @@ void main() {
     final result = await assistant.openProactiveInbox(item.id);
 
     expect(result.status, ProactiveOpenStatus.degraded);
-    expect(
-      (await inbox.findById(item.id))!.status,
-      ProactiveInboxStatus.seen,
-    );
+    expect((await inbox.findById(item.id))!.status, ProactiveInboxStatus.seen);
     expect(assistant.operations, isEmpty);
   });
 

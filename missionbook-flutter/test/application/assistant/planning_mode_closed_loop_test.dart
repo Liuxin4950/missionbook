@@ -40,10 +40,8 @@ class _StubMemoryAssembler extends MemoryContextAssembler {
   final String resultText;
 
   @override
-  Future<MemoryContextResult> assemble({
-    String? goalId,
-    String? topic,
-  }) async => MemoryContextResult(resultText, const []);
+  Future<MemoryContextResult> assemble({String? goalId, String? topic}) async =>
+      MemoryContextResult(resultText, const []);
 }
 
 void main() {
@@ -256,9 +254,7 @@ void main() {
           ),
           updatedTitle: '双指针与单调栈',
           updatedObjective: '掌握高阶技巧',
-          updatedContent: ExecutionPlanContent(
-            steps: ['复习模板', '限时两题'],
-          ),
+          updatedContent: ExecutionPlanContent(steps: ['复习模板', '限时两题']),
         ),
       ],
     );
@@ -473,39 +469,42 @@ void main() {
     expect(capturedPrompts.single, contains('userProfile'));
   });
 
-  test('ProactiveOrchestrator 在 decision=none 时静默 expireById 不写 dismissed', () async {
-    final goal = goals.prepareCreation(title: '正常进度目标');
-    await goals.create(goal);
-    final completed = await finishMission(title: '今日任务', goalId: goal.id);
+  test(
+    'ProactiveOrchestrator 在 decision=none 时静默 expireById 不写 dismissed',
+    () async {
+      final goal = goals.prepareCreation(title: '正常进度目标');
+      await goals.create(goal);
+      final completed = await finishMission(title: '今日任务', goalId: goal.id);
 
-    final orchestrator = ProactiveOrchestrator(
-      store: inbox,
-      missions: missions,
-      goals: goals,
-      planner: ProactivePlanner(
+      final orchestrator = ProactiveOrchestrator(
+        store: inbox,
         missions: missions,
         goals: goals,
-        unifiedReader: DriftUnifiedReader(db),
-        model: (prompt, {bool json = false}) async =>
-            '{"decision":"none","question":"","quickReplies":[]}',
+        planner: ProactivePlanner(
+          missions: missions,
+          goals: goals,
+          unifiedReader: DriftUnifiedReader(db),
+          model: (prompt, {bool json = false}) async =>
+              '{"decision":"none","question":"","quickReplies":[]}',
+          clock: () => now,
+        ),
+        mainBusy: () => false,
         clock: () => now,
-      ),
-      mainBusy: () => false,
-      clock: () => now,
-      consumeInterval: const Duration(hours: 1),
-      maintenanceInterval: const Duration(hours: 1),
-    );
-    addTearDown(orchestrator.dispose);
+        consumeInterval: const Duration(hours: 1),
+        maintenanceInterval: const Duration(hours: 1),
+      );
+      addTearDown(orchestrator.dispose);
 
-    await orchestrator.start();
-    await orchestrator.onAnalysisPublished(
-      AnalysisWork(AnalysisScope.mission, completed.mission.id, 1, false),
-    );
+      await orchestrator.start();
+      await orchestrator.onAnalysisPublished(
+        AnalysisWork(AnalysisScope.mission, completed.mission.id, 1, false),
+      );
 
-    final item = await inbox.findById('${completed.mission.id}:1:plan');
-    expect(item, isNotNull);
-    expect(item!.status, ProactiveInboxStatus.expired);
-  });
+      final item = await inbox.findById('${completed.mission.id}:1:plan');
+      expect(item, isNotNull);
+      expect(item!.status, ProactiveInboxStatus.expired);
+    },
+  );
 
   test('完全权限下 direct_plan 自动落库并生成可撤销回执，撤销恢复原排期', () async {
     final goal = goals.prepareCreation(title: '全栈项目');
@@ -587,9 +586,9 @@ void main() {
 
     // 数据库已自动生效
     expect(
-      (await missions.findDetail(missionId: skipTarget.mission.id))!
-          .mission
-          .cancelledAt,
+      (await missions.findDetail(
+        missionId: skipTarget.mission.id,
+      ))!.mission.cancelledAt,
       isNotNull,
     );
     final edited = (await missions.findDetail(
@@ -599,15 +598,15 @@ void main() {
     expect(edited.schedule.scheduledDate, '2026-11-01');
     expect(edited.schedule.plannedDurationMinutes, 45);
     final allGoalMissions = await missions.reader.findForGoal(goal.id);
-    expect(
-      allGoalMissions.any((m) => m.mission.title == '上线前压测'),
-      isTrue,
-    );
+    expect(allGoalMissions.any((m) => m.mission.title == '上线前压测'), isTrue);
 
     // 撤销后恢复未开始变更
     final undoMessage = await assistant.undoProactiveAutoApply(item.id);
     expect(undoMessage, '已撤销本次自动排期调整');
-    expect((await inbox.findById(item.id))!.status, ProactiveInboxStatus.consumed);
+    expect(
+      (await inbox.findById(item.id))!.status,
+      ProactiveInboxStatus.consumed,
+    );
 
     final restoredEdit = (await missions.findDetail(
       missionId: editTarget.mission.id,
@@ -634,85 +633,95 @@ void main() {
     );
   });
 
-  test('applyProactivePlanInPlace 原地一键应用，quickReply 携带 proactive_draft 上下文', () async {
-    final goal = goals.prepareCreation(title: '备考冲刺');
-    await goals.create(goal);
-    final finished = await finishMission(title: '一轮复习', goalId: goal.id);
+  test(
+    'applyProactivePlanInPlace 原地一键应用，quickReply 携带 proactive_draft 上下文',
+    () async {
+      final goal = goals.prepareCreation(title: '备考冲刺');
+      await goals.create(goal);
+      final finished = await finishMission(title: '一轮复习', goalId: goal.id);
 
-    // 1. 非完全权限下 applyProactivePlanInPlace 原地应用且零模型调用
-    final settings = MemoryAssistantSettingsStore();
-    final scripted = ScriptedModel([
-      (_) => textResponse('好的，已按你的要求改到周六。'),
-    ]);
-    final assistant = await buildController(
-      mode: AssistantPermissionMode.relaxed,
-      settingsStore: settings,
-      modelOverrides: {settings.profileId!: scripted},
-    );
+      // 1. 非完全权限下 applyProactivePlanInPlace 原地应用且零模型调用
+      final settings = MemoryAssistantSettingsStore();
+      final scripted = ScriptedModel([(_) => textResponse('好的，已按你的要求改到周六。')]);
+      final assistant = await buildController(
+        mode: AssistantPermissionMode.relaxed,
+        settingsStore: settings,
+        modelOverrides: {settings.profileId!: scripted},
+      );
 
-    final draftJson1 = jsonEncode({
-      'title': '直应用草案',
-      'items': [
-        {
-          'itemId': 'p1',
-          'kind': 'CREATE',
-          'title': '真题套卷',
-          'scheduledDate': '2026-10-30',
-          'plannedMinutes': 50,
-        },
-      ],
-    });
-    final item1 = await enqueueReadyDraft(
-      id: '${finished.mission.id}:1:plan',
-      missionId: finished.mission.id,
-      goalId: goal.id,
-      question: '要直接加上明天的真题套卷吗？',
-      quickReplies: const ['换到周六'],
-      draftPlanJson: draftJson1,
-    );
+      final draftJson1 = jsonEncode({
+        'title': '直应用草案',
+        'items': [
+          {
+            'itemId': 'p1',
+            'kind': 'CREATE',
+            'title': '真题套卷',
+            'scheduledDate': '2026-10-30',
+            'plannedMinutes': 50,
+          },
+        ],
+      });
+      final item1 = await enqueueReadyDraft(
+        id: '${finished.mission.id}:1:plan',
+        missionId: finished.mission.id,
+        goalId: goal.id,
+        question: '要直接加上明天的真题套卷吗？',
+        quickReplies: const ['换到周六'],
+        draftPlanJson: draftJson1,
+      );
 
-    final applyResult = await assistant.applyProactivePlanInPlace(item1.id);
-    expect(applyResult.status, ProactiveOpenStatus.opened, reason: applyResult.message);
-    expect(applyResult.message, '已应用新排期');
-    expect((await inbox.findById(item1.id))!.status, ProactiveInboxStatus.consumed);
-    expect(scripted.requests, isEmpty);
-    expect(
-      (await missions.reader.findForGoal(goal.id)).any((m) => m.mission.title == '真题套卷'),
-      isTrue,
-    );
+      final applyResult = await assistant.applyProactivePlanInPlace(item1.id);
+      expect(
+        applyResult.status,
+        ProactiveOpenStatus.opened,
+        reason: applyResult.message,
+      );
+      expect(applyResult.message, '已应用新排期');
+      expect(
+        (await inbox.findById(item1.id))!.status,
+        ProactiveInboxStatus.consumed,
+      );
+      expect(scripted.requests, isEmpty);
+      expect(
+        (await missions.reader.findForGoal(
+          goal.id,
+        )).any((m) => m.mission.title == '真题套卷'),
+        isTrue,
+      );
 
-    // 2. openProactiveInbox(quickReply: ...) 将原草案注入 proactive_draft 上下文传给模型
-    final draftJson2 = jsonEncode({
-      'title': '微调草案',
-      'items': [
-        {
-          'itemId': 'p2',
-          'kind': 'CREATE',
-          'title': '错题精析',
-          'scheduledDate': '2026-10-31',
-          'plannedMinutes': 40,
-        },
-      ],
-    });
-    final item2 = await enqueueReadyDraft(
-      id: '${finished.mission.id}:2:plan',
-      missionId: finished.mission.id,
-      goalId: goal.id,
-      question: '周末安排错题精析可以吗？',
-      quickReplies: const ['换到周六'],
-      draftPlanJson: draftJson2,
-    );
+      // 2. openProactiveInbox(quickReply: ...) 将原草案注入 proactive_draft 上下文传给模型
+      final draftJson2 = jsonEncode({
+        'title': '微调草案',
+        'items': [
+          {
+            'itemId': 'p2',
+            'kind': 'CREATE',
+            'title': '错题精析',
+            'scheduledDate': '2026-10-31',
+            'plannedMinutes': 40,
+          },
+        ],
+      });
+      final item2 = await enqueueReadyDraft(
+        id: '${finished.mission.id}:2:plan',
+        missionId: finished.mission.id,
+        goalId: goal.id,
+        question: '周末安排错题精析可以吗？',
+        quickReplies: const ['换到周六'],
+        draftPlanJson: draftJson2,
+      );
 
-    final openResult = await assistant.openProactiveInbox(
-      item2.id,
-      quickReply: '换到周六',
-    );
-    expect(openResult.status, ProactiveOpenStatus.opened);
-    expect(scripted.requests, hasLength(1));
-    final sentContext = scripted.requests.single.messages
-        .whereType<ContextMessage>()
-        .map((m) => m.text)
-        .join('\n');
-    expect(sentContext, contains('错题精析'));
-  });
+      final openResult = await assistant.openProactiveInbox(
+        item2.id,
+        quickReply: '换到周六',
+      );
+      expect(openResult.status, ProactiveOpenStatus.opened);
+      expect(scripted.requests, hasLength(1));
+      final sentContext = scripted.requests.single.messages
+          .whereType<ContextMessage>()
+          .map((m) => m.text)
+          .join('\n');
+      expect(sentContext, contains('错题精析'));
+    },
+  );
 }

@@ -9,18 +9,8 @@ import '../../support/usage_fakes.dart';
 /// 今天（2026-12-02）的应用前台 1 小时、亮屏 1.5 小时，上一周期 30 分钟。
 FakeUsageService fakeUsageService() => FakeUsageService(
   ranking: const [
-    AppUsageItem(
-      key: 'com.example.a',
-      label: '应用A',
-      seconds: 1800,
-      share: 0.5,
-    ),
-    AppUsageItem(
-      key: 'com.example.b',
-      label: '应用B',
-      seconds: 1800,
-      share: 0.5,
-    ),
+    AppUsageItem(key: 'com.example.a', label: '应用A', seconds: 1800, share: 0.5),
+    AppUsageItem(key: 'com.example.b', label: '应用B', seconds: 1800, share: 0.5),
   ],
   days: [
     AppUsageDay(
@@ -73,9 +63,7 @@ void main() {
       '1 小时 30 分钟',
     );
     expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('usage-screen-off')))
-          .data,
+      tester.widget<Text>(find.byKey(const ValueKey('usage-screen-off'))).data,
       '30 分钟',
     );
     expect(find.text('应用前台较昨日多 30 分钟'), findsOneWidget);
@@ -162,16 +150,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     final list = tester.getSize(find.byType(ListView).first);
-    expect(
-      list.width,
-      760.0,
-      reason: '1440 宽下应用使用页应收敛到单栏阅读宽度 760dp',
-    );
+    expect(list.width, 760.0, reason: '1440 宽下应用使用页应收敛到单栏阅读宽度 760dp');
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('320/390/600/840/1200 与 1.0/2.0 字号不溢出', (tester) async {
-
     for (final width in [320.0, 390.0, 600.0, 840.0, 1200.0]) {
       for (final scale in [1.0, 2.0]) {
         tester.view.physicalSize = Size(width, 1000);

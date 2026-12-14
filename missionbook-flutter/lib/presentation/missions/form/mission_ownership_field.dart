@@ -160,9 +160,9 @@ class _MissionOwnershipFieldState extends State<MissionOwnershipField> {
                 padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
                 child: Text(
                   '原归属目前不可用于新任务，请选择其他归属或独立任务',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(color: context.appColors.error),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: context.appColors.error,
+                  ),
                 ),
               ),
           ],

@@ -47,10 +47,7 @@ void main() {
       clock: () => now,
     );
     goals = goalServiceForTest(DriftGoalRepository(database));
-    records = RecordService(
-      DriftRecordRepository(database),
-      missions,
-    );
+    records = RecordService(DriftRecordRepository(database), missions);
     analysis = AnalysisService(
       store: DriftAnalysisStore(database),
       mainBusy: () => false,

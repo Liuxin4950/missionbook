@@ -231,10 +231,7 @@ void main() {
     expect(times.elapsed, const Duration(minutes: 90));
     expect(times.extensionMinutes, 30);
     expect(await repository.findActive(), isEmpty);
-    expect(
-      (await repository.findFinishedPage()).items.single.mission.id,
-      'a',
-    );
+    expect((await repository.findFinishedPage()).items.single.mission.id, 'a');
     expect(detail.failures, isEmpty);
   });
 

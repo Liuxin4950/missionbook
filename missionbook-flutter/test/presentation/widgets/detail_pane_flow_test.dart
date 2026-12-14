@@ -172,10 +172,7 @@ void main() {
     expect(find.byType(GoalImportPage), findsOneWidget);
     // 导入工作区的粘贴入口默认收起，展开后再写草稿。
     await tapKey(tester, 'goal-import-paste-toggle');
-    await tester.enterText(
-      find.byKey(const Key('goal-import-input')),
-      '导入草稿',
-    );
+    await tester.enterText(find.byKey(const Key('goal-import-input')), '导入草稿');
     await tester.tap(find.text('创建目标').first);
     await tester.pumpAndSettle();
     expect(find.text('离开目标导入？'), findsOneWidget);

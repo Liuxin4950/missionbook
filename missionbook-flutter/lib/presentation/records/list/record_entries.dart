@@ -159,7 +159,8 @@ class _RecordImage extends StatefulWidget {
 
 class _RecordImageState extends State<_RecordImage> {
   late Future<Uint8List> _image;
-  Future<Uint8List> _read() => widget.service.attachments.read(widget.storageKey);
+  Future<Uint8List> _read() =>
+      widget.service.attachments.read(widget.storageKey);
 
   @override
   void initState() {

@@ -15,7 +15,8 @@ import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
-import 'package:mission_book/domain/entities/goal_entities.dart' show GoalFilter;
+import 'package:mission_book/domain/entities/goal_entities.dart'
+    show GoalFilter;
 
 import '../../support/assistant_fakes.dart';
 import '../../support/service_fixtures.dart';
@@ -348,7 +349,10 @@ void main() {
 
   test('历史范围按最新排期筛选，并在超过10000项时先拒绝', () async {
     final goalId = await seedHistory();
-    final initial = await missions.reader.findHistoryScope(goalId, '2026-10-29');
+    final initial = await missions.reader.findHistoryScope(
+      goalId,
+      '2026-10-29',
+    );
     expect(initial, hasLength(2));
     final moved = initial.first;
     await db

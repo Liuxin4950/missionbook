@@ -402,7 +402,9 @@ void main() {
     expect(after.phase, MissionPhase.closed);
     expect(after.evidence, hasLength(2));
     expect(
-      (await repo.findFinishedPage(limit: 100)).items.single.effectiveUserReport!.id,
+      (await repo.findFinishedPage(
+        limit: 100,
+      )).items.single.effectiveUserReport!.id,
       'report1',
     );
   });

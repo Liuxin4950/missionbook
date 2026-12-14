@@ -55,7 +55,10 @@ void main() {
       clock: () => now,
     );
     goals = goalServiceForTest(DriftGoalRepository(db));
-    records = RecordService(DriftRecordRepository(db, clock: () => now), missions);
+    records = RecordService(
+      DriftRecordRepository(db, clock: () => now),
+      missions,
+    );
     repository = DriftMemoryRepository(db, clock: () => now);
   });
 

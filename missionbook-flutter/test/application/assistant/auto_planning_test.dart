@@ -1,4 +1,3 @@
-
 import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -91,7 +90,6 @@ void main() {
     await missions.createPrepared(request);
   }
 
-
   Future<void> waitFor(bool Function() predicate) async {
     for (var i = 0; i < 400; i++) {
       if (predicate()) return;
@@ -99,8 +97,6 @@ void main() {
     }
     throw StateError('等待操作状态超时');
   }
-
-  
 
   test('forWindow 用显式起点生成 7 个日历日窗口', () {
     final scope = AssistantPlanningScope.forWindow(
@@ -166,26 +162,23 @@ void main() {
       startDate: '2026-10-29',
       timeZone: 'Asia/Shanghai',
     );
-    final draft = await plans.prepare(
-      {
-        'title': '下一周计划',
-        'items': [
-          {
-            'itemId': 'i1',
-            'kind': 'CREATE',
-            'title': '任务',
-            'plannedMinutes': 30,
-            'scheduledDate': '2026-10-31',
-          },
-        ],
-        'basis': {
-          'goalId': goal.id,
-          'reviewMissionIds': [mission.mission.id],
-          'analysisVersions': <String, int>{},
+    final draft = await plans.prepare({
+      'title': '下一周计划',
+      'items': [
+        {
+          'itemId': 'i1',
+          'kind': 'CREATE',
+          'title': '任务',
+          'plannedMinutes': 30,
+          'scheduledDate': '2026-10-31',
         },
+      ],
+      'basis': {
+        'goalId': goal.id,
+        'reviewMissionIds': [mission.mission.id],
+        'analysisVersions': <String, int>{},
       },
-      scope: scope,
-    );
+    }, scope: scope);
     expect(draft.input['items'], hasLength(1));
   });
 
@@ -198,26 +191,23 @@ void main() {
       startDate: '2026-10-29',
       timeZone: 'Asia/Shanghai',
     );
-    final draft = await plans.prepare(
-      {
-        'title': '下一周计划',
-        'items': [
-          {
-            'itemId': 'i1',
-            'kind': 'CREATE',
-            'title': '任务',
-            'plannedMinutes': 30,
-            'scheduledDate': '2026-10-31',
-          },
-        ],
-        'basis': {
-          'goalId': goal.id,
-          'reviewMissionIds': <String>[],
-          'analysisVersions': <String, int>{},
+    final draft = await plans.prepare({
+      'title': '下一周计划',
+      'items': [
+        {
+          'itemId': 'i1',
+          'kind': 'CREATE',
+          'title': '任务',
+          'plannedMinutes': 30,
+          'scheduledDate': '2026-10-31',
         },
+      ],
+      'basis': {
+        'goalId': goal.id,
+        'reviewMissionIds': <String>[],
+        'analysisVersions': <String, int>{},
       },
-      scope: scope,
-    );
+    }, scope: scope);
     final item = (draft.input['items'] as List).single as Map;
     expect(item['goalId'], goal.id);
   });
@@ -314,8 +304,7 @@ void main() {
     await assistant.send('改期');
     final operation = assistant.operations.single;
     expect(operation.error, 'planning_scope');
-    final saved =
-        (await missions.findDetail(missionId: original.mission.id))!;
+    final saved = (await missions.findDetail(missionId: original.mission.id))!;
     expect(saved.schedule.scheduledDate, '2026-10-30');
   });
 
@@ -344,8 +333,7 @@ void main() {
     expect(assistant.confirmProposal(operation.callId), isNull);
     await sending;
 
-    final saved =
-        (await missions.findDetail(missionId: original.mission.id))!;
+    final saved = (await missions.findDetail(missionId: original.mission.id))!;
     expect(saved.schedule.scheduledDate, '2026-11-01');
   });
 
@@ -369,11 +357,9 @@ void main() {
     await assistant.send('改期');
     final operation = assistant.operations.single;
     expect(operation.error, 'planning_scope');
-    final saved =
-        (await missions.findDetail(missionId: foreign.mission.id))!;
+    final saved = (await missions.findDetail(missionId: foreign.mission.id))!;
     expect(saved.schedule.scheduledDate, '2026-10-30');
   });
-
 
   test('编辑清空 goalId/goalNodeId 后仍写回当前目标', () async {
     final goal = goals.prepareCreation(title: '目标');

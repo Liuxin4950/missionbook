@@ -28,8 +28,7 @@ void main() {
   final prompts = <String>[];
   var busy = false;
   var interrupted = false;
-  var response =
-      '{"question":"下一步继续吗？","quickReplies":["继续","稍后"]}';
+  var response = '{"question":"下一步继续吗？","quickReplies":["继续","稍后"]}';
 
   setUp(() {
     db = AppDatabase(executor: NativeDatabase.memory());
@@ -55,8 +54,7 @@ void main() {
     ProactiveInboxStore? customStore,
     Duration maintenance = const Duration(hours: 1),
   }) {
-    final actualStore =
-        customStore ?? (store = DriftProactiveInboxStore(db));
+    final actualStore = customStore ?? (store = DriftProactiveInboxStore(db));
     return orchestrator = ProactiveOrchestrator(
       store: actualStore,
       missions: missions,
@@ -210,11 +208,16 @@ void main() {
       now: now.millisecondsSinceEpoch,
     );
     await inbox.claimNext(now: now.millisecondsSinceEpoch);
-    expect((await inbox.findById('legacy'))!.status, ProactiveInboxStatus.generating);
+    expect(
+      (await inbox.findById('legacy'))!.status,
+      ProactiveInboxStatus.generating,
+    );
 
     await build(customStore: inbox).start();
     await waitFor(
-      () async => (await inbox.findById('legacy'))!.status == ProactiveInboxStatus.ready,
+      () async =>
+          (await inbox.findById('legacy'))!.status ==
+          ProactiveInboxStatus.ready,
     );
     final item = (await inbox.findById('legacy'))!;
     expect(item.status, ProactiveInboxStatus.ready);
@@ -226,7 +229,9 @@ void main() {
     await build().start();
     await orchestrator.onAnalysisPublished(work(detail.mission.id, 6));
     await waitFor(
-      () async => (await store.findById('${detail.mission.id}:6:review'))!.status == ProactiveInboxStatus.ready,
+      () async =>
+          (await store.findById('${detail.mission.id}:6:review'))!.status ==
+          ProactiveInboxStatus.ready,
     );
 
     response = 'not json';
@@ -289,9 +294,14 @@ void main() {
       now: now.millisecondsSinceEpoch,
     );
     await waitFor(
-      () async => (await store.findById('orphan'))!.status == ProactiveInboxStatus.expired,
+      () async =>
+          (await store.findById('orphan'))!.status ==
+          ProactiveInboxStatus.expired,
     );
-    expect((await store.findById('orphan'))!.status, ProactiveInboxStatus.expired);
+    expect(
+      (await store.findById('orphan'))!.status,
+      ProactiveInboxStatus.expired,
+    );
     expect(detail.mission.id, isNotEmpty);
   });
 }

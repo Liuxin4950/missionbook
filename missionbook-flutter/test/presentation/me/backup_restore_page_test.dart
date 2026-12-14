@@ -60,8 +60,7 @@ class _CommittedFailureBackup implements BackupExporter, BackupRestorer {
   Future<BackupRestoreResult> restore(
     RestorePreview preview,
     Set<BackupSection> selection,
-  ) async =>
-      throw const BackupRestoreCommittedException('本机资源写回失败');
+  ) async => throw const BackupRestoreCommittedException('本机资源写回失败');
 }
 
 void main() {
@@ -170,10 +169,7 @@ void main() {
 
   testWidgets('真实备份校验、取消与确认恢复进入同一业务事务', (tester) async {
     await mount(tester);
-    expect(
-      find.textContaining('备份 ZIP 未加密，请勿公开分享'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('备份 ZIP 未加密，请勿公开分享'), findsOneWidget);
     await tap(tester, 'backup-select-import');
     await waitFor(tester, find.byKey(const Key('backup-confirm-import')));
     expect(find.textContaining('将替换：业务数据'), findsOneWidget);

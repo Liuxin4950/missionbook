@@ -46,7 +46,10 @@ void main() {
       await missions.createPrepared(task);
       await missions.cancel(missionId: task.mission.id);
     }
-    final excluded = await missions.reader.findHistoryScope(goal.id, '2026-10-29');
+    final excluded = await missions.reader.findHistoryScope(
+      goal.id,
+      '2026-10-29',
+    );
     final operation =
         AssistantOperation(
             callId: 'history',

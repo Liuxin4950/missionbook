@@ -364,18 +364,14 @@ void main() {
     await tester.pump();
     await tester.tap(find.byType(AssistantThinking));
     await tester.pump();
-    final thoughtState = tester.state(find.byType(AssistantThinking));
     model.gate.complete();
     await tester.runAsync(() => run);
     await tester.pumpAndSettle();
-    expect(tester.state(find.byType(AssistantThinking)), isNotNull);
-    expect(thoughtState.mounted, isNotNull);
-    expect(find.text('检查依据'), findsOneWidget);
-    // ignore: avoid_print
-    print(
-      'DEBUG expanded-retained=${find.text('检查依据').evaluate().length} '
-      'thinkingWidgets=${find.byType(AssistantThinking).evaluate().length}',
+    final finishedThinking = tester.widget<AssistantThinking>(
+      find.byType(AssistantThinking),
     );
+    expect(finishedThinking.streaming, isFalse);
+    expect(find.text('检查依据'), findsOneWidget, reason: '结束后仍应保留用户展开的思考');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => assistant.close());
@@ -389,7 +385,10 @@ void main() {
     model.gate.complete();
     await run;
     final id = assistant.currentSessionId!;
-    expect(interruptedAttemptsOf(assistant).single.text, GatedMarkdownModel.reply);
+    expect(
+      interruptedAttemptsOf(assistant).single.text,
+      GatedMarkdownModel.reply,
+    );
     expect(
       interruptedAttemptsOf(assistant).single.thinking,
       GatedMarkdownModel.thought,

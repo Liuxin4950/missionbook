@@ -134,10 +134,8 @@ void main() {
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 20,
     );
-    sourceMissionId = (await sourceMissions.reader.findAllDetails())
-        .single
-        .mission
-        .id;
+    sourceMissionId =
+        (await sourceMissions.reader.findAllDetails()).single.mission.id;
     await sourceFiles.writeNew(originalKey, imageBytes);
     final records = DriftRecordRepository(
       source,

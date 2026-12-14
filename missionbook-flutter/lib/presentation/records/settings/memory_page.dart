@@ -348,7 +348,9 @@ class _MemoryPageState extends State<MemoryPage> {
                             load(reset: true);
                           },
                           onRetryGoals: () => setState(
-                            () => _goalChoices = _goals!.reader.findGoals(filter: GoalFilter.all),
+                            () => _goalChoices = _goals!.reader.findGoals(
+                              filter: GoalFilter.all,
+                            ),
                           ),
                         ),
                         const SizedBox(height: AppMetrics.spaceLg),

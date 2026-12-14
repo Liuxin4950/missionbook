@@ -169,16 +169,11 @@ void main() {
   test('跨午夜分到两天，边界00:00不多占一天', () {
     final records = [planned('night', at(23, 30), 120)];
     final first = layout(records, day).slots.single;
-    final second = layout(
-      records,
-      DateTime(2026, 10, 26),
-    ).slots.single;
+    final second = layout(records, DateTime(2026, 10, 26)).slots.single;
     expect([first.start, first.end], [1410, 1440]);
     expect([second.start, second.end], [0, 90]);
     expect(
-      layout([
-        planned('end', at(23), 60),
-      ], DateTime(2026, 10, 26)).slots,
+      layout([planned('end', at(23), 60)], DateTime(2026, 10, 26)).slots,
       isEmpty,
     );
     expect(timetableClock(1440), '24:00');
@@ -276,14 +271,8 @@ void main() {
         ),
       ],
     );
-    expect(
-      layout([paused], day, now: at(20, 30)).slots.single.end,
-      1260,
-    );
+    expect(layout([paused], day, now: at(20, 30)).slots.single.end, 1260);
     final midnight = flexible('刚开始', at(0), null);
-    expect(
-      layout([midnight], day, now: at(0)).slots.single.start,
-      0,
-    );
+    expect(layout([midnight], day, now: at(0)).slots.single.start, 0);
   });
 }

@@ -151,11 +151,11 @@ void main() {
     ],
   );
 
-  Future<int> inboxCount(AppDatabase db) async => (await db
-          .customSelect('SELECT COUNT(*) n FROM $proactiveInboxTableName')
-          .getSingle())
-      .read<int>('n');
-
+  Future<int> inboxCount(AppDatabase db) async =>
+      (await db
+              .customSelect('SELECT COUNT(*) n FROM $proactiveInboxTableName')
+              .getSingle())
+          .read<int>('n');
 
   setUp(() async {
     source = AppDatabase(executor: NativeDatabase.memory());
@@ -368,10 +368,13 @@ void main() {
         .customSelect("SELECT name FROM sqlite_master WHERE type='trigger'")
         .get();
     expect(triggers, isNotEmpty);
-    await expectLater(importer.restore(preview, {
+    await expectLater(
+      importer.restore(preview, {
         BackupSection.business,
         BackupSection.assistant,
-      }), throwsStateError);
+      }),
+      throwsStateError,
+    );
     await targetMissions.attachments.initialize();
     expect(targetFiles.values.keys.toSet(), references);
   });
@@ -409,20 +412,26 @@ void main() {
       timeZone: 'Asia/Shanghai',
       plannedDurationMinutes: 10,
     );
-    await expectLater(importer.restore(preview, {
+    await expectLater(
+      importer.restore(preview, {
         BackupSection.business,
         BackupSection.assistant,
-      }), throwsStateError);
+      }),
+      throwsStateError,
+    );
     expect(await targetMissions.reader.findAllDetails(), hasLength(2));
     expect(targetFiles.values.keys, {originalKey});
   });
   test('附件写入失败不会替换当前数据库', () async {
     final preview = await importer.prepareRestore(zip);
     targetFiles.failWrite = true;
-    await expectLater(importer.restore(preview, {
+    await expectLater(
+      importer.restore(preview, {
         BackupSection.business,
         BackupSection.assistant,
-      }), throwsStateError);
+      }),
+      throwsStateError,
+    );
     expect(
       (await targetMissions.reader.findAllDetails()).single.mission.title,
       '当前旧任务',
@@ -560,7 +569,6 @@ void main() {
     return Uint8List.fromList(ZipEncoder().encode(changed));
   }
 
-
   test('数据不满足当前约束时在准备阶段拒绝，目标零写入且不新增附件', () async {
     final broken = modifyZip(
       database: (d) {
@@ -661,11 +669,14 @@ void main() {
       localResources: received,
     );
     final preview = await restorer.prepareRestore(bytes);
-    expect(preview.replaceable, containsAll([
-      BackupSection.assistantSettings,
-      BackupSection.localPreferences,
-      BackupSection.speechModel,
-    ]));
+    expect(
+      preview.replaceable,
+      containsAll([
+        BackupSection.assistantSettings,
+        BackupSection.localPreferences,
+        BackupSection.speechModel,
+      ]),
+    );
     await restorer.restore(preview, {
       BackupSection.business,
       BackupSection.assistant,
@@ -693,9 +704,18 @@ void main() {
       localResources: bareTarget,
     );
     final barePreview = await bareRestorer.prepareRestore(bare);
-    expect(barePreview.replaceable.contains(BackupSection.assistantSettings), isFalse);
-    expect(barePreview.replaceable.contains(BackupSection.localPreferences), isFalse);
-    expect(barePreview.replaceable.contains(BackupSection.speechModel), isFalse);
+    expect(
+      barePreview.replaceable.contains(BackupSection.assistantSettings),
+      isFalse,
+    );
+    expect(
+      barePreview.replaceable.contains(BackupSection.localPreferences),
+      isFalse,
+    );
+    expect(
+      barePreview.replaceable.contains(BackupSection.speechModel),
+      isFalse,
+    );
     await bareRestorer.restore(barePreview, {
       BackupSection.business,
       BackupSection.assistant,
@@ -720,6 +740,4 @@ void main() {
     await importer.restore(businessPreview, {BackupSection.business});
     expect(await inboxCount(target), 0);
   });
-
-
 }

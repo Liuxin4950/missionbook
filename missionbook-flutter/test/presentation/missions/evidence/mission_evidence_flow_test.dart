@@ -1054,10 +1054,7 @@ void main() {
 
   testWidgets('正式文件读取失败后可重试，原材料引用保持不变', (tester) async {
     final detail = await create(pending: true);
-    final draft = (await service.pickEvidence(
-      detail.mission.id,
-      file: true,
-    ))!;
+    final draft = (await service.pickEvidence(detail.mission.id, file: true))!;
     await service.submitEvidence(
       EvidenceSubmission(
         id: 'file-retry',

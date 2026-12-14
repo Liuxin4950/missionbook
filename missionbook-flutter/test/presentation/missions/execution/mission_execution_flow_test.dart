@@ -47,10 +47,7 @@ void main() {
     database = AppDatabase(executor: NativeDatabase.memory());
     repository = DriftMissionRepository(database, clock: () => now);
     service = MissionService(repository, clock: () => now);
-    recordService = RecordService(
-      DriftRecordRepository(database),
-      service,
-    );
+    recordService = RecordService(DriftRecordRepository(database), service);
     analysis = AnalysisService(
       store: DriftAnalysisStore(database),
       mainBusy: () => false,

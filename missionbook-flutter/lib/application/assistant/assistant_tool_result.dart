@@ -31,8 +31,7 @@ class AssistantToolResultFormatter {
       formatted['timeContext'] = {
         'timeZone': _location.name,
         'now': _instant(now, _location),
-        'today':
-            calendarDate(now),
+        'today': calendarDate(now),
       };
     }
     return ToolOutput.success(jsonEncode(formatted)).bounded();

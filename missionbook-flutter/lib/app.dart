@@ -938,9 +938,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     if (widget.services._missionSync?.busy == true) {
       throw StateError('请等待任务同步结束后恢复备份');
     }
-    if (_restoring ||
-        _assistant.isBusy ||
-        _goalService.packages.busy) {
+    if (_restoring || _assistant.isBusy || _goalService.packages.busy) {
       throw StateError('请先结束助手或目标导入操作，再恢复备份');
     }
     // 关闭工作区须等待整次恢复，包括资源写回。发布结果后旧工作区不再接收写入。

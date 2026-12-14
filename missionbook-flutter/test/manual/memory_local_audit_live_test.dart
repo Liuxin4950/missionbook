@@ -146,7 +146,8 @@ void main() {
         reason:
             '抽取任务状态 ${jobs.map((row) => '${row.status}:${row.error}').join(',')}',
       );
-      final recalled = (await memory.queryMemory(search: '晨跑'))['items'] as List;
+      final recalled =
+          (await memory.queryMemory(search: '晨跑'))['items'] as List;
       expect(recalled, isNotEmpty, reason: '后台抽取应补充晨跑别名');
       await ai.startNewSession();
       await send('我晨跑一般跑多远？请根据我的个人信息回答。');

@@ -122,8 +122,10 @@ void main() {
     final assistant = await buildController();
 
     expect(assistant.proactiveInboxItems.map((entry) => entry.id), [item.id]);
-    expect(assistant.proactiveInboxListenable.value.single.status,
-        ProactiveInboxStatus.ready);
+    expect(
+      assistant.proactiveInboxListenable.value.single.status,
+      ProactiveInboxStatus.ready,
+    );
   });
 
   test('未知待办返回 missing', () async {
@@ -140,7 +142,10 @@ void main() {
     final result = await assistant.openProactiveInbox(item.id);
 
     expect(result.status, ProactiveOpenStatus.opened, reason: result.message);
-    expect((await inbox.findById(item.id))!.status, ProactiveInboxStatus.consumed);
+    expect(
+      (await inbox.findById(item.id))!.status,
+      ProactiveInboxStatus.consumed,
+    );
     expect(
       assistant.transcript.whereType<AssistantMessage>().any(
         (message) => message.text == item.question,
@@ -159,10 +164,7 @@ void main() {
     final again = await assistant.openProactiveInbox(item.id);
 
     expect(again.status, ProactiveOpenStatus.opened);
-    expect(
-      assistant.transcript.whereType<AssistantMessage>().length,
-      count,
-    );
+    expect(assistant.transcript.whereType<AssistantMessage>().length, count);
   });
 
   test('忽略 ready 待办后从读模型移除', () async {
@@ -198,8 +200,10 @@ void main() {
       now: nowMs,
     );
     final assistant = await buildController();
-    expect(assistant.proactiveInboxItems.single.status,
-        ProactiveInboxStatus.failed);
+    expect(
+      assistant.proactiveInboxItems.single.status,
+      ProactiveInboxStatus.failed,
+    );
 
     await assistant.retryProactiveInbox(claimed.id);
 

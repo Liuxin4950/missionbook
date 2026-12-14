@@ -305,7 +305,8 @@ void main() {
     await ai.send('普通全局');
     final global = ai.currentSessionId!;
     await createMission('入口任务');
-    final missionId = (await missions.reader.findAllDetails()).single.mission.id;
+    final missionId =
+        (await missions.reader.findAllDetails()).single.mission.id;
     await ai.openMissionReference(missionId);
     await ai.send('普通任务');
     final ordinary = ai.currentSessionId!;
@@ -981,7 +982,10 @@ void main() {
       assistant.operations.single.status,
       AssistantOperationStatus.succeeded,
     );
-    expect((await missions.reader.findAllDetails()).single.mission.title, '自动创建');
+    expect(
+      (await missions.reader.findAllDetails()).single.mission.title,
+      '自动创建',
+    );
   });
 
   test('确认期间外部改期使旧提案冲突，不覆盖新事实', () async {

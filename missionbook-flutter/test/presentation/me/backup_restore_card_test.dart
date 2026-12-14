@@ -70,7 +70,6 @@ RestorePreview _v3Preview() => RestorePreview(
   warnings: const ['附件 1 个缺失'],
 );
 
-
 Future<void> _mount(
   WidgetTester tester,
   BackupRestorer restorer, {
@@ -134,7 +133,6 @@ void main() {
     });
     expect(find.text('备份已恢复'), findsOneWidget);
   });
-
 
   testWidgets('损坏备份只显示校验原因，不提供恢复入口', (tester) async {
     final restorer = _FakeRestorer(

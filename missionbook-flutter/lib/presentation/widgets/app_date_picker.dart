@@ -202,8 +202,7 @@ class _DatePickerContentState extends State<_DatePickerContent> {
                           onPressed: () => setState(() {
                             _typing = !_typing;
                             _inputError = null;
-                            _input.text =
-                                calendarDate(_selected);
+                            _input.text = calendarDate(_selected);
                           }),
                           icon: Icon(
                             _typing

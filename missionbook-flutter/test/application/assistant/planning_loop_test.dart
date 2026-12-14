@@ -110,14 +110,9 @@ void main() {
     UserReportedResult report = UserReportedResult.completed,
   }) async {
     await missions.execute(
-      missions.prepareExecution(
-        detail: detail,
-        type: ExecutionEventType.start,
-      ),
+      missions.prepareExecution(detail: detail, type: ExecutionEventType.start),
     );
-    final started = (await missions.findDetail(
-      missionId: detail.mission.id,
-    ))!;
+    final started = (await missions.findDetail(missionId: detail.mission.id))!;
     await missions.execute(
       missions.prepareExecution(
         detail: started,
@@ -132,9 +127,7 @@ void main() {
     String goalId, {
     int offset = 0,
     int limit = 10,
-  }) => DriftUnifiedReader(
-    db,
-  ).planningReview(
+  }) => DriftUnifiedReader(db).planningReview(
     goalId: goalId,
     windowStartDate: '2026-10-29',
     windowEndDate: '2026-11-04',
@@ -220,9 +213,7 @@ void main() {
 
   test('普通助手入口没有窗口，可跨周安排', () {
     expect(
-      AssistantScheduleService.validate(
-        plan(itemId: 'i1', date: '2026-12-31'),
-      ),
+      AssistantScheduleService.validate(plan(itemId: 'i1', date: '2026-12-31')),
       isNull,
     );
   });
@@ -359,17 +350,23 @@ void main() {
     expect(draft.input['items'], hasLength(1));
 
     await expectLater(
-      plans.prepare(move('late', original.mission.id, '2026-11-10'), scope: scope),
+      plans.prepare(
+        move('late', original.mission.id, '2026-11-10'),
+        scope: scope,
+      ),
       throwsArgumentError,
     );
     await expectLater(
-      plans.prepare(move('foreign', foreign.mission.id, '2026-11-01'), scope: scope),
+      plans.prepare(
+        move('foreign', foreign.mission.id, '2026-11-01'),
+        scope: scope,
+      ),
       throwsArgumentError,
     );
     expect(
-      (await missions.findDetail(missionId: original.mission.id))!
-          .schedule
-          .scheduledDate,
+      (await missions.findDetail(
+        missionId: original.mission.id,
+      ))!.schedule.scheduledDate,
       '2026-10-30',
     );
   });
@@ -378,10 +375,7 @@ void main() {
     final goal = goals.prepareCreation(title: '大目标');
     await goals.create(goal);
     for (var index = 0; index < 22; index++) {
-      final detail = await seedMission(
-        goalId: goal.id,
-        title: '任务 $index',
-      );
+      final detail = await seedMission(goalId: goal.id, title: '任务 $index');
       await finishMission(detail);
     }
 
@@ -483,8 +477,7 @@ void main() {
     expect(operation.status, AssistantOperationStatus.succeeded);
     final saved = (await missions.reader.findForGoal(goal.id)).single;
     expect(saved.schedule.scheduledDate, '2026-11-02');
-    final basisJson =
-        jsonDecode(operation.output!) as Map<String, Object?>;
+    final basisJson = jsonDecode(operation.output!) as Map<String, Object?>;
     expect((basisJson['planningBasis'] as Map)['mode'], 'rolling');
   });
 

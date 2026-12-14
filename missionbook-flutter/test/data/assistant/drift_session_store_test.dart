@@ -174,7 +174,6 @@ void main() {
       database,
       clock: () => now,
       writerLease: const Duration(seconds: 30),
-
     );
     final handle = await crashed.create('crash');
     // 租约到期时间 = now + 30s，尚未过期；5 秒后新进程启动并进入 AI。
@@ -201,7 +200,10 @@ void main() {
     expect(handle.recordCount, 2);
     final records = await handle.readRecords();
     expect(records.map((record) => record.sequence), [0, 1]);
-    expect(records.map((record) => record.data['value']), unorderedEquals([1, 2]));
+    expect(
+      records.map((record) => record.data['value']),
+      unorderedEquals([1, 2]),
+    );
     await handle.close();
   });
 
@@ -222,10 +224,10 @@ void main() {
     final record = await handle.append('message_added', {'value': 1});
     expect(record.sequence, 1);
     expect(handle.recordCount, 2);
-    expect(
-      (await handle.readRecords()).map((record) => record.sequence),
-      [0, 1],
-    );
+    expect((await handle.readRecords()).map((record) => record.sequence), [
+      0,
+      1,
+    ]);
     await handle.close();
   });
 

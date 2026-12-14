@@ -20,20 +20,14 @@ class _HistoryRepository extends DriftMissionRepository {
   final cancelledPageCalls = <(int, int)>[];
 
   @override
-  Future<MissionPageData> findFinishedPage({
-    int limit = 30,
-    int offset = 0,
-  }) {
+  Future<MissionPageData> findFinishedPage({int limit = 30, int offset = 0}) {
     finishedPageCalls.add((limit, offset));
     if (failReads) return Future.error(StateError('模拟历史读取失败'));
     return super.findFinishedPage(limit: limit, offset: offset);
   }
 
   @override
-  Future<MissionPageData> findCancelledPage({
-    int limit = 30,
-    int offset = 0,
-  }) {
+  Future<MissionPageData> findCancelledPage({int limit = 30, int offset = 0}) {
     cancelledPageCalls.add((limit, offset));
     if (failReads) return Future.error(StateError('模拟取消记录读取失败'));
     return super.findCancelledPage(limit: limit, offset: offset);

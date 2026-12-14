@@ -57,10 +57,7 @@ void main() {
     await database.close();
   });
 
-  Future<void> mount(
-    WidgetTester tester, {
-    AgentModel? model,
-  }) async {
+  Future<void> mount(WidgetTester tester, {AgentModel? model}) async {
     tester.view.physicalSize = const Size(1024, 1800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -87,14 +84,16 @@ void main() {
   }
 
   Future<void> openProvider(WidgetTester tester, String providerId) async {
-    tester.state<NavigatorState>(find.byType(Navigator).first).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AssistantProviderEditPage(
-          controller: assistant,
-          provider: store.catalog.providerOf(providerId),
-        ),
-      ),
-    );
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => AssistantProviderEditPage(
+              controller: assistant,
+              provider: store.catalog.providerOf(providerId),
+            ),
+          ),
+        );
     await tester.pumpAndSettle();
   }
 
@@ -106,9 +105,7 @@ void main() {
   }
 
   Future<void> toggleArchive(WidgetTester tester) async {
-    await tester.tap(
-      find.byKey(const Key('assistant-provider-archive-menu')),
-    );
+    await tester.tap(find.byKey(const Key('assistant-provider-archive-menu')));
     await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const Key('assistant-provider-archive-toggle')),
@@ -134,10 +131,7 @@ void main() {
   });
 
   for (final (error, expected) in [
-    (
-      const ModelException('http_error', '模型凭据无效', statusCode: 401),
-      'API Key',
-    ),
+    (const ModelException('http_error', '模型凭据无效', statusCode: 401), 'API Key'),
     (const ModelException('transport_error', '无法连接'), '服务地址'),
     (const ModelException('invalid_response', '数据不符合协议'), '协议'),
     (const ModelException('context_too_large', '预算不足'), '预算'),
@@ -217,9 +211,7 @@ void main() {
 
     await openProvider(tester, 'deepseek-anthropic');
     expect(find.text('编辑服务 · 已停用'), findsOneWidget);
-    await tester.tap(
-      find.byKey(const Key('assistant-provider-archive-menu')),
-    );
+    await tester.tap(find.byKey(const Key('assistant-provider-archive-menu')));
     await tester.pumpAndSettle();
     expect(find.text('恢复服务'), findsOneWidget);
   });

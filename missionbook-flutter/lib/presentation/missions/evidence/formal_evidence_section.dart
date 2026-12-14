@@ -504,7 +504,9 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
       },
       child: Material(
         key: Key('evidence-section-${_detail.mission.id}'),
-        color: widget.compact ? context.appColors.background : context.appColors.card,
+        color: widget.compact
+            ? context.appColors.background
+            : context.appColors.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
           side: BorderSide(color: context.appColors.hairline),

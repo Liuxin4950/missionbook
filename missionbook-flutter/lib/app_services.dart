@@ -259,10 +259,7 @@ class _AppServices {
         (name: 'development', close: _development.dispose),
         (name: 'assistant', close: _assistant.close),
         (name: 'analysis', close: _analysis.dispose),
-        (
-          name: 'goal import',
-          close: _goalService.packages.dispose,
-        ),
+        (name: 'goal import', close: _goalService.packages.dispose),
         (name: 'missions', close: _missionService.dispose),
         (name: 'goals', close: _goalService.dispose),
         (name: 'assistant listeners', close: _assistant.dispose),

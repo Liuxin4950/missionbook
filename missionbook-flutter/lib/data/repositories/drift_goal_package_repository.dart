@@ -139,8 +139,7 @@ class DriftGoalPackageRepository implements GoalPackageRepository {
         } else if (!options.keepPastSchedules) {
           final zone = tz.getLocation(value['timeZone']! as String);
           final local = tz.TZDateTime.from(now, zone);
-          final today =
-              calendarDate(local);
+          final today = calendarDate(local);
           if ((value['scheduledDate']! as String).compareTo(today) < 0) {
             throw GoalImportException(
               'PAST_SCHEDULE',

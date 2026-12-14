@@ -98,9 +98,7 @@ void main() {
       findsNothing,
     );
 
-    await tester.ensureVisible(
-      find.byKey(const Key('restore-scope-business')),
-    );
+    await tester.ensureVisible(find.byKey(const Key('restore-scope-business')));
     await tester.tap(find.byKey(const Key('restore-scope-business')));
     await tester.pumpAndSettle();
 
@@ -122,7 +120,6 @@ void main() {
 
     expect(result, {BackupSection.business});
   });
-
 
   testWidgets('大字号与深色模式下三组说明可滚动且不溢出', (tester) async {
     tester.view.physicalSize = const Size(320, 720);

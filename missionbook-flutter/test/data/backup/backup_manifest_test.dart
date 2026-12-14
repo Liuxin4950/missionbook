@@ -61,8 +61,7 @@ void main() {
     expect(json['databaseVersion'], 21);
     expect(json['credentialPolicy'], 'excluded');
     expect(json['excludes'], contains('credentials'));
-    final sectionJson = (json['sections'] as List)
-        .cast<Map<String, Object?>>();
+    final sectionJson = (json['sections'] as List).cast<Map<String, Object?>>();
     final developmentJson = sectionJson.firstWhere(
       (section) => section['name'] == 'developmentSessions',
     );
@@ -213,9 +212,6 @@ void main() {
     final wrongEntry = _jsonOf(_sample());
     ((wrongEntry['sections'] as List)[2] as Map)['entry'] =
         'local-resources.json#assistantSettings';
-    expect(
-      () => BackupManifestV3.fromJson(wrongEntry),
-      throwsFormatException,
-    );
+    expect(() => BackupManifestV3.fromJson(wrongEntry), throwsFormatException);
   });
 }

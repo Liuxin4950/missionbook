@@ -121,8 +121,7 @@ void main() {
       plannedDurationMinutes: 25,
       ownership: MissionOwnership(goalId: goal.id),
     );
-    final existingMission =
-        (await missions.reader.findForGoal(goal.id)).single;
+    final existingMission = (await missions.reader.findForGoal(goal.id)).single;
     final node = service.prepareNodeCreation(goalId: goal.id, title: '原节点');
     await service.createNode(node);
     await service.updateGoal(

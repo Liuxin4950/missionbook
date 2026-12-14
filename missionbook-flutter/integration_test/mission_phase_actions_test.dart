@@ -46,8 +46,9 @@ void main() {
     // 使用隔离的内存库，设备上已有任务和用户凭据不参与验收。
     var now = DateTime.utc(2026, 10, 31, 8);
     final db = AppDatabase(executor: NativeDatabase.memory());
-    final goalImportStage =
-        GoalImportDatabase(executor: NativeDatabase.memory());
+    final goalImportStage = GoalImportDatabase(
+      executor: NativeDatabase.memory(),
+    );
     final service = MissionService(
       DriftMissionRepository(db, clock: () => now),
       clock: () => now,

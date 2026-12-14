@@ -16,12 +16,7 @@ void main() {
   testWidgets('屏幕使用卡片按所选日期读取 24 小时分布并显示两个口径', (tester) async {
     final service = FakeUsageService();
     await tester.pumpWidget(
-      _host(
-        TodayUsageCard(
-          service: service,
-          date: DateTime(2026, 12, 1),
-        ),
-      ),
+      _host(TodayUsageCard(service: service, date: DateTime(2026, 12, 1))),
     );
     await tester.pumpAndSettle();
 

@@ -1,4 +1,3 @@
-
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,10 +85,7 @@ void main() {
     await missions.createPrepared(request);
     var detail = (await missions.findDetail(missionId: request.mission.id))!;
     await missions.execute(
-      missions.prepareExecution(
-        detail: detail,
-        type: ExecutionEventType.start,
-      ),
+      missions.prepareExecution(detail: detail, type: ExecutionEventType.start),
     );
     detail = (await missions.findDetail(missionId: request.mission.id))!;
     return detail;
@@ -102,9 +98,8 @@ void main() {
     bridge = AssistantWorkspaceBridge(assistant, supervision: supervision)
       ..install();
 
-    final snapshot = await dispatch('helpStuck', {
-      'missionId': detail.mission.id,
-    }) as Map;
+    final snapshot =
+        await dispatch('helpStuck', {'missionId': detail.mission.id}) as Map;
 
     expect(assistant.reference?.type, AssistantReferenceType.mission);
     expect(assistant.reference?.id, detail.mission.id);

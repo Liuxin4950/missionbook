@@ -157,11 +157,9 @@ class _FakeCarrier extends DshCarrier {
 /// 2) 共享模型选择的逐会话快照状态机（需要随时改写每个会话的 projections）。
 /// 工作台、会话订阅等协议相关路径已改走 [FakeDshCarrier]。
 class _FakeClient extends DshClient {
-  _FakeClient({
-    Set<String>? deniedEndpoints,
-    DshCarrier? carrier,
-  }) : _deniedEndpoints = deniedEndpoints ?? const {},
-       super.withCarrier(carrier ?? _FakeCarrier());
+  _FakeClient({Set<String>? deniedEndpoints, DshCarrier? carrier})
+    : _deniedEndpoints = deniedEndpoints ?? const {},
+      super.withCarrier(carrier ?? _FakeCarrier());
 
   final snapshots = <String, ModelSelection>{};
   final sessionSummaries = <SessionSummary>[];
@@ -342,35 +340,35 @@ class _ModelCarrier extends _FakeCarrier {
 }
 
 shared.ProviderCatalog _sharedConfig() => shared.ProviderCatalog(
-    providers: [
-      shared.ProviderConfig(
-        providerId: 'fixture',
-        displayName: 'Fixture',
-        baseAddress: 'https://model.invalid/v1',
-        protocol: agent.ModelProtocol.chatCompletions,
-        credentialRef: 'MISSIONBOOK_PROVIDER_FIXTURE',
-      ),
-    ],
-    models: [
-      shared.ProviderModel(
-        profileId: 'plain',
-        providerId: 'fixture',
-        modelId: 'plain-api',
-        reasoningEfforts: const {},
-      ),
-      shared.ProviderModel(
-        profileId: 'shared',
-        providerId: 'fixture',
-        modelId: 'shared-api',
-        reasoningEffort: agent.ReasoningEffort.low,
-        reasoningEfforts: const {
-          agent.ReasoningEffort.low: 'low',
-          agent.ReasoningEffort.high: 'high',
-          agent.ReasoningEffort.max: 'xhigh',
-        },
-      ),
-    ],
-    selection: const shared.ModelSelection(defaultProfileId: 'shared'),
+  providers: [
+    shared.ProviderConfig(
+      providerId: 'fixture',
+      displayName: 'Fixture',
+      baseAddress: 'https://model.invalid/v1',
+      protocol: agent.ModelProtocol.chatCompletions,
+      credentialRef: 'MISSIONBOOK_PROVIDER_FIXTURE',
+    ),
+  ],
+  models: [
+    shared.ProviderModel(
+      profileId: 'plain',
+      providerId: 'fixture',
+      modelId: 'plain-api',
+      reasoningEfforts: const {},
+    ),
+    shared.ProviderModel(
+      profileId: 'shared',
+      providerId: 'fixture',
+      modelId: 'shared-api',
+      reasoningEffort: agent.ReasoningEffort.low,
+      reasoningEfforts: const {
+        agent.ReasoningEffort.low: 'low',
+        agent.ReasoningEffort.high: 'high',
+        agent.ReasoningEffort.max: 'xhigh',
+      },
+    ),
+  ],
+  selection: const shared.ModelSelection(defaultProfileId: 'shared'),
 );
 
 typedef _CapabilityRead = ({
@@ -1492,9 +1490,7 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('设置页未检测 Root 时 chroot 行可点，点击后显示等待授权并自动切换', (
-    tester,
-  ) async {
+  testWidgets('设置页未检测 Root 时 chroot 行可点，点击后显示等待授权并自动切换', (tester) async {
     final gate = Completer<void>();
     final runtime = _FakeRuntime()
       ..statusValue = const DevelopmentRuntimeStatus(
@@ -1571,7 +1567,6 @@ void main() {
 
     await tester.tap(find.text(DevelopmentBackend.chroot.label));
     await tester.pumpAndSettle();
-
 
     expect(controller.backend, DevelopmentBackend.proot);
     expect(settings.value.backend, DevelopmentBackend.proot);
@@ -1943,73 +1938,80 @@ void main() {
     expect(clean.backend, DevelopmentBackend.proot);
   });
 
-  test('Windows 原生模式按 directoryPicker/defaultWorkspacePath 建默认工作区且跳过 Root/backend', () async {
-    final runtime = _FakeWindowsRuntime()
-      ..statusValue = const DevelopmentRuntimeStatus(
-        abi: 'x86_64',
-        installed: true,
-        runtimeVersion: 'windows-dsh0.2.2-rc.5-node24.21.0',
-        dshVersion: '0.2.2-rc.5',
-        nodeVersion: '24.21.0',
-      );
-    final carrier = FakeDshCarrier(hostHome: r'C:\Users\Liuxin')
-      ..reply('directoryPicker/list', (_) {
-        return const RpcOk({
-          'path': r'C:\Users\Liuxin\Projects',
-          'parent': r'C:\Users\Liuxin',
-          'entries': <Map<String, Object?>>[],
+  test(
+    'Windows 原生模式按 directoryPicker/defaultWorkspacePath 建默认工作区且跳过 Root/backend',
+    () async {
+      final runtime = _FakeWindowsRuntime()
+        ..statusValue = const DevelopmentRuntimeStatus(
+          abi: 'x86_64',
+          installed: true,
+          runtimeVersion: 'windows-dsh0.2.2-rc.5-node24.21.0',
+          dshVersion: '0.2.2-rc.5',
+          nodeVersion: '24.21.0',
+        );
+      final carrier = FakeDshCarrier(hostHome: r'C:\Users\Liuxin')
+        ..reply('directoryPicker/list', (_) {
+          return const RpcOk({
+            'path': r'C:\Users\Liuxin\Projects',
+            'parent': r'C:\Users\Liuxin',
+            'entries': <Map<String, Object?>>[],
+          });
         });
-      });
-    final controller = DevelopmentModeController(
-      runtime: runtime,
-      settingsStore: _FakeSettingsStore(),
-      connectClient: (_) async => DshClient.withCarrier(carrier),
-      supported: true,
-    );
-    addTearDown(controller.dispose);
-
-    await controller.initialize();
-    expect(controller.isWindowsNative, isTrue);
-    expect(controller.supportsBackendSelection, isFalse);
-
-    await controller.probeRoot();
-    expect(runtime.probeCalls, 0);
-    expect(await controller.selectBackend(DevelopmentBackend.chroot), isFalse);
-    expect(controller.backend, DevelopmentBackend.proot);
-
-    await controller.activate();
-    expect(controller.connected, isTrue);
-    expect(controller.preferredWorkspace?.path, r'C:\Users\Liuxin\Projects');
-    expect(carrier.workspaces.single['path'], r'C:\Users\Liuxin\Projects');
-    expect(controller.diagnosticsText, contains('host: windows-native'));
-    expect(controller.diagnosticsText, isNot(contains('backend:')));
-  });
-
-  test('Windows 原生模式在 directoryPicker 不可用时回退到 runtime.defaultWorkspacePath', () async {
-    final runtime = _FakeWindowsRuntime()
-      ..defaultWorkspaceOverride = r'C:\Users\Liuxin'
-      ..statusValue = const DevelopmentRuntimeStatus(
-        abi: 'x86_64',
-        installed: true,
+      final controller = DevelopmentModeController(
+        runtime: runtime,
+        settingsStore: _FakeSettingsStore(),
+        connectClient: (_) async => DshClient.withCarrier(carrier),
+        supported: true,
       );
-    final carrier = FakeDshCarrier()..refuse('directoryPicker/list');
-    final controller = DevelopmentModeController(
-      runtime: runtime,
-      settingsStore: _FakeSettingsStore(),
-      connectClient: (_) async => DshClient.withCarrier(carrier),
-      supported: true,
-    );
-    addTearDown(controller.dispose);
+      addTearDown(controller.dispose);
 
-    await controller.activate();
-    expect(controller.connected, isTrue);
-    expect(controller.preferredWorkspace?.path, r'C:\Users\Liuxin');
-    expect(carrier.workspaces.single['path'], r'C:\Users\Liuxin');
-  });
+      await controller.initialize();
+      expect(controller.isWindowsNative, isTrue);
+      expect(controller.supportsBackendSelection, isFalse);
 
-  testWidgets('Windows 原生设置页隐藏运行方式与 Ubuntu/桥接行；不支持平台显示提示卡', (
-    tester,
-  ) async {
+      await controller.probeRoot();
+      expect(runtime.probeCalls, 0);
+      expect(
+        await controller.selectBackend(DevelopmentBackend.chroot),
+        isFalse,
+      );
+      expect(controller.backend, DevelopmentBackend.proot);
+
+      await controller.activate();
+      expect(controller.connected, isTrue);
+      expect(controller.preferredWorkspace?.path, r'C:\Users\Liuxin\Projects');
+      expect(carrier.workspaces.single['path'], r'C:\Users\Liuxin\Projects');
+      expect(controller.diagnosticsText, contains('host: windows-native'));
+      expect(controller.diagnosticsText, isNot(contains('backend:')));
+    },
+  );
+
+  test(
+    'Windows 原生模式在 directoryPicker 不可用时回退到 runtime.defaultWorkspacePath',
+    () async {
+      final runtime = _FakeWindowsRuntime()
+        ..defaultWorkspaceOverride = r'C:\Users\Liuxin'
+        ..statusValue = const DevelopmentRuntimeStatus(
+          abi: 'x86_64',
+          installed: true,
+        );
+      final carrier = FakeDshCarrier()..refuse('directoryPicker/list');
+      final controller = DevelopmentModeController(
+        runtime: runtime,
+        settingsStore: _FakeSettingsStore(),
+        connectClient: (_) async => DshClient.withCarrier(carrier),
+        supported: true,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.activate();
+      expect(controller.connected, isTrue);
+      expect(controller.preferredWorkspace?.path, r'C:\Users\Liuxin');
+      expect(carrier.workspaces.single['path'], r'C:\Users\Liuxin');
+    },
+  );
+
+  testWidgets('Windows 原生设置页隐藏运行方式与 Ubuntu/桥接行；不支持平台显示提示卡', (tester) async {
     final windowsRuntime = _FakeWindowsRuntime()
       ..statusValue = const DevelopmentRuntimeStatus(
         abi: 'x86_64',
@@ -2155,14 +2157,11 @@ void main() {
       controller.send('排队二', duringRun: PromptMode.queue),
     ]);
 
-    expect(
-      client.recordedPrompts,
-      [
-        (sessionId: 's1', text: '插话指令', mode: PromptMode.steer),
-        (sessionId: 's1', text: '排队一', mode: PromptMode.queue),
-        (sessionId: 's1', text: '排队二', mode: PromptMode.queue),
-      ],
-    );
+    expect(client.recordedPrompts, [
+      (sessionId: 's1', text: '插话指令', mode: PromptMode.steer),
+      (sessionId: 's1', text: '排队一', mode: PromptMode.queue),
+      (sessionId: 's1', text: '排队二', mode: PromptMode.queue),
+    ]);
 
     const queued = QueuedPrompt(
       Message(
@@ -2218,16 +2217,14 @@ void main() {
       ],
     );
     final gate = client.questionGate = Completer<void>();
-    final first = controller.answerQuestion(
-      request,
-      const [QuestionAnswer('q1', selected: ['是'])],
-    );
+    final first = controller.answerQuestion(request, const [
+      QuestionAnswer('q1', selected: ['是']),
+    ]);
     // 进行中的同 eventId 再次提交或拒绝必须被去重。
     expect(controller.isAnsweringQuestion('q-evt-1'), isTrue);
-    await controller.answerQuestion(
-      request,
-      const [QuestionAnswer('q1', selected: ['是'])],
-    );
+    await controller.answerQuestion(request, const [
+      QuestionAnswer('q1', selected: ['是']),
+    ]);
     await controller.rejectQuestion(request);
     gate.complete();
     await first;

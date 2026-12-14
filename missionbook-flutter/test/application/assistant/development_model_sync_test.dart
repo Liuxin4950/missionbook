@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_provider_catalog.dart'
     show ProviderConfig, ProviderModel;
 import 'package:mission_book/application/assistant/assistant_provider_catalog.dart'
-    as catalog_only show ProviderCatalog, ModelSelection;
+    as catalog_only
+    show ProviderCatalog, ModelSelection;
 import 'package:mission_book/application/assistant/development_model_sync.dart';
 
 void main() {
@@ -84,10 +85,7 @@ void main() {
   test('DSH 目录反查同一服务与模型，并只传已声明档位', () {
     final config = provider();
     final localModel = model(
-      efforts: const {
-        ReasoningEffort.off: null,
-        ReasoningEffort.max: 'xhigh',
-      },
+      efforts: const {ReasoningEffort.off: null, ReasoningEffort.max: 'xhigh'},
     );
     final selection = const ModelSelection(
       provider: 'mb-deepseek-api',

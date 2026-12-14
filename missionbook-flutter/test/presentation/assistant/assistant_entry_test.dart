@@ -160,9 +160,7 @@ class _UnavailableGoalRepository extends DriftGoalRepository {
 }
 
 void main() {
-  setUpAll(
-    () => PlatformPortsScope.installFallback(buildTestPlatformPorts()),
-  );
+  setUpAll(() => PlatformPortsScope.installFallback(buildTestPlatformPorts()));
   var currentTextScale = 1.0;
   setUpAll(() async {
     if (_captureDir.isEmpty) return;
@@ -382,10 +380,7 @@ void main() {
             : recordsPage
             ? RecordsPage(missionId: missionId)
             : chatPage
-            ? AssistantPage(
-                controller: assistant,
-                development: dev,
-              )
+            ? AssistantPage(controller: assistant, development: dev)
             : AssistantSurface(
                 missionId: missionId,
                 child: Scaffold(
@@ -1877,10 +1872,7 @@ void main() {
     expect(efforts.length, greaterThan(1));
     final before = assistant.reasoningEffort;
     final target = before == efforts.last ? efforts.first : efforts.last;
-    await tester.drag(
-      slider,
-      Offset(before == efforts.last ? -300 : 300, 0),
-    );
+    await tester.drag(slider, Offset(before == efforts.last ? -300 : 300, 0));
     await tester.pumpAndSettle();
 
     // 松手只提交一次，弹层关闭，模型入口回显新档位。

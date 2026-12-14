@@ -17,13 +17,15 @@ void main() {
     expect(sections.map((section) => section.process), [false, true, false]);
     // 分段后仍按原顺序展开：先说明 → 思考 → 最后回答。
     expect(
-      sections.expand((section) => section.parts).map(
-        (part) => switch (part) {
-          TextBlock(:final text) => text,
-          ThinkingBlock(:final text) => text,
-          _ => fail('意外的内容块类型：${part.runtimeType}'),
-        },
-      ),
+      sections
+          .expand((section) => section.parts)
+          .map(
+            (part) => switch (part) {
+              TextBlock(:final text) => text,
+              ThinkingBlock(:final text) => text,
+              _ => fail('意外的内容块类型：${part.runtimeType}'),
+            },
+          ),
       ['先说明', '再核对', '最后回答'],
     );
   });

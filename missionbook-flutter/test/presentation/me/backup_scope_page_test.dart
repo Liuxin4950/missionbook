@@ -70,9 +70,7 @@ Future<_Result<BackupScope>> _openScope(
 }
 
 void main() {
-  testWidgets('范围页展示业务只读卡片、助手细化入口与默认全关的开发开关', (
-    tester,
-  ) async {
+  testWidgets('范围页展示业务只读卡片、助手细化入口与默认全关的开发开关', (tester) async {
     _useLargeSurface(tester);
     await _openScope(tester, dshConnected: false);
 

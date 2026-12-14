@@ -54,9 +54,7 @@ void main() {
   late RecordService records;
   late AnalysisService analysis;
   late _Images images;
-  final png = File(
-    'assets/illustrations/day-plan.png',
-  ).readAsBytesSync();
+  final png = File('assets/illustrations/day-plan.png').readAsBytesSync();
   final now = DateTime.utc(2030, 1, 1);
 
   setUp(() async {

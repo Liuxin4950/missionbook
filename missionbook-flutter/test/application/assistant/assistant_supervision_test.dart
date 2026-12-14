@@ -72,11 +72,7 @@ void main() {
     await missions.createPrepared(request);
     var detail = (await missions.findDetail(missionId: request.mission.id))!;
     await missions.execute(
-      missions.prepareExecution(
-        detail: detail,
-        type: ExecutionEventType.start,
-
-      ),
+      missions.prepareExecution(detail: detail, type: ExecutionEventType.start),
     );
     detail = (await missions.findDetail(missionId: request.mission.id))!;
     return detail;
@@ -86,10 +82,11 @@ void main() {
     final base = await runningMission(title: '写周报');
     final assistant = await buildAssistant();
 
-    final notice = await supervision!.observe(
-      (id: 'video', label: '短视频', seconds: 300),
-      isCurrent: () async => true,
-    );
+    final notice = await supervision!.observe((
+      id: 'video',
+      label: '短视频',
+      seconds: 300,
+    ), isCurrent: () async => true);
 
     expect(notice, isNotNull);
     expect(notice!.missionId, base.mission.id);
@@ -99,25 +96,30 @@ void main() {
         .where((item) => item.id == notice.sessionId)
         .single;
     expect(conversation.missionId, base.mission.id);
-    expect(assistant.conversations.any((item) => item.title == '主动提醒'), isFalse);
+    expect(
+      assistant.conversations.any((item) => item.title == '主动提醒'),
+      isFalse,
+    );
   });
 
   test('回到任务后同一执行周期内不再重复提醒', () async {
     await runningMission(title: '写周报');
     await buildAssistant();
 
-    final first = await supervision!.observe(
-      (id: 'video', label: '短视频', seconds: 300),
-      isCurrent: () async => true,
-    );
+    final first = await supervision!.observe((
+      id: 'video',
+      label: '短视频',
+      seconds: 300,
+    ), isCurrent: () async => true);
     expect(first, isNotNull);
 
     supervision!.dismiss(onlyLater: false);
     now = now.add(const Duration(minutes: 5));
-    final again = await supervision!.observe(
-      (id: 'game', label: '游戏', seconds: 300),
-      isCurrent: () async => true,
-    );
+    final again = await supervision!.observe((
+      id: 'game',
+      label: '游戏',
+      seconds: 300,
+    ), isCurrent: () async => true);
 
     expect(again, isNull);
   });

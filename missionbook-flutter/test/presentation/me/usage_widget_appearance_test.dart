@@ -151,9 +151,7 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(
-    () => PlatformPortsScope.installFallback(buildTestPlatformPorts()),
-  );
+  setUpAll(() => PlatformPortsScope.installFallback(buildTestPlatformPorts()));
 
   testWidgets('入口只在 Android 展示，打开后读取外观并生成预览', (tester) async {
     final calls = <String>[];

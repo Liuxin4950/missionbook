@@ -81,7 +81,10 @@ void main() {
   /// 导入页把“粘贴 JSON”放在默认收起的一行里，展开后才能输入或读取草稿。
   Future<void> openImportPaste(WidgetTester tester) async {
     if (find.byKey(const Key('goal-import-input')).evaluate().isEmpty) {
-      if (find.byKey(const Key('goal-import-paste-toggle')).evaluate().isEmpty) {
+      if (find
+          .byKey(const Key('goal-import-paste-toggle'))
+          .evaluate()
+          .isEmpty) {
         await tap(tester, 'goal-more-filters');
         await tap(tester, 'goal-import-menu');
       }
@@ -147,7 +150,10 @@ void main() {
     await tap(tester, 'goal-status-menu');
     await tester.tap(find.text('标为已达成').last);
     await tester.pumpAndSettle();
-    expect((await service.reader.findById(goal.id))!.status, GoalStatus.achieved);
+    expect(
+      (await service.reader.findById(goal.id))!.status,
+      GoalStatus.achieved,
+    );
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     await tap(tester, 'goal-filter-achieved');
@@ -158,7 +164,10 @@ void main() {
     expect(find.text('放弃这项目标？'), findsOneWidget);
     await tester.tap(find.text('放弃目标').last);
     await tester.pumpAndSettle();
-    expect((await service.reader.findById(goal.id))!.status, GoalStatus.dropped);
+    expect(
+      (await service.reader.findById(goal.id))!.status,
+      GoalStatus.dropped,
+    );
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('修改后的目标'), findsNothing);

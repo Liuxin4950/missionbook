@@ -137,5 +137,4 @@ class AssistantPlanningScope {
 
   static tz.TZDateTime _addDays(tz.TZDateTime value, int days) =>
       tz.TZDateTime.utc(value.year, value.month, value.day + days);
-
 }

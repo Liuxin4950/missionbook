@@ -14,9 +14,11 @@ class _AssociationDialogState extends State<_AssociationDialog> {
   Future<Map<String, Object?>>? _data;
   void load() {
     setState(() {
-      _data = RecordScope.maybeOf(
-        context,
-      )!.service.reader.associationChoices(_kind, search: _search, offset: _offset);
+      _data = RecordScope.maybeOf(context)!.service.reader.associationChoices(
+        _kind,
+        search: _search,
+        offset: _offset,
+      );
     });
   }
 
@@ -27,7 +29,9 @@ class _AssociationDialogState extends State<_AssociationDialog> {
       _initialized = true;
       _kind = widget.material ? 'mission' : 'goal';
     }
-    _data ??= RecordScope.maybeOf(context)!.service.reader.associationChoices(_kind);
+    _data ??= RecordScope.maybeOf(
+      context,
+    )!.service.reader.associationChoices(_kind);
   }
 
   @override

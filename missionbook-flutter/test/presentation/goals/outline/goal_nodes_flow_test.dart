@@ -122,7 +122,10 @@ void main() {
       '通过控制器向页面发送事件',
     );
     await tapKey(tester, 'node-save');
-    expect((await service.reader.findNodeById(child.id))!.description, '通过控制器向页面发送事件');
+    expect(
+      (await service.reader.findNodeById(child.id))!.description,
+      '通过控制器向页面发送事件',
+    );
     await tapKey(tester, 'node-add-root-${goal.id}');
     await addFromSheet(tester, '数据存储');
     final sibling = (await service.reader.findNodes(
@@ -152,7 +155,10 @@ void main() {
     await tester.tap(find.text('归档').last);
     await tester.pumpAndSettle();
     expect(find.byKey(Key('node-row-${parent.id}')), findsNothing);
-    expect((await service.reader.findNodeById(child.id))!.archivedAt, isNotNull);
+    expect(
+      (await service.reader.findNodeById(child.id))!.archivedAt,
+      isNotNull,
+    );
     await tapKey(tester, 'node-show-archived-${goal.id}');
     expect(find.byKey(Key('node-row-${child.id}')), findsOneWidget);
     await tapKey(tester, 'node-menu-${child.id}');

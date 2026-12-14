@@ -119,11 +119,15 @@ void main() {
     );
 
     expect(
-      find.text(AssistantProactiveHintPanel.fallbackText(ProactiveInboxKind.review)),
+      find.text(
+        AssistantProactiveHintPanel.fallbackText(ProactiveInboxKind.review),
+      ),
       findsOneWidget,
     );
     expect(
-      find.text(AssistantProactiveHintPanel.fallbackText(ProactiveInboxKind.recover)),
+      find.text(
+        AssistantProactiveHintPanel.fallbackText(ProactiveInboxKind.recover),
+      ),
       findsOneWidget,
     );
   });
@@ -147,10 +151,7 @@ void main() {
     );
 
     expect(find.text('生成失败'), findsNothing);
-    expect(
-      tester.getSize(find.byType(AssistantProactiveHintPanel)),
-      Size.zero,
-    );
+    expect(tester.getSize(find.byType(AssistantProactiveHintPanel)), Size.zero);
   });
 
   testWidgets('超过 maxItems 时只展示前几条', (tester) async {
@@ -184,10 +185,7 @@ void main() {
       ),
     );
 
-    expect(
-      tester.getSize(find.byType(AssistantProactiveHintPanel)),
-      Size.zero,
-    );
+    expect(tester.getSize(find.byType(AssistantProactiveHintPanel)), Size.zero);
   });
 
   group('openAssistant autoSend 护栏', () {
@@ -300,9 +298,9 @@ void main() {
       expect(assistant.draft, '已有草稿');
       expect(find.text('已有未发送草稿，已保留，请手动发送'), findsOneWidget);
       expect(
-        assistant.transcript
-            .whereType<UserMessage>()
-            .where((message) => message.text == prompt),
+        assistant.transcript.whereType<UserMessage>().where(
+          (message) => message.text == prompt,
+        ),
         isEmpty,
       );
     });

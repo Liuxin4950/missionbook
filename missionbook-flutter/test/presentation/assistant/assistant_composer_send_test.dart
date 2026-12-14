@@ -448,10 +448,7 @@ void main() {
       tester.getBottomRight(send).dx,
       greaterThan(tester.getBottomRight(mic).dx),
     );
-    expect(
-      tester.getCenter(context).dx,
-      lessThan(tester.getCenter(model).dx),
-    );
+    expect(tester.getCenter(context).dx, lessThan(tester.getCenter(model).dx));
     expect(
       tester.getSize(send),
       const Size(AppMetrics.touchTargetMin, AppMetrics.touchTargetMin),
@@ -533,10 +530,7 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await pumpUntil(tester, () => model.requests.isNotEmpty);
-    expect(
-      assistant.transcript.whereType<UserMessage>().single.text,
-      '组合文字',
-    );
+    expect(assistant.transcript.whereType<UserMessage>().single.text, '组合文字');
   });
 
   assistantTest('Enter 发送，Shift+Enter 插入换行且不发送', (tester) async {
@@ -567,10 +561,7 @@ void main() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await pumpUntil(tester, () => model.requests.isNotEmpty);
-      expect(
-        assistant.transcript.whereType<UserMessage>().single.text,
-        '直接发送',
-      );
+      expect(assistant.transcript.whereType<UserMessage>().single.text, '直接发送');
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

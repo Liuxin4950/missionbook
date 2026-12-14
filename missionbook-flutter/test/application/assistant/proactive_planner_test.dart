@@ -145,7 +145,9 @@ void main() {
     await expectLater(
       planner(
         '{"question":"x","quickReplies":["a"],"draftPlan":{"title":"t","items":[]}}',
-      ).generate(item(ProactiveInboxKind.recover, missionId: detail.mission.id)),
+      ).generate(
+        item(ProactiveInboxKind.recover, missionId: detail.mission.id),
+      ),
       throwsA(isA<ProactiveGenerationException>()),
     );
   });
@@ -155,15 +157,20 @@ void main() {
     await goals.create(goal);
     final detail = await finishMission('目标下的任务', goalId: goal.id);
     final prompts = <String>[];
-    final result = await planner(
-      '{"question":"这周节奏不错，要继续下一段吗？","quickReplies":["继续","稍后"],'
-      '"draftPlan":{"title":"下一段计划","items":['
-      '{"itemId":"i1","kind":"CREATE","scheduledDate":"2026-10-30"},'
-      '{"itemId":"i2","kind":"RESCHEDULE","scheduledDate":"2026-10-31","missionId":"m1"}]}}',
-      prompts: prompts,
-    ).generate(
-      item(ProactiveInboxKind.plan, missionId: detail.mission.id, goalId: goal.id),
-    );
+    final result =
+        await planner(
+          '{"question":"这周节奏不错，要继续下一段吗？","quickReplies":["继续","稍后"],'
+          '"draftPlan":{"title":"下一段计划","items":['
+          '{"itemId":"i1","kind":"CREATE","scheduledDate":"2026-10-30"},'
+          '{"itemId":"i2","kind":"RESCHEDULE","scheduledDate":"2026-10-31","missionId":"m1"}]}}',
+          prompts: prompts,
+        ).generate(
+          item(
+            ProactiveInboxKind.plan,
+            missionId: detail.mission.id,
+            goalId: goal.id,
+          ),
+        );
 
     expect(result.draftPlanJson, isNotNull);
     final draft = jsonDecode(result.draftPlanJson!) as Map<String, Object?>;
@@ -189,9 +196,9 @@ void main() {
     ];
     for (final response in cases) {
       await expectLater(
-        planner(
-          response,
-        ).generate(item(ProactiveInboxKind.review, missionId: detail.mission.id)),
+        planner(response).generate(
+          item(ProactiveInboxKind.review, missionId: detail.mission.id),
+        ),
         throwsA(isA<ProactiveGenerationException>()),
         reason: response,
       );
@@ -208,7 +215,11 @@ void main() {
         '"draftPlan":{"title":"下一段计划","items":['
         '{"itemId":"i1","kind":"RESCHEDULE","scheduledDate":"2026-10-30"}]}}',
       ).generate(
-        item(ProactiveInboxKind.plan, missionId: detail.mission.id, goalId: goal.id),
+        item(
+          ProactiveInboxKind.plan,
+          missionId: detail.mission.id,
+          goalId: goal.id,
+        ),
       ),
       throwsA(isA<ProactiveGenerationException>()),
     );

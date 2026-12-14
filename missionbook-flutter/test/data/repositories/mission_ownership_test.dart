@@ -98,9 +98,9 @@ void main() {
       nodeId,
     );
     expect(
-      (await missions.reader.findForGoal(goalId)).map(
-        (detail) => detail.mission.id,
-      ),
+      (await missions.reader.findForGoal(
+        goalId,
+      )).map((detail) => detail.mission.id),
       unorderedEquals([goalOnly.mission.id, linked.mission.id]),
     );
     expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);

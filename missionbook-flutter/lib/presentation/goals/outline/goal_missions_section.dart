@@ -450,10 +450,7 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
                         style: theme.textTheme.bodySmall,
                       ),
                       if (detail.events.isNotEmpty)
-                        MissionLiveStatus(
-                          detail: detail,
-                          includePhase: false,
-                        ),
+                        MissionLiveStatus(detail: detail, includePhase: false),
                     ],
                   ),
                 ),

@@ -366,7 +366,10 @@ void main() {
       execute('updateMission', callId: 'before'),
       throwsA(isA<StateError>()),
     );
-    expect(await missions.reader.findOperationReceipt('session:before'), isNull);
+    expect(
+      await missions.reader.findOperationReceipt('session:before'),
+      isNull,
+    );
     expect(
       (await missions.findDetail(missionId: missionId))!.mission.title,
       '回执校验任务',

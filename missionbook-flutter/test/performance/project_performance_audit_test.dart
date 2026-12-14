@@ -346,11 +346,7 @@ void main() {
         )
         .position;
     scroll.jumpTo(scroll.maxScrollExtent);
-    await pumpUntil(
-      tester,
-      () => !original.mounted,
-      reason: '滚动到底后长回复未被回收',
-    );
+    await pumpUntil(tester, () => !original.mounted, reason: '滚动到底后长回复未被回收');
     final disposedAway = !original.mounted;
     scroll.jumpTo(scroll.minScrollExtent);
     final rebuild = Stopwatch()..start();
@@ -465,7 +461,6 @@ void _phoneViewport(WidgetTester tester) {
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 }
-
 
 class _AuditSpeech implements AssistantSpeech, WarmUpSpeech {
   int warmups = 0;

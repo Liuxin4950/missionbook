@@ -113,10 +113,12 @@ void main() {
       ),
     );
 
-
     // 权限与发送入口在同一输入区，目录选择不再占用工具槽。
     expect(find.byKey(const Key('development-pick-workspace')), findsNothing);
-    expect(find.byKey(const Key('development-permission-menu')), findsOneWidget);
+    expect(
+      find.byKey(const Key('development-permission-menu')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('development-send')), findsOneWidget);
 
     // 打开模型与思考弹层，点模型名进入共享模型目录。
@@ -295,77 +297,76 @@ void main() {
   });
 
   for (final size in const [Size(320, 640), Size(1280, 800)]) {
-    testWidgets('Windows 已就绪与出错状态居中展示且无重复重试按钮 (${size.width.toInt()}×${size.height.toInt()})', (
-      tester,
-    ) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'Windows 已就绪与出错状态居中展示且无重复重试按钮 (${size.width.toInt()}×${size.height.toInt()})',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      final ready = _DisconnectedWindowsController(
-        installedOverride: true,
-        dshOverride: '0.2.2-rc.5',
-        nodeOverride: '24.21.0',
-      );
-      addTearDown(ready.dispose);
-      final scroll = ScrollController();
-      addTearDown(scroll.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light,
-          home: Scaffold(
-            body: DevelopmentModeView(
-              controller: ready,
-              scrollController: scroll,
-              onUsePrompt: (_) {},
-              onOpenSettings: () {},
-              onPickWorkspace: () {},
+        final ready = _DisconnectedWindowsController(
+          installedOverride: true,
+          dshOverride: '0.2.2-rc.5',
+          nodeOverride: '24.21.0',
+        );
+        addTearDown(ready.dispose);
+        final scroll = ScrollController();
+        addTearDown(scroll.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light,
+            home: Scaffold(
+              body: DevelopmentModeView(
+                controller: ready,
+                scrollController: scroll,
+                onUsePrompt: (_) {},
+                onOpenSettings: () {},
+                onPickWorkspace: () {},
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('本机 DSH 环境已就绪'), findsOneWidget);
-      expect(find.text('DSH 0.2.2-rc.5 · Node 24.21.0'), findsOneWidget);
-      expect(find.text('启动并进入'), findsOneWidget);
-      expect(find.text('选择项目目录'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+        expect(find.text('本机 DSH 环境已就绪'), findsOneWidget);
+        expect(find.text('DSH 0.2.2-rc.5 · Node 24.21.0'), findsOneWidget);
+        expect(find.text('启动并进入'), findsOneWidget);
+        expect(find.text('选择项目目录'), findsOneWidget);
+        expect(tester.takeException(), isNull);
 
-      final errored = _DisconnectedWindowsController(
-        installedOverride: true,
-        dshOverride: '0.2.2-rc.5',
-        nodeOverride: '24.21.0',
-        errorOverride: '启动失败示例',
-      );
-      addTearDown(errored.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light,
-          home: Scaffold(
-            body: DevelopmentModeView(
-              controller: errored,
-              scrollController: scroll,
-              onUsePrompt: (_) {},
-              onOpenSettings: () {},
-              onPickWorkspace: () {},
+        final errored = _DisconnectedWindowsController(
+          installedOverride: true,
+          dshOverride: '0.2.2-rc.5',
+          nodeOverride: '24.21.0',
+          errorOverride: '启动失败示例',
+        );
+        addTearDown(errored.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light,
+            home: Scaffold(
+              body: DevelopmentModeView(
+                controller: errored,
+                scrollController: scroll,
+                onUsePrompt: (_) {},
+                onOpenSettings: () {},
+                onPickWorkspace: () {},
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('重试启动'), findsOneWidget);
-      expect(find.text('启动并进入'), findsNothing);
-      expect(find.text('重试'), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
+        expect(find.text('重试启动'), findsOneWidget);
+        expect(find.text('启动并进入'), findsNothing);
+        expect(find.text('重试'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
-  testWidgets('运行中输入区：空输入保留一键停止，有正文按插话/排队发送并清空草稿，中断模式始终停止', (
-    tester,
-  ) async {
+  testWidgets('运行中输入区：空输入保留一键停止，有正文按插话/排队发送并清空草稿，中断模式始终停止', (tester) async {
     final controller = _RunningComposerController();
     final input = TextEditingController();
     final focus = FocusNode();
@@ -450,14 +451,15 @@ void main() {
 
     expect(find.text('正在重连开发会话…'), findsOneWidget);
     expect(find.text('不会在重连中重复显示的错误'), findsNothing);
-    expect(find.byKey(const Key('development-question-card-q1')), findsOneWidget);
+    expect(
+      find.byKey(const Key('development-question-card-q1')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('development-todo-bar')), findsOneWidget);
     expect(find.byKey(const Key('development-queue-bar')), findsOneWidget);
   });
 
-  testWidgets('开发输入区在窄屏与宽屏下支持 + 菜单、/ 指令、计划横幅、上下文环及附件气泡', (
-    tester,
-  ) async {
+  testWidgets('开发输入区在窄屏与宽屏下支持 + 菜单、/ 指令、计划横幅、上下文环及附件气泡', (tester) async {
     for (final size in const [Size(320, 640), Size(1280, 800)]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;

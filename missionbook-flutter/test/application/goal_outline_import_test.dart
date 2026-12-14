@@ -16,15 +16,14 @@ const valid = '''{
 }''';
 
 /// 断言导入错误码与出错路径，避免只看到“失败了”而不知道拒绝在哪一层。
-Matcher importError(String code, {String? pathContains}) => isA<
-  GoalImportException
->()
-    .having((error) => error.code, 'code', code)
-    .having(
-      (error) => error.path,
-      'path',
-      pathContains == null ? anything : contains(pathContains),
-    );
+Matcher importError(String code, {String? pathContains}) =>
+    isA<GoalImportException>()
+        .having((error) => error.code, 'code', code)
+        .having(
+          (error) => error.path,
+          'path',
+          pathContains == null ? anything : contains(pathContains),
+        );
 
 void main() {
   late AppDatabase db;
@@ -71,10 +70,7 @@ void main() {
         importError('DUPLICATE_KEY'),
       ),
       (
-        valid.replaceFirst(
-          '"title":"数据"',
-          '"status":"ACTIVE","title":"数据"',
-        ),
+        valid.replaceFirst('"title":"数据"', '"status":"ACTIVE","title":"数据"'),
         importError('UNKNOWN_FIELD', pathContains: '/nodes/1/status'),
       ),
       (
@@ -97,11 +93,17 @@ void main() {
               {'key': '$i', 'title': '节点'},
           ],
         }),
-        importError('LIMIT_NODE_TREE', pathContains: '/nodes/${GoalImportLimits.nodes}'),
+        importError(
+          'LIMIT_NODE_TREE',
+          pathContains: '/nodes/${GoalImportLimits.nodes}',
+        ),
       ),
     ];
     for (final (text, matcher) in invalid) {
-      await expectLater(service.prepare(GoalImportSource.text(text)), throwsA(matcher));
+      await expectLater(
+        service.prepare(GoalImportSource.text(text)),
+        throwsA(matcher),
+      );
       // 失败后暂存作业被丢弃，不会残留半份导入等待误提交。
       expect(await stage.pending(), isNull);
       expect(await db.select(db.goals).get(), isEmpty);
@@ -134,10 +136,7 @@ void main() {
       throwsA(importError('LIMIT_BYTES', pathContains: '/')),
     );
     // 前面的失败不能把服务卡在 busy，合法文件仍可继续预览。
-    expect(
-      (await service.prepare(GoalImportSource.text(valid))).nodeCount,
-      3,
-    );
+    expect((await service.prepare(GoalImportSource.text(valid))).nodeCount, 3);
   });
 
   test('导入一次提交全部目标节点，写中失败回滚，同一预览可安全重试', () async {

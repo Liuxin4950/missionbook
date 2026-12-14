@@ -175,7 +175,10 @@ void main() {
     expect(
       listensToController(
         find
-            .ancestor(of: conversation, matching: find.byType(ListenableBuilder))
+            .ancestor(
+              of: conversation,
+              matching: find.byType(ListenableBuilder),
+            )
             .evaluate(),
       ),
       isTrue,

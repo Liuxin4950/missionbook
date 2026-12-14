@@ -66,9 +66,8 @@ class _SettingsPageState extends State<SettingsPage>
   bool _savingScheduleSettings = false;
   String? _scheduleSettingsError;
 
-  void _message(String text) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   @override
   void initState() {
@@ -240,39 +239,39 @@ class _SettingsPageState extends State<SettingsPage>
                   maxColumns: 2,
                   flow: AdaptiveColumnsFlow.masonry,
                   children: [
-                if (AssistantScope.maybeOf(context) case final scope?)
-                  _section(
-                    '助手',
-                    child: AppSettingsRow(
-                      key: const Key('settings-assistant-entry'),
-                      icon: Icons.auto_awesome_outlined,
-                      title: 'AI 助手设置',
-                      subtitle: '模型、语音与操作权限',
-                      onTap: () => openDetailPane<void>(
-                        context,
-                        label: '助手设置',
-                        builder: (_) => AssistantSettingsPage(
-                          controller: scope.controller,
-                          development: scope.development,
+                    if (AssistantScope.maybeOf(context) case final scope?)
+                      _section(
+                        '助手',
+                        child: AppSettingsRow(
+                          key: const Key('settings-assistant-entry'),
+                          icon: Icons.auto_awesome_outlined,
+                          title: 'AI 助手设置',
+                          subtitle: '模型、语音与操作权限',
+                          onTap: () => openDetailPane<void>(
+                            context,
+                            label: '助手设置',
+                            builder: (_) => AssistantSettingsPage(
+                              controller: scope.controller,
+                              development: scope.development,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                if (motion != null ||
-                    themeSettings != null ||
-                    uiScale != null ||
-                    showTodayWidget)
-                  _interfaceSection(
-                    motion,
-                    themeSettings,
-                    uiScale,
-                    showTodayWidget: showTodayWidget,
-                  ),
-                _buildPermissionSection(context),
+                    if (motion != null ||
+                        themeSettings != null ||
+                        uiScale != null ||
+                        showTodayWidget)
+                      _interfaceSection(
+                        motion,
+                        themeSettings,
+                        uiScale,
+                        showTodayWidget: showTodayWidget,
+                      ),
+                    _buildPermissionSection(context),
 
-                _buildBackupSection(context),
+                    _buildBackupSection(context),
 
-                _buildAboutSection(context),
+                    _buildAboutSection(context),
                   ],
                 ),
               ],
@@ -533,7 +532,7 @@ class _SettingsPageState extends State<SettingsPage>
     } else if (!supported) {
       title = '当前平台尚未接入系统提醒';
       icon = Icons.notifications_off_outlined;
-} else if (windowsUnavailable) {
+    } else if (windowsUnavailable) {
       title = 'Windows 提醒暂不支持';
       description = '当前版本未接入系统提醒';
       icon = Icons.notifications_off_outlined;
@@ -720,9 +719,7 @@ class _SettingsPageState extends State<SettingsPage>
             liveRegion: true,
             child: Text(
               _scheduleSettingsError!,
-              style: text.bodyMedium?.copyWith(
-                color: context.appColors.error,
-              ),
+              style: text.bodyMedium?.copyWith(color: context.appColors.error),
             ),
           ),
         ),

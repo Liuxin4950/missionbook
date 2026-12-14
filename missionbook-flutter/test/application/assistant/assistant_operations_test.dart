@@ -177,7 +177,10 @@ void main() {
       }
     }
     expect(waiting, isNotNull, reason: '写操作应进入等待确认');
-    expect(ai.operations.single.status, AssistantOperationStatus.waitingConfirmation);
+    expect(
+      ai.operations.single.status,
+      AssistantOperationStatus.waitingConfirmation,
+    );
 
     token.cancel();
     await expectLater(authorization, throwsA(isA<AgentCancelled>()));
