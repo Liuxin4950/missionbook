@@ -17,7 +17,6 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
-import '../../../domain/rules/execution_event_rules.dart';
 import '../detail/mission_detail_page.dart';
 import '../record/mission_record_workspace.dart';
 import '../shared/mission_execution_display.dart';
@@ -418,11 +417,7 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
             !detail.events.any((e) => e.type == ExecutionEventType.start)
         ? null
         : focusDuration(
-            calculateExecutionTimes(
-              detail.events,
-              detail.events.last.occurredAt,
-              schedule: detail.schedule,
-            ).focus,
+            detail.timesAt(detail.events.last.occurredAt).focus,
           );
     final evidence = _cancelled ? '' : evidenceStatusLabel(detail);
     final secondary = [

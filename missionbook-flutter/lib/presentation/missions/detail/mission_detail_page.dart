@@ -66,13 +66,12 @@ enum _DetailAction { confirmCancel, cancel, edit, report, maintenance }
 
 class _MissionDetailPageState extends State<MissionDetailPage>
     with WidgetsBindingObserver {
-  late Future<MissionDetail?> _detail;
-  MissionDetail? _lastDetail;
+  Future<MissionDetail?>? _loading;
+  bool _readFailed = false;
   _DetailAction? _operation;
   String? _cancelError;
   // 页面换任务后，旧操作的返回结果不能修改新任务的界面。
   int _requestId = 0;
-  MissionDetail? _executionDetail;
   MissionActionController? _action;
   bool _redirecting = false;
   bool _isOpeningRecord = false;
@@ -90,7 +89,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _detail = _readDetail();
+    unawaited(_retry());
     _listenChanges();
   }
 
@@ -100,25 +99,52 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       if (_lastReadChangeRevision >= widget.missionService.changeRevision) {
         return;
       }
-      if (!_busy && _action?.pending == null) _retry();
+      if (!_busy && _action?.pending == null) unawaited(_retry());
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (isAppVisible(state) && !_busy && _action?.pending == null) {
-      _retry();
+      unawaited(_retry());
     }
   }
 
-  Future<MissionDetail?> _readDetail() {
+  /// 仅最新一次读取可替换操作控制器，页面展示与提交始终使用同一份详情。
+  Future<void> _retry() async {
+    if (!mounted || _action?.busy == true) return;
+    if (_action?.pending != null) {
+      await _refreshExecution();
+      return;
+    }
     _lastReadChangeRevision = widget.missionService.changeRevision;
-    final result = widget.missionService.findDetailAndReconcile(
+    final request = widget.missionService.findDetailAndReconcile(
       missionId: widget.missionId,
     );
-    // ignore 不改变原 Future 的结果，FutureBuilder 仍会显示读取失败和重试。
-    result.ignore();
-    return result;
+    setState(() {
+      _loading = request;
+      _readFailed = false;
+    });
+    try {
+      final detail = await request;
+      if (!mounted || request != _loading) return;
+      setState(() {
+        _loading = null;
+        _resetAction();
+        if (detail != null) {
+          _action = MissionActionController(
+            detail: detail,
+            service: widget.missionService,
+          )..addListener(_executionChanged);
+        }
+      });
+    } catch (_) {
+      if (!mounted || request != _loading) return;
+      setState(() {
+        _loading = null;
+        _readFailed = true;
+      });
+    }
   }
 
   @override
@@ -130,8 +156,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       _requestId++;
       _operation = null;
       _cancelError = null;
-      _executionDetail = null;
-      _lastDetail = null;
       _resetAction();
       _redirecting = false;
       _isOpeningRecord = false;
@@ -139,16 +163,8 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       _attentionTimer?.cancel();
       unawaited(_changes?.cancel());
       _listenChanges();
-      _detail = _readDetail();
+      unawaited(_retry());
     }
-  }
-
-  void _retry() {
-    setState(() {
-      _resetAction();
-      _executionDetail = null;
-      _detail = _readDetail();
-    });
   }
 
   Future<void> _requestCancel() async {
@@ -173,7 +189,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       setState(() => _operation = _DetailAction.cancel);
       await service.cancel(missionId: missionId);
       if (!mounted || request != _requestId) return;
-      _retry();
+      unawaited(_retry());
     } catch (error, stackTrace) {
       if (!mounted || request != _requestId) return;
       debugPrint('取消任务失败：$error\n$stackTrace');
@@ -204,7 +220,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       );
       if (!mounted || request != _requestId) return;
       // 包括放弃草稿后的返回：编辑期间任务也可能被其他操作取消或改动。
-      _retry();
+      unawaited(_retry());
       if (saved == true) {
         _message('任务已更新');
       }
@@ -222,18 +238,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   }
 
   void _executionChanged() {
-    if (!mounted) return;
-    setState(() {
-      _executionDetail = _action!.detail;
-    });
-  }
-
-  MissionActionController _actionsFor(MissionDetail detail) {
-    _action ??= MissionActionController(
-      detail: detail,
-      service: widget.missionService,
-    )..addListener(_executionChanged);
-    return _action!;
+    if (mounted) setState(() {});
   }
 
   void _openCurrentPage(MissionDetail detail) {
@@ -241,7 +246,11 @@ class _MissionDetailPageState extends State<MissionDetailPage>
         widget._entry == _MissionPageEntry.recordDetails) {
       return;
     }
-    if (_redirecting || !mounted || detail.mission.id != widget.missionId) {
+    if (_loading != null ||
+        _redirecting ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        !mounted ||
+        detail.mission.id != widget.missionId) {
       return;
     }
     final executing = detail.phase.opensExecution;
@@ -251,9 +260,11 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     if (!executing && !historyRecord) return;
     _redirecting = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          detail.mission.id != widget.missionId ||
+      if (!mounted) return;
+      if (_action?.detail != detail ||
+          _loading != null ||
           ModalRoute.of(context)?.isCurrent != true) {
+        setState(() => _redirecting = false);
         return;
       }
       unawaited(
@@ -291,7 +302,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     } finally {
       if (mounted && request == _requestId) {
         setState(() => _isOpeningRecord = false);
-        _retry();
+        unawaited(_retry());
       }
     }
   }
@@ -325,15 +336,17 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     _attentionTimer = Timer(delay, () {
       if (mounted &&
           !_busy &&
+          _action?.pending == null &&
           ModalRoute.of(context)?.isCurrent == true &&
           isAppVisible(WidgetsBinding.instance.lifecycleState)) {
-        _retry();
+        unawaited(_retry());
       }
     });
   }
 
   void _promptOverdue(MissionDetail detail) {
-    if (!_isOverdue(detail) ||
+    if (_loading != null ||
+        !_isOverdue(detail) ||
         RecordScope.maybeOf(context) == null ||
         _promptedOverdueScheduleId == detail.schedule.id ||
         _busy) {
@@ -353,7 +366,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   }
 
   Future<void> _requestReport(MissionDetail detail) async {
-    if (_busy || _action?.canAct == false) return;
+    if (_loading != null || _busy || _action?.canAct == false) return;
     final request = _requestId;
     setState(() => _operation = _DetailAction.report);
     try {
@@ -362,7 +375,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       if (mounted && request == _requestId) {
         setState(() => _operation = null);
         // 报告弹层关闭后读事务结果，不能把默认勾选当作已完成。
-        _retry();
+        unawaited(_retry());
       }
     }
   }
@@ -429,8 +442,8 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                             children: [
                               if (evidence['type'] == 'IMAGE')
                                 AttachmentImageLoader(
-                                  future: widget.missionService
-                                      .attachments.read(
+                                  future: widget.missionService.attachments
+                                      .read(
                                         evidence['attachment_storage_key']
                                             as String,
                                       ),
@@ -465,20 +478,13 @@ class _MissionDetailPageState extends State<MissionDetailPage>
     }
   }
 
-  Future<void> _applyAction(
-    Future<bool> Function(MissionActionController action) run,
-  ) async {
-    final action = _action!;
-    if (await run(action) && mounted && identical(action, _action)) {
-      _openCurrentPage(action.detail);
-    }
+  Future<void> _submit(ExecutionCommand command) async {
+    if (_loading == null) await _action?.execute(command);
   }
 
-  Future<void> _submit(ExecutionCommand command) =>
-      _applyAction((action) => action.execute(command));
-
-  Future<void> _refreshExecution() =>
-      _applyAction((action) => action.refresh());
+  Future<void> _refreshExecution() async {
+    if (_loading == null) await _action?.refresh();
+  }
 
   @override
   void dispose() {
@@ -505,12 +511,12 @@ class _MissionDetailPageState extends State<MissionDetailPage>
               popUpAnimationStyle: AppMotion.overlayStyle(context),
               tooltip: '任务更多操作',
               icon: const Icon(Icons.more_horiz, size: AppMetrics.iconLg),
-              enabled: !_busy,
+              enabled: !_busy && _loading == null && _action?.pending == null,
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'refresh', child: Text('刷新任务')),
                 const PopupMenuItem(value: 'delete', child: Text('永久删除任务')),
                 const PopupMenuItem(value: 'archives', child: Text('查看撤销历史')),
-                if (_lastDetail?.events.any(
+                if (_action?.detail.events.any(
                       (e) => e.type == ExecutionEventType.end,
                     ) ==
                     true) ...[
@@ -527,9 +533,9 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                 ],
               ],
               onSelected: (action) {
-                final detail = _lastDetail;
+                final detail = _action?.detail;
                 if (action == 'refresh') {
-                  _retry();
+                  unawaited(_retry());
                 } else if (detail != null &&
                     (action == 'delete' || action == 'reset')) {
                   unawaited(() async {
@@ -552,7 +558,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                       if (done && action == 'delete') {
                         Navigator.of(context).pop();
                       } else if (done) {
-                        _retry();
+                        unawaited(_retry());
                       }
                     } finally {
                       if (mounted && request == _requestId) {
@@ -578,242 +584,205 @@ class _MissionDetailPageState extends State<MissionDetailPage>
             ),
           ],
         ),
-        body: SafeArea(
-          top: false,
-          child: FutureBuilder<MissionDetail?>(
-            key: ValueKey(
-              '${widget.missionId}-${identityHashCode(widget.missionService)}-${widget._entry.name}',
+        body: SafeArea(top: false, child: _body(context)),
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    final action = _action;
+    final detail = action?.detail;
+    if (_loading != null && action == null) {
+      return const Center(
+        child: CircularProgressIndicator(semanticsLabel: '正在读取任务详情'),
+      );
+    }
+    final preserveMaterials =
+        detail?.phase == MissionPhase.evidencePending ||
+        detail?.evidence.isNotEmpty == true;
+    if (_readFailed && !preserveMaterials) {
+      return _DetailMessage(message: '任务详情读取失败，请重试', onRetry: _retry);
+    }
+    if (action == null || detail == null) {
+      return const _DetailMessage(message: '未找到这个任务，请返回列表刷新');
+    }
+    _openCurrentPage(detail);
+    if (_redirecting) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final notStarted = detail.phase == MissionPhase.notStarted;
+    final overdue = _isOverdue(detail);
+    final showMakeup = overdue && RecordScope.maybeOf(context) != null;
+    final ended = detail.events.any((e) => e.type == ExecutionEventType.end);
+    final analysisSection = MissionReviewSection.forEndedMission(
+      context,
+      detail,
+    );
+    _watchAttentionBoundary(detail);
+    _promptOverdue(detail);
+    final disabled = _loading != null || _busy || !action.canAct;
+    Widget? auxiliaryAction;
+    if (widget._entry == _MissionPageEntry.executionDetails && !notStarted) {
+      auxiliaryAction = FilledButton(
+        key: const Key('detail-return-execution'),
+        onPressed: _busy ? null : () => Navigator.of(context).pop(),
+        child: Text(switch (detail.phase) {
+          MissionPhase.reportPending => '返回完成确认',
+          MissionPhase.evidencePending => '返回补充材料',
+          MissionPhase.closed => '查看执行记录',
+          _ => '返回执行任务',
+        }),
+      );
+    } else if (widget._entry == _MissionPageEntry.recordDetails &&
+        detail.phase == MissionPhase.closed) {
+      auxiliaryAction = FilledButton(
+        key: const Key('detail-return-record'),
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('返回执行记录', textAlign: TextAlign.center),
+      );
+    } else if (detail.phase == MissionPhase.closed) {
+      auxiliaryAction = FilledButton.icon(
+        key: const Key('detail-view-record'),
+        onPressed: _isOpeningRecord ? null : () => _requestRecord(detail),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(AppMetrics.actionMinHeight),
+          shape: const StadiumBorder(),
+        ),
+        icon: const Icon(Icons.receipt_long_outlined),
+        label: const Text('查看执行记录', textAlign: TextAlign.center),
+      );
+    } else if (detail.phase == MissionPhase.cancelled) {
+      auxiliaryAction = MissionRetryButton(
+        source: detail,
+        service: widget.missionService,
+      );
+    }
+    return MissionDetailContent(
+      detail: detail,
+      materialSection: ended || detail.phase == MissionPhase.cancelled
+          ? MissionEvidenceSection(
+              key: ValueKey('detail-evidence-${detail.mission.id}'),
+              detail: detail,
+              service: widget.missionService,
+              initiallyExpanded: detail.phase == MissionPhase.evidencePending,
+              onChanged: _retry,
+            )
+          : null,
+      analysisSection: analysisSection,
+      actionFeedback: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (notStarted && AssistantScope.maybeOf(context) != null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                icon: const Icon(Icons.auto_awesome_outlined),
+                label: const Text('我卡住了'),
+                onPressed: () => openAssistant(
+                  context,
+                  missionId: detail.mission.id,
+                  prompt: '我看不懂这项任务。请根据已保存的步骤和验收要求，先带我做第一步。',
+                  autoSend: true,
+                ),
+              ),
             ),
-            future: _detail,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done &&
-                  !snapshot.hasData &&
-                  _lastDetail == null) {
-                return const Center(
-                  child: CircularProgressIndicator(semanticsLabel: '正在读取任务详情'),
-                );
-              }
-              final preserveMaterials =
-                  _lastDetail?.phase == MissionPhase.evidencePending ||
-                  _lastDetail?.evidence.isNotEmpty == true;
-              if (snapshot.hasError && !preserveMaterials) {
-                return _DetailMessage(message: '任务详情读取失败，请重试', onRetry: _retry);
-              }
-              final detail =
-                  _executionDetail ??
-                  snapshot.data ??
-                  (snapshot.connectionState != ConnectionState.done ||
-                          snapshot.hasError
-                      ? _lastDetail
-                      : null);
-              if (detail == null) {
-                return const _DetailMessage(message: '未找到这个任务，请返回列表刷新');
-              }
-              _lastDetail = detail;
-              _openCurrentPage(detail);
-              if (_redirecting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final action = _actionsFor(detail);
-              final notStarted = detail.phase == MissionPhase.notStarted;
-              final overdue = _isOverdue(detail);
-              final showMakeup =
-                  overdue && RecordScope.maybeOf(context) != null;
-              final ended = detail.events.any(
-                (e) => e.type == ExecutionEventType.end,
-              );
-              final analysisSection = MissionReviewSection.forEndedMission(
-                context,
-                detail,
-              );
-              _watchAttentionBoundary(detail);
-              _promptOverdue(detail);
-              final disabled = _busy || !action.canAct;
-              Widget? auxiliaryAction;
-              if (widget._entry == _MissionPageEntry.executionDetails &&
-                  !notStarted) {
-                auxiliaryAction = FilledButton(
-                  key: const Key('detail-return-execution'),
-                  onPressed: _busy ? null : () => Navigator.of(context).pop(),
-                  child: Text(switch (detail.phase) {
-                    MissionPhase.reportPending => '返回完成确认',
-                    MissionPhase.evidencePending => '返回补充材料',
-                    MissionPhase.closed => '查看执行记录',
-                    _ => '返回执行任务',
-                  }),
-                );
-              } else if (widget._entry == _MissionPageEntry.recordDetails &&
-                  detail.phase == MissionPhase.closed) {
-                auxiliaryAction = FilledButton(
-                  key: const Key('detail-return-record'),
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('返回执行记录', textAlign: TextAlign.center),
-                );
-              } else if (detail.phase == MissionPhase.closed) {
-                auxiliaryAction = FilledButton.icon(
-                  key: const Key('detail-view-record'),
-                  onPressed: _isOpeningRecord
-                      ? null
-                      : () => _requestRecord(detail),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(
-                      AppMetrics.actionMinHeight,
+          if (overdue) ...[
+            Text(
+              '计划时段已过，请确认完成情况，也可以改期或现在补做。',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: AppMetrics.spaceSm),
+          ],
+          MissionActionFeedback(
+            controller: action,
+            onRefresh: _refreshExecution,
+            onSubmit: _submit,
+          ),
+        ],
+      ),
+      footer: notStarted
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (overdue)
+                  ExecutionReportButton(
+                    service: widget.missionService,
+                    detail: detail,
+                    enabled: !disabled,
+                    onPressed: () => _requestReport(detail),
+                  )
+                else
+                  FilledButton.icon(
+                    key: const Key('execution-start'),
+                    onPressed:
+                        disabled ||
+                            (detail.schedule.fixedStartAt?.isAfter(
+                                  widget.missionService.currentTime,
+                                ) ??
+                                false)
+                        ? null
+                        : () =>
+                              _submit(action.prepare(ExecutionEventType.start)),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(
+                        AppMetrics.actionMinHeight,
+                      ),
+                      shape: const StadiumBorder(),
                     ),
-                    shape: const StadiumBorder(),
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(
+                      (detail.schedule.fixedStartAt?.isAfter(
+                                widget.missionService.currentTime,
+                              ) ??
+                              false)
+                          ? '到点自动开始'
+                          : '开始任务',
+                    ),
                   ),
-                  icon: const Icon(Icons.receipt_long_outlined),
-                  label: const Text('查看执行记录', textAlign: TextAlign.center),
-                );
-              } else if (detail.phase == MissionPhase.cancelled) {
-                auxiliaryAction = MissionRetryButton(
-                  source: detail,
-                  service: widget.missionService,
-                );
-              }
-              return MissionDetailContent(
-                detail: detail,
-                materialSection: ended || detail.phase == MissionPhase.cancelled
-                    ? MissionEvidenceSection(
-                        key: ValueKey('detail-evidence-${detail.mission.id}'),
-                        detail: detail,
-                        service: widget.missionService,
-                        initiallyExpanded:
-                            detail.phase == MissionPhase.evidencePending,
-                        onChanged: _retry,
-                      )
-                    : null,
-                analysisSection: analysisSection,
-                actionFeedback: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                if (showMakeup) ...[
+                  const SizedBox(height: AppMetrics.spaceSm),
+                  MakeupExecutionButton(
+                    service: widget.missionService,
+                    key: ValueKey(
+                      'makeup-${detail.mission.id}-${detail.schedule.id}',
+                    ),
+                    detail: detail,
+                    enabled: !disabled,
+                  ),
+                ],
+                const SizedBox(height: AppMetrics.spaceSm),
+                Row(
                   children: [
-                    if (notStarted && AssistantScope.maybeOf(context) != null)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton.icon(
-                          icon: const Icon(Icons.auto_awesome_outlined),
-                          label: const Text('我卡住了'),
-                          onPressed: () => openAssistant(
-                            context,
-                            missionId: detail.mission.id,
-                            prompt: '我看不懂这项任务。请根据已保存的步骤和验收要求，先带我做第一步。',
-                            autoSend: true,
-                          ),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('edit-mission'),
+                        onPressed: disabled ? null : () => _requestEdit(detail),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: Text(
+                          overdue ? '改期 / 修改任务' : '修改任务',
+                          textAlign: TextAlign.center,
                         ),
                       ),
-                    if (overdue) ...[
-                      Text(
-                        '计划时段已过，请确认完成情况，也可以改期或现在补做。',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: AppMetrics.spaceSm),
-                    ],
-                    MissionActionFeedback(
-                      controller: action,
-                      onRetry: () => _submit(action.pending!),
-                      onRefresh: _refreshExecution,
-                      onPauseOther: () => _submit(
-                        widget.missionService.prepareExecution(
-                          detail: action.conflict!,
-                          type: ExecutionEventType.pause,
-                        ),
+                    ),
+                    const SizedBox(width: AppMetrics.spaceSm),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('cancel-mission'),
+                        onPressed: disabled ? null : _requestCancel,
+                        icon: const Icon(Icons.close_rounded),
+                        label: const Text('取消任务', textAlign: TextAlign.center),
                       ),
                     ),
                   ],
                 ),
-                footer: notStarted
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (overdue)
-                            ExecutionReportButton(
-                              service: widget.missionService,
-                              detail: detail,
-                              enabled: !disabled,
-                              onPressed: () => _requestReport(detail),
-                            )
-                          else
-                            FilledButton.icon(
-                              key: const Key('execution-start'),
-                              onPressed:
-                                  disabled ||
-                                      (detail.schedule.fixedStartAt?.isAfter(
-                                            widget.missionService.currentTime,
-                                          ) ??
-                                          false)
-                                  ? null
-                                  : () => _submit(
-                                      action.prepare(ExecutionEventType.start),
-                                    ),
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size.fromHeight(
-                                  AppMetrics.actionMinHeight,
-                                ),
-                                shape: const StadiumBorder(),
-                              ),
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              label: Text(
-                                (detail.schedule.fixedStartAt?.isAfter(
-                                          widget.missionService.currentTime,
-                                        ) ??
-                                        false)
-                                    ? '到点自动开始'
-                                    : '开始任务',
-                              ),
-                            ),
-                          if (showMakeup) ...[
-                            const SizedBox(height: AppMetrics.spaceSm),
-                            MakeupExecutionButton(
-                              service: widget.missionService,
-                              key: ValueKey(
-                                'makeup-${detail.mission.id}-${detail.schedule.id}',
-                              ),
-                              detail: detail,
-                              enabled: !disabled,
-                            ),
-                          ],
-                          const SizedBox(height: AppMetrics.spaceSm),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  key: const Key('edit-mission'),
-                                  onPressed: disabled
-                                      ? null
-                                      : () => _requestEdit(detail),
-                                  icon: const Icon(Icons.edit_outlined),
-                                  label: Text(
-                                    overdue ? '改期 / 修改任务' : '修改任务',
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: AppMetrics.spaceSm),
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  key: const Key('cancel-mission'),
-                                  onPressed: disabled ? null : _requestCancel,
-                                  icon: const Icon(Icons.close_rounded),
-                                  label: const Text(
-                                    '取消任务',
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      )
-                    : auxiliaryAction,
-                isCancelling: _operation == _DetailAction.cancel,
-                cancelError: _cancelError,
-              );
-            },
-          ),
-        ),
-      ),
+              ],
+            )
+          : auxiliaryAction,
+      isCancelling: _operation == _DetailAction.cancel,
+      cancelError: _cancelError,
     );
   }
 }

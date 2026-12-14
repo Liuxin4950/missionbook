@@ -2,7 +2,6 @@ import 'dart:async';
 
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/rules/execution_event_rules.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import 'mission_service.dart';
 
@@ -32,7 +31,7 @@ Map<String, Object?> missionIndexProjection(MissionDetail d, DateTime now) => {
 Map<String, Object?> missionProjection(MissionDetail d, DateTime now) {
   String? short(String? v) =>
       v == null ? null : String.fromCharCodes(v.runes.take(500));
-  final times = calculateExecutionTimes(d.events, now, schedule: d.schedule);
+  final times = d.timesAt(now);
   return {
     ...missionIndexProjection(d, now),
     'title': short(d.mission.title),

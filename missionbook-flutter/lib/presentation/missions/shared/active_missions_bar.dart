@@ -114,9 +114,7 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
                     leading: MissionPhaseIcon(phase: detail.phase),
                     title: Text(detail.mission.title),
                     subtitle: MissionLiveStatus(
-                      phase: detail.phase,
-                      events: detail.events,
-                      schedule: detail.schedule,
+                      detail: detail,
                       clock: widget.clock,
                     ),
                     onTap: () => Navigator.of(sheetContext).pop(detail),
@@ -201,9 +199,7 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
                                         ?.copyWith(fontWeight: FontWeight.w600),
                                   ),
                                   MissionLiveStatus(
-                                    phase: detail.phase,
-                                    events: detail.events,
-                                    schedule: detail.schedule,
+                                    detail: detail,
                                     clock: widget.clock,
                                     maxLines: 1,
                                   ),

@@ -44,21 +44,20 @@ class MissionExecutionPage extends StatefulWidget {
   State<MissionExecutionPage> createState() => _MissionExecutionPageState();
 }
 
+enum _ExecutionRoute { pause, discard, record, details }
+
 class _MissionExecutionPageState
     extends VisibleClockState<MissionExecutionPage> {
   static const _executionRingGap = 40.0;
 
   late final MissionActionController _action;
   StreamSubscription<void>? _changes;
-  bool _report = false;
+  // 报告基于打开时看到的执行事实。只有同一轮的自动 STOP 可以推进这份快照。
+  ({MissionDetail detail, Duration focus})? _draft;
+  bool get _report => _draft != null;
   bool _extend = false;
-  bool _openingReport = false;
-  bool _openingPauseDialog = false;
-  bool _closingReport = false;
-  bool _navigating = false;
-  bool _showingDetails = false;
-  int? _reportSequence;
-  Duration? _reportFocus;
+  String? _pauseForReport;
+  _ExecutionRoute? _route;
   int? _promptedBudget;
   // 默认选中只影响报告草稿，仍需用户明确点击确认才保存 END。
   UserReportedResult _result = UserReportedResult.completed;
@@ -67,39 +66,30 @@ class _MissionExecutionPageState
   String? _inputError;
   final _minutes = TextEditingController(text: '10');
   final _failureReason = TextEditingController();
-  final _evidenceKey = GlobalKey<MissionEvidenceSectionState>();
 
   @override
   void initState() {
     super.initState();
-    _report =
-        widget.openEndConfirm ||
-        widget.detail.phase == MissionPhase.reportPending;
-    _action = MissionActionController(
-      detail: widget.detail,
-      service: widget.service,
-    );
-    if (_report &&
-        (_action.detail.phase == MissionPhase.paused ||
-            _action.detail.phase == MissionPhase.reportPending)) {
-      _reportSequence = _action.detail.lastSequence;
-      _reportFocus = _focusAt(_action.detail);
-    } else {
-      _report = false;
+    final detail = widget.detail;
+    _action = MissionActionController(detail: detail, service: widget.service);
+    if (detail.phase == MissionPhase.reportPending ||
+        (widget.openEndConfirm && detail.phase == MissionPhase.paused)) {
+      _captureReport(detail);
     }
     _action.addListener(_changed);
     _changes = widget.service.changes.listen((_) {
-      if (!_action.busy && _action.pending == null) {
-        unawaited(_refresh(acceptReportSequence: false));
+      if (!_action.locked) {
+        unawaited(_refresh());
       }
     });
   }
 
-  Duration _focusAt(MissionDetail detail) => calculateExecutionTimes(
-    detail.events,
-    widget.clock().toUtc(),
-    schedule: detail.schedule,
-  ).focus;
+  void _captureReport(MissionDetail detail) {
+    final times = detail.timesAt(widget.clock().toUtc());
+    _draft = (detail: detail, focus: times.focus);
+    _extend = false;
+    _inputError = null;
+  }
 
   Widget _choiceChip(
     Key key,
@@ -147,12 +137,12 @@ class _MissionExecutionPageState
   }
 
   Future<void> _requestPause() async {
-    if (_openingPauseDialog ||
+    if (_route != null ||
         !_action.canAct ||
         _action.detail.phase != MissionPhase.running) {
       return;
     }
-    _openingPauseDialog = true;
+    _route = _ExecutionRoute.pause;
     // 固定打开弹窗时的事实快照；其它入口变更后不能悄悄换成新序号提交。
     final detail = _action.detail;
     try {
@@ -166,32 +156,36 @@ class _MissionExecutionPageState
         ),
       );
     } finally {
-      _openingPauseDialog = false;
+      _route = null;
     }
   }
 
   void _showRecord() {
-    if (ModalRoute.of(context)?.isCurrent != true) return;
     if (!mounted ||
-        _navigating ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        _route == _ExecutionRoute.record ||
         _action.detail.phase != MissionPhase.closed) {
       return;
     }
-    _navigating = true;
-    openDetailPane<void>(
-      context,
-      label: '执行记录',
-      replace: DetailPaneReplace.top,
-      builder: (_) => MissionRecordWorkspace(
-        detail: _action.detail,
-        service: widget.service,
-      ),
+    _route = _ExecutionRoute.record;
+    unawaited(
+      openDetailPane<void>(
+        context,
+        label: '执行记录',
+        replace: DetailPaneReplace.top,
+        builder: (_) => MissionRecordWorkspace(
+          detail: _action.detail,
+          service: widget.service,
+        ),
+      ).whenComplete(() {
+        if (mounted) _route = null;
+      }),
     );
   }
 
   Future<void> _viewDetails() async {
-    if (_showingDetails || _action.locked || _report) return;
-    _showingDetails = true;
+    if (_route != null || _action.locked || _report) return;
+    _route = _ExecutionRoute.details;
     try {
       await openDetailPane<void>(
         context,
@@ -201,106 +195,106 @@ class _MissionExecutionPageState
           missionService: widget.service,
         ),
       );
-      if (mounted) await _refresh();
     } finally {
-      _showingDetails = false;
+      _route = null;
     }
+    if (mounted) await _refresh();
   }
 
-  Future<void> _refresh({bool acceptReportSequence = false}) async {
-    final ownPendingEnd = _action.pending?.type == ExecutionEventType.end
-        ? _action.pending?.id
-        : null;
-    if (!await _action.refresh() || !mounted) return;
-    if (_action.detail.phase == MissionPhase.reportPending) {
-      // 自动停止只冻结计时；已有报告草稿保留，STOP 不改变用户的报告意图。
-      _reportSequence = _action.detail.lastSequence;
-      _reportFocus = _focusAt(_action.detail);
-      _report = true;
-      _extend = false;
-      setState(() {});
+  Future<void> _refresh({bool onlyIfStopped = false}) async {
+    final previous = _action.detail;
+    final pending = _action.pending;
+    if (!await _action.refresh(onlyIfStopped: onlyIfStopped) || !mounted) {
       return;
     }
-    if (_action.detail.phase == MissionPhase.closed &&
-        _action.detail.mission.verificationPolicy ==
-            VerificationPolicy.selfReport) {
-      if (!_report || ownPendingEnd == _action.detail.events.last.id) {
-        _showRecord();
-      } else {
-        _action.stale = true;
-        _action.error = '执行记录已变化，任务已结束。本次输入已保留，可以放弃草稿后查看已保存记录。';
-        setState(() {});
+    final detail = _action.detail;
+    final last = detail.events.lastOrNull;
+    if (pending != null && pending.id == last?.id) {
+      _afterCommit(pending);
+      return;
+    }
+    final original = _draft?.detail;
+    if (original != null) {
+      if (original.events.last.id == last?.id &&
+          original.lastSequence == detail.lastSequence) {
+        return;
       }
-    } else if (_report) {
-      if (_action.detail.phase == MissionPhase.paused && acceptReportSequence) {
-        _reportSequence = _action.detail.lastSequence;
-        _reportFocus = _focusAt(_action.detail);
-      } else if (_action.detail.lastSequence != _reportSequence) {
-        // 报告草稿仍保留，但不能用旧报告结束已经恢复的任务。
-        _action.stale = true;
-        _action.error = _action.detail.phase == MissionPhase.running
-            ? '执行记录已变化，任务已继续执行。请取消本次报告后按最新状态操作，输入已保留。'
-            : '执行记录已变化。请取消本次报告后按最新状态操作，当前输入已保留。';
+      if (detail.phase == MissionPhase.reportPending &&
+          detail.events.length == original.events.length + 1 &&
+          detail.events[original.events.length - 1].id ==
+              original.events.last.id) {
+        _beginReport();
+        return;
       }
-      setState(() {});
+      // 外部恢复、结束或撤销后仍保留输入，但旧报告不能结束新的执行。
+      setState(() {
+        _action.stale = true;
+        _action.error = switch (detail.phase) {
+          MissionPhase.running => '执行记录已变化，任务已继续执行。请取消本次报告后按最新状态操作，输入已保留。',
+          MissionPhase.closed || MissionPhase.evidencePending =>
+            '执行记录已变化，任务已结束。本次输入已保留，可以放弃草稿后查看已保存记录。',
+          _ => '执行记录已变化。请取消本次报告后按最新状态操作，当前输入已保留。',
+        };
+      });
+    } else if (detail.phase == MissionPhase.reportPending &&
+        previous.events.lastOrNull?.id != last?.id) {
+      // 对同一 STOP 选择“稍后确认”后，其他任务的变更不应再弹出报告。
+      _beginReport();
+    } else if (_opensRecord(detail)) {
+      _showRecord();
     }
   }
 
-  Future<void> _run(ExecutionCommand command, {bool openReport = false}) async {
+  bool _opensRecord(MissionDetail detail) =>
+      detail.phase == MissionPhase.closed &&
+      detail.mission.verificationPolicy == VerificationPolicy.selfReport;
+
+  Future<void> _run(ExecutionCommand command) async {
     if (_action.busy) return;
-    _openingReport = openReport;
     final succeeded = await _action.execute(command);
     if (!mounted) return;
-    if (!succeeded) {
-      if (_action.stale) {
-        try {
-          final latest = await widget.service.findDetailAndReconcile(
-            missionId: _action.detail.mission.id,
-          );
-          if (mounted && latest?.phase == MissionPhase.reportPending) {
-            await _refresh();
-          }
-        } catch (_) {
-          // 读取失败保留原冲突与输入，继续提供刷新入口。
-        }
-      }
-      return;
+    if (succeeded) {
+      _afterCommit(command);
+    } else if (_action.stale &&
+        _action.conflict == null &&
+        _action.detail.schedule.fixedStartAt != null) {
+      // 调度可能刚刚提交 STOP。只读一次，其他冲突仍需用户手动刷新。
+      await _refresh(onlyIfStopped: true);
     }
-    _inputError = null;
-    _extend = false;
-    if (_action.detail.phase == MissionPhase.closed &&
-        _action.detail.mission.verificationPolicy ==
-            VerificationPolicy.selfReport) {
-      _showRecord();
-    } else if (_action.detail.events.last.type == ExecutionEventType.end) {
-      _report = false;
-    } else if (openReport && _action.detail.phase == MissionPhase.paused) {
-      _beginReport();
-    }
-    setState(() {});
   }
 
-  void _beginReport() {
+  void _afterCommit(ExecutionCommand command) {
+    final detail = _action.detail;
     setState(() {
-      _report = true;
-      _reportSequence = _action.detail.lastSequence;
-      _reportFocus = _focusAt(_action.detail);
+      _inputError = null;
       _extend = false;
+      if (command.type == ExecutionEventType.end) _draft = null;
+      if (detail.phase == MissionPhase.reportPending ||
+          (command.id == _pauseForReport &&
+              detail.phase == MissionPhase.paused)) {
+        _captureReport(detail);
+      }
     });
+    if (_opensRecord(detail)) _showRecord();
   }
+
+  void _beginReport() => setState(() => _captureReport(_action.detail));
 
   Future<void> _openReport() async {
     if (!_action.canAct) return;
     if (_action.detail.phase == MissionPhase.running) {
-      await _run(_action.prepare(ExecutionEventType.pause), openReport: true);
+      final pause = _action.prepare(ExecutionEventType.pause);
+      _pauseForReport = pause.id;
+      await _run(pause);
     } else {
       _beginReport();
     }
   }
 
   Future<void> _leaveReport() async {
-    if (_action.locked || _closingReport) return;
-    _closingReport = true;
+    if (_action.locked || _route == _ExecutionRoute.discard) return;
+    final previous = _route;
+    _route = _ExecutionRoute.discard;
     final hasDraft =
         _result == UserReportedResult.notCompleted ||
         _submitOptionalEvidence ||
@@ -315,10 +309,10 @@ class _MissionExecutionPageState
           cancelText: '继续填写',
           confirmText: '放弃报告',
         );
-    _closingReport = false;
+    _route = previous;
     if (!mounted || !discard) return;
     setState(() {
-      _report = false;
+      _draft = null;
       _result = UserReportedResult.completed;
       _submitOptionalEvidence = false;
       _reasonCategory = null;
@@ -330,24 +324,22 @@ class _MissionExecutionPageState
   }
 
   Future<bool> _mayLeave() async {
-    if (_action.busy || _action.pending != null || _closingReport) return false;
-    if (_action.detail.phase == MissionPhase.closed && !_action.stale) {
-      return true;
-    }
+    if (_action.locked || _route == _ExecutionRoute.discard) return false;
     if (!_report) return true;
     await _leaveReport();
     return mounted && !_report;
   }
 
   void _confirmReport() {
-    if (!_action.canAct || _reportSequence == null) return;
+    final detail = _draft?.detail;
+    if (!_action.canAct || detail == null) return;
     final prepared = widget.service.prepareExecution(
-      detail: _action.detail,
+      detail: detail,
       type: ExecutionEventType.end,
       report: _result,
       submitOptionalEvidence:
           _result == UserReportedResult.completed &&
-              _action.detail.mission.verificationPolicy ==
+              detail.mission.verificationPolicy ==
                   VerificationPolicy.optionalEvidence
           ? _submitOptionalEvidence
           : null,
@@ -358,20 +350,7 @@ class _MissionExecutionPageState
           ? _failureReason.text
           : null,
     );
-    unawaited(
-      _run(
-        ExecutionCommand(
-          id: prepared.id,
-          missionId: prepared.missionId,
-          expectedSequence: _reportSequence!,
-          type: prepared.type,
-          userReportedResult: prepared.userReportedResult,
-          submitOptionalEvidence: prepared.submitOptionalEvidence,
-          userReasonCategory: prepared.userReasonCategory,
-          userReasonText: prepared.userReasonText,
-        ),
-      ),
-    );
+    unawaited(_run(prepared));
   }
 
   @override
@@ -478,11 +457,24 @@ class _MissionExecutionPageState
         (viewport.maxHeight - MediaQuery.viewInsetsOf(context).bottom - 680)
             .clamp(0.0, 120.0);
     final detail = _action.detail;
-    final times = calculateExecutionTimes(
-      detail.events,
-      widget.clock().toUtc(),
-      schedule: detail.schedule,
-    );
+    if (!_report &&
+        (detail.phase == MissionPhase.notStarted ||
+            detail.phase == MissionPhase.cancelled)) {
+      return Scaffold(
+        appBar: const AppTopBar(title: '任务状态已变化'),
+        body: Center(
+          child: FilledButton(
+            onPressed: _viewDetails,
+            child: Text(
+              detail.phase == MissionPhase.cancelled
+                  ? '任务已取消，查看详情'
+                  : '执行已撤销，查看最新排期',
+            ),
+          ),
+        ),
+      );
+    }
+    final times = detail.timesAt(widget.clock().toUtc());
     final original = detail.schedule.plannedDurationMinutes;
     final budget = currentBudget(times, original).inMinutes;
     final theme = Theme.of(context);
@@ -544,7 +536,6 @@ class _MissionExecutionPageState
           ),
           const SizedBox(height: AppMetrics.sectionGap),
           MissionEvidenceSection(
-            key: _evidenceKey,
             detail: detail,
             service: widget.service,
             initiallyExpanded: true,
@@ -588,14 +579,8 @@ class _MissionExecutionPageState
         _promptedBudget != budget;
     final feedback = MissionActionFeedback(
       controller: _action,
-      onRetry: () => _run(_action.pending!, openReport: _openingReport),
       onRefresh: _refresh,
-      onPauseOther: () => _run(
-        widget.service.prepareExecution(
-          detail: _action.conflict!,
-          type: ExecutionEventType.pause,
-        ),
-      ),
+      onSubmit: _run,
     );
     final footer = _report
         ? MissionActionPair(
@@ -623,7 +608,7 @@ class _MissionExecutionPageState
         : MissionActionPair(
             primary: FilledButton.icon(
               key: const Key('execution-toggle'),
-              onPressed: canAct && detail.phase != MissionPhase.reportPending
+              onPressed: canAct
                   ? running
                         ? _requestPause
                         : () => _run(_action.prepare(ExecutionEventType.resume))
@@ -681,7 +666,7 @@ class _MissionExecutionPageState
               children: [
                 const Text('本次专注时长'),
                 Text(
-                  focusDuration(_reportFocus ?? times.focus),
+                  focusDuration(_draft!.focus),
                   style: theme.textTheme.headlineSmall,
                 ),
               ],
@@ -961,7 +946,7 @@ class _MissionExecutionPageState
       ],
     );
     return PopScope<void>(
-      canPop: !_action.busy && !_report,
+      canPop: !_action.locked && !_report,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _report) unawaited(_leaveReport());
       },
@@ -969,7 +954,7 @@ class _MissionExecutionPageState
         key: const Key('mission-execution-page'),
         appBar: AppTopBar(
           title: _report ? '结束报告' : '执行任务',
-          canGoBack: !_action.busy,
+          canGoBack: !_action.locked,
           onBack: _report ? _leaveReport : null,
           actions: [
             if (!_report)

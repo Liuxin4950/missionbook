@@ -90,3 +90,9 @@ MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, sc
 [日周时间表](../../../missionbook-flutter/lib/presentation/missions/all/timetable_layout.dart) 共用时段裁切与重叠分组。固定任务计入已保存的加时，隐藏的固定任务仍可与可见任务冲突。自选任务实际时段仅参与排布。全部任务列表按日期一次分组，周视图先算区间再分配到各日。今天页的来源仍按排期日期查询。
 
 日周时间表、今天日程、实时状态和执行页共用 VisibleClockState 管理前后台与页面可见性。今天日程仅在分钟或时段边界变化时触发时钟重绘，执行页恢复时另外重读业务事实。
+
+### 执行快照与报告
+
+详情页使用最近一次成功读取的 MissionActionController.detail 展示任务和准备命令。刷新期间暂停开始操作，切换任务后旧查询不能替换新快照。执行页的报告保留打开时的任务快照与专注时长，END 从该快照准备。原时间线紧接一个 STOP 时更新确认依据，外部恢复、结束或撤销后保留草稿并要求用户重新核对。同一个 STOP 选择稍后确认后，普通刷新不会重开报告。
+
+MissionDetail.timesAt 首次使用时汇总当前不可变事件列表，此后只按传入时刻更新未结束区间。暂停、固定时段上限、系统时间回拨和 STOP 优先冻结均由 execution_event_rules.dart 处理。任务列表、执行页、记录页、通知及助手共用该计算。

@@ -99,24 +99,29 @@ MissionAttention missionAttention(
       : MissionAttention.none;
 }
 
+int extensionMinutesOf(List<ExecutionEvent> events) => events
+    .where((event) => event.type == ExecutionEventType.extend)
+    .fold<int>(0, (sum, event) => sum + event.grantedDurationMinutes!);
+
 /// 固定日程按墙上时钟结束；暂停不顺延，已保存的加时才顺延。
 DateTime fixedTimeSlotEnd(
   DateTime fixedStartAt,
   int plannedDurationMinutes,
-  List<ExecutionEvent> events,
-) {
-  final extra = events
-      .where((event) => event.type == ExecutionEventType.extend)
-      .fold<int>(0, (sum, event) => sum + event.grantedDurationMinutes!);
-  return fixedStartAt.add(Duration(minutes: plannedDurationMinutes + extra));
-}
+  int extensionMinutes,
+) => fixedStartAt.add(
+  Duration(minutes: plannedDurationMinutes + extensionMinutes),
+);
 
 extension FixedScheduleWindow on ScheduledMission {
   DateTime? get fixedEnd {
     final start = schedule.fixedStartAt;
     return start == null
         ? null
-        : fixedTimeSlotEnd(start, schedule.plannedDurationMinutes, events);
+        : fixedTimeSlotEnd(
+            start,
+            schedule.plannedDurationMinutes,
+            extensionMinutesOf(events),
+          );
   }
 }
 
@@ -138,7 +143,7 @@ DateTime? scheduledExecutionEnd(
   return fixedTimeSlotEnd(
     schedule.fixedStartAt!,
     schedule.plannedDurationMinutes,
-    events,
+    extensionMinutesOf(events),
   );
 }
 

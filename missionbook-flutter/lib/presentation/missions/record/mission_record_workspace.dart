@@ -172,11 +172,7 @@ class _MissionRecordWorkspaceState extends State<MissionRecordWorkspace>
     final lastEventAt = detail.events.isEmpty
         ? (detail.schedule.fixedStartAt ?? detail.schedule.changedAt)
         : detail.events.last.occurredAt;
-    final times = calculateExecutionTimes(
-      detail.events,
-      lastEventAt,
-      schedule: detail.schedule,
-    );
+    final times = detail.timesAt(lastEventAt);
     // “用户报告：已完成”只看 END 的自报结果；判定口径统一走 MissionDetail。
     final completed = detail.endReportedCompleted;
     // 实际超时 = max(Focus − 原计划, 0)，由领域时间规则统一计算，页面只展示。

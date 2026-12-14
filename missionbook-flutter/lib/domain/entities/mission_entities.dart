@@ -502,6 +502,9 @@ class MissionDetail implements ScheduledMission {
   // 没有事件时为0；开始命令用它检查页面是否过期，仓储再分配新序号1。
   int get lastSequence => events.isEmpty ? 0 : events.last.sequence;
 
+  /// 由本次查询的排期和事件派生，当快照被替换时一并释放。
+  late final ExecutionTimes Function(DateTime) timesAt = executionTimeAt(events, schedule);
+
   /// 用户报告“已完成”的那条 END 事件；没有报告完成时为 null。
   ///
   /// 每个任务最多一条 END（时间线核心保证），所以找到的第一条就是唯一一条。

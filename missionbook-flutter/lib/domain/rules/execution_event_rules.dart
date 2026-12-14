@@ -381,8 +381,17 @@ ExecutionTimes calculateExecutionTimes(
   DateTime now, {
   MissionScheduleRevision? schedule,
 }) {
+  return executionTimeAt(events, schedule)(now);
+}
+
+/// 从不可变快照汇总已结束的暂停区间。时钟每秒只更新最后一段，
+/// 重新加载事件后由新快照生成新的计时函数。
+ExecutionTimes Function(DateTime) executionTimeAt(
+  List<ExecutionEvent> events,
+  MissionScheduleRevision? schedule,
+) {
   if (events.isEmpty) {
-    return const ExecutionTimes(
+    return (_) => const ExecutionTimes(
       focus: Duration.zero,
       paused: Duration.zero,
       elapsed: Duration.zero,
@@ -391,57 +400,65 @@ ExecutionTimes calculateExecutionTimes(
       clockBehind: false,
     );
   }
+  final last = events.last.occurredAt;
   final stopped = events
       .where((event) => event.type == ExecutionEventType.stop)
       .firstOrNull;
-  final ended = stopped != null || events.last.type == ExecutionEventType.end;
-  final behind = !ended && now.isBefore(events.last.occurredAt);
-  var bound = ended
-      ? (stopped ?? events.last).occurredAt
-      : (behind ? events.last.occurredAt : now);
+  final frozen =
+      stopped?.occurredAt ??
+      (events.last.type == ExecutionEventType.end ? last : null);
   final fixed =
       schedule?.timePolicy == TimePolicy.fixed &&
       events.first.type == ExecutionEventType.start;
   final start = fixed ? schedule!.fixedStartAt! : events.first.occurredAt;
-  if (fixed) {
-    final end = fixedTimeSlotEnd(
-      start,
-      schedule!.plannedDurationMinutes,
-      events,
-    );
-    if (bound.isAfter(end)) bound = end;
-    if (bound.isBefore(start)) bound = start;
+  final extra = extensionMinutesOf(events);
+  final end = fixed
+      ? fixedTimeSlotEnd(start, schedule!.plannedDurationMinutes, extra)
+      : null;
+
+  DateTime bounded(DateTime time) {
+    if (end == null) return time;
+    if (time.isBefore(start)) return start;
+    return time.isAfter(end) ? end : time;
   }
+
+  // 未结束时，系统时间回拨也不能早于最后一条已保存的事件。
+  final through = bounded(frozen ?? last);
   var paused = Duration.zero;
   DateTime? pauseAt;
-  final extension = events
-      .where((event) => event.type == ExecutionEventType.extend)
-      .fold<int>(0, (sum, event) => sum + event.grantedDurationMinutes!);
-  var pauseCount = 0;
+  var count = 0;
   for (final event in events) {
-    if (event.occurredAt.isAfter(bound)) break;
-    // 这里汇总暂停区间和额度，不重新决定动作是否合法或另建状态机。
-    if (event.type == ExecutionEventType.pause) {
-      pauseAt = event.occurredAt;
-      pauseCount++;
-    } else if ((event.type == ExecutionEventType.resume ||
-            event.type == ExecutionEventType.end ||
-            event.type == ExecutionEventType.stop) &&
-        pauseAt != null) {
-      paused += event.occurredAt.difference(pauseAt);
-      pauseAt = null;
+    if (event.occurredAt.isAfter(through)) break;
+    switch (event.type) {
+      case ExecutionEventType.pause:
+        pauseAt = event.occurredAt;
+        count++;
+      case ExecutionEventType.resume ||
+          ExecutionEventType.end ||
+          ExecutionEventType.stop:
+        if (pauseAt != null) paused += event.occurredAt.difference(pauseAt);
+        pauseAt = null;
+      case ExecutionEventType.start || ExecutionEventType.extend:
+        break;
     }
   }
-  if (pauseAt != null) paused += bound.difference(pauseAt);
-  final elapsed = bound.difference(start);
-  return ExecutionTimes(
-    focus: elapsed - paused,
-    paused: paused,
-    elapsed: elapsed,
-    extensionMinutes: extension,
-    pauseCount: pauseCount,
-    clockBehind: behind,
-  );
+  final openPause = pauseAt;
+  return (now) {
+    final behind = frozen == null && now.isBefore(last);
+    final bound = frozen == null && !behind ? bounded(now) : through;
+    final elapsed = bound.difference(start);
+    final totalPaused = openPause == null
+        ? paused
+        : paused + bound.difference(openPause);
+    return ExecutionTimes(
+      focus: elapsed - totalPaused,
+      paused: totalPaused,
+      elapsed: elapsed,
+      extensionMinutes: extra,
+      pauseCount: count,
+      clockBehind: behind,
+    );
+  };
 }
 
 /// Current Budget（当前预算）= 原计划时长 + 已增加额度。

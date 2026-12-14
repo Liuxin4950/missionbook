@@ -451,9 +451,7 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
                       ),
                       if (detail.events.isNotEmpty)
                         MissionLiveStatus(
-                          phase: detail.phase,
-                          events: detail.events,
-                          schedule: detail.schedule,
+                          detail: detail,
                           includePhase: false,
                         ),
                     ],

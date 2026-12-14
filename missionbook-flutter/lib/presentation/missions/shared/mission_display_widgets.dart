@@ -5,7 +5,6 @@ import '../../../application/missions/mission_service.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
-import '../../../domain/rules/execution_event_rules.dart';
 import '../../../domain/rules/mission_misc_rules.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_sheets.dart';
@@ -261,17 +260,13 @@ class _MissionRetryButtonState extends State<MissionRetryButton> {
 class MissionLiveStatus extends StatefulWidget {
   const MissionLiveStatus({
     super.key,
-    required this.phase,
-    required this.events,
-    this.schedule,
+    required this.detail,
     this.includePhase = true,
     this.includeFocusLabel = true,
     this.clock = DateTime.now,
     this.maxLines,
   });
-  final MissionPhase phase;
-  final List<ExecutionEvent> events;
-  final MissionScheduleRevision? schedule;
+  final MissionDetail detail;
   final bool includePhase;
 
   /// 紧凑日程省略可视前缀，时长仍取自同一执行事件计算。
@@ -286,17 +281,13 @@ class _MissionLiveStatusState extends VisibleClockState<MissionLiveStatus> {
   @override
   Duration get interval => const Duration(seconds: 1);
   @override
-  bool get ticking => widget.phase == MissionPhase.running;
+  bool get ticking => widget.detail.phase == MissionPhase.running;
 
   @override
   Widget build(BuildContext context) {
-    final times = calculateExecutionTimes(
-      widget.events,
-      widget.clock().toUtc(),
-      schedule: widget.schedule,
-    );
+    final times = widget.detail.timesAt(widget.clock().toUtc());
     return Text(
-      '${widget.includePhase ? '${phaseLabel(widget.phase)} · ' : ''}'
+      '${widget.includePhase ? '${phaseLabel(widget.detail.phase)} · ' : ''}'
       '${widget.includeFocusLabel ? '专注 ' : ''}'
       '${focusDuration(times.focus)}${times.clockBehind ? ' · 请校时' : ''}',
       style: Theme.of(context).textTheme.bodySmall,
@@ -338,22 +329,34 @@ class MissionActionController extends ChangeNotifier {
     reason: reason,
   );
 
-  Future<bool> execute(ExecutionCommand command) async {
+  Future<bool> execute(ExecutionCommand command) => _run(command);
+  Future<bool> refresh({bool onlyIfStopped = false}) =>
+      _run(null, onlyIfStopped: onlyIfStopped);
+
+  /// 提交和刷新共用一次重读。写入结果未确认时保留原命令，不能换编号重试。
+  Future<bool> _run(
+    ExecutionCommand? command, {
+    bool onlyIfStopped = false,
+  }) async {
     if (busy) return false;
-    pending = command;
     busy = true;
-    error = null;
-    conflict = null;
+    pending = command ?? pending;
+    if (!onlyIfStopped) {
+      error = null;
+      conflict = null;
+    }
     _changed();
     try {
-      await service.execute(command);
-      // 当前操作页自己重读。服务的广播还会让其他页面各自查询所需的数据；
-      // 两者共用数据库事实，不是把本页的 detail 直接复制给其他页面。
+      if (command != null) await service.execute(command);
       final latest = await service.findDetailAndReconcile(
         missionId: detail.mission.id,
       );
+      if (onlyIfStopped && latest?.phase != MissionPhase.reportPending) {
+        return false;
+      }
       if (latest == null) throw const ExecutionConflict('任务不存在，请返回列表');
       detail = latest;
+      error = null;
       pending = null;
       stale = false;
       return true;
@@ -361,49 +364,32 @@ class MissionActionController extends ChangeNotifier {
       pending = null;
       stale = true;
       error = failure.message;
-      try {
-        final active = await service.reader.findActive();
-        for (final other in active) {
-          if (other.mission.id != detail.mission.id &&
-              other.phase == MissionPhase.running) {
-            conflict = other;
-            break;
-          }
+      if (command?.type == ExecutionEventType.start ||
+          command?.type == ExecutionEventType.resume) {
+        try {
+          final active = await service.reader.findActive();
+          conflict = active
+              .where(
+                (other) =>
+                    other.mission.id != detail.mission.id &&
+                    other.phase == MissionPhase.running,
+              )
+              .firstOrNull;
+        } catch (_) {
+          // 查不到冲突任务仍展示原来的错误。
         }
-      } catch (_) {
-        // 附加查询失败不覆盖原来的动作冲突。
       }
-    } on ArgumentError catch (failure) {
-      pending = null;
-      error = '${failure.message}';
     } catch (failure, stack) {
-      debugPrint('执行动作失败：$failure\n$stack');
-      // 可能已提交但响应丢失。保留原编号，重试不会再延长一次或重复结束。
-      error = '保存未确认，请重试原操作，或重新读取状态；输入已保留。';
-    } finally {
-      busy = false;
-      _changed();
-    }
-    return false;
-  }
-
-  Future<bool> refresh() async {
-    if (busy) return false;
-    busy = true;
-    _changed();
-    try {
-      final latest = await service.findDetailAndReconcile(
-        missionId: detail.mission.id,
-      );
-      if (latest == null) throw StateError('任务不存在');
-      detail = latest;
-      pending = null;
-      stale = false;
-      conflict = null;
-      error = null;
-      return true;
-    } catch (_) {
-      error = '读取最新状态失败，请重试';
+      if (onlyIfStopped) return false;
+      if (command == null) {
+        error = '读取最新状态失败，请重试';
+      } else if (failure is ArgumentError) {
+        pending = null;
+        error = '${failure.message}';
+      } else {
+        debugPrint('执行动作失败：$failure\n$stack');
+        error = '保存未确认，请重试原操作，或重新读取状态；输入已保留。';
+      }
     } finally {
       busy = false;
       _changed();

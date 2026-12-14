@@ -18,7 +18,6 @@ import '../widgets/usage_chart.dart';
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/goal_entities.dart';
 import '../../domain/entities/mission_entities.dart';
-import '../../domain/rules/execution_event_rules.dart';
 import '../goals/detail/goal_detail_page.dart';
 import '../missions/record/mission_record_workspace.dart';
 import '../today/today_page.dart';
@@ -66,11 +65,7 @@ int activityFocusMinutes(MissionDetail mission) {
       .where((event) => event.type == ExecutionEventType.end)
       .lastOrNull;
   if (end == null) return 0;
-  return calculateExecutionTimes(
-    mission.events,
-    end.occurredAt,
-    schedule: mission.schedule,
-  ).focus.inMinutes;
+  return mission.timesAt(end.occurredAt).focus.inMinutes;
 }
 
 /// 个人页读取本机资料与真实记录；权限、提醒和备份集中到右上角设置。

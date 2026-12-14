@@ -1,5 +1,4 @@
 import '../../domain/entities/execution_entities.dart';
-import '../../domain/rules/execution_event_rules.dart';
 import '../memory/memory_context.dart';
 import '../missions/mission_service.dart';
 
@@ -62,11 +61,7 @@ class UserPlanningProfileBuilder {
         notCompleted++;
       }
 
-      final times = calculateExecutionTimes(
-        detail.events,
-        now,
-        schedule: detail.schedule,
-      );
+      final times = detail.timesAt(now);
       final focusMinutes = times.focus.inMinutes;
       totalFocusMinutes += focusMinutes;
 

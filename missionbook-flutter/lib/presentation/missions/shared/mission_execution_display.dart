@@ -180,14 +180,12 @@ class MissionActionFeedback extends StatelessWidget {
   const MissionActionFeedback({
     super.key,
     required this.controller,
-    required this.onRetry,
     required this.onRefresh,
-    this.onPauseOther,
+    required this.onSubmit,
   });
   final MissionActionController controller;
-  final VoidCallback onRetry;
   final VoidCallback onRefresh;
-  final VoidCallback? onPauseOther;
+  final ValueChanged<ExecutionCommand> onSubmit;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -206,10 +204,10 @@ class MissionActionFeedback extends StatelessWidget {
           spacing: AppMetrics.spaceSm,
           runSpacing: AppMetrics.spaceSm,
           children: [
-            if (controller.pending != null)
+            if (controller.pending case final pending?)
               FilledButton(
                 key: const Key('execution-retry'),
-                onPressed: controller.busy ? null : onRetry,
+                onPressed: controller.busy ? null : () => onSubmit(pending),
                 child: const Text('重试原操作'),
               ),
             TextButton(
@@ -222,7 +220,19 @@ class MissionActionFeedback extends StatelessWidget {
       if (controller.conflict != null) ...[
         Text('正在执行：${controller.conflict!.mission.title}'),
         OutlinedButton(
-          onPressed: controller.busy ? null : onPauseOther,
+          onPressed: controller.busy
+              ? null
+              : () {
+                  final other = controller.conflict;
+                  if (other != null) {
+                    onSubmit(
+                      controller.service.prepareExecution(
+                        detail: other,
+                        type: ExecutionEventType.pause,
+                      ),
+                    );
+                  }
+                },
           child: const Text('先暂停此任务'),
         ),
       ],

@@ -750,9 +750,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
               ),
               if (detail.phase.opensExecution)
                 MissionLiveStatus(
-                  phase: detail.phase,
-                  events: detail.events,
-                  schedule: detail.schedule,
+                  detail: detail,
                   includePhase: false,
                   clock: widget.clock,
                 ),

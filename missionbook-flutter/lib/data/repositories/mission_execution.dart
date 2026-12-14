@@ -325,7 +325,7 @@ mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
         final end = fixedTimeSlotEnd(
           start,
           detail.schedule.plannedDurationMinutes,
-          const [],
+          0,
         );
         if (checkedAt.isBefore(start)) {
           throw const ExecutionConflict('计划任务尚未到开始时间，可以先修改排期');

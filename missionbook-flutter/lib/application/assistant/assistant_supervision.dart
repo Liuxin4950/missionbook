@@ -119,7 +119,7 @@ class AssistantSupervision {
           ? fixedTimeSlotEnd(
               item.schedule.fixedStartAt ?? startedAt,
               item.schedule.plannedDurationMinutes,
-              item.events,
+              extensionMinutesOf(item.events),
             )
           : startedAt.add(
               Duration(minutes: item.schedule.plannedDurationMinutes),

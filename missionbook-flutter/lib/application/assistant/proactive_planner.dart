@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/proactive_inbox.dart';
-import '../../domain/rules/execution_event_rules.dart';
 import '../goals/goal_service.dart';
 import '../missions/mission_service.dart';
 import 'assistant_planning_scope.dart';
@@ -96,11 +95,7 @@ class ProactivePlanner {
       throw const ProactiveGenerationException('关联任务已删除，无法生成主动建议');
     }
     final mission = await _unifiedReader.getMission(mission: item.missionId);
-    final times = calculateExecutionTimes(
-      detail.events,
-      _clock().toUtc(),
-      schedule: detail.schedule,
-    );
+    final times = detail.timesAt(_clock().toUtc());
     final endEvent = detail.events
         .where((event) => event.type == ExecutionEventType.end)
         .lastOrNull;
