@@ -169,7 +169,9 @@ mixin _MissionCommands on _MissionStore {
     // 页面展示的是旧快照；在同一写事务内重读，再决定是否修改。
     await database.transaction(() async {
       await _acquireWrite(missionId);
-      final fingerprint = cancellationFingerprint(missionId);
+      final fingerprint = operationId == null
+          ? null
+          : cancellationFingerprint(missionId);
       if (operationId != null) {
         final receipt = await findOperationReceipt(operationId);
         if (receipt != null) {
@@ -181,53 +183,50 @@ mixin _MissionCommands on _MissionStore {
           return;
         }
       }
-      Future<void> recordReceipt() => _writeOperationReceipt(
+      final row = await database
+          .customSelect(
+            'SELECT cancelled_at, updated_at, EXISTS(SELECT 1 FROM execution_events '
+            'WHERE mission_id = missions.id) AS started FROM missions WHERE id = ?',
+            variables: [Variable.withString(missionId)],
+          )
+          .getSingleOrNull();
+      if (row == null) throw StateError('任务不存在，无法取消');
+      if (row.readNullable<int>('cancelled_at') == null) {
+        if (row.read<bool>('started')) {
+          throw const ExecutionConflict('任务已经开始，请通过结束报告选择未完成');
+        }
+        await _cancelPending(
+          [missionId],
+          sync: syncedCancellation == null
+              ? null
+              : (at: syncedCancellation, updated: row.read<int>('updated_at')),
+        );
+      }
+      await _writeOperationReceipt(
         operationId: operationId,
         missionId: missionId,
         fingerprint: fingerprint,
         kind: 'cancelMission',
       );
-      final missions = database.missions;
-      final query = database.select(missions);
-      query.where((table) => table.id.equals(missionId));
-      final row = await query.getSingleOrNull();
-      if (row == null) {
-        throw StateError('任务不存在，无法取消');
-      }
-      // 重复请求不覆盖第一次取消的时间，也不更新 updatedAt。
-      if (row.cancelledAt != null) {
-        await recordReceipt();
-        return;
-      }
-      final events =
-          await (database.select(database.executionEvents)
-                ..where((table) => table.missionId.equals(missionId))
-                ..limit(1))
-              .get();
-      if (events.isNotEmpty) {
-        throw const ExecutionConflict('任务已经开始，请通过结束报告选择未完成');
-      }
-      final now = _now().millisecondsSinceEpoch;
-      final update = database.update(missions);
-      update.where(
-        (table) => table.id.equals(missionId) & table.cancelledAt.isNull(),
-      );
-      // 普通 Companion 只写这两个字段；标题、排期历史和方案保持原样。
-      final changed = await update.write(
-        MissionsCompanion(
-          cancelledAt: Value(syncedCancellation?.millisecondsSinceEpoch ?? now),
-          updatedAt: Value(
-            syncedCancellation != null && row.updatedAt > now
-                ? row.updatedAt
-                : now,
-          ),
-        ),
-      );
-      if (changed != 1) {
-        throw StateError('任务状态已变化，请刷新后重试');
-      }
-      await recordReceipt();
     });
+  }
+
+  /// 调用方已在写锁内确认未开始。同步保留来源取消时间和较新的本机版本。
+  Future<void> _cancelPending(
+    List<String> ids, {
+    ({DateTime at, int updated})? sync,
+  }) async {
+    final now = _now().millisecondsSinceEpoch;
+    final update = MissionsCompanion(
+      cancelledAt: Value(sync?.at.millisecondsSinceEpoch ?? now),
+      updatedAt: Value(sync != null && sync.updated > now ? sync.updated : now),
+    );
+    for (final page in _pages(ids)) {
+      final changed = await (database.update(
+        database.missions,
+      )..where((t) => t.id.isIn(page) & t.cancelledAt.isNull())).write(update);
+      if (changed != page.length) throw StateError('任务状态已变化，请刷新后重试');
+    }
   }
 
   @override

@@ -23,39 +23,37 @@ class MissionService {
   Future<Map<String, Object?>> applyMaintenance(
     MissionMaintenanceProposal proposal, {
     String? operationId,
-  }) async {
-    final result = await attachments.synchronized(() async {
-      final keys = <String>{};
-      if (proposal.action == MissionMaintenanceAction.delete) {
-        for (final d in proposal.items) {
-          keys.addAll(
-            d.evidence.map((e) => e.attachmentStorageKey).whereType<String>(),
-          );
-          for (final archive in await _repository.executionArchives(
-            d.mission.id,
-          )) {
-            for (final raw in archive['evidence_records'] as List) {
-              final key = (raw as Map)['attachment_storage_key'];
-              if (key is String) keys.add(key);
-            }
-          }
-        }
-      }
-      final result = await _repository.applyMaintenance(
-        proposal,
-        operationId ?? uuid.v4(),
-      );
-      try {
-        await attachments.removeDeletedReferences(keys);
-      } catch (_) {
-        // 数据库已经提交，不把文件清理失败误报为删除失败；下次启动继续清理。
-        return {...result, 'attachmentCleanupPending': true};
-      }
-      return result;
-    });
-    _notify();
-    return result;
+  }) => _commitMaintenance(
+    () => _repository.applyMaintenance(proposal, operationId ?? uuid.v4()),
+  );
+
+  Future<bool> undoPlan(
+    String planId,
+    String fingerprint,
+    List<String> ids,
+    PlanUndo Function(Map<String, MissionDetail> current) prepare,
+  ) async {
+    final result = await _commitMaintenance(
+      () =>
+          _repository.undoPlan('undo-plan:$planId', fingerprint, ids, prepare),
+    );
+    return result['partial'] == true;
   }
+
+  Future<Map<String, Object?>> _commitMaintenance(
+    Future<MaintenanceCommit> Function() commit,
+  ) => attachments.synchronized(() async {
+    final change = await commit();
+    if (change.replayed) return change.result;
+    _notify();
+    try {
+      await attachments.removeDeletedReferences(change.attachmentKeys);
+    } catch (_) {
+      // 数据库已提交，遗留文件由启动清理回收。
+      return {...change.result, 'attachmentCleanupPending': true};
+    }
+    return change.result;
+  });
 
   MissionService(
     this._repository, {

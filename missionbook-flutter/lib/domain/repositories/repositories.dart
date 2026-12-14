@@ -4,6 +4,20 @@ import '../entities/goal_entities.dart';
 import '../entities/mission_entities.dart';
 import '../entities/record_entities.dart';
 
+/// 只在任务事务内生成，重放回执不会再次产生附件清理或刷新。
+typedef MaintenanceCommit = ({
+  Map<String, Object?> result,
+  Set<String> attachmentKeys,
+  bool replayed,
+});
+
+typedef PlanUndo = ({
+  List<MissionDetail> remove,
+  Map<MissionDetail, MissionEditInput> edits,
+  List<MissionCreation> restore,
+  bool partial,
+});
+
 /// 本机应用使用日志的只读聚合入口；原始明细不进入业务数据库。
 abstract interface class AppUsageRepository {
   bool get supported;
@@ -285,7 +299,14 @@ abstract interface class MissionRepository
     DateTime? evidenceDeadlineAt,
   });
 
-  Future<Map<String, Object?>> applyMaintenance(
+  Future<MaintenanceCommit> undoPlan(
+    String operationId,
+    String fingerprint,
+    List<String> ids,
+    PlanUndo Function(Map<String, MissionDetail> current) prepare,
+  );
+
+  Future<MaintenanceCommit> applyMaintenance(
     MissionMaintenanceProposal proposal,
     String operationId,
   );

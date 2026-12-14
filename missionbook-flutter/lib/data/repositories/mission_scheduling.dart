@@ -128,12 +128,12 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
               throw const MissionEditConflict('跳过的任务已变化，请重新核对计划');
             }
           }
+          await _cancelPending(skips);
         }
         for (final item in plan.items) {
+          if (item.isSkip) continue;
           final creation = item.creation;
-          if (item.isSkip) {
-            await cancel(item.original!.mission.id);
-          } else if (creation != null) {
+          if (creation != null) {
             // 复用创建和编辑的业务校验；嵌套事务处于本次外层事务中。
             await create(creation);
           } else {

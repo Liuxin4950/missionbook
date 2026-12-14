@@ -289,7 +289,13 @@ class _AssistantOperations {
         callId,
         sessionId: sessionId,
       );
-      output = result.output;
+      output = result.blocked
+          ? ToolOutput.failure(
+              'plan_blocked',
+              '排期冲突，整份计划未保存',
+              details: jsonDecode(result.output.text) as Map<String, Object?>,
+            )
+          : result.output;
     } on ToolRejected catch (error) {
       operation
         ..error = error.code

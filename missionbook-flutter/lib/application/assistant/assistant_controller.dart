@@ -1446,132 +1446,116 @@ class AssistantController extends ChangeNotifier {
       for (final change in changes)
         if (change.row['missionId'] case final String id) id,
     };
-    final current = {
-      for (final d in await _missions.reader.findDetailsByIds(ids.toList()))
-        d.mission.id: d,
-    };
-    // 旧回执没有指纹，仍按原规则核对执行与取消状态。
-    bool unchanged(MissionDetail d) =>
-        d.events.isEmpty &&
-        (expected == null || expected[d.mission.id] == d.planFingerprint);
-    bool removable(MissionDetail d) =>
-        unchanged(d) && d.mission.cancelledAt == null;
+    final planId = (receipt['planId'] ?? inboxId).toString();
+    final partial = await _missions.undoPlan(
+      planId,
+      missionDigest(receipt),
+      ids.toList(),
+      (current) {
+        // 旧回执没有指纹，仍按原规则核对执行与取消状态。
+        bool unchanged(MissionDetail d) =>
+            d.events.isEmpty &&
+            (expected == null || expected[d.mission.id] == d.planFingerprint);
+        bool removable(MissionDetail d) =>
+            unchanged(d) && d.mission.cancelledAt == null;
 
-    var partial = false;
-    final deleteIds = <String>[];
-    for (final id in created) {
-      final detail = current[id];
-      if (detail == null) continue;
-      if (removable(detail)) {
-        deleteIds.add(id);
-      } else {
-        partial = true;
-      }
-    }
-    if (deleteIds.isNotEmpty) {
-      final proposal = await _missions.reader.prepareMaintenance(
-        action: MissionMaintenanceAction.delete,
-        ids: deleteIds,
-      );
-      if (!proposal.items.every(removable)) {
-        return '排期已变化，请重新核对后撤销';
-      }
-      await _missions.applyMaintenance(proposal);
-    }
-    final restorations = <MissionCreation>[];
-    for (final (:row, :skipped) in changes) {
-      final id = row['missionId'] as String?;
-      final detail = current[id];
-      if (id == null ||
-          (detail == null
-              ? !skipped || expected != null
-              : !unchanged(detail) ||
-                    (detail.mission.cancelledAt != null) != skipped)) {
-        partial = true;
-        continue;
-      }
-      final policy = row['timePolicy'] == TimePolicy.fixed.name
-          ? TimePolicy.fixed
-          : TimePolicy.flexible;
-      final start = DateTime.tryParse(row['fixedStartAt'] as String? ?? '');
-      final title = row['title'] as String? ?? detail?.mission.title ?? '已恢复任务';
-      final objective =
-          row['objective'] as String? ?? detail?.executionPlan.objective;
-      final date =
-          row['scheduledDate'] as String? ??
-          detail?.schedule.scheduledDate ??
-          _sessions._today();
-      final minutes =
-          row['plannedMinutes'] as int? ??
-          detail?.schedule.plannedDurationMinutes ??
-          30;
-      final steps = (row['steps'] as List?)?.cast<String>();
-      final notes = row['notes'] as String?;
-      if (!skipped) {
-        await _missions.edit(
-          original: detail!,
-          input: MissionEditInput(
+        var partial = false;
+        final remove = <MissionDetail>[];
+        for (final id in created) {
+          final detail = current[id];
+          if (detail == null) continue;
+          if (removable(detail)) {
+            remove.add(detail);
+          } else {
+            partial = true;
+          }
+        }
+        final edits = <MissionDetail, MissionEditInput>{};
+        final restorations = <MissionCreation>[];
+        for (final (:row, :skipped) in changes) {
+          final id = row['missionId'] as String?;
+          final detail = current[id];
+          if (id == null ||
+              (detail == null
+                  ? !skipped || expected != null
+                  : !unchanged(detail) ||
+                        (detail.mission.cancelledAt != null) != skipped)) {
+            partial = true;
+            continue;
+          }
+          final policy = row['timePolicy'] == TimePolicy.fixed.name
+              ? TimePolicy.fixed
+              : TimePolicy.flexible;
+          final start = DateTime.tryParse(row['fixedStartAt'] as String? ?? '');
+          final title =
+              row['title'] as String? ?? detail?.mission.title ?? '已恢复任务';
+          final objective =
+              row['objective'] as String? ?? detail?.executionPlan.objective;
+          final date =
+              row['scheduledDate'] as String? ??
+              detail?.schedule.scheduledDate ??
+              _sessions._today();
+          final minutes =
+              row['plannedMinutes'] as int? ??
+              detail?.schedule.plannedDurationMinutes ??
+              30;
+          final steps = (row['steps'] as List?)?.cast<String>();
+          final notes = row['notes'] as String?;
+          if (!skipped) {
+            edits[detail!] = MissionEditInput(
+              title: title,
+              objective: objective!,
+              scheduledDate: date,
+              plannedDurationMinutes: minutes,
+              timePolicy: policy,
+              fixedStartAt: start,
+              content: ExecutionPlanContent(
+                steps: steps ?? detail.executionPlan.steps,
+                notes: notes,
+              ),
+            );
+            continue;
+          }
+          final verifyName = row['verificationPolicy'] as String?;
+          final verificationPolicy = VerificationPolicy.values.firstWhere(
+            (v) => v.name == verifyName,
+            orElse: () => VerificationPolicy.selfReport,
+          );
+          final deadlineStr = row['evidenceDeadlineAt'] as String?;
+          final creation = _missions.prepareCreation(
+            requestId: 'undo-plan:$planId:$id',
             title: title,
-            objective: objective!,
             scheduledDate: date,
+            timeZone: row['timeZone'] as String? ?? planningTimeZone,
             plannedDurationMinutes: minutes,
             timePolicy: policy,
             fixedStartAt: start,
-            content: ExecutionPlanContent(
-              steps: steps ?? detail.executionPlan.steps,
-              notes: notes,
+            objective: objective,
+            steps: steps,
+            notes: notes,
+            verificationPolicy: verificationPolicy,
+            verificationCriteria: row['verificationCriteria'] as String?,
+            evidenceDeadlineAt: deadlineStr == null
+                ? null
+                : DateTime.tryParse(deadlineStr),
+            ownership: MissionOwnership(
+              goalId: row['goalId'] as String?,
+              goalNodeId: row['goalNodeId'] as String?,
             ),
-          ),
+            description: row['description'] as String?,
+            location: row['location'] as String?,
+            why: row['why'] as String?,
+          );
+          restorations.add(creation);
+        }
+        return (
+          remove: remove,
+          edits: edits,
+          restore: restorations,
+          partial: partial,
         );
-        continue;
-      }
-      final verifyName = row['verificationPolicy'] as String?;
-      final verificationPolicy = VerificationPolicy.values.firstWhere(
-        (v) => v.name == verifyName,
-        orElse: () => VerificationPolicy.selfReport,
-      );
-      final deadlineStr = row['evidenceDeadlineAt'] as String?;
-      final creation = _missions.prepareCreation(
-        requestId: 'undo-plan:${receipt['planId'] ?? inboxId}:$id',
-        title: title,
-        scheduledDate: date,
-        timeZone: row['timeZone'] as String? ?? planningTimeZone,
-        plannedDurationMinutes: minutes,
-        timePolicy: policy,
-        fixedStartAt: start,
-        objective: objective,
-        steps: steps,
-        notes: notes,
-        verificationPolicy: verificationPolicy,
-        verificationCriteria: row['verificationCriteria'] as String?,
-        evidenceDeadlineAt: deadlineStr == null
-            ? null
-            : DateTime.tryParse(deadlineStr),
-        ownership: MissionOwnership(
-          goalId: row['goalId'] as String?,
-          goalNodeId: row['goalNodeId'] as String?,
-        ),
-        description: row['description'] as String?,
-        location: row['location'] as String?,
-        why: row['why'] as String?,
-      );
-      restorations.add(creation);
-    }
-    final existing = {
-      if (restorations.isNotEmpty)
-        for (final saved in await _missions.reader.findDetailsByIds([
-          for (final r in restorations) r.mission.id,
-        ]))
-          saved.mission.id: saved,
-    };
-    for (final creation in restorations) {
-      final restored = existing[creation.mission.id];
-      if (restored == null) {
-        await _missions.createPrepared(creation);
-      } else if (!restored.matchesCreation(creation)) {
-        partial = true;
-      }
-    }
+      },
+    );
     if (!item.isTerminal) {
       try {
         await store.consume(inboxId, now: _nowMs());

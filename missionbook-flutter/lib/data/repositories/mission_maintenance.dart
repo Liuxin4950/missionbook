@@ -3,7 +3,7 @@ part of 'drift_mission_repository.dart';
 typedef _MissionSnapshot = Map<String, List<Map<String, Object?>>>;
 
 /// 写锁内核对范围及全部事实，整批提交；已撤销执行留在独立历史回执中。
-mixin _MissionMaintenance on _MissionStore {
+mixin _MissionMaintenance on _MissionStore, _MissionCommands {
   static const _facts = [
     'execution_events',
     'failure_records',
@@ -162,42 +162,71 @@ mixin _MissionMaintenance on _MissionStore {
   }
 
   @override
-  Future<Map<String, Object?>> applyMaintenance(
+  Future<MaintenanceCommit> undoPlan(
+    String operationId,
+    String fingerprint,
+    List<String> ids,
+    PlanUndo Function(Map<String, MissionDetail> current) prepare,
+  ) => _commit(operationId, 'undoPlan', fingerprint, (keys) async {
+    final undo = prepare({
+      for (final d in await findDetailsByIds(ids)) d.mission.id: d,
+    });
+    var partial = undo.partial;
+    // 兼容曾分步提交的撤销。新操作由整批回执识别重试。
+    final existing = {
+      if (undo.restore.isNotEmpty)
+        for (final d in await findDetailsByIds([
+          for (final r in undo.restore) r.mission.id,
+        ]))
+          d.mission.id: d,
+    };
+    await _deleteMissions(undo.remove, keys);
+    for (final entry in undo.edits.entries) {
+      await edit(original: entry.key, input: entry.value);
+    }
+    for (final creation in undo.restore) {
+      final saved = existing[creation.mission.id];
+      if (saved == null) {
+        await create(creation);
+      } else if (!saved.matchesCreation(creation)) {
+        partial = true;
+      }
+    }
+    return {'partial': partial, 'operationId': operationId};
+  });
+
+  @override
+  Future<MaintenanceCommit> applyMaintenance(
     MissionMaintenanceProposal proposal,
     String operationId,
-  ) => database.transaction(() async {
-    if (operationId.trim().isEmpty) throw ArgumentError('缺少操作编号');
-    await _acquireGlobalWrite();
-    final kind = 'missions_${proposal.action.name}';
-    final receipt = await findOperationReceipt(operationId);
-    if (receipt != null) {
-      if (receipt.kind != kind || receipt.fingerprint != proposal.fingerprint) {
-        throw const MissionEditConflict('操作编号已用于其他请求');
+  ) => _commit(
+    operationId,
+    'missions_${proposal.action.name}',
+    proposal.fingerprint,
+    (keys) async {
+      final current = await _preview(
+        action: proposal.action,
+        ids: proposal.ids,
+        goalId: proposal.goalId,
+        beforeDate: proposal.beforeDate,
+        phase: proposal.phase,
+      );
+      if (current.proposal.fingerprint != proposal.fingerprint) {
+        throw const MissionEditConflict('任务范围或内容已变化，本批次未执行，请重新预览');
       }
-      return Map<String, Object?>.from(jsonDecode(receipt.resultJson) as Map);
-    }
-    final current = await _preview(
-      action: proposal.action,
-      ids: proposal.ids,
-      goalId: proposal.goalId,
-      beforeDate: proposal.beforeDate,
-      phase: proposal.phase,
-    );
-    if (current.proposal.fingerprint != proposal.fingerprint) {
-      throw const MissionEditConflict('任务范围或内容已变化，本批次未执行，请重新预览');
-    }
-    final changed = <String>[];
-    final skipped = <String>[];
-    final now = _now().millisecondsSinceEpoch;
-    for (final d in current.proposal.items) {
-      final id = d.mission.id;
-      if (proposal.action == MissionMaintenanceAction.cancel) {
-        if (d.phase != MissionPhase.notStarted) {
+      if (proposal.action == MissionMaintenanceAction.delete) {
+        await _deleteMissions(current.proposal.items, keys);
+      }
+      final changed = <String>[];
+      final skipped = <String>[];
+      final now = _now().millisecondsSinceEpoch;
+      for (final d in current.proposal.items) {
+        final id = d.mission.id;
+        if (proposal.action == MissionMaintenanceAction.cancel &&
+            d.phase != MissionPhase.notStarted) {
           skipped.add(id);
           continue;
         }
-        await cancel(id);
-      } else {
         if (proposal.action == MissionMaintenanceAction.reset) {
           final original = current.snapshots[id]!;
           final revoked = {
@@ -227,44 +256,12 @@ mixin _MissionMaintenance on _MissionStore {
               ),
             ]);
           });
-        }
-        // 同批删除自引用链；其他任务的再次尝试保留，只解除来源外键。
-        for (final table in _facts) {
-          await database.customStatement(
-            'DELETE FROM $table WHERE mission_id=?',
-            [id],
-          );
-        }
-        if (proposal.action == MissionMaintenanceAction.delete) {
-          // 复用任务更新触发器使目标/祖先摘要失效；随后清理被删除任务自身的队列。
-          await database.customStatement(
-            'UPDATE missions SET updated_at=updated_at WHERE id=?',
-            [id],
-          );
-          await database.customStatement(
-            'UPDATE missions SET source_mission_id=NULL, relation_type=NULL WHERE source_mission_id=?',
-            [id],
-          );
-          await database.customStatement(
-            'DELETE FROM execution_plans WHERE mission_id=?',
-            [id],
-          );
-          await database.customStatement(
-            'DELETE FROM mission_schedule_revisions WHERE mission_id=?',
-            [id],
-          );
-          await database.customStatement(
-            'DELETE FROM operation_receipts WHERE entity_id=?',
-            [id],
-          );
-          await database.customStatement(
-            'UPDATE assistant_sessions SET mission_id=NULL WHERE mission_id=?',
-            [id],
-          );
-          await database.customStatement('DELETE FROM missions WHERE id=?', [
-            id,
-          ]);
-        } else {
+          for (final table in _facts) {
+            await database.customStatement(
+              'DELETE FROM $table WHERE mission_id=?',
+              [id],
+            );
+          }
           // 追加自选排期，原固定窗口保留在历史里，避免撤销后被定时器立即开始。
           await database.customStatement(
             '''INSERT INTO mission_schedule_revisions
@@ -286,36 +283,103 @@ mixin _MissionMaintenance on _MissionStore {
             'UPDATE missions SET cancelled_at=NULL, evidence_waived_at=NULL, updated_at=? WHERE id=?',
             [now, id],
           );
+          for (final table in ['analysis_jobs', 'analysis_versions']) {
+            await database.customStatement(
+              "DELETE FROM $table WHERE scope='mission' AND target_id=?",
+              [id],
+            );
+          }
         }
-        for (final table in ['analysis_jobs', 'analysis_versions']) {
-          await database.customStatement(
-            "DELETE FROM $table WHERE scope='mission' AND target_id=?",
-            [id],
-          );
-        }
+        changed.add(id);
       }
-      changed.add(id);
+      if (proposal.action == MissionMaintenanceAction.cancel) {
+        await _cancelPending(changed);
+      }
+      return <String, Object?>{
+        'status': 'succeeded',
+        'action': proposal.action.name,
+        'count': changed.length,
+        'missionIds': changed,
+        'skippedIds': skipped,
+        'operationId': operationId,
+      };
+    },
+  );
+
+  Future<MaintenanceCommit> _commit(
+    String operationId,
+    String kind,
+    String fingerprint,
+    Future<Map<String, Object?>> Function(Set<String> keys) write,
+  ) => database.transaction(() async {
+    if (operationId.trim().isEmpty) throw ArgumentError('缺少操作编号');
+    await _acquireGlobalWrite();
+    final receipt = await findOperationReceipt(operationId);
+    if (receipt != null) {
+      if (receipt.kind != kind || receipt.fingerprint != fingerprint) {
+        throw const MissionEditConflict('操作编号已用于其他请求');
+      }
+      return (
+        result: jsonDecode(receipt.resultJson) as Map<String, Object?>,
+        attachmentKeys: <String>{},
+        replayed: true,
+      );
     }
-    final result = <String, Object?>{
-      'status': 'succeeded',
-      'action': proposal.action.name,
-      'count': changed.length,
-      'missionIds': changed,
-      'skippedIds': skipped,
-      'operationId': operationId,
-    };
+    final keys = <String>{};
+    final result = await write(keys);
     await database
         .into(database.operationReceipts)
         .insert(
           OperationReceiptsCompanion.insert(
             id: operationId,
             kind: kind,
-            fingerprint: proposal.fingerprint,
+            fingerprint: fingerprint,
             entityId: operationId,
             resultJson: jsonEncode(result),
-            createdAt: now,
+            createdAt: _now().millisecondsSinceEpoch,
           ),
         );
-    return result;
+    return (result: result, attachmentKeys: keys, replayed: false);
   });
+
+  /// 在删除归档前只提取附件键。提交后由附件协调器复查共享引用。
+  Future<void> _deleteMissions(
+    List<MissionDetail> items,
+    Set<String> keys,
+  ) async {
+    for (final d in items) {
+      keys.addAll(
+        d.evidence.map((e) => e.attachmentStorageKey).whereType<String>(),
+      );
+    }
+    for (final ids in _pages([for (final d in items) d.mission.id])) {
+      final slots = List.filled(ids.length, '?').join(',');
+      final archived = await database
+          .customSelect(
+            "SELECT json_extract(e.value, '\$.attachment_storage_key') AS k "
+            "FROM operation_receipts r, json_each(r.result_json, '\$.evidence_records') e "
+            "WHERE r.kind = 'missionExecutionArchive' AND r.entity_id IN ($slots)",
+            variables: ids.map(Variable.withString).toList(),
+          )
+          .get();
+      keys.addAll(
+        archived.map((r) => r.readNullable<String>('k')).whereType<String>(),
+      );
+      // 先使目标摘要失效，再解除重试来源和会话关联，最后删除任务本身。
+      for (final sql in [
+        for (final table in _facts) 'DELETE FROM $table WHERE mission_id',
+        'UPDATE missions SET updated_at=updated_at WHERE id',
+        'UPDATE missions SET source_mission_id=NULL, relation_type=NULL WHERE source_mission_id',
+        'DELETE FROM execution_plans WHERE mission_id',
+        'DELETE FROM mission_schedule_revisions WHERE mission_id',
+        'DELETE FROM operation_receipts WHERE entity_id',
+        'UPDATE assistant_sessions SET mission_id=NULL WHERE mission_id',
+        'DELETE FROM missions WHERE id',
+        for (final table in ['analysis_jobs', 'analysis_versions'])
+          "DELETE FROM $table WHERE scope='mission' AND target_id",
+      ]) {
+        await database.customStatement('$sql IN ($slots)', ids);
+      }
+    }
+  }
 }
