@@ -289,65 +289,49 @@ class _DevelopmentModeSettingsPageState
 
   Widget _versionCard(BuildContext context) {
     final compatibility = _controller.compatibility;
-    final warning = _controller.runtimeWarning;
+    final status = _controller.runtimeStatus;
+    final warning = status.runtimeWarning;
     final toolchainSummary = [
-      if (_controller.gitVersion.isNotEmpty) 'Git ${_controller.gitVersion}',
-      if (_controller.pythonVersion.isNotEmpty)
-        'Python ${_controller.pythonVersion}',
-      if (_controller.pnpmVersion.isNotEmpty) 'pnpm ${_controller.pnpmVersion}',
-      for (final entry in _controller.toolchain.entries)
+      for (final (key, name) in const [
+        ('git', 'Git'),
+        ('python', 'Python'),
+        ('pnpm', 'pnpm'),
+      ])
+        if (status.toolchain[key] case final version? when version.isNotEmpty)
+          '$name $version',
+      for (final entry in status.toolchain.entries)
         if (!const {'node', 'git', 'python', 'pnpm'}.contains(entry.key) &&
             entry.value.trim().isNotEmpty)
           '${entry.key} ${entry.value}',
     ];
     return Column(
       children: [
-        AppSettingsRow(
-          icon: Icons.memory_rounded,
-          title: '运行环境',
-          subtitle: _displayVersion(_controller.runtimeVersion),
-        ),
-        const Divider(height: 1),
-        AppSettingsRow(
-          icon: Icons.hub_rounded,
-          title: 'DSH',
-          subtitle: _displayVersion(_controller.dshVersion),
-        ),
-        const Divider(height: 1),
-        AppSettingsRow(
-          icon: Icons.data_object_rounded,
-          title: 'Node',
-          subtitle: _displayVersion(_controller.nodeVersion),
-        ),
-        const Divider(height: 1),
-        AppSettingsRow(
-          icon: Icons.build_circle_outlined,
-          title: '基础工具链',
-          subtitle: toolchainSummary.isEmpty
-              ? '未检测到 Git / Python'
-              : toolchainSummary.join(' · '),
-        ),
-        if (!_controller.isWindowsNative) ...[
-          const Divider(height: 1),
+        for (final (icon, title, version) in [
+          (Icons.memory_rounded, '运行环境', status.runtimeVersion),
+          (Icons.hub_rounded, 'DSH', status.dshVersion),
+          (Icons.data_object_rounded, 'Node', status.nodeVersion),
+          (
+            Icons.build_circle_outlined,
+            '基础工具链',
+            toolchainSummary.isEmpty
+                ? '未检测到 Git / Python'
+                : toolchainSummary.join(' · '),
+          ),
+          if (!_controller.isWindowsNative) ...[
+            (Icons.dns_rounded, 'Ubuntu', status.ubuntuVersion),
+            (Icons.cable_rounded, '桥接版本', status.bridgeVersion),
+          ],
+          (Icons.developer_board_rounded, '架构', status.abi),
+        ]) ...[
           AppSettingsRow(
-            icon: Icons.dns_rounded,
-            title: 'Ubuntu',
-            subtitle: _displayVersion(_controller.ubuntuVersion),
+            icon: icon,
+            title: title,
+            subtitle: version == null || version.trim().isEmpty
+                ? '未读取'
+                : version,
           ),
           const Divider(height: 1),
-          AppSettingsRow(
-            icon: Icons.cable_rounded,
-            title: '桥接版本',
-            subtitle: _displayVersion(_controller.bridgeVersion),
-          ),
         ],
-        const Divider(height: 1),
-        AppSettingsRow(
-          icon: Icons.developer_board_rounded,
-          title: '架构',
-          subtitle: _displayVersion(_controller.deviceAbi),
-        ),
-        const Divider(height: 1),
         AppSettingsRow(
           icon: compatibility == DevelopmentCompatibilityState.verified
               ? Icons.verified_outlined
@@ -401,13 +385,11 @@ class _DevelopmentModeSettingsPageState
 
   Widget _environmentCard(BuildContext context) {
     final progress = _controller.progress;
-    final installed = _controller.isInstalled;
-    final corrupt = _controller.runtimeCorrupt;
-    final running = _controller.runtimeRunning;
-    final busy =
-        _controller.installing ||
-        _controller.starting ||
-        _controller.connecting;
+    final status = _controller.runtimeStatus;
+    final installed = status.installed;
+    final corrupt = status.corrupt;
+    final running = status.running;
+    final busy = _controller.environmentBusy;
     final update = _controller.update;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -420,9 +402,10 @@ class _DevelopmentModeSettingsPageState
               : installed
               ? [
                   '已安装',
-                  if (_controller.runtimeVersion.isNotEmpty)
-                    _controller.runtimeVersion,
-                  if (_controller.deviceAbi.isNotEmpty) _controller.deviceAbi,
+                  if (status.runtimeVersion case final version?
+                      when version.isNotEmpty)
+                    version,
+                  if (status.abi.isNotEmpty) status.abi,
                 ].join(' · ')
               : _controller.isWindowsNative
               ? '未安装 · 需本机 Node.js，自动安装 @deepseek-ai/dsh'
@@ -435,7 +418,7 @@ class _DevelopmentModeSettingsPageState
               : Icons.link_off_rounded,
           title: _controller.connected
               ? 'DSH 已连接'
-              : _controller.runtimeRunning
+              : running
               ? 'DSH 进程已启动'
               : 'DSH 未启动',
           subtitle: _controller.connected ? '共享本机 DSH 服务' : '启动后由聊天页连接',
@@ -764,8 +747,6 @@ class _DevelopmentModeSettingsPageState
         'chroot_unavailable' => '系统缺少 chroot/mount/umount',
         _ => '当前设备没有可用的 Root',
       };
-
-  String _displayVersion(String value) => value.trim().isEmpty ? '未读取' : value;
 
   Future<void> _copyDiagnostics(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: _controller.diagnosticsText));

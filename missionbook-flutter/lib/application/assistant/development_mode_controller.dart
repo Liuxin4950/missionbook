@@ -103,7 +103,7 @@ class DevelopmentModeController extends ChangeNotifier {
     return candidate;
   }
 
-  bool get webReady => runtimeRunning && webLaunchUrl != null;
+  bool get webReady => runtimeStatus.running && webLaunchUrl != null;
   bool get loading => _conn.loading;
   bool get activating => _conn.activating;
   bool get installing => _conn.installing;
@@ -117,9 +117,7 @@ class DevelopmentModeController extends ChangeNotifier {
   bool get connected => _conn.client != null;
   bool get isRunning => _sess.transcript.running;
   bool get syncingModels => _models.syncingModels;
-  bool get isInstalled => _conn.runtimeStatus.installed;
-  bool get runtimeCorrupt => _conn.runtimeStatus.corrupt;
-  bool get runtimeRunning => _conn.runtimeStatus.running;
+  bool get environmentBusy => installing || starting || connecting;
   DevelopmentRuntimeStatus get runtimeStatus => _conn.runtimeStatus;
   DevelopmentRuntimeProgress? get progress => _conn.progress;
   DevelopmentRuntimeUpdate? get update => _conn.update;
@@ -136,17 +134,6 @@ class DevelopmentModeController extends ChangeNotifier {
       result.contains('no sandbox backend') ||
       (result.contains('sandbox mode') && result.contains('requested')) ||
       result.contains('沙箱不可用');
-  String get runtimeVersion => _conn.runtimeStatus.runtimeVersion ?? '';
-  String get dshVersion => _conn.runtimeStatus.dshVersion ?? '';
-  String get nodeVersion => _conn.runtimeStatus.nodeVersion ?? '';
-  String get ubuntuVersion => _conn.runtimeStatus.ubuntuVersion ?? '';
-  String get bridgeVersion => _conn.runtimeStatus.bridgeVersion ?? '';
-  String get deviceAbi => _conn.runtimeStatus.abi;
-  Map<String, String> get toolchain => _conn.runtimeStatus.toolchain;
-  String get gitVersion => _conn.runtimeStatus.gitVersion ?? '';
-  String get pythonVersion => _conn.runtimeStatus.pythonVersion ?? '';
-  String get pnpmVersion => _conn.runtimeStatus.pnpmVersion ?? '';
-  String? get runtimeWarning => _conn.runtimeStatus.runtimeWarning;
   List<DevelopmentSlashCommand> get slashCommands => _sess.slashCommands;
   List<SkillInfo> get sessionSkills => _sess.sessionSkills;
   bool get runningCommand => _sess.runningCommand;
@@ -166,9 +153,9 @@ class DevelopmentModeController extends ChangeNotifier {
   bool isWorkbenchBusy(String key) => _wb.workbenchBusy.contains(key);
   DevelopmentCompatibilityState get compatibility =>
       classifyDshVersion(_conn.runtimeStatus.dshVersion);
-  String get runtimePlatform => _conn.runtimePlatform;
-  String get runtimeNodeVersion => _conn.runtimeNodeVersion;
   String get diagnosticsText {
+    final status = runtimeStatus;
+    final toolchain = status.toolchain;
     final support = _conn.featureSupport;
     final root = _conn.rootStatus;
     final rootText = !root.checked
@@ -181,16 +168,17 @@ class DevelopmentModeController extends ChangeNotifier {
       'host: ${isWindowsNative ? 'windows-native' : 'android-linux'}',
       if (supportsBackendSelection) 'backend: ${backend.wireName}',
       if (supportsBackendSelection) 'root: $rootText',
-      'runtimeVersion: ${_orUnknown(runtimeVersion)}',
-      'dshVersion: ${_orUnknown(dshVersion)}',
-      'nodeVersion: ${_orUnknown(nodeVersion)}',
-      'ubuntuVersion: ${_orUnknown(ubuntuVersion)}',
-      'bridgeVersion: ${_orUnknown(bridgeVersion)}',
+      'runtimeVersion: ${_orUnknown(status.runtimeVersion)}',
+      'dshVersion: ${_orUnknown(status.dshVersion)}',
+      'nodeVersion: ${_orUnknown(status.nodeVersion)}',
+      'ubuntuVersion: ${_orUnknown(status.ubuntuVersion)}',
+      'bridgeVersion: ${_orUnknown(status.bridgeVersion)}',
       'platform: ${_orUnknown(_conn.runtimePlatform)}',
-      'arch: ${_orUnknown(deviceAbi.isNotEmpty ? deviceAbi : _conn.runtimeArch)}',
+      'arch: ${_orUnknown(status.abi.isNotEmpty ? status.abi : _conn.runtimeArch)}',
       if (toolchain.isNotEmpty)
         'toolchain: ${toolchain.entries.map((e) => '${e.key}=${e.value}').join(', ')}',
-      if (runtimeWarning != null) 'runtimeWarning: $runtimeWarning',
+      if (status.runtimeWarning case final runtimeWarning?)
+        'runtimeWarning: $runtimeWarning',
       'compatibility: ${compatibility.name}',
       'featureSupport: pluginBundles=${support.canReadPluginBundles}, '
           'pluginEntries=${support.canReadPluginEntries}, '
@@ -205,7 +193,8 @@ class DevelopmentModeController extends ChangeNotifier {
     return redactDevelopmentDiagnostics(lines.join('\n'));
   }
 
-  static String _orUnknown(String value) => value.isEmpty ? 'unknown' : value;
+  static String _orUnknown(String? value) =>
+      value == null || value.isEmpty ? 'unknown' : value;
   DevelopmentBackend get backend => _st.settings.backend;
   DevelopmentRootStatus get rootStatus => _conn.rootStatus;
   List<Workspace> get workspaces => _ws.workspaces;
@@ -544,7 +533,7 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> upgrade() async {
-    if (!isInstalled) return;
+    if (!runtimeStatus.installed) return;
     await install(connect: true);
   }
 
@@ -823,7 +812,6 @@ class DevelopmentModeController extends ChangeNotifier {
       );
       _conn.runtimePlatform = result.runtimeCapabilities?.platform ?? '';
       _conn.runtimeArch = result.runtimeCapabilities?.arch ?? '';
-      _conn.runtimeNodeVersion = result.runtimeCapabilities?.nodeVersion ?? '';
       if (_wb.workbench != null || _wb.workbenchLoading) {
         unawaited(loadWorkbench());
       }
@@ -2055,7 +2043,6 @@ class DevelopmentModeController extends ChangeNotifier {
     _conn.featureSupport = const DevelopmentFeatureSupport();
     _conn.runtimePlatform = '';
     _conn.runtimeArch = '';
-    _conn.runtimeNodeVersion = '';
     _sess.currentSessionId = null;
     _models.modelSyncGeneration++;
     _models.hostModels = null;
@@ -2242,7 +2229,7 @@ class _DevConnection {
   DevelopmentRuntimeStatus runtimeStatus = const DevelopmentRuntimeStatus();
   DevelopmentRootStatus rootStatus = const DevelopmentRootStatus();
   DevelopmentFeatureSupport featureSupport = const DevelopmentFeatureSupport();
-  String runtimePlatform = '', runtimeArch = '', runtimeNodeVersion = '';
+  String runtimePlatform = '', runtimeArch = '';
   String? launchUrl, error, settingsError;
   DevelopmentRuntimeProgress? progress;
   DevelopmentRuntimeUpdate? update;

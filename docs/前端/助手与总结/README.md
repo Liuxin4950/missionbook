@@ -60,7 +60,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| [development_mode_controller.dart](../../../missionbook-flutter/lib/application/assistant/development_mode_controller.dart) | 环境安装与连接。发送、命令、目标和审批按连接、会话编号与订阅代次隔离回包 |
+| [development_mode_controller.dart](../../../missionbook-flutter/lib/application/assistant/development_mode_controller.dart) | 页面与诊断共用 runtimeStatus。发送、命令、目标和审批按连接、会话编号与订阅代次隔离回包 |
 | [development_mode_controller_model_sync.dart](../../../missionbook-flutter/lib/application/assistant/development_mode_controller_model_sync.dart) / [development_model_sync.dart](../../../missionbook-flutter/lib/application/assistant/development_model_sync.dart) | 设置、聊天和 DSH 共用 ProviderCatalog.choices，按服务分组同步可选模型 |
 | [development_runtime.dart](../../../missionbook-flutter/lib/application/assistant/development_runtime.dart) | 本机 Linux/原生运行后端抽象 |
 | [development_session_features.dart](../../../missionbook-flutter/lib/application/assistant/development_session_features.dart) / [development_workbench.dart](../../../missionbook-flutter/lib/application/assistant/development_workbench.dart) | `/` 指令、技能来源与工作台快照 |

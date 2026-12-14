@@ -271,17 +271,26 @@ class _EnvironmentSetup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final progress = controller.progress;
-    final installed = controller.isInstalled;
-    final corrupt = controller.runtimeCorrupt;
+    final status = controller.runtimeStatus;
+    final installed = status.installed;
+    final corrupt = status.corrupt;
     final windows = controller.isWindowsNative;
-    final busy =
-        controller.installing || controller.starting || controller.connecting;
+    final busy = controller.environmentBusy;
+    final runtimeVersion = status.runtimeVersion ?? '';
+    final dshVersion = status.dshVersion ?? '';
     final updateAvailable =
         installed && controller.update?.updateAvailable == true;
     final totalMiB = progress == null || progress.total <= 0
         ? 233
         : (progress.total / 1048576).round();
-    final versionLabel = _formatVersionLabel(controller);
+    final versions = [
+      if (dshVersion.isNotEmpty) 'DSH $dshVersion',
+      if (status.nodeVersion case final node? when node.isNotEmpty)
+        'Node $node',
+    ];
+    final versionLabel = versions.isEmpty
+        ? runtimeVersion
+        : versions.join(' · ');
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
     final title = windows
@@ -426,8 +435,8 @@ class _EnvironmentSetup extends StatelessWidget {
                     const SizedBox(height: AppMetrics.spaceSm),
                   _DevelopmentNotice(
                     text: windows
-                        ? '发现新版本 ${update.remoteVersion ?? ''}（当前 ${update.installedVersion ?? (controller.dshVersion.isNotEmpty ? controller.dshVersion : controller.runtimeVersion)}）。升级会更新 @deepseek-ai/dsh，不影响你的 Windows 项目目录。'
-                        : '发现新运行环境 ${update.remoteVersion ?? ''}（当前 ${update.installedVersion ?? controller.runtimeVersion}）。升级会保留 /root 下的项目文件与开发会话。${_outsideRootWorkspaceWarning(controller)}',
+                        ? '发现新版本 ${update.remoteVersion ?? ''}（当前 ${update.installedVersion ?? (dshVersion.isNotEmpty ? dshVersion : runtimeVersion)}）。升级会更新 @deepseek-ai/dsh，不影响你的 Windows 项目目录。'
+                        : '发现新运行环境 ${update.remoteVersion ?? ''}（当前 ${update.installedVersion ?? runtimeVersion}）。升级会保留 /root 下的项目文件与开发会话。${_outsideRootWorkspaceWarning(controller)}',
                     isError: false,
                   ),
                 ],
@@ -522,14 +531,6 @@ class _EnvironmentSetup extends StatelessWidget {
         ),
       ],
     );
-  }
-
-  static String _formatVersionLabel(DevelopmentModeController controller) {
-    final parts = <String>[
-      if (controller.dshVersion.isNotEmpty) 'DSH ${controller.dshVersion}',
-      if (controller.nodeVersion.isNotEmpty) 'Node ${controller.nodeVersion}',
-    ];
-    return parts.isNotEmpty ? parts.join(' · ') : controller.runtimeVersion;
   }
 }
 

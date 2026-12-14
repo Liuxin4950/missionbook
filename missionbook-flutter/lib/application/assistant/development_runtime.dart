@@ -353,9 +353,6 @@ class DevelopmentRuntimeStatus {
   final Map<String, String> toolchain;
   final String signature;
   final String? signatureWarning;
-  String? get gitVersion => toolchain['git'];
-  String? get pythonVersion => toolchain['python'];
-  String? get pnpmVersion => toolchain['pnpm'];
   List<String> get missingCoreTools => [
     for (final tool in const ['node', 'git', 'python'])
       if ((toolchain[tool] ?? '').trim().isEmpty &&
