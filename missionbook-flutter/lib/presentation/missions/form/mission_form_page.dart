@@ -117,18 +117,14 @@ class _MissionFormPageState extends State<MissionFormPage> {
   MissionCreation? _pendingCreation; // 保存结果未知时保留原请求，重试沿用原任务编号。
   final _durationController = TextEditingController();
   // 只保存用户填写的钟面时间；切回自选可保留草稿，但保存时不会传出。
-  final _hourController = TextEditingController();
-  final _minuteController = TextEditingController();
+  final _startClock = MissionClockInput();
   TimePolicy _timePolicy = TimePolicy.flexible;
   VerificationPolicy _verificationPolicy = VerificationPolicy.optionalEvidence;
   final _criteriaController = TextEditingController();
-  final _deadlineHourController = TextEditingController();
-  final _deadlineMinuteController = TextEditingController();
+  final _deadlineClock = MissionClockInput();
   DateTime? _deadlineDate; // 只装年月日；保存时再按任务时区转为绝对时刻。
 
   late DateTime _scheduledDate;
-
-  String get _dateText => calendarDate(_scheduledDate);
 
   List<String> _planSteps(_Draft draft) {
     final seed = widget.original ?? (_isRetry ? widget.retrySource : null);
@@ -195,16 +191,14 @@ class _MissionFormPageState extends State<MissionFormPage> {
       final start = original?.schedule.fixedStartAt;
       if (start != null) {
         final local = tz.TZDateTime.from(start, tz.getLocation(_timeZone));
-        _hourController.text = local.hour.toString().padLeft(2, '0');
-        _minuteController.text = local.minute.toString().padLeft(2, '0');
+        _startClock.setTime(local);
       }
     }
     final deadline = original?.schedule.evidenceDeadlineAt;
     if (deadline != null) {
       final local = tz.TZDateTime.from(deadline, tz.getLocation(_timeZone));
       _deadlineDate = DateTime.utc(local.year, local.month, local.day);
-      _deadlineHourController.text = local.hour.toString().padLeft(2, '0');
-      _deadlineMinuteController.text = local.minute.toString().padLeft(2, '0');
+      _deadlineClock.setTime(local);
     } else if (_verificationPolicy == VerificationPolicy.requiredEvidence) {
       _setDefaultEvidenceDeadline();
     }
@@ -223,8 +217,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
       _scheduledDate.month,
       _scheduledDate.day + 1,
     );
-    _deadlineHourController.text = '00';
-    _deadlineMinuteController.text = '00';
+    _deadlineClock.setTime(_deadlineDate!);
   }
 
   @override
@@ -255,8 +248,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
       final start = draft.timePolicy == TimePolicy.fixed
           ? _instant(
               draft.date,
-              draft.hour,
-              draft.minute,
+              draft.start,
               widget.original?.schedule.fixedStartAt,
               '开始时间',
             )
@@ -268,8 +260,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
       final deadline = required
           ? _instant(
               draft.deadline!,
-              draft.deadlineHour,
-              draft.deadlineMinute,
+              draft.end,
               widget.original?.schedule.evidenceDeadlineAt,
               '截止时间',
             )
@@ -286,7 +277,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
       if (original == null) {
         _pendingCreation ??= widget.missionService.prepareCreation(
           title: draft.title,
-          scheduledDate: _dateText,
+          scheduledDate: calendarDate(draft.date),
           timeZone: _timeZone,
           plannedDurationMinutes: minutes,
           timePolicy: draft.timePolicy,
@@ -311,7 +302,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
           input: MissionEditInput(
             title: draft.title,
             objective: draft.objective,
-            scheduledDate: _dateText,
+            scheduledDate: calendarDate(draft.date),
             plannedDurationMinutes: minutes,
             timePolicy: draft.timePolicy,
             fixedStartAt: start,
@@ -429,13 +420,12 @@ class _MissionFormPageState extends State<MissionFormPage> {
   // 与数据库中的原时刻相同时保留秒、毫秒和夏令时回拨时的原偏移。
   DateTime _instant(
     DateTime date,
-    String hourText,
-    String minuteText,
+    ({String hour, String minute}) time,
     DateTime? previous,
     String label,
   ) {
-    final hour = int.tryParse(hourText);
-    final minute = int.tryParse(minuteText);
+    final hour = int.tryParse(time.hour);
+    final minute = int.tryParse(time.minute);
     if (hour == null ||
         minute == null ||
         hour < 0 ||
@@ -475,11 +465,11 @@ class _MissionFormPageState extends State<MissionFormPage> {
     _locationController,
     _whyController,
     _durationController,
-    _hourController,
-    _minuteController,
+    _startClock.hour,
+    _startClock.minute,
     _criteriaController,
-    _deadlineHourController,
-    _deadlineMinuteController,
+    _deadlineClock.hour,
+    _deadlineClock.minute,
   ];
 
   _Draft _snapshot() => (
@@ -493,13 +483,11 @@ class _MissionFormPageState extends State<MissionFormPage> {
     duration: _durationController.text.trim(),
     date: _scheduledDate,
     timePolicy: _timePolicy,
-    hour: _hourController.text,
-    minute: _minuteController.text,
+    start: _startClock.value,
     policy: _verificationPolicy,
     criteria: _criteriaController.text.trim(),
     deadline: _deadlineDate,
-    deadlineHour: _deadlineHourController.text,
-    deadlineMinute: _deadlineMinuteController.text,
+    end: _deadlineClock.value,
     ownership: _ownership,
   );
 
@@ -676,12 +664,10 @@ class _MissionFormPageState extends State<MissionFormPage> {
                             const SizedBox(height: AppMetrics.spaceXl),
                             MissionScheduleFields(
                               selectedDate: _scheduledDate,
-                              dateText: _dateText,
                               timePolicy: _timePolicy,
                               timeZone: _timeZone,
                               durationController: _durationController,
-                              hourController: _hourController,
-                              minuteController: _minuteController,
+                              start: _startClock,
                               enabled: _canEdit,
                               onDateChanged: (date) => setState(() {
                                 final changed = date != _scheduledDate;
@@ -715,8 +701,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
                               criteriaController: _criteriaController,
                               deadlineDate: _deadlineDate,
                               suggestedDate: _scheduledDate,
-                              hourController: _deadlineHourController,
-                              minuteController: _deadlineMinuteController,
+                              deadline: _deadlineClock,
                               timeZone: _timeZone,
                               enabled: _canEdit,
                               onPolicyChanged: (policy) => setState(() {
@@ -879,12 +864,10 @@ typedef _Draft = ({
   String duration,
   DateTime date,
   TimePolicy timePolicy,
-  String hour,
-  String minute,
+  ({String hour, String minute}) start,
   VerificationPolicy policy,
   String criteria,
   DateTime? deadline,
-  String deadlineHour,
-  String deadlineMinute,
+  ({String hour, String minute}) end,
   MissionOwnership ownership,
 });

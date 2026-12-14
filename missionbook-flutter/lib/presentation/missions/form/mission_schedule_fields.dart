@@ -1,3 +1,4 @@
+import '../../../domain/calendar_date.dart';
 import '../../widgets/app_date_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,24 +10,20 @@ class MissionScheduleFields extends StatefulWidget {
   const MissionScheduleFields({
     super.key,
     required this.selectedDate, // 页面当前选择的日历日期。
-    required this.dateText, // 日期的 YYYY-MM-DD 表达，供读屏使用。
     required this.timePolicy, // 当前选择自选或固定时间。
     required this.timeZone, // 当前排期时区，用于说明。
     required this.durationController, // 页面持有的时长输入。
-    required this.hourController, // 页面持有的小时输入。
-    required this.minuteController, // 页面持有的分钟输入。
+    required this.start,
     required this.enabled, // 页面保存或关闭期间禁用输入。
     required this.onDateChanged, // 把选中的日期交回页面。
     required this.onTimePolicyChanged, // 把时间策略交回页面。
   });
 
   final DateTime selectedDate;
-  final String dateText;
   final TimePolicy timePolicy;
   final String timeZone;
   final TextEditingController durationController;
-  final TextEditingController hourController;
-  final TextEditingController minuteController;
+  final MissionClockInput start;
   final bool enabled;
   final ValueChanged<DateTime> onDateChanged;
   final ValueChanged<TimePolicy> onTimePolicyChanged;
@@ -45,7 +42,7 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
       fieldSemantics: false,
       child: Semantics(
         label: '计划日期',
-        value: widget.dateText,
+        value: calendarDate(widget.selectedDate),
         button: true,
         expanded: _calendarExpanded,
         enabled: widget.enabled,
@@ -209,33 +206,7 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
         if (widget.timePolicy == TimePolicy.fixed) ...[
           Text('开始时间 · 24小时制', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: AppMetrics.spaceSm),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: _clockField(
-                  widget.hourController,
-                  '开始小时',
-                  '时',
-                  '00',
-                  'mission-hour',
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
-                child: Text(':'),
-              ),
-              Expanded(
-                child: _clockField(
-                  widget.minuteController,
-                  '开始分钟',
-                  '分',
-                  '00',
-                  'mission-minute',
-                ),
-              ),
-            ],
-          ),
+          MissionClockFields(input: widget.start, enabled: widget.enabled),
           const SizedBox(height: AppMetrics.spaceMd),
           Text(
             '到点自动开始，计划结束后停止待确认；加时顺延，暂停不顺延。开始前可改期。',
@@ -250,7 +221,7 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
         Text(
           widget.timeZone == defaultScheduleTimeZone
               ? '排期时区：上海（Asia/Shanghai）'
-              : '排期时区：$widget.timeZone',
+              : '排期时区：${widget.timeZone}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
@@ -286,38 +257,6 @@ class _MissionScheduleFieldsState extends State<MissionScheduleFields> {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
         child: Text(label),
-      ),
-    );
-  }
-
-  Widget _clockField(
-    TextEditingController controller,
-    String label,
-    String unit,
-    String hint,
-    String key,
-  ) {
-    return Semantics(
-      label: label,
-      child: SizedBox(
-        height: missionInputHeight(context),
-        child: TextField(
-          key: ValueKey(key),
-          expands: true,
-          minLines: null,
-          maxLines: null,
-          textAlignVertical: TextAlignVertical.center,
-          controller: controller,
-          enabled: widget.enabled,
-          style: Theme.of(context).textTheme.bodyLarge,
-          keyboardType: TextInputType.number,
-          textInputAction: TextInputAction.next,
-          inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
-            LengthLimitingTextInputFormatter(2),
-          ],
-          decoration: missionInputDecoration(context, hint: hint, suffix: unit),
-        ),
       ),
     );
   }
@@ -409,6 +348,101 @@ class MissionInputLabel extends StatelessWidget {
         const SizedBox(height: AppMetrics.spaceSm),
         field,
       ],
+    );
+  }
+}
+
+/// 时分允许暂时留空或只输入一位，保存时再按任务时区解析。
+class MissionClockInput {
+  final hour = TextEditingController();
+  final minute = TextEditingController();
+
+  ({String hour, String minute}) get value =>
+      (hour: hour.text, minute: minute.text);
+
+  void setTime(DateTime local) {
+    hour.text = local.hour.toString().padLeft(2, '0');
+    minute.text = local.minute.toString().padLeft(2, '0');
+  }
+}
+
+class MissionClockFields extends StatelessWidget {
+  const MissionClockFields({
+    super.key,
+    required this.input,
+    required this.enabled,
+    this.deadline = false,
+  });
+
+  final MissionClockInput input;
+  final bool enabled;
+  final bool deadline;
+
+  @override
+  Widget build(BuildContext context) {
+    final prefix = deadline ? 'mission-evidence-deadline' : 'mission';
+    Widget field(
+      TextEditingController controller,
+      String key,
+      String label,
+      String hint,
+    ) {
+      final child = TextField(
+        key: ValueKey('$prefix-$key'),
+        controller: controller,
+        enabled: enabled,
+        keyboardType: TextInputType.number,
+        textInputAction: deadline ? null : TextInputAction.next,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(2),
+        ],
+        style: Theme.of(context).textTheme.bodyLarge,
+        decoration: missionInputDecoration(
+          context,
+          hint: deadline ? hint : '00',
+          suffix: deadline ? null : (key == 'hour' ? '时' : '分'),
+        ),
+      );
+      return deadline
+          ? MissionInputLabel(label: label, child: child)
+          : Semantics(
+              label: '开始$label',
+              child: SizedBox(
+                height: missionInputHeight(context),
+                child: child,
+              ),
+            );
+    }
+
+    final hour = field(input.hour, 'hour', '小时', '00–23');
+    final minute = field(input.minute, 'minute', '分钟', '00–59');
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(18) / 18;
+        if (constraints.maxWidth < 240 * scale) {
+          return Column(
+            children: [
+              hour,
+              const SizedBox(height: AppMetrics.spaceMd),
+              minute,
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: hour),
+            if (deadline)
+              const SizedBox(width: AppMetrics.spaceLg)
+            else
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
+                child: Text(':'),
+              ),
+            Expanded(child: minute),
+          ],
+        );
+      },
     );
   }
 }

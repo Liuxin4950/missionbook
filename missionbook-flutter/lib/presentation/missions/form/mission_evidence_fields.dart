@@ -1,6 +1,5 @@
 import '../../widgets/app_date_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../domain/entities/mission_entities.dart';
 import 'mission_schedule_fields.dart';
@@ -14,8 +13,7 @@ class MissionEvidenceFields extends StatefulWidget {
     required this.criteriaController, // 材料要求正文，由父页面读取与释放。
     required this.deadlineDate, // 当前截止年月日；实际保存时再结合时区和时分。
     required this.suggestedDate, // 尚未选择截止日期时，日历定位到任务排期日。
-    required this.hourController,
-    required this.minuteController,
+    required this.deadline,
     required this.timeZone, // 沿用任务排期时区，不使用设备时区猜测截止。
     required this.enabled, // 保存或关闭期间禁止继续改草稿。
     required this.onPolicyChanged, // 将策略选择交回父页面，不在本组件写库。
@@ -26,8 +24,7 @@ class MissionEvidenceFields extends StatefulWidget {
   final TextEditingController criteriaController;
   final DateTime? deadlineDate;
   final DateTime suggestedDate;
-  final TextEditingController hourController;
-  final TextEditingController minuteController;
+  final MissionClockInput deadline;
   final String timeZone;
   final bool enabled;
   final ValueChanged<VerificationPolicy> onPolicyChanged;
@@ -130,38 +127,10 @@ class _MissionEvidenceFieldsState extends State<MissionEvidenceFields> {
           const SizedBox(height: AppMetrics.spaceLg),
           Text('截止时间 · 24小时制', style: theme.textTheme.titleSmall),
           const SizedBox(height: AppMetrics.spaceSm),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final hour = _timeField(
-                '小时',
-                widget.hourController,
-                'mission-evidence-deadline-hour',
-                '00–23',
-              );
-              final minute = _timeField(
-                '分钟',
-                widget.minuteController,
-                'mission-evidence-deadline-minute',
-                '00–59',
-              );
-              final scale = MediaQuery.textScalerOf(context).scale(18) / 18;
-              if (constraints.maxWidth < 240 * scale) {
-                return Column(
-                  children: [
-                    hour,
-                    const SizedBox(height: AppMetrics.spaceMd),
-                    minute,
-                  ],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: hour),
-                  const SizedBox(width: AppMetrics.spaceLg),
-                  Expanded(child: minute),
-                ],
-              );
-            },
+          MissionClockFields(
+            input: widget.deadline,
+            enabled: widget.enabled,
+            deadline: true,
           ),
           const SizedBox(height: AppMetrics.spaceSm),
           Text(
@@ -178,26 +147,5 @@ class _MissionEvidenceFieldsState extends State<MissionEvidenceFields> {
     label: Text(label),
     selected: widget.policy == value,
     onSelected: widget.enabled ? (_) => widget.onPolicyChanged(value) : null,
-  );
-
-  Widget _timeField(
-    String label,
-    TextEditingController controller,
-    String key,
-    String hint,
-  ) => MissionInputLabel(
-    label: label,
-    child: TextField(
-      key: ValueKey(key),
-      controller: controller,
-      enabled: widget.enabled,
-      keyboardType: TextInputType.number,
-      inputFormatters: [
-        FilteringTextInputFormatter.digitsOnly,
-        LengthLimitingTextInputFormatter(2),
-      ],
-      style: Theme.of(context).textTheme.bodyLarge,
-      decoration: missionInputDecoration(context, hint: hint),
-    ),
   );
 }
