@@ -14,6 +14,7 @@ import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/app_usage.dart';
+import '../widgets/usage_chart.dart';
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/goal_entities.dart';
 import '../../domain/entities/mission_entities.dart';
@@ -117,10 +118,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   bool _editing = false;
   bool _openingStandalonePage = false;
   bool _refreshStatsWhenActive = false;
-  AppUsageResult? _usageToday;
-  String? _usageTop;
-  bool _usageDisabled = false;
-  bool _usageLoading = true;
+  Future<AppUsageResult?>? _usageToday;
 
   @override
   void initState() {
@@ -130,7 +128,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     unawaited(_loadProfile());
     if (widget.active) {
       unawaited(_refreshStats());
-      unawaited(_loadUsage());
+      _loadUsage();
     }
   }
 
@@ -153,7 +151,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     }
     if (oldWidget.active != widget.active) {
       if (widget.active) {
-        unawaited(_loadUsage());
+        _loadUsage();
         if (_refreshStatsWhenActive || servicesChanged) {
           unawaited(_refreshStats());
         }
@@ -229,48 +227,8 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _loadUsage() async {
-    final usage = widget.usage;
-    if (usage == null) {
-      if (mounted) setState(() => _usageLoading = false);
-      return;
-    }
-    try {
-      final status = await usage.status();
-      final available =
-          usage.supported &&
-          status['enabled'] == true &&
-          status['granted'] == true &&
-          status['paused'] != true;
-      if (!available) {
-        if (mounted) {
-          setState(() {
-            _usageLoading = false;
-            _usageDisabled = true;
-            _usageToday = null;
-            _usageTop = null;
-          });
-        }
-        return;
-      }
-      final today = await usage.query(range: 'today', groupBy: 'app', limit: 1);
-      if (!mounted) return;
-      setState(() {
-        _usageLoading = false;
-        _usageDisabled = false;
-        _usageToday = today;
-        _usageTop = today.items.isEmpty
-            ? null
-            : '${today.items.first.label} · ${_usageDuration(today.items.first.seconds)}';
-      });
-    } on Exception {
-      if (mounted) {
-        setState(() {
-          _usageLoading = false;
-          _usageDisabled = true;
-        });
-      }
-    }
+  void _loadUsage() {
+    setState(() => _usageToday = widget.usage?.daily(widget.clock(), top: 1));
   }
 
   Future<void> _openUsage() => _openPage(
@@ -310,7 +268,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       if (standalone) _openingStandalonePage = false;
       if (mounted) {
         unawaited(_refreshStats());
-        unawaited(_loadUsage());
+        _loadUsage();
       }
     }
   }
@@ -410,10 +368,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
                   _RecentRecords(records: _recentRecords, onOpen: _openRecord),
                 if (widget.usage != null)
                   _AppUsageCard(
-                    loading: _usageLoading,
-                    disabled: _usageDisabled,
                     today: _usageToday,
-                    top: _usageTop,
                     supported: widget.usage!.supported,
                     onOpen: _openUsage,
                   ),
@@ -426,35 +381,20 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   );
 }
 
-String _usageDuration(int seconds) {
-  final minutes = seconds ~/ 60;
-  final hours = minutes ~/ 60;
-  final rest = minutes % 60;
-  if (hours > 0) return '$hours 小时 $rest 分钟';
-  return '$rest 分钟';
-}
-
 class _AppUsageCard extends StatelessWidget {
   const _AppUsageCard({
-    required this.loading,
-    required this.disabled,
     required this.today,
-    required this.top,
     required this.supported,
     required this.onOpen,
   });
 
-  final bool loading;
-  final bool disabled;
-  final AppUsageResult? today;
-  final String? top;
+  final Future<AppUsageResult?>? today;
   final bool supported;
   final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final data = today;
     return AppSectionCard(
       key: const Key('profile-app-usage'),
       child: InkWell(
@@ -478,28 +418,49 @@ class _AppUsageCard extends StatelessWidget {
             const SizedBox(height: AppMetrics.spaceSm),
             if (!supported)
               Text('当前平台不支持应用使用记录', style: theme.textTheme.bodySmall)
-            else if (loading)
-              Text('正在读取…', style: theme.textTheme.bodySmall)
-            else if (disabled || data == null)
-              Text('开启应用感知后可查看今天的使用时长', style: theme.textTheme.bodySmall)
-            else ...[
-              Text(
-                '今天 ${_usageDuration(data.totalSeconds)} · '
-                '屏幕 ${_usageDuration(data.screenOnSeconds)}',
-                key: const Key('profile-app-usage-total'),
-                style: theme.textTheme.bodyMedium,
+            else
+              FutureBuilder(
+                future: today,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return Text('正在读取…', style: theme.textTheme.bodySmall);
+                  }
+                  final data = snapshot.data;
+                  if (snapshot.hasError) {
+                    return Text('使用记录读取失败', style: theme.textTheme.bodySmall);
+                  }
+                  if (data == null) {
+                    return Text(
+                      '开启应用感知后可查看今天的使用时长',
+                      style: theme.textTheme.bodySmall,
+                    );
+                  }
+                  final top = data.ranking.firstOrNull;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        '今天 ${usageDuration(data.totalSeconds)} · '
+                        '屏幕 ${usageDuration(data.screenOnSeconds)}',
+                        key: const Key('profile-app-usage-total'),
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      if (top != null)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            top: AppMetrics.spaceXs,
+                          ),
+                          child: Text(
+                            'Top1 ${top.label} · ${usageDuration(top.seconds)}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: context.appColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
-              if (top != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
-                  child: Text(
-                    'Top1 $top',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: context.appColors.textSecondary,
-                    ),
-                  ),
-                ),
-            ],
           ],
         ),
       ),
@@ -533,7 +494,10 @@ class _ProfileCard extends StatelessWidget {
             children: [
               CircleAvatar(
                 backgroundColor: context.appColors.primarySoft,
-                child: Icon(Icons.person_outline, color: context.appColors.primary),
+                child: Icon(
+                  Icons.person_outline,
+                  color: context.appColors.primary,
+                ),
               ),
               const SizedBox(width: AppMetrics.spaceMd),
               Expanded(
@@ -703,7 +667,9 @@ class _ActivityOverview extends StatelessWidget {
               liveRegion: true,
               child: Text(
                 error!,
-                style: text.bodyMedium?.copyWith(color: context.appColors.error),
+                style: text.bodyMedium?.copyWith(
+                  color: context.appColors.error,
+                ),
               ),
             ),
             Align(

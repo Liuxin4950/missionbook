@@ -14,39 +14,21 @@ Future<Map<String, Object?>?> buildUsageWidgetSnapshot({
   required AppUsageService service,
   required DateTime now,
 }) async {
-  final status = await service.status();
-  if (status['granted'] != true) return null;
-  if (status['enabled'] != true || status['paused'] == true) return null;
-
-  final date = calendarDate(now);
-  final appsResult = await service.query(
-    range: 'custom',
-    start: date,
-    end: date,
-    groupBy: 'app',
-    limit: 5,
-  );
-  final hoursResult = await service.query(
-    range: 'custom',
-    start: date,
-    end: date,
-    groupBy: 'hour',
-    limit: 24,
-  );
-
+  final result = await service.daily(now, top: 5);
+  if (result == null) return null;
   final hourly = List<int>.filled(24, 0);
-  for (final item in hoursResult.items) {
+  for (final item in result.items) {
     final hour = item.hour;
     if (hour != null && hour >= 0 && hour < 24) {
       hourly[hour] = item.seconds.clamp(0, 24 * 60 * 60);
     }
   }
-  final screenHourly = (appsResult.screenOnByHour ?? List<int>.filled(24, 0))
+  final screenHourly = (result.screenOnByHour ?? List<int>.filled(24, 0))
       .map((value) => value.clamp(0, 24 * 60 * 60))
       .toList(growable: false);
-  final total = appsResult.totalSeconds;
+  final total = result.totalSeconds;
   final apps = <Map<String, Object?>>[];
-  for (final item in appsResult.items.take(5)) {
+  for (final item in result.ranking) {
     if (item.seconds <= 0) continue;
     final rawShare = item.share ?? (total > 0 ? item.seconds / total : 0.0);
     apps.add({
@@ -57,12 +39,12 @@ Future<Map<String, Object?>?> buildUsageWidgetSnapshot({
   }
   return {
     'schemaVersion': 2,
-    'date': date,
-    'screenOnSeconds': appsResult.screenOnSeconds,
+    'date': calendarDate(now),
+    'screenOnSeconds': result.screenOnSeconds,
     'appSeconds': total,
-    'screenOffSeconds': appsResult.screenOffSeconds,
-    'elapsedSeconds': appsResult.elapsedSeconds,
-    'screenCoverage': appsResult.screenCoverage.wire,
+    'screenOffSeconds': result.screenOffSeconds,
+    'elapsedSeconds': result.elapsedSeconds,
+    'screenCoverage': result.screenCoverage.wire,
     'hourly': hourly,
     'screenHourly': screenHourly,
     'apps': apps,
@@ -76,7 +58,6 @@ String _boundedLabel(String value) {
   final safe = trimmed.isEmpty ? '未知应用' : trimmed;
   return String.fromCharCodes(safe.runes.take(80));
 }
-
 
 /// 让快照可被日志/测试识别的编码入口；发布前不再二次包装。
 String encodeUsageWidgetSnapshot(Map<String, Object?> snapshot) =>

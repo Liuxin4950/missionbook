@@ -1,4 +1,5 @@
 import '../calendar_date.dart';
+
 /// 亮屏数据覆盖程度：missing 表示没有 screen 段，partial 表示只覆盖部分区间。
 enum AppUsageScreenCoverage {
   full('full'),
@@ -18,6 +19,7 @@ class AppUsageQuery {
     required this.groupBy,
     this.packageName,
     this.limit = 10,
+    this.includeRanking = false,
   });
 
   final DateTime start;
@@ -25,6 +27,9 @@ class AppUsageQuery {
   final String groupBy;
   final String? packageName;
   final int limit;
+
+  /// 本机趋势图和排行共享同一批日志，助手只返回指定分组。
+  final bool includeRanking;
 }
 
 class AppUsageItem {
@@ -69,8 +74,7 @@ class AppUsageDay {
   final int screenSeconds;
 
   Map<String, Object?> toJson() => {
-    'date':
-        calendarDate(date),
+    'date': calendarDate(date),
     'total_seconds': appSeconds,
     'screen_on_seconds': screenSeconds,
   };
@@ -106,7 +110,7 @@ class AppUsageResult {
     required this.screenOnSeconds,
     this.items = const [],
     this.days = const [],
-    this.sessions = const [],
+    this.ranking = const [],
     this.current,
     this.truncated = false,
     this.hasData = false,
@@ -123,6 +127,7 @@ class AppUsageResult {
   final String groupBy;
   final DateTime start;
   final DateTime end;
+
   /// 应用前台时长（亮屏且解锁期间的前台应用）。
   final int totalSeconds;
 
@@ -142,7 +147,7 @@ class AppUsageResult {
   final int? elapsedSeconds;
   final List<AppUsageItem> items;
   final List<AppUsageDay> days;
-  final List<AppUsageItem> sessions;
+  final List<AppUsageItem> ranking;
   final CurrentAppUsage? current;
   final bool truncated;
   final bool hasData;
@@ -171,8 +176,8 @@ class AppUsageResult {
     'current': current?.toJson(),
     'items': [for (final item in items) item.toJson()],
     if (days.isNotEmpty) 'days': [for (final day in days) day.toJson()],
-    if (sessions.isNotEmpty)
-      'sessions': [for (final session in sessions) session.toJson()],
+    if (groupBy == 'session' && items.isNotEmpty)
+      'sessions': [for (final session in items) session.toJson()],
     'truncated': truncated,
     'has_data': hasData,
     'source': source,
@@ -180,30 +185,6 @@ class AppUsageResult {
     'coverage': coverage,
     if (note != null) 'note': note,
   };
-}
-
-class SystemUsageApp {
-  const SystemUsageApp({
-    required this.packageName,
-    required this.label,
-    required this.foregroundSeconds,
-    required this.lastUsedAt,
-  });
-
-  final String packageName;
-  final String label;
-  final int foregroundSeconds;
-  final int lastUsedAt;
-}
-
-class SystemUsageAggregate {
-  const SystemUsageAggregate({
-    required this.apps,
-    required this.screenOnSeconds,
-  });
-
-  final List<SystemUsageApp> apps;
-  final int? screenOnSeconds;
 }
 
 class AppUsageException implements Exception {

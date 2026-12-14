@@ -11,12 +11,7 @@ import '../../domain/repositories/repositories.dart';
 
 const _device = MethodChannel('mission_book/device');
 
-/// 系统 `INTERVAL_DAILY` 在目标 HyperOS 上是滚动窗口，不是本地日历日；
-/// 保留代码便于其它系统核对，但默认不用它补日总量，避免跨午夜重复计数。
-/// 系统 INTERVAL_DAILY 聚合保持关闭：目标 HyperOS 的日窗口跨本地午夜，
-/// 会在今天重复计入昨天；页面/组件只使用带时间戳的 JSONL 并标 screenCoverage。
-const bool useSystemAggregate = false;
-
+/// HyperOS 的系统日聚合跨本地午夜，只使用带时间戳的本机记录。
 AppUsageRepository createAppUsageRepository() => FileAppUsageRepository();
 
 /// 读取原生写入的 JSONL 使用明细，在 Dart 侧按区间合并与聚合。
@@ -59,7 +54,11 @@ class FileAppUsageRepository implements AppUsageRepository {
     final labelEnd = <String, int>{};
     final screens = <_Interval>[];
     void addApp(String pkg, String label, int from, int to) {
-      if (pkg.isEmpty || excludedUsagePackages.contains(pkg)) return;
+      if (pkg.isEmpty ||
+          excludedUsagePackages.contains(pkg) ||
+          (query.packageName != null && query.packageName != pkg)) {
+        return;
+      }
       final s = math.max(from, startMs);
       final e = math.min(to, endMs);
       if (e <= s) return;
@@ -128,223 +127,117 @@ class FileAppUsageRepository implements AppUsageRepository {
       }
     }
 
-    final filter = query.packageName;
-    final merged = <String, List<_Interval>>{};
-    for (final entry in app.entries) {
-      if (filter != null && entry.key != filter) continue;
-      final value = _merge(entry.value);
-      if (value.isNotEmpty) merged[entry.key] = value;
-    }
     final mergedScreen = _merge(screens);
     final screenHours = List<int>.filled(24, 0);
     for (final interval in mergedScreen) {
       _addByHour(screenHours, interval);
     }
-    final screenByDayIntervals = _splitByDay(mergedScreen);
-    final screenByDayMs = <String, int>{
-      for (final entry in screenByDayIntervals.entries)
-        entry.key: _totalMs(entry.value),
-    };
-
-    final first = DateTime(
-      query.start.year,
-      query.start.month,
-      query.start.day,
-    );
-    final last = DateTime(query.end.year, query.end.month, query.end.day);
-    final dayKeys = <String>[];
-    var cursor = first;
-    while (cursor.isBefore(last)) {
-      dayKeys.add(calendarDate(cursor));
-      cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
-    }
-
-    // 应用段与亮屏段按天求交：
-    // - 有亮屏段：只保留已知亮屏窗口内的交集；窗口外保留原值（未知亮屏，不能静默丢弃）。
-    // - 没有亮屏段：保留原值并标记 missing。
-    // - 应用段伸出已知亮屏窗口：标记 partial。
-    final effectiveByDay = <String, Map<String, List<_Interval>>>{};
-    var anyScreen = mergedScreen.isNotEmpty;
-    var anyOutsideCoverage = false;
-    var anyMissingScreenDay = false;
-    var jsonlDays = 0;
-    var screenDays = 0;
-    for (final key in dayKeys) {
-      final day = _parseDay(key);
-      final dayStartMs = day.millisecondsSinceEpoch;
-      final dayEndMs = DateTime(day.year, day.month, day.day + 1)
-          .millisecondsSinceEpoch;
-      final screenDay = screenByDayIntervals[key] ?? const <_Interval>[];
-      if (screenDay.isNotEmpty) screenDays++;
-      final effective = <String, List<_Interval>>{};
-      for (final entry in merged.entries) {
-        final pieces = <_Interval>[];
-        for (final interval in entry.value) {
-          if (interval.end <= dayStartMs || interval.start >= dayEndMs) {
-            continue;
-          }
-          final s = math.max(interval.start, dayStartMs);
-          final e = math.min(interval.end, dayEndMs);
-          if (e <= s) continue;
-          if (screenDay.isEmpty) {
-            pieces.add(_Interval(s, e));
-            continue;
-          }
-          final coveredStart = screenDay.first.start;
-          final coveredEnd = screenDay.last.end;
-          if (s < coveredStart) {
-            pieces.add(_Interval(s, math.min(e, coveredStart)));
-            anyOutsideCoverage = true;
-          }
-          if (e > coveredEnd) {
-            pieces.add(_Interval(math.max(s, coveredEnd), e));
-            anyOutsideCoverage = true;
-          }
-          final insideStart = math.max(s, coveredStart);
-          final insideEnd = math.min(e, coveredEnd);
-          if (insideEnd > insideStart) {
-            for (final screen in screenDay) {
-              final from = math.max(insideStart, screen.start);
-              final to = math.min(insideEnd, screen.end);
-              if (to > from) pieces.add(_Interval(from, to));
-            }
-          }
+    final screenByDay = _splitByDay(mergedScreen);
+    final hours = List<int>.filled(24, 0);
+    final appByDay = <DateTime, int>{};
+    final totals = <String, int>{};
+    final rankApps = query.groupBy == 'app' || query.includeRanking;
+    final items = <AppUsageItem>[];
+    var appTotalMs = 0;
+    var outside = false;
+    for (final MapEntry(:key, value: raw) in app.entries) {
+      final sessions = <_Interval>[];
+      var total = 0;
+      for (final MapEntry(key: day, value: segments) in _splitByDay(
+        _merge(raw),
+      ).entries) {
+        final screen = screenByDay[day] ?? const <_Interval>[];
+        if (screen.isEmpty ||
+            segments.first.start < screen.first.start ||
+            segments.last.end > screen.last.end) {
+          outside = true;
         }
-        final value = _merge(pieces);
-        if (value.isNotEmpty) effective[entry.key] = value;
+        for (final piece in _visible(segments, screen)) {
+          final ms = piece.end - piece.start;
+          total += ms;
+          appByDay[day] = (appByDay[day] ?? 0) + ms;
+          if (query.groupBy == 'hour') _addByHour(hours, piece);
+          if (query.groupBy == 'session') sessions.add(piece);
+        }
       }
-      if (effective.isNotEmpty) {
-        jsonlDays++;
-        if (screenDay.isEmpty) anyMissingScreenDay = true;
+      if (total == 0) continue;
+      appTotalMs += total;
+      if (rankApps) totals[key] = total;
+      for (final interval in _coalesce(sessions, gapMs: 60000)) {
+        items.add(
+          AppUsageItem(
+            key: key,
+            label: labels[key] ?? key,
+            seconds: (interval.end - interval.start) ~/ 1000,
+            start: DateTime.fromMillisecondsSinceEpoch(interval.start),
+            end: DateTime.fromMillisecondsSinceEpoch(interval.end),
+          ),
+        );
       }
-      effectiveByDay[key] = effective;
     }
 
-    final screenCoverage = !anyScreen
+    final screenCoverage = mergedScreen.isEmpty
         ? AppUsageScreenCoverage.missing
-        : (anyOutsideCoverage || anyMissingScreenDay)
+        : outside
         ? AppUsageScreenCoverage.partial
         : AppUsageScreenCoverage.full;
-
-    final elapsedByDay = <String, int>{
-      for (final key in dayKeys) key: _elapsedSecondsForDay(key, now),
-    };
-    final elapsedSeconds = elapsedByDay.values.fold<int>(0, (a, b) => a + b);
-    final screenTotalMs = _totalMs(mergedScreen);
-    int? screenOffSeconds;
-    if (screenCoverage != AppUsageScreenCoverage.missing) {
-      var off = 0;
-      for (final key in dayKeys) {
-        final on = screenByDayMs[key] ?? 0;
-        off += math.max(0, elapsedByDay[key]! * 1000 - on);
-      }
-      screenOffSeconds = off ~/ 1000;
-    }
-
-    final appTotalMs = effectiveByDay.values.fold<int>(
-      0,
-      (sum, perDay) =>
-          sum +
-          perDay.values.fold<int>(
-            0,
-            (inner, intervals) => inner + _totalMs(intervals),
-          ),
-    );
-    var jsonlTotalMs = 0;
-    for (final perDay in effectiveByDay.values) {
-      for (final intervals in perDay.values) {
-        jsonlTotalMs += _totalMs(intervals);
-      }
-    }
-
-    final timelineOnly = query.groupBy == 'hour' || query.groupBy == 'session';
-    final partial = screenCoverage != AppUsageScreenCoverage.full;
-    final coverage = {
-      'jsonl_days': jsonlDays,
-      'screen_days': screenDays,
-      'days': dayKeys.length,
-    };
-    final items = <AppUsageItem>[];
     final days = <AppUsageDay>[];
-    final sessions = <AppUsageItem>[];
-    var truncated = false;
+    var elapsedSeconds = 0;
+    var offMs = 0;
+    var screenTotalMs = 0;
+    var day = DateTime(query.start.year, query.start.month, query.start.day);
+    while (day.isBefore(query.end)) {
+      final next = DateTime(day.year, day.month, day.day + 1);
+      final elapsed = math.max(
+        0,
+        (now.isBefore(next) ? now : next).difference(day).inSeconds,
+      );
+      final on = _totalMs(screenByDay[day] ?? const []);
+      elapsedSeconds += elapsed;
+      screenTotalMs += on;
+      offMs += math.max(0, elapsed * 1000 - on);
+      days.add(
+        AppUsageDay(
+          date: day,
+          appSeconds: (appByDay[day] ?? 0) ~/ 1000,
+          screenSeconds: on ~/ 1000,
+        ),
+      );
+      day = next;
+    }
+
+    final ranking = <AppUsageItem>[];
+    if (rankApps) {
+      for (final MapEntry(:key, value: ms) in totals.entries) {
+        ranking.add(
+          AppUsageItem(
+            key: key,
+            label: labels[key] ?? key,
+            seconds: ms ~/ 1000,
+            share: ms / appTotalMs,
+          ),
+        );
+      }
+      ranking.sort((a, b) => b.seconds.compareTo(a.seconds));
+    }
     switch (query.groupBy) {
       case 'hour':
-        final hours = List<int>.filled(24, 0);
-        for (final perDay in effectiveByDay.values) {
-          for (final intervals in perDay.values) {
-            for (final interval in intervals) {
-              _addByHour(hours, interval);
-            }
-          }
-        }
-        items.addAll([
-          for (var hour = 0; hour < 24; hour++)
+        for (var hour = 0; hour < 24; hour++) {
+          items.add(
             AppUsageItem(
               key: '$hour',
               label: '${hour.toString().padLeft(2, '0')}:00',
-              seconds: (hours[hour] / 1000).floor(),
+              seconds: hours[hour] ~/ 1000,
               hour: hour,
-            ),
-        ]);
-      case 'day':
-        for (final key in dayKeys) {
-          final day = _parseDay(key);
-          final appMs = effectiveByDay[key]?.values.fold<int>(
-                0,
-                (sum, intervals) => sum + _totalMs(intervals),
-              ) ??
-              0;
-          days.add(
-            AppUsageDay(
-              date: day,
-              appSeconds: appMs ~/ 1000,
-              screenSeconds: (screenByDayMs[key] ?? 0) ~/ 1000,
             ),
           );
         }
       case 'session':
-        for (final entry in _mergeEffectivePerPackage(effectiveByDay).entries) {
-          final value = _merge(entry.value, gapSeconds: 60);
-          for (final interval in value) {
-            sessions.add(
-              AppUsageItem(
-                key: entry.key,
-                label: labels[entry.key] ?? entry.key,
-                seconds: ((interval.end - interval.start) / 1000).floor(),
-                start: DateTime.fromMillisecondsSinceEpoch(interval.start),
-                end: DateTime.fromMillisecondsSinceEpoch(interval.end),
-              ),
-            );
-          }
-        }
-        sessions.sort((a, b) => b.start!.compareTo(a.start!));
-        truncated = sessions.length > query.limit;
-        items.addAll(sessions.take(query.limit));
-      default:
-        final totals = <String, int>{};
-        for (final perDay in effectiveByDay.values) {
-          for (final entry in perDay.entries) {
-            totals[entry.key] =
-                (totals[entry.key] ?? 0) + _totalMs(entry.value);
-          }
-        }
-        for (final entry in totals.entries) {
-          items.add(
-            AppUsageItem(
-              key: entry.key,
-              label: labels[entry.key] ?? entry.key,
-              seconds: (entry.value / 1000).floor(),
-              share: appTotalMs <= 0 ? 0 : entry.value / appTotalMs,
-            ),
-          );
-        }
-        items.sort((a, b) => b.seconds.compareTo(a.seconds));
-        truncated = items.length > query.limit;
-        items.removeRange(query.limit.clamp(0, items.length), items.length);
+        items.sort((a, b) => b.start!.compareTo(a.start!));
+      case 'app':
+        items.addAll(ranking.take(query.limit));
     }
-    final totalMs = timelineOnly ? jsonlTotalMs : appTotalMs;
-    final current = _current(state, query, now);
+    final sessions = query.groupBy == 'session';
     final note = appTotalMs == 0 && screenTotalMs == 0
         ? '暂无使用记录'
         : screenCoverage == AppUsageScreenCoverage.missing
@@ -356,21 +249,30 @@ class FileAppUsageRepository implements AppUsageRepository {
       groupBy: query.groupBy,
       start: query.start,
       end: query.end,
-      totalSeconds: (totalMs / 1000).floor(),
-      screenOnSeconds: (screenTotalMs / 1000).floor(),
-      screenOffSeconds: screenOffSeconds,
+      totalSeconds: appTotalMs ~/ 1000,
+      screenOnSeconds: screenTotalMs ~/ 1000,
+      screenOffSeconds: mergedScreen.isEmpty ? null : offMs ~/ 1000,
       screenCoverage: screenCoverage,
-      screenOnByHour: screenHours.map((value) => value ~/ 1000).toList(growable: false),
+      screenOnByHour: screenHours
+          .map((value) => value ~/ 1000)
+          .toList(growable: false),
       elapsedSeconds: elapsedSeconds,
-      items: items,
-      days: days,
-      sessions: query.groupBy == 'session' ? items : const [],
-      current: current,
-      truncated: truncated,
-      hasData: totalMs > 0 || screenTotalMs > 0,
-      source: 'jsonl',
-      partial: partial,
-      coverage: coverage,
+      items: sessions ? items.take(query.limit).toList() : items,
+      days: query.groupBy == 'day' ? days : const [],
+      ranking: query.includeRanking
+          ? ranking.take(query.limit).toList()
+          : const [],
+      current: _current(state, query, now),
+      truncated: sessions
+          ? items.length > query.limit
+          : ranking.length > query.limit,
+      hasData: appTotalMs > 0 || screenTotalMs > 0,
+      partial: screenCoverage != AppUsageScreenCoverage.full,
+      coverage: {
+        'jsonl_days': appByDay.length,
+        'screen_days': screenByDay.length,
+        'days': days.length,
+      },
       note: note,
     );
   }
@@ -486,51 +388,52 @@ class FileAppUsageRepository implements AppUsageRepository {
   }
 }
 
-int _totalMs(List<_Interval> intervals) =>
-    intervals.fold<int>(0, (sum, interval) => sum + interval.end - interval.start);
+int _totalMs(List<_Interval> intervals) => intervals.fold<int>(
+  0,
+  (sum, interval) => sum + interval.end - interval.start,
+);
 
 /// 把跨午夜区间切成按本地日的片段，供“屏幕窗口”与按日聚合共用。
-Map<String, List<_Interval>> _splitByDay(List<_Interval> intervals) {
-  final result = <String, List<_Interval>>{};
+Map<DateTime, List<_Interval>> _splitByDay(List<_Interval> intervals) {
+  final result = <DateTime, List<_Interval>>{};
   for (final interval in intervals) {
     var cursor = interval.start;
     while (cursor < interval.end) {
       final local = DateTime.fromMillisecondsSinceEpoch(cursor);
-      final next = DateTime(local.year, local.month, local.day + 1)
-          .millisecondsSinceEpoch;
+      final next = DateTime(
+        local.year,
+        local.month,
+        local.day + 1,
+      ).millisecondsSinceEpoch;
       final end = math.min(interval.end, next);
-      result.putIfAbsent(calendarDate(local), () => []).add(_Interval(cursor, end));
+      result
+          .putIfAbsent(DateTime(local.year, local.month, local.day), () => [])
+          .add(_Interval(cursor, end));
       cursor = end;
     }
   }
   return result;
 }
 
-int _elapsedSecondsForDay(String key, DateTime now) {
-  final day = _parseDay(key);
-  final end = DateTime(day.year, day.month, day.day + 1);
-  if (!now.isAfter(day)) return 0;
-  if (!now.isBefore(end)) return 24 * 60 * 60;
-  return now.difference(day).inSeconds;
-}
-
-Map<String, List<_Interval>> _mergeEffectivePerPackage(
-  Map<String, Map<String, List<_Interval>>> byDay,
-) {
-  final raw = <String, List<_Interval>>{};
-  for (final perDay in byDay.values) {
-    for (final entry in perDay.entries) {
-      raw.putIfAbsent(entry.key, () => []).addAll(entry.value);
+/// 两组区间都已有序且各自不重叠。只扣除相邻亮屏段之间确定的灭屏空隙，
+/// 首段之前和末段之后没有观测依据，保留应用原值。
+Iterable<_Interval> _visible(
+  List<_Interval> apps,
+  List<_Interval> screens,
+) sync* {
+  var i = 1;
+  for (final app in apps) {
+    var start = app.start;
+    while (i < screens.length && screens[i - 1].end < app.end) {
+      final gapStart = screens[i - 1].end;
+      final gapEnd = screens[i].start;
+      if (start < gapStart) yield _Interval(start, gapStart);
+      start = math.max(start, gapEnd);
+      if (start >= app.end) break;
+      i++;
     }
+    if (start < app.end) yield _Interval(start, app.end);
   }
-  return {
-    for (final entry in raw.entries) entry.key: _merge(entry.value),
-  };
-}
-
-DateTime _parseDay(String value) {
-  final parts = value.split('-').map(int.parse).toList();
-  return DateTime(parts[0], parts[1], parts[2]);
 }
 
 class _Interval {
@@ -539,24 +442,25 @@ class _Interval {
   final int end;
 }
 
-List<_Interval> _merge(List<_Interval> input, {int gapSeconds = 0}) {
-  if (input.isEmpty) return const [];
-  final sorted = [...input]..sort((a, b) => a.start.compareTo(b.start));
-  final result = <_Interval>[];
+List<_Interval> _merge(List<_Interval> input) {
+  input.sort((a, b) => a.start.compareTo(b.start));
+  return _coalesce(input).toList();
+}
+
+Iterable<_Interval> _coalesce(List<_Interval> sorted, {int gapMs = 0}) sync* {
+  if (sorted.isEmpty) return;
   var start = sorted.first.start;
   var end = sorted.first.end;
-  final gapMs = gapSeconds * 1000;
   for (final interval in sorted.skip(1)) {
     if (interval.start <= end + gapMs) {
       end = math.max(end, interval.end);
     } else {
-      result.add(_Interval(start, end));
+      yield _Interval(start, end);
       start = interval.start;
       end = interval.end;
     }
   }
-  result.add(_Interval(start, end));
-  return result;
+  yield _Interval(start, end);
 }
 
 void _addByHour(List<int> hours, _Interval interval) {

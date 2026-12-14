@@ -9,6 +9,7 @@ import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/app_usage.dart';
+import '../widgets/usage_chart.dart';
 import '../widgets/app_sheets.dart';
 import '../widgets/app_common_widgets.dart';
 import '../widgets/app_chrome.dart';
@@ -35,11 +36,9 @@ class _AppUsagePageState extends State<AppUsagePage>
   String _range = 'day';
   Map<String, Object?>? _status;
   AppUsageResult? _trend;
-  AppUsageResult? _apps;
-  AppUsageResult? _previous;
-  AppUsageResult? _sessions;
-  String? _selectedPackage;
-  String? _selectedLabel;
+  int? _previous;
+  AppUsageItem? _selected;
+  List<AppUsageItem>? _sessions;
   String? _error;
   bool _loading = true;
   int _generation = 0;
@@ -62,110 +61,56 @@ class _AppUsagePageState extends State<AppUsagePage>
     super.dispose();
   }
 
-  (String, String?, String?) _rangeArgs(String range) {
-    switch (range) {
-      case 'week':
-        return ('last7days', null, null);
-      case 'month':
-        return ('last30days', null, null);
-      default:
-        return ('today', null, null);
-    }
-  }
-
-  (String, String?, String?) _previousArgs() {
-    final now = widget.clock();
-    final today = DateTime(now.year, now.month, now.day);
-    switch (_range) {
-      case 'week':
-        return (
-          'custom',
-          calendarDate(today.subtract(const Duration(days: 13))),
-          calendarDate(today.subtract(const Duration(days: 7))),
-        );
-      case 'month':
-        return (
-          'custom',
-          calendarDate(today.subtract(const Duration(days: 59))),
-          calendarDate(today.subtract(const Duration(days: 30))),
-        );
-      default:
-        return ('yesterday', null, null);
-    }
-  }
-
   Future<void> _load() async {
+    if (!mounted) return;
     final generation = ++_generation;
     setState(() {
       _loading = true;
       _error = null;
+      _sessions = null;
     });
     try {
-      final status = await widget.service.status();
-      if (!mounted || generation != _generation) return;
-      _status = status;
-      if (!widget.service.supported) {
-        setState(() => _loading = false);
-        return;
-      }
-      if (status['enabled'] != true || status['granted'] != true) {
-        setState(() => _loading = false);
-        return;
-      }
-      final current = _rangeArgs(_range);
-      final trend = await widget.service.query(
-        range: current.$1,
-        groupBy: _range == 'day' ? 'hour' : 'day',
-        limit: 31,
-      );
-      final apps = await widget.service.query(
-        range: current.$1,
-        groupBy: 'app',
-        limit: 10,
-      );
-      AppUsageResult? previous;
-      try {
-        final prior = _previousArgs();
-        previous = await widget.service.query(
-          range: prior.$1,
-          start: prior.$2,
-          end: prior.$3,
-          groupBy: 'app',
-          limit: 1,
-        );
-      } on AppUsageException {
-        previous = null;
-      }
-      AppUsageResult? sessions;
-      if (_selectedPackage != null) {
-        sessions = await widget.service.query(
-          range: current.$1,
-          groupBy: 'session',
-          packageName: _selectedPackage,
-          limit: 50,
-        );
-      }
+      final result = await widget.service.overview(widget.clock(), _range);
       if (!mounted || generation != _generation) return;
       setState(() {
-        _trend = trend;
-        _apps = apps;
-        _previous = previous;
-        _sessions = sessions;
+        _status = result.status;
+        _trend = result.trend;
+        _previous = result.previous;
+        if (_trend == null) _selected = null;
         _loading = false;
       });
-    } on AppUsageException catch (error) {
+      if (_selected != null) await _loadSessions();
+    } catch (error) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _loading = false;
+        _error = error is AppUsageException ? error.message : '使用记录读取失败，请稍后重试';
+      });
+    }
+  }
+
+  Future<void> _loadSessions() async {
+    final generation = ++_generation;
+    final trend = _trend!;
+    try {
+      final result = await widget.service.query(
+        range: 'custom',
+        start: calendarDate(trend.start),
+        end: calendarDate(trend.end.subtract(const Duration(microseconds: 1))),
+        groupBy: 'session',
+        packageName: _selected!.key,
+        limit: 50,
+      );
       if (mounted && generation == _generation) {
-        setState(() {
-          _loading = false;
-          _error = error.message;
-        });
+        setState(() => _sessions = result.items);
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted && generation == _generation) {
-        setState(() {
-          _loading = false;
-          _error = '使用记录读取失败，请稍后重试';
-        });
+        setState(
+          () => _error = error is AppUsageException
+              ? error.message
+              : '使用记录读取失败，请稍后重试',
+        );
       }
     }
   }
@@ -206,18 +151,13 @@ class _AppUsagePageState extends State<AppUsagePage>
     }
   }
 
-  void _selectPackage(AppUsageItem item) {
+  void _selectPackage(AppUsageItem? item) {
     setState(() {
-      if (_selectedPackage == item.key) {
-        _selectedPackage = null;
-        _selectedLabel = null;
-        _sessions = null;
-      } else {
-        _selectedPackage = item.key;
-        _selectedLabel = item.label;
-      }
+      ++_generation;
+      _selected = _selected?.key == item?.key ? null : item;
+      _sessions = null;
     });
-    if (_selectedPackage != null) unawaited(_load());
+    if (_selected != null) unawaited(_loadSessions());
   }
 
   @override
@@ -273,8 +213,9 @@ class _AppUsagePageState extends State<AppUsagePage>
                       details: Text('本机不读取应用使用明细。'),
                     ),
                   )
-                else if (_status?['enabled'] != true ||
-                    _status?['granted'] != true)
+                else if (_status?['paused'] == true)
+                  const AppSectionCard(child: AppEmptyState(title: '应用感知已暂停'))
+                else if (_trend == null)
                   const AppSectionCard(
                     child: AppEmptyState(
                       title: '开启应用感知后查看使用记录',
@@ -287,7 +228,7 @@ class _AppUsagePageState extends State<AppUsagePage>
                   _chartCard(context),
                   const SizedBox(height: AppMetrics.spaceLg),
                   _appsCard(context),
-                  if (_selectedPackage != null) ...[
+                  if (_selected != null) ...[
                     const SizedBox(height: AppMetrics.spaceLg),
                     _sessionsCard(context),
                   ],
@@ -402,7 +343,7 @@ class _AppUsagePageState extends State<AppUsagePage>
     final theme = Theme.of(context);
     final total = trend?.totalSeconds ?? 0;
     final screen = trend?.screenOnSeconds ?? 0;
-    final prior = previous?.totalSeconds ?? 0;
+    final prior = previous ?? 0;
     final diff = total - prior;
     final label = switch (_range) {
       'week' => '上周',
@@ -414,7 +355,7 @@ class _AppUsagePageState extends State<AppUsagePage>
         ? '暂无$label应用前台记录'
         : diff == 0
         ? '应用前台与$label持平'
-        : '应用前台较$label${diff > 0 ? '多' : '少'} ${_duration(diff.abs())}';
+        : '应用前台较$label${diff > 0 ? '多' : '少'} ${usageDuration(diff.abs())}';
     final coverage = trend?.coverage ?? const <String, int>{};
     final coveredDays = (coverage['jsonl_days'] as num?)?.toInt() ?? 0;
     final rangeDays = (coverage['days'] as num?)?.toInt() ?? 0;
@@ -435,7 +376,7 @@ class _AppUsagePageState extends State<AppUsagePage>
                 child: _metric(
                   context,
                   '亮屏（含锁屏/常亮）',
-                  _duration(screen),
+                  usageDuration(screen),
                   key: 'usage-screen',
                 ),
               ),
@@ -443,7 +384,7 @@ class _AppUsagePageState extends State<AppUsagePage>
                 child: _metric(
                   context,
                   '应用前台',
-                  _duration(total),
+                  usageDuration(total),
                   key: 'usage-total',
                 ),
               ),
@@ -453,7 +394,7 @@ class _AppUsagePageState extends State<AppUsagePage>
                   '屏幕关闭',
                   trend?.screenOffSeconds == null
                       ? '—'
-                      : _duration(trend!.screenOffSeconds!),
+                      : usageDuration(trend!.screenOffSeconds!),
                   key: 'usage-screen-off',
                 ),
               ),
@@ -550,95 +491,13 @@ class _AppUsagePageState extends State<AppUsagePage>
       return const AppSectionCard(child: AppEmptyState(title: '这一周期还没有使用记录'));
     }
     if (_range == 'day') {
-      final values = trend.items;
-      final screenHours = trend.screenOnByHour ?? const <int>[];
-      final maximum = values.fold<int>(
-        1,
-        (value, item) => math.max(value, item.seconds),
-      );
       return AppSectionCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('24 小时应用前台与亮屏', style: theme.textTheme.titleSmall),
             const SizedBox(height: AppMetrics.spaceMd),
-            SizedBox(
-              height: 120,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (var hour = 0; hour < 24; hour++)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 1),
-                        child: Stack(
-                          alignment: Alignment.bottomCenter,
-                          children: [
-                            // 亮屏时间线：每小时按亮屏秒数占本小时比例铺浅色底纹。
-                            Container(
-                              height: hour < screenHours.length
-                                  ? math.max(0, screenHours[hour] / 3600 * 100)
-                                  : 0,
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.primary.withValues(
-                                  alpha: .18,
-                                ),
-                                borderRadius: BorderRadius.circular(
-                                  AppMetrics.radiusXxs,
-                                ),
-                              ),
-                            ),
-                            if (hour < values.length)
-                              Container(
-                                height: math.max(
-                                  2,
-                                  values[hour].seconds / maximum * 88,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: values[hour].seconds == 0
-                                      ? Colors.transparent
-                                      : theme.colorScheme.primary,
-                                  borderRadius: BorderRadius.circular(
-                                    AppMetrics.radiusXxs,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppMetrics.spaceXs),
-            LayoutBuilder(
-              builder: (context, axis) {
-                final hours = axis.maxWidth < _axisLabelsMinWidth
-                    ? const [0, 12, 23]
-                    : const [0, 6, 12, 18, 23];
-                return Row(
-                  children: [
-                    for (var index = 0; index < hours.length; index++)
-                      Expanded(
-                        child: Align(
-                          alignment: index == 0
-                              ? Alignment.centerLeft
-                              : index == hours.length - 1
-                              ? Alignment.centerRight
-                              : Alignment.center,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              '${hours[index].toString().padLeft(2, '0')}:00',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
+            UsageChart(trend, height: 120),
             const SizedBox(height: AppMetrics.spaceSm),
             Wrap(
               spacing: AppMetrics.spaceMd,
@@ -693,7 +552,7 @@ class _AppUsagePageState extends State<AppUsagePage>
                   SizedBox(
                     width: 72,
                     child: Text(
-                      _duration(day.appSeconds),
+                      usageDuration(day.appSeconds),
                       textAlign: TextAlign.right,
                       style: theme.textTheme.bodySmall,
                     ),
@@ -707,9 +566,9 @@ class _AppUsagePageState extends State<AppUsagePage>
   }
 
   Widget _appsCard(BuildContext context) {
-    final apps = _apps;
+    final apps = _trend;
     final theme = Theme.of(context);
-    final items = apps?.items ?? const <AppUsageItem>[];
+    final items = apps?.ranking ?? const <AppUsageItem>[];
     if (items.isEmpty) {
       return const AppSectionCard(child: AppEmptyState(title: '这一周期还没有应用前台记录'));
     }
@@ -748,14 +607,14 @@ class _AppUsagePageState extends State<AppUsagePage>
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: _selectedPackage == item.key
+                                    color: _selected?.key == item.key
                                         ? theme.colorScheme.primary
                                         : null,
                                   ),
                                 ),
                               ),
                               Text(
-                                _duration(item.seconds),
+                                usageDuration(item.seconds),
                                 style: theme.textTheme.bodySmall,
                               ),
                             ],
@@ -791,7 +650,7 @@ class _AppUsagePageState extends State<AppUsagePage>
 
   Widget _sessionsCard(BuildContext context) {
     final theme = Theme.of(context);
-    final sessions = _sessions?.items ?? const <AppUsageItem>[];
+    final sessions = _sessions;
     return AppSectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -800,23 +659,19 @@ class _AppUsagePageState extends State<AppUsagePage>
             children: [
               Expanded(
                 child: Text(
-                  '${_selectedLabel ?? _selectedPackage} 的时段',
+                  '${_selected!.label} 的时段',
                   style: theme.textTheme.titleSmall,
                 ),
               ),
               TextButton(
-                onPressed: () {
-                  setState(() {
-                    _selectedPackage = null;
-                    _selectedLabel = null;
-                    _sessions = null;
-                  });
-                },
+                onPressed: () => _selectPackage(null),
                 child: const Text('全部应用'),
               ),
             ],
           ),
-          if (sessions.isEmpty)
+          if (sessions == null)
+            const LinearProgressIndicator()
+          else if (sessions.isEmpty)
             Text('这一周期没有该应用的时段记录', style: theme.textTheme.bodySmall)
           else
             for (final session in sessions)
@@ -832,7 +687,7 @@ class _AppUsagePageState extends State<AppUsagePage>
                       ),
                     ),
                     Text(
-                      _duration(session.seconds),
+                      usageDuration(session.seconds),
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
@@ -842,17 +697,6 @@ class _AppUsagePageState extends State<AppUsagePage>
       ),
     );
   }
-}
-
-/// 24 小时图表横轴在窄面板减少标签，避免 320 宽溢出。
-const _axisLabelsMinWidth = 360.0;
-
-String _duration(int seconds) {
-  final minutes = seconds ~/ 60;
-  final hours = minutes ~/ 60;
-  final rest = minutes % 60;
-  if (hours > 0) return '$hours 小时 $rest 分钟';
-  return '$rest 分钟';
 }
 
 String _date(DateTime value) => '${value.month}/${value.day}';

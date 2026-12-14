@@ -360,7 +360,9 @@ List<AgentTool> contextTools({
         final operationId = i['operationId'] as String;
         final offset = i['offset'] as int? ?? 0;
         if (operationId.startsWith('${c.sessionId}:')) {
-          final receipt = await missions.reader.findOperationReceipt(operationId);
+          final receipt = await missions.reader.findOperationReceipt(
+            operationId,
+          );
           if (receipt?.kind.startsWith('missions_') == true) {
             return maintenanceOperationPage(
               Map<String, Object?>.from(jsonDecode(receipt!.resultJson) as Map),
@@ -665,17 +667,7 @@ List<AgentTool> contextTools({
               'range': {
                 'start': calendarDate(result.start),
                 'end': calendarDate(lastDay),
-                'days':
-                    lastDay
-                        .difference(
-                          DateTime(
-                            result.start.year,
-                            result.start.month,
-                            result.start.day,
-                          ),
-                        )
-                        .inDays +
-                    1,
+                'days': result.coverage['days'],
                 'timezone': result.start.timeZoneName,
               },
               ...result.toJson(),
