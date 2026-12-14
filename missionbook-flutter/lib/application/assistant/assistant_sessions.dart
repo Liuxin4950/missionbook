@@ -1,68 +1,86 @@
 part of 'assistant_controller.dart';
 
-class _AssistantSessionFacts {
-  AgentSession? session;
-  List<AgentMessage> transcript = const [];
-  List<AssistantConversationSummary> conversations = const [];
-  SessionActivity activity = AssistantController._idleActivity;
-  AssistantReference? reference;
-  String? folderName;
-  String? unavailableReference;
-  String? errorMessage;
-  String? lastUserInput;
-  String? pendingProactiveDraft;
-  List<ScheduledMission>? localSchedule;
-  String? localScheduleDate;
-  bool sending = false;
-  bool sendCancelled = false;
-  bool confirmExternalWrites = false;
-  bool changingConversation = false;
-  bool connectionInterrupted = false;
-  // ignore: cancel_subscriptions
-  StreamSubscription<void>? changes;
-  // ignore: cancel_subscriptions
-  StreamSubscription<AgentEvent>? events;
-  List<Map<String, Object?>> lastMemoryInjection = const [];
-  String? memoryWarning;
-  final drafts = <String?, String>{};
-  final attachmentDrafts = <String?, List<AssistantAttachment>>{};
-  final unsentDrafts = <String, List<AssistantUnsentDraft>>{};
-  bool draftNotificationPending = false;
-}
-
+/// 会话选择、订阅和本轮发送都由同一个对象管理。
 class _AssistantSessions {
   _AssistantSessions(this._controller);
   final AssistantController _controller;
-  _AssistantSessionFacts get _facts => _controller._facts;
+
+  AgentSession? active;
+  List<AgentMessage> _transcript = const [];
+  List<AssistantConversationSummary> _conversations = const [];
+  AssistantReference? _reference;
+  String? _folderName;
+  String? _unavailableReference;
+  String? _errorMessage;
+  String? _lastUserInput;
+  String? _pendingProactiveDraft;
+  ({String date, List<ScheduledMission> items})? _schedule;
+  bool _sending = false;
+  bool _sendCancelled = false;
+  bool _confirmExternalWrites = false;
+  bool _connectionInterrupted = false;
+  // ignore: cancel_subscriptions
+  StreamSubscription<void>? _changes;
+  // ignore: cancel_subscriptions
+  StreamSubscription<AgentEvent>? _events;
+  List<Map<String, Object?>> _lastMemoryInjection = const [];
+  String? _memoryWarning;
   Timer? _snapshotNotify;
   Future<void>? _navigation;
+  Future<List<ScheduledMission>>? _scheduleRead;
+
+  Future<void> loadLocalSchedule({String? date}) async {
+    if (_scheduleRead != null) return;
+    final selected = date ?? _today();
+    final read = _controller._missions.findScheduledOn(scheduledDate: selected);
+    _scheduleRead = read;
+    _errorMessage = null;
+    _controller._notifyListeners();
+    try {
+      final items = await read;
+      if (_scheduleRead == read) _schedule = (date: selected, items: items);
+    } catch (error) {
+      if (_scheduleRead == read) {
+        _errorMessage = userErrorMessage(error, fallback: '读取本地日程失败，请重试');
+      }
+    } finally {
+      if (_scheduleRead == read) {
+        _scheduleRead = null;
+        _controller._notifyListeners();
+      }
+    }
+  }
+
+  void clearLocalSchedule() {
+    if (_schedule == null && _scheduleRead == null) return;
+    _resetSchedule();
+    _controller._notifyListeners();
+  }
+
+  void _resetSchedule() {
+    _scheduleRead = null;
+    _schedule = null;
+  }
 
   Future<void> _navigate(Future<void> Function() action) async {
     while (_navigation != null) {
       await _navigation;
     }
     _ensureUsable();
-    _facts.changingConversation = true;
     final done = Completer<void>();
     _navigation = done.future;
     _controller._notifyListeners();
     try {
       await action();
     } finally {
-      _facts.changingConversation = false;
       _navigation = null;
       done.complete();
       _controller._notifyListeners();
     }
   }
 
-  bool get isRunning => _controller.isRunning;
-  bool get hasCredential => _controller.hasCredential;
-  String? get currentSessionId => _controller.currentSessionId;
-  String get _effectiveSystemPrompt => _controller._effectiveSystemPrompt;
-
   String? get _referenceGoalId {
-    final reference = _facts.reference;
+    final reference = _reference;
     if (reference == null) {
       return null;
     }
@@ -70,8 +88,6 @@ class _AssistantSessions {
         ? reference.id
         : reference.goalId;
   }
-
-  AgentConfiguration get _configuration => _controller._configuration;
 
   Future<void> openMissionReference(String missionId) async {
     final detail = await _controller._missions.findDetail(missionId: missionId);
@@ -127,15 +143,15 @@ class _AssistantSessions {
   }
 
   Future<void> _openGlobalConversation() async {
-    if (_facts.reference == null &&
-        _facts.folderName == null &&
-        _facts.unavailableReference == null) {
+    if (_reference == null &&
+        _folderName == null &&
+        _unavailableReference == null) {
       return;
     }
-    if (isRunning) {
+    if (_controller.isRunning) {
       throw StateError('请先结束当前对象的这一轮，再切换全局会话');
     }
-    final global = _facts.conversations
+    final global = _conversations
         .where(
           (item) =>
               item.folderName == null &&
@@ -145,7 +161,7 @@ class _AssistantSessions {
         )
         .firstOrNull;
     await _closeSession();
-    _facts.reference = null;
+    _reference = null;
     if (global == null) {
       _showEmptyConversation();
     } else {
@@ -157,17 +173,17 @@ class _AssistantSessions {
       _navigate(() => _selectReferenceNow(reference));
 
   Future<void> _selectReferenceNow(AssistantReference reference) async {
-    if (_facts.folderName == null &&
-        _facts.reference?.type == reference.type &&
-        _facts.reference?.id == reference.id) {
-      _facts.reference = reference;
+    if (_folderName == null &&
+        _reference?.type == reference.type &&
+        _reference?.id == reference.id) {
+      _reference = reference;
       _controller._notifyListeners();
       return;
     }
-    if (isRunning) {
+    if (_controller.isRunning) {
       throw StateError('本轮结束后才能切换任务或目标会话');
     }
-    final matching = _facts.conversations
+    final matching = _conversations
         .where((item) => item.folderName == null)
         .where(
           (item) => switch (reference.type) {
@@ -178,8 +194,8 @@ class _AssistantSessions {
           },
         );
     await _closeSession();
-    _facts.reference = reference;
-    _facts.unavailableReference = null;
+    _reference = reference;
+    _unavailableReference = null;
     if (matching.isNotEmpty) {
       await _openSession(matching.first.id);
     } else {
@@ -192,12 +208,12 @@ class _AssistantSessions {
     bool clearReference = true,
     String? folderName,
   }) => _navigate(() async {
-    if (isRunning) {
+    if (_controller.isRunning) {
       throw StateError('请先结束本轮，再新建会话');
     }
     await _closeSession();
     if (clearReference) {
-      _facts.reference = null;
+      _reference = null;
     }
     _showEmptyConversation(
       folderName: AssistantConversationSummary.normalizeFolderName(folderName),
@@ -206,7 +222,7 @@ class _AssistantSessions {
 
   Future<void> moveConversationToFolder(String id, String? folderName) =>
       _navigate(() async {
-        if (isRunning || _controller.compacting) {
+        if (_controller.isRunning || _controller.compacting) {
           throw StateError('本轮结束后才能移动会话');
         }
         await _controller._sessionStore.moveConversationToFolder(
@@ -217,12 +233,10 @@ class _AssistantSessions {
       });
 
   void _showEmptyConversation({String? folderName}) {
-    _facts.folderName = folderName;
-    _facts.unavailableReference = null;
-    _facts.lastUserInput = null;
-    _facts.errorMessage = null;
-    _facts.localSchedule = null;
-    _facts.localScheduleDate = null;
+    _folderName = folderName;
+    _unavailableReference = null;
+    _lastUserInput = null;
+    _errorMessage = null;
     _controller._notifyListeners();
   }
 
@@ -230,14 +244,14 @@ class _AssistantSessions {
       _navigate(() => _openConversationNow(id));
 
   Future<void> _openConversationNow(String id) async {
-    if (isRunning) {
+    if (_controller.isRunning) {
       throw StateError('请先等待本轮结束或停止本轮');
     }
-    if (_facts.session?.id == id) {
+    if (active?.id == id) {
       return;
     }
     await _closeSession();
-    _facts.reference = null;
+    _reference = null;
     await _openSession(id);
   }
 
@@ -245,25 +259,24 @@ class _AssistantSessions {
       _navigate(() => _deleteConversation(id));
 
   Future<void> _deleteConversation(String id) async {
-    if (isRunning) {
+    if (_controller.isRunning) {
       throw StateError('请先结束当前运行，再删除会话');
     }
-    final deletingCurrent = currentSessionId == id;
+    final deletingCurrent = _controller.currentSessionId == id;
     if (deletingCurrent) {
       await _closeSession();
-      _facts.reference = null;
+      _reference = null;
     }
     await _controller._sessionStore.delete(id);
-    _facts.drafts.remove(id);
-    _facts.unsentDrafts.remove(id);
-    _facts.attachmentDrafts.remove(id);
+    _controller._drafts.remove(id);
+    _controller._unsentDrafts.remove(id);
     await _refreshConversations();
     if (deletingCurrent) {
-      final next = _facts.conversations
-          .where((item) => item.folderName == _facts.folderName)
+      final next = _conversations
+          .where((item) => item.folderName == _folderName)
           .firstOrNull;
       if (next == null) {
-        _showEmptyConversation(folderName: _facts.folderName);
+        _showEmptyConversation(folderName: _folderName);
       } else {
         await _openSession(next.id);
       }
@@ -276,7 +289,7 @@ class _AssistantSessions {
 
   Future<void> _renameCurrentSession(String title) async {
     final session = _requireSession();
-    if (isRunning) {
+    if (_controller.isRunning) {
       throw StateError('本轮结束后才能修改会话名称');
     }
     await session.rename(title);
@@ -288,10 +301,10 @@ class _AssistantSessions {
       _navigate(() => _renameConversation(id, title));
 
   Future<void> _renameConversation(String id, String title) async {
-    if (isRunning) {
+    if (_controller.isRunning) {
       throw StateError('本轮结束后才能修改会话名称');
     }
-    if (id == currentSessionId) {
+    if (id == _controller.currentSessionId) {
       await _renameCurrentSession(title);
       return;
     }
@@ -303,6 +316,40 @@ class _AssistantSessions {
     }
     await _refreshConversations();
     _controller._notifyListeners();
+  }
+
+  void _beginTurn({required bool confirmWrites}) {
+    _controller._resumeWatchdog?.cancel();
+    _sending = true;
+    _sendCancelled = false;
+    _connectionInterrupted = false;
+    _confirmExternalWrites = confirmWrites;
+    _errorMessage = null;
+    _controller._notifyListeners();
+  }
+
+  Future<void> _finishTurn(AgentRunResult result) async {
+    _errorMessage = _connectionInterrupted
+        ? '连接中断已恢复，可以继续本轮或发送新消息'
+        : result.failure?.message;
+    await _refreshConversations();
+  }
+
+  Future<void> resume() async {
+    _beginTurn(confirmWrites: true);
+    try {
+      final session = _requireSession();
+      await _removeStaleRecentContext(session);
+      if (_sendCancelled) return;
+      await _finishTurn(await session.resume());
+    } catch (error) {
+      _controller._setError(
+        userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
+      );
+    } finally {
+      _sending = false;
+      _refreshSnapshot();
+    }
   }
 
   Future<AgentRunResult?> send(String input) async {
@@ -322,42 +369,36 @@ class _AssistantSessions {
         !message.content.any((block) => block is! TextBlock)) {
       throw ArgumentError('请输入消息或添加附件后再发送');
     }
-    if (_facts.session != null &&
+    if (active != null &&
         !_controller.isProfileSelectable(_controller.modelProfileId)) {
       _controller._setError('当前会话的模型已停用，请先选择可用模型');
       _refreshSnapshot();
       return null;
     }
-    if (_facts.session == null &&
+    if (active == null &&
         !_controller.isProfileSelectable(_controller.defaultProfileId)) {
       _controller._setError('请先在 AI 模型设置中选择可用的默认模型');
       return null;
     }
-    if (!hasCredential && _controller._modelOverrides.isEmpty) {
+    if (!_controller.hasCredential && _controller._modelOverrides.isEmpty) {
       _controller._setError('请先在助手设置中保存 API Key');
       return null;
     }
-    if (isRunning) {
+    if (_controller.isRunning) {
       _controller._setError('本轮仍在运行，可以停止后再发送');
       return null;
     }
-    if (_facts.session?.needsOutcomeResolution ?? false) {
+    if (active?.needsOutcomeResolution ?? false) {
       _controller._setError('请先核对结果未知的操作，再继续会话');
       _refreshSnapshot();
       return null;
     }
     final originDraftKey = _controller.draftKey;
-    _facts.sending = true;
-    _facts.confirmExternalWrites = confirmWrites;
-    _facts.sendCancelled = false;
-    _facts.connectionInterrupted = false;
-    _controller._resumeWatchdog?.cancel();
-    _controller._notifyListeners();
-    _facts.errorMessage = null;
-    _facts.lastUserInput = message.text;
+    _beginTurn(confirmWrites: confirmWrites);
+    _lastUserInput = message.text;
     String? createdSessionId;
     try {
-      final stale = _facts.session;
+      final stale = active;
       if (stale != null && stale.needsReopen) {
         final id = stale.id;
         await _closeSession();
@@ -367,9 +408,9 @@ class _AssistantSessions {
           return null;
         }
       }
-      if (_facts.session == null) {
+      if (active == null) {
         await _createSession();
-        createdSessionId = _facts.session!.id;
+        createdSessionId = active!.id;
       }
       final session = _requireSession();
       if (session.title == '新会话' && message.text.trim().isNotEmpty) {
@@ -391,8 +432,8 @@ class _AssistantSessions {
             ? '本轮在悬浮助手中。对新增日程或改期使用 planMissions，即使只有一项；写入须展示可确认的提案。确认前不要说已保存。新任务未指定固定时段时优先 FLEXIBLE，不追问起止；已有任务改期保留原时间策略。先利用已知信息规划，仅询问真正影响决策的关键事实。'
             : null,
       );
-      final proactiveDraft = _facts.pendingProactiveDraft;
-      _facts.pendingProactiveDraft = null;
+      final proactiveDraft = _pendingProactiveDraft;
+      _pendingProactiveDraft = null;
       await session.replaceContext(
         source: 'proactive_draft',
         text: proactiveDraft,
@@ -403,14 +444,14 @@ class _AssistantSessions {
         topic: message.text,
         recordUsage: true,
       );
-      if (_facts.sendCancelled) {
+      if (_sendCancelled) {
         return null;
       }
       if (!session.transcript.any((item) => item is UserMessage)) {
         await _loadRecentContext(session);
       }
       await _removeStaleRecentContext(session);
-      if (_facts.sendCancelled) {
+      if (_sendCancelled) {
         return null;
       }
       final greeting =
@@ -424,46 +465,40 @@ class _AssistantSessions {
         message,
         includeTools: !greeting,
       );
-      _facts.errorMessage = _facts.connectionInterrupted
-          ? '连接中断已恢复，可以继续本轮或发送新消息'
-          : result.failure?.message;
-      await _refreshConversations();
+      await _finishTurn(result);
       _refreshSnapshot();
       return result;
     } catch (error) {
       _controller._setError(userErrorMessage(error, fallback: '会话操作未完成，请重试'));
       return null;
     } finally {
-      _facts.sending = false;
-      final session = _facts.session;
+      _sending = false;
+      final session = active;
       if (createdSessionId != null &&
           session?.id == createdSessionId &&
           !session!.transcript.any((item) => item is UserMessage)) {
-        final error = _facts.errorMessage;
-        final shellText = _controller.draftFor(createdSessionId);
-        final shellFiles = _controller.attachmentsFor(createdSessionId);
+        final error = _errorMessage;
+        final shell = _controller._drafts[createdSessionId];
         try {
           await _closeSession();
           await _controller._sessionStore.delete(createdSessionId);
           await _refreshConversations();
-          _facts.drafts.remove(createdSessionId);
-          _facts.attachmentDrafts.remove(createdSessionId);
-          if (shellText.isNotEmpty || shellFiles.isNotEmpty) {
-            if (_controller.draftFor(originDraftKey).isEmpty &&
-                _controller.attachmentsFor(originDraftKey).isEmpty) {
-              _controller.saveDraft(originDraftKey, shellText);
-              _controller.saveAttachments(originDraftKey, shellFiles);
+          _controller._drafts.remove(createdSessionId);
+          if (shell != null) {
+            if (_controller._drafts.containsKey(originDraftKey)) {
+              _controller.retainUnsentDraft(originDraftKey, shell);
             } else {
-              _controller.retainUnsentDraft(
+              _controller._saveDraft(
                 originDraftKey,
-                AssistantUnsentDraft(shellText, shellFiles),
+                text: shell.text,
+                attachments: shell.attachments,
               );
             }
           }
         } catch (cleanupError) {
           debugPrint('未发送空会话清理失败：$cleanupError');
         }
-        _facts.errorMessage = error;
+        _errorMessage = error;
         _controller._notifyListeners();
       }
       _refreshSnapshot();
@@ -471,37 +506,33 @@ class _AssistantSessions {
   }
 
   void stop() {
-    _facts.sendCancelled = true;
+    _sendCancelled = true;
     _controller._gateway.interruptObsoleteRequests();
-    final session = _facts.session;
+    final session = active;
     if (session == null || !session.isRunning) {
       return;
     }
     session.cancel();
     for (final pending in _controller._pending.values.toList()) {
-      if (!pending.decided) {
-        pending.decided = true;
-        pending.operation.status = AssistantOperationStatus.cancelled;
-        pending.completer.complete(const ToolDecision.deny('用户停止了本轮'));
-      }
+      pending.deny('用户停止了本轮');
     }
     _controller._notifyListeners();
   }
 
   Future<void> _createSession() async {
     final runtime = _controller._runtime ?? (throw StateError('助手尚未初始化'));
-    final reference = _facts.reference;
+    final reference = _reference;
     final title = reference == null
         ? '新会话'
         : '${reference.label} · ${reference.title}';
     final session = await runtime.createSession(
       title: title,
-      systemPrompt: _effectiveSystemPrompt,
-      modelProfileId: _configuration.defaultModelProfile,
-      summaryProfileId: _configuration.summaryModelProfile,
+      systemPrompt: _controller._effectiveSystemPrompt,
+      modelProfileId: _controller._configuration.defaultModelProfile,
+      summaryProfileId: _controller._configuration.summaryModelProfile,
     );
     try {
-      if (_facts.folderName case final folder?) {
+      if (_folderName case final folder?) {
         await _controller._sessionStore.moveConversationToFolder(
           session.id,
           folder,
@@ -526,7 +557,7 @@ class _AssistantSessions {
       await _attachSession(session);
       await _refreshConversations();
     } catch (_) {
-      if (identical(_facts.session, session)) {
+      if (identical(active, session)) {
         await _closeSession();
       } else {
         await session.close();
@@ -552,7 +583,7 @@ class _AssistantSessions {
     }
     final session = await runtime.createSession(
       title: '主动提醒',
-      systemPrompt: _effectiveSystemPrompt,
+      systemPrompt: _controller._effectiveSystemPrompt,
     );
     try {
       token.throwIfCancelled();
@@ -572,14 +603,14 @@ class _AssistantSessions {
     AssistantReference reference,
   ) async {
     final activeId = _controller.currentSessionId;
-    final activeReference = _facts.reference;
+    final activeReference = _reference;
     if (activeId != null &&
         activeReference != null &&
         activeReference.type == reference.type &&
         activeReference.id == reference.id) {
       return activeId;
     }
-    final matching = _facts.conversations
+    final matching = _conversations
         .where((item) => item.folderName == null)
         .where(
           (item) => switch (reference.type) {
@@ -598,9 +629,9 @@ class _AssistantSessions {
     }
     final session = await runtime.createSession(
       title: '${reference.label} · ${reference.title}',
-      systemPrompt: _effectiveSystemPrompt,
-      modelProfileId: _configuration.defaultModelProfile,
-      summaryProfileId: _configuration.summaryModelProfile,
+      systemPrompt: _controller._effectiveSystemPrompt,
+      modelProfileId: _controller._configuration.defaultModelProfile,
+      summaryProfileId: _controller._configuration.summaryModelProfile,
     );
     try {
       await _controller._sessionStore.attachReference(
@@ -630,7 +661,7 @@ class _AssistantSessions {
     String sessionId,
     Future<void> Function(AgentSession session) run,
   ) async {
-    final active = _facts.session;
+    final active = this.active;
     if (active != null && active.id == sessionId) {
       await run(active);
       _refreshSnapshot();
@@ -668,7 +699,7 @@ class _AssistantSessions {
   });
 
   Future<void> cancelProactiveTurn() async {
-    final session = _facts.session;
+    final session = active;
     if (session == null) {
       return;
     }
@@ -681,7 +712,7 @@ class _AssistantSessions {
   }
 
   Future<void> branchFromMessage(String messageId) => _navigate(() async {
-    if (isRunning) {
+    if (_controller.isRunning) {
       throw StateError('请先结束本轮，再创建分支');
     }
     await _forkFrom(
@@ -697,7 +728,7 @@ class _AssistantSessions {
     UserMessage message,
   ) async {
     await _navigate(() async {
-      if (isRunning) {
+      if (_controller.isRunning) {
         throw StateError('请先结束本轮，再编辑消息');
       }
       await _forkFrom(
@@ -713,7 +744,7 @@ class _AssistantSessions {
   Future<AgentRunResult?> regenerateLastAnswer() async {
     late final UserMessage user;
     await _navigate(() async {
-      if (isRunning) {
+      if (_controller.isRunning) {
         throw StateError('请先结束本轮，再重新回答');
       }
       final transcript = _controller.transcript;
@@ -750,8 +781,8 @@ class _AssistantSessions {
     )
     create,
   ) async {
-    final current = _facts.session ?? (throw StateError('请先打开一个会话'));
-    final source = _facts.conversations
+    final current = active ?? (throw StateError('请先打开一个会话'));
+    final source = _conversations
         .where((item) => item.id == current.id)
         .firstOrNull;
     final forked = await create(
@@ -777,8 +808,8 @@ class _AssistantSessions {
   }
 
   Map<String, Object?> _fallbackBranchMetadata() {
-    final reference = _facts.reference;
-    final folderName = _facts.folderName;
+    final reference = _reference;
+    final folderName = _folderName;
     if (reference == null && folderName == null) {
       throw StateError('会话列表尚未刷新，请稍后重试');
     }
@@ -802,20 +833,17 @@ class _AssistantSessions {
     final runtime = _controller._runtime ?? (throw StateError('助手尚未初始化'));
     final session = await runtime.openSession(id);
     try {
-      _facts.reference = null;
-      _facts.unavailableReference = null;
-      _facts.errorMessage = null;
-      _facts.lastUserInput = null;
-      _facts.localSchedule = null;
-      _facts.localScheduleDate = null;
-      final summary = _facts.conversations
-          .where((item) => item.id == id)
-          .firstOrNull;
-      _facts.folderName = summary?.folderName;
+      _reference = null;
+      _unavailableReference = null;
+      _errorMessage = null;
+      _lastUserInput = null;
+      _resetSchedule();
+      final summary = _conversations.where((item) => item.id == id).firstOrNull;
+      _folderName = summary?.folderName;
       if (summary?.nodeId != null) {
         final node = await _controller._goals.findNodeById(summary!.nodeId!);
         if (node != null) {
-          _facts.reference = AssistantReference(
+          _reference = AssistantReference(
             type: AssistantReferenceType.node,
             id: node.id,
             title: node.title,
@@ -827,7 +855,7 @@ class _AssistantSessions {
           missionId: summary!.missionId!,
         );
         if (detail != null) {
-          _facts.reference = AssistantReference(
+          _reference = AssistantReference(
             type: AssistantReferenceType.mission,
             id: detail.mission.id,
             title: detail.mission.title,
@@ -839,23 +867,23 @@ class _AssistantSessions {
       } else if (summary?.goalId != null) {
         final goal = await _controller._goals.findById(summary!.goalId!);
         if (goal != null) {
-          _facts.reference = AssistantReference(
+          _reference = AssistantReference(
             type: AssistantReferenceType.goal,
             id: goal.id,
             title: goal.title,
           );
         }
       }
-      if (_facts.reference == null &&
+      if (_reference == null &&
           summary != null &&
           (summary.missionId != null ||
               summary.goalId != null ||
               summary.nodeId != null)) {
-        _facts.unavailableReference = '原关联对象已不存在或无法读取，聊天记录仍保留；后续操作需要重新指定对象。';
+        _unavailableReference = '原关联对象已不存在或无法读取，聊天记录仍保留；后续操作需要重新指定对象。';
       }
       await _attachSession(session);
     } catch (_) {
-      if (identical(_facts.session, session)) {
+      if (identical(active, session)) {
         await _closeSession();
       } else {
         await session.close();
@@ -873,7 +901,7 @@ class _AssistantSessions {
     if (assembler != null) {
       var memoryText = '';
       String? revision;
-      _facts.memoryWarning = null;
+      _memoryWarning = null;
       List<Map<String, Object?>> injected = const [];
       try {
         final loaded = await assembler.assemble(
@@ -882,7 +910,7 @@ class _AssistantSessions {
         );
         injected = loaded.injected;
         revision = loaded.revision;
-        _facts.memoryWarning = loaded.warning;
+        _memoryWarning = loaded.warning;
         if (!loaded.isEmpty) {
           memoryText =
               '当前有效记忆（stable=核心身份与稳定偏好；goal=当前引用目标及任务 brief；'
@@ -891,18 +919,18 @@ class _AssistantSessions {
         }
       } catch (_) {
         debugPrint('记忆上下文读取失败，已跳过本轮记忆');
-        _facts.memoryWarning = MemoryContextAssembler.readWarning;
+        _memoryWarning = MemoryContextAssembler.readWarning;
       }
-      _facts.lastMemoryInjection = const [];
+      _lastMemoryInjection = const [];
       await session.replaceContext(
         source: 'mission_book_memory',
         text: memoryText.isEmpty ? null : memoryText,
         sourceRevision: revision,
       );
-      if (recordUsage && _facts.sendCancelled) {
+      if (recordUsage && _sendCancelled) {
         return;
       }
-      _facts.lastMemoryInjection = injected;
+      _lastMemoryInjection = injected;
       if (recordUsage) {
         _controller._memoryUsage?.record([
           for (final item in injected) item['id'] as String,
@@ -912,50 +940,51 @@ class _AssistantSessions {
   }
 
   Future<void> _attachSession(AgentSession session) async {
-    await _facts.changes?.cancel();
-    await _facts.events?.cancel();
+    await _detachListeners();
     await session.invalidateToolResults(
       toolNames: {'getMemory', 'saveMemory', 'manageMemory', 'getOperation'},
     );
-    if (session.systemPrompt != _effectiveSystemPrompt) {
-      await session.setSystemPrompt(_effectiveSystemPrompt);
+    if (session.systemPrompt != _controller._effectiveSystemPrompt) {
+      await session.setSystemPrompt(_controller._effectiveSystemPrompt);
     }
-    _facts.session = session;
+    active = session;
     await _controller._config._applySummaryModel();
     await _controller._config._applyReasoningEffort();
     _controller._preparedCalls.clear();
     _controller._pending.clear();
     _refreshSnapshot();
-    _facts.changes = session.changes.listen((_) => _refreshSnapshot());
-    _facts.events = session.events.listen((event) {
+    _changes = session.changes.listen((_) => _refreshSnapshot());
+    _events = session.events.listen((event) {
       if (event is ToolExecutionStarted) {
-        _controller._operationFor(event.call).status =
+        _controller._operationCoordinator._operationFor(event.call).status =
             AssistantOperationStatus.running;
-        _controller._refreshOperations();
+        _controller._operationCoordinator._refreshOperations();
       }
     });
   }
 
-  Future<void> _closeSession() async {
-    await _facts.changes?.cancel();
-    await _facts.events?.cancel();
+  Future<void> _detachListeners() async {
+    await _changes?.cancel();
+    await _events?.cancel();
     _snapshotNotify?.cancel();
     _snapshotNotify = null;
-    _facts.changes = null;
-    _facts.events = null;
+    _changes = null;
+    _events = null;
+  }
+
+  Future<void> _closeSession() async {
+    _resetSchedule();
+    await _detachListeners();
     for (final pending in _controller._pending.values) {
-      if (!pending.decided) {
-        pending.decided = true;
-        pending.completer.complete(const ToolDecision.deny('会话已切换'));
-      }
+      pending.deny('会话已切换');
     }
     _controller._pending.clear();
     _controller._preparedCalls.clear();
-    final session = _facts.session;
-    _facts.session = null;
-    _facts.transcript = const [];
-    _facts.memoryWarning = null;
-    _facts.lastMemoryInjection = const [];
+    final session = active;
+    active = null;
+    _transcript = const [];
+    _memoryWarning = null;
+    _lastMemoryInjection = const [];
     _controller._operations.clear();
     _controller._publishActivity(AssistantController._idleActivity);
     if (session != null) {
@@ -964,18 +993,18 @@ class _AssistantSessions {
   }
 
   void _refreshSnapshot() {
-    final session = _facts.session;
+    final session = active;
     if (_controller._closed) {
       return;
     }
     if (session != null) {
-      final previous = _facts.transcript;
+      final previous = _transcript;
       final transcriptChanged =
           session.transcriptLength != previous.length ||
           session.lastTranscriptMessageId != previous.lastOrNull?.id;
       if (transcriptChanged) {
-        _facts.transcript = session.transcript;
-        _controller._refreshOperations();
+        _transcript = session.transcript;
+        _controller._operationCoordinator._refreshOperations();
       }
     }
     if (session != null && session.modelRequestRunning) {
@@ -997,31 +1026,30 @@ class _AssistantSessions {
   }
 
   Future<void> _refreshConversations() async {
-    _facts.conversations = await _controller._sessionStore.listConversations();
-    final id = currentSessionId;
+    _conversations = await _controller._sessionStore.listConversations();
+    final id = _controller.currentSessionId;
     if (id != null) {
-      _facts.folderName = _facts.conversations
+      _folderName = _conversations
           .where((item) => item.id == id)
           .firstOrNull
           ?.folderName;
     }
   }
 
-  AgentSession _requireSession() =>
-      _facts.session ?? (throw StateError('请先创建或选择一个会话'));
+  AgentSession _requireSession() => active ?? (throw StateError('请先创建或选择一个会话'));
 
   void _ensureUsable() {
     if (_controller._closed) {
       throw StateError('助手已关闭');
     }
-    if (_facts.changingConversation) {
+    if (_navigation != null) {
       throw StateError('正在切换会话，请稍候');
     }
-    if (_controller._configuring) {
+    if (_controller.configuring) {
       throw StateError('正在保存助手设置，请稍候');
     }
     if (!_controller._initialized && _controller._runtime == null) {
-      throw StateError(_facts.errorMessage ?? '助手正在初始化，请稍候');
+      throw StateError(_errorMessage ?? '助手正在初始化，请稍候');
     }
   }
 
@@ -1030,7 +1058,7 @@ class _AssistantSessions {
       _controller._clock(),
       tz.getLocation(defaultScheduleTimeZone),
     );
-    final reference = _facts.reference;
+    final reference = _reference;
     final scope = _controller._planningScope;
     return [
       '宿主当前时间：${now.toIso8601String()}；默认排期时区：$defaultScheduleTimeZone。',
@@ -1038,13 +1066,13 @@ class _AssistantSessions {
         '用户显式引用${reference.label}：编号 ${reference.id}，名称 ${reference.title}，所属目标 ${reference.goalId ?? '无额外引用'}，节点 ${reference.nodeId ?? (reference.type == AssistantReferenceType.node ? reference.id : '无额外引用')}，页面路径 ${reference.path ?? reference.label}。需要最新内容时用对应工具读取。',
       if (scope != null)
         '当前目标规划窗口（${scope.mode.name}）：目标 ${scope.goalId}${scope.nodeId == null ? '' : '，节点 ${scope.nodeId}'}，允许排期日期 ${scope.windowStartDate} 至 ${scope.windowEndDate}（时区 ${scope.timeZone}）。调用 planMissions 前须先调用 getPlanningReview 并填写 basis。',
-      if (_facts.unavailableReference != null) _facts.unavailableReference!,
+      ?_unavailableReference,
       '只把这条上下文当作入口信息，不把它当作已完成操作或全部业务事实。',
     ].join('\n');
   }
 
   Future<void> _provideReferencedPlan(AgentSession session) async {
-    final reference = _facts.reference;
+    final reference = _reference;
     if (reference?.type != AssistantReferenceType.mission) {
       return;
     }

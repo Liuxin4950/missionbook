@@ -275,10 +275,7 @@ class AssistantScheduleCard extends StatelessWidget {
               builder: (context, constraints) {
                 final confirm = FilledButton.icon(
                   key: ValueKey('confirm-plan-${operation.callId}'),
-                  onPressed:
-                      editable &&
-                          operation.planPreviewReady &&
-                          operation.planConflicts.isEmpty
+                  onPressed: editable && operation.canConfirmPlan
                       ? () {
                           final error = controller.confirmProposal(
                             operation.callId,

@@ -36,17 +36,17 @@ extension _RecentConversationContext on _AssistantSessions {
       if (input != null) {
         prepared.add(input);
       }
-      if (prepared.length == 3 || _controller._sendCancelled) {
+      if (prepared.length == 3 || _sendCancelled) {
         break;
       }
     }
-    if (_controller._sendCancelled) {
+    if (_sendCancelled) {
       return;
     }
     final briefs = await Future.wait([
       for (final source in prepared) _summarizeRecent(source),
     ]);
-    for (var i = 0; i < prepared.length && !_controller._sendCancelled; i++) {
+    for (var i = 0; i < prepared.length && !_sendCancelled; i++) {
       final brief = briefs[i];
       if (brief == null || brief.isEmpty) {
         continue;
@@ -114,7 +114,8 @@ extension _RecentConversationContext on _AssistantSessions {
   }
 
   String _recentRevision(AssistantConversationSummary source, int records) {
-    final profile = _configuration.profile(_configuration.summaryModelProfile);
+    final configuration = _controller._configuration;
+    final profile = configuration.profile(configuration.summaryModelProfile);
     return jsonEncode([
       'recent-v2',
       source.updatedAt.microsecondsSinceEpoch,
@@ -220,7 +221,7 @@ extension _RecentConversationContext on _AssistantSessions {
           break;
         }
       }
-      if (!hasUser || _controller._sendCancelled) {
+      if (!hasUser || _sendCancelled) {
         return null;
       }
       return (
@@ -242,7 +243,7 @@ extension _RecentConversationContext on _AssistantSessions {
       final output = await _controller._gateway.summarizeRecentConversation(
         source.prompt!,
       );
-      if (output == null || _controller._sendCancelled) {
+      if (output == null || _sendCancelled) {
         return null;
       }
       final brief = output == '无' || output == '无。'

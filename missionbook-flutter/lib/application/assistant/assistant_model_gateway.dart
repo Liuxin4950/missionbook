@@ -4,10 +4,6 @@ class _AssistantModelGateway {
   _AssistantModelGateway(this._controller);
   final AssistantController _controller;
 
-  bool get isRunning => _controller.isRunning;
-  bool get hasCredential => _controller.hasCredential;
-  String get modelProfileId => _controller.modelProfileId;
-  AgentConfiguration get _configuration => _controller._configuration;
   final _requests = <CancellationToken, _ModelRequestOwner>{};
 
   void cancelIndependentRequests() {
@@ -19,9 +15,11 @@ class _AssistantModelGateway {
   void interruptObsoleteRequests() {
     for (final entry in _requests.entries) {
       if (_controller._closed ||
-          (entry.value == _ModelRequestOwner.background && isRunning) ||
+          (entry.value == _ModelRequestOwner.background &&
+              _controller.isRunning) ||
           (entry.value == _ModelRequestOwner.mainTool &&
-              (!isRunning || _controller._sendCancelled))) {
+              (!_controller.isRunning ||
+                  _controller._sessions._sendCancelled))) {
         entry.key.cancel();
       }
     }
@@ -34,7 +32,7 @@ class _AssistantModelGateway {
     required Future<T> Function(ModelRegistry registry, CancellationToken token)
     run,
   }) async {
-    final configuration = _configuration;
+    final configuration = _controller._configuration;
     final registry = ModelRegistry(
       configuration: configuration,
       credentials: _controller._settingsStore.resolveCredential,
@@ -98,15 +96,16 @@ class _AssistantModelGateway {
     bool mainTool = false,
   }) async {
     await _controller.initialize();
-    _controller._ensureUsable();
-    if ((!mainTool && isRunning) ||
-        (mainTool && (!isRunning || _controller._sendCancelled))) {
+    _controller._sessions._ensureUsable();
+    if ((!mainTool && _controller.isRunning) ||
+        (mainTool &&
+            (!_controller.isRunning || _controller._sessions._sendCancelled))) {
       throw const AnalysisInterrupted();
     }
-    final configuration = _configuration;
+    final configuration = _controller._configuration;
     final profileId = imageKey == null
         ? configuration.summaryModelProfile
-        : modelProfileId;
+        : _controller.modelProfileId;
     if (!_controller.profileHasCredential(profileId) &&
         !_controller._modelOverrides.containsKey(profileId)) {
       throw const AnalysisUnavailable('未配置可用模型，请先保存助手API Key');
@@ -155,12 +154,12 @@ class _AssistantModelGateway {
     if (!_controller._initialized && _controller._runtime == null) {
       await _controller.initialize();
     }
-    _controller._ensureUsable();
-    final profileId = modelProfileId;
+    _controller._sessions._ensureUsable();
+    final profileId = _controller.modelProfileId;
     if (!_controller.isProfileSelectable(profileId)) {
       throw StateError('请先选择可用模型');
     }
-    final configuration = _configuration;
+    final configuration = _controller._configuration;
     final profile = configuration.profile(profileId);
     return _request(
       owner: _ModelRequestOwner.connection,
@@ -191,7 +190,7 @@ class _AssistantModelGateway {
       response.message.text.trim().isNotEmpty;
 
   Future<String?> summarizeRecentConversation(String source) async {
-    final configuration = _configuration;
+    final configuration = _controller._configuration;
     final id = configuration.summaryModelProfile;
     if (!_controller.profileHasCredential(id) &&
         !_controller._modelOverrides.containsKey(id)) {
@@ -232,37 +231,6 @@ class _AssistantModelGateway {
         '分析或连接检查输入超过模型上下文预算，请缩短来源或调整模型配置',
       );
     }
-  }
-
-  Future<void> loadLocalSchedule({String? date}) async {
-    if (_controller._localLoading) {
-      return;
-    }
-    _controller._localLoading = true;
-    _controller._errorMessage = null;
-    _controller._notifyListeners();
-    try {
-      final selected = date ?? _controller._today();
-      final result = await _controller._missions.findScheduledOn(
-        scheduledDate: selected,
-      );
-      _controller._localSchedule = result;
-      _controller._localScheduleDate = selected;
-    } catch (error) {
-      _controller._setError(userErrorMessage(error, fallback: '读取本地日程失败，请重试'));
-    } finally {
-      _controller._localLoading = false;
-      _controller._notifyListeners();
-    }
-  }
-
-  void clearLocalSchedule() {
-    if (_controller._localSchedule == null) {
-      return;
-    }
-    _controller._localSchedule = null;
-    _controller._localScheduleDate = null;
-    _controller._notifyListeners();
   }
 }
 

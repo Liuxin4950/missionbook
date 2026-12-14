@@ -347,11 +347,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           if (!_current) return null;
           await assistant.sendMessage(
             UserMessage.withContent(
-              content: [
-                TextBlock(
-                  text: '我卡住了。请结合当前执行记录帮我拆解下一步，不要猜测已完成步骤。',
-                ),
-              ],
+              content: [TextBlock(text: '我卡住了。请结合当前执行记录帮我拆解下一步，不要猜测已完成步骤。')],
             ),
             confirmWrites: true,
           );
@@ -697,10 +693,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         item.toolName == 'planMissions' &&
         rows.length <= 6 &&
         rows.isNotEmpty &&
-        item.planPreviewReady &&
-        !item.planChecking &&
-        item.planConflicts.isEmpty &&
-        item.planPreviewError == null;
+        item.canConfirmPlan;
     return {
       'id': item.callId,
       'label': switch (item.toolName) {

@@ -14,45 +14,10 @@ class _AssistantConfiguration {
   _AssistantConfiguration(this._controller);
   final AssistantController _controller;
 
-  bool get canContinueInterrupted => _controller.canContinueInterrupted;
-  bool get initialized => _controller.initialized;
-  bool get initializing => _controller.initializing;
-  bool get isRunning => _controller.isRunning;
-  bool get configuring => _controller.configuring;
-  bool get isBusy => _controller.isBusy;
-  int get contextWindowTokens => _controller.contextWindowTokens;
-  int get estimatedContextTokens => _controller.estimatedContextTokens;
-  bool get compacting => _controller.compacting;
-  bool get hasCredential => _controller.hasCredential;
-  AssistantPermissionMode get permissionMode => _controller.permissionMode;
-  AssistantSpeechSettings get speechSettings => _controller.speechSettings;
-  AssistantPersona get persona => _controller.persona;
-  String get _effectiveSystemPrompt => _controller._effectiveSystemPrompt;
-  bool get hasTranscriptionCredential => _controller.hasTranscriptionCredential;
-  bool get supportsImages => _controller.supportsImages;
-  String get modelProfileId => _controller.modelProfileId;
-  String get sessionTitle => _controller.sessionTitle;
-  String? get currentSessionId => _controller.currentSessionId;
-  AssistantReference? get reference => _controller.reference;
-  String? get errorMessage => _controller.errorMessage;
-  String? get lastUserInput => _controller.lastUserInput;
-  bool get localLoading => _controller.localLoading;
-  String? get localScheduleDate => _controller.localScheduleDate;
-  List<ScheduledMission>? get localSchedule => _controller.localSchedule;
-  List<AssistantConversationSummary> get conversations =>
-      _controller.conversations;
-  List<AgentMessage> get transcript => _controller.transcript;
-  SessionActivity get activity => _controller.activity;
-  List<AssistantOperation> get operations => _controller.operations;
-  bool get needsOutcomeResolution => _controller.needsOutcomeResolution;
-
-  AgentConfiguration get _configuration {
-    final base =
-        _controller._baseConfiguration ?? AgentConfiguration.deepSeek();
-    return _controller._settings.catalog.compileConfiguration(
-      base: base,
-      reasoningEfforts: _controller._settings.reasoningEfforts,
-    );
+  Future<void> _loadSettings() async {
+    final settings = await _controller._settingsStore.load();
+    _controller._settings = settings;
+    _controller._compiled = null;
   }
 
   Future<void> initialize() => _controller._initializeFuture ??= _initialize();
@@ -67,28 +32,30 @@ class _AssistantConfiguration {
     _controller._notifyListeners();
     AgentRuntime? runtime;
     try {
-      _controller._settings = await _controller._settingsStore.load();
+      await _loadSettings();
       if (_controller._closed) {
         return;
       }
       runtime = _buildRuntime();
       _controller._runtime = runtime;
-      await _controller._refreshConversations();
+      await _controller._sessions._refreshConversations();
       if (_controller._closed) {
         return;
       }
-      if (_controller._conversations.isNotEmpty) {
-        await _controller._openSession(_controller._conversations.first.id);
+      if (_controller._sessions._conversations.isNotEmpty) {
+        await _controller._sessions._openSession(
+          _controller._sessions._conversations.first.id,
+        );
       }
       _controller._initialized = true;
-      _controller._errorMessage = null;
+      _controller._sessions._errorMessage = null;
     } catch (error) {
       _controller._initializeFuture = null;
       if (identical(_controller._runtime, runtime)) {
         await runtime?.close();
         _controller._runtime = null;
       }
-      _controller._errorMessage = userErrorMessage(
+      _controller._sessions._errorMessage = userErrorMessage(
         error,
         fallback: '助手初始化失败，请重试',
       );
@@ -99,24 +66,24 @@ class _AssistantConfiguration {
   }
 
   AgentRuntime _buildRuntime() {
-    final configuration = _configuration;
+    final configuration = _controller._configuration;
     return AgentRuntime(
       configuration: configuration,
       store: _controller._sessionStore,
       credentials: _controller._settingsStore.resolveCredential,
       tools: _controller._tools.tools,
-      authorize: _controller._authorize,
+      authorize: _controller._operationCoordinator._authorize,
       modelOverrides: _controller._overridesFor(configuration),
     );
   }
 
   Future<void> _rebuildRuntime({String? reopenSessionId}) async {
-    await _controller._closeSession();
+    await _controller._sessions._closeSession();
     await _controller._runtime?.close();
-    _controller._settings = await _controller._settingsStore.load();
+    await _loadSettings();
     _controller._runtime = _buildRuntime();
     if (reopenSessionId != null) {
-      await _controller._openSession(reopenSessionId);
+      await _controller._sessions._openSession(reopenSessionId);
     }
   }
 
@@ -177,7 +144,7 @@ class _AssistantConfiguration {
         throw ArgumentError('删除的模型不属于当前服务，或仍在保存列表中');
       }
       if (id == catalog.selection.defaultProfileId ||
-          id == _controller._session?.modelProfileId) {
+          id == _controller._sessions.active?.modelProfileId) {
         throw StateError('请先切换默认模型或当前会话模型，再删除此模型');
       }
     }
@@ -210,7 +177,7 @@ class _AssistantConfiguration {
         !nextCatalog.isSelectable(nextCatalog.selection.defaultProfileId)) {
       throw StateError('请先把默认模型切换到其他模型，再停用当前默认模型');
     }
-    final currentModel = _controller._session?.modelProfileId;
+    final currentModel = _controller._sessions.active?.modelProfileId;
     if (currentModel != null &&
         catalog.isSelectable(currentModel) &&
         !nextCatalog.isSelectable(currentModel)) {
@@ -341,7 +308,7 @@ class _AssistantConfiguration {
           if (selectableDefaults.isNotEmpty) {
             throw StateError('请先把默认模型切换到其他服务，再停用该服务');
           }
-          final sessionModelId = _controller._session?.modelProfileId;
+          final sessionModelId = _controller._sessions.active?.modelProfileId;
           if (sessionModelId != null &&
               catalog.modelOfProfile(sessionModelId)?.providerId ==
                   providerId) {
@@ -372,7 +339,7 @@ class _AssistantConfiguration {
           if (catalog.selection.defaultProfileId == profileId) {
             throw StateError('请先把默认模型切换到其他模型，再停用该模型');
           }
-          if (_controller._session?.modelProfileId == profileId) {
+          if (_controller._sessions.active?.modelProfileId == profileId) {
             throw StateError('请先为当前会话选择其他模型，再停用该模型');
           }
         }
@@ -416,7 +383,7 @@ class _AssistantConfiguration {
       _updateConfiguration(() async {
         final settings = _controller._settings;
         final catalog = settings.catalog;
-        final session = _controller._session;
+        final session = _controller._sessions.active;
         if (session == null) {
           throw StateError('请先打开或新建一个会话');
         }
@@ -426,7 +393,7 @@ class _AssistantConfiguration {
         if (!settings.profileHasCredential(profileId)) {
           throw StateError('该服务还没有配置凭据');
         }
-        final summary = _configuration.summaryModelProfile;
+        final summary = _controller._configuration.summaryModelProfile;
         if (session.modelProfileId == profileId &&
             session.summaryProfileId == summary) {
           return;
@@ -436,12 +403,12 @@ class _AssistantConfiguration {
       });
 
   Future<void> _applySummaryModel() async {
-    final session = _controller._session;
+    final session = _controller._sessions.active;
     if (session == null ||
         !_controller._settings.catalog.isSelectable(session.modelProfileId)) {
       return;
     }
-    final summary = _configuration.summaryModelProfile;
+    final summary = _controller._configuration.summaryModelProfile;
     if (summary != session.summaryProfileId) {
       await session.selectModels(summary: summary);
     }
@@ -462,16 +429,16 @@ class _AssistantConfiguration {
   Future<void> setReasoningEffort(ReasoningEffort effort) =>
       _updateConfiguration(() async {
         final model = _controller._settings.catalog.modelOfProfile(
-          modelProfileId,
+          _controller.modelProfileId,
         );
         if (model != null && !model.offers(effort)) {
           throw StateError('当前模型不提供该思考档位');
         }
         await _controller._settingsStore.saveReasoningEffort(
-          modelProfileId,
+          _controller.modelProfileId,
           effort,
         );
-        _controller._settings = await _controller._settingsStore.load();
+        await _loadSettings();
         await _applyReasoningEffort();
       });
 
@@ -480,11 +447,11 @@ class _AssistantConfiguration {
         await _controller._settingsStore.saveRecentConversationSummaries(
           enabled,
         );
-        _controller._settings = await _controller._settingsStore.load();
+        await _loadSettings();
       });
 
   Future<void> _applyReasoningEffort() async {
-    final session = _controller._session;
+    final session = _controller._sessions.active;
     if (session == null) {
       return;
     }
@@ -509,8 +476,10 @@ class _AssistantConfiguration {
         persona.validate();
         await _controller._settingsStore.savePersona(persona);
         await _reloadSettings();
-        if (_controller._session != null) {
-          await _controller._session!.setSystemPrompt(_effectiveSystemPrompt);
+        if (_controller._sessions.active != null) {
+          await _controller._sessions.active!.setSystemPrompt(
+            _controller._effectiveSystemPrompt,
+          );
         }
       });
 
@@ -533,18 +502,16 @@ class _AssistantConfiguration {
     if (!_controller._initialized && _controller._runtime == null) {
       await initialize();
     }
-    _controller._ensureUsable();
-    if (isRunning) {
+    _controller._sessions._ensureUsable();
+    if (_controller.isRunning) {
       throw StateError('请先结束本轮，再修改助手设置');
     }
-    _controller._configuring = true;
     final done = Completer<void>();
     _controller._configurationDone = done;
     _controller._notifyListeners();
     try {
       return await update();
     } finally {
-      _controller._configuring = false;
       _controller._configurationDone = null;
       done.complete();
       if (!_controller._closed) {
@@ -554,10 +521,10 @@ class _AssistantConfiguration {
   }
 
   Future<void> _reloadSettings() async {
-    _controller._settings = await _controller._settingsStore.load();
+    await _loadSettings();
     await _applySummaryModel();
     await _controller._analysis?.resumeBlocked();
-    _controller._errorMessage = null;
+    _controller._sessions._errorMessage = null;
     _controller._notifyListeners();
   }
 }

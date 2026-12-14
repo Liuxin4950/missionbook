@@ -11,14 +11,14 @@ class _AssistantOperations {
     if (statement.isEmpty) {
       return false;
     }
-    return _controller._session?.transcript.whereType<UserMessage>().any(
-          (message) => message.text.contains(statement),
-        ) ??
+    return _controller._sessions.active?.transcript
+            .whereType<UserMessage>()
+            .any((message) => message.text.contains(statement)) ??
         false;
   }
 
   Future<void> resolveUnknownOutcome(String callId) async {
-    final session = _controller._requireSession();
+    final session = _controller._sessions._requireSession();
     if (!_resolvingOutcomes.add(callId)) {
       return;
     }
@@ -41,8 +41,8 @@ class _AssistantOperations {
         output,
         source: 'mission_book_recovery',
       );
-      _controller._errorMessage = null;
-      _controller._refreshSnapshot();
+      _controller._sessions._errorMessage = null;
+      _controller._sessions._refreshSnapshot();
     } catch (error) {
       _controller._setError(userErrorMessage(error, fallback: '结果核对失败，请重试'));
     } finally {
@@ -194,7 +194,10 @@ class _AssistantOperations {
     pending.prepared.input = Map<String, Object?>.unmodifiable(input);
     pending.operation.input = pending.prepared.input;
     if (pending.operation.toolName == 'planMissions') {
-      pending.operation.planPreviewReady = false;
+      pending.operation
+        .._preview = null
+        ..planPreviewReady = false
+        ..planPreviewError = null;
       _refreshPlanIdentity(pending);
     }
     _controller._notifyListeners();
@@ -207,29 +210,32 @@ class _AssistantOperations {
       return '这份计划已失效';
     }
     final operation = pending.operation;
-    final input = pending.prepared.input;
+    final preview = Future.sync(
+      () => _controller._tools.previewPlan(pending.prepared),
+    );
     operation
-      ..planChecking = true
+      .._preview = preview
       ..planPreviewReady = false
       ..planPreviewError = null;
     _controller._notifyListeners();
-    String? error;
     try {
-      final conflicts = await _controller._tools.previewPlan(pending.prepared);
-      if (_controller._pending[callId] == pending &&
-          identical(input, pending.prepared.input)) {
+      final conflicts = await preview;
+      if (operation._preview == preview) {
         operation
           ..planConflicts = conflicts
           ..planPreviewReady = true;
       }
     } catch (failure) {
-      error = '计划检查失败：$failure';
-      operation.planPreviewError = error;
+      if (operation._preview == preview) {
+        operation.planPreviewError = '计划检查失败：$failure';
+      }
     } finally {
-      operation.planChecking = false;
-      _controller._notifyListeners();
+      if (operation._preview == preview) {
+        operation._preview = null;
+        _controller._notifyListeners();
+      }
     }
-    return error;
+    return operation.planPreviewError;
   }
 
   String? confirmProposal(String callId) {
@@ -237,21 +243,12 @@ class _AssistantOperations {
     if (pending == null || pending.decided) {
       return '这份提案已失效，请重新检查';
     }
-    if (pending.proactive) {
-      pending.decided = true;
-      pending.operation.status = AssistantOperationStatus.running;
-      _controller._notifyListeners();
-      unawaited(_executeProactivePlan(pending));
-      return null;
-    }
     if (pending.operation.toolName == 'completeHistory' &&
         !_hasHistorySource(pending.prepared.input)) {
       return '补记依据必须来自本会话的用户原话';
     }
     if (pending.operation.toolName == 'planMissions' &&
-        (!pending.operation.planPreviewReady ||
-            pending.operation.planChecking ||
-            pending.operation.planConflicts.isNotEmpty)) {
+        !pending.operation.canConfirmPlan) {
       return '请先完成计划检查并调整有冲突的安排';
     }
     final validation = _controller._tools.validate(
@@ -263,12 +260,9 @@ class _AssistantOperations {
     if (validation != null) {
       return validation;
     }
-    pending.decided = true;
-    pending.operation.status = AssistantOperationStatus.running;
-    pending.completer.complete(
-      ToolDecision.allowWithInput(pending.prepared.input),
-    );
+    pending.approve();
     _controller._notifyListeners();
+    if (pending.proactive) unawaited(_executeProactivePlan(pending));
     return null;
   }
 
@@ -284,19 +278,33 @@ class _AssistantOperations {
       proactive: true,
     );
     _controller._operations[callId] = operation;
+    _bindProposal(operation, prepared);
+  }
+
+  void _bindProposal(AssistantOperation operation, PreparedToolCall prepared) {
     operation
       ..input = prepared.input
       ..targetTitle = prepared.snapshot['targetTitle'] as String?
-      ..planConflicts =
-          prepared.snapshot['planConflicts'] as List<ScheduleConflict>? ??
+      ..historyMissions =
+          prepared.snapshot['historyMissions'] as List<MissionDetail>? ??
           const []
-      ..planOriginals =
-          prepared.snapshot['planOriginals'] as Map<String, MissionDetail>? ??
-          const {}
-      ..planningBasis =
-          prepared.snapshot['planningBasis'] as Map<String, Object?>?
-      ..planPreviewReady = true
+      ..historySkippedCount =
+          prepared.snapshot['historySkippedCount'] as int? ?? 0
+      ..historyExcluded =
+          prepared.snapshot['historyExcluded'] as List<MissionDetail>? ??
+          const []
+      ..missionBefore = prepared.snapshot['detail'] as MissionDetail?
       ..status = AssistantOperationStatus.waitingConfirmation;
+    if (operation.toolName == 'planMissions') {
+      operation
+        ..planConflicts =
+            prepared.snapshot['planConflicts'] as List<ScheduleConflict>
+        ..planOriginals =
+            prepared.snapshot['planOriginals'] as Map<String, MissionDetail>
+        ..planningBasis =
+            prepared.snapshot['planningBasis'] as Map<String, Object?>?
+        ..planPreviewReady = true;
+    }
   }
 
   Future<void> _executeProactivePlan(_PendingAuthorization pending) async {
@@ -344,7 +352,7 @@ class _AssistantOperations {
       );
     }
     _controller._pending.remove(callId);
-    _controller._refreshOperations();
+    _refreshOperations();
   }
 
   Future<void> _appendProactiveResult(
@@ -378,11 +386,7 @@ class _AssistantOperations {
     if (pending == null || pending.decided) {
       return;
     }
-    pending.decided = true;
-    pending.operation.status = AssistantOperationStatus.cancelled;
-    if (!pending.completer.isCompleted) {
-      pending.completer.complete(const ToolDecision.deny('用户取消了这份操作提案'));
-    }
+    pending.deny('用户取消了这份操作提案');
     if (pending.proactive) {
       _controller._pending.remove(callId);
       unawaited(_controller._sessions.cancelProactiveTurn());
@@ -396,7 +400,7 @@ class _AssistantOperations {
     CancellationToken cancellation,
   ) async {
     final toolName = tool.name;
-    if (_controller._confirmExternalWrites &&
+    if (_controller._sessions._confirmExternalWrites &&
         (toolName == 'createMission' ||
             (toolName == 'updateMission' &&
                 call.input.keys.any(
@@ -415,7 +419,7 @@ class _AssistantOperations {
     }
     if (toolName == 'planMissions' && call.input['intent'] == 'EXECUTE') {
       final basis = call.input['executionBasis'];
-      final userMessage = _controller._session?.transcript
+      final userMessage = _controller._sessions.active?.transcript
           .whereType<UserMessage>()
           .lastOrNull;
       final userText =
@@ -457,33 +461,11 @@ class _AssistantOperations {
     }
     _controller._preparedCalls[call.id] = prepared;
     final operation = _operationFor(call);
-    operation
-      ..input = prepared.input
-      ..targetTitle = prepared.snapshot['targetTitle'] as String?
-      ..historyMissions =
-          prepared.snapshot['historyMissions'] as List<MissionDetail>? ??
-          const []
-      ..historySkippedCount =
-          prepared.snapshot['historySkippedCount'] as int? ?? 0
-      ..historyExcluded =
-          prepared.snapshot['historyExcluded'] as List<MissionDetail>? ??
-          const []
-      ..missionBefore = prepared.snapshot['detail'] as MissionDetail?
-      ..status = AssistantOperationStatus.waitingConfirmation;
-    if (toolName == 'planMissions') {
-      operation
-        ..planConflicts =
-            prepared.snapshot['planConflicts'] as List<ScheduleConflict>
-        ..planOriginals =
-            prepared.snapshot['planOriginals'] as Map<String, MissionDetail>
-        ..planningBasis =
-            prepared.snapshot['planningBasis'] as Map<String, Object?>?
-        ..planPreviewReady = true;
-    }
+    _bindProposal(operation, prepared);
     final planOnly =
         toolName == 'planMissions' && prepared.input['intent'] != 'EXECUTE';
     if (!planOnly &&
-        !(isWrite && _controller._confirmExternalWrites) &&
+        !(isWrite && _controller._sessions._confirmExternalWrites) &&
         !_controller._settings.permissionMode.requiresConfirmation(
           isWrite: isWrite,
         )) {
@@ -497,12 +479,7 @@ class _AssistantOperations {
       return await cancellation.wait(pending.completer.future);
     } finally {
       _controller._pending.remove(call.id);
-      if (!pending.decided) {
-        pending.operation.status = AssistantOperationStatus.cancelled;
-      }
-      if (!pending.completer.isCompleted) {
-        pending.completer.complete(const ToolDecision.deny('已取消'));
-      }
+      pending.deny('已取消');
       _refreshOperations();
     }
   }
@@ -528,14 +505,14 @@ class _AssistantOperations {
       );
 
   void _refreshOperations() {
-    for (final message in _controller._transcript) {
+    for (final message in _controller._sessions._transcript) {
       if (message is AssistantMessage) {
         for (final call in message.toolCalls) {
           final operation = _operationFor(call);
           if (operation.output == null &&
               !_controller._pending.containsKey(call.id)) {
             operation.input =
-                _controller._session?.executedCalls[call.id]?.input ??
+                _controller._sessions.active?.executedCalls[call.id]?.input ??
                 call.input;
           }
         }
@@ -545,7 +522,7 @@ class _AssistantOperations {
           continue;
         }
         final resolved =
-            _controller._session?.resolvedOutcomes[message.toolCallId];
+            _controller._sessions.active?.resolvedOutcomes[message.toolCallId];
         operation.output = resolved?.text ?? message.text;
         operation.error =
             resolved?.errorCode ??

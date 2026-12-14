@@ -74,7 +74,7 @@ class DevelopmentModeController extends ChangeNotifier {
   final List<Duration> _reconnectBackoff;
   final bool? _supportedOverride;
   final _DevConnection _conn = _DevConnection();
-  final _DevWorkspace _ws = _DevWorkspace();
+  var _ws = _DevWorkspace();
   final _DevSession _sess = _DevSession();
   final _DevModelSync _models = _DevModelSync();
   final _DevWorkbench _wb = _DevWorkbench();
@@ -209,7 +209,7 @@ class DevelopmentModeController extends ChangeNotifier {
   DevelopmentBackend get backend => _st.settings.backend;
   DevelopmentRootStatus get rootStatus => _conn.rootStatus;
   List<Workspace> get workspaces => _ws.workspaces;
-  List<SessionSummary> get sessions => _sess.sessions;
+  List<SessionSummary> get sessions => _ws.sessions;
   String? get currentSessionId => _sess.currentSessionId;
   bool get openingSession => _sess.openingSession;
   bool get isCurrentSessionBlank => currentSession?.blank == true;
@@ -234,7 +234,7 @@ class DevelopmentModeController extends ChangeNotifier {
   SessionSummary? get currentSession {
     final id = _sess.currentSessionId;
     if (id == null) return null;
-    for (final session in _sess.sessions) {
+    for (final session in _ws.sessions) {
       if (session.sessionId == id) return session;
     }
     return null;
@@ -251,17 +251,7 @@ class DevelopmentModeController extends ChangeNotifier {
       currentSession?.cwd ??
       preferredWorkspace?.path ??
       '';
-  Workspace? get preferredWorkspace {
-    final preferred = _ws.preferredWorkspace;
-    if (preferred != null &&
-        _ws.workspaces.any(
-          (item) => item.workspaceId == preferred.workspaceId,
-        )) {
-      return preferred;
-    }
-    if (_ws.workspaces.isNotEmpty) return _ws.workspaces.first;
-    return preferred;
-  }
+  Workspace? get preferredWorkspace => _ws.preferred;
 
   Workspace? get currentWorkspace {
     final path = workspacePath;
@@ -366,9 +356,9 @@ class DevelopmentModeController extends ChangeNotifier {
 
   List<SessionSummary> sessionsMatching(String query) {
     final normalized = query.trim().toLowerCase();
-    if (normalized.isEmpty) return _sess.sessions;
+    if (normalized.isEmpty) return _ws.sessions;
     return [
-      for (final session in _sess.sessions)
+      for (final session in _ws.sessions)
         if (sessionTitle(session).toLowerCase().contains(normalized) ||
             sessionPath(session).toLowerCase().contains(normalized))
           session,
@@ -739,9 +729,14 @@ class DevelopmentModeController extends ChangeNotifier {
       unawaited(_loadConnectionCapabilities(client, generation));
       _subscribeToWorkspaces(client);
       _subscribeToSessionControl(client);
-      await _waitForWorkspaces();
+      try {
+        await _ws.ready.future.timeout(const Duration(seconds: 4));
+      } on TimeoutException {
+        // 兼容不发送基线的开发环境，后续更新仍由订阅接收。
+      }
       if (generation != _conn.connectionGeneration || _conn.disposed) return;
       await _loadSettings();
+      if (!identical(client, _conn.client)) return;
       try {
         final presets = await client.permissionPresets();
         if (generation != _conn.connectionGeneration || _conn.disposed) return;
@@ -756,6 +751,7 @@ class DevelopmentModeController extends ChangeNotifier {
           }
         }
       } catch (_) {
+        if (!identical(client, _conn.client)) return;
         _sess.permissionOptions = const [];
       }
       await refreshSessions();
@@ -1025,11 +1021,11 @@ class DevelopmentModeController extends ChangeNotifier {
   String? _chooseSessionToOpen() {
     final last = _st.settings.lastSessionId;
     if (last != null && last.isNotEmpty) {
-      for (final session in _sess.sessions) {
+      for (final session in _ws.sessions) {
         if (session.sessionId == last) return last;
       }
     }
-    for (final session in _sess.sessions) {
+    for (final session in _ws.sessions) {
       if (!session.blank) return session.sessionId;
     }
     return null;
@@ -1038,7 +1034,8 @@ class DevelopmentModeController extends ChangeNotifier {
   Future<void> _createDefaultSession() async {
     final client = _conn.client;
     if (client == null) return;
-    final workspace = await _ensurePreferredWorkspace();
+    final workspace = await _ensurePreferredWorkspace(client);
+    if (!identical(client, _conn.client)) return;
     if (workspace == null) {
       throw StateError('本机开发环境没有可用的工作目录');
     }
@@ -1069,20 +1066,15 @@ class DevelopmentModeController extends ChangeNotifier {
   void _upsertSessionSummary(SessionSummary session) {
     final next = [
       session,
-      for (final item in _sess.sessions)
+      for (final item in _ws.sessions)
         if (item.sessionId != session.sessionId) item,
     ];
-    _sess.sessions = List.unmodifiable(next);
+    _ws.sessions = List.unmodifiable(next);
   }
 
-  Future<Workspace?> _ensurePreferredWorkspace() async {
+  Future<Workspace?> _ensurePreferredWorkspace(DshClient client) async {
     final available = preferredWorkspace;
-    if (available != null) {
-      _ws.preferredWorkspace = available;
-      return available;
-    }
-    final client = _conn.client;
-    if (client == null) return null;
+    if (available != null) return available;
     var defaultPath = _runtime.defaultWorkspacePath?.trim() ?? '';
     try {
       final level = await client.browseDirectory(null);
@@ -1090,14 +1082,9 @@ class DevelopmentModeController extends ChangeNotifier {
         defaultPath = level.path.trim();
       }
     } catch (_) {}
-    if (defaultPath.isEmpty) {
-      defaultPath = '/root';
-    }
-    final created = await client.createWorkspace(defaultPath);
-    _upsertWorkspace(created.workspace);
-    _ws.preferredWorkspace = created.workspace;
-    _notify();
-    return created.workspace;
+    if (!identical(client, _conn.client)) return null;
+    return preferredWorkspace ??
+        await createWorkspace(defaultPath.isEmpty ? '/root' : defaultPath);
   }
 
   Future<void> _applySavedPermission(DshClient client, String sessionId) async {
@@ -1110,101 +1097,24 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   void _subscribeToWorkspaces(DshClient client) {
-    _ws.workspaceBaselineReady = false;
-    _ws.workspaceReady = Completer<void>();
-    _ws.workspaceEvents?.cancel();
-    _ws.workspaceEvents = client.watchWorkspaces().listen(
-      (update) {
-        _applyWorkspaceUpdate(update);
-        if (!_ws.workspaceBaselineReady) {
-          _ws.workspaceBaselineReady = true;
-          if (_ws.workspaceReady case final ready? when !ready.isCompleted) {
-            ready.complete();
-          }
-        }
-        _notify();
-      },
-      onError: (Object error) {
-        if (_ws.workspaceReady case final ready? when !ready.isCompleted) {
-          ready.completeError(error);
-        }
-      },
-    );
-  }
-
-  void _applyWorkspaceUpdate(WorkspaceUpdate update) {
-    switch (update) {
-      case WorkspaceBaseline(:final workspaces, :final archivedSessionIds):
-        _ws.workspaces = List.unmodifiable(workspaces);
-        _ws.archivedSessionIds = archivedSessionIds.toSet();
-        _reconcilePreferredWorkspace();
-      case WorkspaceUpsert(:final workspace):
-        _upsertWorkspace(workspace);
-      case WorkspaceRemoved(:final workspaceId):
-        _ws.workspaces = [
-          for (final workspace in _ws.workspaces)
-            if (workspace.workspaceId != workspaceId) workspace,
-        ];
-        _reconcilePreferredWorkspace();
-      case WorkspaceOrder(:final workspaceIds):
-        final byId = {
-          for (final workspace in _ws.workspaces)
-            workspace.workspaceId: workspace,
-        };
-        _ws.workspaces = [
-          for (final id in workspaceIds) ?byId[id],
-          for (final workspace in _ws.workspaces)
-            if (!workspaceIds.contains(workspace.workspaceId)) workspace,
-        ];
-      case WorkspaceArchivedUpdate(:final archivedSessionIds):
-        _ws.archivedSessionIds = archivedSessionIds.toSet();
-        unawaited(refreshSessions());
-      case WorkspacePinnedUpdate():
-      case UnknownWorkspaceUpdate():
-        break;
-    }
-  }
-
-  void _upsertWorkspace(Workspace workspace) {
-    final next = [
-      for (final item in _ws.workspaces)
-        if (item.workspaceId != workspace.workspaceId) item,
-      workspace,
-    ];
-    _ws.workspaces = List.unmodifiable(next);
-    _reconcilePreferredWorkspace();
-  }
-
-  void _reconcilePreferredWorkspace() {
-    final preferred = _ws.preferredWorkspace;
-    if (preferred == null) {
-      if (_ws.workspaces.isNotEmpty) {
-        _ws.preferredWorkspace = _ws.workspaces.first;
-      }
-      return;
-    }
-    final match = _ws.workspaces
-        .where((item) => item.workspaceId == preferred.workspaceId)
-        .firstOrNull;
-    _ws.preferredWorkspace = match ?? _ws.workspaces.firstOrNull;
-  }
-
-  Future<void> _waitForWorkspaces() async {
-    final ready = _ws.workspaceReady;
-    if (ready == null || _ws.workspaceBaselineReady) return;
-    try {
-      await ready.future.timeout(const Duration(seconds: 4));
-    } catch (_) {}
+    final workspace = _ws;
+    workspace.events = client.watchWorkspaces().listen((update) {
+      if (!identical(workspace, _ws)) return;
+      workspace.apply(update);
+      if (update is WorkspaceArchivedUpdate) unawaited(refreshSessions());
+      _notify();
+    }, onError: (Object error) => workspace.finish());
   }
 
   Future<void> refreshSessions() async {
     final client = _conn.client;
-    if (client == null || _sess.refreshingSessions) return;
-    _sess.refreshingSessions = true;
+    final workspace = _ws;
+    if (client == null || workspace.refreshing) return;
+    workspace.refreshing = true;
     try {
       final items = await client.listSessions();
       // 连接已切换或控制器已释放时丢弃迟到的列表，避免覆盖新状态。
-      if (!identical(client, _conn.client) || _conn.disposed) return;
+      if (!identical(workspace, _ws)) return;
       final visible = [
         for (final session in items)
           if (!session.isSubagent &&
@@ -1215,11 +1125,11 @@ class DevelopmentModeController extends ChangeNotifier {
                       session.sessionId == _st.settings.lastSessionId)))
             session,
       ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      _sess.sessions = List.unmodifiable(visible);
+      _ws.sessions = List.unmodifiable(visible);
       _notify();
     } catch (_) {
     } finally {
-      _sess.refreshingSessions = false;
+      workspace.refreshing = false;
     }
   }
 
@@ -1267,6 +1177,7 @@ class DevelopmentModeController extends ChangeNotifier {
     final reloadWorkbench = _wb.workbench != null;
     _invalidateWorkbench();
     await _sess.sessionEvents?.cancel();
+    if (!identical(client, _conn.client)) return;
     _sess.sessionEvents = null;
     _sess.sessionNeedsResubscribe = false;
     if (_sess.currentSessionId != sessionId) {
@@ -1312,7 +1223,7 @@ class DevelopmentModeController extends ChangeNotifier {
     }
     final session = currentSession;
     final workspace = session == null ? null : workspaceForSession(session);
-    if (workspace != null) _ws.preferredWorkspace = workspace;
+    if (workspace != null) _ws.preferredId = workspace.workspaceId;
     _st.settings = _st.settings.copyWith(lastSessionId: sessionId);
     unawaited(_saveSettingsQuiet());
     if (resubscribe && snapshotArrived) _conn.error = null;
@@ -1617,7 +1528,9 @@ class DevelopmentModeController extends ChangeNotifier {
 
   void _onSessionControlUpdate(SessionControlUpdate update, DshClient client) {
     final sessionId = _sess.currentSessionId;
-    if (_conn.disposed || !identical(client, _conn.client) || sessionId == null) {
+    if (_conn.disposed ||
+        !identical(client, _conn.client) ||
+        sessionId == null) {
       return;
     }
     switch (update) {
@@ -2102,16 +2015,23 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> selectPreferredWorkspace(Workspace workspace) async {
-    _ws.preferredWorkspace = workspace;
+    if (!_ws.workspaces.any(
+      (item) => item.workspaceId == workspace.workspaceId,
+    )) {
+      return;
+    }
+    _ws.preferredId = workspace.workspaceId;
     _notify();
   }
 
   Future<Workspace> createWorkspace(String path) async {
     final client = _conn.client;
     if (client == null) throw StateError('本地开发环境尚未连接');
+    final workspace = _ws;
     final created = await client.createWorkspace(path);
-    _upsertWorkspace(created.workspace);
-    _ws.preferredWorkspace = created.workspace;
+    if (!identical(workspace, _ws)) throw StateError('连接已切换，请在当前环境重新选择工作目录');
+    workspace.upsert(created.workspace);
+    workspace.preferredId = created.workspace.workspaceId;
     _notify();
     return created.workspace;
   }
@@ -2205,16 +2125,21 @@ class DevelopmentModeController extends ChangeNotifier {
     await activate(config: _models.modelConfig);
   }
 
+  /// 切断旧连接对页面的所有引用后才等待取消。迟到的订阅、目录和会话列表只属于旧连接。
   Future<void> _closeClientOnly() async {
+    final client = _conn.client;
+    _conn.client = null;
+    final workspace = _ws;
+    _ws = _DevWorkspace();
+    workspace.finish();
     _sess.refreshDebounce?.cancel();
     _sess.refreshDebounce = null;
-    await _sess.sessionEvents?.cancel();
+    final events = _sess.sessionEvents;
     _sess.sessionEvents = null;
-    await _ws.workspaceEvents?.cancel();
-    _ws.workspaceEvents = null;
-    await _conn.sessionControlEvents?.cancel();
+    final control = _conn.sessionControlEvents;
     _conn.sessionControlEvents = null;
-    _ws.workspaceReady = null;
+    _sess.sessionNeedsResubscribe = false;
+    _sess.permissionOptions = const [];
     if (_sess.sessionReady case final ready? when !ready.isCompleted) {
       ready.complete();
     }
@@ -2222,9 +2147,6 @@ class DevelopmentModeController extends ChangeNotifier {
     _sess.sessionReconnecting = false;
     _appr.answeringQuestions.clear();
     _sess.awaitingRestoredModel = false;
-    _ws.workspaceBaselineReady = false;
-    final client = _conn.client;
-    _conn.client = null;
     _wb.workbenchLoader = null;
     _invalidateWorkbench();
     _models.lastResolvedKeys.clear();
@@ -2240,9 +2162,15 @@ class DevelopmentModeController extends ChangeNotifier {
     _resetSessionView();
     _models.modelsDirty = true;
     _models.providersSynced = false;
-    if (client != null) {
+    try {
+      await Future.wait([
+        if (events != null) events.cancel(),
+        if (control != null) control.cancel(),
+        if (workspace.events != null) workspace.events!.cancel(),
+      ]);
+    } finally {
       try {
-        await client.close();
+        await client?.close();
       } catch (_) {}
     }
   }
@@ -2363,31 +2291,15 @@ class DevelopmentModeController extends ChangeNotifier {
   void dispose() {
     if (_conn.disposed) return;
     _conn.disposed = true;
-    _conn.activationGeneration++;
-    _sess.sendGeneration++;
-    ++_conn.connectionGeneration;
-    ++_sess.sessionGeneration;
-    _conn.activating = false;
-    _conn.starting = false;
-    _conn.connecting = false;
-    _sess.sending = false;
-    _sess.refreshDebounce?.cancel();
+    _invalidateConnectionOperations();
     unawaited(_conn.progressEvents?.cancel());
-    unawaited(_sess.sessionEvents?.cancel());
-    unawaited(_ws.workspaceEvents?.cancel());
-    unawaited(_conn.sessionControlEvents?.cancel());
-    _wb.workbenchLoader = null;
-    _wb.workbenchGeneration++;
-    _wb.workbench = null;
-    _wb.workbenchLoading = false;
     _wb.workbenchBusy.clear();
-    final client = _conn.client;
-    _conn.client = null;
     final cancelInstall = _conn.installing || _conn.cancelling;
-    final stopRuntime = _conn.runtimeStartedByController || client != null;
+    final stopRuntime =
+        _conn.runtimeStartedByController || _conn.client != null;
     unawaited(
       _releaseResources(
-        client: client,
+        closing: _closeClientOnly(),
         cancelInstall: cancelInstall,
         stopRuntime: stopRuntime,
       ),
@@ -2396,7 +2308,7 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> _releaseResources({
-    required DshClient? client,
+    required Future<void> closing,
     required bool cancelInstall,
     required bool stopRuntime,
   }) async {
@@ -2405,12 +2317,11 @@ class DevelopmentModeController extends ChangeNotifier {
         await _runtime.cancelInstall().timeout(const Duration(seconds: 5));
       } catch (_) {}
     }
-    if (client != null) {
-      try {
-        await client.close();
-      } catch (_) {}
+    try {
+      await closing;
+    } finally {
+      if (stopRuntime) await _stopRuntimeQuietly();
     }
-    if (stopRuntime) await _stopRuntimeQuietly();
   }
 
   Future<void> _stopRuntimeQuietly() async {
@@ -2443,14 +2354,62 @@ class _DevConnection {
   int activationGeneration = 0, connectionGeneration = 0;
 }
 
+/// 每次连接持有一份目录和会话索引。只存选择的编号，更新同名目录时始终得到最新路径。
 class _DevWorkspace {
   // ignore: cancel_subscriptions
-  StreamSubscription<WorkspaceUpdate>? workspaceEvents;
-  Completer<void>? workspaceReady;
-  Workspace? preferredWorkspace;
+  StreamSubscription<WorkspaceUpdate>? events;
+  final ready = Completer<void>();
   List<Workspace> workspaces = const [];
+  List<SessionSummary> sessions = const [];
   Set<String> archivedSessionIds = const {};
-  bool workspaceBaselineReady = false;
+  bool refreshing = false;
+  String? preferredId;
+
+  Workspace? get preferred =>
+      workspaces.where((item) => item.workspaceId == preferredId).firstOrNull ??
+      workspaces.firstOrNull;
+
+  void finish() {
+    if (!ready.isCompleted) ready.complete();
+  }
+
+  void upsert(Workspace workspace) {
+    workspaces = List.unmodifiable([
+      for (final item in workspaces)
+        if (item.workspaceId != workspace.workspaceId) item,
+      workspace,
+    ]);
+    preferredId = preferred?.workspaceId;
+  }
+
+  void apply(WorkspaceUpdate update) {
+    switch (update) {
+      case WorkspaceBaseline(:final workspaces, :final archivedSessionIds):
+        this.workspaces = List.unmodifiable(workspaces);
+        this.archivedSessionIds = archivedSessionIds.toSet();
+      case WorkspaceUpsert(:final workspace):
+        upsert(workspace);
+      case WorkspaceRemoved(:final workspaceId):
+        workspaces = List.unmodifiable(
+          workspaces.where((item) => item.workspaceId != workspaceId),
+        );
+      case WorkspaceOrder(:final workspaceIds):
+        final remaining = {
+          for (final item in workspaces) item.workspaceId: item,
+        };
+        workspaces = List.unmodifiable([
+          for (final id in workspaceIds) ?remaining.remove(id),
+          ...remaining.values,
+        ]);
+      case WorkspaceArchivedUpdate(:final archivedSessionIds):
+        this.archivedSessionIds = archivedSessionIds.toSet();
+      case WorkspacePinnedUpdate():
+      case UnknownWorkspaceUpdate():
+        break;
+    }
+    preferredId = preferred?.workspaceId;
+    finish();
+  }
 }
 
 /// 会话、会话代次、会话事件订阅、指令/技能、用量与草稿的状态所有者。
@@ -2464,7 +2423,6 @@ class _DevSession {
   ChatTranscript transcript = ChatTranscript();
   List<({String value, String name, String? description})> permissionOptions =
       const [];
-  List<SessionSummary> sessions = const [];
   List<DevelopmentSlashCommand> hostCommands = const [];
   List<SkillInfo> sessionSkills = const [];
   List<DevelopmentSlashCommand> slashCommands = appDevelopmentSlashCommands();
@@ -2477,7 +2435,7 @@ class _DevSession {
   int usageSeedTicket = 0, commandsGeneration = 0, sendGeneration = 0;
   bool openingSession = false, awaitingRestoredModel = false;
   bool sessionNeedsResubscribe = false, sessionReconnecting = false;
-  bool refreshingSessions = false, runningCommand = false;
+  bool runningCommand = false;
   bool planModeActive = false, updatingGoal = false, hasUsageControlCut = false;
   bool sending = false;
 }

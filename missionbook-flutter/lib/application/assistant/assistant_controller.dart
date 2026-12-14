@@ -122,8 +122,10 @@ class AssistantOperation {
   List<ScheduleConflict> planConflicts = const [];
   Map<String, MissionDetail> planOriginals = const {};
   Map<String, Object?>? planningBasis;
-  bool planChecking = false;
+  Future<List<ScheduleConflict>>? _preview;
+  bool get planChecking => _preview != null;
   bool planPreviewReady = false;
+  bool get canConfirmPlan => planPreviewReady && planConflicts.isEmpty;
   String? planPreviewError;
 
   final bool isWrite;
@@ -140,7 +142,18 @@ class _PendingAuthorization {
   final AssistantOperation operation;
   final bool proactive;
   final completer = Completer<ToolDecision>();
-  bool decided = false;
+  bool get decided => completer.isCompleted;
+
+  void approve() {
+    operation.status = AssistantOperationStatus.running;
+    completer.complete(ToolDecision.allowWithInput(prepared.input));
+  }
+
+  void deny(String reason) {
+    if (decided) return;
+    operation.status = AssistantOperationStatus.cancelled;
+    completer.complete(ToolDecision.deny(reason));
+  }
 }
 
 class AssistantController extends ChangeNotifier {
@@ -161,7 +174,6 @@ class AssistantController extends ChangeNotifier {
   }
 
   void _publishActivity(SessionActivity activity) {
-    _activity = activity;
     if (!_closed) {
       liveActivity.value = activity;
     }
@@ -203,16 +215,17 @@ class AssistantController extends ChangeNotifier {
        _baseConfiguration = configuration,
        _modelOverrides = modelOverrides,
        _clock = clock ?? DateTime.now {
+    UserMessage? lastMessage() =>
+        _sessions.active?.transcript.whereType<UserMessage>().lastOrNull;
+    String statement() => lastMessage()?.text ?? _sessions._lastUserInput ?? '';
+
     _tools = AssistantTools(
       unifiedReader: unifiedReader,
       missions: missions,
       goals: goals,
-      resolveCall: _resolveCall,
+      resolveCall: _operationCoordinator._resolveCall,
       memory: memory,
-      userStatement: () =>
-          _session?.transcript.whereType<UserMessage>().lastOrNull?.text ??
-          _lastUserInput ??
-          '',
+      userStatement: statement,
       extraTools:
           records != null && memory != null && analysis != null && web != null
           ? contextTools(
@@ -225,15 +238,8 @@ class AssistantController extends ChangeNotifier {
               appUsage: usage,
               analyze: analyzeOnDemand,
               snapshot: (id) => _preparedCalls[id]?.snapshot ?? const {},
-              userStatement: () =>
-                  _session?.transcript
-                      .whereType<UserMessage>()
-                      .lastOrNull
-                      ?.text ??
-                  _lastUserInput ??
-                  '',
-              userMessageId: () =>
-                  _session?.transcript.whereType<UserMessage>().lastOrNull?.id,
+              userStatement: statement,
+              userMessageId: () => lastMessage()?.id,
             )
           : const [],
       clock: _clock,
@@ -264,8 +270,9 @@ class AssistantController extends ChangeNotifier {
   final ProactiveDeliveryPolicy? _proactivePolicy;
 
   ProactiveDeliveryPolicy? get proactivePolicy => _proactivePolicy;
-  List<Map<String, Object?>> get lastMemoryInjection => _lastMemoryInjection;
-  String? get memoryWarning => _memoryWarning;
+  List<Map<String, Object?>> get lastMemoryInjection =>
+      _sessions._lastMemoryInjection;
+  String? get memoryWarning => _sessions._memoryWarning;
   final AgentConfiguration? _baseConfiguration;
   final Map<String, AgentModel> _modelOverrides;
   final DateTime Function() _clock;
@@ -273,50 +280,9 @@ class AssistantController extends ChangeNotifier {
 
   AgentRuntime? _runtime;
 
-  final _facts = _AssistantSessionFacts();
-
-  AgentSession? get _session => _facts.session;
-  List<AgentMessage> get _transcript => _facts.transcript;
-  List<AssistantConversationSummary> get _conversations => _facts.conversations;
-  SessionActivity get _activity => _facts.activity;
-  set _activity(SessionActivity value) => _facts.activity = value;
-  AssistantReference? get _reference => _facts.reference;
-  String? get _folderName => _facts.folderName;
-  String? get _unavailableReference => _facts.unavailableReference;
-  String? get _errorMessage => _facts.errorMessage;
-  set _errorMessage(String? value) => _facts.errorMessage = value;
-  String? get _lastUserInput => _facts.lastUserInput;
-  set _pendingProactiveDraft(String? value) =>
-      _facts.pendingProactiveDraft = value;
-  List<ScheduledMission>? get _localSchedule => _facts.localSchedule;
-  set _localSchedule(List<ScheduledMission>? value) =>
-      _facts.localSchedule = value;
-  String? get _localScheduleDate => _facts.localScheduleDate;
-  set _localScheduleDate(String? value) => _facts.localScheduleDate = value;
-  bool get _sending => _facts.sending;
-  set _sending(bool value) => _facts.sending = value;
-  bool get _sendCancelled => _facts.sendCancelled;
-  set _sendCancelled(bool value) => _facts.sendCancelled = value;
-  bool get _confirmExternalWrites => _facts.confirmExternalWrites;
-  set _confirmExternalWrites(bool value) =>
-      _facts.confirmExternalWrites = value;
-  bool get _changingConversation => _facts.changingConversation;
-  bool get _connectionInterrupted => _facts.connectionInterrupted;
-  set _connectionInterrupted(bool value) =>
-      _facts.connectionInterrupted = value;
-  StreamSubscription<void>? get _changes => _facts.changes;
-  StreamSubscription<AgentEvent>? get _events => _facts.events;
-  List<Map<String, Object?>> get _lastMemoryInjection =>
-      _facts.lastMemoryInjection;
-  String? get _memoryWarning => _facts.memoryWarning;
-  Map<String?, String> get _drafts => _facts.drafts;
-  Map<String?, List<AssistantAttachment>> get _attachmentDrafts =>
-      _facts.attachmentDrafts;
-  Map<String, List<AssistantUnsentDraft>> get _unsentDrafts =>
-      _facts.unsentDrafts;
-  bool get _draftNotificationPending => _facts.draftNotificationPending;
-  set _draftNotificationPending(bool value) =>
-      _facts.draftNotificationPending = value;
+  bool _draftNotificationPending = false;
+  final _drafts = <String, AssistantUnsentDraft>{};
+  final _unsentDrafts = <String, List<AssistantUnsentDraft>>{};
 
   final _preparedCalls = <String, PreparedToolCall>{};
   final _pending = <String, _PendingAuthorization>{};
@@ -326,7 +292,6 @@ class AssistantController extends ChangeNotifier {
   );
   // ignore: cancel_subscriptions
   StreamSubscription<void>? _proactiveInboxChanges;
-  bool _proactiveInboxSubscribed = false;
 
   ValueListenable<List<ProactiveInboxItem>> get proactiveInboxListenable =>
       _proactiveInboxListenable;
@@ -337,8 +302,8 @@ class AssistantController extends ChangeNotifier {
     catalog: ProviderCatalog.defaults(),
   );
 
-  String? get currentFolderName => _folderName;
-  String? get unavailableReference => _unavailableReference;
+  String? get currentFolderName => _sessions._folderName;
+  String? get unavailableReference => _sessions._unavailableReference;
   static const _idleActivity = SessionActivity(
     isRunning: false,
     text: '',
@@ -387,19 +352,10 @@ class AssistantController extends ChangeNotifier {
   }
 
   List<AssistantAttachment> attachmentsFor(String? id) =>
-      List.unmodifiable(_attachmentDrafts[id ?? draftKey] ?? const []);
-  void saveAttachments(String? id, List<AssistantAttachment> attachments) {
-    final key = id ?? draftKey;
-    if (attachments.isEmpty) {
-      if (_attachmentDrafts.remove(key) != null) {
-        _notifyDraftChanged();
-      }
-    } else if (_acceptsDraft(key) &&
-        !listEquals(_attachmentDrafts[key], attachments)) {
-      _attachmentDrafts[key] = List.of(attachments);
-      _notifyDraftChanged();
-    }
-  }
+      _drafts[id ?? draftKey]?.attachments ?? const [];
+
+  void saveAttachments(String? id, List<AssistantAttachment> attachments) =>
+      _saveDraft(id ?? draftKey, attachments: attachments);
 
   void addCapturedAttachment(AssistantAttachment attachment, {String? target}) {
     final key = target ?? draftKey;
@@ -420,35 +376,47 @@ class AssistantController extends ChangeNotifier {
   }
 
   String get draftKey {
-    final ref = _reference;
+    final ref = _sessions._reference;
     final id = currentSessionId;
     if (id != null) {
       return id;
     }
-    if (_folderName != null) {
-      return 'draft:folder:${jsonEncode([_folderName, ref?.type.name, ref?.id])}';
+    if (_sessions._folderName != null) {
+      return 'draft:folder:${jsonEncode([_sessions._folderName, ref?.type.name, ref?.id])}';
     }
     return ref == null ? 'draft:global' : 'draft:${ref.type.name}:${ref.id}';
   }
 
   String get draft => draftFor(draftKey);
-  String draftFor(String? id) => _drafts[id ?? draftKey] ?? '';
+  String draftFor(String? id) => _drafts[id ?? draftKey]?.text ?? '';
 
   bool _acceptsDraft(String key) =>
       key == draftKey ||
       key.startsWith('draft:') ||
-      _conversations.any((conversation) => conversation.id == key);
+      _sessions._conversations.any((conversation) => conversation.id == key);
 
-  void saveDraft(String? id, String text) {
-    final key = id ?? draftKey;
-    if (_acceptsDraft(key) && (_drafts[key] ?? '') != text) {
-      if (text.isEmpty) {
-        _drafts.remove(key);
-      } else {
-        _drafts[key] = text;
-      }
-      _notifyDraftChanged();
+  void saveDraft(String? id, String text) =>
+      _saveDraft(id ?? draftKey, text: text);
+
+  void _saveDraft(
+    String key, {
+    String? text,
+    List<AssistantAttachment>? attachments,
+  }) {
+    if (!_acceptsDraft(key)) return;
+    final old = _drafts[key] ?? const AssistantUnsentDraft('', []);
+    final input = text ?? old.text;
+    final files = attachments ?? old.attachments;
+    if (input == old.text && listEquals(files, old.attachments)) return;
+    if (input.isEmpty && files.isEmpty) {
+      _drafts.remove(key);
+    } else {
+      _drafts[key] = AssistantUnsentDraft(
+        input,
+        attachments == null ? old.attachments : List.unmodifiable(files),
+      );
     }
+    _notifyDraftChanged();
   }
 
   set draft(String value) {
@@ -458,7 +426,6 @@ class AssistantController extends ChangeNotifier {
   Future<void>? _initializeFuture;
   bool _initialized = false;
   bool _initializing = false;
-  bool _localLoading = false;
   bool _closed = false;
   bool _disposed = false;
 
@@ -470,7 +437,7 @@ class AssistantController extends ChangeNotifier {
   Timer? _resumeWatchdog;
 
   String get _progressFingerprint =>
-      '${_transcript.length}:${_transcript.lastOrNull?.id}:${_activity.requestSerial}:${_activity.modelRequestRunning}:${_activity.attempt}:${_activity.toolName}:${_activity.text}:${_activity.thinking}';
+      '${_sessions._transcript.length}:${_sessions._transcript.lastOrNull?.id}:${activity.requestSerial}:${activity.modelRequestRunning}:${activity.attempt}:${activity.toolName}:${activity.text}:${activity.thinking}';
 
   void setForeground(bool foreground) {
     if (_closed) {
@@ -483,7 +450,7 @@ class AssistantController extends ChangeNotifier {
     }
     final returning = _backgrounded;
     _backgrounded = false;
-    _refreshSnapshot();
+    _sessions._refreshSnapshot();
     if (!returning || !isRunning) {
       return;
     }
@@ -498,12 +465,12 @@ class AssistantController extends ChangeNotifier {
         return;
       }
       if (_pending.isNotEmpty ||
-          _activity.toolName != null ||
+          activity.toolName != null ||
           _progressFingerprint != progress) {
         _watchResumedConnection();
         return;
       }
-      _connectionInterrupted = true;
+      _sessions._connectionInterrupted = true;
       stop();
       _setError('连接已中断，正在结束旧请求；随后可继续本轮');
     });
@@ -517,65 +484,36 @@ class AssistantController extends ChangeNotifier {
         AgentStopReason.cancelled,
         AgentStopReason.interrupted,
         AgentStopReason.failed,
-      ].contains(_session?.lastStopReason);
+      ].contains(_sessions.active?.lastStopReason);
 
   Future<void> continueInterrupted() async {
-    if (!canContinueInterrupted) {
-      return;
-    }
-    _resumeWatchdog?.cancel();
-    _sending = true;
-    _sendCancelled = false;
-    _connectionInterrupted = false;
-    _errorMessage = null;
-    _notifyListeners();
-    try {
-      final session = _requireSession();
-      await _sessions._removeStaleRecentContext(session);
-      if (_sendCancelled) {
-        return;
-      }
-      _confirmExternalWrites = true;
-      if (_sendCancelled) {
-        return;
-      }
-      final result = await session.resume();
-      _errorMessage = _connectionInterrupted
-          ? '连接中断已恢复，可以继续本轮或发送新消息'
-          : result.failure?.message;
-      await _refreshConversations();
-    } catch (error) {
-      _setError(userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'));
-    } finally {
-      _sending = false;
-      _refreshSnapshot();
-    }
+    if (canContinueInterrupted) await _sessions.resume();
   }
 
-  bool _configuring = false;
   Completer<void>? _configurationDone;
   Future<void>? _closing;
 
   bool get initialized => _initialized;
   bool get initializing => _initializing;
-  bool get isRunning => _sending || (_session?.isRunning ?? false);
-  bool get configuring => _configuring;
+  bool get isRunning =>
+      _sessions._sending || (_sessions.active?.isRunning ?? false);
+  bool get configuring => _configurationDone != null;
   bool get isBusy =>
-      isRunning || _configuring || _compacting || _changingConversation;
+      isRunning || configuring || _compacting || _sessions._navigation != null;
   String? _contextEstimateKey;
   int _contextEstimate = 0;
   int get contextWindowTokens =>
-      (_session?.modelProfile ?? _configuration.profile(modelProfileId))
+      (_sessions.active?.modelProfile ?? _configuration.profile(modelProfileId))
           .contextWindowTokens;
   int get reservedOutputTokens =>
-      _session?.outputTokens ??
+      _sessions.active?.outputTokens ??
       _configuration.profile(modelProfileId).maxOutputTokens;
   int get contextInputLimit =>
       contextWindowTokens -
       reservedOutputTokens -
       _configuration.context.headroomTokens;
   int get estimatedContextTokens {
-    final session = _session;
+    final session = _sessions.active;
     final profile =
         session?.modelProfile ?? _configuration.profile(modelProfileId);
     final rawMessages = session?.contextMessages ?? const <AgentMessage>[];
@@ -626,13 +564,13 @@ class AssistantController extends ChangeNotifier {
   bool _compacting = false;
   bool get compacting => _compacting;
   Future<ContextCompaction?> compactConversation() async {
-    if (isBusy || _compacting || initializing) {
+    if (isBusy || initializing) {
       throw StateError('请等当前操作完成');
     }
     if (!hasCredential) {
       throw StateError('请先配置模型');
     }
-    final session = _session;
+    final session = _sessions.active;
     if (session == null || session.transcript.isEmpty) {
       return null;
     }
@@ -649,7 +587,7 @@ class AssistantController extends ChangeNotifier {
       _compacting = false;
       _contextEstimateKey = null;
       if (!_closed) {
-        _refreshSnapshot();
+        _sessions._refreshSnapshot();
       }
     }
   }
@@ -718,7 +656,7 @@ class AssistantController extends ChangeNotifier {
   }
 
   ReasoningEffort get reasoningEffort =>
-      _session?.reasoningEffort ?? reasoningEffortFor(modelProfileId);
+      _sessions.active?.reasoningEffort ?? reasoningEffortFor(modelProfileId);
   AssistantPermissionMode get permissionMode => _settings.permissionMode;
   AssistantSpeechSettings get speechSettings => _settings.speech;
   AssistantPersona get persona => _settings.persona;
@@ -734,45 +672,53 @@ class AssistantController extends ChangeNotifier {
   }
 
   String get modelProfileId =>
-      _session?.modelProfileId ??
+      _sessions.active?.modelProfileId ??
       _settings.defaultProfileId ??
       ProviderCatalog.unconfiguredProfileId;
   String get modelDisplayName =>
       modelForProfile(modelProfileId)?.label ??
-      _session?.modelProfile.model ??
+      _sessions.active?.modelProfile.model ??
       '未选择模型';
   String get sessionTitle =>
-      _session?.title ??
-      (_reference == null
+      _sessions.active?.title ??
+      (_sessions._reference == null
           ? '新会话'
-          : '${_reference!.label} · ${_reference!.title}');
-  String? get currentSessionId => _session?.id;
-  AssistantReference? get reference => _reference;
-  String? get errorMessage => _errorMessage;
-  String? get lastUserInput => _lastUserInput;
-  bool get localLoading => _localLoading;
-  String? get localScheduleDate => _localScheduleDate;
-  List<ScheduledMission>? get localSchedule => _localSchedule;
+          : '${_sessions._reference!.label} · ${_sessions._reference!.title}');
+  String? get currentSessionId => _sessions.active?.id;
+  AssistantReference? get reference => _sessions._reference;
+  String? get errorMessage => _sessions._errorMessage;
+  String? get lastUserInput => _sessions._lastUserInput;
+  bool get localLoading => _sessions._scheduleRead != null;
+  String? get localScheduleDate => _sessions._schedule?.date;
+  List<ScheduledMission>? get localSchedule => _sessions._schedule?.items;
   List<AssistantConversationSummary> get conversations =>
-      List.unmodifiable(_conversations);
-  List<AgentMessage> get transcript => _transcript;
-  SessionActivity get activity => _activity;
+      List.unmodifiable(_sessions._conversations);
+  List<AgentMessage> get transcript => _sessions._transcript;
+  SessionActivity get activity => liveActivity.value;
   List<InterruptedModelAttempt> get interruptedAttempts =>
-      _session?.interruptedAttempts ?? const [];
+      _sessions.active?.interruptedAttempts ?? const [];
   SessionUsage get sessionUsage =>
-      _session?.sessionUsage ?? const SessionUsage();
+      _sessions.active?.sessionUsage ?? const SessionUsage();
   List<AssistantOperation> get operations =>
       List.unmodifiable(_operations.values);
-  bool get needsOutcomeResolution => _session?.needsOutcomeResolution ?? false;
+  bool get needsOutcomeResolution =>
+      _sessions.active?.needsOutcomeResolution ?? false;
 
-  AgentConfiguration get _configuration => _config._configuration;
+  // 一份设置只编译一次。设置重载后再按需编译，避免每次页面读取预算重建所有模型。
+  AgentConfiguration? _compiled;
+  AgentConfiguration get _configuration =>
+      _compiled ??= _settings.catalog.compileConfiguration(
+        base: _baseConfiguration ?? AgentConfiguration.deepSeek(),
+        reasoningEfforts: _settings.reasoningEfforts,
+      );
 
   Future<void> initialize() async {
     await _config.initialize();
-    if (_proactiveInboxSubscribed || _closed || _proactiveInboxStore == null) {
+    if (_proactiveInboxChanges != null ||
+        _closed ||
+        _proactiveInboxStore == null) {
       return;
     }
-    _proactiveInboxSubscribed = true;
     _proactiveInboxChanges = _proactiveInboxStore.changes.listen(
       (_) => unawaited(_refreshProactiveInbox()),
     );
@@ -1067,7 +1013,7 @@ class AssistantController extends ChangeNotifier {
       }
       final rawDraft = item.draftPlanJson?.trim() ?? '';
       if (rawDraft.isNotEmpty && !isAutoReceipt) {
-        _pendingProactiveDraft =
+        _sessions._pendingProactiveDraft =
             '上一轮后台生成的主动排期草案（仅供参考，须以最新事实和用户本次回复为准）：$rawDraft';
       }
       try {
@@ -1084,7 +1030,7 @@ class AssistantController extends ChangeNotifier {
           message: userErrorMessage(error, fallback: '快捷回复未发送'),
         );
       } finally {
-        _pendingProactiveDraft = null;
+        _sessions._pendingProactiveDraft = null;
       }
       await store.consume(id, now: _nowMs());
       await _refreshProactiveInbox();
@@ -1163,7 +1109,7 @@ class AssistantController extends ChangeNotifier {
     if (decoded is! Map) {
       throw StateError('草案格式无效');
     }
-    final start = _today();
+    final start = _sessions._today();
     final end = AssistantPlanningScope.addDays(start, 13, planningTimeZone);
     final review = await _unifiedReader.planningReview(
       goalId: goalId,
@@ -1256,7 +1202,7 @@ class AssistantController extends ChangeNotifier {
         ),
       );
       _operationCoordinator.registerProactivePlan(prepared, operation);
-      _refreshOperations();
+      _operationCoordinator._refreshOperations();
       return null;
     } on ToolRejected catch (error) {
       return error.message;
@@ -1645,7 +1591,8 @@ class AssistantController extends ChangeNotifier {
         final deadlineStr = rawEntry['evidenceDeadlineAt'] as String?;
         await _missions.create(
           title: rawEntry['title'] as String? ?? '已恢复任务',
-          scheduledDate: rawEntry['scheduledDate'] as String? ?? _today(),
+          scheduledDate:
+              rawEntry['scheduledDate'] as String? ?? _sessions._today(),
           timeZone: rawEntry['timeZone'] as String? ?? planningTimeZone,
           plannedDurationMinutes: rawEntry['plannedMinutes'] as int? ?? 30,
           timePolicy: policy,
@@ -1891,48 +1838,20 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<void> loadLocalSchedule({String? date}) =>
-      _gateway.loadLocalSchedule(date: date);
+      _sessions.loadLocalSchedule(date: date);
 
-  void clearLocalSchedule() => _gateway.clearLocalSchedule();
+  void clearLocalSchedule() => _sessions.clearLocalSchedule();
 
   void clearError() {
-    if (_errorMessage == null) {
+    if (_sessions._errorMessage == null) {
       return;
     }
-    _errorMessage = null;
+    _sessions._errorMessage = null;
     _notifyListeners();
   }
 
-  Future<ToolDecision> _authorize(
-    ToolDefinition tool,
-    ToolCallBlock call,
-    CancellationToken cancellation,
-  ) => _operationCoordinator._authorize(tool, call, cancellation);
-
-  PreparedToolCall _resolveCall(String callId) =>
-      _operationCoordinator._resolveCall(callId);
-
-  AssistantOperation _operationFor(ToolCallBlock call) =>
-      _operationCoordinator._operationFor(call);
-
-  Future<void> _openSession(String id) => _sessions._openSession(id);
-
-  Future<void> _closeSession() => _sessions._closeSession();
-
-  void _refreshSnapshot() => _sessions._refreshSnapshot();
-
-  void _refreshOperations() => _operationCoordinator._refreshOperations();
-
-  Future<void> _refreshConversations() => _sessions._refreshConversations();
-
-  AgentSession _requireSession() => _sessions._requireSession();
-
-  void _ensureUsable() => _sessions._ensureUsable();
-
-  String _today() => _sessions._today();
-
   void _setError(String message) {
-    _errorMessage = message;
+    _sessions._errorMessage = message;
     _notifyListeners();
   }
 
@@ -1953,9 +1872,7 @@ class AssistantController extends ChangeNotifier {
     }
     await _configurationDone?.future;
     await _sessions._navigation;
-    await _changes?.cancel();
-    await _events?.cancel();
-    await _closeSession();
+    await _sessions._closeSession();
     await _runtime?.close();
     await _memoryUsage?.drain();
     _runtime = null;
