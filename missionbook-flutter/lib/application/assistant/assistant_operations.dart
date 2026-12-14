@@ -50,35 +50,6 @@ class _AssistantOperations {
     }
   }
 
-  AssistantPlanningScope? _snapshotScope(_PendingAuthorization pending) {
-    final raw = pending.prepared.snapshot['planningScope'];
-    if (raw is! Map) {
-      return null;
-    }
-    final goalId = raw['goalId'];
-    final start = raw['windowStartDate'];
-    final end = raw['windowEndDate'];
-    final timeZone = raw['timeZone'];
-    if (goalId is! String ||
-        start is! String ||
-        end is! String ||
-        timeZone is! String) {
-      return null;
-    }
-    final mode = raw['mode'];
-    return AssistantPlanningScope(
-      goalId: goalId,
-      nodeId: raw['nodeId'] as String?,
-      mode: AssistantPlanningMode.values.firstWhere(
-        (item) => item.name == mode,
-        orElse: () => AssistantPlanningMode.rolling,
-      ),
-      windowStartDate: start,
-      windowEndDate: end,
-      timeZone: timeZone,
-    );
-  }
-
   Map<String, MissionDetail> _snapshotOriginals(_PendingAuthorization pending) {
     final plan = pending.prepared.snapshot['planOriginals'];
     if (plan is Map<String, MissionDetail>) {
@@ -92,7 +63,7 @@ class _AssistantOperations {
   }
 
   void _refreshPlanIdentity(_PendingAuthorization pending) {
-    final scope = _snapshotScope(pending);
+    final scope = pending.prepared.scope;
     final basis = pending.prepared.snapshot['planningBasis'];
     if (scope == null || basis is! Map) {
       return;
@@ -167,7 +138,7 @@ class _AssistantOperations {
       }
     }
     if (pending.operation.toolName == 'createMission') {
-      final scope = _snapshotScope(pending) ?? _controller.planningScope;
+      final scope = pending.prepared.scope ?? _controller.planningScope;
       if (scope != null) {
         AssistantScheduleService.fillCreateMissionScope(input, scope);
       }
@@ -185,7 +156,7 @@ class _AssistantOperations {
     final validation = _controller._tools.validate(
       pending.operation.toolName,
       input,
-      planningScope: _snapshotScope(pending) ?? _controller.planningScope,
+      planningScope: pending.prepared.scope ?? _controller.planningScope,
       originals: _snapshotOriginals(pending),
     );
     if (validation != null) {
@@ -254,7 +225,7 @@ class _AssistantOperations {
     final validation = _controller._tools.validate(
       pending.operation.toolName,
       pending.prepared.input,
-      planningScope: _snapshotScope(pending) ?? _controller.planningScope,
+      planningScope: pending.prepared.scope ?? _controller.planningScope,
       originals: _snapshotOriginals(pending),
     );
     if (validation != null) {

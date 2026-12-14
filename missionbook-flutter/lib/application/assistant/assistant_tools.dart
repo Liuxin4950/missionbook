@@ -27,21 +27,18 @@ part 'assistant_tool_queries.dart';
 part 'assistant_tool_execution.dart';
 
 class PreparedToolCall {
-  PreparedToolCall(this.input, {Map<String, Object?>? snapshot})
+  PreparedToolCall(this.input, {Map<String, Object?>? snapshot, this.scope})
     : snapshot = snapshot ?? const {};
 
   Map<String, Object?> input;
   final Map<String, Object?> snapshot;
+  final AssistantPlanningScope? scope;
 }
 
 typedef AssistantCallResolver = PreparedToolCall Function(String callId);
 
 /// 把模型参数转成现有业务服务调用；工具输出只报告实际查询或提交结果。
 class AssistantTools {
-  late final _preparation = _AssistantToolPreparation(this);
-  late final _queries = _AssistantToolQueries(this);
-  late final _execution = _AssistantToolExecution(this);
-
   AssistantTools({
     required UnifiedReader unifiedReader,
     required MissionService missions,
@@ -74,9 +71,9 @@ class AssistantTools {
       clock: _clock,
       timeZone: timeZone,
     );
-    _tools = _AssistantToolCatalog(this).build(extraTools);
-    _toolsByName = {for (final tool in _tools) tool.definition.name: tool};
-    if (_toolsByName.length != _tools.length) {
+    tools = List.unmodifiable(_buildCatalog(extraTools));
+    _toolsByName = {for (final tool in tools) tool.definition.name: tool};
+    if (_toolsByName.length != tools.length) {
       throw StateError('助手工具名称重复');
     }
   }
@@ -98,16 +95,10 @@ class AssistantTools {
   final AssistantPlanningScope? _planningScope;
   final AssistantPlanningScope? Function()? _resolvePlanningScope;
   final void Function(String goalId)? onGoalOutlineCreated;
-  late final List<AgentTool> _tools;
+  late final List<AgentTool> tools;
   late final Map<String, AgentTool> _toolsByName;
   late final AssistantScheduleService _plans;
   late final AssistantToolResultFormatter _resultFormatter;
-  ToolOutput _formatOutput(
-    ToolOutput output, {
-    bool includeTimeContext = false,
-  }) => _resultFormatter.format(output, includeTimeContext: includeTimeContext);
-
-  List<AgentTool> get tools => List.unmodifiable(_tools);
 
   /// 读写属性来自实际注册的工具，不维护另一份名称清单。
   bool isWriteTool(String name) => !(_toolsByName[name]?.readOnly ?? false);
@@ -119,13 +110,11 @@ class AssistantTools {
     Map<String, Object?> input, {
     String? sessionId,
     AssistantPlanningScope? planningScope,
-    Map<String, MissionDetail> originals = const {},
-  }) => _preparation.prepare(
+  }) => _prepare(
     toolName,
     input,
     sessionId: sessionId,
     planningScope: planningScope ?? _planningScope,
-    originals: originals,
   );
 
   String? validate(
@@ -133,7 +122,7 @@ class AssistantTools {
     Map<String, Object?> input, {
     AssistantPlanningScope? planningScope,
     Map<String, MissionDetail> originals = const {},
-  }) => _preparation.validate(
+  }) => _validate(
     toolName,
     input,
     planningScope: planningScope ?? _planningScope,
@@ -145,28 +134,23 @@ class AssistantTools {
     required String idempotencyKey,
     required Map<String, Object?> input,
   }) async {
-    final result = await _execution.recoverOutcome(
+    final result = await _recoverOutcome(
       toolName: toolName,
       idempotencyKey: idempotencyKey,
       input: input,
     );
-    return result == null ? null : _formatOutput(result);
+    return result == null ? null : _resultFormatter.format(result);
   }
 
   Future<List<ScheduleConflict>> previewPlan(PreparedToolCall prepared) =>
-      _preparation.previewPlan(prepared);
-
-  Future<ToolOutput> _applyPlan(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._applyPlan(input, context);
+      _previewPlan(prepared);
 
   /// 直接执行已 prepare 并由用户确认的计划；快照与幂等身份仍由 _applyPlan 复核。
   Future<ToolOutput> applyPreparedPlan(
     String callId,
     Map<String, Object?> input, {
     String? sessionId,
-  }) => _execution._applyPlan(
+  }) => _applyPlan(
     input,
     ToolContext(
       callId: callId,
@@ -174,107 +158,6 @@ class AssistantTools {
       sessionId: sessionId,
     ),
   );
-
-  Future<ToolOutput> _completeHistory(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._completeHistory(input, context);
-
-  ToolOutput _readResult(Map<String, Object?> result) =>
-      _queries._readResult(result);
-
-  Future<ToolOutput> _scheduleQuery(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _queries._scheduleQuery(input, context);
-  Future<ToolOutput> _missionQuery(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _queries._missionQuery(input, context);
-  Future<ToolOutput> _goalQuery(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _queries._goalQuery(input, context);
-
-  Future<ToolOutput> _planningReview(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _queries._planningReview(input, context);
-  Future<ToolOutput> _missionContent(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _queries._missionContent(input, context);
-
-  Future<ToolOutput> _updateGoal(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._updateGoal(input, context);
-
-  Future<ToolOutput> _updateNode(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._updateNode(input, context);
-
-  Future<ToolOutput> _createMission(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._createMission(input, context);
-
-  Future<ToolOutput> _createGoalOutline(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._createGoalOutline(input, context);
-
-  Future<ToolOutput> _retryMission(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._retryMission(input, context);
-
-  DateTime _evidenceDeadline(String value) =>
-      _preparation._evidenceDeadline(value);
-
-  Future<ToolOutput> _rescheduleMission(
-    Map<String, Object?> input,
-    ToolContext context, {
-    String operation = 'rescheduleMission',
-  }) => _execution._rescheduleMission(input, context, operation: operation);
-
-  Future<ToolOutput> _executeMission(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._executeMission(input, context);
-
-  Future<ToolOutput> _cancelMission(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._cancelMission(input, context);
-
-  Future<ToolOutput> _createGoal(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._createGoal(input, context);
-
-  Future<ToolOutput> _createGoalNode(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) => _execution._createGoalNode(input, context);
-
-  T _prepareWithoutWrite<T>(T Function() prepare) =>
-      _preparation._prepareWithoutWrite(prepare);
-
-  DateTime? _fixedStart(Map<String, Object?> input, {String? timeZone}) =>
-      _preparation._fixedStart(input, timeZone: timeZone);
-
-  Map<String, Object?> _detailSummary(
-    MissionDetail detail, {
-    bool includeEvents = false,
-  }) => _queries._detailSummary(detail, includeEvents: includeEvents);
-
-  Map<String, Object?> _reference(
-    String id,
-    String title, {
-    String type = 'mission',
-  }) => _queries._reference(id, title, type: type);
 
   String _today() {
     final now = tz.TZDateTime.from(_clock(), _location);

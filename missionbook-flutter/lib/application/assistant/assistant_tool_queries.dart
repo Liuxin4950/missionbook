@@ -1,11 +1,7 @@
 part of 'assistant_tools.dart';
 
 /// 模型工具的参数准备或执行职责。
-class _AssistantToolQueries {
-  _AssistantToolQueries(this._tools);
-  final AssistantTools _tools;
-  List<AgentTool> get tools => _tools.tools;
-
+extension _AssistantToolQueries on AssistantTools {
   ToolOutput _readResult(Map<String, Object?> result) {
     if (result['ok'] == false) {
       return ToolOutput.failure(
@@ -40,7 +36,7 @@ class _AssistantToolQueries {
         start,
         tz.getLocation(defaultScheduleTimeZone),
       );
-      final probe = _tools._missions.prepareCreation(
+      final probe = _missions.prepareCreation(
         title: '可用时段查询',
         scheduledDate: day.toIso8601String().substring(0, 10),
         timeZone: defaultScheduleTimeZone,
@@ -48,7 +44,7 @@ class _AssistantToolQueries {
         timePolicy: TimePolicy.fixed,
         fixedStartAt: start,
       );
-      final conflicts = await _tools._missions.checkPlan(
+      final conflicts = await _missions.checkPlan(
         ScheduleProposal(
           id: probe.mission.id,
           items: [ScheduleProposalItem.create(id: 'window', value: probe)],
@@ -66,7 +62,7 @@ class _AssistantToolQueries {
       });
     }
     return _readResult(
-      await _tools._unifiedReader.getSchedule(
+      await _unifiedReader.getSchedule(
         date: input['date'] as String?,
         offset: input['offset'] as int? ?? 0,
       ),
@@ -75,7 +71,7 @@ class _AssistantToolQueries {
 
   Future<ToolOutput> _missionQuery(Map<String, Object?> input, _) async =>
       _readResult(
-        await _tools._unifiedReader.getMission(
+        await _unifiedReader.getMission(
           mission: input['mission'] as String?,
           search: input['search'] as String?,
           goalId: input['goalId'] as String?,
@@ -89,7 +85,7 @@ class _AssistantToolQueries {
       );
   Future<ToolOutput> _goalQuery(Map<String, Object?> input, _) async =>
       _readResult(
-        await _tools._unifiedReader.getGoal(
+        await _unifiedReader.getGoal(
           goal: input['goal'] as String?,
           node: input['node'] as String?,
           mission: input['mission'] as String?,
@@ -97,10 +93,10 @@ class _AssistantToolQueries {
         ),
       );
   Future<ToolOutput> _planningReview(Map<String, Object?> input, _) async {
-    final scope = _tools._resolvePlanningScope?.call() ?? _tools._planningScope;
+    final scope = _resolvePlanningScope?.call() ?? _planningScope;
     final goalId = input['goalId'] as String;
     final matchesScope = scope != null && scope.goalId == goalId;
-    final result = await _tools._unifiedReader.planningReview(
+    final result = await _unifiedReader.planningReview(
       goalId: goalId,
       nodeId:
           (input['nodeId'] as String?) ?? (matchesScope ? scope.nodeId : null),
@@ -127,7 +123,7 @@ class _AssistantToolQueries {
 
   Future<ToolOutput> _missionContent(Map<String, Object?> input, _) async =>
       _readResult(
-        await _tools._unifiedReader.content(
+        await _unifiedReader.content(
           input['missionId'] as String,
           input['field'] as String,
           offset: input['offset'] as int? ?? 0,

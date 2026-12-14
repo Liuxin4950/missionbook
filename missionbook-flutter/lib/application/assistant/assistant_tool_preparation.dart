@@ -1,17 +1,12 @@
 part of 'assistant_tools.dart';
 
 /// 模型工具的参数准备或执行职责。
-class _AssistantToolPreparation {
-  _AssistantToolPreparation(this._tools);
-  final AssistantTools _tools;
-  List<AgentTool> get tools => _tools.tools;
-
-  Future<PreparedToolCall> prepare(
+extension _AssistantToolPreparation on AssistantTools {
+  Future<PreparedToolCall> _prepare(
     String toolName,
     Map<String, Object?> input, {
     String? sessionId,
     AssistantPlanningScope? planningScope,
-    Map<String, MissionDetail> originals = const {},
   }) async {
     if (toolName == 'manageMissions') {
       if (input['missionIds'] == null &&
@@ -25,7 +20,7 @@ class _AssistantToolPreparation {
         );
       }
       try {
-        final proposal = await _tools._missions.prepareMaintenance(
+        final proposal = await _missions.prepareMaintenance(
           action: MissionMaintenanceAction.values.byName(
             input['action'] as String,
           ),
@@ -55,7 +50,7 @@ class _AssistantToolPreparation {
         throw ToolRejected('conflict', error.message);
       }
     }
-    if (!_tools.isWriteTool(toolName)) {
+    if (!isWriteTool(toolName)) {
       return PreparedToolCall(input);
     }
     if ([
@@ -63,7 +58,7 @@ class _AssistantToolPreparation {
       'correctExecutionTime',
       'startMakeup',
     ].contains(toolName)) {
-      final detail = await _tools._missions.findDetail(
+      final detail = await _missions.findDetail(
         missionId: input['missionId'] as String,
       );
       if (detail == null) {
@@ -77,13 +72,13 @@ class _AssistantToolPreparation {
         snapshot: {'detail': detail, 'targetTitle': detail.mission.title},
       );
     }
-    if (toolName == 'manageMemory' && _tools._memory != null) {
+    if (toolName == 'manageMemory' && _memory != null) {
       if (sessionId == null) {
         throw const ToolRejected('invalid_selection', '缺少当前会话');
       }
       final Map<String, Object?> result;
       try {
-        result = await _tools._memory.previewForget(
+        result = await _memory.previewForget(
           sessionId: sessionId,
           selectionId: input['selectionId'] as String,
           itemIds: (input['items'] as List)
@@ -109,7 +104,7 @@ class _AssistantToolPreparation {
         },
       );
     }
-    if (toolName == 'saveMemory' && _tools._memory != null) {
+    if (toolName == 'saveMemory' && _memory != null) {
       final entryId = input['id'] as String?;
       final selectionId = input['selectionId'] as String?;
       final itemId = input['itemId'] as String?;
@@ -129,7 +124,7 @@ class _AssistantToolPreparation {
             '记忆更正必须引用当前会话 getMemory 返回的 selectionId 和 itemId；请重新查询后再更正',
           );
         }
-        final pinned = await _tools._memory.selectionItemVersion(
+        final pinned = await _memory.selectionItemVersion(
           sessionId: sessionId,
           selectionId: selectionId,
           itemId: itemId,
@@ -167,11 +162,11 @@ class _AssistantToolPreparation {
       } on ArgumentError {
         throw const ToolRejected('invalid_date', '请使用有效的截止日期；起始日期需早于截止日期');
       }
-      if (date.compareTo(_tools._today()) > 0 ||
+      if (date.compareTo(_today()) > 0 ||
           (input['statement'] as String).trim().isEmpty) {
         throw const ToolRejected('invalid_history', '只能补记今天以前的任务，且需用户明确提供完成依据');
       }
-      final goal = await _tools._goals.findById(input['goalId'] as String);
+      final goal = await _goals.findById(input['goalId'] as String);
       if (goal == null) {
         throw ToolRejected(
           'not_found',
@@ -180,7 +175,7 @@ class _AssistantToolPreparation {
       }
       final List<MissionDetail> past;
       try {
-        past = await _tools._missions.findHistoryScope(
+        past = await _missions.findHistoryScope(
           goal.id,
           date,
           afterDate: input['afterDate'] as String?,
@@ -225,7 +220,7 @@ class _AssistantToolPreparation {
     }
     if (toolName == 'planMissions') {
       try {
-        final draft = await _tools._plans.prepare(input, scope: planningScope);
+        final draft = await _plans.prepare(input, scope: planningScope);
         String? operationId;
         Map<String, Object?>? planningBasis;
         if (planningScope != null) {
@@ -238,7 +233,7 @@ class _AssistantToolPreparation {
           final missingAnalysisIds = <String>[];
           final staleMissionIds = <String>[];
           for (final id in reviewIds) {
-            final mission = await _tools._unifiedReader.getMission(mission: id);
+            final mission = await _unifiedReader.getMission(mission: id);
             if (mission['id'] == null) {
               throw ToolRejected(
                 'planning_basis_stale',
@@ -253,7 +248,7 @@ class _AssistantToolPreparation {
                 '任务 $id 不属于当前规划目标，请重新读取后再提出计划',
               );
             }
-            final detail = await _tools._missions.findDetail(missionId: id);
+            final detail = await _missions.findDetail(missionId: id);
             if (detail == null ||
                 !detail.events.any(
                   (event) => event.type == ExecutionEventType.end,
@@ -299,9 +294,9 @@ class _AssistantToolPreparation {
         }
         final prepared = PreparedToolCall(
           draft.input,
+          scope: planningScope,
           snapshot: {
             'planOriginals': draft.originals,
-            'planningScope': planningScope?.toJson(),
             'planOperationId': ?operationId,
             'planningBasis': ?planningBasis,
           },
@@ -321,7 +316,7 @@ class _AssistantToolPreparation {
       }
     }
     if (toolName == 'updateGoal') {
-      final goal = await _tools._goals.findById(input['goalId'] as String);
+      final goal = await _goals.findById(input['goalId'] as String);
       if (goal == null) {
         throw ToolRejected(
           'not_found',
@@ -334,7 +329,7 @@ class _AssistantToolPreparation {
       );
     }
     if (toolName == 'updateGoalNode') {
-      final node = await _tools._goals.findNodeById(input['nodeId'] as String);
+      final node = await _goals.findNodeById(input['nodeId'] as String);
       if (node == null) throw const ToolRejected('not_found', '节点不存在');
       return PreparedToolCall(
         input,
@@ -343,47 +338,32 @@ class _AssistantToolPreparation {
     }
     if (toolName == 'createMission') {
       final values = Map<String, Object?>.from(input);
-      if (planningScope != null) {
-        final date = input['scheduledDate'] as String?;
-        if (date != null) {
-          final error = AssistantScheduleService.planningDateError(
-            date,
-            planningScope,
-          );
-          if (error != null) {
-            throw ToolRejected('planning_scope', error);
-          }
-        }
-        final owner = input['goalId'] as String?;
-        if (owner != null &&
-            owner.isNotEmpty &&
-            owner != planningScope.goalId) {
-          throw const ToolRejected('planning_scope', '新任务不属于当前规划目标，请重新读取后再提出');
-        }
-        if (planningScope.nodeId != null) {
-          final node = input['goalNodeId'] as String?;
-          if (node != null && node.isNotEmpty && node != planningScope.nodeId) {
-            throw const ToolRejected(
-              'planning_scope',
-              '新任务不属于当前规划节点，请重新读取后再提出',
-            );
-          }
-        }
-        _fillCreateMissionScope(values, planningScope);
-      }
-      return PreparedToolCall(
+      final error = _singleTaskScopeError(
+        toolName,
         values,
-        snapshot: {'planningScope': planningScope?.toJson()},
+        planningScope: planningScope,
       );
+      if (error != null) throw ToolRejected('planning_scope', error);
+      return PreparedToolCall(values, scope: planningScope);
     }
     if (toolName == 'rescheduleMission' ||
         toolName == 'updateMission' ||
         toolName == 'executeMission' ||
         toolName == 'retryMission') {
-      final detail = await _tools._missions.findDetail(
+      final detail = await _missions.findDetail(
         missionId: input['missionId'] as String,
       );
       if (detail == null) throw const ToolRejected('not_found', '任务不存在，请刷新后重试');
+      void checkScope() {
+        final error = _singleTaskScopeError(
+          toolName,
+          input,
+          planningScope: planningScope,
+          originals: {detail.mission.id: detail},
+        );
+        if (error != null) throw ToolRejected('planning_scope', error);
+      }
+
       if (toolName == 'retryMission') {
         if (detail.phase != MissionPhase.closed &&
             detail.phase != MissionPhase.cancelled) {
@@ -397,23 +377,7 @@ class _AssistantToolPreparation {
             '请先询问用户本次尝试的新材料截止时间，不沿用旧截止',
           );
         }
-        if (planningScope != null) {
-          if (detail.mission.goalId != planningScope.goalId) {
-            throw const ToolRejected('planning_scope', '任务不属于当前规划目标，请重新读取后再提出');
-          }
-          if (planningScope.nodeId != null &&
-              detail.mission.goalNodeId != planningScope.nodeId) {
-            throw const ToolRejected('planning_scope', '任务不属于当前规划节点，请重新读取后再提出');
-          }
-          final date = input['scheduledDate'] as String?;
-          if (date != null) {
-            final error = AssistantScheduleService.planningDateError(
-              date,
-              planningScope,
-            );
-            if (error != null) throw ToolRejected('planning_scope', error);
-          }
-        }
+        checkScope();
         return PreparedToolCall(
           {
             ...input,
@@ -423,10 +387,8 @@ class _AssistantToolPreparation {
                 input['plannedMinutes'] ??
                 detail.schedule.plannedDurationMinutes,
           },
-          snapshot: {
-            'detail': detail,
-            'planningScope': planningScope?.toJson(),
-          },
+          scope: planningScope,
+          snapshot: {'detail': detail},
         );
       }
       if (toolName == 'rescheduleMission' || toolName == 'updateMission') {
@@ -439,20 +401,7 @@ class _AssistantToolPreparation {
               );
         final scheduledDate =
             input['scheduledDate'] as String? ?? detail.schedule.scheduledDate;
-        if (planningScope != null) {
-          final error = AssistantScheduleService.planningDateError(
-            scheduledDate,
-            planningScope,
-          );
-          if (error != null) throw ToolRejected('planning_scope', error);
-          if (detail.mission.goalId != planningScope.goalId) {
-            throw const ToolRejected('planning_scope', '任务不属于当前规划目标，请重新读取后再提出');
-          }
-          if (planningScope.nodeId != null &&
-              detail.mission.goalNodeId != planningScope.nodeId) {
-            throw const ToolRejected('planning_scope', '任务不属于当前规划节点，请重新读取后再提出');
-          }
-        }
+        checkScope();
         return PreparedToolCall(
           {
             ...input,
@@ -467,10 +416,8 @@ class _AssistantToolPreparation {
                   input['fixedStartLocal'] ??
                   '${localStart.hour.toString().padLeft(2, '0')}:${localStart.minute.toString().padLeft(2, '0')}',
           },
-          snapshot: {
-            'detail': detail,
-            'planningScope': planningScope?.toJson(),
-          },
+          scope: planningScope,
+          snapshot: {'detail': detail},
         );
       }
       final basisError = endBasisError(input);
@@ -489,21 +436,19 @@ class _AssistantToolPreparation {
     }
     final basis = (input['basis'] as String?)?.trim() ?? '';
     if (basis.isEmpty) return '结束任务必须提供用户完成依据的原话';
-    if (!_tools._userStatement().contains(basis)) {
+    if (!_userStatement().contains(basis)) {
       return '完成依据必须逐字引用当前用户消息（本轮最后一条用户消息）中的连续原文，不能拼接或改写';
     }
     return null;
   }
 
-  String? validate(
+  String? _validate(
     String toolName,
     Map<String, Object?> input, {
     AssistantPlanningScope? planningScope,
     Map<String, MissionDetail> originals = const {},
   }) {
-    final tool = _tools._tools
-        .where((item) => item.definition.name == toolName)
-        .firstOrNull;
+    final tool = _toolsByName[toolName];
     if (tool == null) return '未知工具：$toolName';
     final schemaError = tool.validateInput(input);
     if (schemaError != null) return schemaError;
@@ -541,7 +486,7 @@ class _AssistantToolPreparation {
             return '起始日期必须早于截止日期';
           }
         }
-        if ((input['beforeDate'] as String).compareTo(_tools._today()) > 0 ||
+        if ((input['beforeDate'] as String).compareTo(_today()) > 0 ||
             (input['statement'] as String).trim().isEmpty) {
           return '请提供有效的历史日期范围和补记依据';
         }
@@ -574,12 +519,6 @@ class _AssistantToolPreparation {
     return null;
   }
 
-  /// createMission 空 goalId/goalNodeId 的目标填充，复用调度服务同一实现。
-  void _fillCreateMissionScope(
-    Map<String, Object?> input,
-    AssistantPlanningScope planningScope,
-  ) => AssistantScheduleService.fillCreateMissionScope(input, planningScope);
-
   /// 单任务工具的窗口与归属早期校验：返回错误文案或 null。
   String? _singleTaskScopeError(
     String toolName,
@@ -608,7 +547,7 @@ class _AssistantToolPreparation {
         }
       }
       // 编辑提案时清空 goalId/goalNodeId 也要写回当前目标/节点，避免提交写 null。
-      _fillCreateMissionScope(input, planningScope);
+      AssistantScheduleService.fillCreateMissionScope(input, planningScope);
       return null;
     }
     final missionId = input['missionId'] as String?;
@@ -621,29 +560,16 @@ class _AssistantToolPreparation {
         original.mission.goalNodeId != planningScope.nodeId) {
       return '任务不属于当前规划节点，请重新读取后再提出';
     }
-    if (toolName == 'rescheduleMission' || toolName == 'updateMission') {
-      final date =
-          input['scheduledDate'] as String? ?? original.schedule.scheduledDate;
-      final error = AssistantScheduleService.planningDateError(
-        date,
-        planningScope,
-      );
-      if (error != null) return error;
-    } else if (toolName == 'retryMission') {
-      final date = input['scheduledDate'] as String?;
-      if (date != null) {
-        final error = AssistantScheduleService.planningDateError(
-          date,
-          planningScope,
-        );
-        if (error != null) return error;
-      }
-    }
-    return null;
+    final date =
+        input['scheduledDate'] as String? ??
+        (toolName == 'retryMission' ? null : original.schedule.scheduledDate);
+    return date == null
+        ? null
+        : AssistantScheduleService.planningDateError(date, planningScope);
   }
 
-  Future<List<ScheduleConflict>> previewPlan(PreparedToolCall prepared) =>
-      _tools._plans.preview(
+  Future<List<ScheduleConflict>> _previewPlan(PreparedToolCall prepared) =>
+      _plans.preview(
         prepared.input,
         prepared.snapshot['planOriginals'] as Map<String, MissionDetail>,
       );
@@ -658,7 +584,7 @@ class _AssistantToolPreparation {
     final time = parts[1].split(':').map(int.parse).toList();
     if (time[0] > 23 || time[1] > 59) throw ArgumentError('材料截止时刻无效');
     return tz.TZDateTime(
-      _tools._location,
+      _location,
       date[0],
       date[1],
       date[2],
@@ -696,7 +622,7 @@ class _AssistantToolPreparation {
         .map(int.parse)
         .toList();
     return tz.TZDateTime(
-      timeZone == null ? _tools._location : tz.getLocation(timeZone),
+      timeZone == null ? _location : tz.getLocation(timeZone),
       date[0],
       date[1],
       date[2],

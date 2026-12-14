@@ -1,10 +1,8 @@
 part of 'assistant_tools.dart';
 
 /// 工具名称、输入结构和目录装配；业务处理由准备器与执行器承担。
-class _AssistantToolCatalog {
-  _AssistantToolCatalog(this._owner);
-  final AssistantTools _owner;
-  List<AgentTool> build(List<AgentTool> extraTools) {
+extension _AssistantToolCatalog on AssistantTools {
+  List<AgentTool> _buildCatalog(List<AgentTool> extraTools) {
     final catalog = [
       AssistantTools._tool(
         'manageMissions',
@@ -32,13 +30,13 @@ class _AssistantToolCatalog {
           required: ['action'],
         ),
         (input, context) async {
-          final prepared = _owner._resolveCall(context.callId);
+          final prepared = _resolveCall(context.callId);
           final proposal =
               prepared.snapshot['maintenance'] as MissionMaintenanceProposal;
           try {
             return AssistantTools._success(
               maintenanceOperationPage(
-                await _owner._missions.applyMaintenance(
+                await _missions.applyMaintenance(
                   proposal,
                   operationId: context.idempotencyKey,
                 ),
@@ -69,13 +67,13 @@ class _AssistantToolCatalog {
           },
           required: ['goalId', 'beforeDate', 'statement'],
         ),
-        _owner._completeHistory,
+        _completeHistory,
       ),
       AssistantTools._tool(
         'createGoalOutline',
         '一次创建新目标及1–20个分层大纲节点，最多4层。整份可编辑、删除子树并按权限一次确认，全部成功或全部回滚。适用于把新学习目标拆成阶段；不用于向已有目标追加，不创建任务、不标记掌握。只创建目标与阶段节点；随后首轮只安排未来 7 天的任务。后续有任务评价时据此滚动安排；暂无评价时说明后依据目标和当前任务事实提出计划，不要编造评价。',
         AssistantGoalOutline.schema,
-        _owner._createGoalOutline,
+        _createGoalOutline,
       ),
       AssistantTools._tool(
         'retryMission',
@@ -100,13 +98,13 @@ class _AssistantToolCatalog {
           },
           required: ['missionId', 'scheduledDate'],
         ),
-        _owner._retryMission,
+        _retryMission,
       ),
       AssistantTools._tool(
         'planMissions',
         '集中安排或改期 1–100 项任务，单项也可用；先核对相关真实目标、任务和日期。同一工作不重复，但须覆盖用户指定的新增数量和日期，复用旧任务不算新增。新目标首轮只安排未来 7 个日历日；后续每轮先读取最近任务评价，有评价时据此滚动补充下一段；没有可用评价时说明并依据目标、用户要求和当前任务事实提出提案，不得编造评价。不一次铺满全部节点。CREATE 日期和估算分钟必填，未指定固定时段默认 FLEXIBLE；RESCHEDULE 保留原时间策略，分钟可省略。intent 默认 PLAN，无论权限都展示可编辑提案、确认后保存；当前用户明确委托实际写入时用 EXECUTE 并逐字提供 executionBasis，按现有权限执行。冲突时整份零写入，成功后才报告已保存。校验错误指出具体 itemId。',
         AssistantScheduleService.schema,
-        _owner._applyPlan,
+        _applyPlan,
       ),
       AssistantTools._tool(
         'getGoal',
@@ -117,7 +115,7 @@ class _AssistantToolCatalog {
           'mission': AssistantTools._string('任务ID或精确名称，*表示当前范围任务索引'),
           'offset': AssistantTools._offsetSchema,
         }),
-        _owner._goalQuery,
+        _goalQuery,
         readOnly: true,
       ),
       AssistantTools._tool(
@@ -134,7 +132,7 @@ class _AssistantToolCatalog {
           },
           required: ['goalId'],
         ),
-        _owner._planningReview,
+        _planningReview,
         readOnly: true,
       ),
       AssistantTools._tool(
@@ -154,7 +152,7 @@ class _AssistantToolCatalog {
           'nodeId': AssistantTools._string('节点ID'),
           'offset': AssistantTools._offsetSchema,
         }),
-        _owner._missionQuery,
+        _missionQuery,
         readOnly: true,
       ),
       AssistantTools._tool(
@@ -166,7 +164,7 @@ class _AssistantToolCatalog {
           'endAt': AssistantTools._string('活动终点，ISO 8601 含时区，精确到分钟'),
           'offset': AssistantTools._offsetSchema,
         }),
-        _owner._scheduleQuery,
+        _scheduleQuery,
         readOnly: true,
       ),
       AssistantTools._tool(
@@ -189,7 +187,7 @@ class _AssistantToolCatalog {
           },
           required: ['missionId', 'field'],
         ),
-        _owner._missionContent,
+        _missionContent,
         readOnly: true,
       ),
       AssistantTools._tool(
@@ -210,7 +208,7 @@ class _AssistantToolCatalog {
           },
           required: ['goalId'],
         ),
-        _owner._updateGoal,
+        _updateGoal,
       ),
       AssistantTools._tool(
         'updateGoalNode',
@@ -223,7 +221,7 @@ class _AssistantToolCatalog {
           },
           required: ['nodeId'],
         ),
-        _owner._updateNode,
+        _updateNode,
       ),
       AssistantTools._tool(
         'getMissionRecords',
@@ -241,8 +239,8 @@ class _AssistantToolCatalog {
           },
           required: ['missionId', 'section'],
         ),
-        (input, _) async => _owner._readResult(
-          await _owner._unifiedReader.records(
+        (input, _) async => _readResult(
+          await _unifiedReader.records(
             input['missionId'] as String,
             input['section'] as String,
             offset: input['offset'] as int? ?? 0,
@@ -260,8 +258,8 @@ class _AssistantToolCatalog {
           },
           required: ['evidenceId'],
         ),
-        (input, _) async => _owner._readResult(
-          await _owner._unifiedReader.evidenceContent(
+        (input, _) async => _readResult(
+          await _unifiedReader.evidenceContent(
             input['evidenceId'] as String,
             offset: input['offset'] as int? ?? 0,
           ),
@@ -293,7 +291,7 @@ class _AssistantToolCatalog {
           },
           required: ['title', 'scheduledDate', 'plannedMinutes'],
         ),
-        _owner._createMission,
+        _createMission,
       ),
       AssistantTools._tool(
         'rescheduleMission',
@@ -314,7 +312,7 @@ class _AssistantToolCatalog {
           },
           required: ['missionId', 'scheduledDate'],
         ),
-        _owner._rescheduleMission,
+        _rescheduleMission,
       ),
       AssistantTools._tool(
         'updateMission',
@@ -339,11 +337,8 @@ class _AssistantToolCatalog {
           },
           required: ['missionId'],
         ),
-        (input, context) => _owner._rescheduleMission(
-          input,
-          context,
-          operation: 'updateMission',
-        ),
+        (input, context) =>
+            _rescheduleMission(input, context, operation: 'updateMission'),
       ),
       AssistantTools._tool(
         'executeMission',
@@ -380,7 +375,7 @@ class _AssistantToolCatalog {
           },
           required: ['missionId', 'type', 'basis'],
         ),
-        _owner._executeMission,
+        _executeMission,
       ),
       AssistantTools._tool(
         'cancelMission',
@@ -389,7 +384,7 @@ class _AssistantToolCatalog {
           {'missionId': AssistantTools._string('任务稳定编号')},
           required: ['missionId'],
         ),
-        _owner._cancelMission,
+        _cancelMission,
       ),
       AssistantTools._tool(
         'createGoal',
@@ -403,7 +398,7 @@ class _AssistantToolCatalog {
           },
           required: ['title'],
         ),
-        _owner._createGoal,
+        _createGoal,
       ),
       AssistantTools._tool(
         'createGoalNode',
@@ -417,7 +412,7 @@ class _AssistantToolCatalog {
           },
           required: ['goalId', 'title'],
         ),
-        _owner._createGoalNode,
+        _createGoalNode,
       ),
     ];
     // 扩展工具不得覆盖正式工具；重复名称由 AgentLoop 明确拒绝。
@@ -429,7 +424,7 @@ class _AssistantToolCatalog {
           readOnly: tool.readOnly,
           execute: (input, context) async {
             final output = await tool.execute(input, context);
-            return _owner._formatOutput(
+            return _resultFormatter.format(
               output,
               includeTimeContext: tool.definition.name == 'getSchedule',
             );
