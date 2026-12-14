@@ -8,6 +8,7 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/rules/mission_edit.dart';
+import '../../../domain/rules/mission_misc_rules.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
@@ -150,13 +151,7 @@ class _MissionFormPageState extends State<MissionFormPage> {
         original?.schedule.scheduledDate ??
         widget.initialScheduledDate ??
         calendarDate(today);
-    validateScheduledDate(initialDateText);
-    final parts = initialDateText.split('-');
-    _scheduledDate = DateTime.utc(
-      int.parse(parts[0]),
-      int.parse(parts[1]),
-      int.parse(parts[2]),
-    );
+    _scheduledDate = validateScheduledDate(initialDateText);
     final seed = original ?? widget.retrySource;
     _timePolicy =
         original?.schedule.timePolicy ??
@@ -246,7 +241,8 @@ class _MissionFormPageState extends State<MissionFormPage> {
     });
     try {
       final start = draft.timePolicy == TimePolicy.fixed
-          ? _instant(
+          ? missionInstant(
+              _timeZone,
               draft.date,
               draft.start,
               widget.original?.schedule.fixedStartAt,
@@ -258,7 +254,8 @@ class _MissionFormPageState extends State<MissionFormPage> {
         throw ArgumentError('请选择材料提交截止日期');
       }
       final deadline = required
-          ? _instant(
+          ? missionInstant(
+              _timeZone,
               draft.deadline!,
               draft.end,
               widget.original?.schedule.evidenceDeadlineAt,
@@ -415,45 +412,6 @@ class _MissionFormPageState extends State<MissionFormPage> {
       _initial = _snapshot();
     });
     if (_formScroll.hasClients) _formScroll.jumpTo(0);
-  }
-
-  // 与数据库中的原时刻相同时保留秒、毫秒和夏令时回拨时的原偏移。
-  DateTime _instant(
-    DateTime date,
-    ({String hour, String minute}) time,
-    DateTime? previous,
-    String label,
-  ) {
-    final hour = int.tryParse(time.hour);
-    final minute = int.tryParse(time.minute);
-    if (hour == null ||
-        minute == null ||
-        hour < 0 ||
-        hour > 23 ||
-        minute < 0 ||
-        minute > 59) {
-      throw ArgumentError('请填写有效的$label：小时 00–23，分钟 00–59');
-    }
-    final zone = tz.getLocation(_timeZone);
-    bool matches(DateTime v) =>
-        v.year == date.year &&
-        v.month == date.month &&
-        v.day == date.day &&
-        v.hour == hour &&
-        v.minute == minute;
-    if (previous != null && matches(tz.TZDateTime.from(previous, zone))) {
-      return previous;
-    }
-    final local = tz.TZDateTime(
-      zone,
-      date.year,
-      date.month,
-      date.day,
-      hour,
-      minute,
-    );
-    if (!matches(local)) throw ArgumentError('所选$label在任务时区不存在，请重新填写');
-    return local.toUtc();
   }
 
   List<TextEditingController> get _fields => [

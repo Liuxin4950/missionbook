@@ -77,7 +77,7 @@ MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, sc
 ```
 ## 任务读取与写入
 
-固定开始与材料截止共用 [时分输入](../../../missionbook-flutter/lib/presentation/missions/form/mission_schedule_fields.dart)，保存时按排期时区解析。表单重试复用一份 `MissionCreation`，同步和计划提交使用同一个仓储入口。编辑先解析保留、清空和替换意图，再在写锁内检查操作回执、当前阶段与旧快照。相同毫秒内的修改仍需比较实际字段。
+固定开始与材料截止共用 [时分输入](../../../missionbook-flutter/lib/presentation/missions/form/mission_schedule_fields.dart)，保存时与助手单任务、整份计划共用 `missionInstant`，拒绝不存在的本地时刻，编辑时钟面未变则保留原秒数与时区偏移。表单重试复用一份 `MissionCreation`，同步和计划提交使用同一个仓储入口。编辑先解析保留、清空和替换意图，再在写锁内检查操作回执、当前阶段与旧快照。相同毫秒内的修改仍需比较实际字段。
 
 归属选择联查活跃目标和节点，批量装配已有任务时按页查询缺少的目标，保留已归档路径。助手按页批量读取详情与最新分析，复盘只查有 END 的任务分析，按 END 的实报结果区分已完成和未完成。
 

@@ -213,7 +213,7 @@ class MissionOwnershipInfo {
 /// 检查排期日期的格式及年月日；无效时抛出 [ArgumentError]。
 ///
 /// 创建和查询共用此规则。这里只验证日历日期，不查询时区或写入数据库。
-void validateScheduledDate(String scheduledDate) {
+DateTime validateScheduledDate(String scheduledDate) {
   final dateFormat = RegExp(r'^\d{4}-\d{2}-\d{2}$');
   if (scheduledDate.length != 10 || !dateFormat.hasMatch(scheduledDate)) {
     throw ArgumentError('日期格式必须为 YYYY-MM-DD');
@@ -234,6 +234,7 @@ void validateScheduledDate(String scheduledDate) {
       calendarDate.day != day) {
     throw ArgumentError('计划日期不存在');
   }
+  return calendarDate;
 }
 
 /// 产品默认排期时区；表单、今天页、时间轴和助手上下文共用，避免各自写字面量。

@@ -11,6 +11,46 @@ void ensureMissionTimeZones() {
   if (!tz.timeZoneDatabase.isInitialized) tzdata.initializeTimeZones();
 }
 
+// 与数据库中的原时刻相同时保留秒、毫秒和夏令时回拨时的原偏移。
+DateTime missionInstant(
+  String timeZone,
+  DateTime date,
+  ({String hour, String minute}) time,
+  DateTime? previous,
+  String label,
+) {
+  final hour = int.tryParse(time.hour);
+  final minute = int.tryParse(time.minute);
+  if (hour == null ||
+      minute == null ||
+      hour < 0 ||
+      hour > 23 ||
+      minute < 0 ||
+      minute > 59) {
+    throw ArgumentError('请填写有效的$label：小时 00–23，分钟 00–59');
+  }
+  final zone = tz.getLocation(timeZone);
+  bool matches(DateTime v) =>
+      v.year == date.year &&
+      v.month == date.month &&
+      v.day == date.day &&
+      v.hour == hour &&
+      v.minute == minute;
+  if (previous != null && matches(tz.TZDateTime.from(previous, zone))) {
+    return previous;
+  }
+  final local = tz.TZDateTime(
+    zone,
+    date.year,
+    date.month,
+    date.day,
+    hour,
+    minute,
+  );
+  if (!matches(local)) throw ArgumentError('所选$label在任务时区不存在，请重新填写');
+  return local.toUtc();
+}
+
 /// 地点是任务的可选单行文字，和固定/自选时间策略相互独立。
 const maxMissionLocationLength = 200;
 
@@ -53,8 +93,7 @@ MissionAttention missionAttention(
         : MissionAttention.none;
   }
   final local = tz.TZDateTime.from(now, tz.getLocation(schedule.timeZone));
-  final today =
-      calendarDate(local);
+  final today = calendarDate(local);
   return schedule.scheduledDate.compareTo(today) < 0
       ? MissionAttention.overdue
       : MissionAttention.none;
@@ -315,8 +354,7 @@ void validateMissionScheduleFields({
       throw ArgumentError('固定任务必须填写 UTC 开始时刻');
     }
     final local = tz.TZDateTime.from(fixedStartAt, zone);
-    final date =
-        calendarDate(local);
+    final date = calendarDate(local);
     if (date != scheduledDate) throw ArgumentError('固定开始时刻必须属于所选计划日期');
   } else if (fixedStartAt != null) {
     throw ArgumentError('自选任务不能包含固定开始时刻');

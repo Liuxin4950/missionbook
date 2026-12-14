@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/mission_entities.dart';
+import '../../domain/rules/mission_misc_rules.dart';
 import '../missions/mission_service.dart';
 import 'assistant_planning_scope.dart';
 
@@ -325,8 +326,7 @@ class AssistantScheduleService {
         return at('固定安排需要填写开始时间');
       }
       final time = item['fixedStartLocal'];
-      if (time != null &&
-          !RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$').hasMatch(time as String)) {
+      if (time != null && !validClock(time as String)) {
         return at('开始时间请使用 HH:mm，例如 09:30');
       }
       if (item['objective'] is String &&
@@ -446,17 +446,7 @@ class AssistantScheduleService {
           item['title'] = detail.mission.title;
         }
         item['plannedMinutes'] ??= detail.schedule.plannedDurationMinutes;
-        final originalStart = detail.schedule.fixedStartAt;
-        item['timePolicy'] ??= originalStart == null ? 'FLEXIBLE' : 'FIXED';
-        if (item['timePolicy'] == 'FIXED' &&
-            item['fixedStartLocal'] == null &&
-            originalStart != null) {
-          final local = tz.TZDateTime.from(
-            originalStart,
-            tz.getLocation(detail.schedule.timeZone),
-          );
-          item['fixedStartLocal'] = '${_two(local.hour)}:${_two(local.minute)}';
-        }
+        fillTiming(item, detail.schedule);
       } else {
         item['timePolicy'] ??= item['fixedStartLocal'] == null
             ? 'FLEXIBLE'
@@ -509,6 +499,116 @@ class AssistantScheduleService {
     }, Map.unmodifiable(originals));
   }
 
+  static void fillTiming(
+    Map<String, Object?> item,
+    MissionScheduleRevision schedule,
+  ) {
+    item['scheduledDate'] ??= schedule.scheduledDate;
+    item['timePolicy'] ??= schedule.timePolicy == TimePolicy.fixed
+        ? 'FIXED'
+        : 'FLEXIBLE';
+    if (item['timePolicy'] == 'FLEXIBLE') {
+      item.remove('fixedStartLocal');
+    } else if (item['fixedStartLocal'] == null &&
+        schedule.fixedStartAt != null) {
+      final local = tz.TZDateTime.from(
+        schedule.fixedStartAt!,
+        tz.getLocation(schedule.timeZone),
+      );
+      item['fixedStartLocal'] = '${_two(local.hour)}:${_two(local.minute)}';
+    }
+  }
+
+  static final _clockFormat = RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$');
+
+  static bool validClock(String time) => _clockFormat.hasMatch(time);
+
+  DateTime instant(
+    String date,
+    String time, {
+    MissionScheduleRevision? previous,
+    String label = '开始时间',
+  }) {
+    if (!validClock(time)) throw ArgumentError('$label请使用 HH:mm，例如 09:30');
+    return missionInstant(
+      previous?.timeZone ?? _location.name,
+      validateScheduledDate(date),
+      (hour: time.substring(0, 2), minute: time.substring(3)),
+      previous?.fixedStartAt,
+      label,
+    );
+  }
+
+  DateTime? deadline(String? value) {
+    if (value == null) return null;
+    final parts = value.split(' ');
+    if (parts.length != 2) throw ArgumentError('材料截止格式应为 YYYY-MM-DD HH:mm');
+    return instant(parts.first, parts.last, label: '材料截止时间');
+  }
+
+  static Map<String, Object?> retryValues(
+    Map<String, Object?> input,
+    MissionDetail source,
+  ) => {
+    ...input,
+    'title': input['title'] ?? source.mission.title,
+    'objective': input['objective'] ?? source.executionPlan.objective,
+    'plannedMinutes':
+        input['plannedMinutes'] ?? source.schedule.plannedDurationMinutes,
+  };
+
+  MissionCreation creation(
+    Map<String, Object?> item,
+    String requestId, {
+    MissionDetail? retry,
+  }) {
+    final date = item['scheduledDate'] as String;
+    final time = item['timePolicy'] == 'FLEXIBLE'
+        ? null
+        : item['fixedStartLocal'] as String?;
+    return _missions.prepareCreation(
+      title: item['title'] as String,
+      scheduledDate: date,
+      timeZone: _location.name,
+      plannedDurationMinutes: item['plannedMinutes'] as int,
+      timePolicy: time == null ? TimePolicy.flexible : TimePolicy.fixed,
+      fixedStartAt: time == null ? null : instant(date, time),
+      retrySource: retry,
+      objective: item['objective'] as String?,
+      steps: (item['steps'] as List?)?.cast<String>(),
+      notes: item['notes'] as String?,
+      ownership:
+          retry?.mission.ownership ??
+          MissionOwnership(
+            goalId: item['goalId'] as String?,
+            goalNodeId: item['goalNodeId'] as String?,
+          ),
+      description: retry == null ? item['description'] as String? : null,
+      location: item['location'] as String?,
+      why: retry == null ? item['why'] as String? : null,
+      verificationPolicy:
+          retry?.mission.verificationPolicy ?? VerificationPolicy.selfReport,
+      verificationCriteria: retry?.executionPlan.verificationCriteria,
+      evidenceDeadlineAt: retry == null
+          ? null
+          : deadline(item['evidenceDeadlineLocal'] as String?),
+      requestId: requestId,
+    );
+  }
+
+  static ExecutionPlanContent? contentEdit(
+    Map<String, Object?> item,
+    ExecutionPlan original,
+  ) {
+    if (!item.containsKey('steps') && !item.containsKey('notes')) return null;
+    return ExecutionPlanContent(
+      steps: (item['steps'] as List?)?.cast<String>() ?? original.steps,
+      notes: item.containsKey('notes')
+          ? item['notes'] as String?
+          : original.notes,
+    );
+  }
+
   ScheduleProposal build(
     Map<String, Object?> input,
     Map<String, MissionDetail> originals,
@@ -543,54 +643,11 @@ class AssistantScheduleService {
         skipReason: reason == null || reason.isEmpty ? null : reason,
       );
     }
-    final zone = original?.schedule.timeZone ?? _location.name;
-    final policy = item['timePolicy'] == 'FIXED'
-        ? TimePolicy.fixed
-        : TimePolicy.flexible;
-    final date = item['scheduledDate'] as String;
-    DateTime? start;
-    if (policy == TimePolicy.fixed) {
-      final parts = date.split('-').map(int.parse).toList();
-      final time = (item['fixedStartLocal'] as String)
-          .split(':')
-          .map(int.parse)
-          .toList();
-      final local = tz.TZDateTime(
-        tz.getLocation(zone),
-        parts[0],
-        parts[1],
-        parts[2],
-        time[0],
-        time[1],
-      );
-      if (local.hour != time[0] || local.minute != time[1]) {
-        throw ArgumentError('条目“$id”的开始时间在该时区不存在，请调整时间');
-      }
-      start = local.toUtc();
-    }
     if (item['kind'] == 'CREATE') {
       try {
         return ScheduleProposalItem.create(
           id: id,
-          value: _missions.prepareCreation(
-            title: item['title'] as String,
-            scheduledDate: date,
-            timeZone: zone,
-            plannedDurationMinutes: item['plannedMinutes'] as int,
-            timePolicy: policy,
-            fixedStartAt: start,
-            objective: item['objective'] as String?,
-            steps: (item['steps'] as List?)?.cast<String>(),
-            notes: item['notes'] as String?,
-            ownership: MissionOwnership(
-              goalId: item['goalId'] as String?,
-              goalNodeId: item['goalNodeId'] as String?,
-            ),
-            description: item['description'] as String?,
-            location: item['location'] as String?,
-            why: item['why'] as String?,
-            requestId: '$operationId:$id',
-          ),
+          value: creation(item, '$operationId:$id'),
         );
       } on ArgumentError catch (error) {
         throw ArgumentError('条目“$id”：${error.message}');
@@ -599,14 +656,25 @@ class AssistantScheduleService {
     if (original == null || original.mission.id != item['missionId']) {
       throw ArgumentError('条目“$id”与原任务不一致，请重新提出');
     }
+    final policy = item['timePolicy'] == 'FIXED'
+        ? TimePolicy.fixed
+        : TimePolicy.flexible;
+    final date = item['scheduledDate'] as String;
     final schedule = MissionScheduleRevision(
       id: const Uuid().v5(Namespace.url.value, '$operationId:$id:schedule'),
       missionId: original.mission.id,
       revisionNumber: original.schedule.revisionNumber + 1,
       scheduledDate: date,
-      timeZone: zone,
+      timeZone: original.schedule.timeZone,
       timePolicy: policy,
-      fixedStartAt: start,
+      fixedStartAt: policy == TimePolicy.fixed
+          ? instant(
+              date,
+              item['fixedStartLocal'] as String,
+              previous: original.schedule,
+              label: '条目“$id”的开始时间',
+            )
+          : null,
       plannedDurationMinutes:
           item['plannedMinutes'] as int? ??
           original.schedule.plannedDurationMinutes,
@@ -615,25 +683,13 @@ class AssistantScheduleService {
       changeReason: item['kind'] == 'UPDATE' ? '助手整份计划调整' : '助手整份计划改期',
     );
     if (item['kind'] == 'UPDATE') {
-      final hasSteps = item.containsKey('steps');
-      final hasNotes = item.containsKey('notes');
-      final content = (hasSteps || hasNotes)
-          ? ExecutionPlanContent(
-              steps: hasSteps
-                  ? (item['steps'] as List?)?.cast<String>() ?? const []
-                  : original.executionPlan.steps,
-              notes: hasNotes
-                  ? item['notes'] as String?
-                  : original.executionPlan.notes,
-            )
-          : null;
       return ScheduleProposalItem.update(
         id: id,
         before: original,
         schedule: schedule,
         updatedTitle: (item['title'] as String?)?.trim(),
         updatedObjective: (item['objective'] as String?)?.trim(),
-        updatedContent: content,
+        updatedContent: contentEdit(item, original.executionPlan),
       );
     }
     return ScheduleProposalItem.reschedule(

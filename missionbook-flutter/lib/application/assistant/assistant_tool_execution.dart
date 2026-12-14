@@ -206,14 +206,30 @@ extension _AssistantToolExecution on AssistantTools {
         return _goalReceiptOutcome(idempotencyKey, toolName, input);
       case 'createMission':
       case 'retryMission':
-        final missionId = uuid.v5(
-          Namespace.url.value,
-          '$idempotencyKey:mission',
+        MissionDetail? source;
+        if (toolName == 'retryMission') {
+          final sourceId = input['missionId'];
+          if (sourceId is! String) return null;
+          source = await _missions.findDetail(missionId: sourceId);
+          if (source == null) return null;
+        }
+        // 重建的是业务值，提交时间以首次写入为准。无法重建时保留未知结果。
+        final MissionCreation expected;
+        try {
+          final values = source == null
+              ? input
+              : AssistantScheduleService.retryValues(input, source);
+          expected = _plans.creation(values, idempotencyKey, retry: source);
+        } on ArgumentError {
+          return null;
+        } on TypeError {
+          return null;
+        }
+        final saved = await _missions.findDetail(
+          missionId: expected.mission.id,
         );
-        final detail = await _missions.findDetail(missionId: missionId);
-        return detail != null &&
-                _creationInputApplied(detail, input, idempotencyKey)
-            ? _missionResult(toolName, detail)
+        return saved != null && saved.matchesCreation(expected)
+            ? _missionResult(toolName, saved)
             : null;
       case 'rescheduleMission':
       case 'updateMission':
@@ -548,20 +564,27 @@ extension _AssistantToolExecution on AssistantTools {
   }
 
   /// 创建类工具的共同提交与未知结果恢复：提交后读取任务作为最终回执。
-  /// 恢复时任务编号必须由本次操作编号派生，且关键内容与本次请求一致。
-  Future<ToolOutput> _saveCreation(
-    MissionCreation request,
-    String operation,
-    String rejectedCode,
-    String missingMessage, {
-    required String operationId,
+  Future<ToolOutput> _createMission(
+    Map<String, Object?> input,
+    ToolContext context, {
+    bool retry = false,
   }) async {
+    final prepared = _call(context, input);
+    final operation = retry ? 'retryMission' : 'createMission';
+    final rejectedCode = retry ? 'retry_rejected' : 'create_rejected';
+    final request = _prepareWithoutWrite(
+      () => _plans.creation(
+        prepared.input,
+        context.idempotencyKey,
+        retry: retry ? prepared.snapshot['detail'] as MissionDetail : null,
+      ),
+    );
     try {
       await _missions.createPrepared(request);
     } catch (error) {
       final saved = await _missions.findDetail(missionId: request.mission.id);
       if (saved != null) {
-        if (_creationApplied(saved, request, operationId)) {
+        if (saved.matchesCreation(request)) {
           return _missionResult(operation, saved);
         }
         throw ToolRejected(rejectedCode, '同一操作编号已保存为其他内容，或任务已被再次修改，请核对任务记录');
@@ -575,46 +598,10 @@ extension _AssistantToolExecution on AssistantTools {
       rethrow;
     }
     final saved = await _missions.findDetail(missionId: request.mission.id);
-    if (saved == null) throw StateError(missingMessage);
+    if (saved == null) {
+      throw StateError(retry ? '新尝试保存后未能读取，请核对结果' : '创建提交后未能读取任务');
+    }
     return _missionResult(operation, saved);
-  }
-
-  Future<ToolOutput> _createMission(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) async {
-    final prepared = _call(context, input);
-    final values = prepared.input;
-    final request = _prepareWithoutWrite(
-      () => _missions.prepareCreation(
-        title: values['title'] as String,
-        scheduledDate: values['scheduledDate'] as String,
-        timeZone: _location.name,
-        plannedDurationMinutes: values['plannedMinutes'] as int,
-        timePolicy: values['fixedStartLocal'] == null
-            ? TimePolicy.flexible
-            : TimePolicy.fixed,
-        fixedStartAt: _fixedStart(values),
-        objective: values['objective'] as String?,
-        ownership: MissionOwnership(
-          goalId: values['goalId'] as String?,
-          goalNodeId: values['goalNodeId'] as String?,
-        ),
-        steps: AssistantTools._stringList(values['steps']),
-        notes: values['notes'] as String?,
-        description: values['description'] as String?,
-        location: values['location'] as String?,
-        why: values['why'] as String?,
-        requestId: context.idempotencyKey,
-      ),
-    );
-    return _saveCreation(
-      request,
-      'createMission',
-      'create_rejected',
-      '创建提交后未能读取任务',
-      operationId: context.idempotencyKey,
-    );
   }
 
   Future<ToolOutput> _createGoalOutline(
@@ -667,52 +654,6 @@ extension _AssistantToolExecution on AssistantTools {
     });
   }
 
-  Future<ToolOutput> _retryMission(
-    Map<String, Object?> input,
-    ToolContext context,
-  ) async {
-    final prepared = _call(context, input);
-    final values = prepared.input;
-    final source = prepared.snapshot['detail'] as MissionDetail;
-    final request = _prepareWithoutWrite(
-      () => _missions.prepareCreation(
-        title: values['title'] as String,
-        scheduledDate: values['scheduledDate'] as String,
-        timeZone: _location.name,
-        plannedDurationMinutes: values['plannedMinutes'] as int,
-        timePolicy: values['fixedStartLocal'] == null
-            ? TimePolicy.flexible
-            : TimePolicy.fixed,
-        fixedStartAt: _fixedStart(values),
-        retrySource: source,
-        ownership: source.mission.ownership,
-        objective: values['objective'] as String,
-        steps: values.containsKey('steps')
-            ? AssistantTools._stringList(values['steps'])
-            : null,
-        notes: values['notes'] as String?,
-        description: source.mission.description,
-        location: values.containsKey('location')
-            ? values['location'] as String?
-            : source.mission.location,
-        why: source.mission.why,
-        verificationPolicy: source.mission.verificationPolicy,
-        verificationCriteria: source.executionPlan.verificationCriteria,
-        evidenceDeadlineAt: values['evidenceDeadlineLocal'] == null
-            ? null
-            : _evidenceDeadline(values['evidenceDeadlineLocal'] as String),
-        requestId: context.idempotencyKey,
-      ),
-    );
-    return _saveCreation(
-      request,
-      'retryMission',
-      'retry_rejected',
-      '新尝试保存后未能读取，请核对结果',
-      operationId: context.idempotencyKey,
-    );
-  }
-
   Future<ToolOutput> _rescheduleMission(
     Map<String, Object?> input,
     ToolContext context, {
@@ -736,18 +677,18 @@ extension _AssistantToolExecution on AssistantTools {
           original.schedule.plannedDurationMinutes,
       timePolicy: timePolicy,
       fixedStartAt: timePolicy == TimePolicy.fixed
-          ? _fixedStart(values, timeZone: original.schedule.timeZone)
-          : null,
-      content: values.containsKey('steps') || values.containsKey('notes')
-          ? ExecutionPlanContent(
-              steps:
-                  AssistantTools._stringList(values['steps']) ??
-                  original.executionPlan.steps,
-              notes: values.containsKey('notes')
-                  ? values['notes'] as String?
-                  : original.executionPlan.notes,
+          ? _prepareWithoutWrite(
+              () => _plans.instant(
+                values['scheduledDate'] as String,
+                values['fixedStartLocal'] as String,
+                previous: original.schedule,
+              ),
             )
           : null,
+      content: AssistantScheduleService.contentEdit(
+        values,
+        original.executionPlan,
+      ),
       description: _textEdit(values, 'description'),
       location: _textEdit(values, 'location'),
       why: _textEdit(values, 'why'),
@@ -1016,86 +957,6 @@ extension _AssistantToolExecution on AssistantTools {
       ? EditValue.replace(input[key] as String?)
       : const KeepValue();
 
-  /// 创建任务恢复：任务编号由本次操作身份派生，且关键内容与固定请求一致。
-  bool _creationApplied(
-    MissionDetail saved,
-    MissionCreation request,
-    String operationId,
-  ) {
-    final expectedId = const Uuid().v5(
-      Namespace.url.value,
-      '$operationId:mission',
-    );
-    return request.mission.id == expectedId && saved.matchesCreation(request);
-  }
-
-  /// 重启后恢复创建：只核对输入中实际提供的字段与权威任务。
-  bool _creationInputApplied(
-    MissionDetail detail,
-    Map<String, Object?> input,
-    String operationId,
-  ) {
-    final expectedId = const Uuid().v5(
-      Namespace.url.value,
-      '$operationId:mission',
-    );
-    if (detail.mission.id != expectedId) return false;
-    final title = _trimmedText(input['title']);
-    if (title == null || detail.mission.title != title) return false;
-    if (detail.executionPlan.objective !=
-        (_trimmedText(input['objective']) ?? title)) {
-      return false;
-    }
-    final scheduledDate = input['scheduledDate'];
-    if (scheduledDate is! String ||
-        detail.schedule.scheduledDate != scheduledDate) {
-      return false;
-    }
-    final plannedMinutes = input['plannedMinutes'];
-    if (plannedMinutes is! int ||
-        detail.schedule.plannedDurationMinutes != plannedMinutes) {
-      return false;
-    }
-    final policy = input['fixedStartLocal'] == null
-        ? TimePolicy.flexible
-        : TimePolicy.fixed;
-    if (detail.schedule.timePolicy != policy) return false;
-    if (policy == TimePolicy.fixed) {
-      final expected = _fixedStart(input, timeZone: detail.schedule.timeZone);
-      if (!_sameInstant(detail.schedule.fixedStartAt, expected)) return false;
-    } else if (detail.schedule.fixedStartAt != null) {
-      return false;
-    }
-    if (detail.schedule.timeZone != _location.name) return false;
-    final mission = detail.mission;
-    if (mission.sourceMissionId != input['missionId']) return false;
-    if (input.containsKey('goalId') && mission.goalId != input['goalId']) {
-      return false;
-    }
-    if (input.containsKey('goalNodeId') &&
-        mission.goalNodeId != input['goalNodeId']) {
-      return false;
-    }
-    if (input.containsKey('location') &&
-        mission.location !=
-            normalizeMissionLocation(input['location'] as String?)) {
-      return false;
-    }
-    if (input.containsKey('description') &&
-        mission.description != _trimmedText(input['description'])) {
-      return false;
-    }
-    if (input.containsKey('why') && mission.why != _trimmedText(input['why'])) {
-      return false;
-    }
-    if (input.containsKey('notes') &&
-        detail.executionPlan.notes != _trimmedText(input['notes'])) {
-      return false;
-    }
-    final steps = AssistantTools._stringList(input['steps']);
-    return steps == null || _sameStrings(detail.executionPlan.steps, steps);
-  }
-
   bool _goalCreationApplied(Goal saved, Goal expected, String expectedId) =>
       expected.id == expectedId &&
       saved.id == expectedId &&
@@ -1209,14 +1070,3 @@ String? _trimmedText(Object? value) {
   final text = (value as String?)?.trim();
   return text == null || text.isEmpty ? null : text;
 }
-
-bool _sameStrings(List<String> left, List<String> right) {
-  if (left.length != right.length) return false;
-  for (var index = 0; index < left.length; index++) {
-    if (left[index] != right[index]) return false;
-  }
-  return true;
-}
-
-bool _sameInstant(DateTime? left, DateTime? right) =>
-    left?.toUtc() == right?.toUtc();

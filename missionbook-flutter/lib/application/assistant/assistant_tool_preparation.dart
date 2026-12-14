@@ -379,43 +379,17 @@ extension _AssistantToolPreparation on AssistantTools {
         }
         checkScope();
         return PreparedToolCall(
-          {
-            ...input,
-            'title': input['title'] ?? detail.mission.title,
-            'objective': input['objective'] ?? detail.executionPlan.objective,
-            'plannedMinutes':
-                input['plannedMinutes'] ??
-                detail.schedule.plannedDurationMinutes,
-          },
+          AssistantScheduleService.retryValues(input, detail),
           scope: planningScope,
           snapshot: {'detail': detail},
         );
       }
       if (toolName == 'rescheduleMission' || toolName == 'updateMission') {
-        final originalStart = detail.schedule.fixedStartAt;
-        final localStart = originalStart == null
-            ? null
-            : tz.TZDateTime.from(
-                originalStart,
-                tz.getLocation(detail.schedule.timeZone),
-              );
-        final scheduledDate =
-            input['scheduledDate'] as String? ?? detail.schedule.scheduledDate;
         checkScope();
+        final values = {...input};
+        AssistantScheduleService.fillTiming(values, detail.schedule);
         return PreparedToolCall(
-          {
-            ...input,
-            'scheduledDate': scheduledDate,
-            'timePolicy':
-                input['timePolicy'] ??
-                (detail.schedule.timePolicy == TimePolicy.fixed
-                    ? 'FIXED'
-                    : 'FLEXIBLE'),
-            if (localStart != null)
-              'fixedStartLocal':
-                  input['fixedStartLocal'] ??
-                  '${localStart.hour.toString().padLeft(2, '0')}:${localStart.minute.toString().padLeft(2, '0')}',
-          },
+          values,
           scope: planningScope,
           snapshot: {'detail': detail},
         );
@@ -499,9 +473,25 @@ extension _AssistantToolPreparation on AssistantTools {
           return field == 'title' ? '名称不能为空' : '具体目标不能为空';
         }
       }
-      if (input['fixedStartLocal'] != null) _fixedStart(input);
-      if (input['evidenceDeadlineLocal'] != null) {
-        _evidenceDeadline(input['evidenceDeadlineLocal'] as String);
+      if (input['fixedStartLocal'] case final String time) {
+        final previous =
+            (toolName == 'updateMission' || toolName == 'rescheduleMission')
+            ? originals[input['missionId']]?.schedule
+            : null;
+        final date =
+            input['scheduledDate'] as String? ?? previous?.scheduledDate;
+        if (!AssistantScheduleService.validClock(time)) {
+          return '开始时间请使用 HH:mm，例如 09:30';
+        }
+        if (date != null &&
+            (previous != null ||
+                toolName == 'createMission' ||
+                toolName == 'retryMission')) {
+          _plans.instant(date, time, previous: previous);
+        }
+      }
+      if (input['evidenceDeadlineLocal'] case final String deadline) {
+        _plans.deadline(deadline);
       }
       if (input['timePolicy'] == 'FIXED' && input['fixedStartLocal'] == null) {
         return '固定时间需要填写开始时刻';
@@ -574,25 +564,6 @@ extension _AssistantToolPreparation on AssistantTools {
         prepared.snapshot['planOriginals'] as Map<String, MissionDetail>,
       );
 
-  DateTime _evidenceDeadline(String value) {
-    if (!RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$').hasMatch(value)) {
-      throw ArgumentError('材料截止格式应为 YYYY-MM-DD HH:mm');
-    }
-    final parts = value.split(' ');
-    validateScheduledDate(parts[0]);
-    final date = parts[0].split('-').map(int.parse).toList();
-    final time = parts[1].split(':').map(int.parse).toList();
-    if (time[0] > 23 || time[1] > 59) throw ArgumentError('材料截止时刻无效');
-    return tz.TZDateTime(
-      _location,
-      date[0],
-      date[1],
-      date[2],
-      time[0],
-      time[1],
-    ).toUtc();
-  }
-
   T _prepareWithoutWrite<T>(T Function() prepare) {
     try {
       return prepare();
@@ -607,27 +578,5 @@ extension _AssistantToolPreparation on AssistantTools {
         userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
       );
     }
-  }
-
-  DateTime? _fixedStart(Map<String, Object?> input, {String? timeZone}) {
-    final value = input['fixedStartLocal'] as String?;
-    if (value == null) return null;
-    final match = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(value);
-    if (match == null) throw ArgumentError('固定开始时间必须为 HH:mm');
-    final hour = int.parse(match.group(1)!);
-    final minute = int.parse(match.group(2)!);
-    if (hour > 23 || minute > 59) throw ArgumentError('固定开始时间无效');
-    final date = (input['scheduledDate'] as String)
-        .split('-')
-        .map(int.parse)
-        .toList();
-    return tz.TZDateTime(
-      timeZone == null ? _location : tz.getLocation(timeZone),
-      date[0],
-      date[1],
-      date[2],
-      hour,
-      minute,
-    ).toUtc();
   }
 }

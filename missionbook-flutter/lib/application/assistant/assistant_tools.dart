@@ -176,10 +176,6 @@ class AssistantTools {
   static ToolOutput _success(Map<String, Object?> value) =>
       ToolOutput.success(jsonEncode(value));
 
-  static List<String>? _stringList(Object? value) => value is List<Object?>
-      ? [for (final item in value) item as String]
-      : null;
-
   static ExecutionEventType _executionType(String value) => switch (value) {
     'START' => ExecutionEventType.start,
     'PAUSE' => ExecutionEventType.pause,

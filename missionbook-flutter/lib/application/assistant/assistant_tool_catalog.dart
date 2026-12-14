@@ -98,7 +98,7 @@ extension _AssistantToolCatalog on AssistantTools {
           },
           required: ['missionId', 'scheduledDate'],
         ),
-        _retryMission,
+        (input, context) => _createMission(input, context, retry: true),
       ),
       AssistantTools._tool(
         'planMissions',
