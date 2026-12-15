@@ -349,6 +349,32 @@ extension AssistantConfiguration on AssistantController {
         await _reloadSettings();
       });
 
+  AssistantPlanningStrategy get planningStrategy => _settings.planningStrategy;
+  AssistantPlanningAuthorization? get planningAuthorization =>
+      _settings.planningAuthorization;
+
+  Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy) async {
+    await _settingsStore.savePlanningStrategy(strategy);
+    _settings = _settings.copyWith(planningStrategy: strategy);
+    if (!_closed) _notifyListeners();
+  }
+
+  Future<void> savePlanningAuthorization(
+    AssistantPlanningAuthorization? authorization,
+  ) async {
+    authorization?.validate();
+    await _settingsStore.savePlanningAuthorization(authorization);
+    _settings = authorization == null
+        ? _settings.copyWith(clearPlanningAuthorization: true)
+        : _settings.copyWith(planningAuthorization: authorization);
+    if (authorization == null ||
+        authorization.revoked ||
+        !authorization.confirmed) {
+      _interactions.invalidateProposalAuthorization(authorization?.id);
+    }
+    if (!_closed) _notifyListeners();
+  }
+
   Future<void> savePersona(AssistantPersona persona) =>
       _updateConfiguration(() async {
         persona.validate();

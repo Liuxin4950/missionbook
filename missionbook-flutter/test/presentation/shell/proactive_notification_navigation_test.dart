@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:async';
 
+import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -101,6 +103,9 @@ class _FakeInboxStore implements ProactiveInboxStore {
   Future<void> dismiss(String id, {required int now}) async {}
 
   @override
+  Future<bool> dismissIfCurrent(String id, String requestVersion, {required int now}) async => false;
+
+  @override
   Future<void> completeGeneration(
     String id, {
     required String question,
@@ -162,7 +167,7 @@ class _SilentSpeech implements AssistantSpeech {
 }
 
 void main() {
-  testWidgets('通知请求经外壳进入统一主动待办入口', (tester) async {
+  testWidgets('过期通知拒绝回答，旧版下标动作只打开当前主动待办', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -222,13 +227,40 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    requests.add('inbox-1');
+    requests.add(
+      jsonEncode({
+        'inboxId': 'inbox-1',
+        'actionId': jsonEncode({
+          'type': 'answer',
+          'requestId': 'proactive:inbox-1',
+          'version': 'old-version',
+          'optionId': 'opt-1',
+        }),
+      }),
+    );
     await tester.pump();
     await tester.pumpAndSettle();
 
     expect(store.findByIdCalls, contains('inbox-1'));
+    expect(store.findByIdCalls, hasLength(2));
     expect(store.expiredForMission, contains('missing'));
-    expect(find.text('关联任务或目标已删除'), findsOneWidget);
+
+    requests.add(
+      jsonEncode({
+        'inboxId': 'inbox-1',
+        'actionId': 'proactive_reply_0',
+        'quickReplies': ['过期按钮上的旧文字'],
+      }),
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(
+      controller.transcript.whereType<UserMessage>().any(
+        (message) => message.text == '过期按钮上的旧文字',
+      ),
+      isFalse,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

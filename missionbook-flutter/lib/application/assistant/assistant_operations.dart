@@ -271,6 +271,8 @@ class _AssistantOperations {
         pending.prepared,
         callId,
         sessionId: sessionId,
+        operationId:
+            pending.prepared.snapshot['decisionOperationId'] as String?,
       );
       output = result.blocked
           ? ToolOutput.failure(

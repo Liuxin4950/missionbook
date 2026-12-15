@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/entities/proactive_inbox.dart';
 import '../../domain/notifications/notification_models.dart';
+import '../../domain/rules/interaction_rules.dart';
 import '../assistant/assistant_ports.dart';
 import 'notification_ports.dart';
 
@@ -147,7 +148,9 @@ class ProactiveDeliveryPolicy {
 
   /// 系统通知已成功展示后记账；同一待办重复确认不重复累计。
   Future<void> confirmDelivered(ProactiveInboxItem item) async {
-    if (!_deliveredIds.add(item.id)) return;
+    final request = proactiveInteractionRequest(item);
+    final deliveryKey = '${item.id}:${request.version}';
+    if (!_deliveredIds.add(deliveryKey)) return;
     final at = now();
     final milliseconds = at.millisecondsSinceEpoch;
     _lastDeliveredAt = milliseconds;
@@ -239,7 +242,7 @@ class ProactiveNotifier {
   final ProactiveNotificationPort _port;
   final bool Function() _appForeground;
 
-  final Set<String> _notified = <String>{};
+  final Map<String, String> _notifiedVersions = <String, String>{};
   StreamSubscription<void>? _changes;
   bool _started = false;
   bool _closed = false;
@@ -288,13 +291,17 @@ class ProactiveNotifier {
     final ready = await _inbox.list(
       statuses: const {ProactiveInboxStatus.ready},
     );
-    final readyIds = {for (final item in ready) item.id};
-    // 已消费/忽略的待办不再保留通知，内存记录同步清理。
-    for (final inboxId in _notified.toList()) {
-      if (readyIds.contains(inboxId)) continue;
-      _notified.remove(inboxId);
+    final readyById = {for (final item in ready) item.id: item};
+    // 已完成或内容已更新的待办撤销旧版本通知，避免继续展示过期动作。
+    for (final entry in _notifiedVersions.entries.toList()) {
+      final current = readyById[entry.key];
+      final currentVersion = current == null
+          ? null
+          : proactiveInteractionRequest(current).version;
+      if (currentVersion == entry.value) continue;
       try {
-        await _port.cancel(inboxId);
+        await _port.cancel(entry.key);
+        _notifiedVersions.remove(entry.key);
       } on Object catch (error) {
         debugPrint('撤销主动通知失败：$error');
       }
@@ -302,17 +309,17 @@ class ProactiveNotifier {
     if (!_port.supported) return;
     for (final item in ready) {
       if (_closed) return;
-      if (_notified.contains(item.id)) continue;
+      final notice = _noticeFor(item);
+      if (_notifiedVersions[item.id] == notice.requestVersion) continue;
       final decision = await _policy.decide(
         item,
         appForeground: _appForeground(),
       );
       if (decision != ProactiveDeliveryDecision.systemNotification) continue;
-      final notice = _noticeFor(item);
       try {
         await _port.show(notice);
         await _policy.confirmDelivered(item);
-        _notified.add(item.id);
+        _notifiedVersions[item.id] = notice.requestVersion!;
       } on Object catch (error) {
         debugPrint('显示主动通知失败：$error');
       }
@@ -328,6 +335,7 @@ class ProactiveNotifier {
     final draft = item.plan;
     final autoApplied = draft?['autoApplied'] == true;
     final canApply = draft != null && !autoApplied;
+    final request = proactiveInteractionRequest(item);
     final title = autoApplied
         ? '已自动调整排期'
         : canApply
@@ -337,16 +345,17 @@ class ProactiveNotifier {
             ProactiveNotificationKind.recover => '主动助手',
             ProactiveNotificationKind.plan => '计划建议',
           };
-    final question = item.question?.trim() ?? '';
     return ProactiveNotification(
       inboxId: item.id,
       kind: kind,
       title: title,
-      body: question.isEmpty ? '助手有新的建议，点击查看' : question,
+      body: '有一个待处理的任务建议，点击查看',
       notificationId: ProactiveNotification.notificationIdFor(item.id),
+      requestId: request.id,
+      requestVersion: request.version,
       missionId: item.missionId.isEmpty ? null : item.missionId,
       goalId: item.goalId,
-      quickReplies: item.quickReplies,
+      options: request.options,
       canApplyPlan: canApply,
       autoApplied: autoApplied,
     );

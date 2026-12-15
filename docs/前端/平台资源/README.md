@@ -96,3 +96,5 @@
 设置/外观
   └→ getAppearance / setAppearance / redrawWidgets / previewAppearance（今日任务与应用使用各自独立外观文件）
 ```
+
+主动通知只携带队列编号、交互请求编号/版本和通知动作编号，不复制问题或选项正文进持久 payload。Android 通知与 Android/Windows 悬浮入口按 `optionId` 调用 `AssistantController.submitInteraction`；点击时重新读取当前待办并核对版本，旧动作只打开当前内容。通知更新按请求版本撤回旧通知，仍执行原有静默和频控。主动模型生成依赖前台进程，`Timer` 不保证进程被系统回收后继续运行；启动及回前台会对账，Web 无系统通知/悬浮。

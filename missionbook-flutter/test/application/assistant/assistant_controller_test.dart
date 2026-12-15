@@ -9,7 +9,9 @@ import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timezone/timezone.dart' as tz;
+import 'package:mission_book/domain/entities/interaction_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/rules/interaction_rules.dart';
 import 'package:mission_book/domain/repositories/repositories.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_ports.dart';
@@ -658,6 +660,60 @@ void main() {
     expect(ai.transcript.whereType<UserMessage>(), hasLength(1));
     expect(ai.transcript.whereType<AssistantMessage>().last.text, '继续完成了本轮');
     expect(ai.isBusy, isFalse);
+  });
+
+  test('交互选项只发送一次类型化回答，保留草稿并在重开会话后恢复', () async {
+    const interaction = '''```missionbook-interaction
+{"kind":"single_choice","question":"先处理哪一项？","options":[{"label":"只安排见面会"},{"label":"建立简历目标"}]}
+```''';
+    final model = ScriptedModel([
+      (_) => textResponse('我建议先明确你要推进的部分。\n$interaction'),
+      (_) => textResponse('好的，我先只安排见面会。'),
+    ]);
+    final assistant = makeController(model);
+    await assistant.initialize();
+    await assistant.send('帮我安排相关计划');
+    final message = assistant.transcript.whereType<AssistantMessage>().single;
+    final view = assistant.interactionsFor(message).single;
+    expect(view.state, InteractionState.open);
+    expect(view.request.options.map((option) => option.label), [
+      '只安排见面会',
+      '建立简历目标',
+    ]);
+    expect(assistant.displayTextFor(message), '我建议先明确你要推进的部分。');
+
+    assistant.draft = '用户尚未发送的草稿';
+    final result = await assistant.submitInteractionOption(
+      view.request,
+      optionIds: const ['opt-1'],
+    );
+
+    expect(result.status, InteractionResultStatus.answered);
+    expect(assistant.draft, '用户尚未发送的草稿');
+    expect(assistant.transcript.whereType<UserMessage>(), hasLength(2));
+    final answer = assistant.transcript.whereType<UserMessage>().last;
+    expect(parseInteractionAnswer(answer.text)?.optionIds, ['opt-1']);
+    expect(
+      assistant.transcript.whereType<AssistantMessage>().last.text,
+      '好的，我先只安排见面会。',
+    );
+    expect(
+      assistant.interactionsFor(message).single.state,
+      InteractionState.answered,
+    );
+    expect(model.requests, hasLength(2));
+
+    final sessionId = assistant.currentSessionId!;
+    await assistant.close();
+    final restored = makeController(ScriptedModel([]));
+    await restored.initialize();
+    await restored.openConversation(sessionId);
+    final restoredMessage = restored.transcript
+        .whereType<AssistantMessage>()
+        .first;
+    final restoredView = restored.interactionsFor(restoredMessage).single;
+    expect(restoredView.state, InteractionState.answered);
+    expect(restoredView.answer?.optionIds, ['opt-1']);
   });
 
   test('角色与风格实际进入模型请求，修改后已有会话与重开会话都生效', () async {

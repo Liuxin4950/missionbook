@@ -74,7 +74,9 @@ _AppHostState.build: ValueListenableBuilder(runtime) → _AppWorkspace(_AppState
   → onRestoreFinished(LaunchNotice 提示) → _AppHostState 调 runtime.reload()
 
 生命周期: WidgetsBindingObserver.didChangeAppLifecycleState
-  → assistant/development 前后台切换、通知对账、计划任务刷新、主动编排前台标记
+  → assistant/development 前后台切换、通知对账、计划任务刷新
+  → resumed: ProactiveOrchestrator.onForegroundResumed 重读跨日跟进事实并唤醒队列
+  → 主动通知前台标记
 ```
 
 ## 启动到首帧关键步骤

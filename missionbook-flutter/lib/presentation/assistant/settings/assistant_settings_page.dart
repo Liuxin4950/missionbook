@@ -20,6 +20,7 @@ import 'assistant_model_settings_page.dart';
 import 'assistant_settings_form.dart';
 import 'assistant_proactive_settings.dart';
 import 'assistant_speech_settings_page.dart';
+import 'assistant_planning_settings.dart';
 import '../../../application/settings/device_settings_ports.dart';
 import '../../assistant/settings/development_mode_settings_page.dart';
 import '../../../application/assistant/development_mode_controller.dart';
@@ -344,6 +345,13 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                   AppSectionHeader('权限与设备', subtle: true),
                   const SizedBox(height: AppMetrics.spaceSm),
                   _buildPermissionSection(),
+                  const SizedBox(height: AppMetrics.spaceLg),
+                  const AppSectionHeader('规划与授权', subtle: true),
+                  const SizedBox(height: AppMetrics.spaceSm),
+                  AssistantPlanningSettings(
+                    controller: _controller,
+                    goals: scope?.goals,
+                  ),
                   if (!kIsWeb &&
                       defaultTargetPlatform == TargetPlatform.android) ...[
                     const SizedBox(height: AppMetrics.spaceLg),

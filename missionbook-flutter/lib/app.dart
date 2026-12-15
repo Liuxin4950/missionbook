@@ -375,9 +375,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   AndroidNotificationDispatcher? _androidDispatcher; // Android 通知分发器，负责发送通知。
   final _pendingNotificationResponses = <NotificationResponse>[]; // 待处理的通知响应队列。
   final _pendingProactiveInboxIds =
-      <
-        ({String inboxId, String? actionId, List<String> quickReplies})
-      >[]; // 启动未完成时暂存的主动待办点击。
+      <({String inboxId, String? actionId})>[]; // 启动未完成时暂存的主动待办点击。
   ProactiveNotifier? _proactiveNotifier; // 主动助手系统通知；复用提醒插件的直发能力。
   EvidenceDeadlineScheduler? _evidenceDeadlines; // 前台材料截止维护，独立拥有订阅与定时器。
 
@@ -683,6 +681,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       _assistant.setForeground(true);
       _development.setForeground(true);
       widget.services._todayWidget?.refresh();
+      unawaited(widget.services._proactiveOrchestrator.onForegroundResumed());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _development.setForeground(false);
@@ -819,10 +818,10 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
               NotificationResponseType.selectedNotificationAction
           ? response.actionId
           : null;
+      final routeAction = _proactiveNotificationAction(proactive, actionId);
       _pendingProactiveInboxIds.add((
         inboxId: proactive.inboxId,
-        actionId: actionId,
-        quickReplies: proactive.quickReplies,
+        actionId: routeAction,
       ));
       _flushPendingProactiveInbox();
       return;
@@ -856,9 +855,35 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       widget.services.requestProactiveInbox(
         item.inboxId,
         actionId: item.actionId,
-        quickReplies: item.quickReplies,
       );
     }
+  }
+
+  String? _proactiveNotificationAction(
+    ProactiveNotification notice,
+    String? actionId,
+  ) {
+    final requestId = notice.requestId;
+    final version = notice.requestVersion;
+    if (requestId == null || version == null) return null;
+
+    final optionId = actionId?.startsWith('proactive_answer_') == true
+        ? actionId!.substring('proactive_answer_'.length)
+        : null;
+    if (optionId != null &&
+        RegExp(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$').hasMatch(optionId)) {
+      return jsonEncode({
+        'type': 'answer',
+        'requestId': requestId,
+        'version': version,
+        'optionId': optionId,
+      });
+    }
+    return jsonEncode({
+      'type': 'open',
+      'requestId': requestId,
+      'version': version,
+    });
   }
 
   Future<void> _configureNotifications() async {

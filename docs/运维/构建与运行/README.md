@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [Android打包.md](Android打包.md) | Flutter Android 真实构建方式、签名配置现状、产物与注意点 |
+| [LinuxDeb打包.md](LinuxDeb打包.md) | Linux ARM64/AMD64 DEB 一键打包、安装、校验及 Android APK 本地交付流程 |
 | [Windows运行排错.md](Windows运行排错.md) | Windows 桌面构建前提（Visual Studio C++ 工具链）、命令与常见错误排查 |
 | [Linux桌面.md](Linux桌面.md) | Linux 桌面构建依赖、构建运行命令、本机 Mali/Zink GPU（run-gpu）启动与平台能力边界 |
 | [Web浏览器预览.md](Web浏览器预览.md) | Flutter Web 与官网本地预览方式、端口与跨域注意点 |
@@ -24,6 +25,7 @@
 | Flutter Android | `flutter build apk --release --target-platform android-arm64` | `build/app/outputs/flutter-apk/app-release.apk` |
 | Flutter Windows | `flutter build windows --release` | `build/windows/x64/runner/Release/mission_book.exe` |
 | Flutter Linux | `flutter build linux --release` | `build/linux/<arch>/release/bundle/mission_book` |
+| Flutter Linux DEB | `tool/package_linux_deb.sh`（在 Flutter 工程根执行） | `build/packages/missionbook_<版本>_<架构>.deb` |
 | Flutter Web | `flutter build web` | `build/web/` |
 | 官网 | `npm ci && npm run build` | `missionbook-website/dist/` |
 

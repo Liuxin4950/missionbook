@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:agent_core/agent_core.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import 'assistant_provider_catalog.dart';
 
@@ -234,6 +235,200 @@ class AssistantSpeechSettings {
   }
 }
 
+/// 主动规划策略：建议只出草案；协作需用户确认；自主管理在权限与授权交集内自动写入。
+enum AssistantPlanningStrategy {
+  suggest('建议', '只提出可编辑建议，不自动写入任务'),
+  collaborate('协作', '默认；由你确认或明确委托后写入'),
+  autonomous('自主管理', '许可权限与有效授权同时满足时可自动调整排期');
+
+  const AssistantPlanningStrategy(this.label, this.description);
+  final String label;
+  final String description;
+}
+
+/// 可查看、编辑与撤销的规划授权；自然语言只能生成未确认授权，不能直接生效。
+class AssistantPlanningAuthorization {
+  const AssistantPlanningAuthorization({
+    required this.id,
+    this.goalId,
+    this.expiresAt,
+    this.dailyNewLoadLimitMinutes,
+    this.forbiddenWindows = const [],
+    this.revoked = false,
+    this.confirmed = false,
+    this.sourceText,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String? goalId;
+  final DateTime? expiresAt;
+  final int? dailyNewLoadLimitMinutes;
+
+  /// 形如 HH:mm-HH:mm 的本地禁止时段；可跨午夜（例如 22:00-07:00）。
+  final List<String> forbiddenWindows;
+  final bool revoked;
+  final bool confirmed;
+
+  /// 自然语言请求的原始委托文字，仅作依据展示。
+  final String? sourceText;
+  final DateTime? updatedAt;
+
+  bool get pending => !confirmed && !revoked;
+
+  bool isActiveAt(DateTime now) {
+    if (!confirmed || revoked) return false;
+    final expiry = expiresAt;
+    return expiry == null || expiry.isAfter(now);
+  }
+
+  bool coversGoal(String? goalId) =>
+      this.goalId == null || this.goalId == goalId;
+
+  bool isForbiddenAt(DateTime instant, {String timeZone = 'Asia/Shanghai'}) {
+    if (forbiddenWindows.isEmpty) return false;
+    final local = tz.TZDateTime.from(instant.toUtc(), tz.getLocation(timeZone));
+    final minute = local.hour * 60 + local.minute;
+    for (final window in forbiddenWindows) {
+      final parts = window.split('-');
+      if (parts.length != 2) continue;
+      int? parse(String clock) {
+        final values = clock.split(':').map(int.tryParse).toList();
+        if (values.length != 2 ||
+            values[0] == null ||
+            values[1] == null ||
+            values[0]! < 0 ||
+            values[0]! > 23 ||
+            values[1]! < 0 ||
+            values[1]! > 59) {
+          return null;
+        }
+        return values[0]! * 60 + values[1]!;
+      }
+
+      final start = parse(parts[0]);
+      final end = parse(parts[1]);
+      if (start == null || end == null || start == end) continue;
+      if (start < end) {
+        if (minute >= start && minute < end) return true;
+      } else if (minute >= start || minute < end) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void validate() {
+    if (id.trim().isEmpty || id != id.trim()) {
+      throw ArgumentError('授权编号无效');
+    }
+    if (goalId != null && (goalId!.trim().isEmpty || goalId != goalId!.trim())) {
+      throw ArgumentError('授权目标编号无效');
+    }
+    final cap = dailyNewLoadLimitMinutes;
+    if (cap != null && (cap < 1 || cap > 1440)) {
+      throw ArgumentError('每日新增负荷上限需在 1–1440 分钟之间');
+    }
+    for (final window in forbiddenWindows) {
+      final match = RegExp(
+        r'^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$',
+      ).hasMatch(window);
+      if (!match || window.split('-')[0] == window.split('-')[1]) {
+        throw ArgumentError('禁止时段需使用 HH:mm-HH:mm 且起止不同');
+      }
+    }
+    final source = sourceText;
+    if (source != null &&
+        (source.trim().isEmpty || source.runes.length > 500)) {
+      throw ArgumentError('授权依据文字不能为空且不超过 500 字');
+    }
+  }
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    if (goalId != null) 'goalId': goalId,
+    if (expiresAt != null) 'expiresAt': expiresAt!.toUtc().toIso8601String(),
+    if (dailyNewLoadLimitMinutes != null)
+      'dailyNewLoadLimitMinutes': dailyNewLoadLimitMinutes,
+    'forbiddenWindows': forbiddenWindows,
+    'revoked': revoked,
+    'confirmed': confirmed,
+    if (sourceText != null) 'sourceText': sourceText,
+    if (updatedAt != null) 'updatedAt': updatedAt!.toUtc().toIso8601String(),
+  };
+
+  static AssistantPlanningAuthorization? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final map = Map<String, Object?>.from(value);
+    final id = map['id'];
+    if (id is! String || id.trim().isEmpty) return null;
+    final goalId = map['goalId'];
+    final expiresRaw = map['expiresAt'];
+    final cap = map['dailyNewLoadLimitMinutes'];
+    final rawWindows = map['forbiddenWindows'];
+    final windows = rawWindows is List
+        ? [
+            for (final item in rawWindows)
+              if (item is String) item,
+          ]
+        : const <String>[];
+    final expiresAt = expiresRaw is String
+        ? DateTime.tryParse(expiresRaw)?.toUtc()
+        : null;
+    final updatedRaw = map['updatedAt'];
+    final authorization = AssistantPlanningAuthorization(
+      id: id.trim(),
+      goalId: goalId is String && goalId.trim().isNotEmpty
+          ? goalId.trim()
+          : null,
+      expiresAt: expiresAt,
+      dailyNewLoadLimitMinutes: cap is int ? cap : null,
+      forbiddenWindows: List.unmodifiable(windows),
+      revoked: map['revoked'] == true,
+      confirmed: map['confirmed'] == true,
+      sourceText: map['sourceText'] is String
+          ? map['sourceText'] as String
+          : null,
+      updatedAt: updatedRaw is String ? DateTime.tryParse(updatedRaw) : null,
+    );
+    try {
+      authorization.validate();
+      return authorization;
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  AssistantPlanningAuthorization copyWith({
+    String? id,
+    String? goalId,
+    bool clearGoalId = false,
+    DateTime? expiresAt,
+    bool clearExpiresAt = false,
+    int? dailyNewLoadLimitMinutes,
+    bool clearDailyNewLoadLimit = false,
+    List<String>? forbiddenWindows,
+    bool? revoked,
+    bool? confirmed,
+    String? sourceText,
+    DateTime? updatedAt,
+  }) => AssistantPlanningAuthorization(
+    id: id ?? this.id,
+    goalId: clearGoalId ? null : goalId ?? this.goalId,
+    expiresAt: clearExpiresAt ? null : expiresAt ?? this.expiresAt,
+    dailyNewLoadLimitMinutes: clearDailyNewLoadLimit
+        ? null
+        : dailyNewLoadLimitMinutes ?? this.dailyNewLoadLimitMinutes,
+    forbiddenWindows: List.unmodifiable(
+      forbiddenWindows ?? this.forbiddenWindows,
+    ),
+    revoked: revoked ?? this.revoked,
+    confirmed: confirmed ?? this.confirmed,
+    sourceText: sourceText ?? this.sourceText,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+}
+
 class AssistantSettings {
   const AssistantSettings({
     required this.catalog,
@@ -245,6 +440,8 @@ class AssistantSettings {
     this.reasoningEfforts = const {},
     this.recentConversationSummaries = false,
     this.catalogWarning,
+    this.planningStrategy = AssistantPlanningStrategy.collaborate,
+    this.planningAuthorization,
   });
 
   /// 服务、模型与选择是模型配置的唯一运行来源。
@@ -261,6 +458,28 @@ class AssistantSettings {
 
   /// 目录损坏后回退时的提示；正常读取为 null。
   final String? catalogWarning;
+  final AssistantPlanningStrategy planningStrategy;
+  final AssistantPlanningAuthorization? planningAuthorization;
+
+  AssistantSettings copyWith({
+    AssistantPlanningStrategy? planningStrategy,
+    AssistantPlanningAuthorization? planningAuthorization,
+    bool clearPlanningAuthorization = false,
+  }) => AssistantSettings(
+    catalog: catalog,
+    configuredCredentials: configuredCredentials,
+    permissionMode: permissionMode,
+    speech: speech,
+    hasTranscriptionCredential: hasTranscriptionCredential,
+    persona: persona,
+    reasoningEfforts: reasoningEfforts,
+    recentConversationSummaries: recentConversationSummaries,
+    catalogWarning: catalogWarning,
+    planningStrategy: planningStrategy ?? this.planningStrategy,
+    planningAuthorization: clearPlanningAuthorization
+        ? null
+        : planningAuthorization ?? this.planningAuthorization,
+  );
 
   String? get defaultProfileId => catalog.selection.defaultProfileId;
 
@@ -289,4 +508,8 @@ abstract interface class AssistantSettingsStore {
   Future<void> saveRecentConversationSummaries(bool enabled);
   Future<void> saveSpeechSettings(AssistantSpeechSettings settings);
   Future<void> savePersona(AssistantPersona persona);
+  Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy);
+  Future<void> savePlanningAuthorization(
+    AssistantPlanningAuthorization? authorization,
+  );
 }

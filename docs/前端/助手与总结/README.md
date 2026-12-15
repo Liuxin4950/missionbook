@@ -20,17 +20,25 @@
 
 ## 文件地图
 
+### 交互领域契约（`lib/domain/`）
+
+| 文件 | 职责 |
+|---|---|
+| [interaction_entities.dart](../../../missionbook-flutter/lib/domain/entities/interaction_entities.dart) | 类型化问题、选项、回答、来源、提案引用及结果状态 |
+| [interaction_rules.dart](../../../missionbook-flutter/lib/domain/rules/interaction_rules.dart) | 助手输出解析、问题版本、答案信封、输入校验及主动待办投影 |
+
 ### 应用层 — 助手核心（`lib/application/assistant/`）
 
 | 文件 | 职责 |
 |---|---|
 | [assistant_controller.dart](../../../missionbook-flutter/lib/application/assistant/assistant_controller.dart) | 主控制器：持有状态与生命周期，委派会话/配置/操作/模型网关四个子职责 |
+| [assistant_interactions.dart](../../../missionbook-flutter/lib/application/assistant/assistant_interactions.dart) | 普通聊天与主动待办共用的结构化交互解析、恢复、版本校验和提交 |
 | [assistant_sessions.dart](../../../missionbook-flutter/lib/application/assistant/assistant_sessions.dart) | 会话打开/发送/分支、上下文注入、记忆刷新、提交入口 |
 | [assistant_configuration.dart](../../../missionbook-flutter/lib/application/assistant/assistant_configuration.dart) | 服务与模型目录保存/删除、凭据轮换、运行时重建 |
 | [assistant_model_gateway.dart](../../../missionbook-flutter/lib/application/assistant/assistant_model_gateway.dart) | 独立分析/摘要/连接测试请求与输入预算检查 |
 | [assistant_operations.dart](../../../missionbook-flutter/lib/application/assistant/assistant_operations.dart) | 工具授权、提案编辑/确认/取消、未知结果核对 |
 | [assistant_ports.dart](../../../missionbook-flutter/lib/application/assistant/assistant_ports.dart) | 端口契约（会话/主动待办/统一读取）与主提示词 `buildAssistantSystemPrompt` |
-| [assistant_settings.dart](../../../missionbook-flutter/lib/application/assistant/assistant_settings.dart) | 权限模式、角色/风格/画像 `AssistantPersona`、设置存取接口 |
+| [assistant_settings.dart](../../../missionbook-flutter/lib/application/assistant/assistant_settings.dart) | 工具权限、规划策略与授权、角色/风格/画像 `AssistantPersona`、设置存取接口 |
 | [assistant_provider_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_provider_catalog.dart) | `ProviderConfig`/`ProviderModel`/`ProviderCatalog`/`ModelSelection` 与配置编译 |
 | [assistant_model_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_model_catalog.dart) | 从自定义服务拉取模型编号列表 |
 | [assistant_recent_conversations.dart](../../../missionbook-flutter/lib/application/assistant/assistant_recent_conversations.dart) | 「接续近期会话」摘要的采集、生成与失效清理 |
@@ -96,8 +104,10 @@
 | [chat/](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_page.dart) | 主聊天页、输入区、上下文面板、消息气泡、开发模式视图与工具摘要 |
 | [entry/](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) | 助手入口与统一右栏路由 `AssistantScope` |
 | [operations/](../../../missionbook-flutter/lib/presentation/assistant/operations/assistant_operation_card.dart) | 工具操作卡、计划卡、大纲编辑器、提案编辑与结果展示 |
-| [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑、语音、主动提醒、开发模式设置 |
-| [shared/](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_turn_content.dart) | Markdown/代码块/图表/流程图/公式/思考、会话列表等复用组件 |
+| [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑、规划策略与限时授权、语音、主动提醒、开发模式设置 |
+| [shared/](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_turn_content.dart) | Markdown/代码块/图表/流程图/公式/思考与结构化交互卡片 |
+| [assistant_interaction_card.dart](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_interaction_card.dart) | 普通与主动问题共用的选项、日期时间、时长与自由输入控件 |
+| [assistant_planning_settings.dart](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_planning_settings.dart) | 建议/协作/自主管理策略及范围、到期日、每日负荷、禁止时段授权管理 |
 | [desktop/](../../../missionbook-flutter/lib/presentation/assistant/desktop/windows_assistant_overlay.dart) | Windows 悬浮小窗聊天 |
 | [workbench/](../../../missionbook-flutter/lib/presentation/assistant/workbench/development_workbench_page.dart) | 开发工作台（插件开关与当前会话技能） |
 
@@ -117,5 +127,7 @@
 聊天与悬浮助手共用 `AssistantController.sendDraft`。控制器按会话保存文字和不可变附件列表，发送失败且消息未出现在会话记录时恢复草稿，已有新输入时将原稿排队。页面管理焦点、光标和语音状态。聊天页面与桌面浮窗都从跟随状态和未读输出推导跳转按钮。
 
 助手设置、语音与模型管理共用加载器。设置读取成功才创建表单，服务模型在编辑期间按 profileId 保存初始和当前索引，提交时计算删除集合。
+
+结构化问题附在完整助手消息正文下。普通回答写入同一会话消息，问题身份、版本和选项含义随日志恢复；主动待办则以队列记录为准。普通问题只向模型表达选择，确认排期通过既有提案/事务入口，不能用回答文字提升工具权限。
 
 [会话用量面板](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_context_sheet.dart) 共用弹层、占用环和累计用量。普通助手显示输入估算、输出预留和缺报提示，开发模式显示 DSH 上报的占用与轮次。压缩命令分别遵循各自的运行状态。

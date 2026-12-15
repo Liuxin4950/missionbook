@@ -364,23 +364,20 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     if (missionId.isNotEmpty) await _openMain(missionId: missionId);
   }
 
-  Future<void> _noticeWorkspace(String method) => _perform(() async {
-    final inboxId = _text(_notice, 'inboxId');
-    if (inboxId.isEmpty) return;
-    await _workspace(method, {'inboxId': inboxId});
-    if (mounted) setState(() => _notice = {});
-  });
-
-  Future<void> _replyProactive(String reply) => _perform(() async {
-    final inboxId = _text(_notice, 'inboxId');
-    if (inboxId.isEmpty) return;
+  Future<void> _answerProactive(String optionId) => _perform(() async {
+    final requestId = _text(_notice, 'requestId');
+    final requestVersion = _text(_notice, 'requestVersion');
+    if (requestId.isEmpty || requestVersion.isEmpty || optionId.isEmpty) {
+      return;
+    }
     await _saveDraft();
     if (!mounted) return;
     _acceptState(
       _fields(
-        await _workspace('replyProactive', {
-          'inboxId': inboxId,
-          'reply': reply,
+        await _workspace('answerProactive', {
+          'requestId': requestId,
+          'requestVersion': requestVersion,
+          'optionId': optionId,
         }),
       ),
     );
@@ -394,7 +391,13 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     await _saveDraft();
     if (!mounted) return;
     _acceptState(
-      _fields(await _workspace('openProactive', {'inboxId': inboxId})),
+      _fields(
+        await _workspace('openProactive', {
+          'inboxId': inboxId,
+          'requestId': _text(_notice, 'requestId'),
+          'requestVersion': _text(_notice, 'requestVersion'),
+        }),
+      ),
     );
     setState(() => _notice = {});
     await _mode('chat', focus: true);
@@ -697,12 +700,28 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Widget _proactiveNoticeCard() {
     final preview = _text(_notice, 'preview');
     final canApply = _notice['canApply'] == true;
-    final autoApplied = _notice['autoApplied'] == true;
-    final replies = [
-      if (_notice['quickReplies'] is List)
-        for (final value in _notice['quickReplies'] as List)
-          if (value is String && value.trim().isNotEmpty) value.trim(),
+    final options = <({String id, String label})>[
+      if (_notice['options'] is List)
+        for (final value in _notice['options'] as List)
+          if (value is Map &&
+              value['id'] is String &&
+              value['label'] is String &&
+              (value['id'] as String).isNotEmpty &&
+              (value['label'] as String).trim().isNotEmpty)
+            (
+              id: value['id'] as String,
+              label: (value['label'] as String).trim(),
+            ),
     ];
+    final quickOptions = options
+        .where((option) => option.id != 'apply' && option.id != 'undo')
+        .take(3);
+    final applyOption = options
+        .where((option) => option.id == 'apply')
+        .firstOrNull;
+    final undoOption = options
+        .where((option) => option.id == 'undo')
+        .firstOrNull;
     return Material(
       color: context.appColors.card,
       child: Padding(
@@ -733,18 +752,18 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                         ),
                       ),
                     ],
-                    if (replies.isNotEmpty && !autoApplied) ...[
+                    if (quickOptions.isNotEmpty) ...[
                       const SizedBox(height: AppMetrics.spaceXs),
                       Wrap(
                         spacing: AppMetrics.spaceXs,
                         runSpacing: AppMetrics.spaceXs,
                         children: [
-                          for (final reply in replies.take(3))
+                          for (final option in quickOptions)
                             ActionChip(
-                              label: Text(reply),
+                              label: Text(option.label),
                               onPressed: _working
                                   ? null
-                                  : () => _replyProactive(reply),
+                                  : () => _answerProactive(option.id),
                             ),
                         ],
                       ),
@@ -756,29 +775,23 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                if (canApply)
+                if (applyOption != null)
                   FilledButton.tonal(
                     onPressed: _working
                         ? null
-                        : () => _noticeWorkspace('applyProactivePlan'),
-                    child: const Text('一键应用'),
+                        : () => _answerProactive(applyOption.id),
+                    child: Text(applyOption.label),
                   ),
-                if (autoApplied)
+                if (undoOption != null)
                   TextButton(
                     onPressed: _working
                         ? null
-                        : () => _noticeWorkspace('undoProactivePlan'),
-                    child: const Text('撤销调整'),
+                        : () => _answerProactive(undoOption.id),
+                    child: Text(undoOption.label),
                   ),
                 TextButton(
                   onPressed: _working ? null : _openProactive,
                   child: Text(canApply ? '微调' : '查看'),
-                ),
-                TextButton(
-                  onPressed: _working
-                      ? null
-                      : () => _noticeWorkspace('dismissProactive'),
-                  child: const Text('忽略'),
                 ),
               ],
             ),

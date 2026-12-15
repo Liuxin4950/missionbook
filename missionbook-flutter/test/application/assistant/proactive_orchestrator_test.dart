@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
@@ -24,13 +26,16 @@ void main() {
   late GoalService goals;
   late ProactiveInboxStore store;
   late ProactiveOrchestrator orchestrator;
-  final now = DateTime.utc(2026, 10, 29, 0);
+  var now = DateTime.utc(2026, 10, 29, 0);
   final prompts = <String>[];
   var busy = false;
   var interrupted = false;
+  var waitingForModel = false;
+  Completer<String>? modelGate;
   var response = '{"question":"下一步继续吗？","quickReplies":["继续","稍后"]}';
 
   setUp(() {
+    now = DateTime.utc(2026, 10, 29, 0);
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(
       DriftMissionRepository(db, clock: () => now),
@@ -40,6 +45,8 @@ void main() {
     prompts.clear();
     busy = false;
     interrupted = false;
+    waitingForModel = false;
+    modelGate = null;
     response = '{"question":"下一步继续吗？","quickReplies":["继续","稍后"]}';
   });
 
@@ -66,6 +73,11 @@ void main() {
         model: (prompt, {bool json = false}) async {
           prompts.add(prompt);
           if (interrupted) throw const AnalysisInterrupted();
+          final gate = modelGate;
+          if (gate != null) {
+            waitingForModel = true;
+            return gate.future;
+          }
           return response;
         },
         clock: () => now,
@@ -110,6 +122,21 @@ void main() {
     return (await missions.findDetail(missionId: request.mission.id))!;
   }
 
+  Future<MissionDetail> createFlexibleMission(
+    String title, {
+    required String scheduledDate,
+    String timeZone = 'Asia/Shanghai',
+  }) async {
+    final request = missions.prepareCreation(
+      title: title,
+      scheduledDate: scheduledDate,
+      timeZone: timeZone,
+      plannedDurationMinutes: 30,
+    );
+    await missions.createPrepared(request);
+    return (await missions.findDetail(missionId: request.mission.id))!;
+  }
+
   AnalysisWork work(String missionId, int version) =>
       AnalysisWork(AnalysisScope.mission, missionId, version, false);
 
@@ -133,6 +160,182 @@ void main() {
     expect(item.quickReplies, ['继续', '稍后']);
     expect(item.analysisVersion, 3);
     expect(prompts, hasLength(1));
+  });
+
+  test('启动对账发现没有 START 记录的跨日自选任务', () async {
+    final request = missions.prepareCreation(
+      title: '昨天计划但没有开始记录',
+      scheduledDate: '2026-10-28',
+      timeZone: 'Asia/Shanghai',
+      plannedDurationMinutes: 30,
+    );
+    await missions.createPrepared(request);
+    busy = true;
+
+    await build().start();
+
+    final items = await store.list();
+    expect(items, hasLength(1));
+    expect(items.single.kind, ProactiveInboxKind.recover);
+    expect(items.single.missionId, request.mission.id);
+    expect(items.single.status, ProactiveInboxStatus.pending);
+    expect(items.single.attempts, 0);
+    expect(prompts, isEmpty);
+  });
+
+  test('晚间待办跨日失效，次晨按新触发阶段只创建一条', () async {
+    now = DateTime.utc(2026, 10, 28, 13, 30);
+    final detail = await createFlexibleMission(
+      '晚间后跨日的任务',
+      scheduledDate: '2026-10-28',
+    );
+    busy = true;
+    await build().start();
+    final evening = FlexibleFollowUpIdentity(
+      missionId: detail.mission.id,
+      scheduleId: detail.schedule.id,
+      stage: FlexibleFollowUpStage.evening,
+    );
+    final eveningItem = (await store.findById(evening.id))!;
+    expect(eveningItem.status, ProactiveInboxStatus.pending);
+    final originalExpiry = eveningItem.expiresAt;
+
+    now = DateTime.utc(2026, 10, 29, 0);
+    await orchestrator.onForegroundResumed();
+
+    final morning = FlexibleFollowUpIdentity(
+      missionId: detail.mission.id,
+      scheduleId: detail.schedule.id,
+      stage: FlexibleFollowUpStage.morning,
+    );
+    expect(
+      (await store.findById(evening.id))!.status,
+      ProactiveInboxStatus.expired,
+    );
+    final morningItem = (await store.findById(morning.id))!;
+    expect(morningItem.status, ProactiveInboxStatus.pending);
+    expect(await store.list(), hasLength(2));
+
+    final createdAt = morningItem.createdAt;
+    await orchestrator.onForegroundResumed();
+    expect((await store.findById(morning.id))!.createdAt, createdAt);
+    expect((await store.findById(evening.id))!.expiresAt, originalExpiry);
+    expect(await store.list(), hasLength(2));
+  });
+
+  test('排期变更对账使旧版本跟进失效', () async {
+    now = DateTime.utc(2026, 10, 28, 13, 30);
+    final detail = await createFlexibleMission(
+      '需要改期的任务',
+      scheduledDate: '2026-10-28',
+    );
+    busy = true;
+    await build().start();
+    final identity = FlexibleFollowUpIdentity(
+      missionId: detail.mission.id,
+      scheduleId: detail.schedule.id,
+      stage: FlexibleFollowUpStage.evening,
+    );
+    expect(
+      (await store.findById(identity.id))!.status,
+      ProactiveInboxStatus.pending,
+    );
+
+    await missions.edit(
+      original: detail,
+      input: MissionEditInput(
+        title: detail.mission.title,
+        objective: detail.executionPlan.objective,
+        scheduledDate: '2026-10-30',
+        plannedDurationMinutes: detail.schedule.plannedDurationMinutes,
+        timePolicy: TimePolicy.flexible,
+      ),
+    );
+    await waitFor(
+      () async =>
+          (await store.findById(identity.id))!.status ==
+          ProactiveInboxStatus.expired,
+    );
+
+    expect(
+      (await store.findById(identity.id))!.status,
+      ProactiveInboxStatus.expired,
+    );
+    expect(await store.list(statuses: {ProactiveInboxStatus.pending}), isEmpty);
+  });
+
+  test('AI 生成迟到时不覆盖已失效的待办', () async {
+    final detail = await finishMission('迟到结果校验');
+    busy = true;
+    await build().start();
+    await store.upsert(
+      ProactiveInboxDraft(
+        id: 'late-result',
+        kind: ProactiveInboxKind.review,
+        missionId: detail.mission.id,
+        goalId: null,
+        analysisVersion: 1,
+        dedupeKey: 'late-result',
+      ),
+      now: now.millisecondsSinceEpoch,
+    );
+    modelGate = Completer<String>();
+    busy = false;
+    final generation = orchestrator.kick();
+    await waitFor(() async => waitingForModel);
+
+    await store.expireById('late-result', now: now.millisecondsSinceEpoch + 1);
+    modelGate!.complete('{"question":"迟到的回复","quickReplies":["继续","稍后"]}');
+    await generation;
+
+    final item = (await store.findById('late-result'))!;
+    expect(item.status, ProactiveInboxStatus.expired);
+    expect(item.question, isNull);
+  });
+
+  test('排期修改后迟到的AI回复不会留下旧版本卡片', () async {
+    now = DateTime.utc(2026, 10, 28, 13, 30);
+    final detail = await createFlexibleMission(
+      '生成期间改期',
+      scheduledDate: '2026-10-28',
+    );
+    busy = true;
+    await build().start();
+    final identity = FlexibleFollowUpIdentity(
+      missionId: detail.mission.id,
+      scheduleId: detail.schedule.id,
+      stage: FlexibleFollowUpStage.evening,
+    );
+    modelGate = Completer<String>();
+    busy = false;
+    final generation = orchestrator.kick();
+    await waitFor(() async => waitingForModel);
+
+    await missions.edit(
+      original: detail,
+      input: MissionEditInput(
+        title: detail.mission.title,
+        objective: detail.executionPlan.objective,
+        scheduledDate: '2026-10-30',
+        plannedDurationMinutes: detail.schedule.plannedDurationMinutes,
+        timePolicy: TimePolicy.flexible,
+      ),
+    );
+    await orchestrator.onForegroundResumed();
+    expect(
+      (await store.findById(identity.id))!.status,
+      ProactiveInboxStatus.expired,
+    );
+
+    modelGate!.complete(
+      '{"question":"你没有完成任务，为什么？",'
+      '"quickReplies":["继续做","稍后"]}',
+    );
+    await generation;
+
+    final item = (await store.findById(identity.id))!;
+    expect(item.status, ProactiveInboxStatus.expired);
+    expect(item.question, isNull);
   });
 
   test('有目标完成的任务路由为 plan 并保存草案', () async {
@@ -252,6 +455,70 @@ void main() {
     expect(failed.error, isNotNull);
     expect(failed.attempts, 1);
     expect(failed.availableAt, greaterThan(now.millisecondsSinceEpoch));
+  });
+
+  test('模型失败按 1 分钟和 5 分钟退避，第三次后停止自动重试', () async {
+    final detail = await finishMission('退避校验');
+    busy = true;
+    await build().start();
+    response = 'not json';
+    await store.upsert(
+      ProactiveInboxDraft(
+        id: 'backoff',
+        kind: ProactiveInboxKind.review,
+        missionId: detail.mission.id,
+        goalId: null,
+        analysisVersion: 1,
+        dedupeKey: 'backoff',
+      ),
+      now: now.millisecondsSinceEpoch,
+    );
+    busy = false;
+    await orchestrator.kick();
+
+    var failed = (await store.findById('backoff'))!;
+    expect(failed.status, ProactiveInboxStatus.failed);
+    expect(failed.attempts, 1);
+    expect(
+      failed.availableAt,
+      now.millisecondsSinceEpoch + const Duration(minutes: 1).inMilliseconds,
+    );
+
+    now = DateTime.fromMillisecondsSinceEpoch(
+      failed.availableAt - 1,
+      isUtc: true,
+    );
+    await orchestrator.onForegroundResumed();
+    expect((await store.findById('backoff'))!.attempts, 1);
+
+    now = DateTime.fromMillisecondsSinceEpoch(failed.availableAt, isUtc: true);
+    await orchestrator.onForegroundResumed();
+    await waitFor(() async {
+      final item = await store.findById('backoff');
+      return item?.status == ProactiveInboxStatus.failed && item!.attempts == 2;
+    });
+    failed = (await store.findById('backoff'))!;
+    expect(
+      failed.availableAt,
+      now.millisecondsSinceEpoch + const Duration(minutes: 5).inMilliseconds,
+    );
+
+    now = DateTime.fromMillisecondsSinceEpoch(failed.availableAt, isUtc: true);
+    await orchestrator.onForegroundResumed();
+    await waitFor(() async {
+      final item = await store.findById('backoff');
+      return item?.status == ProactiveInboxStatus.failed && item!.attempts == 3;
+    });
+    failed = (await store.findById('backoff'))!;
+    final thirdRetryAt = failed.availableAt;
+
+    now = DateTime.fromMillisecondsSinceEpoch(thirdRetryAt, isUtc: true);
+    await orchestrator.onForegroundResumed();
+    expect((await store.findById('backoff'))!.attempts, 3);
+    expect(
+      (await store.findById('backoff'))!.status,
+      ProactiveInboxStatus.failed,
+    );
   });
 
   test('生成被主会话中断时释放回 pending，不增加尝试次数', () async {

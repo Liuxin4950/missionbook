@@ -32,6 +32,8 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
   static const _personaKey = 'assistant_persona';
   static const _reasoningKey = 'assistant_reasoning_efforts';
   static const _recentSummariesKey = 'assistant_recent_conversation_summaries';
+  static const _planningStrategyKey = 'assistant_planning_strategy';
+  static const _planningAuthorizationKey = 'assistant_planning_authorization';
   final FlutterSecureStorage _storage;
 
   @override
@@ -98,7 +100,33 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
         _ => throw FormatException('助手权限配置无效，请重新选择权限模式'),
       },
       catalogWarning: warning,
+      planningStrategy: _decodePlanningStrategy(
+        await _storage.read(key: _planningStrategyKey),
+      ),
+      planningAuthorization: _decodePlanningAuthorization(
+        await _storage.read(key: _planningAuthorizationKey),
+      ),
     );
+  }
+
+  AssistantPlanningStrategy _decodePlanningStrategy(String? raw) {
+    for (final value in AssistantPlanningStrategy.values) {
+      if (value.name == raw) return value;
+    }
+    // 损坏或缺失的策略回到默认协作，不得意外提升为自主管理。
+    return AssistantPlanningStrategy.collaborate;
+  }
+
+  AssistantPlanningAuthorization? _decodePlanningAuthorization(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      return AssistantPlanningAuthorization.fromJson(
+        jsonDecode(raw),
+      );
+    } on Object {
+      // 损坏的授权视为不存在，避免静默生效。
+      return null;
+    }
   }
 
   /// 只在目录缺失（或损坏）时读取旧固定配置；成功后写回目录并清理旧键。
@@ -205,6 +233,25 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
     return {
       for (final entry in values.entries) entry.key: ?efforts[entry.value],
     };
+  }
+
+  @override
+  Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy) =>
+      _storage.write(key: _planningStrategyKey, value: strategy.name);
+
+  @override
+  Future<void> savePlanningAuthorization(
+    AssistantPlanningAuthorization? authorization,
+  ) async {
+    if (authorization == null) {
+      await _storage.delete(key: _planningAuthorizationKey);
+      return;
+    }
+    authorization.validate();
+    await _storage.write(
+      key: _planningAuthorizationKey,
+      value: jsonEncode(authorization.toJson()),
+    );
   }
 
   @override

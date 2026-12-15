@@ -275,38 +275,19 @@ class AndroidProactiveNotificationPort implements ProactiveNotificationPort {
 
   NotificationDetails _detailsFor(ProactiveNotification notice) {
     final actions = <AndroidNotificationAction>[];
-    if (notice.canApplyPlan) {
-      actions.add(
-        const AndroidNotificationAction(
-          'proactive_apply',
-          '一键应用',
-          showsUserInterface: true,
-          cancelNotification: true,
+    if (notice.requestId != null && notice.requestVersion != null) {
+      final options = [
+        ...notice.options.where((option) => option.id == 'apply'),
+        ...notice.options.where((option) => option.id == 'dismiss'),
+        ...notice.options.where(
+          (option) => option.id != 'apply' && option.id != 'dismiss',
         ),
-      );
-      actions.add(
-        const AndroidNotificationAction(
-          'proactive_dismiss',
-          '忽略',
-          showsUserInterface: false,
-          cancelNotification: true,
-        ),
-      );
-    } else if (notice.autoApplied) {
-      actions.add(
-        const AndroidNotificationAction(
-          'proactive_undo',
-          '撤销调整',
-          showsUserInterface: true,
-          cancelNotification: true,
-        ),
-      );
-    } else if (notice.quickReplies.isNotEmpty) {
-      for (var i = 0; i < notice.quickReplies.length && i < 3; i++) {
+      ];
+      for (final option in options.take(3)) {
         actions.add(
           AndroidNotificationAction(
-            'proactive_reply_$i',
-            notice.quickReplies[i],
+            'proactive_answer_${option.id}',
+            option.label,
             showsUserInterface: true,
             cancelNotification: true,
           ),

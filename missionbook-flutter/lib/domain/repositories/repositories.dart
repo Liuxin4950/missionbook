@@ -237,6 +237,16 @@ abstract interface class MissionReader {
   /// 跨日的执行中/暂停/待确认任务，供当前任务入口恢复；执行中优先。
   Future<List<MissionDetail>> findActive();
 
+  /// 已过当地计划日、仍未开始的自选任务数量与去重原日期；不写库。
+  Future<OverdueMissionSummary> findOverdueSummary({required DateTime now});
+
+  /// 分批读取逾期待重新安排的自选任务，按原计划日期升序、编号升序稳定排序。
+  Future<OverdueMissionPage> findOverdueFlexible({
+    required DateTime now,
+    int limit = 30,
+    int offset = 0,
+  });
+
   Future<List<MissionDetail>> findAllDetails();
 
   /// 按唯一编号读取任务、最大版本号的排期和执行方案；包含已取消任务。

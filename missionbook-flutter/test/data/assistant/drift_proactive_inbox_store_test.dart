@@ -4,6 +4,7 @@ import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/data/assistant/drift_proactive_inbox_store.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
+import 'package:mission_book/domain/rules/interaction_rules.dart';
 
 void main() {
   late AppDatabase database;
@@ -44,7 +45,7 @@ void main() {
     expiresAt: expiresAt,
   );
 
-  test('upsert 写入默认字段，同 dedupe 只更新未进入 ready 的行', () async {
+  test('同一去重键维护重放不覆盖内容或续期', () async {
     await store.upsert(draft('a'), now: now);
     final created = (await store.findById('a'))!;
     expect(created.status, ProactiveInboxStatus.pending);
@@ -55,15 +56,13 @@ void main() {
     expect(created.expiresAt, now + 72 * hour);
     expect(created.quickReplies, ['继续', '稍后']);
 
-    await store.upsert(
-      draft('b', question: '换一个问题'),
-      now: now + 10,
-    );
+    await store.upsert(draft('b', question: '换一个问题'), now: now + 10);
     final refreshed = (await store.findByDedupeKey('dedupe'))!;
     expect(refreshed.id, 'a', reason: '同 dedupe 不能产生第二行');
-    expect(refreshed.question, '换一个问题');
-    expect(refreshed.updatedAt, now + 10);
+    expect(refreshed.question, '要继续吗？');
+    expect(refreshed.updatedAt, now);
     expect(refreshed.createdAt, now);
+    expect(refreshed.expiresAt, now + 72 * hour);
     expect(await store.list(), hasLength(1));
   });
 
@@ -139,7 +138,12 @@ void main() {
       store.dismiss('a', now: now + 1),
       throwsA(isA<ProactiveInboxInvalidTransition>()),
     );
-    await store.failGeneration('a', error: '超时', availableAt: now + 60, now: now + 2);
+    await store.failGeneration(
+      'a',
+      error: '超时',
+      availableAt: now + 60,
+      now: now + 2,
+    );
     final failed = (await store.findById('a'))!;
     expect(failed.status, ProactiveInboxStatus.failed);
     expect(failed.error, '超时');
@@ -151,10 +155,50 @@ void main() {
     expect((await store.findById('a'))!.error, isNull);
   });
 
+  test('按当前交互版本原子忽略，过期版本不能关闭新版请求', () async {
+    await store.upsert(draft('versioned'), now: now);
+    await store.claimNext(now: now);
+    await store.completeGeneration(
+      'versioned',
+      question: '是否继续？',
+      quickRepliesJson: '["今天处理"]',
+      draftPlanJson: null,
+      now: now + 1,
+    );
+    final current = (await store.findById('versioned'))!;
+    final version = proactiveInteractionRequest(current).version;
+
+    expect(
+      await store.dismissIfCurrent(current.id, 'old-version', now: now + 2),
+      isFalse,
+    );
+    expect(
+      (await store.findById(current.id))!.status,
+      ProactiveInboxStatus.ready,
+    );
+    expect(
+      await store.dismissIfCurrent(current.id, version, now: now + 3),
+      isTrue,
+    );
+    expect(
+      (await store.findById(current.id))!.status,
+      ProactiveInboxStatus.dismissed,
+    );
+    expect(
+      await store.dismissIfCurrent(current.id, version, now: now + 4),
+      isFalse,
+    );
+  });
+
   test('failed 重试回到 pending 且保留 attempts', () async {
     await store.upsert(draft('a'), now: now);
     await store.claimNext(now: now);
-    await store.failGeneration('a', error: '网络错误', availableAt: 0, now: now + 1);
+    await store.failGeneration(
+      'a',
+      error: '网络错误',
+      availableAt: 0,
+      now: now + 1,
+    );
     await store.retryFailed('a', now: now + 2);
     final retried = (await store.findById('a'))!;
     expect(retried.status, ProactiveInboxStatus.pending);
@@ -176,8 +220,14 @@ void main() {
   });
 
   test('到期与按任务/目标清理只影响非终态行', () async {
-    await store.upsert(draft('a', dedupe: 'a', expiresAt: now + 10), now: now);
-    await store.upsert(draft('b', dedupe: 'b', expiresAt: now + hour), now: now);
+    await store.upsert(
+      draft('a', dedupe: 'a', expiresAt: now + 10),
+      now: now,
+    );
+    await store.upsert(
+      draft('b', dedupe: 'b', expiresAt: now + hour),
+      now: now,
+    );
     final expired = await store.expireDue(now: now + 20);
     expect(expired, 1);
     expect((await store.findById('a'))!.status, ProactiveInboxStatus.expired);
@@ -231,8 +281,9 @@ void main() {
     await store.upsert(draft('b', dedupe: 'b'), now: now + 1);
     await store.claimNext(now: now + 2);
     expect(
-      (await store.list(statuses: {ProactiveInboxStatus.pending}))
-          .map((item) => item.id),
+      (await store.list(
+        statuses: {ProactiveInboxStatus.pending},
+      )).map((item) => item.id),
       ['b'],
     );
     expect(await store.list(statuses: const {}), isEmpty);
@@ -288,7 +339,7 @@ void main() {
     expect(await store.releaseGenerating('missing', now: now), 0);
   });
 
-  test('publishReady 直出 ready、幂等且不复活终态', () async {
+  test('publishReady 直出 ready、同去重键不覆盖且不复活终态', () async {
     final signal = draft('a', dedupe: 'k', kind: ProactiveInboxKind.recover);
     await store.publishReady(
       signal,
@@ -310,7 +361,8 @@ void main() {
     );
     final refreshed = (await store.findByDedupeKey('k'))!;
     expect(refreshed.id, 'a');
-    expect(refreshed.question, '换个问题');
+    expect(refreshed.question, '先补交材料吗？');
+    expect(refreshed.updatedAt, now);
     expect(await store.list(), hasLength(1));
 
     await store.consume('a', now: now + 6);
@@ -321,6 +373,20 @@ void main() {
       now: now + 7,
     );
     expect((await store.findById('a'))!.status, ProactiveInboxStatus.consumed);
+  });
+
+  test('排期阶段过时后可使已生成的旧卡片失效', () async {
+    final signal = draft('a', dedupe: 'k', kind: ProactiveInboxKind.recover);
+    await store.publishReady(
+      signal,
+      question: '今晚还安排得上吗？',
+      quickRepliesJson: '["继续","改期"]',
+      now: now,
+    );
+
+    await store.expireById('a', now: now + 1);
+
+    expect((await store.findById('a'))!.status, ProactiveInboxStatus.expired);
   });
 
   test('claimNext 先 recover 再 review 再 plan', () async {

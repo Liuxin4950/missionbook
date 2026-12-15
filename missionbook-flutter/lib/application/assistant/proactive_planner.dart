@@ -1,10 +1,90 @@
 import 'dart:convert';
 
+import 'package:timezone/timezone.dart' as tz;
+
 import '../../domain/entities/proactive_inbox.dart';
+import '../../domain/entities/mission_entities.dart';
+import '../../domain/rules/mission_misc_rules.dart';
 import '../goals/goal_service.dart';
 import '../missions/mission_service.dart';
 import 'assistant_planning_scope.dart';
 import 'assistant_ports.dart';
+
+enum FlexibleFollowUpStage { evening, morning }
+
+/// 主动跟进绑定当前排期版本与触发阶段，确保旧卡片不会代表新排期。
+class FlexibleFollowUpIdentity {
+  const FlexibleFollowUpIdentity({
+    required this.missionId,
+    required this.scheduleId,
+    required this.stage,
+  });
+
+  static const _prefix = 'flexible-follow-up:';
+
+  final String missionId;
+  final String scheduleId;
+  final FlexibleFollowUpStage stage;
+
+  static String dateKey(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+
+  String get id =>
+      '$_prefix${base64Url.encode(utf8.encode(jsonEncode([missionId, scheduleId, stage.name])))}';
+
+  static FlexibleFollowUpIdentity? fromItem(ProactiveInboxItem item) {
+    if (!item.id.startsWith(_prefix) ||
+        item.kind != ProactiveInboxKind.recover ||
+        item.dedupeKey != item.id) {
+      return null;
+    }
+    try {
+      final encoded = item.id.substring(_prefix.length);
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(encoded)));
+      if (decoded is! List ||
+          decoded.length != 3 ||
+          decoded[0] != item.missionId ||
+          decoded[1] is! String ||
+          decoded[2] is! String) {
+        return null;
+      }
+      return FlexibleFollowUpIdentity(
+        missionId: item.missionId,
+        scheduleId: decoded[1] as String,
+        stage: FlexibleFollowUpStage.values.byName(decoded[2] as String),
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  bool isCurrent(ScheduledMission detail, DateTime instant) {
+    if (detail.mission.id != missionId ||
+        detail.schedule.id != scheduleId ||
+        detail.phase != MissionPhase.notStarted ||
+        detail.mission.cancelledAt != null ||
+        detail.schedule.timePolicy != TimePolicy.flexible ||
+        detail.events.isNotEmpty) {
+      return false;
+    }
+    final local = tz.TZDateTime.from(
+      instant.toUtc(),
+      tz.getLocation(detail.schedule.timeZone),
+    );
+    final today = dateKey(local);
+    final minuteOfDay = local.hour * 60 + local.minute;
+    return switch (stage) {
+      FlexibleFollowUpStage.evening =>
+        detail.schedule.scheduledDate == today && minuteOfDay >= 20 * 60 + 30,
+      FlexibleFollowUpStage.morning =>
+        missionAttention(detail.phase, detail.schedule, instant.toUtc()) ==
+                MissionAttention.overdue &&
+            minuteOfDay >= 8 * 60,
+    };
+  }
+}
 
 /// 主动编排决策等级：
 /// - none：进度正常且未来排期充足，静默过期、零打扰
@@ -93,10 +173,15 @@ class ProactivePlanner {
     if (detail == null) {
       throw const ProactiveGenerationException('关联任务已删除，无法生成主动建议');
     }
+    final followUp = FlexibleFollowUpIdentity.fromItem(item);
+    final generatedAt = _clock().toUtc();
+    if (followUp != null && !followUp.isCurrent(detail, generatedAt)) {
+      return const ProactiveGenerationResult.noAction();
+    }
     final mission = await _unifiedReader.getMission(mission: item.missionId);
-    final times = detail.timesAt(_clock().toUtc());
+    final times = detail.timesAt(generatedAt);
     final endEvent = detail.endEvent;
-    final today = _today();
+    final today = _dateInZone(generatedAt, detail.schedule.timeZone);
     final horizonEnd = AssistantPlanningScope.addDays(
       today,
       13,
@@ -106,10 +191,16 @@ class ProactivePlanner {
       'today': today,
       'horizonEnd': horizonEnd,
       'kind': item.kind.name,
+      if (followUp != null) 'followUpStage': followUp.stage.name,
       'mission': mission,
       'phase': detail.phase.name,
+      'hasStartRecord': detail.hasStarted,
+      'hasEndRecord': endEvent != null,
+      'executionRecordCount': detail.events.length,
       'scheduledDate': detail.schedule.scheduledDate,
       'timeZone': detail.schedule.timeZone,
+      'scheduleChangeReason': detail.schedule.changeReason,
+      'scheduleChangedAt': detail.schedule.changedAt.toIso8601String(),
       'plannedDurationMinutes': detail.schedule.plannedDurationMinutes,
       'actualFocusMinutes': times.focus.inMinutes,
       'pausedMinutes': times.paused.inMinutes,
@@ -167,11 +258,22 @@ class ProactivePlanner {
       }
     }
     final raw = await _model(_prompt(item, facts), json: true);
-    return _parse(item, raw);
+    if (followUp != null) {
+      final current = await _missions.findDetail(missionId: item.missionId);
+      if (current == null || !followUp.isCurrent(current, _clock().toUtc())) {
+        return const ProactiveGenerationResult.noAction();
+      }
+    }
+    final result = _parse(item, raw);
+    if (followUp != null) {
+      return _safeFollowUpResult(result, followUp.stage);
+    }
+    return result;
   }
 
   String _prompt(ProactiveInboxItem item, Map<String, Object?> facts) {
     final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
+    final followUp = FlexibleFollowUpIdentity.fromItem(item);
     final header =
         '你是 MissionBook 自主任务规划器。核心原则：AI 主动替用户规划实现目标，最小化提问，'
         '充分利用自身领域知识库、userProfile（历史日均专注容量/耗时偏差/五层记忆）、'
@@ -191,6 +293,22 @@ class ProactivePlanner {
         '"goalNodeId":"可选所属节点ID",'
         '"reason":"仅 SKIP 可选：如已被本次提交内容覆盖"'
         '}]}；CREATE 必须填正整数 plannedMinutes（结合 durationBiasRatio 估算）；items 1–$_maxDraftItems 项。';
+
+    if (item.kind == ProactiveInboxKind.recover && followUp != null) {
+      final phaseLabel = followUp.stage == FlexibleFollowUpStage.evening
+          ? '今天原定任务的晚间确认'
+          : '跨日后的任务恢复';
+      return '$header\n场景：$phaseLabel。排期已到或已过，但没有 START 和 END 记录。'
+          '无开始记录不代表任务未完成，不得声称用户没有做，也不得推断任务已完成。\n'
+          '输出要求：\n'
+          '1. 键只能是 decision、question、quickReplies，禁止 draftPlan。\n'
+          '2. 必须用简短问题核实任务是否实际完成；未完成时再询问是否改期或遇到卡点。\n'
+          '3. 快捷选项必须包含“已完成，补记记录”和“尚未完成，重新安排”，'
+          '可再提供一个说明卡点的选项。\n'
+          '4. 若当前排期带有 changeReason，只能把它作为最近一次变更原因，'
+          '不能据此推断延期次数；避免重复给出相同顺延建议。\n'
+          '5. 只有执行事实明确时才能静默；不能用缺少 START/END 作为静默理由。';
+    }
 
     return switch (item.kind) {
       ProactiveInboxKind.review =>
@@ -266,7 +384,9 @@ class ProactivePlanner {
     final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
     final draftAllowed =
         item.kind == ProactiveInboxKind.plan ||
-        (item.kind == ProactiveInboxKind.recover && hasGoal);
+        (item.kind == ProactiveInboxKind.recover &&
+            hasGoal &&
+            FlexibleFollowUpIdentity.fromItem(item) == null);
 
     if (explicitDecision == ProactiveDecision.none) {
       if (rawDraft != null) {
@@ -415,5 +535,36 @@ class ProactivePlanner {
     draft['items'] = normalizedItems;
   }
 
-  String _today() => _clock().toIso8601String().substring(0, 10);
+  ProactiveGenerationResult _unknownCompletionQuestion(
+    FlexibleFollowUpStage stage,
+  ) => ProactiveGenerationResult(
+    question: stage == FlexibleFollowUpStage.evening
+        ? '这项任务原定今天完成，但我没有开始或完成记录。你今天已经做完了吗？'
+        : '这项任务原定日期已过，但我没有开始或完成记录。你已经完成了吗，还是需要重新安排？',
+    quickReplies: const ['已完成，补记记录', '尚未完成，重新安排', '说明遇到的卡点'],
+    decision: ProactiveDecision.microQuestion,
+  );
+
+  ProactiveGenerationResult _safeFollowUpResult(
+    ProactiveGenerationResult modelResult,
+    FlexibleFollowUpStage stage,
+  ) {
+    final fallback = _unknownCompletionQuestion(stage);
+    if (modelResult.isNoAction) return fallback;
+    final replies = <String>['已完成，补记记录', '尚未完成，重新安排'];
+    for (final reply in modelResult.quickReplies) {
+      if (replies.length == _maxQuickReplies) break;
+      if (!replies.contains(reply)) replies.add(reply);
+    }
+    return ProactiveGenerationResult(
+      question: fallback.question,
+      quickReplies: List.unmodifiable(replies),
+      decision: ProactiveDecision.microQuestion,
+    );
+  }
 }
+
+String _dateInZone(DateTime instant, String timeZone) =>
+    FlexibleFollowUpIdentity.dateKey(
+      tz.TZDateTime.from(instant.toUtc(), tz.getLocation(timeZone)),
+    );

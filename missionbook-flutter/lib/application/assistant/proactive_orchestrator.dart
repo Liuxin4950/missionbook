@@ -86,6 +86,7 @@ class ProactiveOrchestrator {
   Future<void>? _active;
   bool _started = false;
   final _pending = <Future<void>>{};
+  final _autoApplyingIds = <String>{};
   Future<void>? _closing;
 
   // 关闭时一并等完启动、定时维护和外部信号，避免恢复后旧工作区再写入。
@@ -116,7 +117,17 @@ class ProactiveOrchestrator {
       _maintenanceInterval,
       (_) => unawaited(_track(_maintain())),
     );
-    unawaited(kick());
+    await _maintain();
+    if (!_disposed) unawaited(kick());
+  }
+
+  /// 应用回到前台时立即重读任务事实，不等待下一次维护定时器。
+  Future<void> onForegroundResumed() => _track(_resumeAndReconcile());
+
+  Future<void> _resumeAndReconcile() async {
+    if (!_started || _disposed) return;
+    await _maintain();
+    if (!_disposed) await kick();
   }
 
   /// 评价发布后按 `missionId:analysisVersion` 幂等入箱。
@@ -291,6 +302,8 @@ class ProactiveOrchestrator {
         await _safeRelease(item.id, _now());
         return;
       }
+      now = _now();
+      if (!await _isCurrentGeneration(item, now: now)) return;
       if (result.isNoAction) {
         await _store.expireById(item.id, now: now);
         return;
@@ -298,15 +311,27 @@ class ProactiveOrchestrator {
       var question = result.question;
       var quickReplies = result.quickReplies;
       var draftPlanJson = result.draftPlanJson;
+      var appliedReceipt = false;
       if (result.decision == ProactiveDecision.directPlan &&
           draftPlanJson != null &&
           _tryAutoApply != null) {
-        final receipt = await _tryAutoApply(item, draftPlanJson);
+        _autoApplyingIds.add(item.id);
+        final Map<String, Object?>? receipt;
+        try {
+          receipt = await _tryAutoApply(item, draftPlanJson);
+        } finally {
+          _autoApplyingIds.remove(item.id);
+        }
         if (receipt != null) {
+          appliedReceipt = true;
           question = '已自动调整后续排期：$question';
           quickReplies = const ['撤销本次调整'];
           draftPlanJson = jsonEncode(receipt);
         }
+      }
+      now = _now();
+      if (!appliedReceipt && !await _isCurrentGeneration(item, now: now)) {
+        return;
       }
       await _store.completeGeneration(
         item.id,
@@ -321,6 +346,8 @@ class ProactiveOrchestrator {
       await _safeRelease(item.id, now);
     } catch (error) {
       now = _now();
+      final current = await _store.findById(item.id);
+      if (current?.status != ProactiveInboxStatus.generating) return;
       final attempts = item.attempts;
       final index = (attempts - 1).clamp(0, _backoff.length - 1);
       await _safeFail(
@@ -363,7 +390,10 @@ class ProactiveOrchestrator {
     if (_disposed) return;
     try {
       final now = _now();
+      final instant = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
       await _store.expireDue(now: now);
+      final followUps = await _findFlexibleFollowUps(instant);
+      if (_disposed) return;
       // 执行中的任务由事实驱动受阻信号；去重键保证重复对账不重复入箱。
       final active = await _missions.reader.findActive();
       if (_disposed) return;
@@ -372,20 +402,30 @@ class ProactiveOrchestrator {
         if (_disposed) return;
       }
       final items = await _store.list(statuses: _activeStatuses);
-      if (_disposed || items.isEmpty) return;
-      final missionExists = {
-        for (final detail in active) detail.mission.id: true,
+      if (_disposed) return;
+      final detailByMission = <String, ScheduledMission>{
+        for (final detail in active) detail.mission.id: detail,
       };
+      for (final candidate in followUps.values) {
+        detailByMission[candidate.detail.mission.id] = candidate.detail;
+      }
       final goalExists = <String, bool>{};
       for (final item in items) {
-        var exists = missionExists[item.missionId];
-        if (exists == null) {
-          exists =
-              await _missions.findDetail(missionId: item.missionId) != null;
-          missionExists[item.missionId] = exists;
+        var detail = detailByMission[item.missionId];
+        detail ??= await _missions.findDetail(missionId: item.missionId);
+        if (detail == null) {
+          if (!_hasUndoReceipt(item)) {
+            await _store.expireById(item.id, now: now);
+          }
+          continue;
         }
-        if (!exists) {
-          await _store.expireForMission(item.missionId, now: now);
+        detailByMission[item.missionId] = detail;
+        final followUp = FlexibleFollowUpIdentity.fromItem(item);
+        if (followUp != null &&
+            !_autoApplyingIds.contains(item.id) &&
+            !_hasUndoReceipt(item) &&
+            !followUp.isCurrent(detail, instant)) {
+          await _store.expireById(item.id, now: now);
           continue;
         }
         final goalId = item.goalId;
@@ -396,10 +436,26 @@ class ProactiveOrchestrator {
           goalExists[goalId] = goalAlive;
         }
         if (!goalAlive) {
-          await _store.expireForGoal(goalId, now: now);
+          if (!_hasUndoReceipt(item)) {
+            await _store.expireById(item.id, now: now);
+          }
         }
       }
       if (_disposed) return;
+      for (final candidate in followUps.values) {
+        final detail = candidate.detail;
+        await _store.upsert(
+          ProactiveInboxDraft(
+            id: candidate.identity.id,
+            kind: ProactiveInboxKind.recover,
+            missionId: detail.mission.id,
+            goalId: detail.mission.goalId,
+            analysisVersion: detail.schedule.revisionNumber,
+            dedupeKey: candidate.identity.id,
+          ),
+          now: now,
+        );
+      }
       final retryable = items.where(
         (item) =>
             item.status == ProactiveInboxStatus.failed &&
@@ -420,6 +476,100 @@ class ProactiveOrchestrator {
       // 维护失败不影响后续计时器轮次。
     }
   }
+
+  Future<bool> _isCurrentGeneration(
+    ProactiveInboxItem item, {
+    required int now,
+  }) async {
+    final current = await _store.findById(item.id);
+    if (current?.status != ProactiveInboxStatus.generating) return false;
+    final followUp = FlexibleFollowUpIdentity.fromItem(item);
+    if (followUp == null) return true;
+    final detail = await _missions.findDetail(missionId: item.missionId);
+    final instant = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+    if (detail != null && followUp.isCurrent(detail, instant)) return true;
+    await _store.expireById(item.id, now: now);
+    return false;
+  }
+
+  bool _hasUndoReceipt(ProactiveInboxItem item) =>
+      item.draftPlanJson != null &&
+      item.question?.startsWith('已自动调整后续排期：') == true &&
+      item.quickReplies.length == 1 &&
+      item.quickReplies.single == '撤销本次调整';
+
+  Future<Map<String, _FlexibleFollowUpCandidate>> _findFlexibleFollowUps(
+    DateTime instant,
+  ) async {
+    final byIdentity = <String, _FlexibleFollowUpCandidate>{};
+    final byMission = <String, ScheduledMission>{};
+    for (final date in _utcDateNeighborhood(instant)) {
+      final scheduled = await _missions.findScheduledOn(scheduledDate: date);
+      for (final detail in scheduled) {
+        if (detail.schedule.timePolicy != TimePolicy.flexible) continue;
+        final identity = FlexibleFollowUpIdentity(
+          missionId: detail.mission.id,
+          scheduleId: detail.schedule.id,
+          stage: FlexibleFollowUpStage.evening,
+        );
+        if (!identity.isCurrent(detail, instant)) continue;
+        byIdentity[identity.id] = _FlexibleFollowUpCandidate(
+          identity: identity,
+          detail: detail,
+        );
+        byMission[detail.mission.id] = detail;
+      }
+    }
+
+    var offset = 0;
+    while (true) {
+      final page = await _missions.findOverdueFlexible(
+        limit: 100,
+        offset: offset,
+      );
+      for (final detail in page.items) {
+        final identity = FlexibleFollowUpIdentity(
+          missionId: detail.mission.id,
+          scheduleId: detail.schedule.id,
+          stage: FlexibleFollowUpStage.morning,
+        );
+        if (!identity.isCurrent(detail, instant)) continue;
+        byIdentity[identity.id] = _FlexibleFollowUpCandidate(
+          identity: identity,
+          detail: detail,
+        );
+        byMission[detail.mission.id] = detail;
+      }
+      final nextOffset = page.nextOffset;
+      if (nextOffset == null || nextOffset <= offset) break;
+      offset = nextOffset;
+    }
+
+    final existing = await _store.list(statuses: _activeStatuses);
+    for (final item in existing) {
+      final identity = FlexibleFollowUpIdentity.fromItem(item);
+      if (identity == null || _autoApplyingIds.contains(item.id)) continue;
+      final detail =
+          byMission[item.missionId] ??
+          await _missions.findDetail(missionId: item.missionId);
+      if (_hasUndoReceipt(item) ||
+          (detail != null && identity.isCurrent(detail, instant))) {
+        continue;
+      }
+      await _store.expireById(item.id, now: instant.millisecondsSinceEpoch);
+    }
+    return byIdentity;
+  }
+
+  List<String> _utcDateNeighborhood(DateTime instant) {
+    final date = DateTime.utc(instant.year, instant.month, instant.day);
+    return [
+      for (var dayOffset = -1; dayOffset <= 1; dayOffset++)
+        _formatDate(date.add(Duration(days: dayOffset))),
+    ];
+  }
+
+  String _formatDate(DateTime date) => FlexibleFollowUpIdentity.dateKey(date);
 
   void _scheduleReconcile() {
     if (_disposed) return;
@@ -481,4 +631,14 @@ class ProactiveOrchestrator {
     return pausedAt != null &&
         _clock().difference(pausedAt) > const Duration(minutes: 15);
   }
+}
+
+class _FlexibleFollowUpCandidate {
+  const _FlexibleFollowUpCandidate({
+    required this.identity,
+    required this.detail,
+  });
+
+  final FlexibleFollowUpIdentity identity;
+  final ScheduledMission detail;
 }

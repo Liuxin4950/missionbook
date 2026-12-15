@@ -919,6 +919,7 @@ class _AssistantSessions {
     _memoryWarning = null;
     _lastMemoryInjection = const [];
     _controller._operations.clear();
+    _controller._interactions.sync(null);
     _controller._publishActivity(AssistantController._idleActivity);
     if (session != null) {
       await session.close();
@@ -961,6 +962,7 @@ class _AssistantSessions {
         }
         _attemptCount = attempts.length;
         _controller._operationCoordinator.appendMessages(session, added);
+        _controller._interactions.sync(session);
         _controller._outputRevision++;
         if (session.modelRequestRunning) {
           // 首条消息和首批增量可能合并送达，列表构建前要知道哪一轮正在输出。

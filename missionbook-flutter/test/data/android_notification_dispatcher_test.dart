@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/notifications/android_notification_dispatcher.dart';
+import 'package:mission_book/domain/entities/interaction_entities.dart';
 import 'package:mission_book/domain/notifications/notification_models.dart';
 
 void main() {
@@ -141,6 +144,40 @@ void main() {
     expect(android['usesChronometer'], isFalse);
     expect(android['actions'], isEmpty);
     expect((calls.last.arguments as Map)['stopped'], isTrue);
+  });
+
+  test('主动通知动作按 option ID 路由并携带请求版本，不序列化选项正文', () async {
+    const notice = ProactiveNotification(
+      inboxId: 'inbox-plan',
+      kind: ProactiveNotificationKind.plan,
+      title: '计划建议',
+      body: '有一个待处理的任务建议，点击查看',
+      notificationId: 0x50000003,
+      requestId: 'proactive:inbox-plan',
+      requestVersion: 'plan-version-1',
+      options: [
+        InteractionOption(id: 'opt-1', label: '改到周末'),
+        InteractionOption(id: 'opt-2', label: '先保持不变'),
+        InteractionOption(id: 'apply', label: '一键应用'),
+      ],
+      canApplyPlan: true,
+    );
+
+    await dispatcher.proactivePort.show(notice);
+
+    final sent = calls.single.arguments as Map;
+    final android = sent['platformSpecifics'] as Map;
+    final actions = android['actions'] as List;
+    expect(actions.map((action) => (action as Map)['id']), [
+      'proactive_answer_apply',
+      'proactive_answer_opt-1',
+      'proactive_answer_opt-2',
+    ]);
+    final payload = sent['payload'] as String;
+    final decoded = jsonDecode(payload) as Map<String, Object?>;
+    expect(decoded['proactiveRequestId'], 'proactive:inbox-plan');
+    expect(decoded['proactiveRequestVersion'], 'plan-version-1');
+    expect(payload, isNot(contains('改到周末')));
   });
 
   test('外观失效通道失败仍撤销系统通知，不阻断后续对账', () async {

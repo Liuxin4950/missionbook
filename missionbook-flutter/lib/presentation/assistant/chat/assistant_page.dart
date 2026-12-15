@@ -17,6 +17,7 @@ import '../../attachments/photo_capture_panel.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../domain/entities/proactive_inbox.dart';
+import '../../../domain/rules/interaction_rules.dart';
 
 import '../../../application/platform/platform_ports.dart';
 import '../../../core/layout/app_layout.dart';

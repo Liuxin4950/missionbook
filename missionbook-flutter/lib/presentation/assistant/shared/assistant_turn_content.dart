@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../domain/rules/interaction_rules.dart';
 import '../operations/assistant_operation_card.dart';
+import 'assistant_interaction_card.dart';
 import 'assistant_markdown.dart';
 import 'assistant_thinking.dart';
 import 'assistant_display_widgets.dart';
@@ -206,17 +208,27 @@ class AssistantTurnContent extends StatelessWidget {
                     ),
                   ),
           );
-        } else if (block is TextBlock && block.text.trim().isNotEmpty) {
+        } else if (block is TextBlock) {
+          final displayText = stripInteractionBlocks(
+            block.text,
+            hostAuthored:
+                message.provider == 'mission_book' &&
+                message.model == 'proactive',
+          );
+          if (displayText.trim().isEmpty) continue;
+          final blockForRender = displayText == block.text
+              ? block
+              : TextBlock(text: displayText);
           if (!section.process &&
               splitReplies &&
-              block.text.length >= 4000 &&
+              blockForRender.text.length >= 4000 &&
               replyBuilder != null) {
-            final slices = AssistantMarkdown.slices(block.text);
+            final slices = AssistantMarkdown.slices(blockForRender.text);
             for (var index = 0; index < slices.length; index++) {
               content.add(
                 replyBuilder!(
                   message,
-                  block,
+                  blockForRender,
                   '$blockKey:slice:$index',
                   streaming,
                   slices[index],
@@ -230,13 +242,13 @@ class AssistantTurnContent extends StatelessWidget {
               section.process
                   ? AssistantMarkdown(
                       key: ValueKey(blockKey),
-                      text: block.text,
+                      text: blockForRender.text,
                       compact: true,
                       streaming: streaming,
                     )
                   : replyBuilder?.call(
                           message,
-                          block,
+                          blockForRender,
                           blockKey,
                           streaming,
                           null,
@@ -245,7 +257,7 @@ class AssistantTurnContent extends StatelessWidget {
                         ) ??
                         AssistantMarkdown(
                           key: ValueKey(blockKey),
-                          text: block.text,
+                          text: blockForRender.text,
                           streaming: streaming,
                         ),
             );
@@ -307,6 +319,18 @@ class AssistantTurnContent extends StatelessWidget {
         );
       } else {
         children.addAll(content);
+      }
+    }
+    if (!streaming &&
+        message.provider != 'streaming' &&
+        message.provider != 'interrupted') {
+      for (final view in controller.interactionsFor(message)) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+            child: AssistantInteractionCard(controller: controller, view: view),
+          ),
+        );
       }
     }
     if (interrupted != null) {

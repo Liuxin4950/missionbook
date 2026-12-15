@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../../../application/errors/user_error_message.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
+import '../../../domain/entities/interaction_entities.dart';
+import '../../../domain/rules/interaction_rules.dart';
 import '../../../application/assistant/assistant_planning_scope.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/assistant_speech.dart';
@@ -148,12 +150,37 @@ Future<void> openProactiveInboxUi(
   if (scope == null) {
     return;
   }
+  if (quickReply != null) {
+    final item = scope.controller.proactiveInboxItems
+        .where((item) => item.id == inboxId)
+        .firstOrNull;
+    final request = item == null ? null : proactiveInteractionRequest(item);
+    final option = request?.options
+        .where((option) => option.label == quickReply.trim())
+        .firstOrNull;
+    if (request != null && option != null) {
+      final answerResult = await scope.controller.submitInteractionOption(
+        request,
+        optionIds: [option.id],
+      );
+      if (!context.mounted) return;
+      if (answerResult.message != null) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(answerResult.message!)));
+      }
+      if (answerResult.isSuccess) {
+        if (option.id != 'undo' && option.id != 'dismiss') {
+          await showAssistantConversation(context);
+        }
+        return;
+      }
+      if (answerResult.status == InteractionResultStatus.retryable) return;
+    }
+  }
   final ProactiveOpenResult result;
   try {
-    result = await scope.controller.openProactiveInbox(
-      inboxId,
-      quickReply: quickReply,
-    );
+    result = await scope.controller.openProactiveInbox(inboxId);
   } catch (error) {
     if (!context.mounted) {
       return;
@@ -173,9 +200,6 @@ Future<void> openProactiveInboxUi(
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
-  }
-  if (quickReply?.trim() == '撤销本次调整') {
-    return;
   }
   if (result.status == ProactiveOpenStatus.opened) {
     await showAssistantConversation(context);

@@ -98,12 +98,35 @@ class ControlledQueryRepository
   final dates = <String>[];
   final requests = <Completer<List<ScheduledMission>>>[];
 
+  OverdueMissionSummary overdueSummary = const OverdueMissionSummary(
+    total: 0,
+  );
+  final overdueSummaries = <Completer<OverdueMissionSummary>>[];
+  final overduePages = <Completer<OverdueMissionPage>>[];
+  final overdueCalls = <({int limit, int offset})>[];
+
   @override
   Future<List<ScheduledMission>> findScheduledOn(String scheduledDate) {
     dates.add(scheduledDate);
     final request = Completer<List<ScheduledMission>>();
     requests.add(request);
     return request.future;
+  }
+
+  @override
+  Future<OverdueMissionSummary> findOverdueSummary({
+    required DateTime now,
+  }) async => overdueSummary;
+
+  @override
+  Future<OverdueMissionPage> findOverdueFlexible({
+    required DateTime now,
+    int limit = 30,
+    int offset = 0,
+  }) async {
+    overdueCalls.add((limit: limit, offset: offset));
+    final items = <MissionDetail>[];
+    return OverdueMissionPage(items: items, total: 0, offset: offset);
   }
 
   @override

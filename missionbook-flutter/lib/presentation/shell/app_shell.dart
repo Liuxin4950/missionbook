@@ -17,6 +17,7 @@ import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/mission_entities.dart';
+import '../../domain/entities/interaction_entities.dart';
 import '../assistant/entry/assistant_launcher.dart';
 import '../assistant/entry/assistant_scope.dart';
 import '../assistant/settings/assistant_settings_page.dart';
@@ -142,54 +143,55 @@ class _AppShellState extends State<AppShell> {
     if (!mounted || assistant == null) return;
     var inboxId = raw;
     var actionId = '';
-    var quickReplies = const <String>[];
     if (raw.startsWith('{')) {
       try {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
           inboxId = decoded['inboxId'] as String? ?? raw;
           actionId = decoded['actionId'] as String? ?? '';
-          if (decoded['quickReplies'] is List) {
-            quickReplies = [
-              for (final r in decoded['quickReplies'] as List)
-                if (r is String) r,
-            ];
-          }
         }
       } catch (_) {
         // 非 JSON 载荷按纯 inboxId 处理。
       }
     }
-    if (actionId == 'proactive_apply') {
-      final result = await assistant.applyProactivePlanInPlace(inboxId);
-      if (mounted && result.message != null) {
-        _message(result.message!);
-      }
-      return;
-    }
-    if (actionId == 'proactive_undo') {
-      final msg = await assistant.undoProactiveAutoApply(inboxId);
-      if (mounted) {
-        _message(msg);
-      }
-      return;
-    }
-    if (actionId == 'proactive_dismiss') {
-      await assistant.dismissProactiveInbox(inboxId);
-      return;
-    }
-    if (actionId.startsWith('proactive_reply_')) {
-      final index = int.tryParse(actionId.substring('proactive_reply_'.length));
-      if (index != null && index >= 0 && index < quickReplies.length) {
-        await openProactiveInboxUi(
-          context,
-          inboxId,
-          quickReply: quickReplies[index],
-        );
+
+    final answer = _proactiveAnswer(inboxId, actionId);
+    if (answer != null) {
+      final result = await assistant.submitInteraction(answer);
+      if (!mounted) return;
+      if (result.isSuccess) {
+        if (result.message != null) _message(result.message!);
         return;
       }
+      if (result.message != null) _message(result.message!);
     }
     await openProactiveInboxUi(context, inboxId);
+  }
+
+  InteractionAnswer? _proactiveAnswer(String inboxId, String rawAction) {
+    if (rawAction.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(rawAction);
+      if (decoded is! Map || decoded['type'] != 'answer') return null;
+      final requestId = decoded['requestId'];
+      final version = decoded['version'];
+      final optionId = decoded['optionId'];
+      if (requestId != 'proactive:$inboxId' ||
+          version is! String ||
+          version.isEmpty ||
+          optionId is! String ||
+          !RegExp(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$').hasMatch(optionId)) {
+        return null;
+      }
+      return InteractionAnswer(
+        requestId: 'proactive:$inboxId',
+        version: version,
+        optionIds: [optionId],
+      );
+    } on Object {
+      // 旧版或损坏的通知动作只打开当前真实请求，不按旧下标执行。
+      return null;
+    }
   }
 
   Future<void> _consumePendingAssistantOpen() => _platformRead(() async {

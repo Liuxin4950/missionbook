@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../entities/interaction_entities.dart';
+
 /// 主动助手系统通知的来源类型；与待办 kind 一一对应。
 enum ProactiveNotificationKind { review, recover, plan }
 
@@ -12,18 +14,21 @@ class ProactiveNotification {
     required this.title,
     required this.body,
     required this.notificationId,
+    this.requestId,
+    this.requestVersion,
     this.missionId,
     this.goalId,
-    this.quickReplies = const [],
+    this.options = const [],
     this.canApplyPlan = false,
     this.autoApplied = false,
   });
 
   final String inboxId, title, body;
+  final String? requestId, requestVersion;
   final ProactiveNotificationKind kind;
   final int notificationId;
   final String? missionId, goalId;
-  final List<String> quickReplies;
+  final List<InteractionOption> options;
   final bool canApplyPlan;
   final bool autoApplied;
 
@@ -34,10 +39,12 @@ class ProactiveNotification {
   String toPayload() => jsonEncode({
     'proactiveInboxId': inboxId,
     'proactiveKind': kind.name,
+    if (requestId != null && requestVersion != null) ...{
+      'proactiveRequestId': requestId,
+      'proactiveRequestVersion': requestVersion,
+    },
     if (missionId != null) 'proactiveMissionId': missionId,
     if (goalId != null) 'proactiveGoalId': goalId,
-    if (quickReplies.isNotEmpty)
-      'proactiveQuickReplies': quickReplies.take(3).toList(),
     if (canApplyPlan) 'proactiveCanApply': true,
     if (autoApplied) 'proactiveAutoApplied': true,
   });
@@ -49,27 +56,28 @@ class ProactiveNotification {
       if (decoded is! Map<String, dynamic>) return null;
       final inboxId = decoded['proactiveInboxId'];
       if (inboxId is! String || inboxId.isEmpty) return null;
-      final kind =
-          ProactiveNotificationKind.values.asNameMap()[decoded['proactiveKind']];
+      final kind = ProactiveNotificationKind.values
+          .asNameMap()[decoded['proactiveKind']];
       if (kind == null) return null;
       final missionId = decoded['proactiveMissionId'];
       final goalId = decoded['proactiveGoalId'];
-      final rawReplies = decoded['proactiveQuickReplies'];
-      final replies = rawReplies is List
-          ? [
-              for (final item in rawReplies.take(3))
-                if (item is String && item.trim().isNotEmpty) item.trim(),
-            ]
-          : const <String>[];
+      final requestId = decoded['proactiveRequestId'];
+      final requestVersion = decoded['proactiveRequestVersion'];
       return ProactiveNotification(
         inboxId: inboxId,
         kind: kind,
         title: '',
         body: '',
         notificationId: notificationIdFor(inboxId),
+        requestId: requestId is String && requestId.isNotEmpty
+            ? requestId
+            : null,
+        requestVersion: requestVersion is String && requestVersion.isNotEmpty
+            ? requestVersion
+            : null,
         missionId: missionId is String ? missionId : null,
         goalId: goalId is String ? goalId : null,
-        quickReplies: List.unmodifiable(replies),
+        options: const [],
         canApplyPlan: decoded['proactiveCanApply'] == true,
         autoApplied: decoded['proactiveAutoApplied'] == true,
       );

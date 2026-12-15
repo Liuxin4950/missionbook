@@ -7,6 +7,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [调度与执行事务](调度与执行事务.md) | 任务调度规则、阶段状态机与派生、执行/报告事务边界、失败恢复 |
+| [跨日待安排任务](跨日待安排任务.md) | 逾期自选任务只读查询、今天页入口与主动跟进边界 |
 | [记录独立维护与材料快照](记录独立维护与材料快照.md) | 记录独立维护机制、材料快照的生成/绑定/引用与清理 |
 
 ## 模块职责
@@ -30,7 +31,7 @@
 | [rules/mission_misc_rules.dart](../../../missionbook-flutter/lib/domain/rules/mission_misc_rules.dart) | 创建/排期校验、计划冲突、`missionAttention`、`fixedTimeSlotEnd`、补记资格 |
 | [rules/mission_history_summary_rules.dart](../../../missionbook-flutter/lib/domain/rules/mission_history_summary_rules.dart) | 有效报告、完成日期、累计统计与活跃周汇总 |
 | [rules/record_rules.dart](../../../missionbook-flutter/lib/domain/rules/record_rules.dart) | 内容字段校验、材料要求校验、节点状态与目标进度 |
-| [repositories/repositories.dart](../../../missionbook-flutter/lib/domain/repositories/repositories.dart) | `MissionRepository`、`MissionEvidenceRepository` 两项契约。记录只依赖材料能力，任务服务在编译期获得完整能力 |
+| [repositories/repositories.dart](../../../missionbook-flutter/lib/domain/repositories/repositories.dart) | `MissionRepository`、`MissionEvidenceRepository` 两项契约，含 `MissionReader.findOverdueSummary` / `findOverdueFlexible` 批量逾期读取。记录只依赖材料能力，任务服务在编译期获得完整能力 |
 
 **应用层（`lib/application/`）**
 
@@ -81,7 +82,9 @@ MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, sc
 
 归属选择联查活跃目标和节点，批量装配已有任务时按页查询缺少的目标，保留已归档路径。助手按页批量读取详情与最新分析，复盘只查有 END 的任务分析，按 END 的实报结果区分已完成和未完成。
 
-今天页把已加载日期、分组与跨日待补材料一起替换。新请求使旧结果失效，切换日期期间旧卡片不可操作。历史分页统一处理刷新与追加，失败保留上次成功的数据。详情和列表按任务阶段决定是否进入执行页。
+今天页把已加载日期、分组与跨日待补材料一起替换。新请求使旧结果失效，切换日期期间旧卡片不可操作。历史分页统一处理刷新与追加，失败保留上次成功的数据。逾期「待重新安排」摘要有界读取，展开才分页载入任务条目。详情和列表按任务阶段决定是否进入执行页。
+
+逾期自选任务仍是原任务，只通过 `MissionAttention.overdue` 派生并由仓储按当前排期批量查询；今天页独立显示，按需分页，不计入今天负荷。编辑、补做和补记复用任务现有入口。无模型时依旧可处理。
 
 批量维护按任务编号排序，每 200 个编号分表读取快照，表内按行编号排序。执行时在写锁内重算指纹，撤销归档直接采用本次复核快照。
 

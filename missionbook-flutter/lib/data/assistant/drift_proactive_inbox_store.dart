@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 
 import '../../application/assistant/assistant_ports.dart';
 import '../../domain/entities/proactive_inbox.dart';
+import '../../domain/rules/interaction_rules.dart';
 import '../local/app_database.dart';
 import '../local/database_schema_helpers.dart';
 
@@ -38,35 +39,29 @@ class DriftProactiveInboxStore implements ProactiveInboxStore {
   Future<void> upsert(ProactiveInboxDraft draft, {required int now}) async {
     _validateDraft(draft);
     final expiresAt = draft.expiresAt ?? now + _defaultLifetimeMs;
-    await db.customStatement(
+    final inserted = await db.customUpdate(
       'INSERT INTO $proactiveInboxTableName '
       '(id, kind, mission_id, goal_id, analysis_version, dedupe_key, status, '
       'question, quick_replies_json, draft_plan_json, error, attempts, '
       'available_at, created_at, updated_at, expires_at, consumed_at) '
       "VALUES (?,?,?,?,?,?,'pending',?,?,?,NULL,0,0,?,?,?,NULL) "
-      'ON CONFLICT(dedupe_key) DO UPDATE SET '
-      'question=excluded.question, '
-      'quick_replies_json=excluded.quick_replies_json, '
-      'draft_plan_json=excluded.draft_plan_json, '
-      'updated_at=excluded.updated_at, '
-      'expires_at=COALESCE(excluded.expires_at, $proactiveInboxTableName.expires_at) '
-      "WHERE $proactiveInboxTableName.status IN ('pending','generating','failed')",
-      [
-        draft.id,
-        draft.kind.name,
-        draft.missionId,
-        draft.goalId,
-        draft.analysisVersion,
-        draft.dedupeKey,
-        draft.question,
-        draft.quickRepliesJson,
-        draft.draftPlanJson,
-        now,
-        now,
-        expiresAt,
+      'ON CONFLICT(dedupe_key) DO NOTHING',
+      variables: [
+        Variable.withString(draft.id),
+        Variable.withString(draft.kind.name),
+        Variable.withString(draft.missionId),
+        Variable<String>(draft.goalId),
+        Variable.withInt(draft.analysisVersion),
+        Variable.withString(draft.dedupeKey),
+        Variable<String>(draft.question),
+        Variable<String>(draft.quickRepliesJson),
+        Variable<String>(draft.draftPlanJson),
+        Variable.withInt(now),
+        Variable.withInt(now),
+        Variable.withInt(expiresAt),
       ],
     );
-    _notify();
+    if (inserted > 0) _notify();
   }
 
   @override
@@ -80,38 +75,28 @@ class DriftProactiveInboxStore implements ProactiveInboxStore {
     _validateText(question, 'question');
     _validateQuickRepliesJson(quickRepliesJson);
     final expiresAt = draft.expiresAt ?? now + _defaultLifetimeMs;
-    await db.customStatement(
+    final inserted = await db.customUpdate(
       'INSERT INTO $proactiveInboxTableName '
       '(id, kind, mission_id, goal_id, analysis_version, dedupe_key, status, '
       'question, quick_replies_json, draft_plan_json, error, attempts, '
       'available_at, created_at, updated_at, expires_at, consumed_at) '
       "VALUES (?,?,?,?,?,?,'ready',?,?,NULL,NULL,0,0,?,?,?,NULL) "
-      'ON CONFLICT(dedupe_key) DO UPDATE SET '
-      'question=excluded.question, '
-      'quick_replies_json=excluded.quick_replies_json, '
-      "status='ready', "
-      'draft_plan_json=NULL, '
-      'error=NULL, '
-      'available_at=0, '
-      'updated_at=excluded.updated_at, '
-      'expires_at=COALESCE(excluded.expires_at, $proactiveInboxTableName.expires_at) '
-      "WHERE $proactiveInboxTableName.status NOT IN "
-      "('consumed','dismissed','expired')",
-      [
-        draft.id,
-        draft.kind.name,
-        draft.missionId,
-        draft.goalId,
-        draft.analysisVersion,
-        draft.dedupeKey,
-        question,
-        quickRepliesJson,
-        now,
-        now,
-        expiresAt,
+      'ON CONFLICT(dedupe_key) DO NOTHING',
+      variables: [
+        Variable.withString(draft.id),
+        Variable.withString(draft.kind.name),
+        Variable.withString(draft.missionId),
+        Variable<String>(draft.goalId),
+        Variable.withInt(draft.analysisVersion),
+        Variable.withString(draft.dedupeKey),
+        Variable.withString(question),
+        Variable.withString(quickRepliesJson),
+        Variable.withInt(now),
+        Variable.withInt(now),
+        Variable.withInt(expiresAt),
       ],
     );
-    _notify();
+    if (inserted > 0) _notify();
   }
 
   @override
@@ -200,10 +185,7 @@ class DriftProactiveInboxStore implements ProactiveInboxStore {
     id,
     now: now,
     to: ProactiveInboxStatus.consumed,
-    allowedFrom: const {
-      ProactiveInboxStatus.ready,
-      ProactiveInboxStatus.seen,
-    },
+    allowedFrom: const {ProactiveInboxStatus.ready, ProactiveInboxStatus.seen},
     sameStateOk: true,
   );
 
@@ -220,6 +202,47 @@ class DriftProactiveInboxStore implements ProactiveInboxStore {
     },
     sameStateOk: true,
   );
+
+  @override
+  Future<bool> dismissIfCurrent(
+    String id,
+    String requestVersion, {
+    required int now,
+  }) async {
+    final dismissed = await db.transaction(() async {
+      final row = await db
+          .customSelect(
+            'SELECT $_columns FROM $proactiveInboxTableName WHERE id=?',
+            variables: [Variable.withString(id)],
+          )
+          .getSingleOrNull();
+      if (row == null) return false;
+      final item = _item(row);
+      if (item.isTerminal ||
+          proactiveInteractionRequest(item).version != requestVersion ||
+          !const {
+            ProactiveInboxStatus.pending,
+            ProactiveInboxStatus.ready,
+            ProactiveInboxStatus.seen,
+            ProactiveInboxStatus.failed,
+          }.contains(item.status)) {
+        return false;
+      }
+      await db.customUpdate(
+        'UPDATE $proactiveInboxTableName SET status=?, updated_at=? '
+        'WHERE id=? AND status=?',
+        variables: [
+          Variable.withString(ProactiveInboxStatus.dismissed.name),
+          Variable.withInt(now),
+          Variable.withString(id),
+          Variable.withString(item.status.name),
+        ],
+      );
+      return true;
+    });
+    if (dismissed) _notify();
+    return dismissed;
+  }
 
   @override
   Future<void> completeGeneration(
@@ -334,7 +357,11 @@ class DriftProactiveInboxStore implements ProactiveInboxStore {
     allowedFrom: const {
       ProactiveInboxStatus.pending,
       ProactiveInboxStatus.generating,
+      ProactiveInboxStatus.ready,
+      ProactiveInboxStatus.seen,
+      ProactiveInboxStatus.failed,
     },
+    sameStateOk: true,
   );
 
   @override
@@ -499,7 +526,11 @@ class DriftProactiveInboxStore implements ProactiveInboxStore {
       throw ArgumentError.value(raw, 'quickRepliesJson', '必须是 JSON 数组');
     }
     if (decoded.length > _maxQuickReplies) {
-      throw ArgumentError.value(raw, 'quickRepliesJson', '最多 $_maxQuickReplies 项');
+      throw ArgumentError.value(
+        raw,
+        'quickRepliesJson',
+        '最多 $_maxQuickReplies 项',
+      );
     }
     for (final value in decoded) {
       if (value is! String) {
@@ -526,7 +557,11 @@ class DriftProactiveInboxStore implements ProactiveInboxStore {
       throw ArgumentError.value(raw, 'draftPlanJson', '必须是 JSON 对象');
     }
     if (utf8.encode(raw).length > _maxDraftPlanBytes) {
-      throw ArgumentError.value(raw, 'draftPlanJson', '内容超过 $_maxDraftPlanBytes 字节');
+      throw ArgumentError.value(
+        raw,
+        'draftPlanJson',
+        '内容超过 $_maxDraftPlanBytes 字节',
+      );
     }
   }
 }

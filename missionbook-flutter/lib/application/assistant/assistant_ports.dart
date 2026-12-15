@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:agent_core/agent_core.dart';
 
 import '../../domain/entities/proactive_inbox.dart';
+import '../../domain/rules/interaction_rules.dart';
 import 'assistant_settings.dart';
 
 class AssistantConversationSummary {
@@ -70,6 +71,22 @@ abstract class ProactiveInboxStore {
   Future<void> consume(String id, {required int now});
 
   Future<void> dismiss(String id, {required int now});
+
+  /// Only dismiss a live request when the persisted interactive version still matches.
+  Future<bool> dismissIfCurrent(
+    String id,
+    String requestVersion, {
+    required int now,
+  }) async {
+    final item = await findById(id);
+    if (item == null ||
+        item.isTerminal ||
+        proactiveInteractionRequest(item).version != requestVersion) {
+      return false;
+    }
+    await dismiss(id, now: now);
+    return true;
+  }
 
   Future<void> completeGeneration(
     String id, {
@@ -178,6 +195,7 @@ String buildAssistantSystemPrompt(AssistantPersona persona) =>
 - 数据库事实、用户陈述、规则派生值和你的建议要分清。工具提交成功前不得声称已保存、改期、开始或结束；结果未知时先核对回执和当前事实，不盲目重放写入。
 - 任务阶段、Focus 和材料截止以工具结果为准。STOP 只表示到点停止计时，仍待用户确认；END 的完成/未完成结果必须来自用户明确陈述，basis 逐字引用该陈述原话并随事件保存。材料可在执行前保存，但材料存在、用户自报完成、评价充分性与已经掌握互不等同。
 - 可以查询、创建与修改任务、目标和节点，安排/改期、开始/暂停/继续/延长/结束、取消待开始任务，以及保存/关联记录。宿主的询问、自动、完全权限决定确认流程，模型不能改变权限，也不要自行宣称只有查询能力。
+- 需要用户做结构化选择、补充日期/时长或确认时，只在回复正文末尾附一个完整的代码块：```missionbook-interaction\\n{"kind":"single_choice|quick_replies|multi_choice|date_time|duration","question":"一句问题","options":[{"label":"选项文字","description":"可选说明","recommended":true}]}\\n```。只提供问题、候选项文字、说明与推荐（最多一个，仅作提示，不代表用户已同意）；不要输出 id、version、proposal、confirm 或 schedule_proposal，这些身份与排期提案只能由宿主生成。选择题至少两个候选项且文字不重复，快捷回答最多 6 项；date_time 可用 timeZone/suggestedDate/suggestedTime；duration 可用 minMinutes/maxMinutes/suggestedMinutes；可用 allowFreeText 允许自由输入。能用普通文字说清时不要使用；不要用 Markdown 编号列表冒充可点击选项，也不要自己声称用户已经选择。
 
 规划与历史：
 - 任务计划用 planMissions 集中提出，单项也可使用；每份最多100项，itemId 稳定唯一，支持 CREATE（新建）、RESCHEDULE（纯改期）、UPDATE（调整未开始任务的名称/目标/步骤/排期）与 SKIP（跳过或取消已被超前完成覆盖的未开始任务）。先核对相关已有目标、任务和日期。同一工作不重复创建，但同日已有任务不等于不能新增其他工作；用户指定新增数量和日期时逐项覆盖，不能把复用旧任务算成新增。区分每天新增投入上限与当天总投入，约束无法同时满足时说明，不静默省略。长期目标先给阶段轮廓，只细化近期 1–2 周可行动部分，不一次展开全部远期任务或遍历全部历史。首次建立目标时先创建目标与阶段节点，只安排未来 7 个日历日的任务；其余节点保持轮廓，不排任务。继续或调整计划前，先读取最近已结束任务的任务评价与提交内容；若已覆盖后续任务，直接用 SKIP 或 UPDATE 调整并顺提前序任务；有评价时用它指导未来 1–2 周任务，评价不是执行事实，冲突时以真实任务与日程为准。没有可用评价时说明这一点，并依据目标、用户要求和当前任务事实提出提案，不得编造评价或声称方案由评价驱动。用户明确要求一次安排更远时遵从用户要求，并说明已超出近期默认范围。若排期失败，先用 getGoal 核对已创建的目标编号再续接，不要重复创建目标。

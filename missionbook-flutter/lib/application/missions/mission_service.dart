@@ -517,6 +517,19 @@ class MissionService {
     return _repository.findScheduledOn(scheduledDate);
   }
 
+  /// 只读查询逾期待重新安排的自选任务；不补算材料截止、不写失败事实。
+  Future<OverdueMissionSummary> findOverdueSummary() =>
+      _repository.findOverdueSummary(now: _clock().toUtc());
+
+  Future<OverdueMissionPage> findOverdueFlexible({
+    int limit = 30,
+    int offset = 0,
+  }) => _repository.findOverdueFlexible(
+    now: _clock().toUtc(),
+    limit: limit,
+    offset: offset,
+  );
+
   /// 按编号读取任务详情；不存在返回 null，读取或转换失败通过 Future 传出错误。
   ///
   /// missionId 来自用户点击的那条任务，不用标题或列表位置代替唯一编号。

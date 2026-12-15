@@ -306,7 +306,11 @@ extension _AssistantToolExecution on AssistantTools {
   }
 
   Future<({ScheduleProposal plan, ToolOutput output, bool blocked})>
-  _commitPlan(PreparedToolCall prepared, String fallbackId) async {
+  _commitPlan(
+    PreparedToolCall prepared,
+    String fallbackId, {
+    String? operationId,
+  }) async {
     final originals = prepared.snapshot['planOriginals'];
     if (originals is! Map<String, MissionDetail>) {
       // 应用重启或超时恢复后可能没有原任务快照；宁可要求重新提案，也不能用空快照写入。
@@ -318,22 +322,25 @@ extension _AssistantToolExecution on AssistantTools {
       if (scope != null && basis == null) {
         throw const ToolRejected('planning_basis_stale', '规划依据已丢失，请重新读取');
       }
-      // 在提交时从最终编辑内容派生身份，避免另存一份需要手动刷新的编号。
-      final operationId = scope == null
-          ? fallbackId
-          : AssistantScheduleService.planningOperationId(
-              goalId: scope.goalId,
-              windowStartDate: scope.windowStartDate,
-              windowEndDate: scope.windowEndDate,
-              input: prepared.input,
-              analysisVersions: basis!.versions,
-            );
+      // 在提交时从最终编辑内容派生身份，避免另存一份需要手动刷新的编号；
+      // 主动决策等跨入口提交可显式传入稳定操作身份。
+      final resolvedOperationId =
+          operationId ??
+          (scope == null
+              ? fallbackId
+              : AssistantScheduleService.planningOperationId(
+                  goalId: scope.goalId,
+                  windowStartDate: scope.windowStartDate,
+                  windowEndDate: scope.windowEndDate,
+                  input: prepared.input,
+                  analysisVersions: basis!.versions,
+                ));
       final plan = _plans.build(
         prepared.input,
         originals,
-        operationId,
+        resolvedOperationId,
         basis: basis,
-        callId: scope == null ? null : fallbackId,
+        callId: scope == null || operationId != null ? null : fallbackId,
       );
       final receipt = await _missions.applyPlan(plan);
       final page = planOperationPage(_receiptMap(receipt), 0);

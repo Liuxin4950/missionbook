@@ -31,6 +31,7 @@ import 'today_display.dart' as display;
 import 'today_usage_card.dart';
 import 'schedule_section.dart';
 import 'empty_schedule.dart';
+import 'overdue_section.dart';
 import '../missions/all/mission_timetable.dart';
 import '../widgets/app_common_widgets.dart';
 import '../widgets/app_inputs.dart';
@@ -122,6 +123,16 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   int _lastHandledRevision = -1;
   var _sideSectionsKey = GlobalKey();
 
+  // 逾期待重新安排入口：摘要随后台读取，展开才加载条目；与待补材料分开。
+  OverdueMissionSummary _overdue = const OverdueMissionSummary(total: 0);
+  bool _overdueExpanded = false;
+  OverdueMissionPage? _overduePage;
+  bool _overdueLoading = false;
+  String? _overdueError;
+  int _overdueRequest = 0;
+  Timer? _midnightTimer;
+  late DateTime _lastTodayDate;
+
   @override
   void initState() {
     super.initState();
@@ -133,8 +144,50 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
             tz.getLocation(defaultScheduleTimeZone),
           ),
     );
+    _lastTodayDate = DateUtils.dateOnly(_today);
+    _scheduleMidnight();
     _listen();
     if (widget.active) unawaited(_loadMissions());
+  }
+
+  void _scheduleMidnight() {
+    _midnightTimer?.cancel();
+    final now = widget.clock();
+    final location = tz.getLocation(defaultScheduleTimeZone);
+    final local = tz.TZDateTime.from(now, location);
+    final next = tz.TZDateTime(
+      location,
+      local.year,
+      local.month,
+      local.day + 1,
+    );
+    var delay = next.difference(now);
+    if (delay <= Duration.zero) delay = const Duration(seconds: 1);
+    _midnightTimer = Timer(delay, () {
+      if (!mounted) return;
+      _rollOverMidnight();
+      setState(() {});
+      if (widget.active) unawaited(_loadMissions());
+      _scheduleMidnight();
+    });
+  }
+
+  void _rollOverMidnight() {
+    final today = DateUtils.dateOnly(_today);
+    if (DateUtils.isSameDay(today, _lastTodayDate)) return;
+    final wasViewingToday = DateUtils.isSameDay(_selectedDate, _lastTodayDate);
+    _lastTodayDate = today;
+    if (wasViewingToday) _selectedDate = today;
+    _resetOverdue();
+  }
+
+  void _resetOverdue() {
+    _overdueRequest++;
+    _overdue = const OverdueMissionSummary(total: 0);
+    _overdueExpanded = false;
+    _overduePage = null;
+    _overdueLoading = false;
+    _overdueError = null;
   }
 
   void _listen() {
@@ -149,6 +202,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _midnightTimer?.cancel();
     unawaited(_changes?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -162,6 +216,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
       _loadRequest++;
       _day = null;
       _errorText = null;
+      _resetOverdue();
       _listen();
     }
     if (widget.active &&
@@ -176,14 +231,19 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 回前台无条件重读事实：后台期间小组件/后台引擎可能直接写库而不发变更通知。
     if (state == AppLifecycleState.resumed && widget.active) {
+      _rollOverMidnight();
       unawaited(_loadMissions());
     }
   }
+
+  bool _isTodayViewFor(DateTime date) =>
+      !widget.fullSchedule && calendarDate(date) == calendarDate(_today);
 
   Future<void> _loadMissions() async {
     final request = ++_loadRequest;
     final service = widget.missionService;
     final date = _selectedDate;
+    final todayView = _isTodayViewFor(date);
     bool current() => mounted && request == _loadRequest;
     _lastHandledRevision = service.changeRevision;
     setState(() {
@@ -207,14 +267,22 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
           ? const <MissionDetail>[]
           : groups.otherDays(await service.reader.findPendingEvidence());
       if (!current()) return;
+      final overdue = todayView
+          ? await service.findOverdueSummary()
+          : const OverdueMissionSummary(total: 0);
+      if (!current()) return;
+      final refreshOverdue = todayView && _overdueExpanded;
       setState(() {
         if (!DateUtils.isSameDay(_day?.date, date)) {
           _sideSectionsKey = GlobalKey();
         }
         _day = (date: date, groups: groups, pending: pending);
+        if (!todayView) _resetOverdue();
+        _overdue = overdue;
         _isLoading = false;
         _isChangingDate = false;
       });
+      if (refreshOverdue) unawaited(_loadOverdue());
     } catch (error, stackTrace) {
       if (!current()) return;
       debugPrint('读取任务失败：$error\n$stackTrace');
@@ -226,6 +294,60 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
       });
     }
   }
+
+  Future<void> _loadOverdue({bool more = false}) async {
+    if (!_overdueExpanded) return;
+    final request = ++_overdueRequest;
+    final service = widget.missionService;
+    final date = _selectedDate;
+    final existing = more ? _overduePage : null;
+    bool current() =>
+        mounted &&
+        request == _overdueRequest &&
+        DateUtils.isSameDay(date, _selectedDate) &&
+        _isTodayViewFor(date);
+    setState(() {
+      _overdueLoading = true;
+      _overdueError = null;
+    });
+    try {
+      final page = await service.findOverdueFlexible(
+        limit: 20,
+        offset: existing?.items.length ?? 0,
+      );
+      if (!current()) return;
+      setState(() {
+        _overduePage = existing == null
+            ? page
+            : OverdueMissionPage(
+                items: List.unmodifiable([...existing.items, ...page.items]),
+                total: page.total,
+                offset: existing.offset,
+              );
+        _overdueLoading = false;
+      });
+    } catch (error) {
+      if (!current()) return;
+      debugPrint('读取待重新安排任务失败：$error');
+      setState(() {
+        _overdueError = '待重新安排加载失败，请重试';
+        _overdueLoading = false;
+      });
+    }
+  }
+
+  void _toggleOverdue() {
+    setState(() => _overdueExpanded = !_overdueExpanded);
+    if (_overdueExpanded && _overduePage == null) {
+      unawaited(_loadOverdue());
+    }
+  }
+
+  Future<void> _openReplanWithAssistant(MissionDetail detail) => openAssistant(
+    context,
+    missionId: detail.mission.id,
+    prompt: '请帮我重新安排这个逾期的自选任务，保留原计划时长、材料要求和归属；先用 planMissions 给出可编辑提案，确认前不要写入。',
+  );
 
   Future<void> _pickDate() => _guard('date', () async {
     final date = await showAppDatePicker(
@@ -245,6 +367,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
 
     _isChangingDate = true;
     _selectedDate = DateUtils.dateOnly(date);
+    _resetOverdue();
     await _loadMissions();
   }
 
@@ -452,6 +575,29 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                         today: _today,
                         onSelect: _changeDate,
                       ),
+                      if (_isTodayViewFor(_selectedDate) &&
+                          _overdue.total > 0) ...[
+                        const SizedBox(height: AppMetrics.spaceMd),
+                        OverdueMissionsSection(
+                          summary: _overdue,
+                          expanded: _overdueExpanded,
+                          page: _overduePage,
+                          loading: _overdueLoading,
+                          error: _overdueError,
+                          onToggle: _toggleOverdue,
+                          onOpenMission: (id) => unawaited(_openDetail(id)),
+                          onRetry: () => unawaited(_loadOverdue()),
+                          onLoadMore: _overduePage?.hasMore == true
+                              ? () => unawaited(_loadOverdue(more: true))
+                              : null,
+                          onOpenAssistant:
+                              AssistantScope.maybeOf(context) == null
+                              ? null
+                              : (detail) => unawaited(
+                                  _openReplanWithAssistant(detail),
+                                ),
+                        ),
+                      ],
                       const SizedBox(height: AppMetrics.spaceMd),
                     ],
                     IgnorePointer(

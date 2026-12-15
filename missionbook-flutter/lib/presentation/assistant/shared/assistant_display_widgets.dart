@@ -9,6 +9,8 @@ import '../../../application/assistant/assistant_speech.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/proactive_inbox.dart';
+import '../../../domain/rules/interaction_rules.dart';
+import 'assistant_interaction_card.dart';
 
 /// 聊天列表共享阅读位置。每帧最多执行一次定位，用户离开末尾后暂停跟随。
 class AssistantOutputScroll extends ScrollController {
@@ -441,8 +443,12 @@ class AssistantProactiveHintPanel extends StatelessWidget {
     TextStyle? textStyle,
   ) {
     final question = item.question?.trim() ?? '';
-    final replies = item.quickReplies;
     final canApply = onApply != null && item.hasPendingDraft;
+    final request = proactiveInteractionRequest(item);
+    final quickOptions = [
+      for (final option in request.options)
+        if (option.id != 'apply') option,
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -450,20 +456,15 @@ class AssistantProactiveHintPanel extends StatelessWidget {
           question.isEmpty ? fallbackText(item.kind) : question,
           style: textStyle,
         ),
-        if (replies.isNotEmpty)
+        if (quickOptions.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
-            child: Wrap(
-              spacing: AppMetrics.spaceSm,
-              runSpacing: AppMetrics.spaceXs,
-              children: [
-                for (final reply in replies)
-                  ActionChip(
-                    key: Key('proactive-reply-${item.id}-$reply'),
-                    label: Text(reply),
-                    onPressed: () => onQuickReply(item, reply),
-                  ),
-              ],
+            child: AssistantInteractionOptions(
+              options: quickOptions,
+              enabled: true,
+              keyFor: (option) =>
+                  Key('proactive-reply-${item.id}-${option.label}'),
+              onSelected: (option) => onQuickReply(item, option.label),
             ),
           ),
         Wrap(

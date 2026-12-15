@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_planning_scope.dart';
+import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/assistant/proactive_orchestrator.dart';
 import 'package:mission_book/application/assistant/proactive_planner.dart';
@@ -21,8 +22,10 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
+import 'package:mission_book/domain/entities/interaction_entities.dart';
 import 'package:mission_book/domain/entities/proactive_inbox.dart';
 import 'package:mission_book/domain/entities/record_entities.dart';
+import 'package:mission_book/domain/rules/interaction_rules.dart';
 import 'package:mission_book/domain/repositories/repositories.dart';
 
 import '../../support/assistant_fakes.dart';
@@ -42,6 +45,21 @@ class _StubMemoryAssembler extends MemoryContextAssembler {
   @override
   Future<MemoryContextResult> assemble({String? goalId, String? topic}) async =>
       MemoryContextResult(resultText, const []);
+}
+
+class _FailOnceConsumeInboxStore extends DriftProactiveInboxStore {
+  _FailOnceConsumeInboxStore(super.db);
+
+  bool failNextConsume = true;
+
+  @override
+  Future<void> consume(String id, {required int now}) async {
+    if (failNextConsume) {
+      failNextConsume = false;
+      throw StateError('模拟会话回答已写入但待办确认失败');
+    }
+    await super.consume(id, now: now);
+  }
 }
 
 void main() {
@@ -148,11 +166,15 @@ void main() {
 
   Future<AssistantController> buildController({
     AssistantPermissionMode mode = AssistantPermissionMode.relaxed,
+    AssistantPlanningStrategy strategy = AssistantPlanningStrategy.collaborate,
+    AssistantPlanningAuthorization? authorization,
     Map<String, AgentModel> modelOverrides = const {},
     MemoryAssistantSettingsStore? settingsStore,
   }) async {
     final settings = settingsStore ?? MemoryAssistantSettingsStore();
     settings.permissionMode = mode;
+    settings.planningStrategy = strategy;
+    settings.planningAuthorization = authorization;
     final assistant = AssistantController(
       unifiedReader: DriftUnifiedReader(db),
       sessionStore: DriftSessionStore(db),
@@ -172,10 +194,10 @@ void main() {
   Future<ProactiveInboxItem> enqueueReadyDraft({
     required String id,
     required String missionId,
-    required String goalId,
+    String? goalId,
     required String question,
     required List<String> quickReplies,
-    required String draftPlanJson,
+    String? draftPlanJson,
     ProactiveInboxKind kind = ProactiveInboxKind.plan,
   }) async {
     final draft = ProactiveInboxDraft(
@@ -506,7 +528,7 @@ void main() {
     },
   );
 
-  test('完全权限下 direct_plan 自动落库并生成可撤销回执，撤销恢复原排期', () async {
+  test('完全权限本身不会自动执行主动计划，未授权时保留任务事实', () async {
     final goal = goals.prepareCreation(title: '全栈项目');
     await goals.create(goal);
     final completed = await finishMission(title: '阶段一完成', goalId: goal.id);
@@ -581,56 +603,167 @@ void main() {
     final item = await inbox.findById('${completed.mission.id}:1:plan');
     expect(item, isNotNull);
     expect(item!.status, ProactiveInboxStatus.ready);
-    expect(item.question, startsWith('已自动调整后续排期：'));
-    expect(item.quickReplies, ['撤销本次调整']);
+    expect(item.question, '检测到基础已掌握，已跳过冗余任务并前移联调任务。');
+    expect(item.quickReplies, isEmpty);
+    expect(item.draftPlanJson, isNotEmpty);
 
-    // 数据库已自动生效
+    // 完全权限没有替代单独的规划策略与持久授权。
     expect(
       (await missions.findDetail(
         missionId: skipTarget.mission.id,
       ))!.mission.cancelledAt,
-      isNotNull,
+      isNull,
     );
     final edited = (await missions.findDetail(
       missionId: editTarget.mission.id,
     ))!;
-    expect(edited.mission.title, '核心联调与验收');
-    expect(edited.schedule.scheduledDate, '2026-11-01');
-    expect(edited.schedule.plannedDurationMinutes, 45);
+    expect(edited.mission.title, '接口联调');
+    expect(edited.schedule.scheduledDate, '2026-10-31');
+    expect(edited.schedule.plannedDurationMinutes, 30);
     final allGoalMissions = await missions.reader.findForGoal(goal.id);
-    expect(allGoalMissions.any((m) => m.mission.title == '上线前压测'), isTrue);
+    expect(allGoalMissions.any((m) => m.mission.title == '上线前压测'), isFalse);
+  });
 
-    // 撤销后恢复未开始变更
-    final undoMessage = await assistant.undoProactiveAutoApply(item.id);
-    expect(undoMessage, '已撤销本次自动排期调整');
+  test('已确认授权只允许受范围和负荷限制的原任务改期', () async {
+    final target = await createFutureMission(
+      title: '跨日待安排',
+      scheduledDate: '2026-10-28',
+      plannedMinutes: 30,
+    );
+    final authorization = AssistantPlanningAuthorization(
+      id: 'user-confirmed-auth',
+      expiresAt: now.add(const Duration(days: 7)),
+      dailyNewLoadLimitMinutes: 30,
+      confirmed: true,
+      updatedAt: now,
+    );
+    final assistant = await buildController(
+      mode: AssistantPermissionMode.full,
+      strategy: AssistantPlanningStrategy.autonomous,
+      authorization: authorization,
+    );
+    final moveJson = jsonEncode({
+      'title': '单任务改期',
+      'items': [
+        {
+          'itemId': 'move-target',
+          'kind': 'RESCHEDULE',
+          'missionId': target.mission.id,
+          'scheduledDate': '2026-10-30',
+        },
+      ],
+    });
+    final item = await enqueueReadyDraft(
+      id: 'overdue-follow-up-auth-test',
+      missionId: target.mission.id,
+      question: '重新安排跨日任务',
+      quickReplies: const ['稍后处理'],
+      draftPlanJson: moveJson,
+      kind: ProactiveInboxKind.recover,
+    );
+
+    final result = await assistant.tryAutoApplyProactivePlan(item, moveJson);
+    expect(result?['autoApplied'], isTrue);
     expect(
-      (await inbox.findById(item.id))!.status,
+      (await missions.findDetail(
+        missionId: target.mission.id,
+      ))!.schedule.scheduledDate,
+      '2026-10-30',
+    );
+    expect(
+      await missions.reader.findOperationReceipt(
+        result!['operationId'] as String,
+      ),
+      isNotNull,
+    );
+    expect(await missions.reader.findAllDetails(), hasLength(1));
+
+    final createJson = jsonEncode({
+      'title': '超范围新建',
+      'items': [
+        {
+          'itemId': 'create-new',
+          'kind': 'CREATE',
+          'title': '不应被创建',
+          'scheduledDate': '2026-10-31',
+          'plannedMinutes': 20,
+        },
+      ],
+    });
+    expect(await assistant.tryAutoApplyProactivePlan(item, createJson), isNull);
+    expect(await missions.reader.findAllDetails(), hasLength(1));
+
+    await assistant.savePlanningAuthorization(
+      authorization.copyWith(revoked: true, updatedAt: now),
+    );
+    final revokedItem = await enqueueReadyDraft(
+      id: 'overdue-follow-up-revoked',
+      missionId: target.mission.id,
+      question: '重新安排跨日任务',
+      quickReplies: const ['稍后处理'],
+      draftPlanJson: moveJson,
+      kind: ProactiveInboxKind.recover,
+    );
+    expect(
+      await assistant.tryAutoApplyProactivePlan(revokedItem, moveJson),
+      isNull,
+    );
+    expect(
+      (await missions.findDetail(
+        missionId: target.mission.id,
+      ))!.schedule.scheduledDate,
+      '2026-10-30',
+    );
+  });
+
+  test('主动快捷回答写入类型化会话日志，消费失败重试不会重复发送', () async {
+    final mission = await createFutureMission(
+      title: '等候处理的任务',
+      scheduledDate: '2026-10-28',
+    );
+    final failOnceStore = _FailOnceConsumeInboxStore(db);
+    inbox = failOnceStore;
+    final model = ScriptedModel([(_) => textResponse('好的，我会重新安排。')]);
+    final assistant = await buildController(
+      modelOverrides: {'deepseek-chat': model, 'deepseek': model},
+    );
+    final item = await enqueueReadyDraft(
+      id: 'typed-follow-up-response',
+      missionId: mission.mission.id,
+      question: '这项任务还要继续吗？',
+      quickReplies: const ['尚未完成，重新安排'],
+      draftPlanJson: null,
+      kind: ProactiveInboxKind.recover,
+    );
+    final request = proactiveInteractionRequest(item);
+    final answer = InteractionAnswer(
+      requestId: request.id,
+      version: request.version,
+      optionIds: const ['opt-1'],
+    );
+
+    final first = await assistant.submitInteraction(answer);
+    expect(first.status, InteractionResultStatus.retryable);
+    expect(
+      (await failOnceStore.findById(item.id))!.status,
+      ProactiveInboxStatus.seen,
+    );
+    expect(assistant.transcript.whereType<UserMessage>(), hasLength(1));
+    expect(
+      parseInteractionAnswer(
+        assistant.transcript.whereType<UserMessage>().single.text,
+      )?.requestId,
+      request.id,
+    );
+
+    final retry = await assistant.submitInteraction(answer);
+    expect(retry.status, InteractionResultStatus.answered);
+    expect(
+      (await failOnceStore.findById(item.id))!.status,
       ProactiveInboxStatus.consumed,
     );
-
-    final restoredEdit = (await missions.findDetail(
-      missionId: editTarget.mission.id,
-    ))!;
-    expect(restoredEdit.mission.title, '接口联调');
-    expect(restoredEdit.schedule.scheduledDate, '2026-10-31');
-    expect(restoredEdit.schedule.plannedDurationMinutes, 30);
-
-    final afterUndoMissions = await missions.reader.findForGoal(goal.id);
-    expect(
-      afterUndoMissions.any(
-        (m) => m.mission.title == '上线前压测' && m.mission.cancelledAt == null,
-      ),
-      isFalse,
-    );
-    expect(
-      afterUndoMissions.any(
-        (m) =>
-            m.mission.title == '已被覆盖的基础搭架' &&
-            m.mission.cancelledAt == null &&
-            m.schedule.scheduledDate == '2026-10-30',
-      ),
-      isTrue,
-    );
+    expect(assistant.transcript.whereType<UserMessage>(), hasLength(1));
+    expect(model.requests, hasLength(1));
   });
 
   test(

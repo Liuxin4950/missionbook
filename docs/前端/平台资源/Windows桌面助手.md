@@ -61,7 +61,7 @@
   · closeOverlay / openMain / usage / workspace 转发
 ```
 
-- 原生 `mission_book/windows_overlay` 只允许 `Allowed` 白名单内的助手 UI 动作，不透传任意平台调用；通知类动作（openNotice/dismissNotice/applyProactivePlan 等）完成后清理悬浮提示。
+- 原生 `mission_book/windows_overlay` 只允许 `Allowed` 白名单内的助手 UI 动作，不透传任意平台调用。主动悬浮提示携带 `requestId`、`requestVersion` 与选项 ID，经主引擎 `AssistantController.submitInteraction` 重读核验；回答、应用、撤销和忽略使用同一版本化请求。
 - 主窗口 `FlutterWindow` 持有 `assistant_overlay_`、`system_tray_`、`usage_monitor_`，窗口销毁时按逆序 `usage_monitor_.reset()` → `system_tray_.reset()` → `assistant_overlay_.reset()`。
 - 使用监控 `WindowsUsageMonitor` 与 Android 同构，见[应用使用感知](应用使用感知.md)；`granted` 恒为 true，`enabled` 由本机开关控制。
 - 完整对话仍在主窗口工作区显示：原生“会话”入口恢复主窗口并通知 AppShell，经统一助手入口打开固定身份的助手页；宽屏右栏足够时显示会话侧栏，不足时由 AssistantPage 隐藏。

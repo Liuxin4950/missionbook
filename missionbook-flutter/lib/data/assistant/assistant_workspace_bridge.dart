@@ -12,7 +12,9 @@ import '../../application/assistant/assistant_speech.dart';
 import '../../application/assistant/assistant_supervision.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../application/errors/user_error_message.dart';
+import '../../domain/entities/interaction_entities.dart';
 import '../../domain/entities/proactive_inbox.dart';
+import '../../domain/rules/interaction_rules.dart';
 import 'assistant_voice_ticket.dart';
 import 'configured_assistant_speech.dart';
 
@@ -61,7 +63,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   int _snapshotRevision = 0;
   String? _lastAttachmentDraftKey;
   int _lastAttachmentCount = -1;
-  String? _lastProactiveNoticeId;
+  String? _lastProactiveNoticeKey;
   bool _sending = false;
 
   bool get _current => identical(_active, this);
@@ -94,7 +96,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     _draftPush?.cancel();
     if (!_current) return;
     _active = null;
-    _lastProactiveNoticeId = null;
+    _lastProactiveNoticeKey = null;
     assistant.removeListener(_changed);
     assistant.liveActivity.removeListener(_changed);
     assistant.proactiveInboxListenable.removeListener(_proactiveChanged);
@@ -148,8 +150,8 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         .where((item) => item.status == ProactiveInboxStatus.ready)
         .firstOrNull;
     if (ready == null) {
-      if (_lastProactiveNoticeId != null) {
-        _lastProactiveNoticeId = null;
+      if (_lastProactiveNoticeKey != null) {
+        _lastProactiveNoticeKey = null;
         unawaited(
           _notifyHost('proactiveNotice', {
             'generation': generation,
@@ -159,8 +161,10 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       }
       return;
     }
-    if (!force && ready.id == _lastProactiveNoticeId) return;
-    _lastProactiveNoticeId = ready.id;
+    final request = proactiveInteractionRequest(ready);
+    final requestKey = '${request.id}:${request.version}';
+    if (!force && requestKey == _lastProactiveNoticeKey) return;
+    _lastProactiveNoticeKey = requestKey;
     final decoded = ready.plan;
     final autoApplied = decoded?['autoApplied'] == true;
     final canApply = decoded != null && !autoApplied;
@@ -191,11 +195,16 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       _notifyHost('proactiveNotice', {
         'generation': generation,
         'inboxId': ready.id,
+        'requestId': request.id,
+        'requestVersion': request.version,
         'kind': ready.kind.name,
         'sessionId': 'proactive:${ready.id}',
         'missionId': ready.missionId,
         'message': question.isEmpty ? '助手有新的排期建议' : question,
-        'quickReplies': ready.quickReplies,
+        'options': [
+          for (final option in request.options)
+            {'id': option.id, 'label': option.label},
+        ],
         'preview': preview,
         'canApply': canApply,
         'autoApplied': autoApplied,
@@ -352,26 +361,16 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           await assistant.openConversation(id);
           if (!_current) return null;
           return _snapshot();
-        case 'applyProactivePlan':
-          final inboxId = args['inboxId'] as String;
-          final result = await assistant.applyProactivePlanInPlace(inboxId);
-          if (result.status != ProactiveOpenStatus.opened) {
-            throw StateError(result.message ?? '无法应用新排期');
-          }
-          return {'ok': true, 'message': result.message};
-        case 'undoProactivePlan':
-          final inboxId = args['inboxId'] as String;
-          final msg = await assistant.undoProactiveAutoApply(inboxId);
-          return {'ok': true, 'message': msg};
-        case 'replyProactive':
-          final inboxId = args['inboxId'] as String;
-          final reply = args['reply'] as String;
-          final result = await assistant.openProactiveInbox(
-            inboxId,
-            quickReply: reply,
+        case 'answerProactive':
+          final result = await assistant.submitInteraction(
+            InteractionAnswer(
+              requestId: args['requestId'] as String,
+              version: args['requestVersion'] as String,
+              optionIds: [args['optionId'] as String],
+            ),
           );
-          if (result.status != ProactiveOpenStatus.opened) {
-            throw StateError(result.message ?? '快捷回复未发送');
+          if (!result.isSuccess) {
+            throw StateError(result.message ?? '主动建议已更新，请重新查看');
           }
           if (!_current) return null;
           return _snapshot();
@@ -383,10 +382,6 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           }
           if (!_current) return null;
           return _snapshot();
-        case 'dismissProactive':
-          final inboxId = args['inboxId'] as String;
-          await assistant.dismissProactiveInbox(inboxId);
-          return null;
         case 'watch':
           final revision = ++_watchRevision;
           await assistant.initialize();

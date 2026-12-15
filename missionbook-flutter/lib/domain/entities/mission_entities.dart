@@ -515,6 +515,35 @@ typedef RecentMission = ({
   int focusMinutes,
 });
 
+/// 逾期待重新安排入口摘要：总数与最早三个去重的原计划日期。
+class OverdueMissionSummary {
+  const OverdueMissionSummary({
+    required this.total,
+    this.dates = const [],
+    this.hasMoreDates = false,
+  });
+
+  final int total;
+  final List<String> dates;
+  final bool hasMoreDates;
+}
+
+/// 逾期待重新安排的自选任务一页；按原计划日期升序、编号升序稳定分页。
+class OverdueMissionPage {
+  const OverdueMissionPage({
+    required this.items,
+    required this.total,
+    required this.offset,
+  });
+
+  final List<MissionDetail> items;
+  final int total;
+  final int offset;
+
+  bool get hasMore => offset + items.length < total;
+  int? get nextOffset => hasMore ? offset + items.length : null;
+}
+
 /// 历史或取消记录的一页；[total] 是同一筛选下的总数，用于页脚与“加载更多”边界。
 class MissionPageData {
   const MissionPageData({

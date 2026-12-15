@@ -14,6 +14,9 @@ class MemoryAssistantSettingsStore implements AssistantSettingsStore {
   String? warning;
   bool failNextCatalogSave = false;
   bool recentConversationSummaries = false;
+  AssistantPlanningStrategy planningStrategy =
+      AssistantPlanningStrategy.collaborate;
+  AssistantPlanningAuthorization? planningAuthorization;
 
   String? _pendingDefault;
 
@@ -69,6 +72,8 @@ class MemoryAssistantSettingsStore implements AssistantSettingsStore {
       reasoningEfforts: Map.unmodifiable(reasoningEfforts),
       recentConversationSummaries: recentConversationSummaries,
       catalogWarning: warning,
+      planningStrategy: planningStrategy,
+      planningAuthorization: planningAuthorization,
     );
   }
 
@@ -120,6 +125,18 @@ class MemoryAssistantSettingsStore implements AssistantSettingsStore {
   /// 用例准备数据用：生产侧选择已并入整份目录，保存目录时一起提交。
   Future<void> saveSelection(ModelSelection selection) async =>
       catalog = catalog.copyWith(selection: selection);
+
+  @override
+  Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy) async =>
+      planningStrategy = strategy;
+
+  @override
+  Future<void> savePlanningAuthorization(
+    AssistantPlanningAuthorization? authorization,
+  ) async {
+    authorization?.validate();
+    planningAuthorization = authorization;
+  }
 
   @override
   Future<void> saveReasoningEffort(

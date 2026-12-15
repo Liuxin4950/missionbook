@@ -581,6 +581,191 @@ LEFT JOIN execution_events stop_event
                 .get();
         return _detailsForRows(rows);
       });
+
+  /// 逾期自选任务的共同 SQL：最新排期、未取消、自选、无 START/END，
+  /// 再按每个排期时区的当地日历比较计划日期。阶段由加载后的详情复核。
+  Future<({String where, List<Variable> variables})> _overdueFilter(
+    DateTime now,
+  ) async {
+    final rows = await database
+        .customSelect(
+          'SELECT DISTINCT time_zone FROM mission_schedule_revisions ORDER BY time_zone',
+          readsFrom: {database.missionScheduleRevisions},
+        )
+        .get();
+    final zones = <String>[];
+    for (final row in rows) {
+      final zone = row.readNullable<String>('time_zone');
+      if (zone != null && zone.isNotEmpty) zones.add(zone);
+    }
+    String cutoffFor(String zone) {
+      try {
+        return calendarDate(
+          tz.TZDateTime.from(now.toUtc(), tz.getLocation(zone)),
+        );
+      } on tz.LocationNotFoundException {
+        return calendarDate(
+          tz.TZDateTime.from(
+            now.toUtc(),
+            tz.getLocation(defaultScheduleTimeZone),
+          ),
+        );
+      }
+    }
+
+    final defaultCutoff = cutoffFor(defaultScheduleTimeZone);
+    final cases = zones
+        .where((zone) => zone != defaultScheduleTimeZone)
+        .toList();
+    final caseSql = cases.isEmpty
+        ? '?'
+        : 'CASE r.time_zone ${cases.map((_) => 'WHEN ? THEN ?').join(' ')} ELSE ? END';
+    final variables = <Variable>[
+      for (final zone in cases) ...[
+        Variable.withString(zone),
+        Variable.withString(cutoffFor(zone)),
+      ],
+      Variable.withString(defaultCutoff),
+    ];
+    final where = '''
+m.cancelled_at IS NULL
+AND r.revision_number = (
+  SELECT MAX(history.revision_number) FROM mission_schedule_revisions history
+  WHERE history.mission_id = m.id
+)
+AND r.time_policy = 'FLEXIBLE'
+AND NOT EXISTS (
+  SELECT 1 FROM execution_events e
+  WHERE e.mission_id = m.id AND e.type IN ('START','END')
+)
+AND r.scheduled_date < $caseSql''';
+    return (where: where, variables: variables);
+  }
+
+  static const _overdueFrom =
+      'FROM missions m JOIN mission_schedule_revisions r ON r.mission_id = m.id';
+
+  @override
+  Future<OverdueMissionSummary> findOverdueSummary({required DateTime now}) =>
+      database.transaction(() async {
+        final filter = await _overdueFilter(now);
+        final countRow = await database
+            .customSelect(
+              'SELECT COUNT(*) AS n $_overdueFrom WHERE ${filter.where}',
+              variables: filter.variables,
+              readsFrom: {
+                database.missions,
+                database.missionScheduleRevisions,
+                database.executionEvents,
+              },
+            )
+            .getSingle();
+        final dateRows = await database
+            .customSelect(
+              'SELECT DISTINCT r.scheduled_date AS scheduled_date '
+              '$_overdueFrom WHERE ${filter.where} '
+              'ORDER BY r.scheduled_date ASC LIMIT 4',
+              variables: filter.variables,
+              readsFrom: {
+                database.missions,
+                database.missionScheduleRevisions,
+                database.executionEvents,
+              },
+            )
+            .get();
+        final groupedDates = [
+          for (final row in dateRows) row.read<String>('scheduled_date'),
+        ];
+        final total = countRow.read<int>('n');
+        return OverdueMissionSummary(
+          total: total,
+          dates: List.unmodifiable(groupedDates.take(3)),
+          hasMoreDates: groupedDates.length > 3,
+        );
+      });
+
+  @override
+  Future<OverdueMissionPage> findOverdueFlexible({
+    required DateTime now,
+    int limit = 30,
+    int offset = 0,
+  }) async {
+    if (limit < 1 || limit > 100) throw ArgumentError('每页数量必须在 1 到 100 之间');
+    if (offset < 0) throw ArgumentError('分页位置无效');
+    return database.transaction(() async {
+      final filter = await _overdueFilter(now);
+      final countRow = await database
+          .customSelect(
+            'SELECT COUNT(*) AS n $_overdueFrom WHERE ${filter.where}',
+            variables: filter.variables,
+            readsFrom: {
+              database.missions,
+              database.missionScheduleRevisions,
+              database.executionEvents,
+            },
+          )
+          .getSingle();
+      final total = countRow.read<int>('n');
+      if (total == 0 || offset >= total) {
+        return OverdueMissionPage(
+          items: const [],
+          total: total,
+          offset: offset,
+        );
+      }
+      final result = <MissionDetail>[];
+      var cursor = offset;
+      while (result.length < limit && cursor < total) {
+        final rows = await database
+            .customSelect(
+              'SELECT m.* $_overdueFrom WHERE ${filter.where} '
+              'ORDER BY r.scheduled_date ASC, m.id ASC LIMIT ? OFFSET ?',
+              variables: [
+                ...filter.variables,
+                Variable.withInt(limit - result.length),
+                Variable.withInt(cursor),
+              ],
+              readsFrom: {
+                database.missions,
+                database.missionScheduleRevisions,
+                database.executionEvents,
+              },
+            )
+            .get();
+        if (rows.isEmpty) break;
+        cursor += rows.length;
+        final details = await _detailsForRows([
+          for (final row in rows) database.missions.map(row.data),
+        ]);
+        for (final detail in details) {
+          final attention = missionAttention(
+            detail.phase,
+            detail.schedule,
+            now,
+          );
+          if (detail.phase != MissionPhase.notStarted ||
+              detail.mission.cancelledAt != null ||
+              detail.events.any(
+                (event) =>
+                    event.type == ExecutionEventType.start ||
+                    event.type == ExecutionEventType.end,
+              ) ||
+              attention != MissionAttention.overdue) {
+            continue;
+          }
+          result.add(detail);
+          if (result.length == limit) break;
+        }
+        if (rows.length < limit - result.length && result.length < limit) break;
+      }
+      return OverdueMissionPage(
+        items: List.unmodifiable(result),
+        total: total,
+        offset: offset,
+      );
+    });
+  }
+
   @override
   Future<List<MissionDetail>> findActive() => database.transaction(() async {
     final rows = await database

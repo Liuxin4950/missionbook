@@ -172,7 +172,12 @@ class AssistantTools {
     PreparedToolCall prepared,
     String callId, {
     String? sessionId,
-  }) => _commitPlan(prepared, '${sessionId ?? 'standalone'}:$callId');
+    String? operationId,
+  }) => _commitPlan(
+    prepared,
+    '${sessionId ?? 'standalone'}:$callId',
+    operationId: operationId,
+  );
 
   String _today() {
     final now = tz.TZDateTime.from(_clock(), _location);

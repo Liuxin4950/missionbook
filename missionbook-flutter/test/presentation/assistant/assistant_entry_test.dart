@@ -39,9 +39,11 @@ import 'package:mission_book/presentation/assistant/entry/assistant_scope.dart';
 import 'package:mission_book/presentation/assistant/chat/assistant_page.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_markdown.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_settings_page.dart';
+import 'package:mission_book/presentation/assistant/settings/assistant_planning_settings.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_model_settings_page.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_model_picker.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_display_widgets.dart';
+import 'package:mission_book/presentation/assistant/shared/assistant_interaction_card.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_provider_edit_page.dart';
 import 'package:mission_book/presentation/assistant/settings/assistant_speech_settings_page.dart';
 import 'package:mission_book/presentation/records/shared/record_shared.dart';
@@ -424,13 +426,19 @@ void main() {
         height: 956,
         shell: true,
       );
-      await tester.tap(find.byKey(const ValueKey('navigation-item-3')));
+      final meNavigation = find.byKey(const ValueKey('navigation-item-3'));
+      await tester.ensureVisible(meNavigation);
+      await tester.tap(meNavigation);
       await tester.pumpAndSettle();
       await capture(tester, 'me-page-${width.toInt()}');
-      await tester.tap(find.byKey(const Key('me-settings')));
+      final meSettings = find.byKey(const Key('me-settings'));
+      await tester.ensureVisible(meSettings);
+      await tester.tap(meSettings);
       await tester.pumpAndSettle();
       await capture(tester, 'app-settings-${width.toInt()}');
-      await tester.tap(find.byKey(const Key('settings-assistant-entry')));
+      final assistantEntry = find.byKey(const Key('settings-assistant-entry'));
+      await tester.ensureVisible(assistantEntry);
+      await tester.tap(assistantEntry);
       await tester.pumpAndSettle();
       expect(
         tester
@@ -456,12 +464,22 @@ void main() {
         await tester.pumpAndSettle();
       }
       final exportEntry = find.byKey(const Key('assistant-backup-entry'));
-      await tester.ensureVisible(exportEntry);
+      Future<void> revealInNearestScrollView(Finder target) async {
+        final element = tester.element(target);
+        final scrollable = Scrollable.of(element);
+        await scrollable.position.ensureVisible(
+          element.findRenderObject()!,
+          alignment: 0.8,
+          duration: Duration.zero,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await revealInNearestScrollView(exportEntry);
       await tester.tap(exportEntry);
       await tester.pumpAndSettle();
       final export = find.byKey(const Key('backup-export'));
-      await tester.ensureVisible(export);
-      await tester.pumpAndSettle();
+      await revealInNearestScrollView(export);
       await tester.tap(export);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('backup-scope-confirm')));
@@ -1116,6 +1134,112 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  assistantTest('规划策略与授权可设置、修改并立即撤回', (tester) async {
+    await mount(tester, ScriptedModel([]), width: 390, height: 900);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: ListView(
+            children: [AssistantPlanningSettings(controller: assistant)],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final autonomous = find.byKey(const Key('planning-strategy-autonomous'));
+    await tester.ensureVisible(autonomous);
+    await tester.tap(autonomous);
+    await pumpUntil(
+      tester,
+      () => assistant.planningStrategy.name == 'autonomous',
+    );
+
+    final edit = find.byKey(const Key('planning-authorization-edit'));
+    await tester.scrollUntilVisible(
+      edit,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const Key('planning-authorization-confirm')),
+    );
+    await tester.tap(find.byKey(const Key('planning-authorization-confirm')));
+    await pumpUntil(tester, () => assistant.planningAuthorization != null);
+    await tester.pumpAndSettle();
+    expect(assistant.planningAuthorization!.confirmed, isTrue);
+    expect(assistant.planningAuthorization!.dailyNewLoadLimitMinutes, 60);
+
+    await tester.scrollUntilVisible(
+      edit,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    final loadLimit = find.byKey(const Key('planning-authorization-load'));
+    await tester.ensureVisible(loadLimit);
+    await tester.enterText(loadLimit, '90');
+    await tester.tap(find.byKey(const Key('planning-authorization-confirm')));
+    await pumpUntil(
+      tester,
+      () => assistant.planningAuthorization?.dailyNewLoadLimitMinutes == 90,
+    );
+    await tester.pumpAndSettle();
+
+    final revoke = find.byKey(const Key('planning-authorization-revoke'));
+    await tester.ensureVisible(revoke);
+    await tester.tap(revoke);
+    await pumpUntil(tester, () => assistant.planningAuthorization!.revoked);
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('聊天交互卡片点击选项后显示持久化的回答', (tester) async {
+    const question = '''```missionbook-interaction
+{"kind":"single_choice","question":"先安排哪一项？","options":[{"label":"只安排见面会"},{"label":"建立简历目标"}]}
+```''';
+    final model = ScriptedModel([
+      (_) => textResponse('先选一个重点。\n$question'),
+      (_) => textResponse('收到，我先只安排见面会。'),
+    ]);
+    await mount(tester, model, width: 390, height: 900);
+    await assistant.send('帮我安排相关计划');
+    final message = assistant.transcript.whereType<AssistantMessage>().single;
+    final request = assistant.interactionsFor(message).single.request;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: assistant,
+            builder: (context, _) => AssistantInteractionCard(
+              controller: assistant,
+              view: assistant.interactionsFor(message).single,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(ValueKey('interaction-option-${request.id}-opt-1')),
+    );
+    await pumpUntil(
+      tester,
+      () => assistant.transcript.whereType<UserMessage>().length == 2,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(ValueKey('interaction-answered-${request.id}')),
+      findsOneWidget,
+    );
+    expect(model.requests, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
 
   assistantTest('定位与风格参考可复制，窄屏自定义内容保存后回显', (tester) async {
     String? copied;

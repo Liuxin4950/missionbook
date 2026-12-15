@@ -6,6 +6,7 @@ import 'package:agent_core/agent_core.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/assistant/assistant_settings_store.dart';
+import 'package:mission_book/application/assistant/assistant_settings.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -156,9 +157,7 @@ void main() {
       throwsArgumentError,
     );
     expect((await store.load()).persona.customRole, persona.customRole);
-    await store.savePersona(
-      const AssistantPersona(role: AssistantRole.strict),
-    );
+    await store.savePersona(const AssistantPersona(role: AssistantRole.strict));
     expect((await store.load()).persona.customRole, isNull);
     expect(
       (await store.load()).persona.roleInstruction,
@@ -330,6 +329,42 @@ void main() {
     final loaded = await store.load();
     expect(loaded.profileHasCredential('local-model'), isTrue);
     expect(loaded.profileHasCredential('deepseek-chat'), isFalse);
+    FlutterSecureStorage.setMockInitialValues({});
+  });
+
+  test('规划策略和确认授权安全持久化，损坏授权不会生效', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const store = SecureAssistantSettingsStore();
+    final authorization = AssistantPlanningAuthorization(
+      id: 'planning-auth-test',
+      goalId: 'goal-1',
+      expiresAt: DateTime.utc(2027, 1, 1),
+      dailyNewLoadLimitMinutes: 90,
+      forbiddenWindows: const ['22:00-07:00'],
+      confirmed: true,
+      sourceText: '只允许重排这个目标的自选任务',
+      updatedAt: DateTime.utc(2026, 12, 15),
+    );
+    await store.savePlanningStrategy(AssistantPlanningStrategy.autonomous);
+    await store.savePlanningAuthorization(authorization);
+
+    final loaded = await store.load();
+    expect(loaded.planningStrategy, AssistantPlanningStrategy.autonomous);
+    expect(loaded.planningAuthorization?.toJson(), authorization.toJson());
+
+    await const FlutterSecureStorage().write(
+      key: 'assistant_planning_authorization',
+      value: '{bad json',
+    );
+    expect((await store.load()).planningAuthorization, isNull);
+    await const FlutterSecureStorage().write(
+      key: 'assistant_planning_strategy',
+      value: 'unknown',
+    );
+    expect(
+      (await store.load()).planningStrategy,
+      AssistantPlanningStrategy.collaborate,
+    );
     FlutterSecureStorage.setMockInitialValues({});
   });
 }

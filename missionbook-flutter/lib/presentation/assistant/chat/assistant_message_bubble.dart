@@ -30,11 +30,18 @@ class _MessageBubble extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final factor = UiScaleScope.factorOf(context);
     final content = visibleContent ?? message.content;
-    final text = content
+    final rawText = content
         .whereType<TextBlock>()
         .where((block) => AssistantAttachment.textFile(block) == null)
         .map((block) => block.text)
         .join('\n');
+    final hostAuthored = switch (message) {
+      AssistantMessage(provider: 'mission_book', model: 'proactive') => true,
+      _ => false,
+    };
+    final text = isUser
+        ? stripInteractionAnswerEnvelope(rawText)
+        : stripInteractionBlocks(rawText, hostAuthored: hostAuthored);
     final showActions = onShowActions != null && lastSlice;
     return Padding(
       padding: EdgeInsets.only(top: isUser ? AppMetrics.spaceSm * factor : 0),

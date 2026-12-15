@@ -424,6 +424,8 @@ internal class AssistantOverlayPanel(
     fun notice(value: Map<*, *>, clear: () -> Unit) {
         val id = value["sessionId"] as? String ?: return
         val inboxId = value["inboxId"] as? String
+        val requestId = value["requestId"] as? String
+        val requestVersion = value["requestVersion"] as? String
         val task = value["missionId"] as? String
         val message = value["message"] as? String ?: return
         activeNoticeId = id
@@ -437,28 +439,35 @@ internal class AssistantOverlayPanel(
         if (inboxId != null) {
             val preview = (value["preview"] as? String)?.trim().orEmpty()
             val canApply = value["canApply"] == true
-            val autoApplied = value["autoApplied"] == true
-            val quickReplies = (value["quickReplies"] as? List<*>)
-                ?.filterIsInstance<String>()
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?.take(3)
+            val options = (value["options"] as? List<*>)
+                ?.mapNotNull { it as? Map<*, *> }
+                ?.mapNotNull { option ->
+                    val optionId = option["id"] as? String
+                    val label = (option["label"] as? String)?.trim()
+                    if (optionId.isNullOrBlank() || label.isNullOrBlank()) null
+                    else optionId to label
+                }
+                ?.take(4)
                 ?: emptyList()
             val body = if (preview.isEmpty()) message else "$message\n$preview"
             noticeArea.addView(textView(body, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
                 background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusMd)
             }, LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) })
-            if (quickReplies.isNotEmpty() && !autoApplied) {
-                quickReplies.forEach { reply ->
+            if (!requestId.isNullOrBlank() && !requestVersion.isNullOrBlank()) {
+                options.forEach { (optionId, label) ->
                     noticeArea.addView(
-                        textView(reply, AssistantNativeTheme.textMetadata, AssistantNativeTheme.primary).apply {
+                        textView(label, AssistantNativeTheme.textMetadata, AssistantNativeTheme.primary).apply {
                             minHeight = dp(40)
                             gravity = Gravity.START or Gravity.CENTER_VERTICAL
                             isClickable = true
                             isFocusable = true
                             background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
                             setOnClickListener {
-                                AssistantWorkspaceHost.call("replyProactive", mapOf("inboxId" to inboxId, "reply" to reply), ::showError) { snapshot ->
+                                AssistantWorkspaceHost.call("answerProactive", mapOf(
+                                    "requestId" to requestId,
+                                    "requestVersion" to requestVersion,
+                                    "optionId" to optionId,
+                                ), ::showError) { snapshot ->
                                     gone(); accept(snapshot); openComposer(true)
                                 }
                             }
@@ -468,22 +477,14 @@ internal class AssistantOverlayPanel(
                 }
             }
             val row = mutableListOf<Pair<String, () -> Unit>>()
-            if (canApply) {
-                row.add("一键应用" to {
-                    AssistantWorkspaceHost.call("applyProactivePlan", mapOf("inboxId" to inboxId), ::showError) { gone() }
-                })
-            } else if (autoApplied) {
-                row.add("撤销调整" to {
-                    AssistantWorkspaceHost.call("undoProactivePlan", mapOf("inboxId" to inboxId), ::showError) { gone() }
-                })
-            }
             row.add((if (canApply) "微调" else "查看") to {
-                AssistantWorkspaceHost.call("openProactive", mapOf("inboxId" to inboxId), ::showError) { snapshot ->
+                AssistantWorkspaceHost.call("openProactive", mapOf(
+                    "inboxId" to inboxId,
+                    "requestId" to requestId,
+                    "requestVersion" to requestVersion,
+                ), ::showError) { snapshot ->
                     gone(); accept(snapshot); openComposer(true)
                 }
-            })
-            row.add("忽略" to {
-                AssistantWorkspaceHost.call("dismissProactive", mapOf("inboxId" to inboxId), ::showError) { gone() }
             })
             noticeArea.addView(actions(*row.toTypedArray()))
             noticeArea.visibility = VISIBLE
