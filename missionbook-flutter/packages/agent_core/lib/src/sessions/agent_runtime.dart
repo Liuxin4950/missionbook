@@ -16,6 +16,7 @@ import '../models/configuration.dart';
 import '../models/http_agent_model.dart';
 import '../models/model_registry.dart';
 import '../models/wire_codec.dart';
+import '../skill.dart';
 import '../tool.dart';
 import 'message_codec.dart';
 import 'session_state.dart';
@@ -29,17 +30,18 @@ final class AgentRuntime {
     required this.store,
     required CredentialResolver credentials,
     required List<AgentTool> tools,
+    SkillCatalog? skills,
     required this.authorize,
     Map<String, AgentModel> modelOverrides = const {},
     this.tokenEstimator = const ApproximateTokenEstimator(),
-  }) : tools = List.unmodifiable(tools),
+  }) : tools = List.unmodifiable([...tools, ...?skills?.tools]),
        _models = ModelRegistry(
          configuration: configuration,
          credentials: credentials,
          overrides: modelOverrides,
        ) {
     final names = <String>{};
-    for (final tool in tools) {
+    for (final tool in this.tools) {
       if (!names.add(tool.definition.name)) {
         throw ArgumentError('重复工具：${tool.definition.name}');
       }

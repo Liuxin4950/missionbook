@@ -125,6 +125,9 @@ const memoryVersionFields = [
   'goal_id',
 ];
 
+/// 应用内直接确认的一次清理，绑定本次操作及完整选择。不会生成虚假的规划聊天消息。
+typedef MemoryReview = ({String sessionId, String operationId, String selectionId, List<String> itemIds});
+
 /// 记忆维护独立于生活记录，页面与 AI 共用此事务入口。
 abstract interface class MemoryRepository {
   /// 更正、墓碑与已到期条目的事实版本；使用统计与新增不会使旧回答失效。
@@ -172,6 +175,7 @@ abstract interface class MemoryRepository {
   Future<Map<String, Object?>> forgetSelection({
     required String sessionId,
     required String sourceMessageId,
+    MemoryReview? review,
     required String selectionId,
     required List<String> itemIds,
     required String operationId,

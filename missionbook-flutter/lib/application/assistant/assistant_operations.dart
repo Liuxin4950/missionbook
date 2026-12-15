@@ -334,6 +334,10 @@ class _AssistantOperations {
     CancellationToken cancellation,
   ) async {
     final toolName = tool.name;
+    // Packaged guides contain no private user data or side effects.
+    if (_controller.skills.tools.any((t) => identical(t.definition, tool))) {
+      return const ToolDecision.allow();
+    }
     if (_controller._sessions._confirmExternalWrites &&
         (toolName == 'createMission' ||
             (toolName == 'updateMission' &&
@@ -441,7 +445,11 @@ class _AssistantOperations {
         callId: call.id,
         toolName: call.name,
         input: call.input,
-        isWrite: _controller._tools.isWriteTool(call.name),
+        isWrite:
+            !_controller.skills.tools.any(
+              (t) => t.definition.name == call.name,
+            ) &&
+            _controller._tools.isWriteTool(call.name),
       );
 
   /// 同一会话的日志只追加。首次进入重放全部，后续只处理新增调用、结果和核对通知。

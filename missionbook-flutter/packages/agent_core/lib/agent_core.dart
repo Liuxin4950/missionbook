@@ -7,6 +7,8 @@ export 'src/deepseek_messages_model.dart';
 export 'src/message.dart' hide validateConversation;
 export 'src/model.dart';
 export 'src/tool.dart';
+export 'src/skill.dart';
+export 'src/json_value.dart' show freezeJsonObject;
 export 'src/models/configuration.dart' hide readString, readObject;
 export 'src/models/http_agent_model.dart';
 export 'src/models/model_registry.dart';

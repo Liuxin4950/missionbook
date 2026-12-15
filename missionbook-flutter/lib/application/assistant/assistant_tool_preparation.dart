@@ -6,6 +6,7 @@ extension _AssistantToolPreparation on AssistantTools {
     String toolName,
     Map<String, Object?> input, {
     String? sessionId,
+    required bool awaitingUserStatement,
     AssistantPlanningScope? planningScope,
   }) async {
     if (toolName == 'manageMissions') {
@@ -57,6 +58,7 @@ extension _AssistantToolPreparation on AssistantTools {
       'reportExecution',
       'correctExecutionTime',
       'startMakeup',
+      'cancelMission',
     ].contains(toolName)) {
       final detail = await _missions.findDetail(
         missionId: input['missionId'] as String,
@@ -101,6 +103,7 @@ extension _AssistantToolPreparation on AssistantTools {
           'targetTitle': items
               .map((item) => '${item['itemId']}. ${item['content']}')
               .join('\n'),
+          'memoryItems': items,
         },
       );
     }
@@ -323,7 +326,10 @@ extension _AssistantToolPreparation on AssistantTools {
           snapshot: {'detail': detail},
         );
       }
-      final basisError = endBasisError(input);
+      // 开发模式先固定任务快照，用户在本机核实陈述后由 validate 和执行器再次校验。
+      final basisError = awaitingUserStatement && input['type'] == 'END'
+          ? null
+          : endBasisError(input);
       if (basisError != null) {
         throw ToolRejected('user_basis_required', basisError);
       }

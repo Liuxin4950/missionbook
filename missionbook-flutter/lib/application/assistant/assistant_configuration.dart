@@ -60,6 +60,7 @@ extension AssistantConfiguration on AssistantController {
       store: _sessionStore,
       credentials: _settingsStore.resolveCredential,
       tools: _tools.tools,
+      skills: skills,
       authorize: _operationCoordinator._authorize,
       modelOverrides: _overridesFor(configuration),
     );

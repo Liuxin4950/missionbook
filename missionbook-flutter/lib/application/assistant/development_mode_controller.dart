@@ -7,6 +7,8 @@ import 'assistant_provider_catalog.dart'
 import 'development_compatibility.dart';
 import 'development_model_sync.dart';
 import 'development_runtime.dart';
+import 'development_interop.dart';
+import 'missionbook_bridge.dart';
 import 'development_session_features.dart';
 import 'development_workbench.dart';
 part 'development_mode_controller_model_sync.dart';
@@ -45,6 +47,7 @@ String chooseInitialPermissionPreset({
 class DevelopmentModeController extends ChangeNotifier {
   DevelopmentModeController({
     LocalDevelopmentRuntime? runtime,
+    this.bridge,
     DevelopmentModeSettingsStore? settingsStore,
     DevelopmentCredentialResolver? resolveCredential,
     DevelopmentClientConnector? connectClient,
@@ -67,7 +70,35 @@ class DevelopmentModeController extends ChangeNotifier {
     Duration(seconds: 1),
     Duration(seconds: 2),
   ];
+  final MissionBookBridge? bridge;
   final LocalDevelopmentRuntime _runtime;
+
+  late final _interop = DevelopmentInterop(
+    _runtime,
+    bridge,
+    onChanged: _notify,
+  );
+  bool get bridgeEnabled => _interop.enabled;
+  bool get fullBridgeAccess => _interop.fullAccess;
+  void setFullBridgeAccess(bool value) {
+    if (!bridgeEnabled ||
+        environmentBusy ||
+        runtimeStatus.running ||
+        bridge?.active == true) {
+      return;
+    }
+    _interop.fullAccess = value;
+    _notify();
+  }
+
+  Future<void> setBridgeEnabled(bool enabled) async {
+    if (_conn.disposed ||
+        (enabled && (runtimeStatus.running || environmentBusy))) {
+      return;
+    }
+    await _interop.setEnabled(enabled);
+  }
+
   final DevelopmentModeSettingsStore _settingsStore;
   final DevelopmentCredentialResolver _resolveCredential;
   final DevelopmentClientConnector _connectClient;
@@ -478,6 +509,7 @@ class DevelopmentModeController extends ChangeNotifier {
     }
     _conn.installing = true;
     _invalidateConnectionOperations();
+    if (bridge?.active == true) await setBridgeEnabled(false);
     _conn.cancelling = false;
     _conn.error = null;
     _conn.progress = null;
@@ -667,7 +699,7 @@ class DevelopmentModeController extends ChangeNotifier {
     _conn.error = null;
     _notify();
     try {
-      final launchUrl = await _runtime.start(backend: _st.settings.backend);
+      final launchUrl = await _interop.start(backend);
       if (!current()) return;
       _conn.runtimeStartedByController = true;
       _conn.launchUrl = launchUrl;
@@ -704,7 +736,7 @@ class DevelopmentModeController extends ChangeNotifier {
     _notify();
     String launchUrl;
     try {
-      launchUrl = await _runtime.start(backend: _st.settings.backend);
+      launchUrl = await _interop.start(backend);
       if (generation != _conn.connectionGeneration || _conn.disposed) return;
       _conn.runtimeStartedByController = true;
       _conn.launchUrl = launchUrl;
@@ -1963,6 +1995,7 @@ class DevelopmentModeController extends ChangeNotifier {
 
   Future<void> disconnect({bool stopRuntime = true}) async {
     _invalidateConnectionOperations();
+    await setBridgeEnabled(false);
     await _closeClientOnly();
     if (stopRuntime) {
       var stopped = false;
@@ -2099,6 +2132,7 @@ class DevelopmentModeController extends ChangeNotifier {
     _conn.runtimeStatus = status;
     _conn.statusLoaded = true;
     if (!status.running) {
+      if (bridge?.active == true) unawaited(setBridgeEnabled(false));
       _conn.launchUrl = null;
     } else if (status.launchUrl?.trim().isNotEmpty ?? false) {
       _conn.launchUrl = status.launchUrl;
@@ -2203,6 +2237,7 @@ class DevelopmentModeController extends ChangeNotifier {
   void dispose() {
     if (_conn.disposed) return;
     _conn.disposed = true;
+    _interop.dispose();
     _invalidateConnectionOperations();
     unawaited(_conn.progressEvents?.cancel());
     _wb.workbenchBusy.clear();

@@ -1,3 +1,7 @@
+import 'application/assistant/fixed_schedule_import.dart';
+import 'application/assistant/missionbook_bridge.dart';
+import 'application/assistant/bridge_business.dart';
+import 'data/assistant/missionbook_endpoint.dart';
 import 'application/attachments/attachment_coordinator.dart';
 import 'application/missions/mission_schedulers.dart';
 import 'application/lifecycle/close_resources.dart';

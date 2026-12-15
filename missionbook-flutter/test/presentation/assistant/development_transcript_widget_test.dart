@@ -84,6 +84,51 @@ Future<void> pumpTranscript(
 }
 
 void main() {
+  testWidgets('回复栏按单条消息显示时间、总量与缓存命中率', (tester) async {
+    Future<void> show(TokenUsage? usage, {DateTime? time}) => pumpTranscript(
+      tester,
+      size: const Size(320, 640),
+      textScale: 1.3,
+      items: [
+        AssistantChatItem(
+          id: 'a1',
+          text: '回复',
+          reasoning: '',
+          isFinalAnswer: true,
+          time: time,
+          usage: usage,
+        ),
+      ],
+    );
+    await show(
+      const TokenUsage(
+        inputTokens: 20,
+        outputTokens: 5,
+        cacheReadTokens: 70,
+        cacheWriteTokens: 10,
+      ),
+      time: DateTime(2026, 12, 15, 9, 4),
+    );
+    expect(find.text('12月15日 09:04'), findsOneWidget);
+    expect(find.text('用量 105 tok'), findsOneWidget);
+    expect(find.text('缓存命中率 70.0%'), findsOneWidget);
+    expect(find.byTooltip('分享回复'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await show(
+      const TokenUsage(
+        inputTokens: 20,
+        outputTokens: 5,
+        totalTokens: 12345,
+        cacheReadTokens: 0,
+      ),
+    );
+    expect(find.text('用量 12345 tok'), findsOneWidget);
+    expect(find.text('缓存命中率 0.0%'), findsOneWidget);
+    await show(null);
+    for (final label in ['时间 —', '用量 —', '缓存命中率 —']) {
+      expect(find.text(label), findsOneWidget);
+    }
+  });
   for (final size in const [
     Size(320, 568),
     Size(390, 844),
@@ -417,7 +462,10 @@ void main() {
     await tester.tap(find.byType(DevelopmentProcessView));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('development-tool-summary-read-1')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('development-tool-summary-read-1')),
+      findsOneWidget,
+    );
     expect(find.text('2 行'), findsOneWidget);
 
     // 点预览打开文件内容弹层，标题为真实文件路径。
@@ -425,7 +473,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('development-file-preview')), findsOneWidget);
     expect(find.text('lib/demo.dart'), findsAtLeastNWidgets(1));
-    Navigator.of(tester.element(find.byKey(const Key('development-file-preview')))).pop();
+    Navigator.of(
+      tester.element(find.byKey(const Key('development-file-preview'))),
+    ).pop();
     await tester.pumpAndSettle();
 
     // 展开编辑工具卡，点文件行进入 Diff 页。
@@ -433,7 +483,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('改动了 1 个文件 +1 −1'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('development-change-file-lib/demo.dart')));
+    await tester.tap(
+      find.byKey(const Key('development-change-file-lib/demo.dart')),
+    );
     await tester.pumpAndSettle();
     expect(find.text('文件改动'), findsOneWidget);
     expect(find.text('+new'), findsOneWidget);

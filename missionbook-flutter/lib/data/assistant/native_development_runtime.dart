@@ -300,7 +300,7 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
       Platform.isWindows ? _joinWindowsPath(segments) : _joinDiskPath(segments);
 
   String _joinPath(List<String> segments) =>
-      _isWindows ? _joinWindowsPath(segments) : _joinDiskPath(segments);
+      _isWindows ? _joinWindowsPath(segments) : _joinPosixPath(segments);
 
   @override
   Future<DevelopmentRuntimeStatus> status({DevelopmentBackend? backend}) async {
@@ -636,137 +636,201 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
 
     final patchPath = await _preparePatchFile(runtimeDir);
     final dshHome = await _prepareDshHome(runtimeDir);
-    final command = dsh.binJsPath != null
-        ? (
-            executable: nodePath,
-            arguments: [
-              dsh.binJsPath!,
+    final launch = missionBookLaunch;
+    final overlay = launch?.overlay;
+    final overlayFile = overlay == null
+        ? null
+        : File(
+            _joinDiskPath([
+              dshHome,
+              'missionbook-$pid-${DateTime.now().microsecondsSinceEpoch}.patch.yml',
+            ]),
+          );
+    Directory? guideDir;
+    try {
+      if (overlayFile != null) {
+        guideDir = await Directory(dshHome).createTemp('missionbook-skills-');
+        for (final entry in launch!.guides.entries) {
+          if (!RegExp(r'^missionbook-[a-z0-9-]+$').hasMatch(entry.key)) {
+            throw ArgumentError('技能名称不合法');
+          }
+          await File(
+            _joinDiskPath([guideDir.path, '${entry.key}.md']),
+          ).writeAsString(entry.value, flush: true);
+        }
+        await overlayFile.writeAsString(
+          overlay!.replaceAll(
+            '__MISSIONBOOK_SKILLS__',
+            jsonEncode(guideDir.path),
+          ),
+          flush: true,
+        );
+      }
+      final command = dsh.binJsPath != null
+          ? (
+              executable: nodePath,
+              arguments: [
+                dsh.binJsPath!,
+                'web',
+                '--patch',
+                patchPath,
+                if (overlayFile != null) ...['--patch', overlayFile.path],
+                '--host',
+                '127.0.0.1',
+                '--port',
+                '0',
+                '--no-open',
+              ],
+            )
+          : _buildCommandInvocation(dsh.commandPath!, [
               'web',
               '--patch',
               patchPath,
+              if (overlayFile != null) ...['--patch', overlayFile.path],
               '--host',
               '127.0.0.1',
               '--port',
               '0',
               '--no-open',
-            ],
-          )
-        : _buildCommandInvocation(dsh.commandPath!, [
-            'web',
-            '--patch',
-            patchPath,
-            '--host',
-            '127.0.0.1',
-            '--port',
-            '0',
-            '--no-open',
-          ]);
+            ]);
 
-    final env = _childEnvironment(nodePath: nodePath);
-    env['DSH_HOME'] = dshHome;
-    env.putIfAbsent('NODE_OPTIONS', () => '--dns-result-order=ipv4first');
+      final env = _childEnvironment(nodePath: nodePath);
+      env['DSH_HOME'] = dshHome;
+      env.putIfAbsent('NODE_OPTIONS', () => '--dns-result-order=ipv4first');
 
-    checkCurrent();
-    final process = await _startProcess(
-      command.executable,
-      command.arguments,
-      environment: env,
-      workingDirectory: defaultWorkspacePath,
-    );
-
-    // stop() 可能发生在 Process.start 尚未返回时，不能接管新一轮进程。
-    if (generation != _generation) {
-      await _terminateProcessTree(process);
       checkCurrent();
-    }
-    _process = process;
-    final launchCompleter = Completer<String>();
-    final messageLines = <String>[];
-    final recentLines = <String>[];
+      final process = await _startProcess(
+        command.executable,
+        command.arguments,
+        environment: env,
+        workingDirectory: defaultWorkspacePath,
+      );
 
-    void handleLine(String line) {
-      final trimmed = line.trim();
-      if (trimmed.isNotEmpty) {
-        recentLines.add(trimmed);
-        if (recentLines.length > 12) recentLines.removeAt(0);
-        if (!trimmed.startsWith('at ')) {
-          messageLines.add(trimmed);
-          if (messageLines.length > 8) messageLines.removeAt(0);
-        }
+      // stop() 可能发生在 Process.start 尚未返回时，不能接管新一轮进程。
+      if (generation != _generation) {
+        await _terminateProcessTree(process);
+        checkCurrent();
       }
-      if (launchCompleter.isCompleted) return;
-      final parsed = DshLaunchUrl.tryParse(line);
-      if (parsed == null) return;
-      if (!isLoopbackLaunchUri(parsed.baseUri)) {
-        launchCompleter.completeError(
-          PlatformException(
-            code: 'runtime_start_failed',
-            message: 'DSH 返回了非本机回环地址，已拒绝连接。',
-          ),
+      _process = process;
+      final launchCompleter = Completer<String>();
+      final messageLines = <String>[];
+      final recentLines = <String>[];
+
+      void handleLine(String line) {
+        final trimmed = line.trim().replaceAll(
+          RegExp(r'Bearer [A-Za-z0-9_=+-]+', caseSensitive: false),
+          'Bearer ***',
         );
-        return;
-      }
-      final fullUrl = parsed.baseUri
-          .replace(queryParameters: {'token': parsed.token})
-          .toString();
-      launchCompleter.complete(fullUrl);
-    }
-
-    final stdoutSub = process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(handleLine, onError: (_) {});
-    final stderrSub = process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(handleLine, onError: (_) {});
-
-    unawaited(
-      process.exitCode.then((code) {
-        if (identical(_process, process)) {
-          _process = null;
-          _launchUrl = null;
+        if (trimmed.isNotEmpty) {
+          recentLines.add(trimmed);
+          if (recentLines.length > 12) recentLines.removeAt(0);
+          if (!trimmed.startsWith('at ')) {
+            messageLines.add(trimmed);
+            if (messageLines.length > 8) messageLines.removeAt(0);
+          }
         }
-        if (!launchCompleter.isCompleted) {
-          final lines = messageLines.isNotEmpty ? messageLines : recentLines;
-          final detail = lines.join(' ').trim();
+        if (launchCompleter.isCompleted) return;
+        final parsed = DshLaunchUrl.tryParse(line);
+        if (parsed == null) return;
+        if (!isLoopbackLaunchUri(parsed.baseUri)) {
           launchCompleter.completeError(
             PlatformException(
               code: 'runtime_start_failed',
-              message: detail.isEmpty
-                  ? 'DSH 启动失败（退出码 $code）。'
-                  : 'DSH 启动失败（退出码 $code）：$detail',
+              message: 'DSH 返回了非本机回环地址，已拒绝连接。',
             ),
           );
+          return;
         }
-      }),
-    );
+        final fullUrl = parsed.baseUri
+            .replace(queryParameters: {'token': parsed.token})
+            .toString();
+        launchCompleter.complete(fullUrl);
+      }
 
+      final stdoutSub = process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(handleLine, onError: (_) {});
+      final stderrSub = process.stderr
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(handleLine, onError: (_) {});
+
+      unawaited(
+        process.exitCode.then((code) async {
+          if (identical(_process, process)) {
+            _process = null;
+            _launchUrl = null;
+            onHostExit?.call();
+          }
+          if (guideDir != null) {
+            await _removeGuide(guideDir, launch!.guides.keys);
+          }
+          if (!launchCompleter.isCompleted) {
+            final lines = messageLines.isNotEmpty ? messageLines : recentLines;
+            final detail = lines.join(' ').trim();
+            launchCompleter.completeError(
+              PlatformException(
+                code: 'runtime_start_failed',
+                message: detail.isEmpty
+                    ? 'DSH 启动失败（退出码 $code）。'
+                    : 'DSH 启动失败（退出码 $code）：$detail',
+              ),
+            );
+          }
+        }),
+      );
+
+      try {
+        final launchUrl = await launchCompleter.future.timeout(_startTimeout);
+        checkCurrent();
+        if (!identical(_process, process)) {
+          throw PlatformException(
+            code: 'runtime_start_failed',
+            message: 'DSH 启动期间已退出。',
+          );
+        }
+        _launchUrl = launchUrl;
+        return launchUrl;
+      } catch (error) {
+        if (identical(_process, process)) {
+          _process = null;
+          await _terminateProcessTree(process);
+        }
+        await stdoutSub.cancel();
+        await stderrSub.cancel();
+        if (error is TimeoutException) {
+          throw PlatformException(
+            code: 'runtime_start_failed',
+            message: '等待本机 DSH 启动超时，请重试。',
+          );
+        }
+        rethrow;
+      }
+    } finally {
+      if (guideDir != null && _launchUrl == null) {
+        await _removeGuide(guideDir, launch!.guides.keys);
+      }
+      if (overlayFile != null) {
+        try {
+          await overlayFile.delete();
+        } on FileSystemException {
+          /* Revoked on stop. */
+        }
+      }
+    }
+  }
+
+  Future<void> _removeGuide(Directory dir, Iterable<String> names) async {
     try {
-      final launchUrl = await launchCompleter.future.timeout(_startTimeout);
-      checkCurrent();
-      if (!identical(_process, process)) {
-        throw PlatformException(
-          code: 'runtime_start_failed',
-          message: 'DSH 启动期间已退出。',
-        );
+      for (final name in names) {
+        if (!RegExp(r'^missionbook-[a-z0-9-]+$').hasMatch(name)) continue;
+        final file = File(_joinDiskPath([dir.path, '$name.md']));
+        if (await file.exists()) await file.delete();
       }
-      _launchUrl = launchUrl;
-      return launchUrl;
-    } catch (error) {
-      if (identical(_process, process)) {
-        _process = null;
-        await _terminateProcessTree(process);
-      }
-      await stdoutSub.cancel();
-      await stderrSub.cancel();
-      if (error is TimeoutException) {
-        throw PlatformException(
-          code: 'runtime_start_failed',
-          message: '等待本机 DSH 启动超时，请重试。',
-        );
-      }
-      rethrow;
+      await dir.delete();
+    } on FileSystemException {
+      /* Host already exited. */
     }
   }
 
@@ -1239,7 +1303,10 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
   /// 落盘 helper 的路径拼接：Windows 上保持反斜杠语义，
   /// 其他平台（Linux/macOS 单测）按平台分隔符拼接，保证返回值与真实目录一致。
   static String _joinDiskPath(List<String> segments) {
-    if (Platform.isWindows) return _joinWindowsPath(segments);
+    return Platform.isWindows ? _joinWindowsPath(segments) : _joinPosixPath(segments);
+  }
+
+  static String _joinPosixPath(List<String> segments) {
     final cleaned = <String>[];
     for (final raw in segments) {
       var value = raw.replaceAll('\\', '/').trim();

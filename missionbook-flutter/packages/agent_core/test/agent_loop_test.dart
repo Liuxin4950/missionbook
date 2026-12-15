@@ -5,6 +5,59 @@ import 'package:agent_core/agent_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('技能摘要不读取正文，按名加载服从同一授权和 schema', () async {
+    var loads = 0;
+    final skill = AgentSkill(
+      name: 'calendar',
+      description: '读取日程范例',
+      load: () async {
+        loads++;
+        return '正文';
+      },
+    );
+    expect(() => SkillCatalog([skill, skill]), throwsArgumentError);
+    final catalog = SkillCatalog([skill]);
+    var step = 0;
+    final loop = _agent(
+      (request, token) {
+        if (step++ == 0) {
+          expect(request.tools.last.description, contains('日程范例'));
+          expect(request.tools.last.description, isNot(contains('正文')));
+          expect(loads, 0);
+          return _calls([
+            ToolCallBlock(
+              id: 'bad',
+              name: 'loadSkill',
+              input: {'name': '../calendar'},
+            ),
+            ToolCallBlock(
+              id: 'denied',
+              name: 'loadSkill',
+              input: {'name': 'calendar'},
+            ),
+            ToolCallBlock(
+              id: 'ok',
+              name: 'loadSkill',
+              input: {'name': 'calendar'},
+            ),
+          ]);
+        }
+        final results = request.messages
+            .whereType<ToolResultMessage>()
+            .toList();
+        expect(results.map((m) => m.isError), [true, true, false]);
+        expect(results.last.text, '正文');
+        return _reply('done');
+      },
+      skills: catalog,
+      authorize: (_, call, _) => call.id == 'denied'
+          ? const ToolDecision.deny('拒绝')
+          : const ToolDecision.allow(),
+    );
+    expect((await loop.run(input: '读取')).answer, 'done');
+    expect(loads, 1);
+    await loop.close();
+  });
   test('直接回答只请求一次，消息和请求都保留独立快照', () async {
     final requests = <ModelRequest>[];
     final agent = _agent((request, token) {
@@ -617,12 +670,14 @@ final class _Model implements AgentModel {
 
 AgentLoop _agent(
   _Responder respond, {
+  SkillCatalog? skills,
   List<AgentTool> tools = const [],
   ToolAuthorizer? authorize,
   int maxSteps = 8,
 }) {
   return AgentLoop(
     model: _Model(respond),
+    skills: skills,
     systemPrompt: '测试系统提示',
     tools: tools,
     authorize: authorize ?? (tool, call, token) => const ToolDecision.allow(),

@@ -291,11 +291,23 @@ class LocalDevelopmentRuntime {
     );
   }
 
+  /// Only present during a user-authorized local launch.
+  ({String overlay, Map<String, String> guides})? missionBookLaunch;
+  void Function()? onHostExit;
+
+  Future<bool> isHostRunning(DevelopmentBackend backend) async =>
+      await _methodChannel.invokeMethod<bool>('hostRunning', {
+        'backend': backend.wireName,
+      }) ??
+      false;
+
   Future<String> start({
     DevelopmentBackend backend = DevelopmentBackend.proot,
   }) async =>
       await _methodChannel.invokeMethod<String>('start', {
         'backend': backend.wireName,
+        'missionBookOverlay': ?missionBookLaunch?.overlay,
+        'missionBookGuides': ?missionBookLaunch?.guides,
       }) ??
       (throw StateError('本地环境没有返回连接地址'));
   Future<void> stop() => _methodChannel.invokeMethod<void>('stop');

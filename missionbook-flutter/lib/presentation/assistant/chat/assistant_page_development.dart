@@ -7,6 +7,13 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       _development.webReady;
 
   Widget _buildConversationSlot(AssistantController controller) {
+    final content = _buildConversationSurface(controller);
+    final bridge = _development.bridge;
+    if (bridge == null || !_developmentModeSelected) return content;
+    return DevelopmentReview(bridge: bridge, child: content);
+  }
+
+  Widget _buildConversationSurface(AssistantController controller) {
     final launchUrl = _development.webLaunchUrl;
     final showWeb = _developmentWebViewActive && launchUrl != null;
     if (!_development.webReady || launchUrl == null) {
@@ -66,12 +73,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       if (_development.connected) ...[
         DevelopmentAttachmentStrip(
           attachments: _developmentAttachments,
-          onPickCamera:
-              (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
-              ? () => _pickDevelopmentMedia(capture: true)
-              : null,
-          onPickImage: () => _pickDevelopmentMedia(capture: false),
-          onPickFile: _pickDevelopmentWorkspaceFiles,
           onRemoveAttachment: (_development.isRunning || _development.sending)
               ? null
               : (index) {
@@ -80,9 +81,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
                   }
                   _refresh(() => _developmentAttachments.removeAt(index));
                 },
-          onExportLog: _development.canExportSessionLog
-              ? _exportDevelopmentLog
-              : null,
         ),
         DevelopmentVoiceStrip(
           voice: _voice,
@@ -110,6 +108,15 @@ extension _AssistantPageDevelopment on _AssistantPageState {
               ? _openModelSettings
               : _openSettings,
           hasAttachments: _developmentAttachments.isNotEmpty,
+          onPickCamera:
+              (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
+              ? () => _pickDevelopmentMedia(capture: true)
+              : null,
+          onPickImage: () => _pickDevelopmentMedia(capture: false),
+          onPickFile: _pickDevelopmentWorkspaceFiles,
+          onExportLog: _development.canExportSessionLog
+              ? _exportDevelopmentLog
+              : null,
           voiceActive:
               _recordingVoice ||
               (_voice?.listening ?? false) ||

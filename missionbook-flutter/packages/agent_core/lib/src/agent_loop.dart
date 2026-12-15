@@ -10,6 +10,7 @@ import 'message.dart';
 import 'model.dart';
 import 'models/configuration.dart';
 import 'models/request_runner.dart';
+import 'skill.dart';
 import 'tool.dart';
 
 /// 一轮工作的控制器：准备上下文、请求模型、执行工具、保存结果再继续。
@@ -18,6 +19,7 @@ final class AgentLoop {
     required this.model,
     required this.systemPrompt,
     required List<AgentTool> tools,
+    SkillCatalog? skills,
     required this.authorize,
     this.maxSteps = 8,
     this.compactor,
@@ -27,7 +29,7 @@ final class AgentLoop {
     this.jsonOutput = false,
     this.maxRunDuration = const Duration(minutes: 15),
     RetryPolicy? retry,
-  }) : _tools = _indexTools(tools),
+  }) : _tools = _indexTools([...tools, ...?skills?.tools]),
        _requests = ModelRequestRunner(
          model: model,
          retry: retry ?? RetryPolicy(),

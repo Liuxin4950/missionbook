@@ -749,46 +749,21 @@ class DevelopmentSidebarDrawer extends StatelessWidget {
 
 enum DevelopmentSendMode { steer, queue, interrupt }
 
-/// 草稿附件与日志导出的独立职责：只处理附件展示、选取、移除与日志导出，
-/// 不感知模型、语音、会话或工作台，避免把这些关注点重新塞回输入区。
+/// 展示草稿附件，并在允许时提供移除操作。
 class DevelopmentAttachmentStrip extends StatelessWidget {
   const DevelopmentAttachmentStrip({
     super.key,
     this.attachments = const [],
-    this.onPickCamera,
-    this.onPickImage,
-    this.onPickFile,
     this.onRemoveAttachment,
-    this.onExportLog,
   });
 
   final List<DevelopmentPendingAttachment> attachments;
-  final Future<void> Function()? onPickCamera;
-  final Future<void> Function()? onPickImage;
-  final Future<void> Function()? onPickFile;
   final ValueChanged<int>? onRemoveAttachment;
-  final Future<void> Function()? onExportLog;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final hasActions =
-        onPickCamera != null ||
-        onPickImage != null ||
-        onPickFile != null ||
-        onExportLog != null;
-    if (attachments.isEmpty && !hasActions) return const SizedBox.shrink();
-    Widget action({
-      required Key key,
-      required String tooltip,
-      required IconData icon,
-      required VoidCallback? onPressed,
-    }) => IconButton(
-      key: key,
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Icon(icon, size: AppMetrics.iconMd),
-    );
+    if (attachments.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
       child: Column(
@@ -824,40 +799,6 @@ class DevelopmentAttachmentStrip extends StatelessWidget {
                   );
                 },
               ),
-            ),
-          if (hasActions)
-            Wrap(
-              spacing: AppMetrics.spaceXs,
-              children: [
-                if (onPickCamera != null)
-                  action(
-                    key: const Key('development-plus-camera'),
-                    tooltip: '拍照',
-                    icon: Icons.photo_camera_outlined,
-                    onPressed: () => unawaited(onPickCamera!()),
-                  ),
-                if (onPickImage != null)
-                  action(
-                    key: const Key('development-plus-image'),
-                    tooltip: '图片',
-                    icon: Icons.image_outlined,
-                    onPressed: () => unawaited(onPickImage!()),
-                  ),
-                if (onPickFile != null)
-                  action(
-                    key: const Key('development-plus-file'),
-                    tooltip: '文件',
-                    icon: Icons.attach_file_rounded,
-                    onPressed: () => unawaited(onPickFile!()),
-                  ),
-                if (onExportLog != null)
-                  action(
-                    key: const Key('development-plus-exportLog'),
-                    tooltip: '下载日志',
-                    icon: Icons.download_rounded,
-                    onPressed: () => unawaited(onExportLog!()),
-                  ),
-              ],
             ),
         ],
       ),
@@ -994,6 +935,10 @@ class DevelopmentComposer extends StatefulWidget {
     required this.onOpenSettings,
     this.hasAttachments = false,
     this.voiceActive = false,
+    this.onPickCamera,
+    this.onPickImage,
+    this.onPickFile,
+    this.onExportLog,
   });
 
   final DevelopmentModeController controller;
@@ -1009,6 +954,10 @@ class DevelopmentComposer extends StatefulWidget {
   /// 语音是否正在占用输入（录音/识别中）。仅用于禁用输入与发送，语音控件由
   /// [DevelopmentVoiceStrip] 维护。
   final bool voiceActive;
+  final Future<void> Function()? onPickCamera;
+  final Future<void> Function()? onPickImage;
+  final Future<void> Function()? onPickFile;
+  final Future<void> Function()? onExportLog;
 
   @override
   State<DevelopmentComposer> createState() => _DevelopmentComposerState();
@@ -1376,6 +1325,14 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
         );
         _controller.saveDraft(nextText);
         widget.focusNode.requestFocus();
+      case DevelopmentPlusAction.camera:
+        if (widget.onPickCamera != null) await widget.onPickCamera!();
+      case DevelopmentPlusAction.image:
+        if (widget.onPickImage != null) await widget.onPickImage!();
+      case DevelopmentPlusAction.file:
+        if (widget.onPickFile != null) await widget.onPickFile!();
+      case DevelopmentPlusAction.exportLog:
+        if (widget.onExportLog != null) await widget.onExportLog!();
       case DevelopmentPlusAction.goal:
         if (mounted) await showDevelopmentGoalSheet(context, _controller);
       case DevelopmentPlusAction.plan:
@@ -1473,6 +1430,8 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
               planModeActive: _controller.planModeActive,
               hasGoal: _controller.transcript.goal != null,
               canChangeModel: _controller.canChangeModel,
+              showCamera: widget.onPickCamera != null,
+              canExport: widget.onExportLog != null,
               onSelect: (action) => unawaited(_handlePlusAction(action)),
             ),
           );

@@ -46,6 +46,7 @@ dependencies:
   flutter_markdown_plus: 1.0.12
   markdown: 7.3.1
   url_launcher: ^6.3.3
+  share_plus: ^12.0.2
   record: 6.2.0
   http: 1.6.0
   http_parser: 4.1.2
@@ -69,6 +70,12 @@ flutter:
 
   uses-material-design: true
   assets:
+    - assets/skills/missionbook-timetable/
+    - assets/skills/presentation/
+    - assets/skills/sources/
+    - assets/skills/memory/
+    - assets/skills/tasks/
+    - assets/skills/planning/
     - assets/branding/mission_book_logo_v4.png
     - assets/branding/shuqi-avatar.png
     - assets/illustrations/journey-garden-v2.png

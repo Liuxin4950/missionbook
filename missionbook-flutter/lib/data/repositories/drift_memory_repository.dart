@@ -134,8 +134,9 @@ class DriftMemoryRepository extends DriftRepositorySupport
   Future<Map<String, Object?>> _inspectSelection(
     String sessionId,
     String selectionId,
-    List<String> itemIds,
-  ) async {
+    List<String> itemIds, {
+    bool fullContent = false,
+  }) async {
     if (itemIds.isEmpty || itemIds.length > 100) throw ArgumentError('请选择 1 至 100 条记忆');
     final receipt = await _receipt(selectionId);
     if (receipt == null || receipt.kind != 'memory_selection' || receipt.entityId != sessionId) {
@@ -154,7 +155,7 @@ class DriftMemoryRepository extends DriftRepositorySupport
       if (item == null) {
         issues.add({'code': 'not_in_selection', 'itemId': itemId});
       } else {
-        selected.add(_selectionItem(item, false));
+        selected.add(_selectionItem(item, fullContent));
       }
     }
     if (selected.isNotEmpty) {
@@ -189,53 +190,83 @@ class DriftMemoryRepository extends DriftRepositorySupport
     required String sessionId,
     required String selectionId,
     required List<String> itemIds,
-  }) => db.transaction(() => _inspectSelection(sessionId, selectionId, itemIds));
+  }) => db.transaction(() => _inspectSelection(sessionId, selectionId, itemIds, fullContent: true));
   @override
   Future<Map<String, Object?>> forgetSelection({
     required String sessionId,
     required String sourceMessageId,
+    MemoryReview? review,
     required String selectionId,
     required List<String> itemIds,
     required String operationId,
   }) async {
-    final result = await commandResult(operationId, 'memory_forget_batch', sessionId, {
-      'selectionId': selectionId,
-      'itemIds': itemIds,
-      'sourceMessageId': sourceMessageId,
-    }, () async {
-      final source = await rows(
-        "SELECT data FROM assistant_session_records WHERE session_id=? AND type='message_added' AND json_extract(data, '\$.message.id')=? AND json_extract(data, '\$.message.role')='user'",
-        [sessionId, sourceMessageId],
-      );
-      if (source.length != 1) throw ArgumentError('找不到当前会话的用户消息来源');
-      final message = (jsonDecode(source.single['data'] as String) as Map)['message'] as Map;
-      final text = (message['content'] as List)
-          .whereType<Map<String, dynamic>>()
-          .where((block) => block['type'] == 'text')
-          .map((block) => block['text'])
-          .join();
-      if (text.trim().isEmpty) throw ArgumentError('用户消息来源没有文字');
-      final checked = await _inspectSelection(sessionId, selectionId, itemIds);
-      if (checked['status'] != 'ready') {
-        return {...checked, 'operationId': operationId, 'resultId': operationId};
-      }
-      final selected = (checked['items'] as List).cast<Map<String, Object?>>();
-      final ids = selected.map((item) => item['id'] as String).toList();
-      await _forgetItems(ids);
-      return {
-        'status': 'success',
-        'operationId': operationId,
-        'resultId': operationId,
+    final result = await commandResult(
+      operationId,
+      'memory_forget_batch',
+      sessionId,
+      {
+        'selectionId': selectionId,
+        'itemIds': itemIds,
         'sourceMessageId': sourceMessageId,
-        'asOf': clock().toUtc().toIso8601String(),
-        'counts': {'requested': itemIds.length, 'changed': ids.length},
-        'items': [
-          for (final item in selected) {'itemId': item['itemId'], 'id': item['id']},
-        ],
-      };
-    });
+      },
+      () async {
+        if (review != null) {
+          if (review.sessionId != sessionId ||
+              review.operationId != operationId ||
+              review.selectionId != selectionId ||
+              sourceMessageId != 'review:$operationId' ||
+              jsonEncode(review.itemIds) != jsonEncode(itemIds)) {
+            throw ArgumentError('确认内容与本次清理不一致');
+          }
+        } else {
+          final source = await rows(
+            "SELECT data FROM assistant_session_records WHERE session_id=? AND type='message_added' AND json_extract(data, '\$.message.id')=? AND json_extract(data, '\$.message.role')='user'",
+            [sessionId, sourceMessageId],
+          );
+          if (source.length != 1) throw ArgumentError('找不到当前会话的用户消息来源');
+          final message =
+              (jsonDecode(source.single['data'] as String) as Map)['message']
+                  as Map;
+          final text = (message['content'] as List)
+              .whereType<Map<String, dynamic>>()
+              .where((block) => block['type'] == 'text')
+              .map((block) => block['text'])
+              .join();
+          if (text.trim().isEmpty) throw ArgumentError('用户消息来源没有文字');
+        }
+        final checked = await _inspectSelection(
+          sessionId,
+          selectionId,
+          itemIds,
+        );
+        if (checked['status'] != 'ready') {
+          return {
+            ...checked,
+            'operationId': operationId,
+            'resultId': operationId,
+          };
+        }
+        final selected = (checked['items'] as List)
+            .cast<Map<String, Object?>>();
+        final ids = selected.map((item) => item['id'] as String).toList();
+        await _forgetItems(ids);
+        return {
+          'status': 'success',
+          'operationId': operationId,
+          'resultId': operationId,
+          'sourceMessageId': sourceMessageId,
+          'asOf': clock().toUtc().toIso8601String(),
+          'counts': {'requested': itemIds.length, 'changed': ids.length},
+          'items': [
+            for (final item in selected)
+              {'itemId': item['itemId'], 'id': item['id']},
+          ],
+        };
+      },
+    );
     return _operationPage(result, 0);
   }
+
   Map<String, Object?> _operationPage(Map<String, Object?> result, int offset) {
     final items = result['items'];
     if (items is! List) return result;

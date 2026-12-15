@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'assistant_ports.dart';
+import 'planning_skills.dart';
 import 'assistant_model_catalog.dart';
 import '../errors/user_error_message.dart';
 import '../memory/memory_context.dart';
@@ -32,7 +33,7 @@ import 'assistant_tools.dart';
 import '../records/record_service.dart';
 import '../analysis/analysis_service.dart';
 import '../web/web_service.dart';
-import 'context_tools.dart';
+import 'assistant_tool_factory.dart';
 import '../usage/app_usage_service.dart';
 export 'assistant_settings.dart'
     show
@@ -235,31 +236,24 @@ class AssistantController extends ChangeNotifier {
         _sessions.active?.transcript.whereType<UserMessage>().lastOrNull;
     String statement() => lastMessage()?.text ?? _sessions._lastUserInput ?? '';
 
-    _tools = AssistantTools(
+    toolFactory = AssistantToolFactory(
       unifiedReader: unifiedReader,
       missions: missions,
       goals: goals,
-      resolveCall: _operationCoordinator._resolveCall,
       memory: memory,
-      userStatement: statement,
-      extraTools:
-          records != null && memory != null && analysis != null && web != null
-          ? contextTools(
-              records: records,
-              missions: missions,
-              memory: memory,
-              usageRecorder: _memoryUsage,
-              analysis: analysis,
-              web: web,
-              appUsage: usage,
-              analyze: analyzeOnDemand,
-              snapshot: (id) =>
-                  _operations[id]?._prepared?.snapshot ?? const {},
-              userStatement: statement,
-              userMessageId: () => lastMessage()?.id,
-            )
-          : const [],
+      usageRecorder: _memoryUsage,
+      analysis: analysis,
+      records: records,
+      web: web,
+      usage: usage,
       clock: _clock,
+    );
+    skills = planningSkills(hasContextTools: toolFactory.hasContextTools);
+    _tools = toolFactory.bind(
+      resolveCall: _operationCoordinator._resolveCall,
+      userStatement: statement,
+      userMessageId: () => lastMessage()?.id,
+      analyze: analyzeOnDemand,
       resolvePlanningScope: () => _planningScope,
       onGoalOutlineCreated: (goalId) {
         _planningScope = AssistantPlanningScope.forGoal(
@@ -275,6 +269,7 @@ class AssistantController extends ChangeNotifier {
     );
   }
 
+  late final AssistantToolFactory toolFactory;
   final AssistantConversationStore _sessionStore;
   final AssistantSettingsStore _settingsStore;
   final MissionService _missions;
@@ -293,6 +288,7 @@ class AssistantController extends ChangeNotifier {
   final AgentConfiguration? _baseConfiguration;
   final Map<String, AgentModel> _modelOverrides;
   final DateTime Function() _clock;
+  late final SkillCatalog skills;
   late final AssistantTools _tools;
 
   AgentRuntime? _runtime;
@@ -596,7 +592,10 @@ class AssistantController extends ChangeNotifier {
         ModelRequest(
           systemPrompt: prompt,
           messages: messages,
-          tools: _tools.tools.map((tool) => tool.definition).toList(),
+          tools: [
+            for (final tool in [..._tools.tools, ...skills.tools])
+              tool.definition,
+          ],
           maxOutputTokens: session?.outputTokens ?? profile.maxOutputTokens,
         ),
       );

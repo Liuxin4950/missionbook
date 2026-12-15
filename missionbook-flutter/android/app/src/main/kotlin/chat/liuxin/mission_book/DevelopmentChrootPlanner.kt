@@ -97,13 +97,14 @@ internal object DevelopmentChrootPlanner {
         port: Int,
         manifestEnv: Map<String, String> = emptyMap(),
         tokenPattern: String = DEFAULT_TOKEN_PATTERN,
+        guestPatch: String? = null,
     ): ChrootPlan {
         requirePort(port)
         val safeRootfs = requireAbsolutePath(rootfs, "rootfs")
         val safeRuntime = requireAbsolutePath(runtimeRoot, "运行时目录")
         val mounts = mountsFor(safeRootfs)
         val environment = buildEnvironment(manifestEnv, port)
-        val guestCommand = buildGuestCommand(environment, port)
+        val guestCommand = buildGuestCommand(environment, port, guestPatch)
         val tokenRegex = requireTokenPattern(tokenPattern)
         val mountMarker = join(safeRuntime, "chroot.mounts")
         val wrapperPidFile = join(safeRuntime, "chroot.pid")
@@ -236,12 +237,13 @@ internal object DevelopmentChrootPlanner {
         return result
     }
 
-    private fun buildGuestCommand(environment: Map<String, String>, port: Int): String {
+    private fun buildGuestCommand(environment: Map<String, String>, port: Int, guestPatch: String?): String {
         val assignments = environment.entries.joinToString(" ") { (name, value) ->
             "${shellQuote(name)}=${shellQuote(value)}"
         }
+        val overlay = guestPatch?.let { "--patch ${shellQuote(it)} " }.orEmpty()
         val dshLine = "echo \$\$ > /tmp/dsh-web.pid; exec $GUEST_DSH web " +
-            "--patch $GUEST_PATCH --host 127.0.0.1 --port $port --no-open"
+            "--patch $GUEST_PATCH ${overlay}--host 127.0.0.1 --port $port --no-open"
         return "/usr/bin/env -i $assignments /bin/sh -c ${shellQuote(dshLine)}"
     }
 

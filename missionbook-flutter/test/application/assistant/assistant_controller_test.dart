@@ -183,6 +183,34 @@ void main() {
     throw StateError('等待助手状态超时');
   }
 
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('规划 loop 发现技能后按需读取，正文只进入对应工具结果', () async {
+    final model = ScriptedModel([
+      (request) {
+        expect(
+          request.tools.map((t) => t.name),
+          containsAll(['listSkills', 'loadSkill']),
+        );
+        expect(request.systemPrompt, isNot(contains('SKIP 或 UPDATE')));
+        return toolResponse('skills-1', 'listSkills', {});
+      },
+      (request) {
+        expect(request.messages.last.text, contains('planning'));
+        expect(request.messages.last.text, isNot(contains('SKIP 或 UPDATE')));
+        return toolResponse('skills-2', 'loadSkill', {'name': 'planning'});
+      },
+      (request) {
+        expect(request.messages.last.text, contains('SKIP 或 UPDATE'));
+        return textResponse('已读取');
+      },
+    ]);
+    final ai = makeController(model);
+    await ai.initialize();
+    await ai.send('查看排期技能');
+    expect(model.requests, hasLength(3));
+    expect(ai.transcript.last.text, '已读取');
+  });
+
   test('规划会话切换模型和思考档位不改变开发模式读取的共享默认', () async {
     final planning = makeController(ScriptedModel([(_) => textResponse('回答')]));
     await planning.initialize();

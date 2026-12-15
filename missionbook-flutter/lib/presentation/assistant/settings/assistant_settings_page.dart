@@ -17,6 +17,7 @@ import '../shared/assistant_display_widgets.dart';
 import '../entry/assistant_scope.dart';
 import '../../me/data_backup_page.dart';
 import 'assistant_model_settings_page.dart';
+import 'planning_skills_page.dart';
 import 'assistant_settings_form.dart';
 import 'assistant_proactive_settings.dart';
 import 'assistant_speech_settings_page.dart';
@@ -269,6 +270,18 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                                 controller: _controller,
                               ),
                             ),
+                    ),
+                    _rowDivider,
+                    AppSettingsRow(
+                      icon: Icons.menu_book_outlined,
+                      title: '规划技能',
+                      subtitle: '查看助手可按需加载的操作指南',
+                      onTap: () => openDetailPane<void>(
+                        context,
+                        label: '规划技能',
+                        builder: (_) =>
+                            PlanningSkillsPage(catalog: _controller.skills),
+                      ),
                     ),
                     _rowDivider,
                     KeyedSubtree(

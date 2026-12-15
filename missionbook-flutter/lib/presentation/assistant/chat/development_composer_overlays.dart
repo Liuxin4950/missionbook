@@ -13,6 +13,10 @@ import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_sheets.dart';
 
 enum DevelopmentPlusAction {
+  camera,
+  image,
+  file,
+  exportLog,
   mention,
   goal,
   plan,
@@ -78,12 +82,16 @@ class DevelopmentPlusPanel extends StatelessWidget {
     required this.planModeActive,
     required this.hasGoal,
     required this.canChangeModel,
+    this.showCamera = false,
+    this.canExport = false,
     required this.onSelect,
   });
 
   final bool planModeActive;
   final bool hasGoal;
   final bool canChangeModel;
+  final bool showCamera;
+  final bool canExport;
   final ValueChanged<DevelopmentPlusAction> onSelect;
 
   @override
@@ -168,6 +176,14 @@ class DevelopmentPlusPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _popoverHeader(context, '添加'),
+            if (showCamera)
+              row(
+                DevelopmentPlusAction.camera,
+                Icons.photo_camera_outlined,
+                '拍照',
+              ),
+            row(DevelopmentPlusAction.image, Icons.image_outlined, '图片'),
+            row(DevelopmentPlusAction.file, Icons.attach_file_rounded, '文件'),
             row(
               DevelopmentPlusAction.mention,
               Icons.alternate_email_rounded,
@@ -221,6 +237,12 @@ class DevelopmentPlusPanel extends StatelessWidget {
               alias: 'model',
               enabled: canChangeModel,
               description: '选择本会话使用的模型',
+            ),
+            row(
+              DevelopmentPlusAction.exportLog,
+              Icons.download_rounded,
+              '下载日志',
+              enabled: canExport,
             ),
           ],
         ),

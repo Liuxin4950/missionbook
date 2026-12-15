@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -947,6 +948,27 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
     );
   }
 
+  Future<void> _share() async {
+    final text = widget.item.text.trim();
+    if (text.isEmpty) return;
+    try {
+      final box = context.findRenderObject() as RenderBox;
+      await SharePlus.instance.share(
+        ShareParams(
+          title: 'MissionBook AI 回复',
+          text: text,
+          sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法打开系统分享面板')));
+      }
+    }
+  }
+
   Widget _statusRow(IconData icon, Color color, String text) => Padding(
     padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
     child: Row(
@@ -1009,6 +1031,8 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
               padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
               child: Wrap(
                 spacing: AppMetrics.spaceXs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: AppMetrics.spaceXs,
                 children: [
                   IconButton(
                     key: const Key('development-copy-answer'),
@@ -1036,12 +1060,66 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
                       size: AppMetrics.iconMd,
                     ),
                   ),
+                  IconButton(
+                    key: const Key('development-share-answer'),
+                    tooltip: '分享回复',
+                    onPressed: _share,
+                    icon: const Icon(
+                      Icons.share_outlined,
+                      size: AppMetrics.iconMd,
+                    ),
+                  ),
+                  ..._answerMetadata(context, widget.item),
                 ],
               ),
             ),
         ],
       ),
     );
+  }
+
+  List<Widget> _answerMetadata(BuildContext context, AssistantChatItem item) {
+    final theme = Theme.of(context);
+    final color = context.appColors.textSecondary;
+    final time = item.time?.toLocal();
+    final usage = item.usage;
+    final totals = TraceUsage.zero.add(usage);
+    final tokenCount = usage == null ? null : usage.totalTokens ?? totals.total;
+    final cacheHitRate = usage?.cacheReadTokens == null
+        ? null
+        : totals.cacheHitRate;
+    return [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
+        child: Text(
+          time == null
+              ? '时间 —'
+              : '${time.month}月${time.day}日 ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+          style: theme.textTheme.bodySmall?.copyWith(color: color),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.storage_outlined, size: AppMetrics.iconSm, color: color),
+            const SizedBox(width: AppMetrics.spaceXs),
+            Text(
+              '用量 ${tokenCount == null ? '—' : '$tokenCount tok'}',
+              style: theme.textTheme.bodySmall?.copyWith(color: color),
+            ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
+        child: Text(
+          '缓存命中率 ${cacheHitRate == null ? '—' : '${(cacheHitRate * 100).toStringAsFixed(1)}%'}',
+          style: theme.textTheme.bodySmall?.copyWith(color: color),
+        ),
+      ),
+    ];
   }
 }
 

@@ -109,7 +109,16 @@ class _AppServices {
     );
     // 开发模式只有一个状态所有者：这里创建，经 AssistantScope 注入聊天页
     // 与设置页，应用工作区关闭时释放一次。页面不得自行创建第二个控制器。
+    final endpoint = createBridgeEndpoint();
     _development = DevelopmentModeController(
+      bridge: endpoint == null
+          ? null
+          : MissionBookBridge(
+              FixedScheduleImport(_missionService),
+              endpoint,
+              createBusiness: () =>
+                  BridgeBusiness(_assistant.toolFactory, _assistant.analyze),
+            ),
       runtime: createDevelopmentRuntime(),
       resolveCredential: _assistant.resolveProviderCredential,
     );
@@ -248,6 +257,10 @@ class _AppServices {
     stopExternalEntry();
     await closeResources(
       [
+        (
+          name: 'development bridge',
+          close: () => _development.setBridgeEnabled(false),
+        ),
         (name: 'frontend', close: () async => closeFrontend?.call()),
         (name: 'mission sync', close: () async => _missionSync?.close()),
         (name: 'today widget', close: () async => _todayWidget?.close()),

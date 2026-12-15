@@ -336,6 +336,11 @@ class _AssistantProposalEditorState extends State<AssistantProposalEditor> {
 }
 
 String assistantToolLabel(String name) => switch (name) {
+  'planMissions' => '批量安排任务',
+  'getPlanningReview' => '读取规划依据',
+  'usage_query' => '查询应用使用情况',
+  'listSkills' => '查看规划技能',
+  'loadSkill' => '读取操作指南',
   'manageMissions' => '批量维护任务',
   'getGoal' => '读取目标与分层摘要',
   'getRecord' => '读取记录',

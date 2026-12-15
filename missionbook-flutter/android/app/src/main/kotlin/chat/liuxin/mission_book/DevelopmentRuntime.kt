@@ -344,19 +344,65 @@ internal object DevelopmentRuntime {
         runCatching { activeExtract?.destroyForcibly() }
     }
 
-    fun start(context: Context, backend: String = DevelopmentBackend.PROOT.wire): String {
+    fun hostRunning(context: Context, backend: String): Boolean =
+        when (DevelopmentBackend.parse(backend)) {
+            DevelopmentBackend.PROOT -> processRef.get()?.isAlive.orFalse()
+            DevelopmentBackend.CHROOT -> chrootGuestRunning(runtimeRoot(context))
+        }
+
+    private var guideFiles = emptyList<File>()
+    private var guideDirectory: File? = null
+
+    private fun clearGuide() {
+        guideFiles.forEach { it.delete() }
+        guideFiles = emptyList()
+        guideDirectory?.delete()
+        guideDirectory = null
+    }
+
+    fun start(
+        context: Context,
+        backend: String = DevelopmentBackend.PROOT.wire,
+        overlay: String? = null,
+        guides: Map<String, String>? = null,
+    ): String {
         val selected = DevelopmentBackend.parse(backend)
         val root = runtimeRoot(context)
-        return when (selected) {
-            DevelopmentBackend.PROOT -> {
-                // 同一 rootfs 不能同时被两种方式持有：先清理可能存在的 chroot。
-                stopChroot(root, throwOnFailure = true)
-                startProot(context)
+        val rootfs = File(root, "rootfs")
+        val extra = overlay?.let {
+            val dir = File(rootfs, "etc/dsh-app")
+            check(dir.isDirectory && dir.canonicalFile == File(rootfs.canonicalFile, "etc/dsh-app"))
+            File.createTempFile("missionbook-", ".patch.yml", dir)
+        }
+        try {
+            if (extra != null) {
+                clearGuide()
+                val skills = File(extra.parentFile, extra.name + ".skills")
+                check(skills.mkdir())
+                guideDirectory = skills
+                val documents = requireNotNull(guides)
+                require(documents.isNotEmpty() && documents.keys.all { it.matches(Regex("missionbook-[a-z0-9-]+")) })
+                guideFiles = documents.keys.map { File(skills, "$it.md") }
+                guideFiles.forEach { it.writeText(documents.getValue(it.nameWithoutExtension)) }
+                extra.writeText(requireNotNull(overlay).replace("__MISSIONBOOK_SKILLS__", "/etc/dsh-app/${skills.name}"))
             }
-            DevelopmentBackend.CHROOT -> {
-                stopProot(context, root)
-                startChroot(context)
+            val guestPatch = extra?.let { "/etc/dsh-app/${it.name}" }
+            return when (selected) {
+                DevelopmentBackend.PROOT -> {
+                    // 同一 rootfs 不能同时被两种方式持有。
+                    stopChroot(root, throwOnFailure = true)
+                    startProot(context, guestPatch)
+                }
+                DevelopmentBackend.CHROOT -> {
+                    stopProot(context, root)
+                    startChroot(context, guestPatch)
+                }
             }
+        } catch (error: Exception) {
+            if (extra != null) clearGuide()
+            throw error
+        } finally {
+            extra?.delete()
         }
     }
 
@@ -403,7 +449,7 @@ internal object DevelopmentRuntime {
         return result
     }
 
-    private fun startProot(context: Context): String {
+    private fun startProot(context: Context, guestPatch: String?): String {
         val running = processRef.get()
         if (running?.isAlive == true) return checkNotNull(launchUrl)
 
@@ -443,6 +489,11 @@ internal object DevelopmentRuntime {
             }
         }
         check(environmentInserted) { "运行环境启动参数不完整" }
+        if (guestPatch != null) {
+            val index = command.indexOfFirst { it.contains("dsh web --patch ") }
+            check(index >= 0) { "当前运行环境不支持追加 MissionBook MCP 配置" }
+            command[index] = command[index].replaceFirst("dsh web --patch ", "dsh web --patch $guestPatch --patch ")
+        }
         val hardened = checkLoopbackHost(command)
 
         val prootPidFile = File(root, "proot.pid")
@@ -500,6 +551,7 @@ internal object DevelopmentRuntime {
     }
 
     fun stop(context: Context) {
+        clearGuide()
         val root = runtimeRoot(context)
         launchUrl = null
         // 两种方式共用同一个 guest pid 文件，先停止 chroot 再停止 PRoot。
@@ -611,11 +663,12 @@ internal object DevelopmentRuntime {
 
     /** 等待授权时可能触发的系统弹窗不可重复；失败信息不含 token 或完整 URL。 */
     private fun sanitizeStartOutput(text: String, keepLast: Int = 600): String = text
+        .replace(Regex("(?i)Bearer [A-Za-z0-9_=+-]+"), "Bearer ***")
         .replace(Regex("token=[A-Za-z0-9_-]+"), "token=***")
         .replace(Regex("https?://127\\.0\\.0\\.1:[0-9]+/\\S*"), "http://127.0.0.1/***")
         .takeLast(keepLast)
 
-    private fun startChroot(context: Context): String {
+    private fun startChroot(context: Context, guestPatch: String?): String {
         val root = runtimeRoot(context)
         val rootfs = File(root, "rootfs")
         check(status(context, DevelopmentBackend.CHROOT.wire)["installed"] == true &&
@@ -662,6 +715,7 @@ internal object DevelopmentRuntime {
                 rootfs = rootfs.absolutePath,
                 port = port,
                 manifestEnv = manifest.env,
+                guestPatch = guestPatch,
                 tokenPattern = manifest.tokenPatternText,
             )
         } catch (error: IllegalArgumentException) {

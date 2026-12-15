@@ -113,6 +113,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mission_book/development_runtime")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "hostRunning" -> developmentRuntimeExecutor.execute {
+                        val backend = call.argument<String>("backend") ?: "proot"
+                        val running = runCatching { DevelopmentRuntime.hostRunning(applicationContext, backend) }.getOrDefault(false)
+                        runOnUiThread { result.success(running) }
+                    }
                     "status" -> developmentRuntimeExecutor.execute {
                         val backend = call.argument<String>("backend") ?: "proot"
                         runCatching { DevelopmentRuntime.status(applicationContext, backend) }
@@ -188,7 +193,13 @@ class MainActivity : FlutterActivity() {
                     }
                     "start" -> developmentRuntimeExecutor.execute {
                         val backend = call.argument<String>("backend") ?: "proot"
-                        runCatching { DevelopmentRuntime.start(applicationContext, backend) }
+                        runCatching {
+                            DevelopmentRuntime.start(
+                                applicationContext, backend,
+                                call.argument<String>("missionBookOverlay"),
+                                call.argument<Map<String, String>>("missionBookGuides"),
+                            )
+                        }
                             .onSuccess { url -> runOnUiThread { result.success(url) } }
                             .onFailure { error ->
                                 val code = (error as? DevelopmentStartException)?.code

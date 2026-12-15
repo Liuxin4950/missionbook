@@ -127,11 +127,13 @@ class AssistantTools {
     String toolName,
     Map<String, Object?> input, {
     String? sessionId,
+    bool awaitingUserStatement = false,
     AssistantPlanningScope? planningScope,
   }) => _prepare(
     toolName,
     input,
     sessionId: sessionId,
+    awaitingUserStatement: awaitingUserStatement,
     planningScope: planningScope ?? _planningScope,
   );
 

@@ -231,7 +231,7 @@ class _MemoryPageState extends State<MemoryPage> {
                 if (entry['topic_aliases'] != null)
                   Text('别名：${entry['topic_aliases']}'),
                 Text(
-                  '来源：${source.startsWith('conversation:') ? '助手对话中的用户消息' : source}',
+                  '来源：${source.startsWith('conversation:') ? '助手对话中的用户消息' : source.startsWith('development:') ? '开发环境中经你确认的消息' : source}',
                 ),
                 if (entry['sourceText'] != null)
                   SelectableText('原话：${entry['sourceText']}'),

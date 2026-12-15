@@ -117,6 +117,54 @@ class _DevelopmentModeSettingsPageState
                         padding: EdgeInsets.zero,
                         child: _environmentCard(context),
                       ),
+                      if (_controller.bridge case final bridge?)
+                        AppSettingsSection(
+                          title: 'MissionBook 互通',
+                          padding: EdgeInsets.zero,
+                          child: ListenableBuilder(
+                            listenable: bridge,
+                            builder: (context, _) {
+                              final enabled = _controller.bridgeEnabled;
+                              final configurable =
+                                  !_controller.runtimeStatus.running &&
+                                  !_controller.environmentBusy &&
+                                  !bridge.active;
+                              return Column(
+                                children: [
+                                  SwitchListTile(
+                                    title: const Text('允许本机 DSH 使用日程工具'),
+                                    value: enabled,
+                                    subtitle: Text(
+                                      bridge.connected
+                                          ? '已连接 · 本次环境内各会话共享授权，关闭立即撤销。'
+                                          : bridge.active
+                                          ? '等待 DSH 发现工具'
+                                          : _controller.runtimeStatus.running
+                                          ? '请先停止环境，再启用互通并重新启动。'
+                                          : '仅本次启动生效。可读任务名称、时间和时长，导入固定日程需在应用内确认。',
+                                    ),
+                                    onChanged: enabled || configurable
+                                        ? (v) => unawaited(
+                                            _controller.setBridgeEnabled(v),
+                                          )
+                                        : null,
+                                  ),
+                                  if (enabled && bridge.createBusiness != null)
+                                    SwitchListTile(
+                                      title: const Text('同时开放全部规划业务工具'),
+                                      value: _controller.fullBridgeAccess,
+                                      subtitle: const Text(
+                                        '允许所有本机 DSH 会话查询任务、目标、记录、材料、记忆和应用使用情况，使用联网检索与图片分析。数据可能发送至所用模型及搜索服务。写入需逐次确认。',
+                                      ),
+                                      onChanged: configurable
+                                          ? _controller.setFullBridgeAccess
+                                          : null,
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
                       AppSettingsSection(
                         title: '界面与模型同步',
                         padding: EdgeInsets.zero,
