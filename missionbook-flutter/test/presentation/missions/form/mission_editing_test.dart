@@ -380,6 +380,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('原任务'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('原任务'));
     await tester.pumpAndSettle();
     await chooseMissionAction(tester, 'edit');
@@ -407,12 +409,24 @@ void main() {
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('明天的新任务'), findsNothing);
-    await tester.tap(find.byKey(const Key('today-date-picker')));
+    final picker = find.byKey(const Key('today-date-picker'));
+    await tester.scrollUntilVisible(
+      picker,
+      -200,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('today-list')),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(picker);
     await tester.pumpAndSettle();
     tester
         .widget<CalendarDatePicker>(find.byType(CalendarDatePicker))
         .onDateChanged(DateTime.utc(2026, 10, 24));
     await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('明天的新任务'));
     await tester.pumpAndSettle();
     expect(find.text('明天的新任务'), findsOneWidget);
     expect(tester.takeException(), isNull);

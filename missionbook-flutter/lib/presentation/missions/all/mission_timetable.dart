@@ -18,6 +18,7 @@ class MissionTimetable extends StatefulWidget {
     required this.clock,
     this.pixelsPerMinute = 2,
     this.showViewToggle = true,
+    this.embedded = false,
     this.onShowList,
     this.additionalHeaderExtent = 0,
   });
@@ -28,6 +29,7 @@ class MissionTimetable extends StatefulWidget {
   final double pixelsPerMinute;
 
   final bool showViewToggle;
+  final bool embedded;
 
   final VoidCallback? onShowList;
   final double additionalHeaderExtent;
@@ -106,6 +108,7 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
     final plannedCount = slots.length - actualCount;
     return AppSectionCard(
       padding: const EdgeInsets.all(AppMetrics.spaceLg),
+      showSurface: !widget.embedded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -114,7 +117,8 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppMetrics.spaceSm,
             children: [
-              Text('时间安排', style: theme.textTheme.labelLarge),
+              if (!widget.embedded)
+                Text('时间安排', style: theme.textTheme.labelLarge),
               if (widget.showViewToggle)
                 TextButton(
                   onPressed: () =>
@@ -141,10 +145,11 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
             ],
           ),
           const SizedBox(height: AppMetrics.spaceXs),
-          Text(
-            '固定日程 $plannedCount 项${actualCount > 0 ? ' · 实际执行 $actualCount 项' : ''} · 北京时间',
-            style: theme.textTheme.bodySmall,
-          ),
+          if (!widget.embedded)
+            Text(
+              '固定日程 $plannedCount 项${actualCount > 0 ? ' · 实际执行 $actualCount 项' : ''} · 北京时间',
+              style: theme.textTheme.bodySmall,
+            ),
           if (slots.isNotEmpty && !compact) ...[
             const SizedBox(height: AppMetrics.spaceMd),
             Wrap(
@@ -330,28 +335,17 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
         for (final slot in sorted)
           ListTile(
             key: Key('timetable-compact-${slot.id}'),
-            contentPadding: EdgeInsets.zero,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceSm,
+            ),
             minVerticalPadding: AppMetrics.spaceSm,
             horizontalTitleGap: AppMetrics.spaceSm,
-            leading: Icon(
-              slot.conflicts.isNotEmpty
-                  ? Icons.warning_amber_rounded
-                  : slot.actual
-                  ? Icons.history_rounded
-                  : Icons.schedule_rounded,
-              size: AppMetrics.iconSm,
-              color: slot.conflicts.isNotEmpty
-                  ? context.appColors.error
-                  : slot.actual
-                  ? context.appColors.warning
-                  : theme.colorScheme.primary,
-            ),
             title: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Text(
-                    slot.detail.mission.title,
+                    '${slot.timeLabel}  ${slot.detail.mission.title}',
                     style: theme.textTheme.labelSmall,
                   ),
                 ),
@@ -365,14 +359,13 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (slot.detail.mission.location case final location?)
-                  MissionLocationLabel(
-                    location: location,
-                    leadingText: slot.timeLabel,
-                    style: theme.textTheme.bodySmall,
-                  )
-                else
-                  Text(slot.timeLabel, style: theme.textTheme.bodySmall),
+                Text(
+                  [
+                    '计划 ${slot.detail.schedule.plannedDurationMinutes} 分钟',
+                    ?slot.detail.mission.location,
+                  ].join(' · '),
+                  style: theme.textTheme.bodySmall,
+                ),
                 if (slot.conflicts.isNotEmpty)
                   Text(
                     '计划冲突 ${slot.conflictMinutes.ceil()} 分钟',

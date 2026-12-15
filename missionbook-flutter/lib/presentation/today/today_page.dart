@@ -808,6 +808,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                         day: selectedDate,
                         clock: widget.clock,
                         onOpen: _openDetail,
+                        embedded: true,
                         records: missions.fixed.map((item) => item.source),
                       ),
                   ],

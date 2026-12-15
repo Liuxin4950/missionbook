@@ -276,8 +276,7 @@ String _missionSemanticsLabel(display.TodayMissionItem item) {
     item.durationLabel,
     if (item.source.mission.location case final location?) '地点：$location',
     if (item.timeZoneLabel != null) item.timeZoneLabel!,
-    if (!item.isCancelled && item.source.phase == MissionPhase.notStarted)
-      phaseLabel(item.source.phase),
+    phaseLabel(item.source.phase),
   ];
   return parts.join('，');
 }

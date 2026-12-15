@@ -133,7 +133,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('1440 宽下应用使用页保持单栏阅读限宽 760 居中', (tester) async {
+  testWidgets('1440 宽下应用使用页使用统一设置页宽度并居中', (tester) async {
     tester.view.physicalSize = const Size(1440, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -150,7 +150,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     final list = tester.getSize(find.byType(ListView).first);
-    expect(list.width, 760.0, reason: '1440 宽下应用使用页应收敛到单栏阅读宽度 760dp');
+    expect(list.width, 1160.0, reason: '宽屏下应用使用页应使用统一设置页宽度');
     expect(tester.takeException(), isNull);
   });
 

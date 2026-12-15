@@ -106,10 +106,12 @@ class AppSectionCard extends StatelessWidget {
       vertical: AppMetrics.spaceMd,
     ),
     this.paperBackground = false,
+    this.showSurface = true,
   });
   final Widget child;
   final EdgeInsetsGeometry padding;
   final bool paperBackground; // 仅引导和摘要区使用纸纹，正文表单保持白底。
+  final bool showSurface;
 
   static const paperTexture = DecorationImage(
     image: ResizeImage(
@@ -134,6 +136,7 @@ class AppSectionCard extends StatelessWidget {
       // 非 EdgeInsets 的几何值（如方向性内边距）保持原样。
       _ => padding,
     };
+    if (!showSurface) return child;
     return Material(
       color: Theme.of(context).colorScheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(AppMetrics.radiusXl),

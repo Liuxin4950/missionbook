@@ -164,7 +164,7 @@ class _AppUsagePageState extends State<AppUsagePage>
   Widget build(BuildContext context) => Scaffold(
     appBar: const AppTopBar(
       title: '应用使用',
-      maxContentWidth: AppLayout.settingsFormMaxWidth,
+      maxContentWidth: AppLayout.settingsMaxWidth,
       useDashboardWidthWhenFullScreen: false,
     ),
     body: SafeArea(
@@ -172,7 +172,7 @@ class _AppUsagePageState extends State<AppUsagePage>
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(
-            maxWidth: AppLayout.settingsFormMaxWidth,
+            maxWidth: AppLayout.settingsMaxWidth,
           ),
           child: RefreshIndicator(
             onRefresh: _load,
@@ -225,9 +225,28 @@ class _AppUsagePageState extends State<AppUsagePage>
                 else ...[
                   _summaryCard(context),
                   const SizedBox(height: AppMetrics.spaceLg),
-                  _chartCard(context),
-                  const SizedBox(height: AppMetrics.spaceLg),
-                  _appsCard(context),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      if (constraints.maxWidth <
+                          AppLayout.dashboardSplitWidth) {
+                        return Column(
+                          children: [
+                            _chartCard(context),
+                            const SizedBox(height: AppMetrics.spaceLg),
+                            _appsCard(context),
+                          ],
+                        );
+                      }
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _chartCard(context)),
+                          const SizedBox(width: AppMetrics.spaceLg),
+                          Expanded(child: _appsCard(context)),
+                        ],
+                      );
+                    },
+                  ),
                   if (_selected != null) ...[
                     const SizedBox(height: AppMetrics.spaceLg),
                     _sessionsCard(context),
@@ -471,18 +490,39 @@ class _AppUsagePageState extends State<AppUsagePage>
     String label,
     String value, {
     required String key,
-  }) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: Theme.of(context).textTheme.bodySmall),
-      const SizedBox(height: AppMetrics.spaceXs),
-      Text(
-        value,
-        key: ValueKey(key),
-        style: Theme.of(context).textTheme.titleMedium,
+  }) {
+    final (icon, color) = switch (key) {
+      'usage-screen' => (
+        Icons.light_mode_outlined,
+        Theme.of(context).colorScheme.primary,
       ),
-    ],
-  );
+      'usage-total' => (Icons.apps_rounded, context.appColors.primary),
+      _ => (Icons.dark_mode_outlined, context.appColors.textSecondary),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: AppMetrics.iconSm, color: color),
+            const SizedBox(width: AppMetrics.spaceXs),
+            Expanded(
+              child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppMetrics.spaceXs),
+        Text(
+          value,
+          key: ValueKey(key),
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            color: color,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _chartCard(BuildContext context) {
     final trend = _trend;

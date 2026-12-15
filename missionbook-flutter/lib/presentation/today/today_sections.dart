@@ -185,11 +185,7 @@ class _FlexibleMissionRow extends StatelessWidget {
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              MissionPhaseIcon(phase: item.source.phase),
-              const SizedBox(width: AppMetrics.spaceMd),
-              Expanded(child: _MissionDetails(item: item)),
-            ],
+            children: [Expanded(child: _MissionDetails(item: item))],
           ),
         ),
       ),

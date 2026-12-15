@@ -24,7 +24,6 @@ import 'package:mission_book/data/notifications/reminder_store.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
 import 'package:mission_book/presentation/goals/list/goals_page.dart';
-import 'package:mission_book/presentation/missions/shared/mission_display_widgets.dart';
 import 'package:mission_book/presentation/missions/record/mission_record_workspace.dart';
 import 'package:mission_book/presentation/goals/detail/goal_detail_page.dart';
 import 'package:mission_book/presentation/me/settings_page.dart';
@@ -482,12 +481,10 @@ void main() {
       findsOneWidget,
     );
     expect(
-      tester
-          .widget<MissionPhaseIcon>(
-            find.descendant(of: row, matching: find.byType(MissionPhaseIcon)),
-          )
-          .phase,
-      MissionPhase.closed,
+      find.descendant(of: row, matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && (widget.properties.label?.contains('已结束') ?? false),
+      )),
+      findsOneWidget,
     );
     expect(find.byKey(const Key('active-mission')), findsNothing);
     expect(
