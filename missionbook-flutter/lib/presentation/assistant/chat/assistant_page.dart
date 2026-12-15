@@ -429,6 +429,11 @@ class _AssistantPageState extends State<AssistantPage> {
                               child: Stack(
                                 children: [
                                   Positioned.fill(
+                                    top:
+                                        webActive &&
+                                            developmentWebSurfaceUsesNativeWindow
+                                        ? 64
+                                        : 0,
                                     child: _buildConversationSlot(controller),
                                   ),
                                   if (webActive)

@@ -81,7 +81,7 @@ class _DevelopmentModeSettingsPageState
                             ),
                             const SizedBox(height: AppMetrics.spaceSm),
                             Text(
-                              '开发模式目前支持 Android 与 Windows 安装包。',
+                              '开发模式目前支持 Android、Windows 与 Linux 桌面端。',
                               style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(
                                     color: context.appColors.textSecondary,
@@ -317,7 +317,7 @@ class _DevelopmentModeSettingsPageState
                 ? '未检测到 Git / Python'
                 : toolchainSummary.join(' · '),
           ),
-          if (!_controller.isWindowsNative) ...[
+          if (_controller.supportsBackendSelection) ...[
             (Icons.dns_rounded, 'Ubuntu', status.ubuntuVersion),
             (Icons.cable_rounded, '桥接版本', status.bridgeVersion),
           ],
@@ -396,7 +396,7 @@ class _DevelopmentModeSettingsPageState
       children: [
         AppSettingsRow(
           icon: Icons.memory_rounded,
-          title: _controller.isWindowsNative ? '本机 DSH 运行环境' : '本机 Linux 运行环境',
+          title: _controller.isNativeDesktop ? '本机 DSH 运行环境' : '本机 Linux 运行环境',
           subtitle: corrupt
               ? '环境不完整，需要重新安装'
               : installed
@@ -407,7 +407,7 @@ class _DevelopmentModeSettingsPageState
                     version,
                   if (status.abi.isNotEmpty) status.abi,
                 ].join(' · ')
-              : _controller.isWindowsNative
+              : _controller.isNativeDesktop
               ? '未安装 · 需本机 Node.js，自动安装 @deepseek-ai/dsh'
               : '未安装 · 约 233 MiB',
         ),
@@ -444,7 +444,7 @@ class _DevelopmentModeSettingsPageState
               children: [
                 LinearProgressIndicator(
                   value:
-                      _controller.isWindowsNative ||
+                      _controller.isNativeDesktop ||
                           progress == null ||
                           progress.total <= 0 ||
                           progress.received <= 0
@@ -453,7 +453,7 @@ class _DevelopmentModeSettingsPageState
                 ),
                 const SizedBox(height: AppMetrics.spaceSm),
                 Text(
-                  _controller.isWindowsNative
+                  _controller.isNativeDesktop
                       ? (progress == null || progress.phase == 'preparing'
                             ? '正在检查本机 Node.js 与 npm…'
                             : progress.phase == 'installed'
@@ -610,7 +610,7 @@ class _DevelopmentModeSettingsPageState
           ],
           const SizedBox(height: AppMetrics.spaceSm),
           Text(
-            _controller.isWindowsNative
+            _controller.isNativeDesktop
                 ? '完全访问会跳过逐次审批，请谨慎开启。'
                 : 'PRoot 不是文件系统沙箱；完全访问会跳过逐次审批。',
           ),

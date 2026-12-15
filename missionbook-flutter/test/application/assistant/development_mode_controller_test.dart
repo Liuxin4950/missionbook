@@ -5,6 +5,8 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:mission_book/application/assistant/assistant_provider_catalog.dart'
     as shared;
 import 'package:mission_book/application/assistant/development_model_sync.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1853,6 +1855,45 @@ void main() {
     expect(client.prompts, ['hello']);
   });
 
+  test('仅启动环境时断开连接，迟到的地址不能覆盖新启动', () async {
+    final gate = Completer<String>();
+    final runtime = _FakeLinuxRuntime()..startGate = gate;
+    final controller = DevelopmentModeController(
+      runtime: runtime,
+      settingsStore: _FakeSettingsStore(),
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    final old = controller.startRuntimeOnly();
+    await controller.stopEnvironment();
+    runtime.startGate = Completer<String>();
+    final next = controller.startRuntimeOnly();
+    gate.complete('http://127.0.0.1:2/');
+    await old;
+    expect(controller.starting, isTrue);
+    runtime.startGate!.complete('http://127.0.0.1:1/');
+    await next;
+    expect(controller.starting, isFalse);
+  });
+
+  test('桌面环境启动期间销毁控制器也会请求停止', () async {
+    final runtime = _FakeLinuxRuntime()..startGate = Completer<String>();
+    final controller = DevelopmentModeController(
+      runtime: runtime,
+      settingsStore: _FakeSettingsStore(),
+      supported: true,
+    );
+    await controller.initialize();
+    final pending = controller.startRuntimeOnly();
+    controller.dispose();
+    await Future<void>.delayed(Duration.zero);
+    expect(runtime.stopCalls, 1);
+    runtime.startGate!.complete('http://127.0.0.1:2/');
+    await pending;
+    expect(controller.webLaunchUrl, isNull);
+  });
+
   test('停止运行时失败保留启动标记，dispose 再尝试一次', () async {
     final runtime = _FakeRuntime()
       ..statusValue = const DevelopmentRuntimeStatus(
@@ -2011,6 +2052,42 @@ void main() {
     },
   );
 
+  test('Linux 原生模式跳过 Root/backend 并在诊断中标记 linux-native', () async {
+    final runtime = _FakeLinuxRuntime();
+    final controller = DevelopmentModeController(
+      runtime: runtime,
+      settingsStore: _FakeSettingsStore(),
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+
+    await controller.initialize();
+    expect(controller.isLinuxNative, isTrue);
+    expect(controller.isNativeDesktop, isTrue);
+    expect(controller.supportsBackendSelection, isFalse);
+
+    await controller.probeRoot();
+    expect(runtime.probeCalls, 0);
+    expect(await controller.selectBackend(DevelopmentBackend.chroot), isFalse);
+    expect(controller.backend, DevelopmentBackend.proot);
+    expect(controller.diagnosticsText, contains('host: linux-native'));
+    expect(controller.diagnosticsText, isNot(contains('backend:')));
+    expect(runtime.defaultWorkspacePath, '/home/tester');
+  });
+
+  test('默认平台支持判定包含 Linux 桌面与内嵌 WebView', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final controller = DevelopmentModeController(
+      runtime: _FakeLinuxRuntime(),
+      settingsStore: _FakeSettingsStore(),
+    );
+    addTearDown(controller.dispose);
+
+    expect(controller.supported, isTrue);
+    expect(controller.supportsEmbeddedWebView, isTrue);
+  });
+
   testWidgets('Windows 原生设置页隐藏运行方式与 Ubuntu/桥接行；不支持平台显示提示卡', (tester) async {
     final windowsRuntime = _FakeWindowsRuntime()
       ..statusValue = const DevelopmentRuntimeStatus(
@@ -2058,6 +2135,32 @@ void main() {
     expect(find.text('当前平台不支持本机开发环境'), findsOneWidget);
     expect(find.text('运行方式'), findsNothing);
     expect(find.text('本机 DSH 运行环境'), findsNothing);
+  });
+
+  testWidgets('Linux 原生设置页显示本机 DSH 运行环境并隐藏 PRoot 行', (tester) async {
+    final controller = DevelopmentModeController(
+      runtime: _FakeLinuxRuntime()
+        ..statusValue = const DevelopmentRuntimeStatus(
+          abi: 'arm64',
+          installed: true,
+          runtimeVersion: 'linux-dsh0.2.2-rc.5-node24.21.0',
+          dshVersion: '0.2.2-rc.5',
+          nodeVersion: '24.21.0',
+        ),
+      settingsStore: _FakeSettingsStore(),
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(home: DevelopmentModeSettingsPage(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('本机 DSH 运行环境'), findsOneWidget);
+    expect(find.text('运行方式'), findsNothing);
+    expect(find.text('Ubuntu'), findsNothing);
+    expect(find.text('桥接版本'), findsNothing);
   });
 
   test('新建开发会话复用已同步的模型目录，不重复读取凭据且立即更新空态', () async {
@@ -2422,4 +2525,16 @@ class _FakeWindowsRuntime extends _FakeRuntime {
 
   @override
   String? get defaultWorkspacePath => defaultWorkspaceOverride;
+}
+
+class _FakeLinuxRuntime extends _FakeRuntime {
+  @override
+  DevelopmentRuntimeHostKind get hostKind =>
+      DevelopmentRuntimeHostKind.linuxNative;
+
+  @override
+  bool get supportsBackendSelection => false;
+
+  @override
+  String? get defaultWorkspacePath => '/home/tester';
 }

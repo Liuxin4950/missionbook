@@ -31,6 +31,12 @@ extension _AssistantPageDevelopment on _AssistantPageState {
             child: DevelopmentWebSurface(
               key: const Key('development-web-surface'),
               launchUrl: _developmentWebMountedUrl!,
+              active:
+                  showWeb &&
+                  (DetailPaneScope.maybeOf(
+                        context,
+                      )?.isAssistantConversationVisibleTop ??
+                      true),
               controller: _developmentWebController,
               onOpenExternal: () =>
                   unawaited(_openDevelopmentExternalBrowser()),

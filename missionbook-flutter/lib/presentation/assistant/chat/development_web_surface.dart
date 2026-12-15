@@ -52,3 +52,6 @@ bool isSameDshOrigin(Uri target, Uri base) {
 }
 
 bool get developmentWebSurfaceSupported => impl.developmentWebSurfaceSupported;
+
+bool get developmentWebSurfaceUsesNativeWindow =>
+    impl.developmentWebSurfaceUsesNativeWindow;

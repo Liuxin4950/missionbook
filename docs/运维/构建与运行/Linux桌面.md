@@ -9,7 +9,7 @@
 ```bash
 sudo apt-get update
 sudo apt-get install -y clang cmake ninja-build pkg-config \
-  libgtk-3-dev liblzma-dev libsecret-1-dev libsqlite3-dev
+  libgtk-3-dev liblzma-dev libsecret-1-dev libsqlite3-dev libwebkit2gtk-4.1-dev
 ```
 
 - `libgtk-3-dev` 为 Flutter Linux 运行器必需；`libsecret-1-dev` 用于 `flutter_secure_storage_linux` 编译，运行期需可用的 Secret Service（如 gnome-keyring）保存助手凭据；`libsqlite3-dev` 供 sqlite3 依赖的构建/运行链接。
@@ -45,9 +45,21 @@ DISPLAY=:1 run-gpu gl env \
 - 若 `run-gpu gl` 下仍出现 GLSL 3.30/glBlitFramebuffer 报错，检查是否漏了 `GDK_GL=gles` 或 `MESA_GLES_VERSION_OVERRIDE=3.2`（两者被 `run-gpu` 清理是最常见原因）；`GDK_GL=gles` 缺失时会退回 llvmpipe，帧率明显下降。
 - 没有 `run-gpu` 的常规 Linux 桌面直接运行二进制即可（GTK/GLX 或 Wayland 使用系统 Mesa/厂商驱动）；中文方框需安装 `fonts-noto-cjk`。
 
+## 开发模式（本机 DSH）
+
+Linux 桌面端与 Windows 共用桌面原生运行时（`lib/data/assistant/native_development_runtime.dart`），可直接托管本机 `@deepseek-ai/dsh`：
+
+- 从 `PATH`（含 `$HOME/.local/bin`）及常见目录 `/usr/local/bin`、`/usr/bin`、`/bin` 探测 `node`、`npm` 与 `dsh`，优先使用应用数据目录中托管的 `@deepseek-ai/dsh`，其次使用全局 `dsh`（解析符号链接到 `lib/bin.js`）。
+- 未安装 DSH 时通过 npm 安装到应用数据目录的 `development_runtime`，需要本机可用的 Node.js / npm（建议 Node 24+）。
+- 启动参数与 Windows 相同：`dsh web --patch <patch> --host 127.0.0.1 --port 0 --no-open`，独立 `DSH_HOME` 位于运行时目录；停止时发送进程信号终止并由应用回收。
+- Linux 完整 DSH 使用 WebKitGTK 4.1 的原生子窗口承载，通过 `mission_book/linux_web_view` 通道同步 Flutter 逻辑坐标；不重复乘设备 DPR。顶部操作栏独立留在 Flutter 区域，避免被原生网页覆盖；切换精简视图、隐藏右栏或打开设置/弹出菜单时隐藏网页，返回后保留页面状态。
+- 本机 X11 + Mali/Zink + Impeller 已验证页面显示、点击、设置返回、单次缩放和最小化恢复；原生网页窗口被关闭时提供重试入口。WebKitGTK 运行库 `libwebkit2gtk-4.1-0` 必需；文件上传使用原生选择器，网页导出使用保存对话框。
+- 本机 Mali/Zink 在快速连续缩放主窗口时可能于 GTK/GLX 驱动路径崩溃；未打开 DSH 的首页及此前安装版本均可复现，关闭网页硬件合成未解决。普通 Linux GPU 环境需另行验证。
+- 验证：`flutter test --no-pub test/data/assistant/native_development_runtime_test.dart test/application/assistant/development_mode_controller_test.dart` 覆盖 Linux 探测、启动、npm 安装与平台判定；本机真实环境已探测 DSH `0.2.2-rc.5`、启动并完成 `DshClient` 连接与目录浏览。
+
 ## 平台能力边界
 
 - 桌面启动/退出复用 Windows 桌面路径：退出前等待工作区释放，避免会话写租约残留。
 - Linux 暂未实现系统提醒调度，启动日志输出 `[notifications] 当前 Linux 版本暂不支持系统提醒` 并跳过初始化；设置页显示“当前平台无法配置提前提醒”。
-- 应用使用统计（Android/Windows）、桌面小组件、悬浮助手、开发模式本机运行时、相机与离线语音仍按平台守卫在 Linux 不可用或走安全降级，待后续按 1.0 范围单独实现。
+- 应用使用统计（Android/Windows）、桌面小组件、悬浮助手、相机与离线语音仍按平台守卫在 Linux 不可用或走安全降级，待后续按 1.0 范围单独实现。
 - 运行助手/备份等使用 `flutter_secure_storage_linux` 的功能需要 Secret Service（gnome-keyring 等）在会话中可用，否则相关页面会读取失败。

@@ -4,17 +4,20 @@ import '../../../core/theme/app_tokens.dart';
 import 'development_web_surface.dart' show DevelopmentWebSurfaceController;
 
 bool get developmentWebSurfaceSupported => false;
+bool get developmentWebSurfaceUsesNativeWindow => false;
 
 class DevelopmentWebSurface extends StatelessWidget {
   const DevelopmentWebSurface({
     super.key,
     required this.launchUrl,
+    this.active = true,
     this.controller,
     required this.onOpenExternal,
     required this.onSwitchToNative,
   });
 
   final String launchUrl;
+  final bool active;
   final DevelopmentWebSurfaceController? controller;
   final VoidCallback onOpenExternal;
   final VoidCallback onSwitchToNative;

@@ -86,14 +86,19 @@ class DevelopmentModeController extends ChangeNotifier {
       _supportedOverride ??
       (!kIsWeb &&
           (defaultTargetPlatform == TargetPlatform.android ||
-              defaultTargetPlatform == TargetPlatform.windows));
+              defaultTargetPlatform == TargetPlatform.windows ||
+              defaultTargetPlatform == TargetPlatform.linux));
   bool get isWindowsNative =>
       _runtime.hostKind == DevelopmentRuntimeHostKind.windowsNative;
+  bool get isLinuxNative =>
+      _runtime.hostKind == DevelopmentRuntimeHostKind.linuxNative;
+  bool get isNativeDesktop => isWindowsNative || isLinuxNative;
   bool get supportsBackendSelection => _runtime.supportsBackendSelection;
   bool get supportsEmbeddedWebView =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.windows);
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
   bool get syncModelsToDsh => _st.settings.syncModelsToDsh;
   DevelopmentViewMode get viewMode => _st.settings.viewMode;
   String? get webLaunchUrl {
@@ -165,7 +170,11 @@ class DevelopmentModeController extends ChangeNotifier {
               '${root.suPath == null || root.suPath!.isEmpty ? '' : ' · ${root.suPath}'}'
         : 'unavailable · ${root.reasonCode.isEmpty ? 'unknown' : root.reasonCode}';
     final lines = [
-      'host: ${isWindowsNative ? 'windows-native' : 'android-linux'}',
+      'host: ${switch (_runtime.hostKind) {
+        DevelopmentRuntimeHostKind.windowsNative => 'windows-native',
+        DevelopmentRuntimeHostKind.linuxNative => 'linux-native',
+        DevelopmentRuntimeHostKind.androidLinux => 'android-linux',
+      }}',
       if (supportsBackendSelection) 'backend: ${backend.wireName}',
       if (supportsBackendSelection) 'root: $rootText',
       'runtimeVersion: ${_orUnknown(status.runtimeVersion)}',
@@ -464,7 +473,9 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> install({bool connect = true}) async {
-    if (_conn.installing || !supported) return;
+    if (_conn.disposed || _conn.installing || _conn.starting || !supported) {
+      return;
+    }
     _conn.installing = true;
     _invalidateConnectionOperations();
     _conn.cancelling = false;
@@ -641,33 +652,42 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   Future<void> startRuntimeOnly() async {
-    if (!supported ||
+    if (_conn.disposed ||
+        !supported ||
         _conn.installing ||
         _conn.activating ||
         _conn.starting ||
         _conn.connecting) {
       return;
     }
+    final generation = _conn.connectionGeneration;
+    bool current() =>
+        !_conn.disposed && generation == _conn.connectionGeneration;
     _conn.starting = true;
     _conn.error = null;
     _notify();
     try {
       final launchUrl = await _runtime.start(backend: _st.settings.backend);
-      _conn.launchUrl = launchUrl;
+      if (!current()) return;
       _conn.runtimeStartedByController = true;
+      _conn.launchUrl = launchUrl;
       await _refreshStatusQuiet();
     } catch (error) {
+      if (!current()) return;
       _conn.error = describeError(error);
       await _refreshStatusQuiet();
     } finally {
-      _conn.starting = false;
-      _notify();
+      if (current()) {
+        _conn.starting = false;
+        _notify();
+      }
     }
   }
 
   Future<void> stopEnvironment() => disconnect(stopRuntime: true);
 
   Future<void> _connect({bool allowWhileInstalling = false}) async {
+    if (_conn.disposed) return;
     if (_conn.client != null) {
       if (_models.modelsDirty) await _syncModels();
       return;
@@ -685,8 +705,8 @@ class DevelopmentModeController extends ChangeNotifier {
     String launchUrl;
     try {
       launchUrl = await _runtime.start(backend: _st.settings.backend);
-      _conn.runtimeStartedByController = true;
       if (generation != _conn.connectionGeneration || _conn.disposed) return;
+      _conn.runtimeStartedByController = true;
       _conn.launchUrl = launchUrl;
       _conn.runtimeStatus = _conn.runtimeStatus.copyWith(
         backend: _st.settings.backend,
@@ -698,6 +718,7 @@ class DevelopmentModeController extends ChangeNotifier {
       if (generation != _conn.connectionGeneration || _conn.disposed) return;
       _conn.error = describeError(error);
       await _refreshStatusQuiet();
+      if (generation != _conn.connectionGeneration || _conn.disposed) return;
       _conn.starting = false;
       _notify();
       return;
@@ -2066,7 +2087,10 @@ class DevelopmentModeController extends ChangeNotifier {
   Future<void> _refreshStatusQuiet() async {
     if (!supported) return;
     try {
-      _applyRuntimeStatus(await _runtime.status(backend: _st.settings.backend));
+      final generation = _conn.connectionGeneration;
+      final status = await _runtime.status(backend: _st.settings.backend);
+      if (_conn.disposed || generation != _conn.connectionGeneration) return;
+      _applyRuntimeStatus(status);
     } catch (_) {}
     _notify();
   }
@@ -2099,20 +2123,20 @@ class DevelopmentModeController extends ChangeNotifier {
 
   String describeError(Object error) {
     if (error is MissingPluginException) {
-      return '当前构建没有接入本机开发环境，请使用 Android 或 Windows 安装包。';
+      return '当前构建没有接入本机开发环境，请使用 Android、Windows 或 Linux 安装包。';
     }
     if (error is PlatformException) {
       if (error.code == 'runtime_install_cancelled') return '安装已取消，可以重新开始。';
       switch (error.code) {
-        case 'windows_node_missing':
-          return '未检测到 Node.js 或 npm，请先安装 Node.js 20+ 后重试。';
-        case 'windows_dsh_missing':
+        case 'runtime_node_missing':
+          return '未检测到 Node.js 或 npm，请先安装 Node.js（建议 24+）后重试。';
+        case 'runtime_dsh_missing':
           return '本机尚未安装 @deepseek-ai/dsh，请先点击安装。';
-        case 'windows_install_failed':
+        case 'runtime_install_failed':
           return _sanitize(error.message ?? '安装 @deepseek-ai/dsh 失败，请重试。');
-        case 'windows_start_failed':
+        case 'runtime_start_failed':
           return _sanitize(error.message ?? '本机 DSH 启动失败，请重试。');
-        case 'windows_update_check_failed':
+        case 'runtime_update_check_failed':
           return _sanitize(error.message ?? '检查 @deepseek-ai/dsh 更新失败，请重试。');
         case 'root_denied':
           return 'Root 授权被拒绝，chroot 运行方式不可用，可继续使用标准模式。';
@@ -2183,8 +2207,11 @@ class DevelopmentModeController extends ChangeNotifier {
     unawaited(_conn.progressEvents?.cancel());
     _wb.workbenchBusy.clear();
     final cancelInstall = _conn.installing || _conn.cancelling;
+    // 桌面运行时仅持有本实例启动的进程；仅断开客户端后也要回收尚在启动的进程。
     final stopRuntime =
-        _conn.runtimeStartedByController || _conn.client != null;
+        isNativeDesktop ||
+        _conn.runtimeStartedByController ||
+        _conn.client != null;
     unawaited(
       _releaseResources(
         closing: _closeClientOnly(),

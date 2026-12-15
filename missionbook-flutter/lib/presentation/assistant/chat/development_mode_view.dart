@@ -49,7 +49,7 @@ class DevelopmentModeView extends StatelessWidget {
           child: Padding(
             padding: EdgeInsets.all(AppMetrics.spaceXl),
             child: Text(
-              '本机开发环境目前支持 Android 与 Windows。',
+              '本机开发环境目前支持 Android、Windows 与 Linux 桌面端。',
               textAlign: TextAlign.center,
             ),
           ),
@@ -148,7 +148,7 @@ class _DevelopmentConversation extends StatelessWidget {
         if (controller.sandboxUnavailable)
           noticeBar(
             _DevelopmentNotice(
-              text: controller.isWindowsNative
+              text: controller.isNativeDesktop
                   ? 'DSH 的受限沙箱在当前本机环境中不可用，命令被拒绝执行。可以逐次批准工具请求，或在权限设置中显式切换预设。'
                   : 'DSH 的受限沙箱在当前 PRoot 环境中不可用，命令被拒绝执行。可以逐次批准工具请求，或在权限设置中显式切换预设。',
               isError: false,
@@ -274,7 +274,7 @@ class _EnvironmentSetup extends StatelessWidget {
     final status = controller.runtimeStatus;
     final installed = status.installed;
     final corrupt = status.corrupt;
-    final windows = controller.isWindowsNative;
+    final nativeDesktop = controller.isNativeDesktop;
     final busy = controller.environmentBusy;
     final runtimeVersion = status.runtimeVersion ?? '';
     final dshVersion = status.dshVersion ?? '';
@@ -293,7 +293,7 @@ class _EnvironmentSetup extends StatelessWidget {
         : versions.join(' · ');
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
-    final title = windows
+    final title = nativeDesktop
         ? (corrupt
               ? '本机 DSH 环境不完整'
               : installed
@@ -304,11 +304,11 @@ class _EnvironmentSetup extends StatelessWidget {
               : installed
               ? '本机 Linux 环境已安装'
               : '首次使用开发模式');
-    final description = windows
+    final description = nativeDesktop
         ? (corrupt
-              ? '本机 DSH 安装不完整。重新安装不会影响你的 Windows 项目目录。'
+              ? '本机 DSH 安装不完整。重新安装不会影响你的本机项目目录。'
               : installed
-              ? '启动后可在所选 Windows 项目目录中直接运行 DSH。'
+              ? '启动后可在所选本机项目目录中直接运行 DSH。'
               : '自动检测本机 Node.js 并安装 @deepseek-ai/dsh，直接操作你选择的项目目录。')
         : (corrupt
               ? '运行环境缺少 DSH 或 Node.js。重新安装会保留 /root 下的项目与会话。'
@@ -384,7 +384,7 @@ class _EnvironmentSetup extends StatelessWidget {
                       children: [
                         LinearProgressIndicator(
                           value:
-                              windows ||
+                              nativeDesktop ||
                                   progress == null ||
                                   progress.total <= 0 ||
                                   progress.received <= 0
@@ -396,7 +396,7 @@ class _EnvironmentSetup extends StatelessWidget {
                         ),
                         const SizedBox(height: AppMetrics.spaceSm),
                         Text(
-                          windows
+                          nativeDesktop
                               ? (progress == null ||
                                         progress.phase == 'preparing'
                                     ? '正在检查本机 Node.js 与 npm…'
@@ -434,8 +434,8 @@ class _EnvironmentSetup extends StatelessWidget {
                   if (controller.installing)
                     const SizedBox(height: AppMetrics.spaceSm),
                   _DevelopmentNotice(
-                    text: windows
-                        ? '发现新版本 ${update.remoteVersion ?? ''}（当前 ${update.installedVersion ?? (dshVersion.isNotEmpty ? dshVersion : runtimeVersion)}）。升级会更新 @deepseek-ai/dsh，不影响你的 Windows 项目目录。'
+                    text: nativeDesktop
+                        ? '发现新版本 ${update.remoteVersion ?? ''}（当前 ${update.installedVersion ?? (dshVersion.isNotEmpty ? dshVersion : runtimeVersion)}）。升级会更新 @deepseek-ai/dsh，不影响你的本机项目目录。'
                         : '发现新运行环境 ${update.remoteVersion ?? ''}（当前 ${update.installedVersion ?? runtimeVersion}）。升级会保留 /root 下的项目文件与开发会话。${_outsideRootWorkspaceWarning(controller)}',
                     isError: false,
                   ),

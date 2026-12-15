@@ -16,19 +16,24 @@ import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
 import 'development_web_surface.dart'
     show DevelopmentWebSurfaceController, isSameDshOrigin;
+import 'development_web_surface_linux.dart';
 
 bool get developmentWebSurfaceSupported =>
-    Platform.isWindows || Platform.isAndroid;
+    Platform.isWindows || Platform.isAndroid || Platform.isLinux;
+
+bool get developmentWebSurfaceUsesNativeWindow => Platform.isLinux;
 
 /// 内嵌完整 DeepSeek Harness 官方 Web 界面的跨平台承载视图。
 ///
 /// - Windows：通过 Edge WebView2（`flutter_inappwebview_windows`）加载本机 `dsh web`。
 /// - Android：通过原生 `android.webkit.WebView` PlatformView（`mission_book/development_web_view`）
 ///   直接承载 PRoot/chroot 中的 `dsh web`，并原生对接文件上传与导出下载。
+/// - Linux：通过 WebKitGTK 原生子窗口承载，并跟随 Flutter 布局与可见性。
 class DevelopmentWebSurface extends StatefulWidget {
   const DevelopmentWebSurface({
     super.key,
     required this.launchUrl,
+    this.active = true,
     this.controller,
     required this.onOpenExternal,
     required this.onSwitchToNative,
@@ -36,6 +41,7 @@ class DevelopmentWebSurface extends StatefulWidget {
 
   /// 本机 `dsh web` 启动令牌地址（仅在内存传递，不落盘、不展示）。
   final String launchUrl;
+  final bool active;
   final DevelopmentWebSurfaceController? controller;
   final VoidCallback onOpenExternal;
   final VoidCallback onSwitchToNative;
@@ -48,6 +54,7 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
   static const _androidViewType = 'mission_book/development_web_view';
   static Future<WindowsWebViewEnvironment?>? _sharedEnvFuture;
 
+  final _linuxKey = GlobalKey<LinuxDevelopmentWebSurfaceState>();
   final ValueNotifier<int> _progress = ValueNotifier<int>(0);
   WindowsWebViewEnvironment? _environment;
   WindowsInAppWebViewWidget? _platformWebView;
@@ -131,6 +138,7 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
   }
 
   Future<bool> _handleGoBack() async {
+    if (Platform.isLinux) return _linuxKey.currentState?.goBack() ?? false;
     if (Platform.isAndroid) {
       final channel = _androidChannel;
       if (channel == null) return false;
@@ -155,6 +163,10 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
 
   void _handleReload() {
     if (!mounted) return;
+    if (Platform.isLinux) {
+      _linuxKey.currentState?.reload();
+      return;
+    }
     if (Platform.isAndroid) {
       final channel = _androidChannel;
       if (channel == null) return;
@@ -394,6 +406,16 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
         context,
         title: '完整 DSH 官方界面',
         description: '当前平台暂不支持应用内嵌视图。本机 DSH 服务已在运行，你可以直接在系统浏览器中打开完整界面，或切回精简视图。',
+      );
+    }
+
+    if (Platform.isLinux) {
+      return LinuxDevelopmentWebSurface(
+        key: _linuxKey,
+        launchUrl: widget.launchUrl,
+        active: widget.active,
+        onOpenExternal: widget.onOpenExternal,
+        onSwitchToNative: widget.onSwitchToNative,
       );
     }
 

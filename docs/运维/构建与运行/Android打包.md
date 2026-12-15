@@ -4,7 +4,7 @@
 
 ## 工程与工具链
 
-- 工程目录：`missionbook-flutter/`，版本 `0.2.32+2034`（`pubspec.yaml`）。
+- 工程目录：`missionbook-flutter/`，版本 `0.2.33+2035`（`pubspec.yaml`）。
 - Flutter `>=3.44.0`、Dart `>=3.12.0`（`pubspec.lock` 的 `sdks`）。
 - Android Gradle Plugin `9.1.1`、Kotlin `2.3.21`（`android/settings.gradle.kts`）；Java `17`（`compileOptions` / `jvmTarget`）。
 - `compileSdk`、`minSdk` 跟随 Flutter（`flutter.compileSdkVersion` / `flutter.minSdkVersion`）；`targetSdk = 28`，`applicationId` 与 `namespace` 均为 `chat.liuxin.mission_book`（`android/app/build.gradle.kts`）。
@@ -51,4 +51,4 @@ release {
 - **开发依赖注册**：`integration_test` 是 dev 依赖，AGP 9 的 release 不把 dev 插件加入类路径，故 `build.gradle.kts` 显式 `implementation(project(":integration_test"))`；release 构建应串行执行、让本次构建自行生成注册文件，避免与其他 Flutter 命令并发重建。
 - **可选离线资源**：设置环境变量 `MISSIONBOOK_OFFLINE_ASSETS` 时，其目录必须含 `speech/sensevoice/model.int8.onnx`，否则构建直接失败；该目录会作为 assets 加入并 `noCompress += "onnx"`。
 - **打包行为**：`packaging.jniLibs.useLegacyPackaging = true`（PRoot 从 `nativeLibraryDir` 执行、加载器在旁解析），`androidResources.noCompress += "bin"`（内置 rootfs 归档已 gzip，避免 aapt 二次压缩）。
-- **签名一致性**：若沿用 debug 签名，各次安装包的签名证书一致即可覆盖安装；换正式证书前需卸载旧包。
+- **签名一致性**：debug 证书与构建主机绑定，跨主机打包仍需沿用原密钥库才能保留数据覆盖安装。遇到 `INSTALL_FAILED_UPDATE_INCOMPATIBLE` 应先获取原签名私钥；不得通过卸载旧包绕过，以免丢失应用数据。

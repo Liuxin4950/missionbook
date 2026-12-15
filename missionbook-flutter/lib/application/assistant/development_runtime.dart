@@ -207,7 +207,7 @@ class DevelopmentModeSettingsStore {
   }
 }
 
-enum DevelopmentRuntimeHostKind { androidLinux, windowsNative }
+enum DevelopmentRuntimeHostKind { androidLinux, windowsNative, linuxNative }
 
 class LocalDevelopmentRuntime {
   LocalDevelopmentRuntime({String? baseUrl})

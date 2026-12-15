@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:dsh_client/dsh_client.dart' show DshLaunchUrl;
@@ -9,13 +10,22 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../application/assistant/development_runtime.dart';
 
-/// 按当前桌面/移动平台返回对应的本机开发模式运行时实现。
-LocalDevelopmentRuntime createDevelopmentRuntime() => Platform.isWindows
-    ? WindowsDevelopmentRuntime()
-    : LocalDevelopmentRuntime();
+/// 桌面原生开发模式运行时的宿主平台。
+enum NativeDevelopmentHost { windows, linux }
 
-/// 抽象进程运行器，便于在单元测试中替换真实 Windows 子进程。
-typedef WindowsProcessRunner =
+/// 按当前桌面/移动平台返回对应的本机开发模式运行时实现。
+LocalDevelopmentRuntime createDevelopmentRuntime() {
+  if (Platform.isWindows) {
+    return NativeDevelopmentRuntime(host: NativeDevelopmentHost.windows);
+  }
+  if (Platform.isLinux) {
+    return NativeDevelopmentRuntime(host: NativeDevelopmentHost.linux);
+  }
+  return LocalDevelopmentRuntime();
+}
+
+/// 抽象进程运行器，便于在单元测试中替换真实原生子进程。
+typedef NativeProcessRunner =
     Future<ProcessResult> Function(
       String executable,
       List<String> arguments, {
@@ -24,8 +34,8 @@ typedef WindowsProcessRunner =
     });
 
 /// 抽象长驻进程启动器，便于注入可控的标准输出与退出状态。
-typedef WindowsProcessStarter =
-    Future<WindowsManagedProcess> Function(
+typedef NativeProcessStarter =
+    Future<NativeManagedProcess> Function(
       String executable,
       List<String> arguments, {
       Map<String, String>? environment,
@@ -33,7 +43,7 @@ typedef WindowsProcessStarter =
     });
 
 /// 可测试的受控进程接口，统一真实 `Process` 与测试桩。
-abstract class WindowsManagedProcess {
+abstract class NativeManagedProcess {
   int get pid;
   Stream<List<int>> get stdout;
   Stream<List<int>> get stderr;
@@ -41,8 +51,8 @@ abstract class WindowsManagedProcess {
   bool kill([ProcessSignal signal = ProcessSignal.sigterm]);
 }
 
-class _RealWindowsManagedProcess implements WindowsManagedProcess {
-  _RealWindowsManagedProcess(this._process);
+class _RealNativeManagedProcess implements NativeManagedProcess {
+  _RealNativeManagedProcess(this._process);
 
   final Process _process;
 
@@ -63,57 +73,74 @@ class _RealWindowsManagedProcess implements WindowsManagedProcess {
       _process.kill(signal);
 }
 
-/// Windows 本机 DSH 运行环境：直接探测或通过 npm 安装 `@deepseek-ai/dsh`，
+/// 桌面原生 DSH 运行环境：直接探测或通过 npm 安装 `@deepseek-ai/dsh`，
 /// 并以子进程方式托管 `dsh web --host 127.0.0.1 --port 0 --no-open`。
-class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
-  WindowsDevelopmentRuntime({
-    WindowsProcessRunner? runProcess,
-    WindowsProcessStarter? startProcess,
+class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
+  NativeDevelopmentRuntime({
+    NativeDevelopmentHost? host,
+    NativeProcessRunner? runProcess,
+    NativeProcessStarter? startProcess,
     Future<String> Function()? runtimeDirResolver,
     Future<String> Function(String runtimeDir)? preparePatchFile,
     Future<String> Function(String runtimeDir)? prepareDshHome,
     Map<String, String>? environment,
     bool Function(String path)? fileExists,
+    String Function()? detectAbi,
     Duration startTimeout = const Duration(seconds: 45),
     Duration checkUpdateTimeout = const Duration(seconds: 15),
-  }) : _runProcess = runProcess ?? _defaultRunProcess,
+  }) : _host = host ?? _defaultHost(),
+       _runProcess = runProcess ?? _defaultRunProcess,
        _startProcess = startProcess ?? _defaultStartProcess,
        _runtimeDirResolver = runtimeDirResolver ?? _defaultRuntimeDir,
        _preparePatchFile = preparePatchFile ?? _defaultPreparePatchFile,
        _prepareDshHome = prepareDshHome ?? _defaultPrepareDshHome,
        _environment = environment ?? Platform.environment,
        _fileExists = fileExists ?? ((path) => File(path).existsSync()),
+       _abiResolver = detectAbi,
        _startTimeout = startTimeout,
        _checkUpdateTimeout = checkUpdateTimeout;
 
-  final WindowsProcessRunner _runProcess;
-  final WindowsProcessStarter _startProcess;
+  static NativeDevelopmentHost _defaultHost() => Platform.isWindows
+      ? NativeDevelopmentHost.windows
+      : NativeDevelopmentHost.linux;
+
+  final NativeDevelopmentHost _host;
+  final NativeProcessRunner _runProcess;
+  final NativeProcessStarter _startProcess;
   final Future<String> Function() _runtimeDirResolver;
   final Future<String> Function(String runtimeDir) _preparePatchFile;
   final Future<String> Function(String runtimeDir) _prepareDshHome;
   final Map<String, String> _environment;
   final bool Function(String path) _fileExists;
+  final String Function()? _abiResolver;
   final Duration _startTimeout;
   final Duration _checkUpdateTimeout;
+
+  bool get _isWindows => _host == NativeDevelopmentHost.windows;
 
   final StreamController<DevelopmentRuntimeProgress> _progressController =
       StreamController<DevelopmentRuntimeProgress>.broadcast();
 
-  WindowsManagedProcess? _process;
+  NativeManagedProcess? _process;
+  Future<String>? _starting;
+  int _generation = 0;
   String? _launchUrl;
-  WindowsManagedProcess? _installProcess;
+  NativeManagedProcess? _installProcess;
   bool _installCancelled = false;
 
   @override
-  DevelopmentRuntimeHostKind get hostKind =>
-      DevelopmentRuntimeHostKind.windowsNative;
+  DevelopmentRuntimeHostKind get hostKind => switch (_host) {
+    NativeDevelopmentHost.windows => DevelopmentRuntimeHostKind.windowsNative,
+    NativeDevelopmentHost.linux => DevelopmentRuntimeHostKind.linuxNative,
+  };
 
   @override
   bool get supportsBackendSelection => false;
 
   @override
   String? get defaultWorkspacePath {
-    for (final key in const ['USERPROFILE', 'HOME']) {
+    for (final key
+        in _isWindows ? const ['USERPROFILE', 'HOME'] : const ['HOME']) {
       final value = _environment[key]?.trim();
       if (value != null && value.isNotEmpty) return value;
     }
@@ -136,7 +163,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     workingDirectory: workingDirectory,
   );
 
-  static Future<WindowsManagedProcess> _defaultStartProcess(
+  static Future<NativeManagedProcess> _defaultStartProcess(
     String executable,
     List<String> arguments, {
     Map<String, String>? environment,
@@ -148,7 +175,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       environment: environment,
       workingDirectory: workingDirectory,
     );
-    return _RealWindowsManagedProcess(process);
+    return _RealNativeManagedProcess(process);
   }
 
   static Future<String> _defaultPreparePatchFile(String runtimeDir) =>
@@ -203,7 +230,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     final target = File(patchPath);
     try {
       if (await target.exists() &&
-          await target.readAsString() == _windowsWebPatchYaml) {
+          await target.readAsString() == _webPatchYaml) {
         return patchPath;
       }
     } on FileSystemException {
@@ -216,19 +243,19 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
         'dsh-web.patch.$pid.${DateTime.now().microsecondsSinceEpoch}.tmp',
       ]),
     );
-    await temp.writeAsString(_windowsWebPatchYaml, flush: true);
+    await temp.writeAsString(_webPatchYaml, flush: true);
     try {
       await temp.rename(patchPath);
     } on FileSystemException {
       try {
         if (await temp.exists()) await temp.delete();
       } catch (_) {}
-      await target.writeAsString(_windowsWebPatchYaml, flush: true);
+      await target.writeAsString(_webPatchYaml, flush: true);
     }
     return patchPath;
   }
 
-  static const _windowsWebPatchYaml = '''- id: directory-picker
+  static const _webPatchYaml = '''- id: directory-picker
   disabled: true
 - insert:
     - id: missionbook-directory-picker-browse
@@ -240,21 +267,40 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       final supportDir = await getApplicationSupportDirectory();
       final path = supportDir.path.trim();
       if (path.isNotEmpty) {
-        return _joinWindowsPath([path, 'development_runtime']);
+        return _joinPlatformPath([path, 'development_runtime']);
       }
     } catch (_) {
-      // 无 Flutter 绑定或平台目录不可用时回退 LOCALAPPDATA。
+      // 无 Flutter 绑定或平台目录不可用时回退到平台数据目录。
     }
-    final localAppData = Platform.environment['LOCALAPPDATA']?.trim();
-    if (localAppData != null && localAppData.isNotEmpty) {
-      return _joinWindowsPath([
-        localAppData,
-        'MissionBook',
-        'development_runtime',
-      ]);
+    if (Platform.isWindows) {
+      final localAppData = Platform.environment['LOCALAPPDATA']?.trim();
+      if (localAppData != null && localAppData.isNotEmpty) {
+        return _joinWindowsPath([
+          localAppData,
+          'MissionBook',
+          'development_runtime',
+        ]);
+      }
+    } else {
+      final home = Platform.environment['HOME']?.trim();
+      if (home != null && home.isNotEmpty) {
+        return _joinDiskPath([
+          home,
+          '.local',
+          'share',
+          'MissionBook',
+          'development_runtime',
+        ]);
+      }
     }
-    return _joinWindowsPath([Directory.systemTemp.path, 'missionbook_dsh']);
+    return _joinPlatformPath([Directory.systemTemp.path, 'missionbook_dsh']);
   }
+
+  static String _joinPlatformPath(List<String> segments) =>
+      Platform.isWindows ? _joinWindowsPath(segments) : _joinDiskPath(segments);
+
+  String _joinPath(List<String> segments) =>
+      _isWindows ? _joinWindowsPath(segments) : _joinDiskPath(segments);
 
   @override
   Future<DevelopmentRuntimeStatus> status({DevelopmentBackend? backend}) async {
@@ -280,12 +326,12 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
         dsh != null &&
         dshVersion != null &&
         dshVersion.isNotEmpty;
-    final managedPackageJson = _joinWindowsPath([runtimeDir, 'package.json']);
+    final managedPackageJson = _joinPath([runtimeDir, 'package.json']);
     final corrupt =
         !installed && dsh == null && _fileExists(managedPackageJson);
     final running = _process != null && _launchUrl != null;
     final runtimeVersion = installed
-        ? 'windows-dsh$dshVersion'
+        ? '${_host.name}-dsh$dshVersion'
               '${nodeVersion == null || nodeVersion.isEmpty ? '' : '-node$nodeVersion'}'
         : null;
     final runtimeWarning = _nodeCompatibilityWarning(
@@ -346,8 +392,8 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     final npmPath = await _locateNpm();
     if (nodePath == null || npmPath == null) {
       throw PlatformException(
-        code: 'windows_node_missing',
-        message: '未检测到 Node.js 或 npm，请先安装 Node.js 20+ 后重试。',
+        code: 'runtime_node_missing',
+        message: '未检测到 Node.js 或 npm，请先安装 Node.js（建议 24+）后重试。',
       );
     }
 
@@ -361,7 +407,10 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
 
     var packageSpec = '@deepseek-ai/dsh@next';
     try {
-      final resolved = await _resolveRemoteDshTarget(npmPath);
+      final resolved = await _resolveRemoteDshTarget(
+        npmPath,
+        nodePath: nodePath,
+      );
       if (resolved != null && resolved.isNotEmpty) {
         packageSpec = '@deepseek-ai/dsh@$resolved';
       }
@@ -381,7 +430,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     final process = await _startProcess(
       command.executable,
       command.arguments,
-      environment: _childEnvironment(),
+      environment: _childEnvironment(nodePath: nodePath),
       workingDirectory: runtimeDir,
     );
     _installProcess = process;
@@ -417,7 +466,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       if (exitCode != 0) {
         final detail = stderrTail.join(' ').trim();
         throw PlatformException(
-          code: 'windows_install_failed',
+          code: 'runtime_install_failed',
           message: detail.isEmpty
               ? '安装 @deepseek-ai/dsh 失败（退出码 $exitCode）。'
               : '安装 @deepseek-ai/dsh 失败：$detail',
@@ -452,14 +501,15 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   @override
   Future<DevelopmentRuntimeUpdate> checkUpdate() async {
     final current = await status();
+    final nodePath = await _locateNode();
     final npmPath = await _locateNpm();
     if (npmPath == null) {
       throw PlatformException(
-        code: 'windows_node_missing',
-        message: '未检测到 Node.js 或 npm，请先安装 Node.js 20+ 后重试。',
+        code: 'runtime_node_missing',
+        message: '未检测到 Node.js 或 npm，请先安装 Node.js（建议 24+）后重试。',
       );
     }
-    final remote = await _resolveRemoteDshTarget(npmPath);
+    final remote = await _resolveRemoteDshTarget(npmPath, nodePath: nodePath);
     final installed = current.dshVersion?.trim();
     final updateAvailable =
         remote != null &&
@@ -477,7 +527,11 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
 
   /// 查询 `@deepseek-ai/dsh` 的 `dist-tags`，在 `latest` 与 `next` 之间取更高语义化版本；
   /// 若远端只返回纯版本号或失败则回退 `npm view @deepseek-ai/dsh version`。
-  Future<String?> _resolveRemoteDshTarget(String npmPath) async {
+  Future<String?> _resolveRemoteDshTarget(
+    String npmPath, {
+    String? nodePath,
+  }) async {
+    final env = _childEnvironment(nodePath: nodePath);
     final distCommand = _buildCommandInvocation(npmPath, [
       'view',
       '@deepseek-ai/dsh',
@@ -488,7 +542,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       final result = await _runProcess(
         distCommand.executable,
         distCommand.arguments,
-        environment: _childEnvironment(),
+        environment: env,
       ).timeout(_checkUpdateTimeout);
       if (result.exitCode == 0) {
         final raw = '${result.stdout}'.trim();
@@ -527,12 +581,12 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     final result = await _runProcess(
       fallback.executable,
       fallback.arguments,
-      environment: _childEnvironment(),
+      environment: env,
     ).timeout(_checkUpdateTimeout);
     if (result.exitCode != 0) {
       final stderr = '${result.stderr}'.trim();
       throw PlatformException(
-        code: 'windows_update_check_failed',
+        code: 'runtime_update_check_failed',
         message: stderr.isEmpty ? '检查 @deepseek-ai/dsh 更新失败。' : stderr,
       );
     }
@@ -543,7 +597,23 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   @override
   Future<String> start({
     DevelopmentBackend backend = DevelopmentBackend.proot,
-  }) async {
+  }) {
+    final generation = _generation;
+    return _starting ??= _start(generation).whenComplete(() {
+      if (generation == _generation) _starting = null;
+    });
+  }
+
+  Future<String> _start(int generation) async {
+    void checkCurrent() {
+      if (generation != _generation) {
+        throw PlatformException(
+          code: 'runtime_start_failed',
+          message: '启动已取消。',
+        );
+      }
+    }
+
     final existing = _launchUrl;
     if (_process != null && existing != null) {
       return existing;
@@ -551,15 +621,15 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     final nodePath = await _locateNode();
     if (nodePath == null) {
       throw PlatformException(
-        code: 'windows_node_missing',
-        message: '未检测到 Node.js，请先安装 Node.js 20+ 后重试。',
+        code: 'runtime_node_missing',
+        message: '未检测到 Node.js，请先安装 Node.js（建议 24+）后重试。',
       );
     }
     final runtimeDir = await _runtimeDirResolver();
     final dsh = await _locateDsh(runtimeDir: runtimeDir, nodePath: nodePath);
     if (dsh == null) {
       throw PlatformException(
-        code: 'windows_dsh_missing',
+        code: 'runtime_dsh_missing',
         message: '本机尚未安装 @deepseek-ai/dsh，请先点击安装。',
       );
     }
@@ -592,10 +662,11 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
             '--no-open',
           ]);
 
-    final env = _childEnvironment();
+    final env = _childEnvironment(nodePath: nodePath);
     env['DSH_HOME'] = dshHome;
     env.putIfAbsent('NODE_OPTIONS', () => '--dns-result-order=ipv4first');
 
+    checkCurrent();
     final process = await _startProcess(
       command.executable,
       command.arguments,
@@ -603,6 +674,12 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       workingDirectory: defaultWorkspacePath,
     );
 
+    // stop() 可能发生在 Process.start 尚未返回时，不能接管新一轮进程。
+    if (generation != _generation) {
+      await _terminateProcessTree(process);
+      checkCurrent();
+    }
+    _process = process;
     final launchCompleter = Completer<String>();
     final messageLines = <String>[];
     final recentLines = <String>[];
@@ -623,7 +700,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       if (!isLoopbackLaunchUri(parsed.baseUri)) {
         launchCompleter.completeError(
           PlatformException(
-            code: 'windows_start_failed',
+            code: 'runtime_start_failed',
             message: 'DSH 返回了非本机回环地址，已拒绝连接。',
           ),
         );
@@ -655,7 +732,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
           final detail = lines.join(' ').trim();
           launchCompleter.completeError(
             PlatformException(
-              code: 'windows_start_failed',
+              code: 'runtime_start_failed',
               message: detail.isEmpty
                   ? 'DSH 启动失败（退出码 $code）。'
                   : 'DSH 启动失败（退出码 $code）：$detail',
@@ -667,16 +744,25 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
 
     try {
       final launchUrl = await launchCompleter.future.timeout(_startTimeout);
-      _process = process;
+      checkCurrent();
+      if (!identical(_process, process)) {
+        throw PlatformException(
+          code: 'runtime_start_failed',
+          message: 'DSH 启动期间已退出。',
+        );
+      }
       _launchUrl = launchUrl;
       return launchUrl;
     } catch (error) {
-      await _terminateProcessTree(process);
+      if (identical(_process, process)) {
+        _process = null;
+        await _terminateProcessTree(process);
+      }
       await stdoutSub.cancel();
       await stderrSub.cancel();
       if (error is TimeoutException) {
         throw PlatformException(
-          code: 'windows_start_failed',
+          code: 'runtime_start_failed',
           message: '等待本机 DSH 启动超时，请重试。',
         );
       }
@@ -686,6 +772,8 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
 
   @override
   Future<void> stop() async {
+    _generation++;
+    _starting = null;
     final process = _process;
     _process = null;
     _launchUrl = null;
@@ -709,31 +797,67 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   }
 
   String _detectAbi() {
-    final raw =
-        (_environment['PROCESSOR_ARCHITECTURE'] ??
-                _environment['PROCESSOR_ARCHITEW6432'] ??
-                '')
-            .trim()
-            .toUpperCase();
-    return switch (raw) {
-      'AMD64' || 'X86_64' || 'X64' => 'x86_64',
-      'ARM64' || 'AARCH64' => 'arm64',
-      'X86' => 'x86',
-      '' => 'x86_64',
-      _ => raw.toLowerCase(),
+    final override = _abiResolver;
+    if (override != null) return override();
+    if (_isWindows) {
+      final raw =
+          (_environment['PROCESSOR_ARCHITECTURE'] ??
+                  _environment['PROCESSOR_ARCHITEW6432'] ??
+                  '')
+              .trim()
+              .toUpperCase();
+      return _normalizeWindowsAbi(raw);
+    }
+    return switch (Abi.current()) {
+      Abi.linuxArm64 => 'arm64',
+      Abi.linuxArm => 'arm',
+      Abi.linuxX64 => 'x86_64',
+      Abi.linuxIA32 => 'x86',
+      Abi.linuxRiscv64 => 'riscv64',
+      _ => 'unknown',
     };
   }
 
-  Map<String, String> _childEnvironment() =>
-      Map<String, String>.from(_environment);
+  static String _normalizeWindowsAbi(String raw) => switch (raw) {
+    'AMD64' || 'X86_64' || 'X64' => 'x86_64',
+    'ARM64' || 'AARCH64' => 'arm64',
+    'X86' => 'x86',
+    '' => 'x86_64',
+    _ => raw.toLowerCase(),
+  };
+
+  Map<String, String> _childEnvironment({String? nodePath}) {
+    final env = Map<String, String>.from(_environment);
+    if (!_isWindows && nodePath != null) {
+      final binDir = _posixDirname(nodePath);
+      if (binDir != null) {
+        final inheritedPath = env['PATH'] ?? Platform.environment['PATH'] ?? '';
+        final parts = inheritedPath.split(':').where((part) => part.isNotEmpty);
+        if (!parts.contains(binDir)) {
+          env['PATH'] = inheritedPath.isEmpty
+              ? binDir
+              : '$binDir:$inheritedPath';
+        }
+      }
+    }
+    return env;
+  }
 
   Future<Map<String, String>> _probeToolchain({
     required String? nodePath,
   }) async {
+    final gitNames = _isWindows ? const ['git.exe', 'git'] : const ['git'];
+    final pythonNames = _isWindows
+        ? const ['python.exe', 'python3.exe', 'py.exe']
+        : const ['python3', 'python'];
+    final npmNames = _isWindows ? const ['npm.cmd', 'npm'] : const ['npm'];
+    final pnpmNames = _isWindows ? const ['pnpm.cmd', 'pnpm'] : const ['pnpm'];
+    final curlNames = _isWindows ? const ['curl.exe', 'curl'] : const ['curl'];
+    final rgNames = _isWindows ? const ['rg.exe', 'rg'] : const ['rg'];
     final results = await Future.wait([
       _probeToolVersion(
         key: 'git',
-        names: const ['git.exe', 'git'],
+        names: gitNames,
         args: const ['--version'],
         parser: (out) => RegExp(
           r'git version\s+([0-9A-Za-z._-]+)',
@@ -741,14 +865,14 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       ),
       _probeToolVersion(
         key: 'python',
-        names: const ['python.exe', 'python3.exe', 'py.exe'],
+        names: pythonNames,
         args: const ['--version'],
         parser: (out) =>
             RegExp(r'Python\s+([0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
       ),
       _probeToolVersion(
         key: 'npm',
-        names: const ['npm.cmd', 'npm'],
+        names: npmNames,
         args: const ['--version'],
         parser: (out) => RegExp(
           r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)',
@@ -756,7 +880,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       ),
       _probeToolVersion(
         key: 'pnpm',
-        names: const ['pnpm.cmd', 'pnpm'],
+        names: pnpmNames,
         args: const ['--version'],
         parser: (out) => RegExp(
           r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)',
@@ -764,14 +888,14 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       ),
       _probeToolVersion(
         key: 'curl',
-        names: const ['curl.exe', 'curl'],
+        names: curlNames,
         args: const ['--version'],
         parser: (out) =>
             RegExp(r'curl\s+([0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
       ),
       _probeToolVersion(
         key: 'rg',
-        names: const ['rg.exe', 'rg'],
+        names: rgNames,
         args: const ['--version'],
         parser: (out) =>
             RegExp(r'ripgrep\s+([0-9A-Za-z._-]+)').firstMatch(out)?.group(1),
@@ -809,34 +933,67 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
   }
 
   Future<String?> _locateNode() async {
-    final fromWhere = await _whereFirst(['node.exe', 'node']);
-    if (fromWhere != null) return fromWhere;
-    for (final candidate in [
-      r'C:\Program Files\nodejs\node.exe',
-      r'C:\Program Files (x86)\nodejs\node.exe',
-      if (_environment['ProgramFiles'] case final pf? when pf.isNotEmpty)
-        _joinWindowsPath([pf, 'nodejs', 'node.exe']),
-    ]) {
-      if (_fileExists(candidate)) return candidate;
+    if (_isWindows) {
+      final fromWhere = await _whereFirst(['node.exe', 'node']);
+      if (fromWhere != null) return fromWhere;
+      for (final candidate in [
+        r'C:\Program Files\nodejs\node.exe',
+        r'C:\Program Files (x86)\nodejs\node.exe',
+        if (_environment['ProgramFiles'] case final pf? when pf.isNotEmpty)
+          _joinWindowsPath([pf, 'nodejs', 'node.exe']),
+      ]) {
+        if (_fileExists(candidate)) return candidate;
+      }
+      return null;
     }
-    return null;
+    return _whichFirst('node');
   }
 
   Future<String?> _locateNpm() async {
-    final fromWhere = await _whereFirst(['npm.cmd', 'npm']);
-    if (fromWhere != null) return fromWhere;
-    for (final candidate in [
-      r'C:\Program Files\nodejs\npm.cmd',
-      r'C:\Program Files (x86)\nodejs\npm.cmd',
-      if (_environment['ProgramFiles'] case final pf? when pf.isNotEmpty)
-        _joinWindowsPath([pf, 'nodejs', 'npm.cmd']),
-    ]) {
+    if (_isWindows) {
+      final fromWhere = await _whereFirst(['npm.cmd', 'npm']);
+      if (fromWhere != null) return fromWhere;
+      for (final candidate in [
+        r'C:\Program Files\nodejs\npm.cmd',
+        r'C:\Program Files (x86)\nodejs\npm.cmd',
+        if (_environment['ProgramFiles'] case final pf? when pf.isNotEmpty)
+          _joinWindowsPath([pf, 'nodejs', 'npm.cmd']),
+      ]) {
+        if (_fileExists(candidate)) return candidate;
+      }
+      return null;
+    }
+    return _whichFirst('npm');
+  }
+
+  String? _whichFirst(String name) {
+    final rawPath = _environment['PATH'] ?? Platform.environment['PATH'] ?? '';
+    final home = _environment['HOME']?.trim();
+    final dirs = <String>[
+      ...rawPath.split(':'),
+      if (home != null && home.isNotEmpty) '$home/.local/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+    ];
+    final seen = <String>{};
+    for (final raw in dirs) {
+      final dir = raw.trim();
+      if (dir.isEmpty || !seen.add(dir)) continue;
+      final candidate = dir == '/' ? '/$name' : '$dir/$name';
       if (_fileExists(candidate)) return candidate;
     }
     return null;
   }
 
   Future<String?> _whereFirst(List<String> names) async {
+    if (!_isWindows) {
+      for (final name in names) {
+        final found = _whichFirst(name);
+        if (found != null) return found;
+      }
+      return null;
+    }
     for (final name in names) {
       try {
         final result = await _runProcess(
@@ -872,7 +1029,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     required String runtimeDir,
     required String? nodePath,
   }) async {
-    final managedBinJs = _joinWindowsPath([
+    final managedBinJs = _joinPath([
       runtimeDir,
       'node_modules',
       '@deepseek-ai',
@@ -883,42 +1040,65 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     if (nodePath != null && _fileExists(managedBinJs)) {
       return (binJsPath: managedBinJs, commandPath: null);
     }
-    final localAppData = _environment['LOCALAPPDATA']?.trim();
-    if (localAppData != null && localAppData.isNotEmpty) {
-      final legacyBinJs = _joinWindowsPath([
-        localAppData,
-        'MissionBook',
-        'development_runtime',
-        'node_modules',
-        '@deepseek-ai',
-        'dsh',
-        'lib',
-        'bin.js',
-      ]);
-      if (legacyBinJs != managedBinJs &&
-          nodePath != null &&
-          _fileExists(legacyBinJs)) {
-        return (binJsPath: legacyBinJs, commandPath: null);
+    if (_isWindows) {
+      final localAppData = _environment['LOCALAPPDATA']?.trim();
+      if (localAppData != null && localAppData.isNotEmpty) {
+        final legacyBinJs = _joinWindowsPath([
+          localAppData,
+          'MissionBook',
+          'development_runtime',
+          'node_modules',
+          '@deepseek-ai',
+          'dsh',
+          'lib',
+          'bin.js',
+        ]);
+        if (legacyBinJs != managedBinJs &&
+            nodePath != null &&
+            _fileExists(legacyBinJs)) {
+          return (binJsPath: legacyBinJs, commandPath: null);
+        }
       }
     }
 
-    final globalCommand = await _whereFirst(['dsh.cmd', 'dsh']);
+    final globalCommand = await _whereFirst(
+      _isWindows ? ['dsh.cmd', 'dsh'] : ['dsh'],
+    );
     if (globalCommand == null) return null;
-    final parent = _windowsDirname(globalCommand);
-    if (parent != null) {
-      final siblingBinJs = _joinWindowsPath([
-        parent,
-        'node_modules',
-        '@deepseek-ai',
-        'dsh',
-        'lib',
-        'bin.js',
-      ]);
-      if (nodePath != null && _fileExists(siblingBinJs)) {
-        return (binJsPath: siblingBinJs, commandPath: globalCommand);
+    if (_isWindows) {
+      final parent = _windowsDirname(globalCommand);
+      if (parent != null) {
+        final siblingBinJs = _joinWindowsPath([
+          parent,
+          'node_modules',
+          '@deepseek-ai',
+          'dsh',
+          'lib',
+          'bin.js',
+        ]);
+        if (nodePath != null && _fileExists(siblingBinJs)) {
+          return (binJsPath: siblingBinJs, commandPath: globalCommand);
+        }
+      }
+    } else {
+      final resolved = _resolveSymlink(globalCommand);
+      if (nodePath != null &&
+          resolved != null &&
+          resolved.toLowerCase().endsWith('.js') &&
+          _fileExists(resolved)) {
+        return (binJsPath: resolved, commandPath: globalCommand);
       }
     }
     return (binJsPath: null, commandPath: globalCommand);
+  }
+
+  static String? _resolveSymlink(String path) {
+    try {
+      final resolved = File(path).resolveSymbolicLinksSync();
+      return resolved.isEmpty ? null : resolved;
+    } on FileSystemException {
+      return null;
+    }
   }
 
   Future<String?> _readNodeVersion(String nodePath) async {
@@ -948,7 +1128,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
       final result = await _runProcess(
         command.executable,
         command.arguments,
-        environment: _childEnvironment(),
+        environment: _childEnvironment(nodePath: nodePath),
       ).timeout(const Duration(seconds: 4));
       if (result.exitCode != 0) return null;
       final lines = '${result.stdout}'
@@ -962,35 +1142,52 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     }
   }
 
-  Future<void> _terminateProcessTree(WindowsManagedProcess process) async {
-    try {
-      await _runProcess('taskkill', [
-        '/PID',
-        '${process.pid}',
-        '/T',
-        '/F',
-      ], environment: _childEnvironment()).timeout(const Duration(seconds: 3));
-    } catch (_) {
-      // 进程可能已退出或测试环境无 taskkill；继续尝试常规 kill。
+  Future<void> _terminateProcessTree(NativeManagedProcess process) async {
+    if (_isWindows) {
+      try {
+        await _runProcess(
+          'taskkill',
+          ['/PID', '${process.pid}', '/T', '/F'],
+          environment: _childEnvironment(),
+        ).timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // 进程可能已退出或测试环境无 taskkill；继续尝试常规 kill。
+      }
+      try {
+        process.kill();
+      } catch (_) {}
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      return;
     }
     try {
-      process.kill();
+      process.kill(ProcessSignal.sigterm);
     } catch (_) {}
     try {
       await process.exitCode.timeout(const Duration(seconds: 3));
-    } catch (_) {}
+    } catch (_) {
+      try {
+        process.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
   }
 
-  static ({String executable, List<String> arguments}) _buildCommandInvocation(
+  ({String executable, List<String> arguments}) _buildCommandInvocation(
     String executable,
     List<String> arguments,
   ) {
-    final lower = executable.toLowerCase();
-    if (lower.endsWith('.cmd') || lower.endsWith('.bat')) {
-      return (
-        executable: 'cmd.exe',
-        arguments: ['/c', executable, ...arguments],
-      );
+    if (_isWindows) {
+      final lower = executable.toLowerCase();
+      if (lower.endsWith('.cmd') || lower.endsWith('.bat')) {
+        return (
+          executable: 'cmd.exe',
+          arguments: ['/c', executable, ...arguments],
+        );
+      }
     }
     return (executable: executable, arguments: arguments);
   }
@@ -1039,7 +1236,7 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     return cleaned.join('\\');
   }
 
-  /// 落盘 helper 的路径拼接：生产只在 Windows 调用，Windows 上保持反斜杠语义；
+  /// 落盘 helper 的路径拼接：Windows 上保持反斜杠语义，
   /// 其他平台（Linux/macOS 单测）按平台分隔符拼接，保证返回值与真实目录一致。
   static String _joinDiskPath(List<String> segments) {
     if (Platform.isWindows) return _joinWindowsPath(segments);
@@ -1056,6 +1253,13 @@ class WindowsDevelopmentRuntime extends LocalDevelopmentRuntime {
     }
     final joined = cleaned.join('/');
     return joined.isEmpty ? Directory.systemTemp.path : joined;
+  }
+
+  static String? _posixDirname(String path) {
+    final index = path.lastIndexOf('/');
+    if (index == 0) return '/';
+    if (index < 0) return null;
+    return path.substring(0, index);
   }
 
   static String? _windowsDirname(String path) {
