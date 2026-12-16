@@ -25,6 +25,7 @@ internal enum class QuickMenuAction(val label: String) {
     Usage("感知"),
     Close("关闭"),
     Back("返回"),
+    Pending("待处理"),
 }
 
 /** 纯几何包含判断：动作必须完整落在屏幕可用区域内。 */
@@ -47,6 +48,8 @@ internal class AssistantOverlayQuickMenu(
     private val onUsage: () -> Unit,
     private val onClose: () -> Unit,
     private val usageTitle: () -> String,
+    private val pendingCount: () -> Int,
+    private val onPending: () -> Unit,
 ) : FrameLayout(context) {
     private var showingMore = false
     private var dismissing = false
@@ -100,8 +103,12 @@ internal class AssistantOverlayQuickMenu(
     private fun showPrimary() {
         showingMore = false
         removeAllViews()
-        primaryActions.forEach { action -> addItem(titleFor(action), iconFor(action), handlerFor(action)) }
+        actionsForPrimary().forEach { action -> addItem(titleFor(action), iconFor(action), handlerFor(action)) }
     }
+
+    /** 有未处理请求时，主层额外给出一个入口，点击直接展开摘要面板。 */
+    private fun actionsForPrimary(): List<QuickMenuAction> =
+        if (pendingCount() > 0) primaryActions + QuickMenuAction.Pending else primaryActions
 
     fun showMoreActions(animate: Boolean = true) {
         showingMore = true
@@ -116,18 +123,23 @@ internal class AssistantOverlayQuickMenu(
         if (showingMore) showMoreActions(animate = false) else showPrimary()
     }
 
-    private fun titleFor(action: QuickMenuAction): String = if (action == QuickMenuAction.Usage) {
-        when (usageTitle()) {
+    private fun titleFor(action: QuickMenuAction): String = when (action) {
+        QuickMenuAction.Usage -> when (usageTitle()) {
             "监督中" -> "感知·开"
             "已暂停" -> "感知·停"
             "待授权" -> "感知·权"
             "未开启" -> "感知·关"
             else -> "感知·启"
         }
-    } else action.label
+        QuickMenuAction.Pending -> "待${pendingCount()}"
+        else -> action.label
+    }
 
-    private fun descriptionFor(action: QuickMenuAction): String =
-        if (action == QuickMenuAction.Usage) usageTitle() else action.label
+    private fun descriptionFor(action: QuickMenuAction): String = when (action) {
+        QuickMenuAction.Usage -> usageTitle()
+        QuickMenuAction.Pending -> "待处理 ${pendingCount()} 项"
+        else -> action.label
+    }
 
     private fun iconFor(action: QuickMenuAction): Int = when (action) {
         QuickMenuAction.Text -> R.drawable.assistant_chat
@@ -138,6 +150,7 @@ internal class AssistantOverlayQuickMenu(
         QuickMenuAction.Usage -> R.drawable.assistant_compass
         QuickMenuAction.Close -> R.drawable.assistant_close
         QuickMenuAction.Back -> R.drawable.assistant_back
+        QuickMenuAction.Pending -> R.drawable.assistant_book
     }
 
     private fun handlerFor(action: QuickMenuAction): () -> Unit = when (action) {
@@ -149,12 +162,13 @@ internal class AssistantOverlayQuickMenu(
         QuickMenuAction.Usage -> onUsage
         QuickMenuAction.Close -> onClose
         QuickMenuAction.Back -> ({ showPrimary() })
+        QuickMenuAction.Pending -> onPending
     }
 
     private fun addItem(title: String, icon: Int, action: () -> Unit, animate: Boolean = true,
                         description: String = title) {
         val index = childCount
-        val target = placement.buttons[index]
+        val target = placement.buttons.getOrNull(index) ?: return
         val contentColors = contentColors()
         val item = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -258,8 +272,9 @@ internal class AssistantOverlayQuickMenu(
             QuickMenuAction.Back,
         )
 
-        /** 在球的内侧布置四个等角度动作；窗口不覆盖主球的触控区域。 */
-        fun place(frame: OverlayPanelPlacement.Box, ball: OverlayPanelPlacement.Box, dp: (Int) -> Int): Placement? {
+        /** 在球的内侧布置 `count` 个等角度动作；窗口不覆盖主球的触控区域。 */
+        fun place(frame: OverlayPanelPlacement.Box, ball: OverlayPanelPlacement.Box,
+                  count: Int = 4, dp: (Int) -> Int): Placement? {
             val anchorX = (ball.left + ball.right) / 2f
             val anchorY = (ball.top + ball.bottom) / 2f
             val opensLeft = anchorX >= (frame.left + frame.right) / 2f
@@ -269,7 +284,10 @@ internal class AssistantOverlayQuickMenu(
             val pad = dp(5)
             val radius = minOf(dp(101).toFloat(), (available - size / 2f - pad) / .95f)
             if (radius <= size) return null
-            val angles = listOf(-60.0, -20.0, 20.0, 60.0).map(Math::toRadians)
+            // 四按钮时恰好是 -60/-20/20/60；有额外待处理入口时在其间均分，首尾角度不变。
+            val angles = (0 until count.coerceAtLeast(2)).map { index ->
+                Math.toRadians(-60.0 + 120.0 * index / (count.coerceAtLeast(2) - 1))
+            }
             val offsetsY = angles.map { (sin(it) * radius).roundToInt() }
             val upper = frame.top + pad + size / 2 - offsetsY.first()
             val lower = frame.bottom - pad - (size - size / 2) - offsetsY.last()

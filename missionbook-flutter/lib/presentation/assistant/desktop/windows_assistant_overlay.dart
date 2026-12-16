@@ -81,6 +81,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Timer? _closeToolsTimer;
   bool _focusAfterLayout = false;
   bool _draftConflict = false;
+  String? _lastWorkspaceMethod;
   Timer? _draftTimer;
   Future<void>? _draftSaving;
   ({_Fields item, Uint8List bytes})? _preview;
@@ -228,10 +229,13 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Future<Object?> _workspace(
     String method, [
     Map<String, Object?> data = const {},
-  ]) => _channel.invokeMethod<Object?>('workspace', {
-    'method': method,
-    'args': {'key': _key, ...data},
-  });
+  ]) {
+    _lastWorkspaceMethod = method;
+    return _channel.invokeMethod<Object?>('workspace', {
+      'method': method,
+      'args': {'key': _key, ...data},
+    });
+  }
 
   void _showPreview(({_Fields item, Uint8List bytes})? preview) {
     if (mounted && _hasChat) setState(() => _preview = preview);
@@ -286,6 +290,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
 
   Future<void> _perform(Future<void> Function() action) async {
     if (_working) return;
+    _lastWorkspaceMethod = null;
     setState(() {
       _working = true;
       _error = null;
@@ -294,6 +299,11 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       await action();
     } on PlatformException catch (error) {
       if (mounted) setState(() => _error = error.message ?? '助手操作未完成');
+    } on MissingPluginException {
+      // 宿主白名单拒绝或旧宿主缺少方法时，给出可见反馈而非静默失败。
+      if (mounted) {
+        setState(() => _error = '无法完成：${_lastWorkspaceMethod ?? '当前操作'}');
+      }
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -401,6 +411,13 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     );
     setState(() => _notice = {});
     await _mode('chat', focus: true);
+  });
+
+  Future<void> _openPendingRequest(String requestId) => _perform(() async {
+    if (requestId.isEmpty) return;
+    await _saveDraft();
+    if (!mounted) return;
+    await _workspace('openPendingRequest', {'requestId': requestId});
   });
 
   Widget _part(String id) => switch (id) {

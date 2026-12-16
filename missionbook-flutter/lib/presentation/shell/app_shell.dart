@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import '../../application/assistant/assistant_controller.dart';
 import '../../application/assistant/assistant_media.dart';
+import '../../application/assistant/pending_request_service.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/release_check.dart';
@@ -18,6 +19,7 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/entities/interaction_entities.dart';
+import '../../domain/entities/pending_request.dart';
 import '../assistant/entry/assistant_launcher.dart';
 import '../assistant/entry/assistant_scope.dart';
 import '../assistant/settings/assistant_settings_page.dart';
@@ -48,6 +50,8 @@ class AppShell extends StatefulWidget {
     this.releaseChecker,
     this.missionSync,
     this.proactiveOpenRequests = const Stream.empty(),
+    this.pendingRequests,
+    this.pendingRequestOpenRequests = const Stream.empty(),
     this.clock = DateTime.now,
   });
   final MissionService missionService;
@@ -64,6 +68,12 @@ class AppShell extends StatefulWidget {
   final MissionSyncService? missionSync;
 
   final Stream<String> proactiveOpenRequests;
+
+  /// 统一待处理请求服务；为空时外部入口保持旧行为。
+  final PendingRequestService? pendingRequests;
+
+  /// 菜单/悬浮/通知提出的打开请求，外壳按请求 target 路由。
+  final Stream<String> pendingRequestOpenRequests;
 
   final DateTime Function() clock;
 
@@ -86,6 +96,7 @@ class _AppShellState extends State<AppShell> {
   final _assistantEntry = GlobalKey<AssistantLauncherState>();
   StreamSubscription<NotificationUiAction>? _uiActions;
   StreamSubscription<String>? _proactiveOpenRequests;
+  StreamSubscription<String>? _pendingRequestOpenRequests;
   bool _selectingPage = false;
   int _todayWidgetEntry = 0;
 
@@ -119,6 +130,11 @@ class _AppShellState extends State<AppShell> {
     _proactiveOpenRequests = widget.proactiveOpenRequests.listen((inboxId) {
       unawaited(_openProactiveInbox(inboxId));
     });
+    _pendingRequestOpenRequests = widget.pendingRequestOpenRequests.listen((
+      requestId,
+    ) {
+      unawaited(_openPendingRequest(requestId));
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_consumePendingAssistantOpen());
@@ -136,6 +152,130 @@ class _AppShellState extends State<AppShell> {
     if (call.method == 'pendingRecord') await _consumeAssistantRecord();
     if (call.method == 'pendingWidgetOpen') await _consumeWidgetOpen();
     if (call.method == 'pendingAssistantRoute') await _consumeAssistantRoute();
+  }
+
+  /// 菜单/悬浮/通知提出的待处理请求：只按请求 target 打开既有界面，
+  /// 不在此处执行审批，避免外部入口绕过请求版本校验。
+  Future<void> _openPendingRequest(String requestId) async {
+    final service = widget.pendingRequests;
+    if (!mounted || service == null) return;
+    final request = service.find(requestId);
+    if (request == null) {
+      _message('该待处理请求已失效，请从助手页面重新查看');
+      return;
+    }
+    final target = request.header.target;
+    switch (request.header.kind) {
+      case PendingRequestKind.operationApproval:
+      case PendingRequestKind.planReview:
+        await _openPendingOperation(target?.sessionId, target?.operationId);
+        return;
+      case PendingRequestKind.question:
+        await _openPendingConversation(target?.sessionId);
+        return;
+      case PendingRequestKind.proactive:
+        final inboxId = target?.inboxId ?? '';
+        if (inboxId.isEmpty) {
+          _message('该主动建议已失效');
+          return;
+        }
+        await openProactiveInboxUi(context, inboxId);
+        return;
+      case PendingRequestKind.dshApproval:
+      case PendingRequestKind.dshQuestion:
+        await _openPendingDevelopment(target);
+        return;
+      case PendingRequestKind.capability:
+        await _openPendingSettings();
+        return;
+      case PendingRequestKind.recovery:
+        await _openPendingConversation(target?.sessionId);
+        if (mounted) _message('该请求已失效，可重新提出');
+        return;
+    }
+  }
+
+  Future<void> _openPendingOperation(
+    String? sessionId,
+    String? operationId,
+  ) async {
+    final assistant = widget.assistant;
+    if (assistant == null) {
+      _message('当前未装配助手，无法打开审查');
+      return;
+    }
+    try {
+      await assistant.initialize();
+      if (sessionId != null && sessionId.isNotEmpty) {
+        await assistant.openConversation(sessionId);
+      }
+      if (!mounted) return;
+      await showAssistantConversation(
+        context,
+        initialOperationCallId: operationId,
+      );
+    } catch (error, stack) {
+      debugPrint('打开待处理审查失败：$error\n$stack');
+      if (mounted) _message('无法打开待处理审查，请刷新后重试');
+    }
+  }
+
+  Future<void> _openPendingConversation(String? sessionId) async {
+    final assistant = widget.assistant;
+    if (assistant == null) {
+      _message('当前未装配助手，无法打开会话');
+      return;
+    }
+    try {
+      await assistant.initialize();
+      if (sessionId != null && sessionId.isNotEmpty) {
+        await assistant.openConversation(sessionId);
+      }
+      if (!mounted) return;
+      await showAssistantConversation(context);
+    } catch (error, stack) {
+      debugPrint('打开待处理会话失败：$error\n$stack');
+      if (mounted) _message('无法打开待处理会话，请刷新后重试');
+    }
+  }
+
+  Future<void> _openPendingDevelopment(PendingRequestTarget? target) async {
+    final development = AssistantScope.maybeOf(context)?.development;
+    final sessionId = target?.developmentSessionId;
+    try {
+      if (development != null && sessionId != null && sessionId.isNotEmpty) {
+        await development.openSession(sessionId);
+      }
+    } catch (error) {
+      debugPrint('切换开发会话失败：$error');
+    }
+    if (!mounted) return;
+    await showAssistantConversation(context);
+  }
+
+  Future<void> _openPendingSettings() async {
+    final assistant = widget.assistant;
+    if (assistant == null) {
+      _message('当前未装配助手，无法打开设置');
+      return;
+    }
+    final development = AssistantScope.maybeOf(context)?.development;
+    try {
+      await _detailPane.openFromWorkspace<void>(
+        DetailPaneEntry(
+          '助手设置',
+          (_) => AssistantSettingsPage(
+            controller: assistant,
+            development: development,
+          ),
+        ),
+        replace: DetailPaneReplace.all,
+        openInPane: _openSubpagesInPane,
+      );
+    } catch (error, stack) {
+      debugPrint('打开助手设置失败：$error\n$stack');
+      if (mounted) _message('无法打开助手设置，请从设置进入');
+    }
   }
 
   Future<void> _openProactiveInbox(String raw) async {
@@ -424,6 +564,7 @@ class _AppShellState extends State<AppShell> {
     _overlayChannel.setMethodCallHandler(null);
     unawaited(_uiActions?.cancel());
     unawaited(_proactiveOpenRequests?.cancel());
+    unawaited(_pendingRequestOpenRequests?.cancel());
     _detailPane.dispose();
     super.dispose();
   }

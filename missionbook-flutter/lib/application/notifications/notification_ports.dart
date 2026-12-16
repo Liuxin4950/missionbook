@@ -171,3 +171,26 @@ ReminderRequest executionReminder(
     },
   );
 }
+/// 待处理请求系统通知端口：平台实现只负责呈现与撤销，投递策略在 notifier。
+abstract interface class PendingRequestNotificationPort {
+  bool get supported;
+
+  Future<void> show(PendingRequestNotification notification);
+
+  Future<void> cancel(String requestId);
+}
+
+/// 不支持系统通知的平台：如实上报不支持并全部 no-op。
+class UnsupportedPendingRequestNotificationPort
+    implements PendingRequestNotificationPort {
+  const UnsupportedPendingRequestNotificationPort();
+
+  @override
+  bool get supported => false;
+
+  @override
+  Future<void> show(PendingRequestNotification notification) async {}
+
+  @override
+  Future<void> cancel(String requestId) async {}
+}

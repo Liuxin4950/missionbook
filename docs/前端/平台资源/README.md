@@ -31,6 +31,7 @@
 | 能力 | Android | Windows | Web |
 |---|---|---|---|
 | 系统提醒 | fln 定时/即时显示，按 `exactAlarms` 分精确/非精确闹钟 | Toast 直发；非 MSIX 撤销降级为 no-op | 不支持 |
+| 待处理请求通知 | 独立通道 + payload 命名空间（`0x60000000`），仅 Android 启用 | 无（应用内保留） | 不支持 |
 | 今日任务小组件 | AppWidget 三档 RemoteViews（Bar/Small/Medium） | 无 | 无 |
 | 使用统计小组件 | AppWidget 三档 + JobScheduler 刷新 | 无 | 无 |
 | 应用使用感知 | `UsageStatsManager` + 前台服务采集 JSONL | `GetForegroundWindow` 后台线程采集 | 不支持 |
@@ -46,6 +47,7 @@
 |---|---|
 | **通知与提醒** | |
 | [notification_ports.dart](../../../missionbook-flutter/lib/application/notifications/notification_ports.dart) | 分发器/主动通知端口契约，`executionReminder` 执行通知投影 |
+| [pending_request_notifications.dart](../../../missionbook-flutter/lib/application/notifications/pending_request_notifications.dart) | `PendingRequestNotifier` 与 `PendingRequestNotificationPort`：仅 Android 显示待处理请求系统通知，独立通道与 payload 命名空间（`0x60000000`） |
 | [app_notification_service.dart](../../../missionbook-flutter/lib/application/notifications/app_notification_service.dart) | 提醒对账编排、通知动作执行、UI 有界队列 |
 | [proactive_notifications.dart](../../../missionbook-flutter/lib/application/notifications/proactive_notifications.dart) | 主动通知投递策略与 `ProactiveNotifier` |
 | [notification_models.dart](../../../missionbook-flutter/lib/domain/notifications/notification_models.dart) | `ReminderRequest` / `ReminderKind` / `ProactiveNotification` 投影与 payload |
@@ -98,3 +100,4 @@
 ```
 
 主动通知只携带队列编号、交互请求编号/版本和通知动作编号，不复制问题或选项正文进持久 payload。Android 通知与 Android/Windows 悬浮入口按 `optionId` 调用 `AssistantController.submitInteraction`；点击时重新读取当前待办并核对版本，旧动作只打开当前内容。通知更新按请求版本撤回旧通知，仍执行原有静默和频控。主动模型生成依赖前台进程，`Timer` 不保证进程被系统回收后继续运行；启动及回前台会对账，Web 无系统通知/悬浮。
+待处理请求通知由 [pending_request_notifications.dart](../../../missionbook-flutter/lib/application/notifications/pending_request_notifications.dart) 的 `PendingRequestNotifier` 监听 `PendingRequestService` 变化：仅对 `status == pending` 且 `kind ∈ {operationApproval, planReview, question, dshApproval, dshQuestion}` 的请求在 Android 发送，同 `id`/`version` 覆盖、终态取消。payload 仅含 `requestId`/`version`/`action`，默认只提供“打开审查/回答”，仅 `fromNotification == true` 的动作允许通知内直接执行；通知 id 命名空间 `0x60000000` 不与主动通知（`0x50000000`）冲突，`supported == false` 时整体 no-op。

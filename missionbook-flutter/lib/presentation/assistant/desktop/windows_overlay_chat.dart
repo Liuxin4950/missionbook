@@ -97,6 +97,8 @@ class _WindowsOverlayChat extends StatelessWidget {
                 ),
               ),
               const Divider(height: 1),
+              _statusBar(context),
+              _pendingStrip(context),
               if (host._preview case final preview?)
                 Expanded(child: _preview(preview))
               else ...[
@@ -110,6 +112,123 @@ class _WindowsOverlayChat extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _statusBar(BuildContext context) {
+    final phase = _text(host._snapshot, 'phase');
+    final thinking = _text(host._snapshot, 'thinking').trim();
+    final label = windowsOverlayPhaseLabel(phase);
+    if (label.isEmpty && thinking.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppMetrics.spaceMd,
+        AppMetrics.spaceXs,
+        AppMetrics.spaceMd,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (label.isNotEmpty)
+            Row(
+              children: [
+                SizedBox.square(
+                  dimension: 10,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    value: phase == 'failed' ? 1 : null,
+                    color: phase == 'failed'
+                        ? context.appColors.error
+                        : context.appColors.primary,
+                  ),
+                ),
+                const SizedBox(width: AppMetrics.spaceXs),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: AppTypography.metadata.copyWith(
+                      color: phase == 'failed'
+                          ? context.appColors.error
+                          : context.appColors.textSecondary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          if (thinking.isNotEmpty)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
+              minTileHeight: 28,
+              title: Text('思考过程', style: AppTypography.metadata),
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    thinking,
+                    style: AppTypography.metadata.copyWith(
+                      color: context.appColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pendingStrip(BuildContext context) {
+    final raw = host._snapshot['pendingRequests'];
+    final total = windowsOverlayPendingTotal(raw);
+    if (total == 0) return const SizedBox.shrink();
+    final previews = windowsOverlayPendingPreviewList(raw);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppMetrics.spaceMd,
+        AppMetrics.spaceXs,
+        AppMetrics.spaceMd,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('待处理 $total', style: AppTypography.itemTitle),
+          for (final item in previews)
+            Builder(
+              builder: (context) {
+                final id = _text(item, 'id');
+                final summary = _text(item, 'summary');
+                return InkWell(
+                  onTap: host._working || id.isEmpty
+                      ? null
+                      : () => host._openPendingRequest(id),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppMetrics.spaceXs,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            summary.isEmpty ? '待处理请求' : summary,
+                            style: AppTypography.metadata,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded, size: 16),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
       ),
     );
   }
@@ -265,6 +384,8 @@ class _WindowsOverlayChat extends StatelessWidget {
 
   Widget _operation(_Fields item) {
     final id = _text(item, 'id');
+    final pendingRequestId = _text(item, 'pendingRequestId');
+    final reviewRequestId = pendingRequestId.isEmpty ? id : pendingRequestId;
     final preview = _text(item, 'preview');
     final detail = _text(item, 'detail');
     final status = item['status'];
@@ -314,10 +435,19 @@ class _WindowsOverlayChat extends StatelessWidget {
                             }),
                       child: Text(item['writes'] == true ? '确认保存' : '允许读取'),
                     )
-                  else
+                  else if (item['reviewRequired'] != true)
                     TextButton(
-                      onPressed: () => host._openMain(),
+                      onPressed: host._working
+                          ? null
+                          : () => host._openPendingRequest(reviewRequestId),
                       child: const Text('查看完整提案'),
+                    ),
+                  if (item['reviewRequired'] == true)
+                    TextButton(
+                      onPressed: host._working
+                          ? null
+                          : () => host._openPendingRequest(reviewRequestId),
+                      child: const Text('查看完整审查'),
                     ),
                 ],
                 if (status == 'unknown')
@@ -686,3 +816,29 @@ class _WindowsOverlayChat extends StatelessWidget {
     icon: Icon(icon),
   );
 }
+/// 待处理条最多展示的条目数；其余仅在总数中体现。
+const windowsOverlayPendingPreviewLimit = 3;
+
+/// 悬浮窗仅展示阶段文案，不暴露内部枚举名；未知/空闲阶段返回空串。
+String windowsOverlayPhaseLabel(String phase) => switch (phase) {
+  'failed' => '处理失败',
+  'waitingConfirmation' => '等待确认',
+  'waitingAnswer' => '等待回答',
+  'executingTool' => '正在执行工具',
+  'receivingOutput' => '正在接收输出',
+  'requestingModel' => '正在请求模型',
+  _ => '',
+};
+
+/// 读取待处理摘要列表的展示投影，超过 [limit] 的条目被截断。
+List<Map<Object?, Object?>> windowsOverlayPendingPreviewList(
+  Object? value, {
+  int limit = windowsOverlayPendingPreviewLimit,
+}) => [
+  for (final item in (value is List ? value : const []))
+    if (item is Map) Map<Object?, Object?>.of(item),
+].take(limit).toList();
+
+/// 待处理总数取原始列表长度，与展示条目的截断无关。
+int windowsOverlayPendingTotal(Object? value) =>
+    value is List ? value.length : 0;

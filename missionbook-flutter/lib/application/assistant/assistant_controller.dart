@@ -15,6 +15,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
 import 'assistant_settings.dart';
+import 'assistant_permission.dart';
 import 'assistant_provider_catalog.dart';
 import 'assistant_media.dart';
 import 'assistant_schedule.dart';
@@ -43,6 +44,12 @@ export 'assistant_settings.dart'
         AssistantRole,
         AssistantReplyStyle,
         AssistantAvatar;
+export 'assistant_permission.dart'
+    show
+        AssistantToolEntryPoint,
+        AssistantPermissionOutcome,
+        AssistantPermissionDecision,
+        decideAssistantToolPermission;
 export 'assistant_provider_catalog.dart'
     show
         ProviderConfig,
@@ -127,6 +134,7 @@ class AssistantOperation {
     required this.toolName,
     required this.input,
     this.isWrite = true,
+    this.decisionOperationId,
   });
 
   final String callId;
@@ -150,6 +158,14 @@ class AssistantOperation {
   String? planPreviewError;
 
   final bool isWrite;
+
+  /// 主动计划底层决定操作的身份；仅用于统一请求去重，不进入工具参数。
+  final String? decisionOperationId;
+
+  // 等待确认时由 _authorize 写入的权限依据，供待处理请求适配器展示。
+  String? permissionReasonCode;
+  String? permissionMessage;
+  AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat;
 }
 
 class _PendingAuthorization {
@@ -349,7 +365,10 @@ class AssistantController extends ChangeNotifier {
   }
 
   /// 聊天与悬浮窗按消息编号核对入库结果，后续输入优先保留在编辑框。
-  Future<void> sendDraft({bool confirmWrites = false}) async {
+  Future<void> sendDraft({
+    bool confirmWrites = false,
+    AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
+  }) async {
     final key = draftKey;
     final draft = _drafts[key];
     if (draft == null) return;
@@ -364,7 +383,11 @@ class AssistantController extends ChangeNotifier {
     _drafts.remove(key);
     _notifyDraftChanged();
     try {
-      await sendMessage(message, confirmWrites: confirmWrites);
+      await sendMessage(
+        message,
+        confirmWrites: confirmWrites,
+        entryPoint: entryPoint,
+      );
     } finally {
       if (!_closed && !transcript.any((item) => item.id == message.id)) {
         _restoreDraft(key, draft);
@@ -1257,7 +1280,8 @@ class AssistantController extends ChangeNotifier {
     final sessionId = session.id;
     try {
       final prepared = await _prepareProactiveDraft(item, sessionId: sessionId);
-      prepared.snapshot['decisionOperationId'] = _proactiveOperationId(item);
+      final decisionOperationId = _proactiveOperationId(item);
+      prepared.snapshot['decisionOperationId'] = decisionOperationId;
       if (_closed || _sessions.active != session) return '会话已切换，请重新打开草案';
       final callId = 'proactive-${const Uuid().v4()}';
       final operation = AssistantOperation(
@@ -1265,6 +1289,7 @@ class AssistantController extends ChangeNotifier {
         toolName: 'planMissions',
         input: prepared.input,
         isWrite: true,
+        decisionOperationId: decisionOperationId,
       );
       await _sessions.appendAssistantNoticeToSession(
         sessionId,
@@ -1834,7 +1859,15 @@ class AssistantController extends ChangeNotifier {
   Future<AgentRunResult?> sendMessage(
     UserMessage message, {
     bool confirmWrites = false,
-  }) => _sessions.sendMessage(message, confirmWrites: confirmWrites);
+    AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
+  }) => _sessions.sendMessage(
+    message,
+    confirmWrites: confirmWrites,
+    entryPoint: entryPoint,
+  );
+
+  /// 当前轮次的工具入口，供权限决策与待处理路由使用。
+  AssistantToolEntryPoint get toolEntryPoint => _sessions.toolEntryPoint;
 
   /// 已提交助手消息中的类型化交互请求及当前状态（可操作/已回答/只读过期）。
   List<AssistantInteractionView> interactionsFor(AssistantMessage message) =>

@@ -338,52 +338,41 @@ class _AssistantOperations {
     if (_controller.skills.tools.any((t) => identical(t.definition, tool))) {
       return const ToolDecision.allow();
     }
-    if (_controller._sessions._confirmExternalWrites &&
-        (toolName == 'createMission' ||
-            (toolName == 'updateMission' &&
-                call.input.keys.any(
-                  const {
-                    'scheduledDate',
-                    'fixedStartLocal',
-                    'plannedMinutes',
-                  }.contains,
-                )))) {
-      return const ToolDecision.deny(
-        '悬浮日程需使用 planMissions，即使只安排一项，以便核对时间和显示确认。',
-      );
-    }
+    // 补记依据必须来自本会话用户原话，属于内容校验而非入口特判。
     if (toolName == 'completeHistory' && !_hasHistorySource(call.input)) {
       return const ToolDecision.deny('补记依据必须来自本会话的用户原话');
     }
-    if (toolName == 'planMissions' && call.input['intent'] == 'EXECUTE') {
-      final basis = call.input['executionBasis'];
-      final userMessage = _controller._sessions.active?.transcript
-          .whereType<UserMessage>()
-          .lastOrNull;
-      final userText =
-          userMessage?.content
-              .whereType<TextBlock>()
-              .where(
-                (block) =>
-                    !block.text.startsWith(AssistantAttachment.textPrefix),
-              )
-              .map((block) => block.text)
-              .join('\n') ??
-          '';
-      if (basis is! String ||
-          basis.trim().isEmpty ||
-          !userText.contains(basis)) {
-        return const ToolDecision.deny(
-          '执行依据必须逐字来自当前用户消息；没有明确写入委托时改用 PLAN 展示提案。',
-          code: 'invalid_execution_basis',
-        );
-      }
-    }
     final isWrite = _controller._tools.isWriteTool(toolName);
-    if (!isWrite &&
-        !_controller._settings.permissionMode.requiresConfirmation(
-          isWrite: false,
-        )) {
+    final userMessage = _controller._sessions.active?.transcript
+        .whereType<UserMessage>()
+        .lastOrNull;
+    final userText =
+        userMessage?.content
+            .whereType<TextBlock>()
+            .where(
+              (block) =>
+                  !block.text.startsWith(AssistantAttachment.textPrefix),
+            )
+            .map((block) => block.text)
+            .join('\n') ??
+        '';
+    final decision = decideAssistantToolPermission(
+      toolName: toolName,
+      isWrite: isWrite,
+      input: call.input,
+      permissionMode: _controller._settings.permissionMode,
+      planningStrategy: _controller._settings.planningStrategy,
+      planningAuthorization: _controller._settings.planningAuthorization,
+      entryPoint: _controller.toolEntryPoint,
+      userMessageText: userText,
+    );
+    if (decision.outcome == AssistantPermissionOutcome.reject) {
+      return ToolDecision.deny(
+        decision.message ?? '当前操作未获授权',
+        code: decision.reasonCode,
+      );
+    }
+    if (decision.outcome == AssistantPermissionOutcome.allow && !isWrite) {
       return const ToolDecision.allow();
     }
     final session = _controller._sessions.active;
@@ -404,16 +393,14 @@ class _AssistantOperations {
     }
     final operation = _operationFor(call);
     _bindProposal(operation, prepared);
-    final planOnly =
-        toolName == 'planMissions' && prepared.input['intent'] != 'EXECUTE';
-    if (!planOnly &&
-        !(isWrite && _controller._sessions._confirmExternalWrites) &&
-        !_controller._settings.permissionMode.requiresConfirmation(
-          isWrite: isWrite,
-        )) {
+    if (decision.outcome == AssistantPermissionOutcome.allow) {
       operation.status = AssistantOperationStatus.running;
       return ToolDecision.allowWithInput(prepared.input);
     }
+    operation
+      ..permissionReasonCode = decision.reasonCode
+      ..permissionMessage = decision.message
+      ..entryPoint = _controller.toolEntryPoint;
     final pending = _PendingAuthorization(operation);
     _controller._pending[call.id] = pending;
     _controller._outputChanged();

@@ -124,6 +124,7 @@ internal object DevelopmentRuntime {
         val selected = DevelopmentBackend.parse(backend)
         val abi = deviceAbi()
         val root = runtimeRoot(context)
+        recoverIfIdle(root)
         val versionFile = File(root, "rootfs.version")
         val version = runCatching { versionFile.takeIf(File::isFile)?.readText()?.trim() }
             .getOrNull()
@@ -277,6 +278,9 @@ internal object DevelopmentRuntime {
                 deleteRecursively()
                 mkdirs()
             }
+            // 解压前先校验归档条目契约，避免 --restrict 在非法归档上产生部分结果。
+            preflightArchive(completeArchive)
+            ensureNotCancelled()
             onProgress(
                 mapOf(
                     "phase" to "extracting",
@@ -290,10 +294,34 @@ internal object DevelopmentRuntime {
                 "-C", staging.absolutePath, "-o", "--restrict",
             ).redirectErrorStream(true).start()
             activeExtract = extract
-            val extractOutput = extract.inputStream.bufferedReader().use { it.readText() }.takeLast(1200)
+            val extractOutput = StringBuilder()
+            val extractReader = Thread {
+                runCatching {
+                    extract.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            synchronized(extractOutput) {
+                                if (extractOutput.length > 4000) {
+                                    extractOutput.delete(0, extractOutput.length - 3000)
+                                }
+                                extractOutput.append(line).append('\n')
+                            }
+                        }
+                    }
+                }
+            }.apply { name = "missionbook-runtime-extract"; isDaemon = true; start() }
+            val extractFinished = runCatching {
+                extract.waitFor(10, TimeUnit.MINUTES)
+            }.getOrDefault(false)
             activeExtract = null
+            runCatching { extractReader.join(1_000) }
+            val extractTail = synchronized(extractOutput) { extractOutput.toString() }.takeLast(1200)
+            if (!extractFinished) {
+                extract.destroyForcibly()
+                runCatching { extract.waitFor(5, TimeUnit.SECONDS) }
+                throw IllegalStateException("运行环境解压超时，已终止并保留原有环境")
+            }
             ensureNotCancelled()
-            check(extract.waitFor() == 0) { "运行环境解压失败：$extractOutput" }
+            check(extract.exitValue() == 0) { "运行环境解压失败：$extractTail" }
             check(
                 File(staging, "usr/local/bin/dsh").isFile &&
                     File(staging, "opt/node/bin/node").isFile,
@@ -368,6 +396,7 @@ internal object DevelopmentRuntime {
     ): String {
         val selected = DevelopmentBackend.parse(backend)
         val root = runtimeRoot(context)
+        recoverIfIdle(root)
         val rootfs = File(root, "rootfs")
         val extra = overlay?.let {
             val dir = File(rootfs, "etc/dsh-app")
@@ -929,10 +958,55 @@ internal object DevelopmentRuntime {
     }
 
     private fun requireFreeSpace(root: File, manifest: Manifest) {
-        val required = manifest.bytes + manifest.uncompressedBytes + INSTALL_MARGIN_BYTES
+        // 升级时旧 rootfs、已下载归档与新解压目录并存，按三者之和估算峰值占用。
+        val installedBytes = directorySize(File(root, "rootfs"))
+        val required = installedBytes + manifest.bytes + manifest.uncompressedBytes + INSTALL_MARGIN_BYTES
         val available = runCatching { StatFs(root.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
         check(available >= required) {
             "存储空间不足：安装至少需要 ${required / 1048576} MiB，当前可用 ${available / 1048576} MiB"
+        }
+    }
+
+    private fun directorySize(directory: File): Long {
+        if (!directory.isDirectory) return 0L
+        return runCatching {
+            directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+    }
+
+    /** 用 toybox 读取归档条目并校验 `./` 首条目、路径与链接逃逸；失败抛中文原因。 */
+    private fun preflightArchive(archive: File) {
+        val process = runCatching {
+            ProcessBuilder("/system/bin/toybox", "tar", "-tvzf", archive.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+        }.getOrElse {
+            throw IllegalStateException("运行环境归档不兼容：无法启动归档检查", it)
+        }
+        val output = StringBuilder()
+        val reader = Thread {
+            runCatching {
+                process.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        synchronized(output) { output.append(line).append('\n') }
+                    }
+                }
+            }
+        }.apply { name = "missionbook-runtime-preflight"; isDaemon = true; start() }
+        val finished = runCatching { process.waitFor(15, TimeUnit.SECONDS) }.getOrDefault(false)
+        if (!finished) {
+            process.destroyForcibly()
+            runCatching { reader.join(500) }
+            throw IllegalStateException("运行环境归档不兼容：读取归档目录超时")
+        }
+        runCatching { reader.join(1_000) }
+        if (runCatching { process.exitValue() }.getOrDefault(-1) != 0) {
+            throw IllegalStateException("运行环境归档不兼容：无法读取归档目录")
+        }
+        val entries = DevelopmentArchivePolicy.parseListing(synchronized(output) { output.toString() })
+        val reason = DevelopmentArchivePolicy.validate(entries)
+        if (reason != null) {
+            throw IllegalStateException("运行环境归档不兼容：$reason")
         }
     }
 
@@ -1083,6 +1157,13 @@ internal object DevelopmentRuntime {
 
     private fun recoverInterruptedInstall(root: File) {
         DevelopmentRuntimeInstallTransaction.recover(root)
+    }
+
+    /** 仅在非安装且无活跃解压时恢复被中断的替换事务，避免与正在进行的安装冲突。 */
+    private fun recoverIfIdle(root: File) {
+        if (installInProgress || activeExtract != null) return
+        runCatching { DevelopmentRuntimeInstallTransaction.recover(root) }
+            .onFailure { Log.w(LOG_TAG, "运行环境事务恢复失败：${it.message}") }
     }
 
     private fun deviceAbi(): String = Build.SUPPORTED_ABIS.firstOrNull { it == "arm64-v8a" || it == "x86_64" }

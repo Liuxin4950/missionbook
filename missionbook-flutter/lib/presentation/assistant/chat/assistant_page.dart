@@ -35,6 +35,9 @@ import '../../widgets/detail_pane.dart';
 import '../../missions/shared/mission_display_widgets.dart';
 import '../../../application/assistant/assistant_ports.dart';
 import '../shared/assistant_display_widgets.dart';
+import '../../../application/assistant/pending_request_service.dart';
+import '../shared/pending_request_center.dart';
+import '../../../domain/entities/pending_request.dart';
 import '../shared/assistant_session_list.dart';
 import '../shared/assistant_markdown.dart';
 import '../entry/assistant_scope.dart';
@@ -593,6 +596,16 @@ class _AssistantPageState extends State<AssistantPage> {
             ),
           ),
         _ProactiveInboxBanner(controller: controller, padding: padding),
+        if (AssistantScope.maybeOf(context)?.pendingRequests != null)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: padding),
+            child: PendingRequestStrip(
+              service: AssistantScope.of(context).pendingRequests!,
+              onOpen: () => _openPendingCenter(context),
+              onAct: (request, spec) =>
+                  _actPendingRequest(context, request, spec),
+            ),
+          ),
         _buildComposer(controller),
       ],
     );
@@ -1614,6 +1627,103 @@ class _AssistantPageState extends State<AssistantPage> {
               development: _development,
             ),
     );
+  }
+
+  void _openPendingCenter(BuildContext context) {
+    final service = AssistantScope.maybeOf(context)?.pendingRequests;
+    if (service == null) {
+      return;
+    }
+    showAdaptiveSheet<void>(
+      context: context,
+      builder: (_) => PendingRequestSheet(
+        service: service,
+        onOpen: (request) =>
+            unawaited(_openPendingTarget(context, request)),
+        onAct: (request, spec) => _actPendingRequest(context, request, spec),
+      ),
+    );
+  }
+
+  /// 统一待处理动作入口：交给服务执行并回显来源返回的提示。
+  Future<void> _actPendingRequest(
+    BuildContext context,
+    PendingRequestSummary request,
+    PendingRequestActionSpec spec,
+  ) async {
+    final service = AssistantScope.maybeOf(context)?.pendingRequests;
+    if (service == null) {
+      return;
+    }
+    if (spec.requiresUi) {
+      await _openPendingTarget(context, request);
+      return;
+    }
+    try {
+      final result = await service.act(
+        request.id,
+        request.version,
+        spec.action,
+        actionId: spec.identity,
+        input: spec.optionId == null ? null : {'optionId': spec.optionId},
+      );
+      if (!context.mounted) {
+        return;
+      }
+      if (result.status == PendingRequestActionResultStatus.opened) {
+        await _openPendingTarget(context, request);
+        return;
+      }
+      final message = result.message;
+      if (message != null && message.isNotEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(userErrorMessage(error, fallback: '待处理操作未完成，请重试')),
+        ),
+      );
+    }
+  }
+
+  /// 统一打开请求目标：审查操作、开发问题或系统能力设置。
+  Future<void> _openPendingTarget(
+    BuildContext context,
+    PendingRequestSummary request,
+  ) async {
+    final target = request.target;
+    if (request.kind == PendingRequestKind.capability) {
+      await AssistantScope.maybeOf(context)?.device?.openSettings(
+        exactAlarms: false,
+      );
+      return;
+    }
+    if (target?.operationId != null && target!.operationId!.isNotEmpty) {
+      await showAssistantConversation(
+        context,
+        initialOperationCallId: target.operationId,
+      );
+      return;
+    }
+    if (request.kind == PendingRequestKind.dshApproval ||
+        request.kind == PendingRequestKind.dshQuestion) {
+      final sessionId = target?.developmentSessionId;
+      if (sessionId != null && sessionId.isNotEmpty) {
+        await _development.openSession(sessionId);
+      }
+      if (mounted) setState(() => _developmentModeSelected = true);
+      if (!context.mounted) return;
+      await showAssistantConversation(context);
+      return;
+    }
+    if (!context.mounted) return;
+    await showAssistantConversation(context);
   }
 
   void _openReference(String type, String id) {

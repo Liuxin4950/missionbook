@@ -16,6 +16,11 @@
 - **平台/Web 适配（`application/platform`、`data/platform`、`application/web`、`data/web`）**：把设备信息、文件选择、备份保存、联网搜索/抓取封装为端口；native 走文件/MethodChannel，web 走 localStorage/浏览器下载或明确降级为 `UnsupportedError`。
 - **边界**：`application/platform/*` 只定义抽象端口与纯类型，绝不 `import`/`export` 任何 `lib/data/**`；具体实现在 data 层按平台条件导入，只由 `lib/app_services.dart` 构造为 `PlatformPorts` 并经 `PlatformPortsScope` 下发，presentation 不直接引用 data。
 
+## 权限效果与能力请求
+
+- 助手设置页在 `_buildPermissionSection` 下方展示“当前权限效果”摘要：`permissionMode.label + planningStrategy.label + planningAuthorization 状态`，并说明 PLAN 提案仍需逐一确认、full 委托不改变计划提案审查。
+- 系统能力请求由该摘要条目与 `AppDevice.capabilities()` 探针登记，不做系统设置轮询；返回应用或打开系统设置后刷新。
+
 ## 文件地图
 
 按子领域分组（Flutter 侧统一在 `missionbook-flutter/lib` 下）。

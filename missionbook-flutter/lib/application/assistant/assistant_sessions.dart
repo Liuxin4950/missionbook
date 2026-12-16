@@ -21,7 +21,9 @@ class _AssistantSessions {
   ({String date, List<ScheduledMission> items})? _schedule;
   bool _sending = false;
   bool _sendCancelled = false;
-  bool _confirmExternalWrites = false;
+  // 本轮工具入口，仅用于权限说明与待处理路由，不改变权限强度。
+  AssistantToolEntryPoint _toolEntryPoint = AssistantToolEntryPoint.chat;
+  AssistantToolEntryPoint get toolEntryPoint => _toolEntryPoint;
   bool _connectionInterrupted = false;
   // ignore: cancel_subscriptions
   StreamSubscription<void>? _changes;
@@ -239,11 +241,12 @@ class _AssistantSessions {
       _navigate(() => _openConversationNow(id));
 
   Future<void> _openConversationNow(String id) async {
-    if (_controller.isRunning) {
-      throw StateError('请先等待本轮结束或停止本轮');
-    }
+    // 当前会话等待审批时仍必须允许定位到该会话；跨会话导航继续受运行态保护。
     if (active?.id == id) {
       return;
+    }
+    if (_controller.isRunning) {
+      throw StateError('请先等待本轮结束或停止本轮');
     }
     await _closeSession();
     _reference = null;
@@ -286,12 +289,12 @@ class _AssistantSessions {
         await _refreshConversations();
       });
 
-  void _beginTurn({required bool confirmWrites}) {
+  void _beginTurn({required AssistantToolEntryPoint entryPoint}) {
     _controller._resumeWatchdog?.cancel();
     _sending = true;
     _sendCancelled = false;
     _connectionInterrupted = false;
-    _confirmExternalWrites = confirmWrites;
+    _toolEntryPoint = entryPoint;
     _errorMessage = null;
     _controller._notifyListeners();
   }
@@ -304,7 +307,7 @@ class _AssistantSessions {
   }
 
   Future<void> resume() async {
-    _beginTurn(confirmWrites: true);
+    _beginTurn(entryPoint: AssistantToolEntryPoint.chat);
     try {
       final session = _requireSession();
       await _removeStaleRecentContext(session);
@@ -331,6 +334,7 @@ class _AssistantSessions {
   Future<AgentRunResult?> sendMessage(
     UserMessage message, {
     bool confirmWrites = false,
+    AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
   }) async {
     _ensureUsable();
     if (message.text.trim().isEmpty &&
@@ -362,7 +366,7 @@ class _AssistantSessions {
       return null;
     }
     final originDraftKey = _controller.draftKey;
-    _beginTurn(confirmWrites: confirmWrites);
+    _beginTurn(entryPoint: entryPoint);
     _lastUserInput = message.text;
     String? createdSessionId;
     try {
@@ -396,7 +400,8 @@ class _AssistantSessions {
       );
       await session.replaceContext(
         source: 'mission_book_entry',
-        text: confirmWrites
+        text:
+            confirmWrites || entryPoint == AssistantToolEntryPoint.overlay
             ? '本轮在悬浮助手中。对新增日程或改期使用 planMissions，即使只有一项；写入须展示可确认的提案。确认前不要说已保存。新任务未指定固定时段时优先 FLEXIBLE，不追问起止；已有任务改期保留原时间策略。先利用已知信息规划，仅询问真正影响决策的关键事实。'
             : null,
       );

@@ -58,7 +58,10 @@ import 'data/local/app_database.dart';
 import 'data/repositories/drift_mission_repository.dart';
 import 'presentation/shell/app_shell.dart';
 import 'application/assistant/assistant_controller.dart';
+import 'application/assistant/assistant_pending_adapters.dart';
 import 'application/assistant/development_mode_controller.dart';
+import 'application/assistant/development_pending_adapters.dart';
+import 'application/assistant/pending_request_service.dart';
 import 'application/assistant/assistant_speech.dart';
 import 'application/assistant/assistant_supervision.dart';
 import 'data/assistant/assistant_settings_store.dart';
@@ -87,8 +90,10 @@ import 'data/backup/local_resources.dart';
 import 'data/settings/app_device_platform.dart';
 import 'application/notifications/app_notification_service.dart';
 import 'application/notifications/notification_ports.dart';
+import 'application/notifications/pending_request_notifications.dart';
 import 'application/notifications/proactive_notifications.dart';
 import 'data/notifications/android_notification_dispatcher.dart';
+import 'data/assistant/drift_pending_request_store.dart';
 import 'data/notifications/proactive_preferences_store.dart';
 import 'data/notifications/reminder_store.dart';
 import 'domain/notifications/notification_models.dart';
@@ -381,6 +386,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   final _pendingProactiveInboxIds =
       <({String inboxId, String? actionId})>[]; // 启动未完成时暂存的主动待办点击。
   ProactiveNotifier? _proactiveNotifier; // 主动助手系统通知；复用提醒插件的直发能力。
+  PendingRequestNotifier? _pendingRequestNotifier; // 待处理请求系统通知；与主动通知分命名空间。
+  final _pendingRequestNotificationPayloads = <String>[]; // 通知初始化前的待处理通知动作。
   EvidenceDeadlineScheduler? _evidenceDeadlines; // 前台材料截止维护，独立拥有订阅与定时器。
 
   @override
@@ -716,6 +723,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     } finally {
       if (mounted) {
         await _startProactiveNotifications();
+        await _startPendingRequestNotifications();
         await _plannedMissions?.start().catchError((Object error) {
           debugPrint('计划任务调度初始化失败：$error');
           unawaited(_plannedMissions?.refreshSafely());
@@ -750,6 +758,26 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     );
     _proactiveNotifier = notifier;
     await notifier.start();
+  }
+
+  /// 待处理请求通知只走 Android 直发端口；其它平台如实不启动。
+  Future<void> _startPendingRequestNotifications() async {
+    if (_pendingRequestNotifier != null) return;
+    final port = _androidDispatcher?.pendingRequestPort;
+    if (port == null) return;
+    if (!mounted || _frontendClosed || _restoring) return;
+    final notifier = PendingRequestNotifier(
+      widget.services.pendingRequests,
+      port,
+    );
+    _pendingRequestNotifier = notifier;
+    await notifier.start();
+    // 通知初始化前点击的动作按原载荷补执行，避免审批被静默丢弃。
+    final queued = List<String>.of(_pendingRequestNotificationPayloads);
+    _pendingRequestNotificationPayloads.clear();
+    for (final payload in queued) {
+      await notifier.handleResponse(payload);
+    }
   }
 
   Future<void> _refreshNotifications() async {
@@ -812,6 +840,34 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       return;
     }
     _completeLaunch(externalEntry: true);
+    final selectedAction =
+        response.notificationResponseType ==
+            NotificationResponseType.selectedNotificationAction
+        ? response.actionId
+        : null;
+    final pendingRequest = PendingRequestNotification.fromPayload(
+      response.payload,
+    );
+    final pendingRequestId =
+        pendingRequest?.requestId ??
+        PendingRequestNotification.requestIdFromActionId(selectedAction);
+    final actionPayload = (selectedAction != null && selectedAction.isNotEmpty)
+        ? selectedAction
+        : response.payload;
+    if (pendingRequestId != null && actionPayload != null) {
+      final notifier = _pendingRequestNotifier;
+      if (notifier == null) {
+        if (_pendingRequestNotificationPayloads.length >= 32) {
+          _pendingRequestNotificationPayloads.removeAt(0);
+        }
+        _pendingRequestNotificationPayloads.add(actionPayload);
+      } else {
+        await notifier.handleResponse(actionPayload);
+      }
+      // 审查/回答界面由外壳按请求 target 路由；通知载荷不含正文。
+      widget.services.requestPendingRequestOpen(pendingRequestId);
+      return;
+    }
     final proactive = ProactiveNotification.fromPayload(response.payload);
     if (proactive != null) {
       if (_pendingProactiveInboxIds.length >= 64) {
@@ -1078,9 +1134,10 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         close: () async => _plannedMissions?.dispose(),
       ),
       (name: 'notifications', close: () async => _notifications?.dispose()),
+      (name: 'proactive notifications', close: () async => _proactiveNotifier?.dispose()),
       (
-        name: 'proactive notifications',
-        close: () async => _proactiveNotifier?.dispose(),
+        name: 'pending request notifications',
+        close: () async => _pendingRequestNotifier?.dispose(),
       ),
       (name: 'motion', close: _motionSettings.dispose),
       (name: 'theme', close: _themeSettings.dispose),
@@ -1088,6 +1145,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     ], onError: _logCloseFailure);
     _pendingNotificationResponses.clear();
     _pendingProactiveInboxIds.clear();
+    _pendingRequestNotificationPayloads.clear();
   }
 
   @override
@@ -1133,6 +1191,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                       goals: _goalService,
                       backup: _backupService,
                       device: _device,
+                      pendingRequests: widget.services.pendingRequests,
                       child: RecordScope(
                         service: _records,
                         memory: _memory,
@@ -1236,6 +1295,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                     missionSync: widget.services._missionSync,
                     proactiveOpenRequests:
                         widget.services.proactiveOpenRequests,
+                    pendingRequests: widget.services.pendingRequests,
+                    pendingRequestOpenRequests:
+                        widget.services.pendingRequestOpenRequests,
                   ),
           ),
         ),

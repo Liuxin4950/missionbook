@@ -111,6 +111,10 @@ class AndroidNotificationDispatcher implements NotificationDispatcher {
   ProactiveNotificationPort get proactivePort =>
       AndroidProactiveNotificationPort(_plugin);
 
+  /// 待处理请求通知同样复用插件实例，走独立通道与 payload 命名空间。
+  PendingRequestNotificationPort get pendingRequestPort =>
+      AndroidPendingRequestNotificationPort(_plugin);
+
   static const _appearance = MethodChannel(
     'mission_book/notification_appearance',
   );
@@ -333,6 +337,63 @@ class AndroidProactiveNotificationPort implements ProactiveNotificationPort {
   @override
   Future<void> cancel(String inboxId) =>
       _plugin.cancel(id: ProactiveNotification.notificationIdFor(inboxId));
+}
+
+/// 待处理请求通道：与任务提醒、主动助手的通道与 payload 完全隔离。
+class AndroidPendingRequestNotificationPort
+    implements PendingRequestNotificationPort {
+  const AndroidPendingRequestNotificationPort(this._plugin);
+
+  final FlutterLocalNotificationsPlugin _plugin;
+
+  static const _channelId = 'pending_request_assistant';
+
+  NotificationDetails _detailsFor(PendingRequestNotification notification) {
+    return NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId,
+        '待处理请求',
+        channelDescription: '审批与提问等待用户处理时提醒',
+        icon: 'ic_stat_mission',
+        importance: Importance.high,
+        priority: Priority.high,
+        onlyAlertOnce: true,
+        autoCancel: true,
+        channelShowBadge: true,
+        color: const Color(BrandColors.forestGreenArgb),
+        styleInformation: BigTextStyleInformation(
+          notification.body,
+          contentTitle: notification.title,
+        ),
+        actions: [
+          for (final action in notification.actions)
+            AndroidNotificationAction(
+              action.actionId,
+              action.label,
+              showsUserInterface: true,
+              cancelNotification: true,
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool get supported => true;
+
+  @override
+  Future<void> show(PendingRequestNotification notification) => _plugin.show(
+    id: PendingRequestNotification.notificationIdFor(notification.requestId),
+    title: notification.title,
+    body: notification.body,
+    notificationDetails: _detailsFor(notification),
+    payload: notification.toPayload(),
+  );
+
+  @override
+  Future<void> cancel(String requestId) => _plugin.cancel(
+    id: PendingRequestNotification.notificationIdFor(requestId),
+  );
 }
 
 /// 判断当前进程是否在 Android 上（供装配层选择分发端）。

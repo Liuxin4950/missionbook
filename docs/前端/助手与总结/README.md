@@ -13,7 +13,7 @@
 
 ## 模块职责
 
-- **负责**：助手对话主流程（上下文组装 → 模型请求 → 工具执行 → 会话提交 → 记忆/总结）、主动规划与提醒编排、长期记忆的存取与注入、开发模式（DSH）会话与工作台、助手设置与模型目录。
+- **负责**：助手对话主流程（上下文组装 → 模型请求 → 工具执行 → 会话提交 → 记忆/总结）、主动规划与提醒编排、长期记忆的存取与注入、开发模式（DSH）会话与工作台、助手设置与模型目录、统一待处理请求的汇总与工具权限决策。
 - **不负责**：任务/目标/记录的领域规则与事务持久（属 `mission`/`goal`/`record` 服务）、模型协议编解码与 Agent 主循环、会话日志的 SQLite 细节（属 `data/` 层）。
 - **边界**：应用层（`application/assistant`）装配 `agent_core` 的 `AgentRuntime`/`AgentSession`，所有业务写入统一调用 `MissionService`/`GoalService`/`RecordService`，不由模型直接改库；记忆与总结分别走 `MemoryRepository` 与 `AnalysisService`；`agent_core` 与 `dsh_client` 两本地内核包详见[智能体内核](../智能体内核/README.md)。
 - **涉及端**：Flutter 移动端/桌面端，另含 Windows 悬浮小窗；后端为本地 SQLite（Drift）。
@@ -26,6 +26,7 @@
 |---|---|
 | [interaction_entities.dart](../../../missionbook-flutter/lib/domain/entities/interaction_entities.dart) | 类型化问题、选项、回答、来源、提案引用及结果状态 |
 | [interaction_rules.dart](../../../missionbook-flutter/lib/domain/rules/interaction_rules.dart) | 助手输出解析、问题版本、答案信封、输入校验及主动待办投影 |
+| [pending_request.dart](../../../missionbook-flutter/lib/domain/entities/pending_request.dart) | 统一待处理请求领域模型：公共头部、类型化内容（问题/操作审批/主动待办/DSH 审批/DSH 提问/能力/恢复）、动作规格、快照投影与稳定摘要 |
 
 ### 应用层 — 助手核心（`lib/application/assistant/`）
 
@@ -37,6 +38,10 @@
 | [assistant_configuration.dart](../../../missionbook-flutter/lib/application/assistant/assistant_configuration.dart) | 服务与模型目录保存/删除、凭据轮换、运行时重建 |
 | [assistant_model_gateway.dart](../../../missionbook-flutter/lib/application/assistant/assistant_model_gateway.dart) | 独立分析/摘要/连接测试请求与输入预算检查 |
 | [assistant_operations.dart](../../../missionbook-flutter/lib/application/assistant/assistant_operations.dart) | 工具授权、提案编辑/确认/取消、未知结果核对 |
+| [assistant_permission.dart](../../../missionbook-flutter/lib/application/assistant/assistant_permission.dart) | 统一工具权限决策函数：权限模式 + 规划策略/授权 + 入口 → allow/confirm/requireInformation/missingCapability/reject |
+| [pending_request_service.dart](../../../missionbook-flutter/lib/application/assistant/pending_request_service.dart) | 待处理请求汇总服务：来源适配器合并/去重、版本门禁、单飞提交、状态投影与持久快照对账 |
+| [assistant_pending_adapters.dart](../../../missionbook-flutter/lib/application/assistant/assistant_pending_adapters.dart) | 聊天问题、工具操作、主动待办三类来源适配器 |
+| [development_pending_adapters.dart](../../../missionbook-flutter/lib/application/assistant/development_pending_adapters.dart) | DSH 审批/提问来源适配器与可区分提交结果映射 |
 | [assistant_ports.dart](../../../missionbook-flutter/lib/application/assistant/assistant_ports.dart) | 端口契约（会话/主动待办/统一读取）与主提示词 `buildAssistantSystemPrompt` |
 | [assistant_settings.dart](../../../missionbook-flutter/lib/application/assistant/assistant_settings.dart) | 工具权限、规划策略与授权、角色/风格/画像 `AssistantPersona`、设置存取接口 |
 | [assistant_provider_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_provider_catalog.dart) | `ProviderConfig`/`ProviderModel`/`ProviderCatalog`/`ModelSelection` 与配置编译 |
@@ -91,6 +96,7 @@
 | [drift_session_store.dart](../../../missionbook-flutter/lib/data/assistant/drift_session_store.dart) | `AssistantConversationStore` 实现：会话索引、记录追加、摘要缓存 |
 | [drift_unified_reader.dart](../../../missionbook-flutter/lib/data/assistant/drift_unified_reader.dart) / [drift_assistant_reader.dart](../../../missionbook-flutter/lib/data/assistant/drift_assistant_reader.dart) | `UnifiedReader` 实现（目标/任务/日程/记录读取） |
 | [drift_proactive_inbox_store.dart](../../../missionbook-flutter/lib/data/assistant/drift_proactive_inbox_store.dart) | `ProactiveInboxStore` 实现 |
+| [drift_pending_request_store.dart](../../../missionbook-flutter/lib/data/assistant/drift_pending_request_store.dart) | `PendingRequestStore` 实现：复用 `AppSettings` 键 `pending_requests_v1` 保存头部快照，全量替换、最多 100 条 |
 | [assistant_settings_store.dart](../../../missionbook-flutter/lib/data/assistant/assistant_settings_store.dart) | 设置、目录与凭据的安全存储 |
 | [drift_memory_repository.dart](../../../missionbook-flutter/lib/data/repositories/drift_memory_repository.dart) | `MemoryRepository` 唯一写入入口与打分检索 |
 | [drift_memory_settings_store.dart](../../../missionbook-flutter/lib/data/memory/drift_memory_settings_store.dart) | 记忆抽取开关存取 |
@@ -107,6 +113,7 @@
 | [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑、规划策略与限时授权、语音、主动提醒、开发模式设置 |
 | [shared/](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_turn_content.dart) | Markdown/代码块/图表/流程图/公式/思考与结构化交互卡片 |
 | [assistant_interaction_card.dart](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_interaction_card.dart) | 普通与主动问题共用的选项、日期时间、时长与自由输入控件 |
+| [shared/pending_request_center.dart](../../../missionbook-flutter/lib/presentation/assistant/shared/pending_request_center.dart) | 待处理请求角标 `PendingRequestBadge`、摘要条 `PendingRequestStrip`、列表 `PendingRequestSheet` 与动作分发 |
 | [assistant_planning_settings.dart](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_planning_settings.dart) | 建议/协作/自主管理策略及范围、到期日、每日负荷、禁止时段授权管理 |
 | [desktop/](../../../missionbook-flutter/lib/presentation/assistant/desktop/windows_assistant_overlay.dart) | Windows 悬浮小窗聊天 |
 | [workbench/](../../../missionbook-flutter/lib/presentation/assistant/workbench/development_workbench_page.dart) | 开发工作台（插件开关与当前会话技能） |
@@ -131,3 +138,6 @@
 结构化问题附在完整助手消息正文下。普通回答写入同一会话消息，问题身份、版本和选项含义随日志恢复；主动待办则以队列记录为准。普通问题只向模型表达选择，确认排期通过既有提案/事务入口，不能用回答文字提升工具权限。
 
 [会话用量面板](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_context_sheet.dart) 共用弹层、占用环和累计用量。普通助手显示输入估算、输出预留和缺报提示，开发模式显示 DSH 上报的占用与轮次。压缩命令分别遵循各自的运行状态。
+## 统一待处理请求
+
+统一待处理请求把聊天问题、工具操作审批、主动待办、DSH 审批/提问聚合为同一领域模型与服务。`PendingRequestService` 按 `dedupeKey` 合并同源请求（kind 优先级 `operationApproval > planReview > proactive > question`），对外暴露 `requests`/`summaries`/`pendingCount`；`act` 先按 `id`+`version` 做版本门禁，再按请求 `id` 单飞提交（同一请求的相反动作不能并发）；动作身份由 `actionId`/`optionId` 区分，主动待办的每个选项独立保留并明确回传。持久化仅保存 `pending|submitting|executing` 的头部投影，`attach` 在 `start` 完成快照读取前不写库，重启后对账缺失请求转为 `stale` 恢复项。工具权限由 [assistant_permission.dart](../../../missionbook-flutter/lib/application/assistant/assistant_permission.dart) 的 `decideAssistantToolPermission` 统一裁决，悬浮/通知入口不再无条件确认。悬浮桥、Android 角标与 Windows 小窗、系统通知均只消费 `summaries`。

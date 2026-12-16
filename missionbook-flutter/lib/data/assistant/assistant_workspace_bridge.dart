@@ -2,17 +2,21 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:agent_core/agent_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../application/assistant/assistant_media.dart';
 import '../../application/assistant/assistant_controller.dart';
+import '../../application/assistant/assistant_media.dart';
+
 import '../../application/assistant/assistant_schedule.dart';
 import '../../application/assistant/assistant_speech.dart';
 import '../../application/assistant/assistant_supervision.dart';
+import '../../application/assistant/pending_request_service.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../application/errors/user_error_message.dart';
 import '../../domain/entities/interaction_entities.dart';
+import '../../domain/entities/pending_request.dart';
 import '../../domain/entities/proactive_inbox.dart';
 import '../../domain/rules/interaction_rules.dart';
 import 'assistant_voice_ticket.dart';
@@ -25,6 +29,8 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     this.speech,
     this.desktopVoice,
     this.supervision,
+    this.pendingRequests,
+    this.onOpenPendingRequest,
   }) {
     _voice = AssistantVoiceChannel(
       speech: speech,
@@ -50,6 +56,12 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   bool get desktopVoiceActive => _desktopVoiceDraft != null;
 
   final AssistantSupervision? supervision;
+
+  /// 汇总各来源待处理请求；未注入时保持旧的悬浮状态行为。
+  final PendingRequestService? pendingRequests;
+
+  /// 用户在悬浮窗点选待处理条目时，交给上层定位到完整审查位置。
+  final void Function(String requestId)? onOpenPendingRequest;
   final int generation = ++_serial;
   final _attachmentIds = Expando<String>();
   final _proposalVersions = Expando<String>();
@@ -75,6 +87,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     assistant.addListener(_changed);
     assistant.liveActivity.addListener(_changed);
     assistant.proactiveInboxListenable.addListener(_proactiveChanged);
+    pendingRequests?.addListener(_pendingChanged);
     desktopVoice?.addListener(_changed);
     if (desktopVoice == null) {
       assistant.draftChanges.addListener(_draftChanged);
@@ -100,6 +113,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     assistant.removeListener(_changed);
     assistant.liveActivity.removeListener(_changed);
     assistant.proactiveInboxListenable.removeListener(_proactiveChanged);
+    pendingRequests?.removeListener(_pendingChanged);
     desktopVoice?.removeListener(_changed);
     if (desktopVoice == null) {
       assistant.draftChanges.removeListener(_draftChanged);
@@ -142,6 +156,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     await _notifyHost('ready');
     _publishAttachmentState(force: true);
     _proactiveChanged(force: true);
+    _pendingChanged();
   }
 
   void _proactiveChanged({bool force = false}) {
@@ -211,6 +226,29 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       }),
     );
   }
+
+  /// 待处理摘要独立推送，不依赖面板是否处于观察状态，保证悬浮球角标实时。
+  void _pendingChanged() {
+    if (!_current) return;
+    unawaited(_publishPendingSummary());
+  }
+
+  Future<void> _publishPendingSummary() async {
+    try {
+      await channel.invokeMethod<void>('pendingSummary', {
+        'generation': generation,
+        'pendingCount': pendingRequests?.pendingCount ?? 0,
+        'pendingRequests': _pendingRequestSummaries,
+      });
+    } catch (error) {
+      // 平台通道不可用不应干扰会话，只记录后继续。
+      debugPrint('pendingSummary 推送失败：$error');
+    }
+  }
+
+  List<Map<String, Object?>> get _pendingRequestSummaries =>
+      pendingRequests?.summaries.take(8).map((s) => s.toJson()).toList() ??
+      const <Map<String, Object?>>[];
 
   void _changed() {
     if (_desktopVoiceDraft != null &&
@@ -351,7 +389,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
             UserMessage.withContent(
               content: [TextBlock(text: '我卡住了。请结合当前执行记录帮我拆解下一步，不要猜测已完成步骤。')],
             ),
-            confirmWrites: true,
+            entryPoint: AssistantToolEntryPoint.overlay,
           );
           if (!_current) return null;
           return _snapshot();
@@ -361,6 +399,15 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           await assistant.openConversation(id);
           if (!_current) return null;
           return _snapshot();
+        case 'openPendingRequest':
+          final requestId = args['requestId'];
+          if (requestId is! String || requestId.isEmpty) {
+            throw StateError('待处理请求标识无效');
+          }
+          final open = onOpenPendingRequest;
+          if (open == null) throw StateError('待处理请求入口未装配');
+          open(requestId);
+          return true;
         case 'answerProactive':
           final result = await assistant.submitInteraction(
             InteractionAnswer(
@@ -543,7 +590,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
 
   Future<void> _send() async {
     try {
-      await assistant.sendDraft(confirmWrites: true);
+      await assistant.sendDraft(entryPoint: AssistantToolEntryPoint.overlay);
     } catch (_) {
       if (_current) await _notifyHost('error', '消息未能发送，请查看会话');
     } finally {
@@ -556,6 +603,35 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       _attachmentIds[file] ??= const Uuid().v4();
   String _version(AssistantOperation item) =>
       _proposalVersions[item.input] ??= const Uuid().v4();
+
+  /// 唯一执行阶段，供悬浮窗按优先级展示。顺序与 C-BRIDGE@1 一致。
+  String _phase() {
+    final activity = assistant.activity;
+    if (assistant.errorMessage != null && !assistant.isRunning) return 'failed';
+    if (assistant.operations.any(
+      (item) => item.status == AssistantOperationStatus.waitingConfirmation,
+    )) {
+      return 'waitingConfirmation';
+    }
+    if (_hasPendingQuestion()) return 'waitingAnswer';
+    if (assistant.isRunning && activity.toolName != null) return 'executingTool';
+    if (assistant.isRunning && activity.text.isNotEmpty) return 'receivingOutput';
+    if (assistant.isRunning) return 'requestingModel';
+    return 'idle';
+  }
+
+  /// 只统计聊天内的开放问题；主动待办有独立提醒通道，不重复计入。
+  bool _hasPendingQuestion() {
+    for (final message in assistant.transcript.whereType<AssistantMessage>()) {
+      for (final view in assistant.interactionsFor(message)) {
+        if (view.state == InteractionState.open &&
+            !view.request.id.startsWith('proactive:')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   Map<String, Object?> _snapshot({bool compact = false}) {
     final activity = assistant.activity;
@@ -604,6 +680,12 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           : '',
       'busy': assistant.isBusy || _sending,
       'running': assistant.isRunning,
+      'thinking': !compact && assistant.isRunning
+          ? _short(activity.thinking, 2600)
+          : '',
+      'phase': _phase(),
+      'pendingCount': pendingRequests?.pendingCount ?? 0,
+      'pendingRequests': _pendingRequestSummaries,
       if (desktopVoice != null) ...{
         'canUseImages': assistant.supportsImages,
         'voice': desktopVoiceActive
@@ -617,39 +699,59 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
             : null,
       },
       'operations': [
-        if (!compact)
-          for (final item in assistant.operations.reversed.take(8))
-            if (item.status != AssistantOperationStatus.running || item.isWrite)
-              _operation(item),
+        for (final item in assistant.operations.reversed.take(8))
+          if (compact
+              ? item.status == AssistantOperationStatus.waitingConfirmation
+              : (item.status != AssistantOperationStatus.running ||
+                  item.isWrite))
+            _operation(item, compact: compact),
       ],
       'error': assistant.errorMessage,
     };
   }
 
-  Map<String, Object?> _operation(AssistantOperation item) {
+  Map<String, Object?> _operation(
+    AssistantOperation item, {
+    bool compact = false,
+  }) {
     final rows = item.toolName == 'planMissions'
         ? AssistantScheduleService.rows(item.input)
         : [item.input];
-    final preview = rows
-        .take(6)
-        .map(
-          (row) => [
-            row['title'] ??
-                item.planOriginals[row['itemId']]?.mission.title ??
-                item.targetTitle,
-            row['scheduledDate'],
-            _slotLabel(row),
-          ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
-        )
-        .where((s) => s.isNotEmpty)
-        .join('\n');
-    final compact =
+    final isPlan = item.toolName == 'planMissions';
+    final hasConflicts = item.planConflicts.isNotEmpty;
+    final reviewRequired = isPlan || rows.length > 6 || hasConflicts;
+    final reviewReason = hasConflicts
+        ? '存在 ${item.planConflicts.length} 项冲突'
+        : isPlan
+        ? '这是规划提案，需要核对后保存'
+        : rows.length > 6
+        ? '共 ${rows.length} 项，建议完整核对'
+        : null;
+    final preview = compact
+        ? ''
+        : rows
+              .take(6)
+              .map(
+                (row) => [
+                  row['title'] ??
+                      item.planOriginals[row['itemId']]?.mission.title ??
+                      item.targetTitle,
+                  row['scheduledDate'],
+                  _slotLabel(row),
+                ].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
+              )
+              .where((s) => s.isNotEmpty)
+              .join('\n');
+    final compactPlan =
         item.toolName == 'planMissions' &&
         rows.length <= 6 &&
         rows.isNotEmpty &&
         item.canConfirmPlan;
     return {
       'id': item.callId,
+      // 统一请求中心用 sessionId+callId 的唯一身份；原始 callId 继续供工具操作使用。
+      'pendingRequestId':
+          'operation:${assistant.currentSessionId ?? ''}:${item.callId}',
       'label': switch (item.toolName) {
         'getSchedule' => '查看日程',
         'planMissions' => '安排日程',
@@ -661,7 +763,41 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       'status': item.status.name,
       'confirmable':
           item.status == AssistantOperationStatus.waitingConfirmation &&
-          (!item.isWrite || compact),
+          (!item.isWrite || compactPlan),
+      'itemCount': rows.length,
+      'hasConflicts': hasConflicts,
+      'reviewRequired': reviewRequired,
+      'reviewReason': reviewReason,
+      'actions': [
+        PendingRequestActionSpec(
+          action: PendingRequestAction.approve,
+          label: '确认',
+          enabled: !isPlan || item.canConfirmPlan,
+          fromNotification: !isPlan && !item.isWrite,
+        ).toJson(),
+        const PendingRequestActionSpec(
+          action: PendingRequestAction.reject,
+          label: '取消',
+          fromNotification: true,
+        ).toJson(),
+        if (isPlan && item.canConfirmPlan)
+          const PendingRequestActionSpec(
+            action: PendingRequestAction.edit,
+            label: '编辑后保存',
+            requiresUi: true,
+          ).toJson(),
+        if (reviewRequired)
+          const PendingRequestActionSpec(
+            action: PendingRequestAction.openReview,
+            label: '查看完整提案',
+            requiresUi: true,
+          ).toJson(),
+        if (item.status == AssistantOperationStatus.unknown)
+          const PendingRequestActionSpec(
+            action: PendingRequestAction.checkOutcome,
+            label: '检查结果',
+          ).toJson(),
+      ],
       'detail':
           item.planPreviewError ??
           item.error ??

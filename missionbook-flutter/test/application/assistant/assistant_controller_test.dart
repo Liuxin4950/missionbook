@@ -45,6 +45,21 @@ class CommittedThenFailSettingsStore extends MemoryAssistantSettingsStore {
   }
 }
 
+class TwoPhaseModel implements AgentModel {
+  int calls = 0;
+  final gate = Completer<ModelResponse>();
+
+  @override
+  Future<ModelResponse> complete(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) {
+    calls++;
+    if (calls == 1) return Future.value(textResponse('第一轮完成'));
+    return gate.future;
+  }
+}
+
 class BackgroundModel implements AgentModel {
   final first = Completer<ModelResponse>();
   int calls = 0;
@@ -1858,6 +1873,27 @@ void main() {
     expect(assistant.currentSessionId, second);
     expect(assistant.isBusy, isFalse);
     expect(assistant.conversations.map((item) => item.id), [second]);
+  });
+
+  test('运行中允许打开当前会话定位待审批，跨会话仍拒绝', () async {
+    final model = TwoPhaseModel();
+    final assistant = makeController(model);
+    await assistant.initialize();
+    await assistant.send('第一轮');
+    final current = assistant.currentSessionId!;
+    final sending = assistant.send('第二轮');
+    for (var attempt = 0; attempt < 200 && !assistant.isRunning; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(assistant.isRunning, isTrue);
+    // 审批通常发生在当前活动会话内；定位当前会话不能被运行态守卫拦下。
+    await assistant.openConversation(current);
+    await expectLater(
+      assistant.openConversation('another-session'),
+      throwsStateError,
+    );
+    model.gate.complete(textResponse('完成'));
+    await sending;
   });
 
   test('连续 dispose 两次不抛', () async {

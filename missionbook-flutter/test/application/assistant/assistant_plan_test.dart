@@ -491,15 +491,19 @@ void main() {
     expect(assistant.permissionMode, AssistantPermissionMode.full);
   });
 
-  test('明确执行依据在完全权限下自动保存，在悬浮入口仍等待确认', () async {
+  test('明确执行依据在完全权限下自动保存，悬浮入口不再单独强制确认', () async {
     const statement = '请创建并保存今天的准备任务';
-    for (final external in [false, true]) {
+    var expectedMissions = 0;
+    for (final entryPoint in [
+      AssistantToolEntryPoint.chat,
+      AssistantToolEntryPoint.overlay,
+    ]) {
       final model = ScriptedModel([
-        (_) => toolResponse('execute-$external', 'planMissions', {
+        (_) => toolResponse('execute-${entryPoint.name}', 'planMissions', {
           'title': '准备安排',
           'intent': 'EXECUTE',
           'executionBasis': statement,
-          'items': [createRow('prepare-$external')],
+          'items': [createRow('prepare-${entryPoint.name}')],
         }),
         (_) => textResponse('操作已结束。'),
       ]);
@@ -517,21 +521,26 @@ void main() {
       await assistant.initialize();
       final sending = assistant.sendMessage(
         UserMessage(text: statement),
-        confirmWrites: external,
+        entryPoint: entryPoint,
       );
-      if (external) {
-        await waitFor(
-          () => assistant.operations.any(
-            (operation) =>
-                operation.status ==
-                AssistantOperationStatus.waitingConfirmation,
-          ),
-        );
-        expect(await database.select(database.missions).get(), hasLength(1));
-        assistant.cancelProposal('execute-$external');
-      }
+      // 完全权限下用户明确委托的 EXECUTE 在两个入口都应自动执行，不进入待确认。
       await sending;
-      expect(await database.select(database.missions).get(), hasLength(1));
+      final currentOperation = assistant.operationFor(
+        'execute-${entryPoint.name}',
+      );
+      expect(currentOperation?.status, AssistantOperationStatus.succeeded);
+      expect(
+        assistant.operations.any(
+          (operation) =>
+              operation.status == AssistantOperationStatus.waitingConfirmation,
+        ),
+        isFalse,
+      );
+      expectedMissions++;
+      expect(
+        await database.select(database.missions).get(),
+        hasLength(expectedMissions),
+      );
       await assistant.close();
       controller = null;
     }

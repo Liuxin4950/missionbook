@@ -106,6 +106,8 @@ class AssistantOverlayService : Service() {
     private var attachmentIndicator: LinearLayout? = null
     private var attachmentIndicatorParams: WindowManager.LayoutParams? = null
     private var pendingAttachmentCount = 0
+    private var pendingCount = 0
+    private var pendingBadge: TextView? = null
     private var captureHint: TextView? = null
     private var captureHintParams: WindowManager.LayoutParams? = null
     private var menu: View? = null
@@ -174,6 +176,12 @@ class AssistantOverlayService : Service() {
         }
         AssistantWorkspaceHost.onProactiveNotice = { notice ->
             mainHandler.post { handleProactiveNotice(notice) }
+        }
+        AssistantWorkspaceHost.onPendingSummary = { summary ->
+            mainHandler.post {
+                updatePendingBadge(summary["pendingCount"] as? Int ?: 0)
+                (menu as? AssistantOverlayPanel)?.pendingSummary(summary)
+            }
         }
         AssistantWorkspaceHost.onError = { (menu as? AssistantOverlayPanel)?.showError(it) }
         AssistantWorkspaceHost.onUnavailable = {
@@ -262,6 +270,30 @@ class AssistantOverlayService : Service() {
             avatar.setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         label.addView(avatar, FrameLayout.LayoutParams(-1, -1))
+        val badge = TextView(overlayContext).apply {
+            gravity = Gravity.CENTER
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.WHITE)
+            includeFontPadding = false
+            minWidth = dp(16)
+            minHeight = dp(16)
+            setPadding(dp(3), 0, dp(3), 0)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(AssistantNativeTheme.error)
+            }
+            visibility = View.GONE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        label.addView(
+            badge,
+            FrameLayout.LayoutParams(-2, dp(16), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(-2)
+                marginEnd = dp(-2)
+            },
+        )
+        pendingBadge = badge
         val layout = WindowManager.LayoutParams(
             size,
             size,
@@ -369,6 +401,7 @@ class AssistantOverlayService : Service() {
             windowManager?.addView(label, layout)
             bubble = label
             updateAttachmentIndicator(pendingAttachmentCount)
+            updatePendingBadge(pendingCount)
         } catch (error: Exception) {
             bubble = null
             reportOverlayFailure("无法显示助手悬浮入口", error)
@@ -493,6 +526,14 @@ class AssistantOverlayService : Service() {
         }
     }
 
+    /** 圆形菜单的“待处理 N”入口：直接展开面板查看摘要，不进入系统会话。 */
+    private fun openPendingPanel() {
+        if (menu is AssistantOverlayPanel) return
+        val layout = bubble?.layoutParams as? WindowManager.LayoutParams ?: return
+        removeMenu()
+        showPanel(layout)
+    }
+
     private fun showMenu(bubbleLayout: WindowManager.LayoutParams) {
         if (menu != null) return
         flushClosingMenu()
@@ -508,9 +549,11 @@ class AssistantOverlayService : Service() {
             bubbleLayout.y + bubbleLayout.height,
         )
         val frame = safeFrame()
+        val primaryCount = AssistantOverlayQuickMenu.primaryActions.size + if (pendingCount > 0) 1 else 0
         val placement = AssistantOverlayQuickMenu.place(
             OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
             ball,
+            primaryCount,
             ::dp,
         ) ?: return showPanel(bubbleLayout)
         val quick = AssistantOverlayQuickMenu(
@@ -524,6 +567,8 @@ class AssistantOverlayService : Service() {
             onUsage = ::toggleUsage,
             onClose = ::closeOverlay,
             usageTitle = ::usageTitle,
+            pendingCount = { pendingCount },
+            onPending = ::openPendingPanel,
         )
         val params = WindowManager.LayoutParams(
             placement.window.width,
@@ -589,6 +634,7 @@ class AssistantOverlayService : Service() {
                 params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
                 menu?.let { windowManager?.updateViewLayout(it, params) }
             },
+            onOpenPendingRequest = { id -> AssistantWorkspaceHost.requestPendingOpen(id) },
             noticeOnly = noticeOnly,
         )
         panelRef = panel
@@ -1162,6 +1208,19 @@ class AssistantOverlayService : Service() {
     // 动效时长只有 AssistantNativeTheme 一个来源：与 Flutter 页面动效偏好、系统动画开关同源。
     private fun menuMotionDuration(): Long = AssistantNativeTheme.motionDuration(this)
 
+    /** 悬浮球角标随待处理数量变化；0 时隐藏，避免遮挡头像。 */
+    private fun updatePendingBadge(count: Int) {
+        pendingCount = count.coerceAtLeast(0)
+        val badge = pendingBadge ?: return
+        val label = AssistantOverlayPendingRules.badgeLabel(pendingCount)
+        if (label == null) {
+            badge.visibility = View.GONE
+        } else {
+            badge.text = label
+            badge.visibility = View.VISIBLE
+        }
+    }
+
     private fun removeBubble() {
         removeCaptureHint()
         removeAttachmentIndicator()
@@ -1171,6 +1230,7 @@ class AssistantOverlayService : Service() {
             try { windowManager?.removeView(view) } catch (_: Exception) { }
         }
         bubble = null
+        pendingBadge = null
     }
 
     private fun createNotificationChannel() {
@@ -1196,6 +1256,7 @@ class AssistantOverlayService : Service() {
             AssistantWorkspaceHost.onState = null
             AssistantWorkspaceHost.onAttachmentState = null
             AssistantWorkspaceHost.onProactiveNotice = null
+            AssistantWorkspaceHost.onPendingSummary = null
             AssistantWorkspaceHost.onUnavailable = null
             AssistantWorkspaceHost.onError = null
         }

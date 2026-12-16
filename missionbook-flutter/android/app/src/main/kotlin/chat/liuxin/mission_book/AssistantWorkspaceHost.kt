@@ -34,6 +34,8 @@ internal object AssistantWorkspaceHost {
     var onUnavailable: (() -> Unit)? = null
     var onError: ((String) -> Unit)? = null
     var onProactiveNotice: ((Map<*, *>) -> Unit)? = null
+    /** 待处理摘要不受 watch（聊天面板是否打开）限制，面板收起时也要能更新角标。 */
+    var onPendingSummary: ((Map<*, *>) -> Unit)? = null
 
     fun acquire(context: Context, owner: Any): FlutterEngine {
         val app = context.applicationContext
@@ -74,6 +76,9 @@ internal object AssistantWorkspaceHost {
                         if (it["generation"] == generation) {
                             onProactiveNotice?.invoke(it)
                         }
+                    }
+                    "pendingSummary" -> (call.arguments as? Map<*, *>)?.let {
+                        if (it["generation"] == generation) onPendingSummary?.invoke(it)
                     }
                     "error" -> if (!closing) (call.arguments as? String)?.let { onError?.invoke(it) }
                     "verifyObservation" -> {
@@ -177,6 +182,10 @@ internal object AssistantWorkspaceHost {
             // 不在 MethodChannel 当前回调栈内销毁引擎。
             handler.post { owner.destroy() }
         }
+    }
+
+    fun requestPendingOpen(requestId: String) {
+        call("openPendingRequest", mapOf("requestId" to requestId))
     }
 
     fun call(method: String, data: Map<String, Any?> = emptyMap(),

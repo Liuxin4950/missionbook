@@ -194,3 +194,76 @@ class ReminderRequest {
     }
   }
 }
+/// 统一待处理请求的系统通知投影。
+///
+/// payload 只携带请求身份、版本与动作，不复制标题、正文或工具参数，
+/// 避免从通知侧泄露业务正文；正文与完整审查留在应用内。
+final class PendingRequestNotification {
+  const PendingRequestNotification({
+    required this.requestId,
+    required this.requestVersion,
+    required this.title,
+    required this.body,
+    required this.actions,
+  });
+
+  final String requestId;
+  final String requestVersion;
+  final String title;
+  final String body;
+  final List<PendingRequestNotificationAction> actions;
+
+  /// 与任务提醒（0x50000000 附近）隔离的高位命名空间；同请求复用同 id 以便覆盖。
+  static int notificationIdFor(String requestId) =>
+      0x60000000 | (requestId.hashCode & 0x0FFFFFFF);
+
+  String toPayload() => jsonEncode({
+    'pendingRequestId': requestId,
+    'pendingRequestVersion': requestVersion,
+    'pendingRequestAction': 'openReview',
+  });
+
+  static PendingRequestNotification? fromPayload(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final requestId = decoded['pendingRequestId'];
+      final requestVersion = decoded['pendingRequestVersion'];
+      if (requestId is! String || requestId.isEmpty) return null;
+      if (requestVersion is! String || requestVersion.isEmpty) return null;
+      return PendingRequestNotification(
+        requestId: requestId,
+        requestVersion: requestVersion,
+        title: '',
+        body: '',
+        actions: const [],
+      );
+    } on Object {
+      // 损坏或旧格式 payload 按“非待处理通知”处理，交给其他解析兜底。
+      return null;
+    }
+  }
+
+  /// 从通知按钮 actionId（requestId|version|action）提取请求身份；正文 payload 不适用。
+  static String? requestIdFromActionId(String? raw) {
+    if (raw == null || raw.isEmpty || raw.startsWith('{')) return null;
+    final last = raw.lastIndexOf('|');
+    if (last <= 0) return null;
+    final prev = raw.lastIndexOf('|', last - 1);
+    if (prev <= 0) return null;
+    final requestId = raw.substring(0, prev);
+    return requestId.isEmpty ? null : requestId;
+  }
+}
+
+/// 通知上的可点击动作；actionId 由 notifier 编码为 `requestId|version|action.name`。
+final class PendingRequestNotificationAction {
+  const PendingRequestNotificationAction({
+    required this.actionId,
+    required this.label,
+  });
+
+  final String actionId;
+  final String label;
+}

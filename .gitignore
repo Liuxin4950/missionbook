@@ -50,7 +50,7 @@ build/
 .codeartsdoer/
 .security
 .arts
-
+.resultverify
 ### Android 签名与本地配置（公开仓库禁止提交） ###
 key.properties
 *.jks

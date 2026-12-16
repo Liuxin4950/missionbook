@@ -27,6 +27,8 @@ import '../../assistant/settings/development_mode_settings_page.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
+import '../../../application/assistant/pending_request_service.dart';
+import '../../../domain/entities/pending_request.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
@@ -108,6 +110,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   String? _result;
   bool? _overlayEnabled;
   bool _overlayBusy = false;
+  bool _pendingCapabilitySyncStarted = false;
 
   bool get _overlaySupported =>
       !kIsWeb &&
@@ -119,7 +122,10 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       final enabled = await const MethodChannel(
         'mission_book/device',
       ).invokeMethod<bool>('assistantOverlayEnabled');
-      if (mounted) setState(() => _overlayEnabled = enabled ?? false);
+      if (mounted) {
+        setState(() => _overlayEnabled = enabled ?? false);
+        unawaited(_syncPendingCapabilities());
+      }
     } on PlatformException catch (error) {
       if (mounted) {
         setState(() => _error = userErrorMessage(error, fallback: '读取悬浮窗状态失败'));
@@ -136,7 +142,10 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       final enabled = await const MethodChannel(
         'mission_book/device',
       ).invokeMethod<bool>('toggleAssistantOverlay');
-      if (mounted) setState(() => _overlayEnabled = enabled ?? false);
+      if (mounted) {
+        setState(() => _overlayEnabled = enabled ?? false);
+        unawaited(_syncPendingCapabilities());
+      }
     } catch (error) {
       if (mounted) {
         setState(
@@ -175,12 +184,88 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_pendingCapabilitySyncStarted) return;
+    _pendingCapabilitySyncStarted = true;
+    unawaited(_syncPendingCapabilities());
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        !_overlayBusy &&
-        _overlaySupported) {
-      unawaited(_loadOverlay());
+    if (state == AppLifecycleState.resumed && !_overlayBusy) {
+      if (_overlaySupported) unawaited(_loadOverlay());
+      unawaited(_syncPendingCapabilities());
     }
+  }
+
+  /// 把本机缺少的通知/悬浮能力登记为统一待处理请求；返回应用或切换开关后重新探测。
+  Future<void> _syncPendingCapabilities() async {
+    final scope = AssistantScope.maybeOf(context);
+    final service = scope?.pendingRequests;
+    final device = scope?.device;
+    if (service == null || device == null) return;
+    DeviceCapabilities capabilities;
+    try {
+      capabilities = await device.capabilities();
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    _updatePendingCapability(
+      service,
+      id: 'capability:notifications',
+      capability: 'notifications',
+      denied: capabilities.notifications == false,
+      summary: '系统通知未开启，待处理请求只能在应用内查看。',
+    );
+    if (_overlaySupported && _overlayEnabled != null) {
+      _updatePendingCapability(
+        service,
+        id: 'capability:assistant_overlay',
+        capability: 'assistant_overlay',
+        denied: _overlayEnabled == false,
+        summary: '跨应用悬浮窗未开启，应用外无法发现待处理请求。',
+      );
+    }
+  }
+
+  void _updatePendingCapability(
+    PendingRequestService service, {
+    required String id,
+    required String capability,
+    required bool denied,
+    required String summary,
+  }) {
+    if (!denied) {
+      service.removeManual(id);
+      return;
+    }
+    final state = denied ? 'denied' : 'granted';
+    service.putManual(
+      PendingRequest(
+        header: PendingRequestHeader(
+          id: id,
+          version: 'capability:$id:$state',
+          kind: PendingRequestKind.capability,
+          source: PendingRequestSource.platform,
+          status: PendingRequestStatus.pending,
+          summary: summary,
+          createdAt: DateTime.now().millisecondsSinceEpoch,
+          actions: const [
+            PendingRequestActionSpec(
+              action: PendingRequestAction.openSettings,
+              label: '打开设置',
+              requiresUi: true,
+            ),
+          ],
+        ),
+        content: CapabilityPendingContent(
+          capability: capability,
+          platformState: state,
+        ),
+      ),
+    );
   }
 
   void _fieldChanged() {
@@ -358,6 +443,8 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                   AppSectionHeader('权限与设备', subtle: true),
                   const SizedBox(height: AppMetrics.spaceSm),
                   _buildPermissionSection(),
+                  const SizedBox(height: AppMetrics.spaceMd),
+                  _buildPermissionEffect(),
                   const SizedBox(height: AppMetrics.spaceLg),
                   const AppSectionHeader('规划与授权', subtle: true),
                   const SizedBox(height: AppMetrics.spaceSm),
@@ -771,6 +858,43 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       ],
     ),
   );
+
+  /// 汇总当前权限、规划策略与授权的实际效果，避免用户误以为高权限会跳过计划审查。
+  Widget _buildPermissionEffect() {
+    final strategy = _controller.planningStrategy;
+    final authorization = _controller.planningAuthorization;
+    final authorizationText = authorization == null
+        ? '未配置规划授权'
+        : authorization.revoked
+        ? '规划授权已撤销'
+        : authorization.confirmed
+        ? '规划授权已生效'
+        : '规划授权待确认';
+    final secondary = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: context.appColors.textSecondary,
+    );
+    return AppSectionCard(
+      key: const Key('assistant-permission-effect'),
+      padding: const EdgeInsets.all(AppMetrics.spaceLg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('当前权限效果', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: AppMetrics.spaceSm),
+          Text(
+            '操作权限：${_controller.permissionMode.label} · '
+            '规划策略：${strategy.label} · $authorizationText',
+            style: secondary,
+          ),
+          const SizedBox(height: AppMetrics.spaceXs),
+          Text(
+            '规划提案（PLAN）始终需要核对后保存；即使权限为“完全”，也不会跳过计划提案审查。',
+            style: secondary,
+          ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _save(AssistantPersona? persona) async {
     FocusScope.of(context).unfocus();

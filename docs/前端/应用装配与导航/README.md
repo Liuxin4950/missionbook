@@ -26,7 +26,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| [presentation/shell/app_shell.dart](../../../missionbook-flutter/lib/presentation/shell/app_shell.dart) | `AppShell`：compact 用底部胶囊、宽屏用左侧栏，四入口 `IndexedStack` 保页；`DetailPane` 右栏栈；通知 UI 动作、悬浮球/小组件/助手路由等外部入口统一分发到页面 |
+| [presentation/shell/app_shell.dart](../../../missionbook-flutter/lib/presentation/shell/app_shell.dart) | `AppShell`：compact 用底部胶囊、宽屏用左侧栏，四入口 `IndexedStack` 保页；`DetailPane` 右栏栈；通知 UI 动作、悬浮球/小组件/助手路由等外部入口统一分发到页面；订阅 `pendingRequestOpenRequests` 按 `service.find(id)` 的 target 路由待处理请求（operation → 助手会话、proactive → 待办箱、dsh → 开发模式、capability → 设置、recovery → 助手页提示） |
 
 ### 页面分组
 
@@ -63,7 +63,8 @@ _AppServices 构造（单工作区装配，按依赖序）：
   AppDatabase → Drift 仓储 → AttachmentCoordinator/MissionService/GoalService/RecordService
   /MemoryRepository/AppUsageService/WebService/MissionSyncService
   → AssistantController(+DevelopmentModeController) → AnalysisService → ProactiveOrchestrator
-  → AssistantVoiceController → 平台: TodayWidgetBridge / AssistantWorkspaceBridge → orchestrator.start()
+  → PendingRequestService(store: DriftPendingRequestStore) ← attach 聊天/操作/主动/DSH 审批/DSH 提问五个来源适配器
+  → AssistantVoiceController → 平台: TodayWidgetBridge / AssistantWorkspaceBridge(带 pending service) → orchestrator.start()
 
 _AppHostState.build: ValueListenableBuilder(runtime) → _AppWorkspace(_AppState)
   → _AppState 首帧后 _prepareLaunch（等外观/引导加载）→ LaunchPage

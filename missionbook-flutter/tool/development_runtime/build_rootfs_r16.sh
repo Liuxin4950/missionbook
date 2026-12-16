@@ -33,9 +33,9 @@ if [ ! -f "$SRC_DIR/runtime/build-runtime.sh" ]; then
   tar -xzf "$TARBALL" -C "$SRC_DIR" --strip-components=1
 fi
 
-# Ensure @vscode/ripgrep binary is symlinked onto /usr/local/bin/rg inside rtbuild.py if not present.
+# Ensure @vscode/ripgrep binary is installed onto /usr/local/bin/rg inside rtbuild.py if not present.
 python3 - "$SRC_DIR/runtime/lib/rtbuild.py" <<'PYEOF'
-import pathlib, sys
+import os, pathlib, shutil, sys
 p = pathlib.Path(sys.argv[1])
 src = p.read_text(encoding='utf-8')
 marker = '# missionbook-rg-symlink'
@@ -48,7 +48,8 @@ if marker not in src and 'usr/local/bin/dsh' in src:
             link = root / "usr/local/bin/rg"
             link.parent.mkdir(parents=True, exist_ok=True)
             if not link.exists() and not link.is_symlink():
-                link.symlink_to(f"/opt/dsh/node_modules/@vscode/{arch_dir}/bin/rg")
+                # 直接复制二进制，避免 rootfs 解压器对绝对/上跳符号链接的目标规则差异。
+                shutil.copy2(rg_bin, link)
             break
 '''
     # Append safely right before assemble prints/writes tar if hook pattern found
@@ -69,13 +70,30 @@ export RUNTIME_OUT="$WORK_ROOT/out"
 bash "$SRC_DIR/runtime/build-runtime.sh" "${ABIS[@]}"
 
 for abi in "${ABIS[@]}"; do
-  archive="$RUNTIME_OUT/$abi/assets/runtime/rootfs-$abi.tar.gz"
+  upstream_archive="$RUNTIME_OUT/$abi/assets/runtime/rootfs-$abi.tar.gz"
   manifest_src="$RUNTIME_OUT/$abi/assets/runtime/manifest.json"
-  [ -f "$archive" ] || { echo "error: missing $archive" >&2; exit 1; }
-  cp -f "$archive" "$OUT_DIR/rootfs-$abi.tar.gz"
+  [ -f "$upstream_archive" ] || { echo "error: missing $upstream_archive" >&2; exit 1; }
 
-  # Emit MissionBook schema-1 manifest alongside upstream metadata.
-  python3 - "$archive" "$manifest_src" "$SCRIPT_DIR/launch-argv.json" "$OUT_DIR/manifest-$abi.json" "$abi" <<'PYEOF'
+  # 重打包，保证首个有效条目为 ./（toybox tar --restrict 契约）；上游归档可能缺少该条目。
+  final_archive="$OUT_DIR/rootfs-$abi.tar.gz"
+  repack_dir="$WORK_ROOT/repack-$abi"
+  rm -rf "$repack_dir"
+  mkdir -p "$repack_dir"
+  tar -xzf "$upstream_archive" -C "$repack_dir"
+  tar -czf "$final_archive" -C "$repack_dir" .
+  # 先完整写出列表文件，避免 tar 写入 head 提前关闭的管道而收到 SIGPIPE=141。
+  entry_list="$WORK_ROOT/entries-$abi.txt"
+  tar -tzf "$final_archive" > "$entry_list"
+  first_entry="$(head -n 1 "$entry_list")"
+  rm -f "$entry_list"
+  if [ "$first_entry" != "./" ]; then
+    echo "error: $final_archive 首个条目为 '$first_entry'，应为 ./" >&2
+    exit 1
+  fi
+  rm -rf "$repack_dir"
+
+  # Emit MissionBook schema-1 manifest alongside upstream metadata, based on the final archive.
+  python3 - "$final_archive" "$manifest_src" "$SCRIPT_DIR/launch-argv.json" "$OUT_DIR/manifest-$abi.json" "$abi" <<'PYEOF'
 import hashlib, json, pathlib, sys
 archive = pathlib.Path(sys.argv[1])
 up = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))

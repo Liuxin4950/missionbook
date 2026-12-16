@@ -37,6 +37,7 @@ internal class AssistantOverlayPanel(
     private val onUsageSettings: () -> Unit,
     private val onRecord: (String) -> Unit,
     private val enableIme: () -> Unit,
+    private val onOpenPendingRequest: (String) -> Unit,
     private val noticeOnly: Boolean = false,
 ) : LinearLayout(context) {
     private val heading = textView("书祺", AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
@@ -72,6 +73,7 @@ internal class AssistantOverlayPanel(
     }
     private val timeline = LinearLayout(context).apply { orientation = VERTICAL }
     private val noticeArea = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
+    private val pendingArea = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
     private val moreArea = LinearLayout(context).apply { visibility = GONE; orientation = VERTICAL }
     private val tools = LinearLayout(context).apply { orientation = HORIZONTAL }
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
@@ -118,6 +120,8 @@ internal class AssistantOverlayPanel(
     private var attachmentIds = emptyList<String>()
     private var history: List<Map<*, *>> = emptyList()
     private var operations: List<Map<*, *>> = emptyList()
+    private var pendingCount = 0
+    private var pendingRequests: List<Map<*, *>> = emptyList()
     private var partial = ""
     private var running = false
     var inConversation = false
@@ -182,6 +186,7 @@ internal class AssistantOverlayPanel(
         body.addView(tools)
         body.addView(moreArea)
         body.addView(noticeArea)
+        body.addView(pendingArea)
         body.addView(timeline)
         body.addView(hint)
         // 待发送附件属于当前草稿，不属于历史消息。放在滚动区外，
@@ -348,6 +353,8 @@ internal class AssistantOverlayPanel(
         val target = state["key"] as? String ?: return
         val generation = state["generation"] as? Int ?: return
         val revision = state["revision"] as? Int ?: return
+        // 待处理摘要独立于会话 revision：先刷新，避免角标/条目等待下一次会话快照。
+        updatePending(state["pendingCount"] as? Int ?: 0, state["pendingRequests"])
         if (generation == snapshotGeneration && revision <= snapshotRevision) return
         snapshotGeneration = generation; snapshotRevision = revision
         val draft = state["draft"] as? String ?: ""
@@ -401,6 +408,45 @@ internal class AssistantOverlayPanel(
             redrawConversation()
         }
         updateSend()
+    }
+
+    /** 桥的独立 pendingSummary 推送（面板打开时）与工作区快照共用同一份待处理渲染。 */
+    fun pendingSummary(summary: Map<*, *>) {
+        updatePending(summary["pendingCount"] as? Int ?: 0, summary["pendingRequests"])
+    }
+
+    private fun updatePending(count: Int, requests: Any?) {
+        val list = (requests as? List<*>)?.filterIsInstance<Map<*, *>>() ?: emptyList()
+        if (count == pendingCount && list == pendingRequests) return
+        pendingCount = count
+        pendingRequests = list
+        renderPending()
+    }
+
+    private fun renderPending() {
+        pendingArea.removeAllViews()
+        if (noticeOnly || pendingCount <= 0) { pendingArea.visibility = GONE; return }
+        pendingArea.addView(
+            textView(AssistantOverlayPendingRules.title(pendingCount), AssistantNativeTheme.textCaption, AssistantNativeTheme.primary).apply {
+                setTypeface(null, Typeface.BOLD)
+            },
+            LayoutParams(-1, -2),
+        )
+        AssistantOverlayPendingRules.visibleRequests(pendingRequests).forEach { (id, label) ->
+            pendingArea.addView(
+                textView(label, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
+                    minHeight = dp(40)
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = "查看待处理：$label"
+                    background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
+                    setOnClickListener { onOpenPendingRequest(id) }
+                },
+                LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) },
+            )
+        }
+        pendingArea.visibility = VISIBLE
     }
 
     fun showError(message: String) {
@@ -794,6 +840,7 @@ internal class AssistantOverlayPanel(
         if (running && partial.isNotBlank()) addMessage(partial, false)
         for (operation in operations) {
             val id = operation["id"] as? String ?: continue
+            val pendingRequestId = operation["pendingRequestId"] as? String ?: id
             val state = operation["status"]
             if (state !in setOf("waitingConfirmation", "unknown", "succeeded", "failed")) continue
             val label = operation["label"] as? String ?: "操作"
@@ -803,8 +850,13 @@ internal class AssistantOverlayPanel(
             addToTimeline(textView(listOf("$label · $status", preview, detail).filter(String::isNotBlank).joinToString("\n"), AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary))
             if (state == "waitingConfirmation") {
                 val reject = "取消" to { command("reject", mapOf("operation" to id)) }
-                if (operation["confirmable"] == true) addToTimeline(actions(reject, "确认" to { command("confirm", mapOf("operation" to id, "version" to operation["version"])) }))
-                else addToTimeline(actions(reject, "打开核对" to onOpen))
+                val confirmable = operation["confirmable"] == true
+                val reviewRequired = AssistantOverlayPendingRules.reviewRequired(state, operation["reviewRequired"])
+                val decisions = mutableListOf(reject)
+                if (confirmable) decisions.add("确认" to { command("confirm", mapOf("operation" to id, "version" to operation["version"])) })
+                if (reviewRequired) decisions.add("查看完整提案" to { onOpenPendingRequest(pendingRequestId) })
+                if (!confirmable && !reviewRequired) decisions.add("打开核对" to onOpen)
+                addToTimeline(actions(*decisions.toTypedArray()))
             } else if (state == "unknown") {
                 addToTimeline(actions("核对结果" to { command("checkOutcome", mapOf("operation" to id)) }))
             } else if (state == "succeeded") {
@@ -941,4 +993,30 @@ internal class AssistantOverlayPanel(
         inJustDecodeBounds = false
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, this)
     }
+}
+/**
+ * 悬浮待处理展示的纯规则：角标文案、摘要裁剪与“查看完整提案”的显示条件。
+ * 不依赖 Android View，供面板、服务角标与 JVM 回归共用。
+ */
+internal object AssistantOverlayPendingRules {
+    const val MAX_VISIBLE = 8
+
+    fun badgeLabel(count: Int): String? = when {
+        count <= 0 -> null
+        count > 9 -> "9+"
+        else -> count.toString()
+    }
+
+    fun title(count: Int): String = "待处理 $count"
+
+    fun visibleRequests(requests: List<Map<*, *>>): List<Pair<String, String>> = requests
+        .mapNotNull { item ->
+            val id = (item["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val summary = (item["summary"] as? String)?.trim().orEmpty()
+            id to summary.ifEmpty { "待处理请求" }
+        }
+        .take(MAX_VISIBLE)
+
+    fun reviewRequired(status: Any?, reviewRequired: Any?): Boolean =
+        status == "waitingConfirmation" && reviewRequired == true
 }

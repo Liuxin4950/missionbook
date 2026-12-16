@@ -4,7 +4,7 @@
 
 ## 工程与工具链
 
-- 工程目录：`missionbook-flutter/`，版本 `0.2.33+2035`（`pubspec.yaml`）。
+- 工程目录：`missionbook-flutter/`，版本 `0.2.34+2036`（`pubspec.yaml`）。
 - Flutter `>=3.44.0`、Dart `>=3.12.0`（`pubspec.lock` 的 `sdks`）。
 - Android Gradle Plugin `9.1.1`、Kotlin `2.3.21`（`android/settings.gradle.kts`）；Java `17`（`compileOptions` / `jvmTarget`）。
 - `compileSdk`、`minSdk` 跟随 Flutter（`flutter.compileSdkVersion` / `flutter.minSdkVersion`）；`targetSdk = 28`，`applicationId` 与 `namespace` 均为 `chat.liuxin.mission_book`（`android/app/build.gradle.kts`）。
@@ -44,6 +44,14 @@ release {
 ```
 
 工程内**没有** `key.properties`，也没有自定义正式 `signingConfigs` 块。因此 release APK 实际使用 debug 签名，只能作为本地预览包，**不代表正式发布签名已配置**。需要正式发布时，新增 `signingConfigs { create("release") { ... storeFile / storePassword / keyAlias / keyPassword } }` 并把 `release.signingConfig` 指向它；同时 `manifestPlaceholders["xiaomiBuildTypeDebug"]` 应改为 `false`（当前默认 `true`）。
+
+## 内置 rootfs 归档
+
+`tool/development_runtime/build_rootfs_r16.sh` 在上游镜像生成后重打包：`tar -xzf` 解到临时目录，再 `tar -czf <final> -C <tmp> .`，保证归档首条目为 `./`，否则与 Android `toybox --restrict` 不兼容；随后 `cp` 与 manifest 生成均基于最终归档。
+
+- 运行时安装前跑 `/system/bin/toybox tar -tvzf <archive>` 预检（15 秒超时），由 `DevelopmentArchivePolicy` 校验首条目为 `./`、拒绝条目绝对路径与 `..` 逃逸、校验符号/硬链接目标；guest root 内绝对符号链接仅在其目标确实是归档内条目时接受，越界目标拒绝；不通过抛 `运行环境归档不兼容：<reason>`。
+- `rg` 通过构建钩子直接复制到 `/usr/local/bin/rg`，不再生成绝对或上跳符号链接；首条目检查先完整写出 `tar -tzf` 列表再读取，避免 `pipefail` 下 `head` 触发 SIGPIPE 141。
+- 解压命令等待上限 10 分钟，超时 `destroyForcibly` 并清理 staging；非安装状态恢复只在未安装且无活动解压时进行，空间估算计入旧 rootfs 实际占用与新解压峰值，失败保留 `.part` 与旧 rootfs。
 
 ## 常见注意点
 

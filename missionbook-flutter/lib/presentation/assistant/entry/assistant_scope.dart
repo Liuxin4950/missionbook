@@ -10,6 +10,7 @@ import '../../../domain/entities/interaction_entities.dart';
 import '../../../domain/rules/interaction_rules.dart';
 import '../../../application/assistant/assistant_planning_scope.dart';
 import '../../../application/assistant/development_mode_controller.dart';
+import '../../../application/assistant/pending_request_service.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
@@ -32,6 +33,7 @@ class AssistantScope extends InheritedWidget {
     this.backup,
     this.device,
     this.createVoiceTest,
+    this.pendingRequests,
     required super.child,
   });
 
@@ -44,6 +46,9 @@ class AssistantScope extends InheritedWidget {
   final BackupExporter? backup;
   final AppDevice? device;
   final AssistantVoiceController Function()? createVoiceTest;
+
+  /// 统一待处理请求服务；旧测试不装配时保持原有页面行为。
+  final PendingRequestService? pendingRequests;
 
   static AssistantScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AssistantScope>();
@@ -64,6 +69,7 @@ class AssistantScope extends InheritedWidget {
       backup != oldWidget.backup ||
       device != oldWidget.device ||
       createVoiceTest != oldWidget.createVoiceTest ||
+      pendingRequests != oldWidget.pendingRequests ||
       missions != oldWidget.missions ||
       goals != oldWidget.goals;
 }

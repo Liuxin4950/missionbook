@@ -44,6 +44,16 @@ String chooseInitialPermissionPreset({
       '';
 }
 
+/// DSH 审批/提问提交结果，用于把失败、重复、无会话与成功区分开。
+enum DshRespondStatus { submitted, duplicate, noSession, failed }
+
+final class DshRespondResult {
+  const DshRespondResult(this.status, {this.message});
+  final DshRespondStatus status;
+  final String? message;
+  bool get isSuccess => status == DshRespondStatus.submitted;
+}
+
 class DevelopmentModeController extends ChangeNotifier {
   DevelopmentModeController({
     LocalDevelopmentRuntime? runtime,
@@ -1795,42 +1805,79 @@ class DevelopmentModeController extends ChangeNotifier {
     }
   }
 
-  Future<void> answerApproval(
+  /// 提交审批决定；返回可区分的结果，失败时保留可读文案。
+  Future<DshRespondResult> submitApproval(
     ApprovalRequest request,
     ApprovalDecision decision,
-  ) => _respond(
+  ) => _submitRespond(
     _sess.answeringApprovals,
     request.eventId,
     (client) => client.respondApproval(request, decision),
   );
 
-  Future<void> answerQuestion(
+  Future<DshRespondResult> submitQuestionAnswer(
     UserQuestionRequest request,
     List<QuestionAnswer> answers,
-  ) => _respond(
+  ) => _submitRespond(
     _sess.answeringQuestions,
     request.eventId,
     (client) => client.answerQuestion(request, answers),
   );
 
-  Future<void> rejectQuestion(UserQuestionRequest request) => _respond(
+  Future<DshRespondResult> submitQuestionRejection(
+    UserQuestionRequest request,
+  ) => _submitRespond(
     _sess.answeringQuestions,
     request.eventId,
     (client) => client.rejectQuestion(request),
   );
 
-  Future<void> _respond(
+  // 旧回调保留为兼容包装，忽略结构化结果。
+  Future<void> answerApproval(
+    ApprovalRequest request,
+    ApprovalDecision decision,
+  ) async {
+    await submitApproval(request, decision);
+  }
+
+  Future<void> answerQuestion(
+    UserQuestionRequest request,
+    List<QuestionAnswer> answers,
+  ) async {
+    await submitQuestionAnswer(request, answers);
+  }
+
+  Future<void> rejectQuestion(UserQuestionRequest request) async {
+    await submitQuestionRejection(request);
+  }
+
+  Future<DshRespondResult> _submitRespond(
     Set<String> pending,
     String eventId,
     Future<void> Function(DshClient) action,
   ) async {
     final session = _activeSession;
-    if (session == null || !pending.add(eventId)) return;
+    if (session == null) {
+      return const DshRespondResult(
+        DshRespondStatus.noSession,
+        message: '本地开发会话尚未连接。',
+      );
+    }
+    // 同一 eventId 只允许单飞提交，避免重复回传。
+    if (!pending.add(eventId)) {
+      return const DshRespondResult(
+        DshRespondStatus.duplicate,
+        message: '该请求已提交，请等待处理结果。',
+      );
+    }
     _notify();
     try {
       await action(session.$1);
+      return const DshRespondResult(DshRespondStatus.submitted);
     } catch (error) {
-      if (session == _activeSession) _conn.error = describeError(error);
+      final message = describeError(error);
+      if (session == _activeSession) _conn.error = message;
+      return DshRespondResult(DshRespondStatus.failed, message: message);
     } finally {
       if (session == _activeSession) {
         pending.remove(eventId);

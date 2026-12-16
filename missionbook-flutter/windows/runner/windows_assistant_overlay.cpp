@@ -480,7 +480,8 @@ class WindowsAssistantOverlay::Host {
         name == "openNotice" || name == "dismissNotice" || name == "returnToTask" ||
         name == "helpStuck" || name == "applyProactivePlan" ||
         name == "undoProactivePlan" || name == "replyProactive" ||
-        name == "openProactive" || name == "dismissProactive";
+        name == "openProactive" || name == "dismissProactive" ||
+        name == "answerProactive" || name == "openPendingRequest";
   }
 
   void Mode(const std::string& next, bool focus = false) {

@@ -133,6 +133,17 @@ class _AppServices {
       onPublished: (work) =>
           unawaited(_proactiveOrchestrator.onAnalysisPublished(work)),
     );
+    // 统一待处理请求：五个来源适配器共享同一控制器实例；持久化只存头部快照，
+    // 启动时先恢复，实时来源出现同 id/version 时以实时请求为准。
+    _pendingRequests = PendingRequestService(
+      store: DriftPendingRequestStore(_database),
+    )
+      ..attach(AssistantQuestionPendingAdapter(_assistant))
+      ..attach(AssistantOperationPendingAdapter(_assistant))
+      ..attach(ProactivePendingAdapter(_assistant))
+      ..attach(DevelopmentApprovalPendingAdapter(_development))
+      ..attach(DevelopmentQuestionPendingAdapter(_development));
+    unawaited(_pendingRequests.start());
     final planningProfile = UserPlanningProfileBuilder(
       missions: _missionService,
       memory: MemoryContextAssembler(
@@ -169,12 +180,16 @@ class _AppServices {
         _assistant,
         speech: speech,
         supervision: AssistantSupervision(_assistant, _missionService),
+        pendingRequests: _pendingRequests,
+        onOpenPendingRequest: requestPendingRequestOpen,
       )..install();
     } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
       _overlay = AssistantWorkspaceBridge(
         _assistant,
         desktopVoice: _assistantVoice,
         supervision: AssistantSupervision(_assistant, _missionService),
+        pendingRequests: _pendingRequests,
+        onOpenPendingRequest: requestPendingRequestOpen,
       )..install();
     }
     // 工作区就绪后启动主动编排：先恢复遗留 generating，再开始消费。
@@ -212,6 +227,33 @@ class _AppServices {
     yield* _proactiveOpen.stream;
   }
 
+  /// 待处理请求打开请求：菜单/悬浮/通知先入缓冲，外壳订阅后按顺序重放。
+  Stream<String> get pendingRequestOpenRequests async* {
+    if (_pendingPendingRequestIds.isNotEmpty) {
+      final pending = List<String>.of(_pendingPendingRequestIds);
+      _pendingPendingRequestIds.clear();
+      for (final id in pending) {
+        yield id;
+      }
+    }
+    yield* _pendingRequestOpen.stream;
+  }
+
+  void requestPendingRequestOpen(String requestId) {
+    final id = requestId.trim();
+    if (id.isEmpty) return;
+    if (_pendingRequestOpen.hasListener) {
+      _pendingRequestOpen.add(id);
+      return;
+    }
+    // 无订阅者时最多缓冲 32 条并去重，避免冷启动期间堆积过期入口。
+    if (_pendingPendingRequestIds.contains(id)) return;
+    if (_pendingPendingRequestIds.length >= _pendingRequestOpenBufferLimit) {
+      _pendingPendingRequestIds.removeAt(0);
+    }
+    _pendingPendingRequestIds.add(id);
+  }
+
   bool get appForeground => _appForeground;
 
   void setAppForeground(bool value) => _appForeground = value;
@@ -239,6 +281,11 @@ class _AppServices {
   }
 
   late final ProactiveOrchestrator _proactiveOrchestrator;
+  late final PendingRequestService _pendingRequests;
+  PendingRequestService get pendingRequests => _pendingRequests;
+  final _pendingRequestOpen = StreamController<String>.broadcast(sync: true);
+  final _pendingPendingRequestIds = <String>[];
+  static const _pendingRequestOpenBufferLimit = 32;
   late final DevelopmentModeController _development;
   late final AnalysisService _analysis;
   late final AssistantVoiceController _assistantVoice;
@@ -265,6 +312,9 @@ class _AppServices {
         (name: 'mission sync', close: () async => _missionSync?.close()),
         (name: 'today widget', close: () async => _todayWidget?.close()),
         (name: 'voice', close: _assistantVoice.close),
+        // 待处理请求读取聊天/开发控制器，须在它们释放前停用。
+        (name: 'pending requests', close: () async => _pendingRequests.dispose()),
+        (name: 'pending request open', close: _pendingRequestOpen.close),
         // 主动编排先停止写入，再释放它依赖的任务/目标订阅与数据库。
         (name: 'proactive orchestrator', close: _proactiveOrchestrator.dispose),
         (name: 'proactive inbox', close: _proactiveInboxStore.close),

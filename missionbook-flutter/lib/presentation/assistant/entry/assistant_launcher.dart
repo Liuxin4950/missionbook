@@ -14,9 +14,13 @@ import '../../../application/assistant/assistant_planning_scope.dart';
 import '../../../application/assistant/assistant_media.dart';
 import '../shared/assistant_turn_content.dart';
 import '../shared/assistant_display_widgets.dart';
+import '../shared/pending_request_center.dart';
 import 'assistant_scope.dart';
 import '../settings/assistant_speech_settings_page.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../application/assistant/pending_request_service.dart';
+import '../../../domain/entities/pending_request.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/detail_pane.dart';
 
 class AssistantEntryScope extends InheritedWidget {
@@ -650,6 +654,18 @@ class AssistantLauncherState extends State<AssistantLauncher>
                             right: 0,
                             child: _ProactiveHintBadge(count: count),
                           ),
+                        if (scope.pendingRequests != null)
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            child: PendingRequestBadge(
+                              service: scope.pendingRequests!,
+                              onTap: () => _openPendingSheet(
+                                context,
+                                scope.pendingRequests!,
+                              ),
+                            ),
+                          ),
                       ],
                     );
                   },
@@ -703,6 +719,97 @@ class AssistantLauncherState extends State<AssistantLauncher>
         ),
       ),
     );
+  }
+
+  void _openPendingSheet(
+    BuildContext context,
+    PendingRequestService service,
+  ) {
+    showAdaptiveSheet<void>(
+      context: context,
+      builder: (_) => PendingRequestSheet(
+        service: service,
+        onOpen: (request) => unawaited(_openPendingTarget(context, request)),
+        onAct: (request, spec) =>
+            _actPendingRequest(context, service, request, spec),
+      ),
+    );
+  }
+
+  /// 统一待处理动作分发：交给服务执行并回显来源提示。
+  Future<void> _actPendingRequest(
+    BuildContext context,
+    PendingRequestService service,
+    PendingRequestSummary request,
+    PendingRequestActionSpec spec,
+  ) async {
+    if (spec.requiresUi) {
+      await _openPendingTarget(context, request);
+      return;
+    }
+    try {
+      final result = await service.act(
+        request.id,
+        request.version,
+        spec.action,
+        actionId: spec.identity,
+        input: spec.optionId == null ? null : {'optionId': spec.optionId},
+      );
+      if (!context.mounted) {
+        return;
+      }
+      if (result.status == PendingRequestActionResultStatus.opened) {
+        await _openPendingTarget(context, request);
+        return;
+      }
+      final message = result.message;
+      if (message != null && message.isNotEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(userErrorMessage(error, fallback: '待处理操作未完成，请重试')),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openPendingTarget(
+    BuildContext context,
+    PendingRequestSummary request,
+  ) async {
+    final scope = AssistantScope.maybeOf(context);
+    final target = request.target;
+    if (request.kind == PendingRequestKind.capability) {
+      await scope?.device?.openSettings(exactAlarms: false);
+      return;
+    }
+    if (target?.operationId != null && target!.operationId!.isNotEmpty) {
+      if (!context.mounted) return;
+      await showAssistantConversation(
+        context,
+        initialOperationCallId: target.operationId,
+      );
+      return;
+    }
+    if (request.kind == PendingRequestKind.dshApproval ||
+        request.kind == PendingRequestKind.dshQuestion) {
+      final sessionId = target?.developmentSessionId;
+      if (sessionId != null && sessionId.isNotEmpty) {
+        await scope?.development.openSession(sessionId);
+      }
+      if (!context.mounted) return;
+      await showAssistantConversation(context);
+      return;
+    }
+    if (!context.mounted) return;
+    await showAssistantConversation(context);
   }
 
   Widget _animatedModeBubble(int index, Rect target, Rect anchor) {
