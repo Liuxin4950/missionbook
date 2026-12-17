@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../widgets/detail_pane.dart';
 import '../../widgets/app_sheets.dart';
+import '../../widgets/app_chrome.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import 'mission_display_widgets.dart';
@@ -75,6 +76,7 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
       final closed = openDetailPane<void>(
         context,
         label: '任务执行',
+        maxWidth: AppLayout.formMaxWidth,
         builder: (_) => MissionExecutionPage(
           detail: latest,
           service: widget.service,
@@ -151,82 +153,79 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
       if (active == null || active.isEmpty) return const SizedBox.shrink();
       final detail = active.first;
       final compact = AppLayout.windowClassOf(context) == WindowClass.compact;
+      final row = Row(
+        children: [
+          MissionPhaseIcon(phase: detail.phase),
+          const SizedBox(width: AppMetrics.spaceMd),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  detail.mission.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                MissionLiveStatus(
+                  detail: detail,
+                  clock: widget.clock,
+                  maxLines: 1,
+                ),
+              ],
+            ),
+          ),
+          if (active.length > 1)
+            IconButton(
+              key: const Key('active-missions-picker'),
+              tooltip: '其他暂停任务 · ${active.length - 1}',
+              onPressed: () => _choose(active),
+              icon: Badge(
+                label: Text('${active.length}'),
+                child: const Icon(Icons.list_rounded),
+              ),
+            )
+          else
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
+              child: Icon(Icons.chevron_right),
+            ),
+        ],
+      );
+      final margin = AppLayout.horizontalPadding(context);
+      // 沿用全局白色表面（AppSectionCard：卡片底色 + radiusXl 圆角）；
+      // 整张卡片是一块交互表面，悬停/点击反馈由卡片自身圆角裁剪。
       return SafeArea(
         key: const Key('active-missions-bar'),
         top: false,
         bottom: !compact,
-        minimum: const EdgeInsets.fromLTRB(
-          AppMetrics.spaceLg,
+        minimum: EdgeInsets.fromLTRB(
+          margin,
           AppMetrics.spaceSm,
-          AppMetrics.spaceLg,
+          margin,
           AppMetrics.spaceSm,
         ),
         child: Center(
           heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: AppLayout.maxPageWidth),
-            // 常驻在页面底部，不再套独立面板；点击反馈由透明 Material 承担。
-            child: Material(
-              type: MaterialType.transparency,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      key: const Key('active-mission'),
-                      onTap: () => _open(detail),
-                      borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceMd,
-                          vertical: AppMetrics.spaceSm,
-                        ),
-                        child: Row(
-                          children: [
-                            MissionPhaseIcon(phase: detail.phase),
-                            const SizedBox(width: AppMetrics.spaceMd),
-                            Expanded(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    detail.mission.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleSmall
-                                        ?.copyWith(fontWeight: FontWeight.w600),
-                                  ),
-                                  MissionLiveStatus(
-                                    detail: detail,
-                                    clock: widget.clock,
-                                    maxLines: 1,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+            child: AppSectionCard(
+              padding: EdgeInsets.zero,
+              child: InkWell(
+                key: const Key('active-mission'),
+                onTap: () => _open(detail),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppMetrics.spaceLg + AppMetrics.spaceMd,
+                    AppMetrics.spaceLg,
+                    AppMetrics.spaceLg,
+                    AppMetrics.spaceLg,
                   ),
-                  if (active.length > 1)
-                    IconButton(
-                      key: const Key('active-missions-picker'),
-                      tooltip: '其他暂停任务 · ${active.length - 1}',
-                      onPressed: () => _choose(active),
-                      icon: Badge(
-                        label: Text('${active.length}'),
-                        child: const Icon(Icons.list_rounded),
-                      ),
-                    )
-                  else
-                    const Padding(
-                      padding: EdgeInsets.only(right: AppMetrics.spaceMd),
-                      child: Icon(Icons.chevron_right),
-                    ),
-                ],
+                  child: row,
+                ),
               ),
             ),
           ),

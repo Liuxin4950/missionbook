@@ -372,9 +372,18 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   }
 
   // 没有变更通知时返回仍需核对后台写入，已由服务刷新过的页面避免再读一次。
-  Future<void> _openPane(String label, WidgetBuilder builder) async {
+  Future<void> _openPane(
+    String label,
+    WidgetBuilder builder, {
+    double? maxWidth,
+  }) async {
     final request = _loadRequest;
-    await openDetailPane<void>(context, label: label, builder: builder);
+    await openDetailPane<void>(
+      context,
+      label: label,
+      builder: builder,
+      maxWidth: maxWidth,
+    );
     if (mounted && widget.active && request == _loadRequest) {
       await _loadMissions();
     }
@@ -416,6 +425,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                     missionId: missionId,
                     missionService: widget.missionService,
                   ),
+            maxWidth: AppLayout.formMaxWidth,
           );
         } catch (error, stack) {
           debugPrint('任务打开失败：${error.runtimeType}\n$stack');
@@ -484,6 +494,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
             detail: detail,
             service: widget.missionService,
           ),
+          maxWidth: AppLayout.formMaxWidth,
         );
       });
 
@@ -593,9 +604,8 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                           onOpenAssistant:
                               AssistantScope.maybeOf(context) == null
                               ? null
-                              : (detail) => unawaited(
-                                  _openReplanWithAssistant(detail),
-                                ),
+                              : (detail) =>
+                                    unawaited(_openReplanWithAssistant(detail)),
                         ),
                       ],
                       const SizedBox(height: AppMetrics.spaceMd),

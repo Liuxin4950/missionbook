@@ -44,6 +44,9 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
   bool _showTimeline = true;
   late TimetableDay _layout;
 
+  /// 高度被压缩后仍要放得下一行「标题 · 时间」，短时段据此绘制。
+  static const _minSlotHeight = 20.0;
+
   Future<void> _showConflicts([TimetableSlot? selected]) =>
       showTimetableConflicts(
         context,
@@ -56,14 +59,6 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final now = timetableNow(widget.clock());
-    _layout = TimetableDay.fromScheduled(
-      widget.records,
-      widget.day,
-      now: now,
-      minimumDisplayMinutes: 26 / widget.pixelsPerMinute,
-    );
-    final slots = _layout.slots;
-    final compact = !_showTimeline;
     final sameDay = DateUtils.isSameDay(now, widget.day);
     final nowMinute = sameDay ? now.hour * 60.0 + now.minute : null;
     final scale = math.max(
@@ -71,7 +66,14 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
       MediaQuery.textScalerOf(context).scale(14) / 14,
     );
 
-    final window = timetableWindow(slots, nowMinute: nowMinute);
+    // 窗口只依赖真实起止时刻，先按真实时段排一次即可确定可用高度。
+    final probe = TimetableDay.fromScheduled(
+      widget.records,
+      widget.day,
+      now: now,
+      minimumDisplayMinutes: 0,
+    );
+    final window = timetableWindow(probe.slots, nowMinute: nowMinute);
     final start = window.start;
     final end = window.end;
     final chartBudget =
@@ -83,6 +85,16 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
       widget.pixelsPerMinute * scale,
       chartBudget / (end - start),
     );
+    // 压缩后的密度仍要保证一行文字：短时段按最小显示高度绘制，并参与并排分配。
+    final minimumDisplayMinutes = _minSlotHeight * scale / pixelsPerMinute;
+    _layout = TimetableDay.fromScheduled(
+      widget.records,
+      widget.day,
+      now: now,
+      minimumDisplayMinutes: minimumDisplayMinutes,
+    );
+    final slots = _layout.slots;
+    final compact = !_showTimeline;
     final tickStep = math.max(
       60,
       ((32 * scale / pixelsPerMinute) / 60).ceil() * 60,
@@ -191,7 +203,15 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                     constraints.maxWidth,
                     gutter + columns * 112 * scale + 12,
                   );
-                  final height = (end - start) * pixelsPerMinute;
+                  // 末尾短时段的显示高度可能超出窗口，图表高度一并留出。
+                  final displayEnd = slots.fold<double>(
+                    end,
+                    (value, slot) => math.max(
+                      value,
+                      slot.displayEnd(minimumDisplayMinutes),
+                    ),
+                  );
+                  final height = (displayEnd - start) * pixelsPerMinute;
                   final chartWidth = width - gutter - 12;
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -287,14 +307,15 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                                       gutter +
                                       chartWidth * slot.column / slot.columns,
                                   width: chartWidth / slot.columns - 4,
-                                  height: math.max(
-                                    2,
-                                    (slot.end - slot.start) * pixelsPerMinute,
+                                  height: _slotHeight(
+                                    slot,
+                                    pixelsPerMinute,
+                                    scale,
                                   ),
                                   child: _slot(
                                     context,
                                     slot,
-                                    pixelsPerMinute,
+                                    _slotHeight(slot, pixelsPerMinute, scale),
                                     scale,
                                   ),
                                 ),
@@ -413,16 +434,22 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
     ),
   );
 
+  /// 短时段也按最小显示高度绘制，保证压缩后的图表仍能显示一行文字。
+  double _slotHeight(TimetableSlot slot, double pixelsPerMinute, double scale) =>
+      math.max(
+        _minSlotHeight * scale,
+        (slot.end - slot.start) * pixelsPerMinute,
+      );
+
   Widget _slot(
     BuildContext context,
     TimetableSlot slot,
-    double pixelsPerMinute,
+    double height,
     double scale,
   ) {
     final theme = Theme.of(context);
     final phase = slot.detail.phase;
     final hasConflict = slot.conflicts.isNotEmpty;
-    final minutes = slot.end - slot.start;
     // 实际区间槽位没有固定开始时刻（自选任务），不能按计划时刻判断“时段已过”。
     final fixedStart = slot.detail.schedule.fixedStartAt;
     final endAt = fixedStart?.add(
@@ -481,7 +508,7 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                         : context.appColors.primary,
                   ),
                 ),
-                if (minutes * pixelsPerMinute >= 48 * scale)
+                if (height >= 48 * scale)
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppMetrics.spaceSm,
@@ -511,7 +538,7 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall,
                         ),
-                        if (minutes * pixelsPerMinute >= 68 * scale) ...[
+                        if (height >= 68 * scale) ...[
                           const SizedBox(height: 2),
                           Text(
                             status,
@@ -520,8 +547,7 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                             style: theme.textTheme.bodySmall,
                           ),
                         ],
-                        if (hasConflict &&
-                            minutes * pixelsPerMinute >= 100 * scale)
+                        if (hasConflict && height >= 100 * scale)
                           InkWell(
                             onTap: () => _showConflicts(slot),
                             child: Padding(
@@ -541,7 +567,7 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                       ],
                     ),
                   )
-                else if (minutes * pixelsPerMinute >= 16 * scale)
+                else if (height >= 16 * scale)
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppMetrics.spaceSm,

@@ -259,6 +259,52 @@ final class PendingRequestSummary {
   final List<PendingRequestActionSpec> actions;
   final PendingRequestTarget? target;
 
+  static PendingRequestSummary? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final id = value['id'];
+    final version = value['version'];
+    final rawKind = value['kind'];
+    final rawSource = value['source'];
+    final rawStatus = value['status'];
+    final summary = value['summary'];
+    if (id is! String ||
+        id.isEmpty ||
+        version is! String ||
+        version.isEmpty ||
+        rawKind is! String ||
+        rawSource is! String ||
+        rawStatus is! String ||
+        summary is! String) {
+      return null;
+    }
+    final kind = PendingRequestKind.values.asNameMap()[rawKind];
+    final source = PendingRequestSource.values.asNameMap()[rawSource];
+    final status = PendingRequestStatus.values.asNameMap()[rawStatus];
+    if (kind == null || source == null || status == null) return null;
+    final rawActions = value['actions'];
+    final actions = <PendingRequestActionSpec>[];
+    if (rawActions is List) {
+      for (final raw in rawActions) {
+        final action = PendingRequestActionSpec.fromJson(raw);
+        if (action != null) actions.add(action);
+      }
+    }
+    return PendingRequestSummary(
+      id: id,
+      version: version,
+      kind: kind,
+      source: source,
+      status: status,
+      summary: summary,
+      createdAt: _intField(value['createdAt']) ?? 0,
+      actions: actions,
+      blockingReason: _stringField(value['blockingReason']),
+      expiresAt: _intField(value['expiresAt']),
+      target: PendingRequestTarget.fromJson(value['target']),
+      dedupeKey: _stringField(value['dedupeKey']),
+    );
+  }
+
   Map<String, Object?> toJson() => {
     'id': id,
     'version': version,
@@ -281,7 +327,10 @@ sealed class PendingRequestContent {
 }
 
 final class QuestionPendingContent extends PendingRequestContent {
-  const QuestionPendingContent({required this.request, this.fromProactive = false});
+  const QuestionPendingContent({
+    required this.request,
+    this.fromProactive = false,
+  });
 
   final InteractionRequest request;
   final bool fromProactive;
@@ -323,27 +372,39 @@ final class ProactivePendingContent extends PendingRequestContent {
 }
 
 final class DshApprovalPendingContent extends PendingRequestContent {
-  const DshApprovalPendingContent({required this.request, required this.sessionId});
+  const DshApprovalPendingContent({
+    required this.request,
+    required this.sessionId,
+  });
 
   final ApprovalRequest request;
   final String sessionId;
 }
 
 final class DshQuestionPendingContent extends PendingRequestContent {
-  const DshQuestionPendingContent({required this.request, required this.sessionId});
+  const DshQuestionPendingContent({
+    required this.request,
+    required this.sessionId,
+  });
 
   final UserQuestionRequest request;
   final String sessionId;
 }
 
 final class CapabilityPendingContent extends PendingRequestContent {
-  const CapabilityPendingContent({required this.capability, required this.platformState});
+  const CapabilityPendingContent({
+    required this.capability,
+    required this.platformState,
+  });
 
   final String capability, platformState;
 }
 
 final class RecoveryPendingContent extends PendingRequestContent {
-  const RecoveryPendingContent({required this.failureCode, required this.message});
+  const RecoveryPendingContent({
+    required this.failureCode,
+    required this.message,
+  });
 
   final String failureCode, message;
 }
@@ -355,8 +416,13 @@ final class PendingRequest {
   final PendingRequestHeader header;
   final PendingRequestContent content;
 
-  PendingRequest copyWith({PendingRequestHeader? header, PendingRequestContent? content}) =>
-      PendingRequest(header: header ?? this.header, content: content ?? this.content);
+  PendingRequest copyWith({
+    PendingRequestHeader? header,
+    PendingRequestContent? content,
+  }) => PendingRequest(
+    header: header ?? this.header,
+    content: content ?? this.content,
+  );
 }
 
 /// 持久化头部投影；不含问题正文、附件或工具参数。
@@ -463,8 +529,9 @@ abstract interface class PendingRequestStore {
 
 /// 内存存储；用于测试与无持久化场景。
 final class MemoryPendingRequestStore implements PendingRequestStore {
-  MemoryPendingRequestStore([Iterable<PendingRequestSnapshot> initial = const []])
-    : _snapshots = [...initial];
+  MemoryPendingRequestStore([
+    Iterable<PendingRequestSnapshot> initial = const [],
+  ]) : _snapshots = [...initial];
 
   List<PendingRequestSnapshot> _snapshots;
 

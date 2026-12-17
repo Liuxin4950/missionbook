@@ -163,6 +163,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
       await openDetailPane<void>(
         context,
         label: executing ? '任务执行' : '任务详情',
+        maxWidth: AppLayout.formMaxWidth,
         builder: (_) => executing
             ? MissionExecutionPage(
                 detail: detail,

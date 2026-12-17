@@ -380,7 +380,7 @@ class AnalysisService {
         } catch (error, stack) {
           // 不把供应商响应或凭据写入错误字段。
           debugPrint('分析请求失败 [${job.scope.name}]：${error.runtimeType}\n$stack');
-          await store.fail(job, '分析请求失败，请检查网络或模型配置后重试');
+          await store.fail(job, '网络或模型配置异常');
         }
         if (!_changes.isClosed) _changes.add(null);
       }

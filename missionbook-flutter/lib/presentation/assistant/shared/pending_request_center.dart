@@ -21,7 +21,7 @@ String _kindLabel(PendingRequestKind kind) => switch (kind) {
   PendingRequestKind.proactive => '主动建议',
   PendingRequestKind.dshApproval => '开发审批',
   PendingRequestKind.dshQuestion => '开发提问',
-  PendingRequestKind.capability => '缺少能力',
+  PendingRequestKind.capability => '需要权限',
   PendingRequestKind.recovery => '待恢复',
 };
 
@@ -101,55 +101,40 @@ class PendingRequestStrip extends StatelessWidget {
           return const SizedBox.shrink();
         }
         final latest = summaries.first;
-        final actions = latest.actions.where((a) => a.enabled).toList();
-        return Container(
-          margin: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppMetrics.spaceMd,
-            vertical: AppMetrics.spaceSm,
-          ),
-          decoration: BoxDecoration(
-            color: context.appColors.surfaceMuted,
-            borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-          ),
-          child: Row(
+        return Padding(
+          padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(
-                Icons.notifications_active_outlined,
-                size: AppMetrics.iconMd,
-                color: context.appColors.warning,
-              ),
-              const SizedBox(width: AppMetrics.spaceSm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.spaceXs,
+                ),
+                child: Row(
                   children: [
-                    Text(
-                      '待处理 ${summaries.length} 项',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: context.appColors.textSecondary,
+                    Icon(
+                      Icons.notifications_active_outlined,
+                      size: AppMetrics.iconMd,
+                      color: context.appColors.warning,
+                    ),
+                    const SizedBox(width: AppMetrics.spaceSm),
+                    Expanded(
+                      child: Text(
+                        '待处理 ${summaries.length} 项',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(color: context.appColors.textSecondary),
                       ),
                     ),
-                    const SizedBox(height: AppMetrics.radiusXxs),
-                    Text(
-                      latest.summary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: context.appColors.textPrimary,
-                      ),
-                    ),
+                    TextButton(onPressed: onOpen, child: const Text('查看')),
                   ],
                 ),
               ),
-              const SizedBox(width: AppMetrics.spaceSm),
-              for (final spec in actions.take(1))
-                TextButton(
-                  onPressed: () => unawaited(onAct(latest, spec)),
-                  child: Text(spec.label),
-                ),
-              TextButton(onPressed: onOpen, child: const Text('查看')),
+              PendingRequestActionCard(
+                summary: latest,
+                compact: true,
+                onOpen: onOpen,
+                onAct: onAct,
+              ),
             ],
           ),
         );
@@ -231,12 +216,11 @@ class PendingRequestSheet extends StatelessWidget {
                       itemCount: summaries.length,
                       separatorBuilder: (_, _) =>
                           const SizedBox(height: AppMetrics.spaceSm),
-                      itemBuilder: (context, index) =>
-                          _PendingRequestTile(
-                            summary: summaries[index],
-                            onOpen: onOpen,
-                            onAct: onAct,
-                          ),
+                      itemBuilder: (context, index) => _PendingRequestTile(
+                        summary: summaries[index],
+                        onOpen: onOpen,
+                        onAct: onAct,
+                      ),
                     ),
                   ),
               ],
@@ -244,6 +228,154 @@ class PendingRequestSheet extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// 共用待处理卡片：聊天摘要、审查列表和 Windows 悬浮提示保持同一动作顺序与文案。
+class PendingRequestActionCard extends StatelessWidget {
+  const PendingRequestActionCard({
+    super.key,
+    required this.summary,
+    required this.onOpen,
+    required this.onAct,
+    this.compact = false,
+  });
+
+  final PendingRequestSummary summary;
+  final VoidCallback onOpen;
+  final PendingRequestActCallback onAct;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final canAct = summary.status == PendingRequestStatus.pending;
+    final status = switch (summary.status) {
+      PendingRequestStatus.pending => '待处理',
+      PendingRequestStatus.submitting => '正在提交',
+      PendingRequestStatus.executing => '正在执行',
+      PendingRequestStatus.succeeded => '已完成',
+      PendingRequestStatus.failed => '未完成',
+      PendingRequestStatus.cancelled => '已取消',
+      PendingRequestStatus.stale => '已更新',
+      PendingRequestStatus.unknown => '待核对',
+    };
+    final actions = summary.actions;
+    return Material(
+      color: context.appColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        side: BorderSide(color: context.appColors.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: EdgeInsets.all(
+            compact ? AppMetrics.spaceSm : AppMetrics.spaceMd,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppMetrics.spaceSm,
+                      vertical: AppMetrics.radiusXxs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.appColors.primarySoft,
+                      borderRadius: BorderRadius.circular(
+                        AppMetrics.radiusPill,
+                      ),
+                    ),
+                    child: Text(
+                      _kindLabel(summary.kind),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: context.appColors.primary,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    status,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: summary.status == PendingRequestStatus.failed
+                          ? context.appColors.error
+                          : context.appColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppMetrics.spaceXs),
+              Text(
+                summary.summary,
+                maxLines: compact ? 2 : null,
+                overflow: compact ? TextOverflow.ellipsis : null,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: context.appColors.textPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if ((summary.blockingReason ?? '').trim().isNotEmpty) ...[
+                const SizedBox(height: AppMetrics.spaceXs),
+                Text(
+                  summary.blockingReason!,
+                  maxLines: compact ? 2 : null,
+                  overflow: compact ? TextOverflow.ellipsis : null,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.appColors.textSecondary,
+                  ),
+                ),
+              ],
+              if (actions.isNotEmpty) ...[
+                const SizedBox(height: AppMetrics.spaceSm),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: AppMetrics.spaceXs,
+                  runSpacing: AppMetrics.spaceXs,
+                  children: [
+                    for (final spec in actions)
+                      _actionButton(
+                        context,
+                        spec,
+                        enabled: canAct && spec.enabled,
+                        onPressed: () => unawaited(onAct(summary, spec)),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionButton(
+    BuildContext context,
+    PendingRequestActionSpec spec, {
+    required bool enabled,
+    required VoidCallback onPressed,
+  }) {
+    if (spec.action == PendingRequestAction.approve ||
+        spec.action == PendingRequestAction.answer) {
+      return FilledButton.tonal(
+        onPressed: enabled ? onPressed : null,
+        child: Text(spec.label),
+      );
+    }
+    if (spec.requiresUi || spec.action == PendingRequestAction.openReview) {
+      return OutlinedButton(
+        onPressed: enabled ? onPressed : null,
+        child: Text(spec.label),
+      );
+    }
+    return TextButton(
+      onPressed: enabled ? onPressed : null,
+      child: Text(spec.label),
     );
   }
 }
@@ -261,73 +393,10 @@ class _PendingRequestTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final actions = summary.actions;
-    return Material(
-      color: context.appColors.card,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-        onTap: () => onOpen(summary),
-        child: Padding(
-          padding: const EdgeInsets.all(AppMetrics.spaceMd),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppMetrics.spaceSm,
-                      vertical: AppMetrics.radiusXxs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: context.appColors.primarySoft,
-                      borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-                    ),
-                    child: Text(
-                      _kindLabel(summary.kind),
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: context.appColors.primary,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                ],
-              ),
-              const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                summary.summary,
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-              if ((summary.blockingReason ?? '').trim().isNotEmpty) ...[
-                const SizedBox(height: AppMetrics.spaceXs),
-                Text(
-                  summary.blockingReason!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appColors.textSecondary,
-                  ),
-                ),
-              ],
-              if (actions.isNotEmpty) ...[
-                const SizedBox(height: AppMetrics.spaceXs),
-                Wrap(
-                  spacing: AppMetrics.spaceSm,
-                  children: [
-                    for (final spec in actions)
-                      TextButton(
-                        onPressed: spec.enabled
-                            ? () => unawaited(onAct(summary, spec))
-                            : null,
-                        child: Text(spec.label),
-                      ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+    return PendingRequestActionCard(
+      summary: summary,
+      onOpen: () => onOpen(summary),
+      onAct: onAct,
     );
   }
 }

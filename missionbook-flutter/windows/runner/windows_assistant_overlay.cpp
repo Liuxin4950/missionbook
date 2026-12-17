@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -50,6 +51,8 @@ constexpr int kChatPanelMinWidthDp = 280;
 constexpr int kChatPanelMinHeightDp = 230;
 constexpr int kNoticeMaxWidthDp = 304;
 constexpr int kNoticeMaxHeightDp = 196;
+constexpr int kPendingMaxWidthDp = 360;
+constexpr int kPendingMaxHeightDp = 360;
 constexpr int kDockHandleWidthDp = 4;
 constexpr int kDockHandleHeightDp = 42;
 constexpr int kImageBadgeWidthDp = 36;
@@ -222,6 +225,7 @@ class WindowsAssistantOverlay::Host {
       CancelVoice();
       Invoke("unwatch");
       mode_ = "closed";
+      pending_active_ = false;
       Hide();
       capture_.Cancel();
     } else {
@@ -305,6 +309,13 @@ class WindowsAssistantOverlay::Host {
     const auto* args = call.arguments();
     Trace("WorkspaceEvent " + method);
     if (method == "ready" && args) {
+      if (!(generation_ == *args)) {
+        known_pending_keys_.clear();
+        pending_active_ = false;
+        assistant_chat_visible_ = false;
+        pending_count_ = 0;
+        pending_summary_ = Value();
+      }
       generation_ = *args;
       if (enabled_ && !EnsureWindow()) {
         enabled_ = false;
@@ -320,12 +331,67 @@ class WindowsAssistantOverlay::Host {
       capture_.Cancel();
       UpdateTimer();
       mode_ = "closed";
+      pending_active_ = false;
+      assistant_chat_visible_ = false;
+      pending_count_ = 0;
+      pending_summary_ = Value();
+      known_pending_keys_.clear();
       ResetClient();
       Layout();
     } else if (method == "resetObservation") {
       InvalidateUsage();
     } else if (method == "state" && args) {
       RenderState(*args);
+    } else if (method == "pendingSummary" && args) {
+      const auto* gen = Field(args, "generation");
+      if (gen && *gen == generation_) {
+        pending_summary_ = *args;
+        assistant_chat_visible_ = Flag(args, "assistantChatVisible");
+        const auto* count = Field(args, "pendingCount");
+        pending_count_ = count
+            ? static_cast<int>(count->TryGetLongValue().value_or(0))
+            : 0;
+        std::set<std::string> live_keys;
+        std::set<std::string> waiting_keys;
+        const auto* raw_requests = Field(args, "pendingRequests");
+        const auto* requests = raw_requests ? std::get_if<List>(raw_requests) : nullptr;
+        if (requests) {
+          for (const auto& request : *requests) {
+            const auto id = Text(&request, "id");
+            const auto version = Text(&request, "version");
+            const auto status = Text(&request, "status");
+            if (id.empty() || version.empty()) continue;
+            if (status == "pending" || status == "submitting" || status == "executing") {
+              live_keys.insert(id + "|" + version);
+            }
+            if (status == "pending") waiting_keys.insert(id + "|" + version);
+          }
+        }
+        for (auto it = known_pending_keys_.begin(); it != known_pending_keys_.end();) {
+          if (live_keys.find(*it) == live_keys.end()) it = known_pending_keys_.erase(it);
+          else ++it;
+        }
+        const bool has_new_request = std::any_of(
+            waiting_keys.begin(), waiting_keys.end(), [this](const auto& key) {
+              return known_pending_keys_.find(key) == known_pending_keys_.end();
+            });
+        const bool has_live_request = !live_keys.empty();
+        if (!has_live_request) {
+          pending_active_ = false;
+          if (mode_ == "pending") mode_ = "closed";
+        } else if (mode_ == "chat" || assistant_chat_visible_) {
+          // 待处理卡片已在会话内可见，不要再盖住当前聊天。
+          known_pending_keys_.insert(waiting_keys.begin(), waiting_keys.end());
+          if (assistant_chat_visible_ && mode_ == "pending") {
+            pending_active_ = false;
+            mode_ = "closed";
+          }
+        } else if (has_new_request && !notice_active_ && enabled_ && !capturing_) {
+          MaybeShowPending();
+        }
+        if (client_ready_) Publish("pendingSummary", *args);
+        Layout();
+      }
     } else if (method == "proactiveNotice" && args) {
       const auto* gen = Field(args, "generation");
       if (gen && *gen == generation_) {
@@ -401,6 +467,7 @@ class WindowsAssistantOverlay::Host {
       for (const auto& entry : appearance_) {
         Publish(std::get<std::string>(entry.first).c_str(), entry.second);
       }
+      if (!pending_summary_.IsNull()) Publish("pendingSummary", pending_summary_);
       Layout();
       if (enabled_) RequestWatch(mode_ != "chat");
       return;
@@ -422,7 +489,7 @@ class WindowsAssistantOverlay::Host {
       Reveal();
     } else if (method == "mode") {
       const auto next = Text(args, "value");
-      if (next == "closed" || next == "tools" || next == "more" || next == "chat") {
+      if (next == "closed" || next == "tools" || next == "more" || next == "chat" || next == "pending") {
         Mode(next, Flag(args, "focus"));
       }
     } else if (method == "capture") {
@@ -455,6 +522,12 @@ class WindowsAssistantOverlay::Host {
       auto reply = std::shared_ptr<Reply>(std::move(result));
       Invoke(name.c_str(), *fields,
           [this, reply, name](const Value* value) {
+            if (name == "openPendingRequest") {
+              pending_active_ = false;
+              if (mode_ == "pending") mode_ = "closed";
+              Layout();
+              BringMainToFront();
+            }
             if (name == "openNotice" || name == "dismissNotice" ||
                 name == "returnToTask" || name == "helpStuck" ||
                 name == "applyProactivePlan" || name == "undoProactivePlan" ||
@@ -481,13 +554,15 @@ class WindowsAssistantOverlay::Host {
         name == "helpStuck" || name == "applyProactivePlan" ||
         name == "undoProactivePlan" || name == "replyProactive" ||
         name == "openProactive" || name == "dismissProactive" ||
-        name == "answerProactive" || name == "openPendingRequest";
+        name == "answerProactive" || name == "openPendingRequest" ||
+        name == "actPendingRequest";
   }
 
   void Mode(const std::string& next, bool focus = false) {
     const bool leaving_chat = mode_ == "chat" && next != "chat";
     const bool entering_chat = mode_ != "chat" && next == "chat";
     mode_ = next;
+    pending_active_ = next == "pending" && pending_count_ > 0;
     if (leaving_chat) {
       CancelVoice();
       RequestWatch(true);
@@ -600,6 +675,12 @@ class WindowsAssistantOverlay::Host {
     }
   }
 
+  void BringMainToFront() {
+    Mode("closed");
+    if (IsIconic(main_window_)) ShowWindow(main_window_, SW_RESTORE);
+    SetForegroundWindow(main_window_);
+  }
+
   void RememberForeground() {
     const auto current = GetForegroundWindow();
     if (current && current != window_) previous_ = current;
@@ -609,6 +690,36 @@ class WindowsAssistantOverlay::Host {
     if (!notice_active_) return;
     notice_active_ = false;
     Publish("notice", Value());
+    MaybeShowPending();
+    Layout();
+  }
+
+  void MaybeShowPending() {
+    if (!enabled_ || capturing_ || notice_active_ || assistant_chat_visible_ ||
+        mode_ == "chat" ||
+        pending_summary_.IsNull()) {
+      return;
+    }
+    const auto* raw_requests = Field(&pending_summary_, "pendingRequests");
+    const auto* requests = raw_requests ? std::get_if<List>(raw_requests) : nullptr;
+    if (!requests) return;
+    std::vector<std::string> waiting_keys;
+    for (const auto& request : *requests) {
+      if (Text(&request, "status") != "pending") continue;
+      const auto id = Text(&request, "id");
+      const auto version = Text(&request, "version");
+      if (id.empty() || version.empty()) continue;
+      waiting_keys.push_back(id + "|" + version);
+    }
+    if (waiting_keys.empty()) return;
+    const bool has_new_request = std::any_of(
+        waiting_keys.begin(), waiting_keys.end(), [this](const auto& key) {
+          return known_pending_keys_.find(key) == known_pending_keys_.end();
+        });
+    if (!has_new_request) return;
+    known_pending_keys_.insert(waiting_keys.begin(), waiting_keys.end());
+    pending_active_ = true;
+    mode_ = "pending";
     Layout();
   }
 
@@ -815,6 +926,17 @@ class WindowsAssistantOverlay::Host {
                safe.top, w, height);
   }
 
+  RECT PendingRect(RECT ball, RECT safe) const {
+    const auto slot = ChatRect(ball, safe);
+    const LONG width = std::min(
+        static_cast<LONG>(Dp(kPendingMaxWidthDp)),
+        static_cast<LONG>(Width(slot)));
+    const LONG height = std::min(
+        static_cast<LONG>(Dp(kPendingMaxHeightDp)),
+        static_cast<LONG>(Height(slot)));
+    return Box(slot.left, slot.top, width, height);
+  }
+
   void Layout() {
     if (!enabled_ || !window_ || !client_ready_ || capturing_) {
       Trace("Layout skipped");
@@ -843,6 +965,9 @@ class WindowsAssistantOverlay::Host {
     } else {
       if (mode_ == "chat") parts.push_back({"chat", ChatRect(ball, safe), false});
       else if (mode_ == "tools" || mode_ == "more") AddTools(ball, safe, parts);
+      else if (mode_ == "pending" && pending_active_) {
+        parts.push_back({"pending", PendingRect(ball, safe), false});
+      }
       else if (notice_active_) {
         const auto slot = ChatRect(ball, safe);
         parts.push_back({
@@ -852,6 +977,22 @@ class WindowsAssistantOverlay::Host {
           false});
       }
       parts.push_back({"ball", ball});
+      if (pending_count_ > 0 && mode_ != "chat" && !pending_active_) {
+        const LONG width = Dp(106);
+        const LONG height = Dp(28);
+        const LONG gap = Dp(5);
+        LONG badgeX = CenterX(ball) - width / 2;
+        LONG badgeY = ball.top - height - gap;
+        if (badgeY < safe.top) badgeY = ball.bottom + gap;
+        if (badgeX < safe.left || badgeX + width > safe.right) {
+          badgeX = Clamp(
+              CenterX(ball) - Dp(14), safe.left, safe.right - width);
+          badgeY = Clamp(
+              ball.bottom - Dp(24), safe.top, safe.bottom - height);
+        }
+        parts.push_back(
+            {"pendingBadge", Box(badgeX, badgeY, width, height), false});
+      }
       if (image_count_ > 0) {
         const LONG badge_width = Dp(kImageBadgeWidthDp);
         const LONG badge_height = Dp(kImageBadgeHeightDp);
@@ -888,9 +1029,9 @@ class WindowsAssistantOverlay::Host {
       OffsetRect(&part.rect, -bounds.left, -bounds.top);
       const auto& r = part.rect;
       const int radius = Dp(
-          part.id == "chat"
+          part.id == "chat" || part.id == "pending"
               ? kChatPanelCornerRadiusDp
-              : part.id == "badge"
+              : part.id == "badge" || part.id == "pendingBadge"
               ? kImageBadgeCornerRadiusDp
               : part.id == "handle"
               ? kDockHandleCornerRadiusDp
@@ -1011,6 +1152,11 @@ class WindowsAssistantOverlay::Host {
   Value generation_;
   Map appearance_;
   bool notice_active_ = false;
+  bool pending_active_ = false;
+  bool assistant_chat_visible_ = false;
+  int pending_count_ = 0;
+  Value pending_summary_;
+  std::set<std::string> known_pending_keys_;
   bool enabled_;
   bool usage_;
   DWORD foreground_pid_ = 0;

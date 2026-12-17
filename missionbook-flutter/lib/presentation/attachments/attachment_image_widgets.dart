@@ -133,7 +133,7 @@ class AttachmentImageStatus extends StatelessWidget {
 }
 
 /// 列表只展示有界缩略图；原有字节供独立查看层使用，不另存缩略文件或修改原图。
-class AttachmentImagePreview extends StatelessWidget {
+class AttachmentImagePreview extends StatefulWidget {
   const AttachmentImagePreview({
     super.key,
     required this.bytes,
@@ -147,14 +147,78 @@ class AttachmentImagePreview extends StatelessWidget {
   final double height;
   final VoidCallback? onRetry;
 
+  @override
+  State<AttachmentImagePreview> createState() => _AttachmentImagePreviewState();
+}
+
+class _AttachmentImagePreviewState extends State<AttachmentImagePreview> {
+  double? _aspect;
+  bool _failed = false;
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+
   ImageProvider get _thumbnail => ResizeImage(
-    MemoryImage(bytes),
+    MemoryImage(widget.bytes),
     width: 480,
     height: 480,
     policy: ResizeImagePolicy.fit,
   );
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_aspect == null && !_failed) _resolveAspect();
+  }
+
+  @override
+  void didUpdateWidget(AttachmentImagePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.bytes, widget.bytes)) {
+      _detach();
+      _aspect = null;
+      _failed = false;
+      _resolveAspect();
+    }
+  }
+
+  @override
+  void dispose() {
+    _detach();
+    super.dispose();
+  }
+
+  void _detach() {
+    final listener = _listener;
+    if (listener != null) _stream?.removeListener(listener);
+    _listener = null;
+    _stream = null;
+  }
+
+  /// 预览框按图片宽高比收紧：宽卡片里不再留出大片空白。
+  void _resolveAspect() {
+    final stream = _thumbnail.resolve(createLocalImageConfiguration(context));
+    final listener = ImageStreamListener(
+      (info, _) {
+        if (!mounted) return;
+        final width = info.image.width;
+        final height = info.image.height;
+        if (width <= 0 || height <= 0) return;
+        setState(() => _aspect = width / height);
+      },
+      onError: (error, stack) {
+        if (!mounted) return;
+        setState(() => _failed = true);
+      },
+    );
+    stream.addListener(listener);
+    _stream = stream;
+    _listener = listener;
+  }
+
   void _open(BuildContext context) {
+    final name = widget.name;
+    final bytes = widget.bytes;
+    final height = widget.height;
     // 图片本身就是入口。查看层不依赖所在草稿区域的 PopScope，关闭不会丢弃草稿。
     showDialog<void>(
       context: context,
@@ -239,51 +303,79 @@ class AttachmentImagePreview extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: '放大图片：$name',
-    child: Material(
-      color: context.appColors.primarySoft,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _open(context),
-        child: SizedBox(
-          height: height,
-          width: double.infinity,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Image(
-                image: _thumbnail,
-                fit: BoxFit.contain,
-                excludeFromSemantics: true,
-                errorBuilder: (_, error, stack) => AttachmentImageStatus(
-                  name: name,
+  Widget build(BuildContext context) {
+    final aspect = _aspect;
+    if (_failed) {
+      return AttachmentImageStatus(
+        name: widget.name,
+        height: widget.height,
+        failed: true,
+        onRetry: widget.onRetry,
+      );
+    }
+    // 宽高比解析前先占位，避免先画出一个整行空框再收紧。
+    if (aspect == null) return SizedBox(height: widget.height);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final maxWidth = box.maxWidth.isFinite ? box.maxWidth : double.infinity;
+        var width = widget.height * aspect;
+        var height = widget.height;
+        if (width > maxWidth) {
+          width = maxWidth;
+          height = maxWidth / aspect;
+        }
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Semantics(
+            button: true,
+            label: '放大图片：${widget.name}',
+            child: Material(
+              color: context.appColors.primarySoft,
+              borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _open(context),
+                child: SizedBox(
+                  width: width,
                   height: height,
-                  failed: true,
-                  onRetry: onRetry,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image(
+                        image: _thumbnail,
+                        fit: BoxFit.contain,
+                        excludeFromSemantics: true,
+                        errorBuilder: (_, error, stack) =>
+                            AttachmentImageStatus(
+                              name: widget.name,
+                              height: height,
+                              failed: true,
+                              onRetry: widget.onRetry,
+                            ),
+                      ),
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: context.appColors.card,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.open_in_full_rounded,
+                            size: AppMetrics.iconSm,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              Positioned(
-                right: 6,
-                bottom: 6,
-                child: Container(
-                  padding: const EdgeInsets.all(5),
-                  decoration: BoxDecoration(
-                    color: context.appColors.card,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.open_in_full_rounded,
-                    size: AppMetrics.iconSm,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
-    ),
-  );
+        );
+      },
+    );
+  }
 }

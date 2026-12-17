@@ -16,6 +16,8 @@ import 'package:mission_book/presentation/missions/detail/mission_detail_page.da
 import 'package:mission_book/presentation/missions/detail/mission_detail_content.dart';
 import 'package:mission_book/presentation/widgets/app_sheets.dart';
 import 'package:mission_book/presentation/widgets/app_chrome.dart';
+import 'package:mission_book/presentation/widgets/app_top_bar.dart';
+import 'package:mission_book/core/layout/app_layout.dart';
 
 // 由测试决定读取何时完成，才能观察等待、失败、重试、离页和乱序返回。
 class DetailRepository with UnusedMissionWrites implements MissionRepository {
@@ -136,6 +138,58 @@ MissionDetail exampleDetail({
       notes: notes ?? (full ? '来自保存的补充说明' : null),
       createdAt: now,
       updatedAt: now,
+    ),
+  );
+}
+
+// 四类分区都存在、且材料策略为自报（不产生内部 Divider）的详情，专用于布局回归。
+MissionDetail layoutDetail() {
+  final now = DateTime.utc(2026, 10, 23, 1);
+  return MissionDetail(
+    mission: Mission(
+      id: 'layout-a',
+      title: '任务标题',
+      description: '任务说明正文内容',
+      why: '为什么做正文内容',
+      verificationPolicy: VerificationPolicy.selfReport,
+      createdAt: now,
+      updatedAt: now,
+    ),
+    schedule: MissionScheduleRevision(
+      id: 'schedule-layout',
+      missionId: 'layout-a',
+      revisionNumber: 1,
+      scheduledDate: '2026-10-23',
+      timeZone: 'Asia/Shanghai',
+      plannedDurationMinutes: 20,
+      changedAt: now,
+    ),
+    executionPlan: ExecutionPlan(
+      id: 'plan-layout',
+      missionId: 'layout-a',
+      objective: '行动方案目标内容',
+      steps: const ['第一步', '第二步'],
+      notes: '补充说明正文内容',
+      createdAt: now,
+      updatedAt: now,
+    ),
+  );
+}
+
+Widget chromeApp(MissionDetail detail, {Widget? footer}) {
+  return MaterialApp(
+    theme: AppTheme.light,
+    home: Scaffold(
+      appBar: const AppTopBar(
+        title: '任务详情',
+        maxContentWidth: AppLayout.formMaxWidth,
+      ),
+      body: MissionDetailContent(
+        detail: detail,
+        actionFeedback: const SizedBox.shrink(),
+        footer: footer,
+        isCancelling: false,
+      ),
     ),
   );
 }
@@ -615,6 +669,107 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     repository.requests.last.completeError(StateError('离开后的读取错误'));
     await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('宽屏任务详情：四分区两行两列，无多余分隔线与空白占位', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(chromeApp(layoutDetail()));
+    await tester.pumpAndSettle();
+
+    Rect cardOf(String title) => tester.getRect(
+      find.ancestor(of: find.text(title), matching: find.byType(AppSectionCard)),
+    );
+
+    final desc = cardOf('任务说明');
+    final why = cardOf('为什么做');
+    final action = cardOf('行动方案');
+    final notes = cardOf('补充说明');
+
+    // 第一行：任务说明 | 为什么做（顶对齐、左右分列）。
+    expect(why.top, moreOrLessEquals(desc.top, epsilon: 0.5));
+    expect(why.left, greaterThan(desc.left));
+    // 第二行：行动方案 | 补充说明，且整行位于第一行下方。
+    expect(notes.top, moreOrLessEquals(action.top, epsilon: 0.5));
+    expect(notes.left, greaterThan(action.left));
+    expect(action.top, greaterThan(desc.bottom));
+    // 网格内不再残留裸 Divider 或空白占位。
+    expect(find.byType(Divider), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('390 宽窄屏：四分区严格单列且顺序正确', (tester) async {
+    tester.view.physicalSize = const Size(390, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(chromeApp(layoutDetail()));
+    await tester.pumpAndSettle();
+
+    Rect cardOf(String title) => tester.getRect(
+      find.ancestor(of: find.text(title), matching: find.byType(AppSectionCard)),
+    );
+
+    final desc = cardOf('任务说明');
+    final why = cardOf('为什么做');
+    final action = cardOf('行动方案');
+    final notes = cardOf('补充说明');
+
+    // 单列：左边缘一致，纵向顺序为 任务说明→为什么做→行动方案→补充说明。
+    expect(why.left, moreOrLessEquals(desc.left, epsilon: 0.5));
+    expect(notes.left, moreOrLessEquals(desc.left, epsilon: 0.5));
+    expect(why.top, greaterThanOrEqualTo(desc.bottom));
+    expect(action.top, greaterThanOrEqualTo(why.bottom));
+    expect(notes.top, greaterThanOrEqualTo(action.bottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('宽屏顶栏与正文左边缘对齐，页脚与正文同宽', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      chromeApp(
+        layoutDetail(),
+        footer: const SizedBox(key: Key('record-action'), height: 56),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 顶栏与页脚都采用与正文一致的限宽策略。
+    final topBar = tester.widget<AppTopBar>(find.byType(AppTopBar));
+    expect(topBar.maxContentWidth, AppLayout.formMaxWidth);
+    final footerBar = tester.widget<PageFooterBar>(find.byType(PageFooterBar));
+    expect(footerBar.maxContentWidth, double.infinity);
+
+    // 顶栏返回钮与正文左侧分区卡的左边缘对齐。
+    final back = tester.getRect(
+      find.widgetWithIcon(IconButton, Icons.arrow_back),
+    );
+    final firstCard = tester.getRect(
+      find.ancestor(
+        of: find.text('任务说明'),
+        matching: find.byType(AppSectionCard),
+      ),
+    );
+    expect(back.left, closeTo(firstCard.left, 0.5));
+
+    // 页脚内容宽度与正文内容宽度一致（列表视口宽度减去两侧页面边距）。
+    final listRect = tester.getRect(
+      find.byKey(const Key('mission-detail-list')),
+    );
+    final hPad = AppLayout.horizontalPadding(
+      tester.element(find.byKey(const Key('mission-detail-list'))),
+    );
+    final footerChild = tester.getRect(find.byKey(const Key('record-action')));
+    expect(footerChild.width, closeTo(listRect.width - hPad * 2, 0.5));
     expect(tester.takeException(), isNull);
   });
 }

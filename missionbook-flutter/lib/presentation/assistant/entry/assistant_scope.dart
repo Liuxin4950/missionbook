@@ -34,6 +34,7 @@ class AssistantScope extends InheritedWidget {
     this.device,
     this.createVoiceTest,
     this.pendingRequests,
+    this.onAssistantConversationVisibilityChanged,
     required super.child,
   });
 
@@ -49,6 +50,7 @@ class AssistantScope extends InheritedWidget {
 
   /// 统一待处理请求服务；旧测试不装配时保持原有页面行为。
   final PendingRequestService? pendingRequests;
+  final ValueChanged<bool>? onAssistantConversationVisibilityChanged;
 
   static AssistantScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AssistantScope>();
@@ -70,6 +72,8 @@ class AssistantScope extends InheritedWidget {
       device != oldWidget.device ||
       createVoiceTest != oldWidget.createVoiceTest ||
       pendingRequests != oldWidget.pendingRequests ||
+      onAssistantConversationVisibilityChanged !=
+          oldWidget.onAssistantConversationVisibilityChanged ||
       missions != oldWidget.missions ||
       goals != oldWidget.goals;
 }
@@ -320,7 +324,8 @@ Future<void> openAssistantMission(
   await openDetailPane(
     context,
     label: '任务详情',
-    maxWidth: AppLayout.detailPaneMaxWidth,
+    // 与列表打开的任务工作区同宽，执行/报告/记录子页面继承。
+    maxWidth: AppLayout.formMaxWidth,
     builder: (_) =>
         MissionDetailPage(missionId: missionId, missionService: scope.missions),
   );

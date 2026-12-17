@@ -39,11 +39,54 @@ class MissionDetailContent extends StatelessWidget {
         mission.verificationPolicy != VerificationPolicy.selfReport ||
         _hasText(plan.verificationCriteria);
     final showNotes = _hasText(plan.notes);
+    final showDescription = _hasText(mission.description);
+    final showWhy = _hasText(mission.why);
+    final showActions =
+        plan.steps.isNotEmpty || plan.objective.trim() != mission.title.trim();
+    // 网格只放四张完整分区卡：宽屏两行两列（任务说明|为什么做、行动方案|补充说明），
+    // 窄屏按此顺序单列。材料/评价等附属区块整宽放到网格之后，避免被挤进半宽列。
+    final sectionGrid = <Widget>[
+      if (showDescription)
+        _DetailSection(title: '任务说明', child: Text(mission.description!)),
+      if (showWhy) _WhySection(why: mission.why!),
+      if (showActions)
+        _DetailSection(
+          title: '行动方案',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                plan.objective,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: context.appColors.textSecondary,
+                ),
+              ),
+              if (plan.steps.isNotEmpty) ...[
+                const SizedBox(height: AppMetrics.spaceXl),
+                for (var index = 0; index < plan.steps.length; index++)
+                  _ActionStep(
+                    number: index + 1,
+                    text: plan.steps[index],
+                    last: index == plan.steps.length - 1,
+                  ),
+              ],
+            ],
+          ),
+        ),
+      if (showNotes)
+        _DetailSection(title: '补充说明', child: Text(plan.notes!)),
+    ];
+    final supplementarySections = <Widget>[
+      if (showMaterialRequirements) _MaterialRequirementsCard(detail: detail),
+      ?materialSection,
+      ?analysisSection,
+    ];
 
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: pageContentMaxWidth(context, AppLayout.maxPageWidth),
+          // 与执行/报告/记录页同宽，宽屏由 MissionSectionGrid 自适应多列。
+          maxWidth: pageContentMaxWidth(context, AppLayout.formMaxWidth),
         ),
         child: SelectionArea(
           child: LayoutBuilder(
@@ -71,9 +114,14 @@ class MissionDetailContent extends StatelessWidget {
                       _ScheduleCard(schedule: detail.schedule),
                       const SizedBox(height: AppMetrics.sectionGap),
                       if (_hasText(mission.location))
-                        _DetailSection(
-                          title: '地点',
-                          child: Text(mission.location!),
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: AppMetrics.sectionGap,
+                          ),
+                          child: _DetailSection(
+                            title: '地点',
+                            child: Text(mission.location!),
+                          ),
                         ),
                       if (cancelledAt != null)
                         Padding(
@@ -116,86 +164,20 @@ class MissionDetailContent extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (_hasText(mission.description))
-                        _DetailSection(
-                          title: '任务说明',
-                          child: Text(mission.description!),
+                      if (sectionGrid.isNotEmpty)
+                        MissionSectionGrid(
+                          key: const Key('mission-detail-sections'),
+                          children: sectionGrid,
                         ),
-                      if (_hasText(mission.why)) ...[
-                        Column(
-                          children: [
-                            AppExpansionTile(
-                              childrenPadding: const EdgeInsets.only(
-                                top: AppMetrics.spaceSm,
-                                bottom: AppMetrics.spaceXl,
-                              ),
-                              expandedCrossAxisAlignment:
-                                  CrossAxisAlignment.stretch,
-                              title: Text(
-                                '为什么做',
-                                style: theme.textTheme.titleMedium,
-                              ),
-                              children: [
-                                Text(
-                                  mission.why!,
-                                  style: theme.textTheme.bodyMedium,
-                                ),
-                              ],
-                            ),
-                            const Divider(height: 1),
-                          ],
-                        ),
-                        const SizedBox(height: AppMetrics.sectionGap),
-                      ],
-                      if (plan.steps.isNotEmpty ||
-                          plan.objective.trim() != mission.title.trim())
-                        _DetailSection(
-                          title: '行动方案',
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                plan.objective,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: context.appColors.textSecondary,
-                                ),
-                              ),
-                              if (plan.steps.isNotEmpty) ...[
-                                const SizedBox(height: AppMetrics.spaceXl),
-                                for (
-                                  var index = 0;
-                                  index < plan.steps.length;
-                                  index++
-                                )
-                                  _ActionStep(
-                                    number: index + 1,
-                                    text: plan.steps[index],
-                                    last: index == plan.steps.length - 1,
-                                  ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      if (showMaterialRequirements) ...[
-                        Divider(height: 1, color: context.appColors.hairline),
-                        const SizedBox(height: AppMetrics.spaceXl),
-                        _MaterialRequirementsCard(detail: detail),
-                      ],
-                      if (materialSection != null) ...[
-                        if (showMaterialRequirements)
+                      // 附属区块整宽排在网格之后，保持「行动方案→材料→评价」的业务顺序。
+                      for (
+                        var index = 0;
+                        index < supplementarySections.length;
+                        index++
+                      ) ...[
+                        if (sectionGrid.isNotEmpty || index > 0)
                           const SizedBox(height: AppMetrics.sectionGap),
-                        materialSection!,
-                      ],
-                      if (analysisSection != null) ...[
-                        const SizedBox(height: AppMetrics.sectionGap),
-                        analysisSection!,
-                      ],
-                      if (showNotes) ...[
-                        if (showMaterialRequirements ||
-                            materialSection != null ||
-                            analysisSection != null)
-                          const SizedBox(height: AppMetrics.sectionGap),
-                        _DetailSection(title: '补充说明', child: Text(plan.notes!)),
+                        supplementarySections[index],
                       ],
                     ],
                   ),
@@ -212,6 +194,8 @@ class MissionDetailContent extends StatelessWidget {
                         SafeArea(
                           top: false,
                           child: PageFooterBar(
+                            // 外层 ConstrainedBox 已与正文同宽，页脚不再二次限宽。
+                            maxContentWidth: double.infinity,
                             topPadding: materialSection != null
                                 ? AppMetrics.spaceXs
                                 : AppMetrics.spaceSm,
@@ -422,26 +406,46 @@ class _DetailSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppMetrics.sectionGap),
-      child: AppSectionCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Semantics(
-              header: true,
-              child: Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            const SizedBox(height: AppMetrics.spaceSm),
-            DefaultTextStyle.merge(
-              style: Theme.of(context).textTheme.bodyMedium,
-              child: child,
-            ),
-          ],
+    return AppSectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+          ),
+          const SizedBox(height: AppMetrics.spaceSm),
+          DefaultTextStyle.merge(
+            style: Theme.of(context).textTheme.bodyMedium,
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 「为什么做」也使用标准分区卡；展开行放进卡片内，与其余分区视觉一致。
+class _WhySection extends StatelessWidget {
+  const _WhySection({required this.why});
+
+  final String why;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AppSectionCard(
+      child: AppExpansionTile(
+        insetHeader: false,
+        headerPadding: const EdgeInsets.symmetric(
+          vertical: AppMetrics.spaceXs,
         ),
+        childrenPadding: const EdgeInsets.only(bottom: AppMetrics.spaceXl),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        title: Text('为什么做', style: theme.textTheme.titleMedium),
+        children: [
+          Text(why, style: theme.textTheme.bodyMedium),
+        ],
       ),
     );
   }

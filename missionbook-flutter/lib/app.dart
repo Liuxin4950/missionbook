@@ -776,7 +776,18 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     final queued = List<String>.of(_pendingRequestNotificationPayloads);
     _pendingRequestNotificationPayloads.clear();
     for (final payload in queued) {
-      await notifier.handleResponse(payload);
+      final result = await notifier.handleResponse(payload);
+      if (result != null &&
+          result.status != PendingRequestActionResultStatus.opened &&
+          result.status != PendingRequestActionResultStatus.handled &&
+          result.status != PendingRequestActionResultStatus.submitted) {
+        final requestId =
+            PendingRequestNotification.requestIdFromActionId(payload) ??
+            PendingRequestNotification.fromPayload(payload)?.requestId;
+        if (requestId != null) {
+          widget.services.requestPendingRequestOpen(requestId);
+        }
+      }
     }
   }
 
@@ -862,10 +873,20 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         }
         _pendingRequestNotificationPayloads.add(actionPayload);
       } else {
-        await notifier.handleResponse(actionPayload);
+        final result = await notifier.handleResponse(actionPayload);
+        if (result != null &&
+            result.status != PendingRequestActionResultStatus.opened &&
+            result.status != PendingRequestActionResultStatus.handled &&
+            result.status != PendingRequestActionResultStatus.submitted) {
+          widget.services.requestPendingRequestOpen(pendingRequestId);
+        }
       }
-      // 审查/回答界面由外壳按请求 target 路由；通知载荷不含正文。
-      widget.services.requestPendingRequestOpen(pendingRequestId);
+      // 直接处理成功时留在通知入口；打开审查或动作失效/失败时再路由到助手。
+      if (notifier == null &&
+          response.notificationResponseType !=
+              NotificationResponseType.selectedNotificationAction) {
+        widget.services.requestPendingRequestOpen(pendingRequestId);
+      }
       return;
     }
     final proactive = ProactiveNotification.fromPayload(response.payload);
@@ -1134,7 +1155,10 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         close: () async => _plannedMissions?.dispose(),
       ),
       (name: 'notifications', close: () async => _notifications?.dispose()),
-      (name: 'proactive notifications', close: () async => _proactiveNotifier?.dispose()),
+      (
+        name: 'proactive notifications',
+        close: () async => _proactiveNotifier?.dispose(),
+      ),
       (
         name: 'pending request notifications',
         close: () async => _pendingRequestNotifier?.dispose(),
@@ -1192,6 +1216,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                       backup: _backupService,
                       device: _device,
                       pendingRequests: widget.services.pendingRequests,
+                      onAssistantConversationVisibilityChanged:
+                          widget.services.setAssistantChatVisible,
                       child: RecordScope(
                         service: _records,
                         memory: _memory,

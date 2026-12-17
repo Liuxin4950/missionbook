@@ -38,7 +38,10 @@ internal class AssistantOverlayPanel(
     private val onRecord: (String) -> Unit,
     private val enableIme: () -> Unit,
     private val onOpenPendingRequest: (String) -> Unit,
+    private val onActPendingRequest: (String, String, String, String?, String?) -> Unit,
+    private val onDismissPending: () -> Unit,
     private val noticeOnly: Boolean = false,
+    private val pendingOnly: Boolean = false,
 ) : LinearLayout(context) {
     private val heading = textView("书祺", AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
         setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
@@ -138,6 +141,7 @@ internal class AssistantOverlayPanel(
     var activeNoticeId: String? = null
         private set
     val showingNoticeOnly: Boolean get() = noticeOnly
+    val showingPendingOnly: Boolean get() = pendingOnly
     private val back = icon(R.drawable.assistant_back, "返回工具") { showTools() }.apply { visibility = GONE }
     private val clearSessionButton = textView("清空", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
         gravity = Gravity.CENTER
@@ -153,6 +157,16 @@ internal class AssistantOverlayPanel(
                 command("newSession")
             }
         }
+        visibility = GONE
+    }
+    private val deferPendingButton = textView("稍后", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
+        gravity = Gravity.CENTER
+        minHeight = dp(AssistantNativeTheme.minTouchDp)
+        isClickable = true
+        isFocusable = true
+        contentDescription = "稍后处理待处理请求"
+        background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
+        setOnClickListener { onDismissPending() }
         visibility = GONE
     }
 
@@ -174,6 +188,7 @@ internal class AssistantOverlayPanel(
             gravity = Gravity.CENTER_VERTICAL
             addView(back)
             addView(heading, LayoutParams(0, -2, 1f))
+            addView(deferPendingButton, LayoutParams(-2, -2))
             addView(clearSessionButton, LayoutParams(-2, -2))
             addView(icon(R.drawable.assistant_more, "更多操作") {
                 if (moreArea.visibility == VISIBLE) moreArea.visibility = GONE else showMore()
@@ -218,6 +233,15 @@ internal class AssistantOverlayPanel(
             tools.visibility = GONE
             moreArea.visibility = GONE
             back.visibility = GONE
+        }
+        if (pendingOnly) {
+            // 待处理气泡沿用同一聊天面板卡片和字体，仅保留请求内容与动作。
+            tools.visibility = GONE
+            moreArea.visibility = GONE
+            back.visibility = GONE
+            deferPendingButton.visibility = VISIBLE
+            timeline.visibility = GONE
+            composer.visibility = GONE
         }
         updateSend()
     }
@@ -379,7 +403,7 @@ internal class AssistantOverlayPanel(
             if (wanted == key) openComposer(false)
             else showError("语音结果已保存在原草稿，当前会话已切换")
         }
-        heading.text = state["name"] as? String ?: "书祺"
+        heading.text = if (pendingOnly) "待处理请求" else state["name"] as? String ?: "书祺"
         busy = state["busy"] == true
         val error = state["error"] as? String
         applyHint(error)
@@ -425,29 +449,127 @@ internal class AssistantOverlayPanel(
 
     private fun renderPending() {
         pendingArea.removeAllViews()
-        if (noticeOnly || pendingCount <= 0) { pendingArea.visibility = GONE; return }
+        pendingArea.removeAllViews()
+        if (noticeOnly) { pendingArea.visibility = GONE; return }
+        val currentOperationIds = if (inConversation) {
+            operations.mapNotNull { it["id"] as? String }.toSet()
+        } else emptySet()
+        val visible = AssistantOverlayPendingRules.visibleActionableRequests(
+            pendingRequests,
+            currentOperationIds,
+            pendingOnly,
+        )
+        if (visible.isEmpty()) { pendingArea.visibility = GONE; return }
         pendingArea.addView(
-            textView(AssistantOverlayPendingRules.title(pendingCount), AssistantNativeTheme.textCaption, AssistantNativeTheme.primary).apply {
-                setTypeface(null, Typeface.BOLD)
-            },
+            textView(
+                if (pendingOnly) AssistantOverlayPendingRules.popupTitle(visible)
+                else AssistantOverlayPendingRules.title(pendingCount),
+                AssistantNativeTheme.textCaption,
+                AssistantNativeTheme.primary,
+            ).apply { setTypeface(null, Typeface.BOLD) },
             LayoutParams(-1, -2),
         )
-        AssistantOverlayPendingRules.visibleRequests(pendingRequests).forEach { (id, label) ->
-            pendingArea.addView(
-                textView(label, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
-                    minHeight = dp(40)
-                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                    isClickable = true
-                    isFocusable = true
-                    contentDescription = "查看待处理：$label"
-                    background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
-                    setOnClickListener { onOpenPendingRequest(id) }
-                },
-                LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) },
-            )
-        }
+        visible.forEach { request -> pendingArea.addView(pendingCard(request), LayoutParams(-1, -2).apply {
+            bottomMargin = dp(AssistantNativeTheme.spaceSm)
+        }) }
         pendingArea.visibility = VISIBLE
     }
+
+    private fun pendingCard(request: Map<*, *>): View {
+        val id = request["id"] as? String ?: return View(context)
+        val version = request["version"] as? String ?: ""
+        val summary = (request["summary"] as? String).orEmpty().ifBlank { "待处理请求" }
+        val status = request["status"] as? String ?: "pending"
+        val reason = (request["blockingReason"] as? String).orEmpty()
+        val actions = maps(request["actions"])
+        return LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceSm),
+                dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs))
+            background = AssistantNativeTheme.surface(
+                context,
+                AssistantNativeTheme.cardSurface,
+                AssistantNativeTheme.radiusMd,
+                AssistantNativeTheme.hairline,
+                1f,
+            )
+            addView(LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(textView(
+                    AssistantOverlayPendingRules.kindLabel(request["kind"] as? String),
+                    AssistantNativeTheme.textCaption,
+                    AssistantNativeTheme.primary,
+                ).apply {
+                    background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusSm)
+                    maxLines = 1
+                }, LayoutParams(0, -2, 1f))
+                addView(textView(
+                    AssistantOverlayPendingRules.statusLabel(status),
+                    AssistantNativeTheme.textCaption,
+                    if (status == "failed") AssistantNativeTheme.error else AssistantNativeTheme.textSecondary,
+                ).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.END })
+            }, LayoutParams(-1, -2))
+            addView(textView(summary, AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
+                setTypeface(null, Typeface.BOLD)
+            }, LayoutParams(-1, -2))
+            if (reason.isNotBlank()) addView(
+                textView(reason, AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary),
+                LayoutParams(-1, -2),
+            )
+            if (actions.isNotEmpty()) {
+                addView(LinearLayout(context).apply {
+                    orientation = HORIZONTAL
+                    gravity = Gravity.END
+                    actions.forEach { spec ->
+                        val action = spec["action"] as? String ?: return@forEach
+                        val label = spec["label"] as? String ?: return@forEach
+                        val enabled = spec["enabled"] != false && status == "pending"
+                        val requiresUi = spec["requiresUi"] == true || action == "openReview"
+                        val actionId = spec["actionId"] as? String
+                        val optionId = spec["optionId"] as? String
+                        addView(pendingActionButton(label, action, enabled) {
+                            if (requiresUi) onOpenPendingRequest(id)
+                            else onActPendingRequest(id, version, action, actionId, optionId)
+                        }, LayoutParams(0, -2, 1f).apply {
+                            marginStart = dp(AssistantNativeTheme.spaceXs)
+                        })
+                    }
+                }, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
+            }
+        }
+    }
+
+    private fun pendingActionButton(label: String, action: String, enabled: Boolean, onClick: () -> Unit) =
+        TextView(context).apply {
+            text = label
+            gravity = Gravity.CENTER
+            minHeight = dp(AssistantNativeTheme.minTouchDp)
+            setPadding(dp(AssistantNativeTheme.spaceXs), 0, dp(AssistantNativeTheme.spaceXs), 0)
+            val primary = action == "approve" || action == "answer"
+            val fill = when {
+                primary -> AssistantNativeTheme.primarySoft
+                action == "reject" || action == "dismiss" -> AssistantNativeTheme.errorSoft
+                else -> AssistantNativeTheme.surfaceMuted
+            }
+            AssistantNativeTheme.text(
+                this,
+                AssistantNativeTheme.textCaption,
+                when {
+                    primary -> AssistantNativeTheme.primary
+                    action == "reject" || action == "dismiss" -> AssistantNativeTheme.error
+                    else -> AssistantNativeTheme.textPrimary
+                },
+                bold = primary,
+                maxLines = 2,
+            )
+            isEnabled = enabled
+            isClickable = enabled
+            isFocusable = enabled
+            contentDescription = label
+            background = touchSurface(fill, AssistantNativeTheme.radiusSm)
+            setOnClickListener { if (enabled) onClick() }
+        }
 
     fun showError(message: String) {
         applyHint(message)
@@ -666,6 +788,7 @@ internal class AssistantOverlayPanel(
     private fun openComposer(focus: Boolean) {
         composer.visibility = VISIBLE
         inConversation = true
+        renderPending()
         stickToBottom = true
         // 提醒面进入会话后不再提供“返回工具”，避免把主动提醒面变成矩形工具首页。
         back.visibility = if (noticeOnly) GONE else VISIBLE
@@ -685,6 +808,7 @@ internal class AssistantOverlayPanel(
         if (noticeOnly) return
         hideKeyboard(); requestFocus(); editing = false
         inConversation = false; previewId = null; stickToBottom = true
+        renderPending()
         back.visibility = GONE; clearSessionButton.visibility = GONE; composer.visibility = GONE; moreArea.visibility = GONE
         tools.visibility = VISIBLE; timeline.visibility = GONE; timeline.removeAllViews()
         if (busy && hint.currentTextColor != AssistantNativeTheme.error) hint.visibility = GONE
@@ -1008,6 +1132,45 @@ internal object AssistantOverlayPendingRules {
     }
 
     fun title(count: Int): String = "待处理 $count"
+
+    fun popupTitle(requests: List<Map<*, *>>): String = "待处理 ${requests.size} 项"
+
+    fun kindLabel(kind: String?): String = when (kind) {
+        "question" -> "待回答"
+        "operationApproval" -> "待确认"
+        "planReview" -> "待审查计划"
+        "proactive" -> "主动建议"
+        "dshApproval" -> "开发审批"
+        "dshQuestion" -> "开发提问"
+        "capability" -> "需要权限"
+        "recovery" -> "待恢复"
+        else -> "待处理"
+    }
+
+    fun statusLabel(status: String): String = when (status) {
+        "submitting" -> "正在提交"
+        "executing" -> "正在执行"
+        "succeeded" -> "已完成"
+        "failed" -> "未完成"
+        "cancelled" -> "已取消"
+        "stale" -> "已更新"
+        "unknown" -> "待核对"
+        else -> "待处理"
+    }
+
+    fun visibleActionableRequests(
+        requests: List<Map<*, *>>,
+        currentOperationIds: Set<String>,
+        includeCurrentOperations: Boolean,
+    ): List<Map<*, *>> = requests.filter { request ->
+        val status = request["status"] as? String
+        val active = status == "pending" || status == "submitting" || status == "executing"
+        if (!active) return@filter false
+        if (includeCurrentOperations) return@filter true
+        val target = request["target"] as? Map<*, *>
+        val operationId = target?.get("operationId") as? String
+        operationId == null || operationId !in currentOperationIds
+    }.take(MAX_VISIBLE)
 
     fun visibleRequests(requests: List<Map<*, *>>): List<Pair<String, String>> = requests
         .mapNotNull { item ->

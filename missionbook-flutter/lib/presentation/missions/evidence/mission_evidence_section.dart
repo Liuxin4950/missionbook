@@ -15,6 +15,7 @@ import '../../../domain/entities/execution_entities.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
+import '../../widgets/adaptive_columns.dart';
 import '../shared/mission_execution_display.dart';
 import '../../attachments/attachment_image_widgets.dart';
 import 'formal_evidence_section.dart';
@@ -32,6 +33,8 @@ class MissionEvidenceSection extends StatefulWidget {
     this.initiallyExpanded = false,
     this.protectNavigation = true,
     this.compact = false,
+    this.embeddedInReport = false,
+    this.readOnly = false,
   });
 
   final MissionDetail detail;
@@ -40,6 +43,12 @@ class MissionEvidenceSection extends StatefulWidget {
   final bool initiallyExpanded;
   final bool protectNavigation;
   final bool compact; // 历史行只读摘要用小图；待补材料仍保留完整编辑区。
+
+  /// 嵌入报告时由“确认结束”统一提交当前草稿，不再要求先跳材料页。
+  final bool embeddedInReport;
+
+  /// 执行记录只展示正式材料，不创建草稿、离开守卫或修正入口。
+  final bool readOnly;
 
   @override
   State<MissionEvidenceSection> createState() => MissionEvidenceSectionState();
@@ -61,9 +70,11 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
   bool _imagesReady = false;
   bool _preparingImages = false;
   bool _cameraOpen = false;
+  bool _draftsExpanded = false;
   String? _imageError;
 
   bool get hasDraft => _drafts.isNotEmpty || _cameraOpen;
+  bool get hasUnsubmittedWork => hasDraft || _pending != null;
   bool get _cameraAvailable =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   bool get busy => _busy;
@@ -84,18 +95,22 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
   void initState() {
     super.initState();
     _detail = widget.detail;
-    _expanded = widget.initiallyExpanded && _isPending;
-    if (_canSubmit) unawaited(_prepareImages());
+    _expanded =
+        widget.initiallyExpanded && (_isPending || widget.embeddedInReport);
+    if (_canSubmit && !widget.readOnly) {
+      unawaited(_prepareImages());
+    }
   }
 
-  // 材料区放进右栏后，切换/清空前由右栏导航先问 prepareToLeave：
-  // 未提交草稿的丢弃确认与系统返回共用，不允许绕过。
+  // 独立材料区自行注册离开守卫；嵌入报告后由页面统一保护报告与材料草稿。
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    DetailPaneScope.maybeOf(
-      context,
-    )?.registerTopGuard(prepareToLeave, route: ModalRoute.of(context));
+    if (widget.protectNavigation && !widget.readOnly) {
+      DetailPaneScope.maybeOf(
+        context,
+      )?.registerTopGuard(prepareToLeave, route: ModalRoute.of(context));
+    }
   }
 
   @override
@@ -104,6 +119,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     // 同任务重读只替换正式事实；本组件拥有的草稿与提交身份继续保留。
     _detail = widget.detail;
     if (_canSubmit &&
+        !widget.readOnly &&
         !_imagesReady &&
         !_preparingImages &&
         _imageError == null) {
@@ -146,7 +162,16 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
       _drafts[draft] = TextEditingController(text: draft.content);
       _cameraOpen = false;
       _error = null;
+      // 刚添加的草稿必须立刻可见，不能被折叠藏起来。
+      _draftsExpanded = true;
     });
+  }
+
+  /// 存储未就绪时先准备；准备失败返回 false，由调用方停止本次添加。
+  Future<bool> _ensureImagesReady() async {
+    if (_imagesReady || _preparingImages) return true;
+    await _prepareImages();
+    return _imagesReady;
   }
 
   Future<void> _addAttachment({bool file = false}) async {
@@ -156,6 +181,8 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
       _error = null;
     });
     try {
+      // 按需准备存储；失败时已显示错误与重试入口，不再继续打开系统选择器。
+      if (!await _ensureImagesReady()) return;
       // 等待系统选择、真实解码与私有副本准备完成，再把相对引用放入草稿。
       final draft = await service.pickEvidence(_detail.mission.id, file: file);
       if (!mounted) {
@@ -179,6 +206,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
 
   Future<void> _confirmCameraImage(Uint8List bytes, DateTime capturedAt) async {
     final service = widget.service;
+    if (!await _ensureImagesReady()) return;
     final draft = await service.prepareEvidenceCameraImage(
       _detail.mission.id,
       bytes,
@@ -217,8 +245,15 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     _pending = null;
   }
 
-  Future<void> _submit() async {
-    if (_busy) return;
+  /// 报告确认复用同一提交身份；只有材料保存已确认才允许页面继续写入 END。
+  Future<bool> submitDraftsForReport() async {
+    if (_busy || _confirming || _cameraOpen) return false;
+    if (!hasUnsubmittedWork) return true;
+    return _submit();
+  }
+
+  Future<bool> _submit() async {
+    if (_busy) return false;
     setState(() {
       _busy = true;
       _error = null;
@@ -235,11 +270,11 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
         ],
       );
       final result = await widget.service.submitEvidence(_pending!);
-      if (!mounted) return;
+      if (!mounted) return false;
       if (result == EvidenceSubmissionResult.deadlineMissed) {
         setState(() {
           _clearDrafts();
-          _receipt = '材料已保存，但提交时间已超过材料截止时间。';
+          _receipt = '材料已保存，但已超过提交期限。';
           _expanded = false;
         });
       } else {
@@ -252,6 +287,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
         });
       }
       await _readLatest();
+      return true;
     } on ArgumentError catch (error) {
       _pending = null;
       if (mounted) {
@@ -259,15 +295,18 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
           () => _error = userErrorMessage(error, fallback: '材料输入无效，请检查后重试'),
         );
       }
+      return false;
     } on EvidenceConflict catch (error) {
       _pending = null;
       if (mounted) setState(() => _error = error.message);
       await _readLatest(clearError: false);
+      return false;
     } catch (error, stack) {
       debugPrint('材料提交结果未确认：$error\n$stack');
       if (mounted) {
         setState(() => _error = '保存结果未确认，草稿已保留。请重试本次提交，或读取最新记录确认。');
       }
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -396,6 +435,101 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     );
   }
 
+  /// 单条草稿卡片：与正式材料同样按内容高度流入瀑布流，不再独占整行。
+  Widget _draftCard(BuildContext context, EvidenceDraft draft) {
+    final theme = Theme.of(context);
+    final header = Row(
+      children: [
+        Expanded(
+          child: Tooltip(
+            message: draft.attachmentFileName ?? evidenceTypeLabel(draft.type),
+            child: Text(
+              draft.attachmentFileName ?? evidenceTypeLabel(draft.type),
+              // 超长文件名不能换行把卡片撑高。
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall,
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: '移除这份材料',
+          onPressed: _locked ? null : () => _remove(draft),
+          icon: const Icon(Icons.close_rounded),
+        ),
+      ],
+    );
+    final field = Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: TextField(
+        key: Key('evidence-content-${draft.id}'),
+        controller: _drafts[draft],
+        enabled: !_locked && _canSubmit,
+        minLines: draft.attachmentStorageKey == null ? 3 : 1,
+        maxLines: draft.attachmentStorageKey == null ? 10 : 4,
+        decoration: InputDecoration(
+          labelText: draft.attachmentStorageKey == null
+              ? draft.type == ContentType.text
+                    ? '文本内容'
+                    : '${evidenceTypeLabel(draft.type)}内容'
+              : '附件说明（选填）',
+          alignLabelWithHint: true,
+        ),
+      ),
+    );
+    final image = draft.type == ContentType.image
+        ? _image(draft.attachmentStorageKey!, draft.attachmentFileName ?? '图片')
+        : null;
+    return Container(
+      padding: const EdgeInsets.all(AppMetrics.spaceMd),
+      decoration: BoxDecoration(
+        color: context.appColors.background,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // 卡片够宽时图片靠右、输入框靠左：长图不再把说明输入挤到下面。
+          if (draft.type == ContentType.image &&
+              box.maxWidth >= evidenceSideBySideWidth) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      header,
+                      const SizedBox(height: AppMetrics.spaceSm),
+                      field,
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppMetrics.spaceMd),
+                SizedBox(
+                  width: evidencePreviewWidth(box.maxWidth),
+                  child: image!,
+                ),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header,
+              const SizedBox(height: AppMetrics.spaceSm),
+              if (draft.type == ContentType.image) ...[
+                image!,
+                const SizedBox(height: AppMetrics.spaceMd),
+              ],
+              field,
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   /// 读取和修正正式材料由独立组件管理；首次提交草稿仍留在本任务区。
   Widget _formalMaterials(BuildContext context) => FormalEvidenceSection(
     key: _formalKey,
@@ -414,7 +548,31 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (widget.readOnly) {
+      if (_detail.effectiveEvidence.isEmpty) {
+        return AppSectionCard(
+          key: Key('record-evidence-empty-${_detail.mission.id}'),
+          child: const ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.perm_media_outlined),
+            title: Text('任务材料'),
+            subtitle: Text('本次未提交材料'),
+          ),
+        );
+      }
+      return FormalEvidenceSection(
+        key: ValueKey('record-formal-evidence-${_detail.mission.id}'),
+        detail: _detail,
+        service: widget.service,
+        readOnly: true,
+      );
+    }
     final theme = Theme.of(context);
+    final draftKeys = _drafts.keys.toList();
+    final foldableDrafts = draftKeys.length > evidenceCollapsedCount;
+    final visibleDrafts = !foldableDrafts || _draftsExpanded
+        ? draftKeys
+        : draftKeys.take(evidenceCollapsedCount).toList();
     final requiredEvidence =
         _detail.mission.verificationPolicy ==
         VerificationPolicy.requiredEvidence;
@@ -423,7 +581,8 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
       (item) => item.trigger == evidenceDeadlineMissedTrigger,
     );
     final hasFormal = _detail.evidence.isNotEmpty;
-    if (!_isPending && !_expanded && !hasDraft && _pending == null) {
+    // 收起后草稿仍留在状态里，再展开可以继续编辑。
+    if (!_isPending && !_expanded && _pending == null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -438,6 +597,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
               onTap: () => setState(() => _expanded = true),
               icon: Icons.attach_file_outlined,
               title: hasFormal ? '补充材料' : '添加材料',
+              subtitle: hasDraft ? '有未提交的草稿' : null,
             ),
           ),
         ],
@@ -453,28 +613,48 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
     final content = Semantics(
       container: true,
       explicitChildNodes: true,
-      child: Container(
+      child: AppSectionCard(
         key: Key('evidence-section-${_detail.mission.id}'),
         padding: const EdgeInsets.all(AppMetrics.spaceXl),
-        decoration: BoxDecoration(
-          color: context.appColors.primarySoft,
-          borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              _isPending
-                  ? '执行已结束 · 待提交材料'
-                  : timedOut
-                  ? '材料超时'
-                  : '任务材料',
-              style: theme.textTheme.titleMedium,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _isPending
+                        ? '执行已结束 · 待提交材料'
+                        : timedOut
+                        ? '材料超时'
+                        : '任务材料',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                if (!_isPending && _pending == null)
+                  IconButton(
+                    key: const Key('evidence-collapse'),
+                    tooltip: '收起材料区',
+                    onPressed: _locked
+                        ? null
+                        : () => setState(() => _expanded = false),
+                    icon: const Icon(Icons.expand_less_rounded),
+                    iconSize: AppMetrics.iconMd,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: AppMetrics.touchTargetMin,
+                      minHeight: AppMetrics.touchTargetMin,
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: AppMetrics.spaceSm),
             if (_canSubmit)
               Text(
-                requiredEvidence
+                widget.embeddedInReport
+                    ? '确认结束时自动提交当前草稿，供任务评价与后续安排使用。'
+                    : requiredEvidence
                     ? '按要求提交文字、代码、手动记录、文件或图片，可组合提交。'
                     : _isPending
                     ? '材料可选；可以提交适合的记录，也可以放弃提交并结束。'
@@ -506,56 +686,34 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
               const SizedBox(height: AppMetrics.spaceLg),
               const Text('草稿（未提交）'),
               const SizedBox(height: AppMetrics.spaceMd),
-              for (final draft in _drafts.keys) ...[
-                Row(
+              if (visibleDrafts.isNotEmpty)
+                AdaptiveColumns(
+                  minColumnWidth: 260,
+                  maxColumns: 3,
+                  flow: AdaptiveColumnsFlow.masonry,
                   children: [
-                    Expanded(
-                      child: Text(
-                        draft.attachmentFileName ??
-                            evidenceTypeLabel(draft.type),
-                        style: theme.textTheme.titleSmall,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '移除这份材料',
-                      onPressed: _locked ? null : () => _remove(draft),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
+                    for (final draft in visibleDrafts) _draftCard(context, draft),
                   ],
                 ),
-                if (draft.type == ContentType.image) ...[
-                  _image(
-                    draft.attachmentStorageKey!,
-                    draft.attachmentFileName ?? '图片',
-                  ),
-                  const SizedBox(height: AppMetrics.spaceMd),
-                ],
-                Semantics(
-                  container: true,
-                  explicitChildNodes: true,
-                  child: TextField(
-                    key: Key('evidence-content-${draft.id}'),
-                    controller: _drafts[draft],
-                    enabled: !_locked && _canSubmit,
-                    minLines: draft.attachmentStorageKey == null ? 3 : 1,
-                    maxLines: draft.attachmentStorageKey == null ? 10 : 4,
-                    decoration: InputDecoration(
-                      labelText: draft.attachmentStorageKey == null
-                          ? draft.type == ContentType.text
-                                ? '文本内容'
-                                : '${evidenceTypeLabel(draft.type)}内容'
-                          : '附件说明（选填）',
-                      alignLabelWithHint: true,
+              if (foldableDrafts)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    key: const Key('evidence-drafts-expand-all'),
+                    onPressed: () =>
+                        setState(() => _draftsExpanded = !_draftsExpanded),
+                    child: Text(
+                      _draftsExpanded ? '收起' : '展开全部 ${_drafts.length} 份',
                     ),
                   ),
                 ),
-                const SizedBox(height: AppMetrics.spaceXl),
-              ],
               if (_canSubmit)
-                Wrap(
-                  spacing: AppMetrics.spaceMd,
-                  runSpacing: AppMetrics.spaceSm,
-                  children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
+                  child: Wrap(
+                    spacing: AppMetrics.spaceMd,
+                    runSpacing: AppMetrics.spaceSm,
+                    children: [
                     OutlinedButton.icon(
                       key: const Key('evidence-add-text'),
                       onPressed: _locked ? null : () => _addText(),
@@ -580,30 +738,27 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                     ),
                     OutlinedButton.icon(
                       key: const Key('evidence-add-image'),
-                      onPressed: _locked || !_imagesReady
-                          ? null
-                          : _addAttachment,
+                      onPressed: _locked ? null : _addAttachment,
                       icon: const Icon(Icons.add_photo_alternate_outlined),
                       label: Text(_preparingImages ? '图片准备中' : '添加图片'),
                     ),
                     OutlinedButton.icon(
                       key: const Key('evidence-add-file'),
-                      onPressed: _locked || !_imagesReady
-                          ? null
-                          : () => _addAttachment(file: true),
+                      onPressed: _locked ? null : () => _addAttachment(file: true),
                       icon: const Icon(Icons.attach_file_rounded),
                       label: const Text('添加文件'),
                     ),
                     if (_cameraAvailable)
                       OutlinedButton.icon(
                         key: const Key('evidence-add-camera'),
-                        onPressed: _locked || !_imagesReady
+                        onPressed: _locked
                             ? null
                             : () => setState(() => _cameraOpen = true),
                         icon: const Icon(Icons.camera_alt_outlined),
                         label: const Text('拍照'),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
               if (_cameraOpen) ...[
                 const SizedBox(height: AppMetrics.spaceMd),
@@ -633,7 +788,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                   padding: EdgeInsets.only(top: AppMetrics.spaceMd),
                   child: LinearProgressIndicator(),
                 ),
-              if (_canSubmit)
+              if (_canSubmit && !widget.embeddedInReport)
                 Padding(
                   padding: const EdgeInsets.only(top: AppMetrics.spaceLg),
                   child: FilledButton(
@@ -645,22 +800,28 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                   ),
                 ),
               if (hasDraft)
-                OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () async {
-                          if (await _confirmDiscard() && mounted) {
-                            setState(() => _expanded = false);
-                          }
-                        },
-                  child: const Text('丢弃草稿'),
+                Padding(
+                  padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+                  child: OutlinedButton(
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            if (await _confirmDiscard() && mounted) {
+                              setState(() => _expanded = false);
+                            }
+                          },
+                    child: const Text('丢弃草稿'),
+                  ),
                 ),
             ],
             if (_isPending && !requiredEvidence)
-              OutlinedButton(
-                key: const Key('evidence-skip'),
-                onPressed: _locked ? null : _skip,
-                child: const Text('放弃提交并结束'),
+              Padding(
+                padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+                child: OutlinedButton(
+                  key: const Key('evidence-skip'),
+                  onPressed: _locked ? null : _skip,
+                  child: const Text('放弃提交并结束'),
+                ),
               ),
             if (_error != null) ...[
               const SizedBox(height: AppMetrics.spaceMd),
@@ -671,12 +832,16 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
                   style: TextStyle(color: context.appColors.error),
                 ),
               ),
+              const SizedBox(height: AppMetrics.spaceSm),
               OutlinedButton(
                 onPressed: _busy ? null : _readLatest,
                 child: const Text('读取最新记录'),
               ),
             ],
-            if (hasFormal) _formalMaterials(context),
+            if (hasFormal) ...[
+              const SizedBox(height: AppMetrics.spaceLg),
+              _formalMaterials(context),
+            ],
           ],
         ),
       ),

@@ -10,9 +10,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/attachments/attachment_file_service.dart';
+import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
+import 'package:mission_book/application/records/record_service.dart';
+import 'package:mission_book/data/analysis/drift_analysis_store.dart';
 import 'package:mission_book/data/repositories/drift_goal_repository.dart';
+import 'package:mission_book/data/repositories/drift_record_repository.dart';
 import 'package:mission_book/presentation/shell/app_shell.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/data/local/app_database.dart';
@@ -25,6 +29,7 @@ import 'package:mission_book/presentation/attachments/attachment_image_widgets.d
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
 import 'package:mission_book/presentation/missions/history/mission_history_page.dart';
 import 'package:mission_book/presentation/missions/record/mission_record_workspace.dart';
+import 'package:mission_book/presentation/records/shared/record_shared.dart';
 import 'package:mission_book/presentation/today/today_page.dart';
 import 'package:mission_book/presentation/widgets/detail_pane.dart';
 
@@ -93,6 +98,8 @@ class _LostReply extends DriftMissionRepository {
 class _PreparedImages extends AttachmentFileService {
   _PreparedImages(this.images) : super(store: images, picker: images);
   final _Images images;
+  // 默认与真实选择器一致；需要超长文件名的用例可覆盖。
+  String imageFileName = '运行结果.png';
   @override
   Future<PreparedAttachment?> pickAndPrepare(String missionId) async {
     if (images.cancel) return null;
@@ -100,7 +107,7 @@ class _PreparedImages extends AttachmentFileService {
     await images.writeNew(key, _png);
     return PreparedAttachment(
       storageKey: key,
-      fileName: '运行结果.png',
+      fileName: imageFileName,
       mimeType: 'image/png',
     );
   }
@@ -144,6 +151,7 @@ void main() {
   late MissionService service;
   late GoalService goals;
   late _Images images;
+  late _PreparedImages preparedImages;
   late DateTime now;
   setUp(() {
     now = DateTime.utc(2030, 1, 1, 6);
@@ -151,10 +159,11 @@ void main() {
     goals = goalServiceForTest(DriftGoalRepository(database));
     repository = _LostReply(database, clock: () => now);
     images = _Images();
+    preparedImages = _PreparedImages(images);
     service = MissionService(
       repository,
       attachments: AttachmentCoordinator(
-        files: _PreparedImages(images),
+        files: preparedImages,
         referencedKeys: repository.referencedAttachmentKeys,
       ),
       clock: () => now,
@@ -242,6 +251,17 @@ void main() {
     for (var i = 0; i < 50 && finder.evaluate().isEmpty; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
+    await tester.pumpAndSettle();
+  }
+
+  /// 预览框要等图片解码拿到宽高比才收紧；显式等到图片出现再量尺寸或点击。
+  Future<void> pumpUntilImage(WidgetTester tester, Finder preview) async {
+    final image = find.descendant(of: preview, matching: find.byType(Image));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 100 && image.evaluate().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
     await tester.pumpAndSettle();
   }
 
@@ -355,6 +375,101 @@ void main() {
     expect(saved.phase, MissionPhase.closed);
     expect(saved.events.last.submitOptionalEvidence, false);
     expect(find.text('执行已结束 · 待提交材料'), findsNothing);
+  });
+
+  testWidgets('报告页内联添加材料草稿，确认结束后随报告一起保存', (tester) async {
+    final detail = await create();
+    await tester.pumpWidget(
+      app(
+        MissionDetailPage(
+          missionId: detail.mission.id,
+          missionService: service,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, 'execution-start');
+    await tap(tester, 'execution-end');
+    // 可选材料选择提交后，报告页内联编辑草稿；确认结束先保存材料再写入 END。
+    await tap(tester, 'report-evidence-submit');
+    await tap(tester, 'evidence-add-text');
+    await tester.enterText(find.byType(TextField).last, '报告页整理的文字材料');
+    await tap(tester, 'report-confirm');
+    final saved = (await repository.findDetail(detail.mission.id))!;
+    // 报告页草稿已随 END 一起提交，可选材料任务无需再进入待补阶段。
+    expect(saved.phase, MissionPhase.closed);
+    expect(saved.evidence.single.content, '报告页整理的文字材料');
+    expect(saved.events.last.type, ExecutionEventType.end);
+    expect(saved.events.last.submitOptionalEvidence, isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('执行中不内联材料区，只留跳转记录页入口；报告页仍提供材料区', (tester) async {
+    final created = await create(policy: VerificationPolicy.selfReport);
+    await service.execute(
+      service.prepareExecution(detail: created, type: ExecutionEventType.start),
+    );
+    final running = (await repository.findDetail(created.mission.id))!;
+    final records = RecordService(DriftRecordRepository(database), service);
+    final analysis = AnalysisService(
+      store: DriftAnalysisStore(database),
+      mainBusy: () => false,
+      model: (prompt, {imageKey, mime, json = false}) async => '',
+    );
+    addTearDown(analysis.dispose);
+    await tester.pumpWidget(
+      app(
+        RecordScope(
+          service: records,
+          analysis: analysis,
+          child: MissionExecutionPage(
+            detail: running,
+            service: service,
+            clock: () => now,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // 执行中不再堆一长串材料区，只保留跳转记录页新增记录或附件的入口。
+    expect(find.text('添加记录或附件'), findsOneWidget);
+    expect(find.byKey(const Key('evidence-add-image')), findsNothing);
+    expect(find.text('任务材料'), findsNothing);
+    // 结束报告页仍内联材料区。
+    await tap(tester, 'execution-end');
+    expect(find.byKey(const Key('report-confirm')), findsOneWidget);
+    expect(find.text('任务材料'), findsOneWidget);
+    expect(find.byKey(const Key('evidence-add-image')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('材料区展开后可以收起，草稿保留并可继续编辑', (tester) async {
+    final detail = await create();
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: SingleChildScrollView(
+            child: MissionEvidenceSection(detail: detail, service: service),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, 'evidence-open-${detail.mission.id}');
+    await tap(tester, 'evidence-add-text');
+    expect(find.byKey(const Key('evidence-collapse')), findsOneWidget);
+    await tap(tester, 'evidence-collapse');
+    // 收起后回到入口行，草稿仍在并给出提示。
+    expect(find.byKey(Key('evidence-open-${detail.mission.id}')), findsOneWidget);
+    expect(find.text('有未提交的草稿'), findsOneWidget);
+    expect(find.byKey(const Key('evidence-add-text')), findsNothing);
+    // 再展开还能继续编辑。
+    await tap(tester, 'evidence-open-${detail.mission.id}');
+    expect(find.byKey(const Key('evidence-add-text')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('强制任务END后在原工作区提交文本，正式提交不再追加END', (tester) async {
@@ -573,6 +688,7 @@ void main() {
       await tester.pumpAndSettle();
       final previews = find.byType(AttachmentImagePreview);
       expect(previews, findsNWidgets(2));
+      await pumpUntilImage(tester, previews.first);
       expect(tester.getSize(previews.first).height, inHistory ? 88 : 180);
       if (inHistory) {
         expect(tester.getSize(previews.first).width, lessThanOrEqualTo(104));
@@ -591,7 +707,10 @@ void main() {
       }
       expect(find.text('展开图片，可缩放查看'), findsNothing);
       await tester.ensureVisible(previews.first);
-      await tester.tap(previews.first);
+      // 预览框按图片宽高比收紧后，可点区域就是图片本身。
+      await tester.tap(
+        find.descendant(of: previews.first, matching: find.byType(Image)).first,
+      );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('evidence-image-viewer')), findsOneWidget);
       // 背景覆盖系统安全区；内容仍由查看层内的 SafeArea 避让。
@@ -1086,6 +1205,142 @@ void main() {
       (await repository.findDetail(detail.mission.id))!.evidence.single.id,
       saved.evidence.single.id,
     );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('超长文件名只占一行，草稿卡片不被撑高', (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final detail = await create(pending: true);
+    final longName = 'a' * 180;
+    preparedImages.imageFileName = longName;
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: SingleChildScrollView(
+            child: MissionEvidenceSection(
+              detail: detail,
+              service: service,
+              initiallyExpanded: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, 'evidence-add-image');
+    final title = find.text(longName);
+    expect(title, findsOneWidget);
+    // 单行标题约 20 高；不截断时 180 个字符会换行成五六行，把预览挤下去。
+    expect(tester.getSize(title).height, lessThan(32));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('宽屏下草稿按瀑布流并排，不再一条占一整行', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final detail = await create(pending: true);
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: SingleChildScrollView(
+            child: MissionEvidenceSection(
+              detail: detail,
+              service: service,
+              initiallyExpanded: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      await tap(tester, 'evidence-add-image');
+    }
+    final previews = find.byType(AttachmentImagePreview);
+    expect(previews, findsNWidgets(3));
+    await pumpUntilImage(tester, previews.first);
+    final section = tester.getSize(
+      find.byKey(Key('evidence-section-${detail.mission.id}')),
+    );
+    final tops = [
+      for (var i = 0; i < 3; i++) tester.getTopLeft(previews.at(i)),
+    ];
+    // 三份草稿各占一列、顶对齐，宽度都远小于整行。
+    expect(tops[1].dx, greaterThan(tops[0].dx));
+    expect(tops[2].dx, greaterThan(tops[1].dx));
+    for (final top in tops) {
+      expect(top.dy, closeTo(tops.first.dy, 1));
+    }
+    expect(tester.getSize(previews.first).width, lessThan(section.width * 0.4));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('图片材料卡片只留图片和图标动作，不再堆无意义文案', (tester) async {
+    tester.view.physicalSize = const Size(1000, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final detail = await create(pending: true);
+    final draft = (await service.pickEvidence(detail.mission.id, file: false))!;
+    await service.submitEvidence(
+      service.prepareEvidenceSubmission(
+        detail: detail,
+        items: [draft.copyWithContent('图片说明文字')],
+      ),
+    );
+    final saved = (await repository.findDetail(detail.mission.id))!;
+    final id = saved.evidence.single.id;
+    await tester.pumpWidget(
+      app(
+        Scaffold(
+          body: SingleChildScrollView(
+            child: FormalEvidenceSection(detail: saved, service: service),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final preview = find.byType(AttachmentImagePreview);
+    final note = find.text('图片说明文字');
+    final correct = find.byKey(Key('evidence-correct-$id'));
+    expect(preview, findsOneWidget);
+    expect(note, findsOneWidget);
+    await pumpUntilImage(tester, preview);
+    // 类型文字、提交时间、来源长文案都不再出现。
+    expect(find.text('图片'), findsNothing);
+    expect(find.textContaining('提交于'), findsNothing);
+    expect(find.textContaining('查看来源记录'), findsNothing);
+    // 修正动作是图标按钮，叠加在图片右上角，不额外占一行。
+    expect(correct, findsOneWidget);
+    expect(
+      tester.getTopLeft(correct).dy,
+      greaterThanOrEqualTo(tester.getTopLeft(preview).dy),
+    );
+    expect(
+      tester.getTopLeft(correct).dy,
+      lessThan(tester.getBottomLeft(preview).dy),
+    );
+    // 卡片高度只有图片加说明，没有多余文案行。
+    expect(
+      tester.getSize(find.byKey(Key('formal-evidence-$id'))).height,
+      lessThanOrEqualTo(
+        tester.getSize(preview).height + tester.getSize(note).height + 56,
+      ),
+    );
+    // 预览框按图片宽高比收紧，不再横跨整张卡片留出大片空白。
+    final card = tester.getSize(find.byKey(Key('formal-evidence-$id')));
+    final image = find
+        .descendant(of: preview, matching: find.byType(Image))
+        .first;
+    expect(tester.getSize(image).width, lessThan(card.width * 0.5));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

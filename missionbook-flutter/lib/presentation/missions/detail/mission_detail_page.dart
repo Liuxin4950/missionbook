@@ -1,10 +1,10 @@
+import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_sheets.dart';
 import '../../attachments/attachment_image_widgets.dart';
-import '../../../domain/entities/record_entities.dart';
+
 import '../../../domain/entities/mission_entities.dart';
 import '../shared/mission_display_widgets.dart';
-import '../../records/analysis/analysis_panel.dart';
 import '../execution/execution_report_button.dart';
 import '../../records/shared/record_shared.dart';
 import 'package:mission_book/presentation/missions/detail/mission_detail_content.dart';
@@ -13,7 +13,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../../domain/rules/mission_misc_rules.dart';
 import '../../widgets/app_chrome.dart';
 import '../../assistant/entry/assistant_launcher.dart';
-import '../../assistant/entry/assistant_scope.dart';
+
 import 'package:flutter/material.dart';
 import '../../widgets/detail_pane.dart';
 
@@ -496,8 +496,16 @@ class _MissionDetailPageState extends State<MissionDetailPage>
   }
 
   @override
-  Widget build(BuildContext context) =>
-      AssistantSurface(missionId: widget.missionId, child: _buildPage(context));
+  Widget build(BuildContext context) {
+    final detail = _action?.detail;
+    return AssistantSurface(
+      missionId: widget.missionId,
+      extraQuickActions: detail == null
+          ? const []
+          : missionReviewQuickActions(detail),
+      child: _buildPage(context),
+    );
+  }
 
   Widget _buildPage(BuildContext context) {
     return PopScope<void>(
@@ -505,6 +513,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       child: Scaffold(
         appBar: AppTopBar(
           title: '任务详情',
+          maxContentWidth: AppLayout.formMaxWidth,
           canGoBack: !_busy,
           actions: [
             PopupMenuButton<String>(
@@ -525,8 +534,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                     value: 'time',
                     child: Text('更正实际日期 / 时段'),
                   ),
-                  if (RecordScope.maybeOf(context) != null)
-                    const PopupMenuItem(value: 'analysis', child: Text('任务评价')),
                 ],
               ],
               onSelected: (action) {
@@ -567,15 +574,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
                   unawaited(_showArchives(detail.mission.id));
                 } else if (detail != null && action == 'time') {
                   unawaited(_requestReport(detail));
-                } else if (detail != null) {
-                  unawaited(
-                    showAnalysisSummary(
-                      context,
-                      scope: AnalysisScope.mission,
-                      id: detail.mission.id,
-                      title: detail.mission.title,
-                    ),
-                  );
                 }
               },
             ),
@@ -615,6 +613,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       context,
       detail,
     );
+
     _watchAttentionBoundary(detail);
     _promptOverdue(detail);
     final disabled = _loading != null || _busy || !action.canAct;
@@ -669,20 +668,6 @@ class _MissionDetailPageState extends State<MissionDetailPage>
       actionFeedback: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (notStarted && AssistantScope.maybeOf(context) != null)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                icon: const Icon(Icons.auto_awesome_outlined),
-                label: const Text('我卡住了'),
-                onPressed: () => openAssistant(
-                  context,
-                  missionId: detail.mission.id,
-                  prompt: '我看不懂这项任务。请根据已保存的步骤和验收要求，先带我做第一步。',
-                  autoSend: true,
-                ),
-              ),
-            ),
           if (overdue) ...[
             Text(
               '计划时段已过，请确认完成情况，也可以改期或现在补做。',

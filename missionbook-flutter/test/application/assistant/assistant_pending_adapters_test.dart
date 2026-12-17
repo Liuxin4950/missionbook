@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
@@ -115,8 +114,13 @@ void main() {
     expect(request.header.kind, PendingRequestKind.question);
     expect(request.header.source, PendingRequestSource.chat);
     expect(request.header.summary, '先处理哪一项？');
-    expect(request.header.actions.single.action, PendingRequestAction.answer);
-    expect(request.header.actions.single.requiresUi, isTrue);
+    final quickAnswers = request.header.actions
+        .where((spec) => spec.optionId != null)
+        .toList();
+    expect(quickAnswers, hasLength(2));
+    expect(quickAnswers.map((spec) => spec.label), ['只安排见面会', '建立简历目标']);
+    expect(quickAnswers.every((spec) => !spec.requiresUi), isTrue);
+    expect(request.header.actions.any((spec) => spec.requiresUi), isTrue);
     expect(request.header.target?.sessionId, controller.currentSessionId);
     final eventId = request.header.target?.eventId;
     expect(eventId, isNotNull);
@@ -126,7 +130,7 @@ void main() {
       request,
       PendingRequestAction.answer,
       input: {
-        'optionIds': ['opt-1'],
+        'optionIds': [quickAnswers.first.optionId!],
       },
     );
     expect(result.status, PendingRequestActionResultStatus.submitted);
@@ -248,8 +252,9 @@ void main() {
     expect(optionActions, hasLength(2));
     expect(optionActions.map((spec) => spec.optionId).toSet(), hasLength(2));
     expect(
-      request.header.actions
-          .where((spec) => spec.action == PendingRequestAction.dismiss),
+      request.header.actions.where(
+        (spec) => spec.action == PendingRequestAction.dismiss,
+      ),
       hasLength(1),
     );
   });

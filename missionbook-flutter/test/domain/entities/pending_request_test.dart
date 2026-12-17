@@ -11,10 +11,7 @@ void main() {
     });
 
     test('列表顺序影响摘要', () {
-      expect(
-        pendingRequestDigest([1, 2]),
-        isNot(pendingRequestDigest([2, 1])),
-      );
+      expect(pendingRequestDigest([1, 2]), isNot(pendingRequestDigest([2, 1])));
     });
 
     test('嵌套结构稳定序列化', () {
@@ -52,19 +49,13 @@ void main() {
     });
 
     test('缺少必填 label 返回 null', () {
-      expect(
-        PendingRequestActionSpec.fromJson({'action': 'approve'}),
-        isNull,
-      );
+      expect(PendingRequestActionSpec.fromJson({'action': 'approve'}), isNull);
     });
   });
 
   group('PendingRequestTarget', () {
     test('序列化只带非空字段并可往返', () {
-      const target = PendingRequestTarget(
-        sessionId: 's1',
-        missionId: 'm1',
-      );
+      const target = PendingRequestTarget(sessionId: 's1', missionId: 'm1');
       final json = target.toJson();
       expect(json.keys, containsAll(['sessionId', 'missionId']));
       expect(json.containsKey('goalId'), isFalse);
@@ -102,6 +93,18 @@ void main() {
       expect(summary.kind, PendingRequestKind.operationApproval);
       final json = summary.toJson();
       expect(json.containsKey('sourceRefs'), isFalse);
+    });
+
+    test('摘要可从悬浮桥接 JSON 往返并保留版本、动作与 target', () {
+      final summary = header().toSummary();
+      final restored = PendingRequestSummary.fromJson(summary.toJson());
+      expect(restored?.id, summary.id);
+      expect(restored?.version, summary.version);
+      expect(
+        restored?.actions.single.identity,
+        summary.actions.single.identity,
+      );
+      expect(PendingRequestSummary.fromJson({'id': 'incomplete'}), isNull);
     });
 
     test('copyWith 覆盖指定字段', () {

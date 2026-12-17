@@ -166,6 +166,7 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
       openDetailPane<void>(
         context,
         label: _cancelled ? '任务详情' : '执行记录',
+        maxWidth: AppLayout.formMaxWidth,
         builder: (_) => _cancelled
             ? MissionDetailPage.fromHistory(
                 missionId: detail.mission.id,

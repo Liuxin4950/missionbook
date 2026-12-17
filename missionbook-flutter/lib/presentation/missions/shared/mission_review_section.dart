@@ -8,9 +8,11 @@ import '../../../domain/entities/record_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/entities/proactive_inbox.dart';
 import '../../assistant/entry/assistant_scope.dart';
+import '../../assistant/entry/assistant_launcher.dart';
 import '../../assistant/shared/assistant_display_widgets.dart';
 import '../../records/analysis/analysis_panel.dart';
 import '../../records/shared/record_shared.dart';
+import '../../widgets/app_chrome.dart';
 
 /// 任务详情和执行结果页共用同一份任务评价及复盘入口。
 class MissionReviewSection extends StatelessWidget {
@@ -30,37 +32,40 @@ class MissionReviewSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mission = detail.mission;
-    final hasGoal = mission.goalId != null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AnalysisPanel(
-          scope: AnalysisScope.mission,
-          id: mission.id,
-          initiallyExpanded: true,
-        ),
-        if (AssistantScope.maybeOf(context) != null)
-          _ProactiveMissionStatus(missionId: mission.id),
-        if (AssistantScope.maybeOf(context) != null)
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              key: const Key('mission-analysis-replan'),
-              icon: const Icon(Icons.auto_awesome_outlined),
-              label: Text(hasGoal ? '按这次评价调整后续计划' : '复盘与下一步'),
-              onPressed: () => openAssistant(
-                context,
-                missionId: mission.id,
-                prompt: hasGoal
-                    ? '请先读取本任务最近一次任务评价，再核对目标、最近执行事实和未来任务。只提出未来 7 天的调整提案。没有可用评价时说明情况，再依据现有事实提出建议；材料待补时注明依据不完整。未获明确委托不要执行。'
-                    : '根据这次执行报告、已提交材料和可用评价复盘，区分已确认与未知，并给我下一步建议。不要修改历史记录。',
-                autoSend: true,
-              ),
-            ),
+    return AppSectionCard(
+      padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AnalysisPanel(
+            scope: AnalysisScope.mission,
+            id: mission.id,
+            initiallyExpanded: true,
           ),
-      ],
+          if (AssistantScope.maybeOf(context) != null)
+            _ProactiveMissionStatus(missionId: mission.id),
+        ],
+      ),
     );
   }
+}
+
+/// 结束后的复盘入口：与其他 AI 操作一起放在底部，点击只预填草稿不发送。
+List<AssistantQuickAction> missionReviewQuickActions(MissionDetail detail) {
+  if (detail.phase != MissionPhase.closed &&
+      detail.phase != MissionPhase.evidencePending) {
+    return const [];
+  }
+  final hasGoal = detail.mission.goalId != null;
+  return [
+    AssistantQuickAction(
+      id: 'replan',
+      label: hasGoal ? '按这次评价调整后续计划' : '复盘与下一步',
+      prompt: hasGoal
+          ? '请先读取本任务最近一次任务评价，再核对目标、最近执行事实和未来任务。只提出未来 7 天的调整提案。没有可用评价时说明情况，再依据现有事实提出建议；材料待补时注明依据不完整。未获明确委托不要执行。'
+          : '根据这次执行报告、已提交材料和可用评价复盘，区分已确认与未知，并给我下一步建议。不要修改历史记录。',
+    ),
+  ];
 }
 
 /// 当前任务的主动待办状态：失败项展示错误与重试，ready/seen 项提供查看入口。
@@ -110,6 +115,7 @@ class _ProactiveMissionStatus extends StatelessWidget {
                           ),
                         ),
                       ),
+                      const SizedBox(width: AppMetrics.spaceSm),
                       TextButton(
                         key: Key('mission-proactive-retry-${item.id}'),
                         onPressed: () =>
@@ -167,8 +173,8 @@ class _ProactiveMissionStatus extends StatelessWidget {
                           Wrap(
                             alignment: WrapAlignment.end,
                             crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: AppMetrics.spaceXs,
-                            runSpacing: AppMetrics.spaceXs,
+                            spacing: AppMetrics.spaceSm,
+                            runSpacing: AppMetrics.spaceSm,
                             children: [
                               if (canApply)
                                 FilledButton.tonal(

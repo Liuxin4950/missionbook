@@ -136,6 +136,40 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
     }
   }
 
+  /// 失败提示：图标 + 一行简短说明，完整原因放进 tooltip。
+  Widget _errorNotice(BuildContext context, String message) => Tooltip(
+    message: message,
+    child: Container(
+      key: const Key('analysis-error-notice'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceMd,
+        vertical: AppMetrics.spaceSm,
+      ),
+      decoration: BoxDecoration(
+        color: context.appColors.errorSoft,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.error_outline,
+            size: AppMetrics.iconSm,
+            color: context.appColors.error,
+          ),
+          const SizedBox(width: AppMetrics.spaceSm),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
   Future<void> _retryPreferences() async {
     final analysis = RecordScope.maybeOf(context)!.analysis;
     try {
@@ -160,6 +194,59 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
             _requesting ||
             a?['state'] == 'running' ||
             (a?['manual'] == true && a?['state'] == 'pending');
+        final items = <Widget>[
+          if (_requestError != null)
+            Text(
+              _requestError!,
+              style: TextStyle(color: context.appColors.error),
+            ),
+          if (scope.analysis.preferencesError != null)
+            TextButton.icon(
+              onPressed: _retryPreferences,
+              icon: const Icon(Icons.refresh),
+              label: Text(scope.analysis.preferencesError!),
+            ),
+          if (s.hasError)
+            TextButton(onPressed: load, child: const Text('摘要读取失败，点击重试')),
+          if (a?['content'] != null)
+            SelectableText(
+              a!['content'] as String,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+          if (a?['error'] != null) _errorNotice(context, a!['error'] as String),
+          // 没有正文时覆盖率没有意义，失败态不再显示这一行。
+          if (a?['content'] != null)
+            Text(
+              '已覆盖直接子项：${a?['coverage'] ?? 0}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          Wrap(
+            spacing: AppMetrics.spaceSm,
+            runSpacing: AppMetrics.spaceSm,
+            children: [
+              if (!s.hasError)
+                OutlinedButton.icon(
+                  key: Key(
+                    'generate-summary-${widget.scope.name}-${widget.id}',
+                  ),
+                  onPressed: busy ? null : request,
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: Text(
+                    busy
+                        ? '等待总结…'
+                        : missing
+                        ? '生成总结'
+                        : '更新总结',
+                  ),
+                ),
+              if (widget.scope == AnalysisScope.node)
+                OutlinedButton(
+                  onPressed: busy ? null : () => request(closing: true),
+                  child: const Text('阶段收尾总结'),
+                ),
+            ],
+          ),
+        ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -182,62 +269,18 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
                         _ => '尚未分析',
                       }}${a?['stale'] == true ? ' · 来源已变化' : ''}',
               ),
+              // 标题已有下内边距：内容不再重复留白，底部与顶部对称。
+              childrenPadding: const EdgeInsets.fromLTRB(
+                AppMetrics.spaceLg,
+                0,
+                AppMetrics.spaceLg,
+                AppMetrics.spaceSm,
+              ),
               children: [
-                if (_requestError != null)
-                  Text(
-                    _requestError!,
-                    style: TextStyle(color: context.appColors.error),
-                  ),
-                if (scope.analysis.preferencesError != null)
-                  TextButton.icon(
-                    onPressed: _retryPreferences,
-                    icon: const Icon(Icons.refresh),
-                    label: Text(scope.analysis.preferencesError!),
-                  ),
-                if (s.hasError)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppMetrics.spaceLg,
-                    ),
-                    child: TextButton(
-                      onPressed: load,
-                      child: const Text('摘要读取失败，点击重试'),
-                    ),
-                  ),
-                if (a?['content'] != null)
-                  Padding(
-                    padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                    child: SelectableText(
-                      a!['content'] as String,
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    ),
-                  ),
-                if (a?['error'] != null) Text(a!['error'] as String),
-                Text('已覆盖直接子项：${a?['coverage'] ?? 0}'),
-                Wrap(
-                  children: [
-                    if (!s.hasError)
-                      OutlinedButton.icon(
-                        key: Key(
-                          'generate-summary-${widget.scope.name}-${widget.id}',
-                        ),
-                        onPressed: busy ? null : request,
-                        icon: const Icon(Icons.auto_awesome_outlined),
-                        label: Text(
-                          busy
-                              ? '等待总结…'
-                              : missing
-                              ? '生成总结'
-                              : '更新总结',
-                        ),
-                      ),
-                    if (widget.scope == AnalysisScope.node)
-                      OutlinedButton(
-                        onPressed: busy ? null : () => request(closing: true),
-                        child: const Text('阶段收尾总结'),
-                      ),
-                  ],
-                ),
+                for (var index = 0; index < items.length; index++) ...[
+                  if (index > 0) const SizedBox(height: AppMetrics.spaceSm),
+                  items[index],
+                ],
               ],
             ),
           ],

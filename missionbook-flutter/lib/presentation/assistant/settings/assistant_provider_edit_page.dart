@@ -527,10 +527,15 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
       if (existing.archived) _toggleModelArchived(existing);
       return;
     }
+    // 从列表添加模型时先写入默认预算，避免随后编辑页被通用兜底 4096 覆盖；
+    // DeepSeek 服务采用官方默认输出，其余服务保留 4096。
     final model = ProviderModel(
       profileId: _newProfileId(),
       providerId: _providerId,
       modelId: modelId,
+      maxOutputTokens: _modelProvider == 'deepseek'
+          ? DeepSeekFlash.defaultOutputTokens
+          : 4096,
     );
     setState(() => _models[model.profileId] = model);
     _editModel(model);

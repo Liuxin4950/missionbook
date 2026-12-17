@@ -138,6 +138,8 @@
 结构化问题附在完整助手消息正文下。普通回答写入同一会话消息，问题身份、版本和选项含义随日志恢复；主动待办则以队列记录为准。普通问题只向模型表达选择，确认排期通过既有提案/事务入口，不能用回答文字提升工具权限。
 
 [会话用量面板](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_context_sheet.dart) 共用弹层、占用环和累计用量。普通助手显示输入估算、输出预留和缺报提示，开发模式显示 DSH 上报的占用与轮次。压缩命令分别遵循各自的运行状态。
+
+[AssistantSurface](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) 在页面底部固定一条带：宽屏左侧是助手入口与任务快捷操作、右侧是页面操作按钮（`bottomActions`），窄屏操作按钮换到入口上方；正文用 `Expanded` 让出这一条。任务快捷操作只保留「我需要帮助」，页面可通过 `extraQuickActions` 追加（如结束后的复盘），点击一律只把提示词预填进输入框并打开会话，不自动发送。
 ## 统一待处理请求
 
 统一待处理请求把聊天问题、工具操作审批、主动待办、DSH 审批/提问聚合为同一领域模型与服务。`PendingRequestService` 按 `dedupeKey` 合并同源请求（kind 优先级 `operationApproval > planReview > proactive > question`），对外暴露 `requests`/`summaries`/`pendingCount`；`act` 先按 `id`+`version` 做版本门禁，再按请求 `id` 单飞提交（同一请求的相反动作不能并发）；动作身份由 `actionId`/`optionId` 区分，主动待办的每个选项独立保留并明确回传。持久化仅保存 `pending|submitting|executing` 的头部投影，`attach` 在 `start` 完成快照读取前不写库，重启后对账缺失请求转为 `stale` 恢复项。工具权限由 [assistant_permission.dart](../../../missionbook-flutter/lib/application/assistant/assistant_permission.dart) 的 `decideAssistantToolPermission` 统一裁决，悬浮/通知入口不再无条件确认。悬浮桥、Android 角标与 Windows 小窗、系统通知均只消费 `summaries`。

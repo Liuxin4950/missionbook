@@ -939,6 +939,16 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         // 所有悬浮入口共用同一个主 Activity；由 singleTask 接收 onNewIntent。
+        fun assistantHostIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                )
+            }
+
         fun assistantIntent(context: Context, missionId: String? = null, sessionId: String? = null, recordId: String? = null): Intent =
             Intent(context, MainActivity::class.java).apply {
                 addFlags(

@@ -24,6 +24,7 @@ import 'package:mission_book/presentation/missions/detail/mission_detail_page.da
 import 'package:mission_book/presentation/missions/execution/mission_execution_page.dart';
 import 'package:mission_book/presentation/records/analysis/analysis_panel.dart';
 import 'package:mission_book/presentation/records/shared/record_shared.dart';
+import 'package:mission_book/presentation/widgets/app_chrome.dart';
 
 import '../../../support/service_fixtures.dart';
 
@@ -284,4 +285,59 @@ void main() {
       }
     });
   }
+
+  testWidgets('评价失败时提示与按钮不再贴在一起，卡片底部不堆空白', (tester) async {
+    final failing = AnalysisService(
+      store: DriftAnalysisStore(database),
+      mainBusy: () => false,
+      model: (prompt, {imageKey, mime, json = false}) async =>
+          throw StateError('模拟模型不可用'),
+    );
+    addTearDown(failing.dispose);
+    await closeMission();
+    useLargeSurface(tester);
+    await tester.pumpWidget(
+      app(
+        RecordScope(
+          service: records,
+          analysis: failing,
+          child: MissionDetailPage(
+            missionId: missionId,
+            missionService: missions,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final button = find.byKey(Key('generate-summary-mission-$missionId'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    try {
+      await failing.drain();
+      await tester.pumpAndSettle();
+      final notice = find.byKey(const Key('analysis-error-notice'));
+      expect(notice, findsOneWidget);
+      expect(find.text('网络或模型配置异常'), findsOneWidget);
+      final card = find
+          .ancestor(
+            of: find.byType(AnalysisPanel),
+            matching: find.byType(AppSectionCard),
+          )
+          .first;
+      // 提示与按钮之间留一档间距，不再贴在一起。
+      expect(
+        tester.getTopLeft(button).dy - tester.getBottomLeft(notice).dy,
+        greaterThanOrEqualTo(AppMetrics.spaceSm),
+      );
+      // 按钮下方的留白不超过卡片内边距加一档间距。
+      expect(
+        tester.getBottomLeft(card).dy - tester.getBottomLeft(button).dy,
+        lessThanOrEqualTo(AppMetrics.spaceLg),
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(failing.dispose);
+    }
+  });
 }

@@ -162,7 +162,9 @@ class _WindowsOverlayChat extends StatelessWidget {
           if (thinking.isNotEmpty)
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
+              childrenPadding: const EdgeInsets.only(
+                bottom: AppMetrics.spaceXs,
+              ),
               minTileHeight: 28,
               title: Text('思考过程', style: AppTypography.metadata),
               children: [
@@ -183,10 +185,17 @@ class _WindowsOverlayChat extends StatelessWidget {
   }
 
   Widget _pendingStrip(BuildContext context) {
-    final raw = host._snapshot['pendingRequests'];
-    final total = windowsOverlayPendingTotal(raw);
-    if (total == 0) return const SizedBox.shrink();
-    final previews = windowsOverlayPendingPreviewList(raw);
+    final operations = _items(host._snapshot['operations']);
+    final operationIds = {for (final item in operations) _text(item, 'id')};
+    final unrepresented = host._pendingRequests
+        .where(
+          (request) =>
+              request.target?.operationId == null ||
+              !operationIds.contains(request.target!.operationId),
+        )
+        .take(3)
+        .toList();
+    if (unrepresented.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppMetrics.spaceMd,
@@ -197,37 +206,17 @@ class _WindowsOverlayChat extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('待处理 $total', style: AppTypography.itemTitle),
-          for (final item in previews)
-            Builder(
-              builder: (context) {
-                final id = _text(item, 'id');
-                final summary = _text(item, 'summary');
-                return InkWell(
-                  onTap: host._working || id.isEmpty
-                      ? null
-                      : () => host._openPendingRequest(id),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: AppMetrics.spaceXs,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            summary.isEmpty ? '待处理请求' : summary,
-                            style: AppTypography.metadata,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right_rounded, size: 16),
-                      ],
-                    ),
-                  ),
-                );
-              },
+          for (final request in unrepresented) ...[
+            PendingRequestActionCard(
+              summary: request,
+              compact: true,
+              onOpen: host._working
+                  ? () {}
+                  : () => unawaited(host._openPendingRequest(request.id)),
+              onAct: (summary, spec) => host._actPendingRequest(summary, spec),
             ),
+            const SizedBox(height: AppMetrics.spaceXs),
+          ],
         ],
       ),
     );
@@ -816,6 +805,7 @@ class _WindowsOverlayChat extends StatelessWidget {
     icon: Icon(icon),
   );
 }
+
 /// 待处理条最多展示的条目数；其余仅在总数中体现。
 const windowsOverlayPendingPreviewLimit = 3;
 

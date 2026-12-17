@@ -116,6 +116,7 @@ class _AssistantPageState extends State<AssistantPage> {
   String _voiceSuffix = '';
   TextEditingValue? _voiceDraftBefore;
   String? _voiceInputError;
+  ValueChanged<bool>? _conversationVisibilityCallback;
   void _controllerChanged() {
     if (_developmentModeSelected) {
       _development.updateModelConfig(widget.controller.providerCatalog);
@@ -243,7 +244,14 @@ class _AssistantPageState extends State<AssistantPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final voice = AssistantScope.maybeOf(context)?.voice;
+    final scope = AssistantScope.maybeOf(context);
+    final visibilityCallback = scope?.onAssistantConversationVisibilityChanged;
+    if (visibilityCallback != _conversationVisibilityCallback) {
+      _conversationVisibilityCallback?.call(false);
+      _conversationVisibilityCallback = visibilityCallback;
+      _conversationVisibilityCallback?.call(true);
+    }
+    final voice = scope?.voice;
     if (_voice != voice) {
       _voice?.removeListener(_voiceChanged);
       _voice = voice;
@@ -321,6 +329,7 @@ class _AssistantPageState extends State<AssistantPage> {
 
   @override
   void dispose() {
+    _conversationVisibilityCallback?.call(false);
     widget.controller.removeListener(_controllerChanged);
     widget.controller.liveActivity.removeListener(_liveActivityChanged);
     widget.controller.draftChanges.removeListener(_syncDraft);
@@ -1638,8 +1647,7 @@ class _AssistantPageState extends State<AssistantPage> {
       context: context,
       builder: (_) => PendingRequestSheet(
         service: service,
-        onOpen: (request) =>
-            unawaited(_openPendingTarget(context, request)),
+        onOpen: (request) => unawaited(_openPendingTarget(context, request)),
         onAct: (request, spec) => _actPendingRequest(context, request, spec),
       ),
     );
@@ -1699,9 +1707,9 @@ class _AssistantPageState extends State<AssistantPage> {
   ) async {
     final target = request.target;
     if (request.kind == PendingRequestKind.capability) {
-      await AssistantScope.maybeOf(context)?.device?.openSettings(
-        exactAlarms: false,
-      );
+      await AssistantScope.maybeOf(
+        context,
+      )?.device?.openSettings(exactAlarms: false);
       return;
     }
     if (target?.operationId != null && target!.operationId!.isNotEmpty) {

@@ -6,13 +6,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../../../application/assistant/assistant_settings.dart';
+import '../../../application/assistant/pending_request_service.dart';
 import '../../../application/settings/appearance_settings.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/colors.dart';
+import '../../../domain/entities/pending_request.dart';
 import '../../theme/app_settings_scopes.dart';
 import '../shared/assistant_display_widgets.dart';
 import '../shared/assistant_markdown.dart';
+import '../shared/pending_request_center.dart';
 
 part 'windows_overlay_chat.dart';
 
@@ -70,6 +73,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   );
   _Fields _layout = {};
   _Fields _snapshot = {};
+  _Fields _pendingSummary = {};
   _Fields _persona = {};
   _Fields _notice = {};
   String _motion = 'system';
@@ -147,6 +151,15 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         });
       case 'state':
         _acceptState(data);
+      case 'pendingSummary':
+        setState(() {
+          _pendingSummary = data;
+          _snapshot = {
+            ..._snapshot,
+            'pendingCount': data['pendingCount'] ?? 0,
+            'pendingRequests': data['pendingRequests'] ?? const [],
+          };
+        });
       case 'persona':
         setState(() => _persona = data);
       case 'motion':
@@ -160,6 +173,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         _scroll.reset();
         setState(() {
           _snapshot = {};
+          _pendingSummary = {};
           _preview = null;
           _notice = {};
           _error = null;
@@ -172,6 +186,14 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
 
   void _acceptState(_Fields data, {bool replaceDraft = false}) {
     if (!mounted || data['key'] is! String) return;
+    if (_pendingSummary.isNotEmpty &&
+        _pendingSummary['generation'] == data['generation']) {
+      data = {
+        ...data,
+        'pendingCount': _pendingSummary['pendingCount'] ?? 0,
+        'pendingRequests': _pendingSummary['pendingRequests'] ?? const [],
+      };
+    }
     if (_snapshot['generation'] == data['generation'] &&
         _number(data, 'revision') < _number(_snapshot, 'revision')) {
       return;
@@ -420,11 +442,49 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     await _workspace('openPendingRequest', {'requestId': requestId});
   });
 
+  Future<void> _actPendingRequest(
+    PendingRequestSummary request,
+    PendingRequestActionSpec spec,
+  ) => _perform(() async {
+    if (spec.requiresUi) {
+      await _workspace('openPendingRequest', {'requestId': request.id});
+      return;
+    }
+    final response = await _workspace('actPendingRequest', {
+      'requestId': request.id,
+      'requestVersion': request.version,
+      'action': spec.action.name,
+      'actionId': spec.identity,
+      if (spec.optionId != null) 'input': {'optionId': spec.optionId},
+    });
+    final result = _fields(response);
+    final status = result['status'];
+    if (status == PendingRequestActionResultStatus.opened.name) {
+      await _workspace('openPendingRequest', {'requestId': request.id});
+    } else if (status == PendingRequestActionResultStatus.stale.name) {
+      _setError('请求已更新，请重新查看');
+    } else if (status == PendingRequestActionResultStatus.retryable.name ||
+        status == PendingRequestActionResultStatus.unsupported.name) {
+      _setError(
+        _text(result, 'message').isEmpty
+            ? '待处理操作未完成，请重试'
+            : _text(result, 'message'),
+      );
+    }
+  });
+
+  List<PendingRequestSummary> get _pendingRequests => [
+    for (final value in _items(_snapshot['pendingRequests']))
+      ?PendingRequestSummary.fromJson(value),
+  ];
+
   Widget _part(String id) => switch (id) {
     'ball' => _ball(),
     'badge' => _badge(),
+    'pendingBadge' => _pendingBadge(),
     'handle' => _handle(),
     'chat' => _WindowsOverlayChat(host: this),
+    'pending' => _pendingNoticeCard(),
     'notice' => _noticeCard(),
     'text' => _tool(
       '文字',
@@ -559,6 +619,125 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       ),
     ),
   );
+
+  Widget _pendingBadge() {
+    final count = _pendingRequests.length;
+    if (count <= 0) return const SizedBox.shrink();
+    return Tooltip(
+      message: '有 $count 项待处理，点击查看',
+      child: Material(
+        color: context.appColors.warningSoft,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+          onTap: () => _mode('pending'),
+          child: Semantics(
+            button: true,
+            label: '有 $count 项待处理，点击查看',
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceSm,
+                vertical: AppMetrics.spaceXs,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.notification_important_outlined,
+                    size: AppMetrics.iconSm,
+                    color: context.appColors.warning,
+                  ),
+                  const SizedBox(width: AppMetrics.spaceXs),
+                  Text(
+                    '待处理 $count',
+                    style: AppTypography.metadata.copyWith(
+                      color: context.appColors.warning,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pendingNoticeCard() {
+    final requests = _pendingRequests;
+    return Material(
+      color: context.appColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
+        side: BorderSide(color: context.appColors.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppMetrics.spaceMd,
+              AppMetrics.spaceSm,
+              AppMetrics.spaceXs,
+              AppMetrics.spaceXs,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.notification_important_outlined,
+                  color: context.appColors.warning,
+                  size: AppMetrics.iconMd,
+                ),
+                const SizedBox(width: AppMetrics.spaceXs),
+                Expanded(
+                  child: Text(
+                    '待处理 ${requests.length} 项',
+                    style: AppTypography.sectionTitle.copyWith(
+                      color: context.appColors.textPrimary,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _working ? null : () => _mode('closed'),
+                  child: const Text('稍后'),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: requests.isEmpty
+                ? Center(
+                    child: Text(
+                      '请求已处理',
+                      style: AppTypography.metadata.copyWith(
+                        color: context.appColors.textSecondary,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(AppMetrics.spaceSm),
+                    itemCount: requests.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: AppMetrics.spaceSm),
+                    itemBuilder: (context, index) {
+                      final request = requests[index];
+                      return PendingRequestActionCard(
+                        summary: request,
+                        compact: true,
+                        onOpen: () =>
+                            unawaited(_openPendingRequest(request.id)),
+                        onAct: (request, spec) =>
+                            _actPendingRequest(request, spec),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _handle() => MouseRegion(
     cursor: SystemMouseCursors.click,

@@ -140,18 +140,22 @@ class PendingRequestNotifier {
 
   /// 处理通知点击：兼容 JSON payload（点正文，默认打开审查）与
   /// `requestId|version|action.name` 形式的按钮 actionId；失败/过期不抛错。
-  Future<void> handleResponse(String? payload) async {
-    if (_closed) return;
+  Future<PendingRequestActionResult?> handleResponse(String? payload) async {
+    if (_closed) return null;
     final parsed = _parse(payload);
-    if (parsed == null) return;
+    if (parsed == null) return null;
     final action =
         PendingRequestAction.values.asNameMap()[parsed.action] ??
         PendingRequestAction.openReview;
     try {
-      await service.act(parsed.requestId, parsed.requestVersion, action);
+      return await service.act(parsed.requestId, parsed.requestVersion, action);
     } on Object catch (error) {
       // service.act 对过期/未知请求返回 stale；此处只兜底不阻断通知回调。
       debugPrint('处理待处理请求通知动作失败：$error');
+      return PendingRequestActionResult(
+        PendingRequestActionResultStatus.retryable,
+        message: '$error',
+      );
     }
   }
 

@@ -5,6 +5,122 @@ import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/presentation/assistant/desktop/windows_assistant_overlay.dart';
 
 void main() {
+  testWidgets('Windows 悬浮待处理气泡直接提交带版本的快捷动作', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'workspace' &&
+          (call.arguments as Map)['method'] == 'actPendingRequest') {
+        return {'status': 'submitted'};
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> publish(String method, Object? arguments) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final themeSettings = ThemeSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    await tester.pumpAndSettle();
+    await publish('layout', {
+      'w': 360,
+      'h': 400,
+      'dock': 0,
+      'parts': [
+        {'id': 'pending', 'x': 0, 'y': 0, 'w': 340, 'h': 380},
+        {'id': 'ball', 'x': 304, 'y': 344, 'w': 56, 'h': 56},
+      ],
+    });
+    await publish('state', {
+      'generation': 7,
+      'revision': 1,
+      'key': 'draft:1',
+      'draft': '',
+      'pendingCount': 1,
+      'pendingRequests': const <Object?>[],
+    });
+    await publish('pendingSummary', {
+      'generation': 7,
+      'pendingCount': 1,
+      'pendingRequests': [
+        {
+          'id': 'operation:s1:call-1',
+          'version': 'v3',
+          'kind': 'operationApproval',
+          'source': 'chat',
+          'status': 'pending',
+          'summary': '创建「复盘计划」',
+          'createdAt': 1,
+          'actions': [
+            {
+              'action': 'approve',
+              'actionId': 'approve:create',
+              'label': '允许创建',
+              'enabled': true,
+            },
+            {
+              'action': 'answer',
+              'actionId': 'answer:today',
+              'optionId': 'today',
+              'label': '今天继续',
+              'enabled': true,
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(find.text('创建「复盘计划」'), findsOneWidget);
+    await tester.tap(find.text('允许创建'));
+    await tester.pumpAndSettle();
+
+    final actionCalls = calls
+        .where(
+          (call) =>
+              call.method == 'workspace' &&
+              (call.arguments as Map)['method'] == 'actPendingRequest',
+        )
+        .toList();
+    expect(actionCalls, hasLength(1));
+    final args = (actionCalls.single.arguments as Map)['args'] as Map;
+    expect(args['requestId'], 'operation:s1:call-1');
+    expect(args['requestVersion'], 'v3');
+    expect(args['action'], 'approve');
+    expect(args['actionId'], 'approve:create');
+
+    await tester.tap(find.text('今天继续'));
+    await tester.pumpAndSettle();
+    final allActionCalls = calls
+        .where(
+          (call) =>
+              call.method == 'workspace' &&
+              (call.arguments as Map)['method'] == 'actPendingRequest',
+        )
+        .toList();
+    expect(allActionCalls, hasLength(2));
+    final answerArgs = (allActionCalls[1].arguments as Map)['args'] as Map;
+    expect(answerArgs['action'], 'answer');
+    expect(answerArgs['actionId'], 'answer:today');
+    expect(answerArgs['input'], {'optionId': 'today'});
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Windows 悬浮选项提交请求身份、版本和 option ID', (tester) async {
     const channel = MethodChannel('mission_book/windows_overlay');
     final calls = <MethodCall>[];

@@ -105,12 +105,14 @@ class _AppShellState extends State<AppShell> {
   bool get _openSubpagesInPane =>
       MotionSettingsScope.maybeOf(context)?.settings.openSubpagesInPane ?? true;
 
-  void _message(String text) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   /// 原生入口只在移动端存在：其它平台静默跳过，只有真正的读取失败才提示。
-  Future<void> _platformRead(Future<void> Function() read, String failure) async {
+  Future<void> _platformRead(
+    Future<void> Function() read,
+    String failure,
+  ) async {
     try {
       await read();
     } on MissingPluginException {
@@ -335,7 +337,9 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _consumePendingAssistantOpen() => _platformRead(() async {
-    final pending = await _overlayChannel.invokeMethod<bool>('consumePendingOpen');
+    final pending = await _overlayChannel.invokeMethod<bool>(
+      'consumePendingOpen',
+    );
     if (pending != true || !mounted) return;
     final id = await _overlayChannel.invokeMethod<String>(
       'consumeAssistantSession',
@@ -357,7 +361,9 @@ class _AppShellState extends State<AppShell> {
   }, '当前会话正在运行，或提醒已删除');
 
   Future<void> _consumeAssistantMission() => _platformRead(() async {
-    final id = await _overlayChannel.invokeMethod<String>('consumePendingMission');
+    final id = await _overlayChannel.invokeMethod<String>(
+      'consumePendingMission',
+    );
     if (!mounted || id == null) return;
     await _openExternalMission(id);
   }, '无法打开任务，请从日程重新查看');
@@ -408,7 +414,10 @@ class _AppShellState extends State<AppShell> {
       await _detailPane.openFromWorkspace<void>(
         DetailPaneEntry(
           '新建记录',
-          (_) => RecordEditor(initialImage: draft.bytes, missionId: draft.missionId),
+          (_) => RecordEditor(
+            initialImage: draft.bytes,
+            missionId: draft.missionId,
+          ),
         ),
         openInPane: _openSubpagesInPane,
       );
@@ -553,6 +562,8 @@ class _AppShellState extends State<AppShell> {
                 missionId: id,
                 missionService: widget.missionService,
               ),
+        // 任务工作区与表单同宽；子页面（执行/报告/记录）继承这一宽度。
+        maxWidth: AppLayout.formMaxWidth,
       ),
       replace: DetailPaneReplace.all,
       openInPane: _openSubpagesInPane,
@@ -649,7 +660,9 @@ class _AppShellState extends State<AppShell> {
                 math.max(
                   0.0,
                   windowWidth -
-                      (compact ? 0.0 : AppLayout.railWidthForWindow(windowWidth)),
+                      (compact
+                          ? 0.0
+                          : AppLayout.railWidthForWindow(windowWidth)),
                 ),
               );
           final shellPaused = _detailPane.hasContent && !shellSplit;
@@ -674,27 +687,49 @@ class _AppShellState extends State<AppShell> {
                 )
               : Scaffold(
                   key: const Key('nav-side-rail'),
+                  extendBody: true,
                   body: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _buildSideRail(),
+                      // 悬浮栏只占内容区中央，侧栏沿用窗口自身的底部安全区。
+                      MediaQuery(
+                        data: MediaQuery.of(context),
+                        child: _buildSideRail(),
+                      ),
                       const VerticalDivider(
                         width: AppMetrics.strokeThin,
                         thickness: AppMetrics.strokeThin,
                       ),
                       Expanded(
-                        child: Column(
-                          children: [
-                            Expanded(child: pageBodyPaused),
-                            ActiveMissionsBar(
-                              service: widget.missionService,
-                              clock: widget.clock,
-                            ),
-                          ],
+                        child: Builder(
+                          builder: (innerContext) {
+                            final inner = MediaQuery.of(innerContext);
+                            final bottom = math.max(
+                              inner.padding.bottom,
+                              MediaQuery.paddingOf(context).bottom,
+                            );
+                            return MediaQuery(
+                              data: inner.copyWith(
+                                padding: inner.padding.copyWith(bottom: bottom),
+                              ),
+                              child: pageBodyPaused,
+                            );
+                          },
                         ),
                       ),
                     ],
                   ),
+                  bottomNavigationBar: _detailPane.hasContent && paneFullScreen
+                      ? null
+                      : Padding(
+                          padding: EdgeInsetsDirectional.only(
+                            start: AppLayout.railWidthForWindow(windowWidth),
+                          ),
+                          child: ActiveMissionsBar(
+                            service: widget.missionService,
+                            clock: widget.clock,
+                          ),
+                        ),
                 );
           return LayoutBuilder(
             builder: (context, constraints) {
@@ -1031,9 +1066,11 @@ class _AppShellState extends State<AppShell> {
                         ),
                         Row(
                           children: [
-                            for (var index = 0;
-                                index < _railDestinations.length;
-                                index++) ...[
+                            for (
+                              var index = 0;
+                              index < _railDestinations.length;
+                              index++
+                            ) ...[
                               if (index == 2 && widget.assistant != null)
                                 Padding(
                                   padding: const EdgeInsets.symmetric(

@@ -185,7 +185,18 @@ internal object AssistantWorkspaceHost {
     }
 
     fun requestPendingOpen(requestId: String) {
-        call("openPendingRequest", mapOf("requestId" to requestId))
+        call(
+            "openPendingRequest",
+            mapOf("requestId" to requestId),
+            success = {
+                val app = appContext ?: return@call
+                runCatching {
+                    app.startActivity(MainActivity.assistantHostIntent(app))
+                }.onFailure { error ->
+                    onError?.invoke(error.message ?: "无法打开助手审查页面")
+                }
+            },
+        )
     }
 
     fun call(method: String, data: Map<String, Any?> = emptyMap(),

@@ -28,6 +28,15 @@ class _FakePendingAdapter implements PendingRequestAdapter {
   _FakePendingAdapter(this.requests);
 
   final List<PendingRequest> requests;
+  final acted =
+      <
+        ({
+          String id,
+          String version,
+          PendingRequestAction action,
+          Map<String, Object?>? input,
+        })
+      >[];
 
   @override
   String get adapterId => 'fake';
@@ -43,10 +52,38 @@ class _FakePendingAdapter implements PendingRequestAdapter {
     PendingRequest request,
     PendingRequestAction action, {
     Map<String, Object?>? input,
-  }) async => const PendingRequestActionResult(
-    PendingRequestActionResultStatus.handled,
-  );
+  }) async {
+    acted.add((
+      id: request.header.id,
+      version: request.header.version,
+      action: action,
+      input: input,
+    ));
+    return const PendingRequestActionResult(
+      PendingRequestActionResultStatus.handled,
+    );
+  }
 }
+
+PendingRequest _quickApprovalRequest() => PendingRequest(
+  header: const PendingRequestHeader(
+    id: 'operation:s1:call-1',
+    version: 'version-1',
+    kind: PendingRequestKind.operationApproval,
+    source: PendingRequestSource.chat,
+    status: PendingRequestStatus.pending,
+    summary: '允许创建一项任务',
+    createdAt: 1,
+    actions: [
+      PendingRequestActionSpec(
+        action: PendingRequestAction.approve,
+        actionId: 'approve:create',
+        label: '允许创建',
+      ),
+    ],
+  ),
+  content: const RecoveryPendingContent(failureCode: 'test', message: 'test'),
+);
 
 PendingRequest _recoveryRequest() => PendingRequest(
   header: const PendingRequestHeader(
@@ -133,9 +170,11 @@ void main() {
     );
     ByteData? reply;
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .handlePlatformMessage(AssistantWorkspaceBridge.channel.name, message, (
-          data,
-        ) => reply = data);
+        .handlePlatformMessage(
+          AssistantWorkspaceBridge.channel.name,
+          message,
+          (data) => reply = data,
+        );
     return reply == null
         ? null
         : const StandardMethodCodec().decodeEnvelope(reply!);
@@ -209,7 +248,8 @@ void main() {
     bridge = AssistantWorkspaceBridge(controller)..install();
 
     final state = await watch();
-    final operations = (state['operations']! as List).cast<Map<Object?, Object?>>();
+    final operations = (state['operations']! as List)
+        .cast<Map<Object?, Object?>>();
     final plan = operations.firstWhere((item) => item['id'] == 'batch');
 
     expect(state['phase'], 'waitingConfirmation');
@@ -269,13 +309,51 @@ void main() {
     final payload = await pushed.future.timeout(const Duration(seconds: 2));
     expect(payload['generation'], bridge!.generation);
     expect(payload['pendingCount'], 1);
-    final summaries = (payload['pendingRequests']! as List).cast<Map<Object?, Object?>>();
+    final summaries = (payload['pendingRequests']! as List)
+        .cast<Map<Object?, Object?>>();
     expect(summaries, hasLength(1));
     expect(summaries.single['id'], 'pending-1');
 
     final state = await watch();
     expect(state['pendingCount'], 1);
-    expect((state['pendingRequests']! as List).cast<Map<Object?, Object?>>().single['id'], 'pending-1');
+    expect(
+      (state['pendingRequests']! as List)
+          .cast<Map<Object?, Object?>>()
+          .single['id'],
+      'pending-1',
+    );
+  });
+
+  test('完整助手聊天页可通过待处理摘要通知悬浮层停止重复弹出', () async {
+    final controller = await createController();
+    final service = PendingRequestService();
+    pendingRequests = service;
+    service.attach(_FakePendingAdapter([_recoveryRequest()]));
+    await service.start();
+
+    final visibilityUpdates = <bool>[];
+    final updated = Completer<void>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AssistantWorkspaceBridge.channel, (
+          call,
+        ) async {
+          if (call.method == 'pendingSummary' && call.arguments is Map) {
+            final payload = Map<Object?, Object?>.from(call.arguments! as Map);
+            final visible = payload['assistantChatVisible'] as bool? ?? false;
+            visibilityUpdates.add(visible);
+            if (visible && !updated.isCompleted) updated.complete();
+          }
+          return null;
+        });
+    bridge = AssistantWorkspaceBridge(controller, pendingRequests: service)
+      ..install();
+
+    bridge!.setAssistantChatVisible(true);
+    await updated.future.timeout(const Duration(seconds: 2));
+
+    expect(visibilityUpdates, contains(true));
+    final state = await watch();
+    expect(state['assistantChatVisible'], isTrue);
   });
 
   test('openPendingRequest 打开回调并返回成功', () async {
@@ -292,6 +370,33 @@ void main() {
 
     expect(result, isTrue);
     expect(opened, ['pending-1']);
+  });
+
+  test('悬浮动作把请求版本、动作身份与输入交给统一服务', () async {
+    final controller = await createController();
+    final adapter = _FakePendingAdapter([_quickApprovalRequest()]);
+    final service = PendingRequestService()..attach(adapter);
+    pendingRequests = service;
+    await service.start();
+    bridge = AssistantWorkspaceBridge(controller, pendingRequests: service)
+      ..install();
+
+    final result =
+        await dispatch('actPendingRequest', {
+              'requestId': 'operation:s1:call-1',
+              'requestVersion': 'version-1',
+              'action': 'approve',
+              'actionId': 'approve:create',
+              'input': {'optionId': 'create'},
+            })
+            as Map<Object?, Object?>;
+
+    expect(result['status'], 'handled');
+    expect(adapter.acted, hasLength(1));
+    expect(adapter.acted.single.id, 'operation:s1:call-1');
+    expect(adapter.acted.single.version, 'version-1');
+    expect(adapter.acted.single.action, PendingRequestAction.approve);
+    expect(adapter.acted.single.input, {'optionId': 'create'});
   });
 
   test('未装配入口时 openPendingRequest 抛出平台异常', () async {

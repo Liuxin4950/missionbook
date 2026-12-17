@@ -1,10 +1,6 @@
+import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
-import '../../../domain/entities/record_entities.dart';
-import '../../../domain/entities/execution_entities.dart';
-import '../../records/analysis/analysis_panel.dart';
-import '../../assistant/entry/assistant_scope.dart';
-import '../execution/execution_report_button.dart';
-import '../../records/shared/record_shared.dart';
+import '../../assistant/entry/assistant_launcher.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -15,6 +11,7 @@ import '../../widgets/detail_pane.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
+import '../../../domain/entities/execution_entities.dart';
 import '../../../domain/rules/execution_event_rules.dart';
 import '../../widgets/app_top_bar.dart';
 import '../shared/mission_execution_display.dart';
@@ -23,7 +20,7 @@ import '../shared/mission_review_section.dart';
 import '../detail/mission_detail_page.dart';
 import '../evidence/mission_evidence_section.dart';
 
-/// 执行事实只读，时长按 END 冻结；材料区继续按事实提供提交与修正操作。
+/// 执行记录展示事实、材料、时间线与评价；材料和评价均复用报告页同一组件。
 class MissionRecordWorkspace extends StatefulWidget {
   const MissionRecordWorkspace({
     super.key,
@@ -175,204 +172,188 @@ class _MissionRecordWorkspaceState extends State<MissionRecordWorkspace>
     final times = detail.timesAt(lastEventAt);
     // “用户报告：已完成”只看 END 的自报结果；判定口径统一走 MissionDetail。
     final completed = detail.endReportedCompleted;
+    final reviewSection = MissionReviewSection.forEndedMission(context, detail);
+
     // 实际超时 = max(Focus − 原计划, 0)，由领域时间规则统一计算，页面只展示。
     final overtime = actualOvertime(
       times,
       detail.schedule.plannedDurationMinutes,
     );
-    final reviewSection = MissionReviewSection.forEndedMission(context, detail);
-    return Scaffold(
-      key: const Key('mission-record-page'),
-      appBar: AppTopBar(
-        title: '执行记录',
-        actions: [
-          PopupMenuButton<String>(
-            popUpAnimationStyle: AppMotion.overlayStyle(context),
-            key: const Key('record-more'),
-            tooltip: '记录更多操作',
-            icon: const Icon(Icons.more_horiz, size: AppMetrics.iconLg),
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'time', child: Text('更正实际日期 / 时段')),
-              if (RecordScope.maybeOf(context) != null)
-                const PopupMenuItem(value: 'analysis', child: Text('任务评价')),
-            ],
-            onSelected: (action) {
-              if (action == 'time') {
-                unawaited(showExecutionReportSheet(context, detail, service));
-              } else {
-                unawaited(
-                  showAnalysisSummary(
-                    context,
-                    scope: AnalysisScope.mission,
-                    id: detail.mission.id,
-                    title: detail.mission.title,
-                  ),
-                );
-              }
-            },
-          ),
-          IconButton(
-            onPressed: _openingDetails ? null : _viewDetails,
-            tooltip: '任务详情',
-            icon: const Icon(Icons.info_outline),
-          ),
-        ],
+    return AssistantSurface(
+      missionId: detail.mission.id,
+      extraQuickActions: missionReviewQuickActions(detail),
+      bottomActions: MissionRetryButton(
+        source: detail,
+        service: service,
+        secondary: true,
       ),
-      body: MissionPageBody(
-        listKey: const Key('mission-record-list'),
-        children: [
-          if (reviewSection == null && AssistantScope.maybeOf(context) != null)
+      child: Scaffold(
+        key: const Key('mission-record-page'),
+        appBar: AppTopBar(
+          title: '执行记录',
+          maxContentWidth: AppLayout.formMaxWidth,
+          actions: [
+            IconButton(
+              onPressed: _openingDetails ? null : _viewDetails,
+              tooltip: '任务详情',
+              icon: const Icon(Icons.info_outline),
+            ),
+          ],
+        ),
+        body: MissionPageBody(
+          listKey: const Key('mission-record-list'),
+          children: [
+            if (_refreshError != null)
+              OutlinedButton.icon(
+                key: const Key('record-refresh-retry'),
+                onPressed: _refresh,
+                icon: const Icon(Icons.refresh),
+                label: Text('$_refreshError，点击重试'),
+              ),
+            MissionHeading(detail: detail, showPhase: false),
+            const SizedBox(height: AppMetrics.spaceXl),
             Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                icon: const Icon(Icons.auto_awesome_outlined),
-                label: const Text('复盘与下一步'),
-                onPressed: () => openAssistant(
-                  context,
-                  missionId: detail.mission.id,
-                  prompt:
-                      '根据这次真实执行报告、已提交材料和可用总结复盘，区分已确认与未知，并给我一项后续任务或再次尝试的建议。不要修改历史记录。',
+              alignment: Alignment.centerLeft,
+              child: Container(
+                key: const Key('execution-result'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.spaceMd,
+                  vertical: AppMetrics.spaceSm,
+                ),
+                decoration: BoxDecoration(
+                  color: context.appColors.primarySoft,
+                  borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
+                ),
+                child: Text(
+                  completed ? '用户报告：已完成' : '用户报告：未完成',
+                  style: theme.textTheme.titleSmall,
                 ),
               ),
             ),
-          if (_refreshError != null)
-            OutlinedButton.icon(
-              key: const Key('record-refresh-retry'),
-              onPressed: _refresh,
-              icon: const Icon(Icons.refresh),
-              label: Text('$_refreshError，点击重试'),
-            ),
-          MissionHeading(detail: detail, showPhase: false),
-          const SizedBox(height: AppMetrics.spaceXl),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-              key: const Key('execution-result'),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceMd,
-                vertical: AppMetrics.spaceSm,
-              ),
-              decoration: BoxDecoration(
-                color: context.appColors.primarySoft,
-                borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
-              ),
-              child: Text(
-                completed ? '用户报告：已完成' : '用户报告：未完成',
-                style: theme.textTheme.titleSmall,
-              ),
-            ),
-          ),
-          if (reviewSection != null) ...[
+
             const SizedBox(height: AppMetrics.sectionGap),
-            reviewSection,
-          ],
-          const SizedBox(height: AppMetrics.sectionGap),
-          AppSectionCard(
-            key: const Key('execution-summary'),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            MissionSectionGrid(
+              key: const Key('mission-record-sections'),
               children: [
-                if (detail.effectiveUserReport case final report?) ...[
-                  Text('实际发生', style: theme.textTheme.bodyMedium),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  Text(
-                    report.occurrenceDate,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  Text(
-                    report.actualStart == null
-                        ? '具体时段未记录'
-                        : '${missionLocalTime(report.actualStart!, report.timeZoneId, includeDate: false)} – ${missionLocalTime(report.actualEnd!, report.timeZoneId, includeDate: report.crossesMidnight)}',
-                  ),
-                  if (detail.hasStarted)
-                    const SizedBox(height: AppMetrics.spaceLg),
-                ],
-                if (detail.hasStarted) ...[
-                  Text('应用计时', style: theme.textTheme.bodyMedium),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  Text(
-                    focusDuration(times.focus),
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  AppExpansionTile(
-                    title: const Text('计时明细'),
-                    insetHeader: false,
-                    children: [
-                      Wrap(
-                        spacing: AppMetrics.spaceXl,
-                        runSpacing: AppMetrics.spaceMd,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AppSectionCard(
+                      key: const Key('execution-summary'),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _SummaryValue(
-                            label: '原计划',
-                            value:
-                                '${detail.schedule.plannedDurationMinutes} 分',
-                          ),
-                          if (times.extensionMinutes > 0)
-                            _SummaryValue(
-                              label: '增加额度',
-                              value: '${times.extensionMinutes} 分',
+                          if (detail.effectiveUserReport
+                              case final report?) ...[
+                            Text('实际发生', style: theme.textTheme.bodyMedium),
+                            const SizedBox(height: AppMetrics.spaceSm),
+                            Text(
+                              report.occurrenceDate,
+                              style: theme.textTheme.titleMedium,
                             ),
-                          if (times.pauseCount > 0)
-                            _SummaryValue(
-                              label: '暂停',
-                              value: '${times.pauseCount} 次',
+                            const SizedBox(height: AppMetrics.spaceSm),
+                            Text(
+                              report.actualStart == null
+                                  ? '具体时段未记录'
+                                  : '${missionLocalTime(report.actualStart!, report.timeZoneId, includeDate: false)} – ${missionLocalTime(report.actualEnd!, report.timeZoneId, includeDate: report.crossesMidnight)}',
                             ),
-                          _SummaryValue(
-                            label: '总经过',
-                            value: executionDuration(times.elapsed),
-                          ),
-                          if (times.paused > Duration.zero)
-                            _SummaryValue(
-                              label: '暂停时长',
-                              value: executionDuration(times.paused),
+                            if (detail.hasStarted)
+                              const SizedBox(height: AppMetrics.spaceLg),
+                          ],
+                          if (detail.hasStarted) ...[
+                            Text('应用计时', style: theme.textTheme.bodyMedium),
+                            const SizedBox(height: AppMetrics.spaceSm),
+                            Text(
+                              focusDuration(times.focus),
+                              style: theme.textTheme.titleMedium,
                             ),
-                          if (overtime > Duration.zero)
-                            _SummaryValue(
-                              label: '实际超时',
-                              value: executionDuration(overtime),
+                            const SizedBox(height: AppMetrics.spaceSm),
+                            AppExpansionTile(
+                              title: const Text('计时明细'),
+                              insetHeader: false,
+                              children: [
+                                Wrap(
+                                  spacing: AppMetrics.spaceXl,
+                                  runSpacing: AppMetrics.spaceMd,
+                                  children: [
+                                    _SummaryValue(
+                                      label: '原计划',
+                                      value:
+                                          '${detail.schedule.plannedDurationMinutes} 分',
+                                    ),
+                                    if (times.extensionMinutes > 0)
+                                      _SummaryValue(
+                                        label: '增加额度',
+                                        value: '${times.extensionMinutes} 分',
+                                      ),
+                                    if (times.pauseCount > 0)
+                                      _SummaryValue(
+                                        label: '暂停',
+                                        value: '${times.pauseCount} 次',
+                                      ),
+                                    _SummaryValue(
+                                      label: '总经过',
+                                      value: executionDuration(times.elapsed),
+                                    ),
+                                    if (times.paused > Duration.zero)
+                                      _SummaryValue(
+                                        label: '暂停时长',
+                                        value: executionDuration(times.paused),
+                                      ),
+                                    if (overtime > Duration.zero)
+                                      _SummaryValue(
+                                        label: '实际超时',
+                                        value: executionDuration(overtime),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ] else
+                            Text(
+                              '本次为用户补记，无应用计时',
+                              style: theme.textTheme.bodySmall,
                             ),
                         ],
                       ),
+                    ),
+                    for (final failure in detail.failures)
+                      if (failure.userReasonCategory != null ||
+                          failure.userReasonText?.trim().isNotEmpty ==
+                              true) ...[
+                        const SizedBox(height: AppMetrics.sectionGap),
+                        Text('未完成原因', style: theme.textTheme.titleMedium),
+                        if (failure.userReasonCategory != null)
+                          Text(
+                            failureReasonLabels[failure.userReasonCategory] ??
+                                failure.userReasonCategory!,
+                          ),
+                        if (failure.userReasonText?.trim().isNotEmpty == true)
+                          Text(failure.userReasonText!),
+                      ],
+                    if (reviewSection != null) ...[
+                      const SizedBox(height: AppMetrics.sectionGap),
+                      reviewSection,
                     ],
-                  ),
-                ] else
-                  Text('本次为用户补记，无应用计时', style: theme.textTheme.bodySmall),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    MissionEvidenceSection(
+                      key: ValueKey('record-evidence-${detail.mission.id}'),
+                      detail: detail,
+                      service: service,
+                    ),
+                    const SizedBox(height: AppMetrics.sectionGap),
+                    MissionEventTimeline(detail: detail),
+                  ],
+                ),
               ],
             ),
-          ),
-          for (final failure in detail.failures)
-            if (failure.userReasonCategory != null ||
-                failure.userReasonText?.trim().isNotEmpty == true) ...[
-              const SizedBox(height: AppMetrics.sectionGap),
-              Text('未完成原因', style: theme.textTheme.titleMedium),
-              if (failure.userReasonCategory != null)
-                Text(
-                  failureReasonLabels[failure.userReasonCategory] ??
-                      failure.userReasonCategory!,
-                ),
-              if (failure.userReasonText?.trim().isNotEmpty == true)
-                Text(failure.userReasonText!),
-            ],
-          const SizedBox(height: AppMetrics.sectionGap),
-          MissionEvidenceSection(
-            key: ValueKey('record-evidence-${detail.mission.id}'),
-            detail: detail,
-            service: service,
-          ),
-          const SizedBox(height: AppMetrics.sectionGap),
-          MissionEventTimeline(detail: detail),
-          const SizedBox(height: AppMetrics.spaceLg),
-          Align(
-            alignment: Alignment.centerRight,
-            child: MissionRetryButton(
-              source: detail,
-              service: service,
-              secondary: true,
-            ),
-          ),
-        ],
+            const SizedBox(height: AppMetrics.spaceLg),
+          ],
+        ),
       ),
     );
   }

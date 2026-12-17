@@ -11,6 +11,7 @@ import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_expansion.dart';
+import '../../widgets/adaptive_columns.dart';
 import '../shared/mission_execution_display.dart';
 import '../../attachments/attachment_image_widgets.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -23,6 +24,16 @@ String evidenceTypeLabel(ContentType type) => switch (type) {
   ContentType.manualRecord => '手动记录',
 };
 
+/// 折叠状态下默认只展示前几条材料，避免长列表把下方内容挤出屏幕。
+const evidenceCollapsedCount = 3;
+
+/// 卡片宽度达到该值时，图片靠右、文字靠左：长图不再把说明和提交时间挤到下面。
+const evidenceSideBySideWidth = 480.0;
+
+/// 侧置图片预览的宽度：随卡片宽度取三分之一，限制在 160~240。
+double evidencePreviewWidth(double cardWidth) =>
+    (cardWidth * 0.34).clamp(160.0, 240.0);
+
 /// 正式材料的当前有效项、完整修正历史与单条留痕修正。
 class FormalEvidenceSection extends StatefulWidget {
   const FormalEvidenceSection({
@@ -31,12 +42,14 @@ class FormalEvidenceSection extends StatefulWidget {
     required this.service,
     this.compact = false,
     this.onChanged,
+    this.readOnly = false,
   });
 
   final MissionDetail detail;
   final MissionService service;
   final bool compact;
   final VoidCallback? onChanged;
+  final bool readOnly;
 
   @override
   State<FormalEvidenceSection> createState() => FormalEvidenceSectionState();
@@ -53,6 +66,7 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
   bool _busy = false;
   bool _confirming = false;
   bool _allowPop = false;
+  bool _expanded = false;
   bool _attachmentsReady = false;
   bool _preparingAttachments = false;
   String? _attachmentError;
@@ -85,6 +99,11 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
     super.didUpdateWidget(oldWidget);
     // 撤销执行后材料会移入历史，最新事实也可能比旧快照少。
     _detail = widget.detail;
+    // 刚提交的材料要立刻可见，不能被折叠藏起来。
+    if (_detail.effectiveEvidence.length >
+        oldWidget.detail.effectiveEvidence.length) {
+      _expanded = true;
+    }
     if (!_attachmentsReady &&
         _attachmentError == null &&
         _detail.effectiveEvidence.any(
@@ -314,7 +333,15 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
       builder: (context, snapshot) => ListTile(
         contentPadding: EdgeInsets.zero,
         leading: const Icon(Icons.description_outlined),
-        title: Text(item.attachmentFileName ?? '文件材料'),
+        title: Tooltip(
+          message: item.attachmentFileName ?? '文件材料',
+          child: Text(
+            item.attachmentFileName ?? '文件材料',
+            // 超长文件名不能换行把卡片撑高。
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         subtitle: Text(
           snapshot.hasError
               ? '文件无法读取，正式记录仍保留'
@@ -335,11 +362,63 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
     );
   }
 
+  /// 动作按钮：图标 + tooltip，不为文案单独占位置。
+  Widget _action({
+    Key? key,
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback? onPressed,
+  }) => IconButton(
+    key: key,
+    tooltip: tooltip,
+    onPressed: onPressed,
+    icon: Icon(icon, size: AppMetrics.iconSm),
+    iconSize: AppMetrics.iconSm,
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(
+      minWidth: AppMetrics.touchTargetMin,
+      minHeight: AppMetrics.touchTargetMin,
+    ),
+  );
+
   Widget _item(BuildContext context, Evidence item) {
     final theme = Theme.of(context);
+    final image = item.type == ContentType.image
+        ? _image(
+            item.attachmentStorageKey!,
+            item.attachmentFileName ?? '图片材料',
+          )
+        : null;
+    final actions = <Widget>[
+      if (item.sourceRecordId != null)
+        MaterialRecordSource(
+          recordId: item.sourceRecordId!,
+          key: ValueKey(item.id),
+          compact: true,
+        ),
+      if (!widget.readOnly)
+        _action(
+          key: Key('evidence-correct-${item.id}'),
+          tooltip: '修正这份材料',
+          icon: Icons.edit_outlined,
+          onPressed:
+              _busy ||
+                  (item.attachmentStorageKey != null && !_attachmentsReady)
+              ? null
+              : () => _begin(item),
+        ),
+    ];
+    final body = <Widget>[
+      if (item.type == ContentType.file) _file(item),
+      if (item.content?.trim().isNotEmpty == true) ...[
+        if (item.attachmentStorageKey != null)
+          const SizedBox(height: AppMetrics.spaceSm),
+        SelectableText(item.content!, style: theme.textTheme.bodyLarge),
+      ],
+    ];
     return Container(
       key: Key('formal-evidence-${item.id}'),
-      margin: const EdgeInsets.only(top: AppMetrics.spaceMd),
       padding: const EdgeInsets.all(AppMetrics.spaceMd),
       decoration: BoxDecoration(
         color: context.appColors.background,
@@ -348,79 +427,55 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              if (!widget.compact) ...[
-                Icon(
-                  item.type == ContentType.image
-                      ? Icons.image_outlined
-                      : item.type == ContentType.file
-                      ? Icons.attach_file_rounded
-                      : Icons.notes_rounded,
-                  size: AppMetrics.iconSm,
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-              ],
-              Expanded(
-                child: Text(
-                  evidenceTypeLabel(item.type),
-                  maxLines: widget.compact ? 1 : null,
-                  overflow: widget.compact ? TextOverflow.ellipsis : null,
-                  style: theme.textTheme.titleSmall,
-                ),
-              ),
-              if (widget.compact)
-                IconButton(
-                  key: Key('evidence-correct-${item.id}'),
-                  tooltip: '修正这份材料',
-                  constraints: const BoxConstraints(
-                    minWidth: AppMetrics.touchTargetMin,
-                    minHeight: AppMetrics.touchTargetMin,
+          if (image != null)
+            // 动作叠加在图片右上角：图片占满卡片，不再为类型、时间和来源文案留行。
+            Stack(
+              children: [
+                image,
+                if (actions.isNotEmpty)
+                  Positioned(
+                    top: AppMetrics.spaceSm,
+                    right: AppMetrics.spaceSm,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: context.appColors.card.withValues(alpha: 0.86),
+                        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (
+                            var index = 0;
+                            index < actions.length;
+                            index++
+                          ) ...[
+                            if (index > 0)
+                              const SizedBox(width: AppMetrics.spaceXs),
+                            actions[index],
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
-                  padding: EdgeInsets.zero,
-                  iconSize: AppMetrics.iconSm,
-                  onPressed:
-                      _busy ||
-                          (item.attachmentStorageKey != null &&
-                              !_attachmentsReady)
-                      ? null
-                      : () => _begin(item),
-                  icon: const Icon(Icons.edit_outlined),
-                )
-              else
-                TextButton(
-                  key: Key('evidence-correct-${item.id}'),
-                  onPressed:
-                      _busy ||
-                          (item.attachmentStorageKey != null &&
-                              !_attachmentsReady)
-                      ? null
-                      : () => _begin(item),
-                  child: const Text('修正'),
-                ),
-            ],
-          ),
-          if (item.type == ContentType.image)
-            _image(
-              item.attachmentStorageKey!,
-              item.attachmentFileName ?? '图片材料',
+              ],
+            )
+          else if (actions.isNotEmpty || item.type != ContentType.file)
+            Row(
+              children: [
+                if (item.type != ContentType.file)
+                  Icon(
+                    switch (item.type) {
+                      ContentType.code => Icons.code_rounded,
+                      ContentType.manualRecord => Icons.edit_note_rounded,
+                      _ => Icons.notes_rounded,
+                    },
+                    size: AppMetrics.iconSm,
+                  ),
+                const Spacer(),
+                ...actions,
+              ],
             ),
-          if (item.type == ContentType.file) _file(item),
-          if (item.content?.trim().isNotEmpty == true) ...[
-            if (item.attachmentStorageKey != null)
-              const SizedBox(height: AppMetrics.spaceSm),
-            SelectableText(item.content!, style: theme.textTheme.bodyLarge),
-          ],
-          if (item.sourceRecordId != null)
-            MaterialRecordSource(
-              recordId: item.sourceRecordId!,
-              key: ValueKey(item.id),
-            ),
-          if (!widget.compact)
-            Text(
-              '提交于 ${missionLocalTime(item.submittedAt, _detail.schedule.timeZone)}',
-              style: theme.textTheme.bodySmall,
-            ),
+          ...body,
         ],
       ),
     );
@@ -492,8 +547,10 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
     super.build(context);
     final theme = Theme.of(context);
     final effective = _detail.effectiveEvidence;
-    final images = effective.where((item) => item.type == ContentType.image);
-    final others = effective.where((item) => item.type != ContentType.image);
+    final foldable = effective.length > evidenceCollapsedCount;
+    final visible = !foldable || _expanded
+        ? effective
+        : effective.take(evidenceCollapsedCount).toList();
     final corrections = _detail.evidence.where(
       (item) => item.supersedesEvidenceId != null,
     );
@@ -543,27 +600,28 @@ class FormalEvidenceSectionState extends State<FormalEvidenceSection>
                   child: const Text('重试附件准备'),
                 ),
               ],
-              if (images.isNotEmpty)
-                LayoutBuilder(
-                  builder: (context, box) {
-                    final twoColumns =
-                        images.length > 1 &&
-                        box.maxWidth >=
-                            560 * MediaQuery.textScalerOf(context).scale(1);
-                    final width = twoColumns
-                        ? (box.maxWidth - AppMetrics.spaceMd) / 2
-                        : box.maxWidth;
-                    return Wrap(
-                      spacing: AppMetrics.spaceMd,
-                      runSpacing: AppMetrics.spaceMd,
-                      children: [
-                        for (final item in images)
-                          SizedBox(width: width, child: _item(context, item)),
-                      ],
-                    );
-                  },
+              if (visible.isNotEmpty)
+                AdaptiveColumns(
+                  minColumnWidth: 260,
+                  maxColumns: 3,
+                  flow: AdaptiveColumnsFlow.masonry,
+                  children: [
+                    for (final item in visible) _item(context, item),
+                  ],
                 ),
-              for (final item in others) _item(context, item),
+              if (foldable) ...[
+                const SizedBox(height: AppMetrics.spaceSm),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    key: const Key('evidence-expand-all'),
+                    onPressed: () => setState(() => _expanded = !_expanded),
+                    child: Text(
+                      _expanded ? '收起' : '展开全部 ${effective.length} 份',
+                    ),
+                  ),
+                ),
+              ],
               if (_draft != null)
                 Padding(
                   padding: const EdgeInsets.only(top: AppMetrics.spaceMd),

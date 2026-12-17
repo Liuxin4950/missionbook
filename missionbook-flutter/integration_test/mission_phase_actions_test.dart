@@ -139,46 +139,13 @@ void main() {
     await binding.convertFlutterSurfaceToImage();
     await tester.pumpAndSettle();
     await binding.takeScreenshot('01-running-execution');
-    final addRecord = find.text('添加记录或附件');
-    await tester.scrollUntilVisible(
-      addRecord,
-      160,
-      scrollable: find
-          .descendant(
-            of: find.byKey(const Key('mission-execution-list')),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.pumpAndSettle();
-    await binding.takeScreenshot('02-running-add-record-entry');
-    await tester.tap(addRecord);
-    await tester.pumpAndSettle();
-    expect(find.text('材料来源记录'), findsOneWidget);
-    await binding.takeScreenshot('03-current-mission-record-list');
-    await tester.tap(find.byTooltip('添加记录'));
-    await tester.pumpAndSettle();
-    expect(find.text('保存后添加到当前任务材料'), findsOneWidget);
-    expect(find.text('保存时同时提交任务材料'), findsNothing);
-    expect(find.text('仅保存记录'), findsNothing);
-    await binding.takeScreenshot('04-record-editor-linked-to-mission');
-    await tester.enterText(
-      find.byKey(const Key('record-content-input')),
-      '执行中拍下的饮食记录',
-    );
-    await tester.pumpAndSettle();
-    await binding.takeScreenshot('05-record-editor-filled');
-    await tester.tap(find.text('保存记录'));
-    await tester.pumpAndSettle();
-    await binding.takeScreenshot('06-record-saved-in-mission-list');
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    await binding.takeScreenshot('07-running-with-saved-material');
+    // 执行中不再打开独立记录窗口；材料统一收口到结束报告页内联提交。
+    expect(find.text('添加记录或附件'), findsNothing);
     final withRecord = (await service.findDetail(
       missionId: running.mission.id,
     ))!;
     expect(withRecord.phase, MissionPhase.running);
-    expect(withRecord.evidence.single.content, '执行中拍下的饮食记录');
+    expect(withRecord.evidence, isEmpty);
     expect(
       await db
           .customSelect(
@@ -222,6 +189,23 @@ void main() {
     await binding.takeScreenshot('09-end-report-not-completed');
     await tester.tap(find.byKey(const Key('report-completed')));
     await tester.pumpAndSettle();
+    // 报告页内联添加文本材料，确认结束时随 END 一起提交，供首轮自动分析读取。
+    final addEvidence = find.byKey(const Key('evidence-add-text'));
+    await tester.ensureVisible(addEvidence);
+    await tester.pumpAndSettle();
+    await tester.tap(addEvidence);
+    await tester.pumpAndSettle();
+    await binding.takeScreenshot('09-end-report-evidence-draft');
+    await tester.enterText(
+      find
+          .descendant(
+            of: find.byKey(Key('evidence-section-${running.mission.id}')),
+            matching: find.byType(TextField),
+          )
+          .first,
+      '执行中拍下的饮食记录',
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('report-confirm')));
     await tester.pumpAndSettle();
     expect(
@@ -229,6 +213,12 @@ void main() {
         missionId: running.mission.id,
       ))!.endReportedCompleted,
       isTrue,
+    );
+    expect(
+      (await service.findDetail(
+        missionId: running.mission.id,
+      ))!.effectiveEvidence.single.content,
+      '执行中拍下的饮食记录',
     );
     await binding.takeScreenshot('10-ended-execution-record-workspace');
     final retryAttempt = find.text('再次尝试');

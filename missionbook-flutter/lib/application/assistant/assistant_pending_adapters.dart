@@ -29,7 +29,8 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
       final sessionId = controller.currentSessionId;
       final createdAt = DateTime.now().millisecondsSinceEpoch;
       final result = <PendingRequest>[];
-      for (final message in controller.transcript.whereType<AssistantMessage>()) {
+      for (final message
+          in controller.transcript.whereType<AssistantMessage>()) {
         for (final view in controller.interactionsFor(message)) {
           if (view.state != InteractionState.open) continue;
           final request = view.request;
@@ -45,10 +46,19 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
                 status: PendingRequestStatus.pending,
                 summary: request.question,
                 createdAt: createdAt,
-                actions: const [
+                actions: [
+                  if (request.options.isNotEmpty)
+                    for (final option in request.options)
+                      PendingRequestActionSpec(
+                        action: PendingRequestAction.answer,
+                        actionId: 'answer:${option.id}',
+                        optionId: option.id,
+                        label: option.label,
+                      ),
                   PendingRequestActionSpec(
                     action: PendingRequestAction.answer,
-                    label: '回答',
+                    actionId: request.options.isEmpty ? null : 'answer:open',
+                    label: request.options.isEmpty ? '回答' : '填写回答',
                     requiresUi: true,
                   ),
                 ],
@@ -493,8 +503,7 @@ InteractionInput? _interactionInputFrom(Map<String, Object?>? input) {
     return InteractionDateInput(
       date: date,
       time: time,
-      timeZone:
-          input['timeZone'] as String? ?? defaultScheduleTimeZone,
+      timeZone: input['timeZone'] as String? ?? defaultScheduleTimeZone,
     );
   }
   if (kind == 'duration' || input['minutes'] != null) {

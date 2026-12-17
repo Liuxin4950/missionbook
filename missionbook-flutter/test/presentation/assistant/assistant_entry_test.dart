@@ -2848,6 +2848,66 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  assistantTest('新模型单次回复预算默认为 DeepSeek 官方值并可一键选 128K 预设', (tester) async {
+    final store = MemoryAssistantSettingsStore();
+    await mount(tester, ScriptedModel([]), width: 1024, settingsStore: store);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => AssistantProviderEditPage(
+              controller: assistant,
+              provider: store.catalog.providerOf('deepseek-api'),
+            ),
+          ),
+        );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const Key('assistant-provider-add-model')),
+    );
+    await tester.tap(find.byKey(const Key('assistant-provider-add-model')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('assistant-model-id')),
+      'deepseek-budget',
+    );
+    await tester.pumpAndSettle();
+    // DeepSeek 服务下新建模型默认采用官方 8K 输出预算，而不是通用兜底 4096。
+    final budget = tester.widget<TextField>(
+      find.byKey(const Key('assistant-model-output-budget')),
+    );
+    expect(budget.controller!.text, '${DeepSeekFlash.defaultOutputTokens}');
+    final contextPreset = find.byKey(
+      const Key('assistant-model-context-preset-256000'),
+    );
+    await tester.ensureVisible(contextPreset);
+    await tester.tap(contextPreset);
+    await tester.pumpAndSettle();
+    final outputPreset = find.byKey(
+      const Key('assistant-model-output-preset-131072'),
+    );
+    await tester.ensureVisible(outputPreset);
+    await tester.tap(outputPreset);
+    await tester.pumpAndSettle();
+    final saveModel = find.byKey(const Key('assistant-model-save'));
+    await tester.ensureVisible(saveModel);
+    await tester.tap(saveModel);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('assistant-save-settings')));
+    await tester.tap(find.byKey(const Key('assistant-save-settings')));
+    await pumpUntil(
+      tester,
+      () =>
+          store.catalog.models.any((model) => model.modelId == 'deepseek-budget'),
+    );
+    final saved = store.catalog.models.singleWhere(
+      (model) => model.modelId == 'deepseek-budget',
+    );
+    expect(saved.contextWindowTokens, 256000);
+    expect(saved.maxOutputTokens, 131072);
+    expect(tester.takeException(), isNull);
+  });
+
   assistantTest('模型只声明一个档位时直接打开模型选择，不显示思考滑杆', (tester) async {
     final store = MemoryAssistantSettingsStore();
     store.catalog = store.catalog.copyWith(
@@ -4023,6 +4083,48 @@ void main() {
       find.byKey(const Key('assistant-send')).hitTestable(),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('任务助手宽屏左下、窄屏居中且快捷消息只预填不发送', (tester) async {
+    await mount(
+      tester,
+      ScriptedModel([(_) => textResponse('先完成最小一步。')]),
+      realDetail: true,
+      width: 1280,
+      height: 900,
+    );
+    final launcher = find.byKey(const Key('assistant-launcher'));
+    final help = find.byKey(const Key('assistant-quick-help'));
+    expect(help, findsOneWidget);
+    // 「我卡住了」与「我需要帮助」语义相同，只保留一个入口。
+    expect(find.byKey(const Key('assistant-quick-stuck')), findsNothing);
+    expect(tester.getCenter(launcher).dx, lessThan(100));
+    expect(
+      tester.getCenter(help).dx,
+      greaterThan(tester.getCenter(launcher).dx),
+    );
+
+    tester.view.physicalSize = const Size(640, 900);
+    await tester.pumpAndSettle();
+    expect(help, findsNothing);
+    expect(tester.getCenter(launcher).dx, closeTo(320, .01));
+
+    tester.view.physicalSize = const Size(1280, 900);
+    await tester.pumpAndSettle();
+    await tester.tap(help);
+    await pumpUntil(
+      tester,
+      () => find.byType(AssistantPage).evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+    final input = tester.widget<TextField>(
+      find.byKey(const Key('assistant-input')),
+    );
+    expect(input.controller!.text, contains('我需要帮助'));
+    // 只预填草稿，不立即发送。
+    expect(assistant.isRunning, isFalse);
+    expect(find.text('先完成最小一步。'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

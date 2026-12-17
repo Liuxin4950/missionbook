@@ -135,14 +135,13 @@ class _AppServices {
     );
     // 统一待处理请求：五个来源适配器共享同一控制器实例；持久化只存头部快照，
     // 启动时先恢复，实时来源出现同 id/version 时以实时请求为准。
-    _pendingRequests = PendingRequestService(
-      store: DriftPendingRequestStore(_database),
-    )
-      ..attach(AssistantQuestionPendingAdapter(_assistant))
-      ..attach(AssistantOperationPendingAdapter(_assistant))
-      ..attach(ProactivePendingAdapter(_assistant))
-      ..attach(DevelopmentApprovalPendingAdapter(_development))
-      ..attach(DevelopmentQuestionPendingAdapter(_development));
+    _pendingRequests =
+        PendingRequestService(store: DriftPendingRequestStore(_database))
+          ..attach(AssistantQuestionPendingAdapter(_assistant))
+          ..attach(AssistantOperationPendingAdapter(_assistant))
+          ..attach(ProactivePendingAdapter(_assistant))
+          ..attach(DevelopmentApprovalPendingAdapter(_development))
+          ..attach(DevelopmentQuestionPendingAdapter(_development));
     unawaited(_pendingRequests.start());
     final planningProfile = UserPlanningProfileBuilder(
       missions: _missionService,
@@ -256,7 +255,10 @@ class _AppServices {
 
   bool get appForeground => _appForeground;
 
-  void setAppForeground(bool value) => _appForeground = value;
+  void setAppForeground(bool value) {
+    _appForeground = value;
+    _overlay?.setAppForeground(value);
+  }
 
   void requestProactiveInbox(
     String inboxId, {
@@ -292,6 +294,8 @@ class _AppServices {
   late final AttachmentCoordinator _attachments;
   late final AttachmentStore _attachmentStore;
   AssistantWorkspaceBridge? _overlay;
+  void setAssistantChatVisible(bool visible) =>
+      _overlay?.setAssistantChatVisible(visible);
   TodayWidgetBridge? _todayWidget;
   Future<void> Function()? closeFrontend;
   Future<void>? _closing;
@@ -313,7 +317,10 @@ class _AppServices {
         (name: 'today widget', close: () async => _todayWidget?.close()),
         (name: 'voice', close: _assistantVoice.close),
         // 待处理请求读取聊天/开发控制器，须在它们释放前停用。
-        (name: 'pending requests', close: () async => _pendingRequests.dispose()),
+        (
+          name: 'pending requests',
+          close: () async => _pendingRequests.dispose(),
+        ),
         (name: 'pending request open', close: _pendingRequestOpen.close),
         // 主动编排先停止写入，再释放它依赖的任务/目标订阅与数据库。
         (name: 'proactive orchestrator', close: _proactiveOrchestrator.dispose),

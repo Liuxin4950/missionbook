@@ -18,6 +18,7 @@ import '../shared/pending_request_center.dart';
 import 'assistant_scope.dart';
 import '../settings/assistant_speech_settings_page.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/layout/app_layout.dart';
 import '../../../application/assistant/pending_request_service.dart';
 import '../../../domain/entities/pending_request.dart';
 import '../../widgets/app_sheets.dart';
@@ -37,6 +38,19 @@ class AssistantEntryScope extends InheritedWidget {
       openNode != oldWidget.openNode;
 }
 
+/// 底部 AI 快捷操作：点击只把提示词预填进输入框并打开会话，不立即发送。
+class AssistantQuickAction {
+  const AssistantQuickAction({
+    required this.id,
+    required this.label,
+    required this.prompt,
+  });
+
+  final String id;
+  final String label;
+  final String prompt;
+}
+
 class AssistantSurface extends StatefulWidget {
   const AssistantSurface({
     super.key,
@@ -45,12 +59,20 @@ class AssistantSurface extends StatefulWidget {
     this.goalId,
     this.nodeId,
     this.planningMode,
+    this.extraQuickActions = const [],
+    this.bottomActions,
   });
   final Widget child;
   final String? missionId;
   final String? goalId;
   final String? nodeId;
   final AssistantPlanningMode? planningMode;
+
+  /// 页面补充的任务快捷操作（如结束后的复盘），与默认求助入口并排。
+  final List<AssistantQuickAction> extraQuickActions;
+
+  /// 页面底部操作按钮：固定在助手入口同一水平线，不随正文滚动。
+  final Widget? bottomActions;
   @override
   State<AssistantSurface> createState() => _AssistantSurfaceState();
 }
@@ -59,39 +81,138 @@ class _AssistantSurfaceState extends State<AssistantSurface> {
   final _entry = GlobalKey<AssistantLauncherState>();
   @override
   Widget build(BuildContext context) {
-    if (AssistantScope.maybeOf(context) == null) {
+    final hasAssistant = AssistantScope.maybeOf(context) != null;
+    final actions = widget.bottomActions;
+    // 没有助手也没有底部操作时保持原样，不给页面加任何外层结构。
+    if (!hasAssistant && actions == null) {
       return widget.child;
     }
     final bottom = MediaQuery.paddingOf(context).bottom;
-    return AssistantEntryScope(
-      openNode: (id) => _entry.currentState?.openNodeMenu(id),
-      child: ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        child: Stack(
-          children: [
-            Padding(
-              padding: EdgeInsets.only(bottom: 76 + bottom),
-              child: widget.child,
-            ),
-            Positioned(
-              bottom: 12 + bottom,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: AssistantLauncher(
-                  key: _entry,
-                  missionId: widget.missionId,
-                  goalId: widget.goalId,
-                  nodeId: widget.nodeId,
-                  planningMode: widget.planningMode,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 按任务面板实际宽度分档，宽屏左下展示快捷消息，窄右栏不强行塞入横向按钮。
+        final expanded = constraints.maxWidth >= AppLayout.expandedBreakpoint;
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final showQuickActions =
+            hasAssistant &&
+            expanded &&
+            widget.missionId != null &&
+            constraints.maxWidth >= 720 * textScale;
+        final launcher = hasAssistant
+            ? AssistantLauncher(
+                key: _entry,
+                missionId: widget.missionId,
+                goalId: widget.goalId,
+                nodeId: widget.nodeId,
+                planningMode: widget.planningMode,
+              )
+            : null;
+        final entry = launcher == null
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  launcher,
+                  if (showQuickActions) ...[
+                    const SizedBox(width: AppMetrics.spaceMd),
+                    _MissionAssistantQuickAction(
+                      missionId: widget.missionId!,
+                      key: const Key('assistant-quick-help'),
+                      label: '我需要帮助',
+                      prompt:
+                          '我需要帮助。请结合当前任务和这次执行记录，先指出最关键的疑点或卡点，再给出可选择的恢复方案；不要替我提交报告或修改历史。',
+                    ),
+                    for (final action in widget.extraQuickActions) ...[
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      _MissionAssistantQuickAction(
+                        missionId: widget.missionId!,
+                        key: Key('assistant-quick-${action.id}'),
+                        label: action.label,
+                        prompt: action.prompt,
+                      ),
+                    ],
+                  ],
+                ],
+              );
+        // 底部带固定高度：正文让出这一条，助手入口与页面操作按钮始终可见。
+        final band = Padding(
+          padding: EdgeInsets.fromLTRB(
+            expanded ? AppLayout.horizontalPadding(context) : 0,
+            AppMetrics.spaceSm,
+            expanded ? AppLayout.horizontalPadding(context) : 0,
+            12 + bottom,
+          ),
+          child: expanded
+              ? Material(
+                  // 快捷消息 ActionChip 需要 Material 祖先；入口悬浮在页面 Scaffold 之外。
+                  type: MaterialType.transparency,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (entry != null) Flexible(child: entry),
+                      if (actions != null) ...[
+                        if (entry != null) const SizedBox(width: AppMetrics.spaceMd),
+                        Flexible(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: actions,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (actions != null) ...[
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: AppLayout.horizontalPadding(context),
+                        ),
+                        child: actions,
+                      ),
+                      const SizedBox(height: AppMetrics.spaceSm),
+                    ],
+                    if (launcher != null) Center(child: launcher),
+                  ],
                 ),
-              ),
+        );
+        return AssistantEntryScope(
+          openNode: (id) => _entry.currentState?.openNodeMenu(id),
+          child: ColoredBox(
+            color: Theme.of(context).scaffoldBackgroundColor,
+            child: Column(
+              children: [Expanded(child: widget.child), band],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
+}
+
+class _MissionAssistantQuickAction extends StatelessWidget {
+  const _MissionAssistantQuickAction({
+    super.key,
+    required this.missionId,
+    required this.label,
+    required this.prompt,
+  });
+
+  final String missionId;
+  final String label;
+  final String prompt;
+
+  @override
+  Widget build(BuildContext context) => ActionChip(
+    avatar: const Icon(Icons.auto_awesome_outlined, size: AppMetrics.iconSm),
+    label: Text(label),
+    // 只预填草稿并打开会话，由用户确认后再发送。
+    onPressed: () => unawaited(
+      openAssistant(context, missionId: missionId, prompt: prompt),
+    ),
+  );
 }
 
 class AssistantLauncher extends StatefulWidget {
@@ -721,10 +842,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
     );
   }
 
-  void _openPendingSheet(
-    BuildContext context,
-    PendingRequestService service,
-  ) {
+  void _openPendingSheet(BuildContext context, PendingRequestService service) {
     showAdaptiveSheet<void>(
       context: context,
       builder: (_) => PendingRequestSheet(

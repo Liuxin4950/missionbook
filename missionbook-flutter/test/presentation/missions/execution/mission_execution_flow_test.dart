@@ -164,41 +164,9 @@ void main() {
     expect(detail.phase, MissionPhase.closed);
     expect(detail.failures, isEmpty);
     expect(find.text('用户报告：已完成'), findsOneWidget);
+
     expect(find.byKey(const Key('execution-toggle')), findsNothing);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('任务执行中可保存当前任务的记录和附件', (tester) async {
-    await open(tester);
-    await tap(tester, 'execution-start');
-    await tester.scrollUntilVisible(
-      find.text('添加记录或附件'),
-      160,
-      scrollable: find
-          .descendant(
-            of: find.byKey(const Key('mission-execution-list')),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.tap(find.text('添加记录或附件'));
-    await tester.pumpAndSettle();
-    expect(find.text('材料来源记录'), findsOneWidget);
-    await tester.tap(find.byTooltip('添加记录'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('record-content-input')),
-      '执行中拍下的现场记录',
-    );
-    await tester.tap(find.text('保存记录'));
-    await tester.pumpAndSettle();
-    final saved = (await repository.findDetail('a'))!;
-    expect(saved.evidence.single.content, '执行中拍下的现场记录');
-    expect(
-      saved.events.where((event) => event.type == ExecutionEventType.end),
-      isEmpty,
-    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

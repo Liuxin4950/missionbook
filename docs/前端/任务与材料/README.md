@@ -99,3 +99,13 @@ MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, sc
 详情页使用最近一次成功读取的 MissionActionController.detail 展示任务和准备命令。刷新期间暂停开始操作，切换任务后旧查询不能替换新快照。执行页的报告保留打开时的任务快照与专注时长，END 从该快照准备。原时间线紧接一个 STOP 时更新确认依据，外部恢复、结束或撤销后保留草稿并要求用户重新核对。同一个 STOP 选择稍后确认后，普通刷新不会重开报告。
 
 MissionDetail.timesAt 首次使用时汇总当前不可变事件列表，此后只按传入时刻更新未结束区间。暂停、固定时段上限、系统时间回拨和 STOP 优先冻结均由 execution_event_rules.dart 处理。任务列表、执行页、记录页、通知及助手共用该计算。
+
+### 执行页与报告页的材料入口
+
+执行中不在本页堆材料：执行页只保留 [RecordsEntry](../../../missionbook-flutter/lib/presentation/records/list/records_page.dart) 的「添加记录或附件」入口，点进记录页新增记录或附件。报告确认态与结束后的工作区共用同一个 [MissionEvidenceSection](../../../missionbook-flutter/lib/presentation/missions/evidence/mission_evidence_section.dart) 实例（同一 GlobalKey，草稿跨形态保留）：报告确认页对必选与自报任务常开，可选材料仍由「提交文本或图片」选择后展开，「确认结束」先提交草稿再写 END；材料区右上角可收起，草稿保留并在入口行提示「有未提交的草稿」，展开态与收起态同为标准卡片表面。报告页的离开守卫与返回拦截都先确认材料草稿。
+
+草稿与正式材料都按内容高度流入 [AdaptiveColumns](../../../missionbook-flutter/lib/presentation/widgets/adaptive_columns.dart) 的 masonry（宽屏最多 3 列，列数不超过卡片数），不再一条占一整行；超过 3 条默认只显示前 3 条并给出「展开全部 N 份」，新添加的草稿与刚提交的材料会自动展开，避免刚做的操作被折叠藏起来。
+
+正式材料卡片以内容为主：图片预览按自身宽高比收紧（高度不超过 180/120，宽度不超过卡片），不再用整行空框包住小图；修正与查看来源都是叠加在图片右上角的图标按钮（说明在 tooltip），不再显示类型文字、提交时间和来源长文案；文字/代码/手动记录只保留一个类型图标。草稿卡片在宽度达到 `evidenceSideBySideWidth`(480) 时图片靠右、文件名与说明输入靠左，窄卡片上下堆叠。文件名一律只占一行，完整名称放在 tooltip 里。按钮之间、文本与按钮之间统一留一档间距（8），不出现贴着的情况。
+
+任务工作区（执行/报告/记录）由 [MissionPageBody](../../../missionbook-flutter/lib/presentation/missions/shared/mission_execution_display.dart) 限宽 `AppLayout.formMaxWidth` 并整体居中，宽屏不再铺满窗口；操作按钮（暂停/结束、确认结束、再次尝试）交给助手入口的底部带固定显示，与 AI 入口同一水平线。

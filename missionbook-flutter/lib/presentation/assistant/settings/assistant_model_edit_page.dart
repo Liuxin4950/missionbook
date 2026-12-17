@@ -55,6 +55,18 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     1000000: '1M',
   };
 
+  /// 单次回复预算快捷值，沿用 token 习惯的二进制档位。
+  static const _outputPresets = <int, String>{
+    4096: '4K',
+    8192: '8K',
+    16384: '16K',
+    32768: '32K',
+    65536: '64K',
+    131072: '128K',
+    262144: '256K',
+    393216: '384K',
+  };
+
   late final TextEditingController _modelId;
   late final TextEditingController _label;
   late final TextEditingController _contextWindow;
@@ -94,9 +106,13 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     _contextWindow = TextEditingController(
       text: '${initial?.contextWindowTokens ?? 64000}',
     );
-    _outputBudget = TextEditingController(
-      text: '${initial?.maxOutputTokens ?? 4096}',
-    );
+    // 已保存模型沿用存量预算；新建模型在 DeepSeek 服务下按官方默认输出，其余保留通用兜底。
+    final defaultOutput =
+        initial?.maxOutputTokens ??
+        (widget.modelProvider == 'deepseek'
+            ? DeepSeekFlash.defaultOutputTokens
+            : 4096);
+    _outputBudget = TextEditingController(text: '$defaultOutput');
     _outputLimit = TextEditingController(
       text: initial?.outputTokenLimit?.toString() ?? '',
     );
@@ -395,13 +411,40 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                       ),
                     ],
                   ),
-                  TextField(
-                    controller: _outputBudget,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '单次回复预算',
-                      suffixText: 'token',
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        key: const Key('assistant-model-output-budget'),
+                        controller: _outputBudget,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() => _dirty = true),
+                        decoration: const InputDecoration(
+                          labelText: '单次回复预算',
+                          suffixText: 'token',
+                        ),
+                      ),
+                      const SizedBox(height: AppMetrics.spaceSm),
+                      Wrap(
+                        spacing: AppMetrics.spaceXs,
+                        runSpacing: AppMetrics.spaceXs,
+                        children: [
+                          for (final entry in _outputPresets.entries)
+                            ChoiceChip(
+                              key: Key(
+                                'assistant-model-output-preset-${entry.key}',
+                              ),
+                              label: Text(entry.value),
+                              selected:
+                                  _outputBudget.text.trim() == '${entry.key}',
+                              onSelected: (_) => setState(() {
+                                _outputBudget.text = '${entry.key}';
+                                _dirty = true;
+                              }),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
                   TextField(
                     controller: _outputLimit,

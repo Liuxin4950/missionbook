@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/detail_pane.dart';
 import '../../../application/missions/mission_service.dart';
+import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
@@ -76,6 +77,7 @@ class GoalMissionsSectionState extends State<GoalMissionsSection> {
       await openDetailPane<void>(
         context,
         label: _pageLabel(detail),
+        maxWidth: AppLayout.formMaxWidth,
         builder: (_) => _page(detail),
       );
     } finally {

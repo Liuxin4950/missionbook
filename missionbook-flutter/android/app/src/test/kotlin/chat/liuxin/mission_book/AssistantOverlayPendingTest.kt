@@ -57,6 +57,57 @@ class AssistantOverlayPendingTest {
     }
 
     @Test
+    fun `action cards show active requests once and keep current conversation approvals in the transcript`() {
+        val currentOperation = mapOf<Any?, Any?>(
+            "id" to "operation:s1:call-1",
+            "version" to "v1",
+            "status" to "pending",
+            "summary" to "确认写入",
+            "target" to mapOf("operationId" to "call-1"),
+        )
+        val otherQuestion = mapOf<Any?, Any?>(
+            "id" to "question:s2:q1",
+            "version" to "v2",
+            "status" to "pending",
+            "summary" to "选择计划时间",
+            "target" to mapOf("sessionId" to "s2"),
+        )
+        val submitting = mapOf<Any?, Any?>(
+            "id" to "operation:s3:call-3",
+            "version" to "v1",
+            "status" to "submitting",
+            "summary" to "正在保存",
+        )
+        val done = mapOf<Any?, Any?>(
+            "id" to "operation:s4:call-4",
+            "version" to "v1",
+            "status" to "succeeded",
+            "summary" to "已保存",
+        )
+        val requests = listOf(currentOperation, otherQuestion, submitting, done)
+
+        val chatRequests = AssistantOverlayPendingRules.visibleActionableRequests(
+            requests,
+            setOf("call-1"),
+            false,
+        )
+        assertEquals(listOf(otherQuestion, submitting), chatRequests)
+        assertEquals(requests.take(3), AssistantOverlayPendingRules.visibleActionableRequests(
+            requests,
+            emptySet(),
+            true,
+        ))
+    }
+
+    @Test
+    fun `pending kinds and busy status use shared Chinese labels`() {
+        assertEquals("待确认", AssistantOverlayPendingRules.kindLabel("operationApproval"))
+        assertEquals("需要权限", AssistantOverlayPendingRules.kindLabel("capability"))
+        assertEquals("正在提交", AssistantOverlayPendingRules.statusLabel("submitting"))
+        assertEquals("待处理", AssistantOverlayPendingRules.kindLabel("unknown"))
+    }
+
+    @Test
     fun `review action only appears for waiting confirmations that require review`() {
         assertTrue(AssistantOverlayPendingRules.reviewRequired("waitingConfirmation", true))
         assertFalse("未要求人工核对时不额外给按钮", AssistantOverlayPendingRules.reviewRequired("waitingConfirmation", false))

@@ -62,7 +62,11 @@ class _FakeAdapter implements PendingRequestAdapter {
     PendingRequestAction action, {
     Map<String, Object?>? input,
   }) async {
-    acted.add((id: request.header.id, version: request.header.version, action: action));
+    acted.add((
+      id: request.header.id,
+      version: request.header.version,
+      action: action,
+    ));
     return const PendingRequestActionResult(
       PendingRequestActionResultStatus.submitted,
     );
@@ -93,7 +97,10 @@ void main() {
       title: '有 1 项待处理',
       body: '摘要正文',
       actions: [
-        PendingRequestNotificationAction(actionId: 'operation:1|v2|approve', label: '允许'),
+        PendingRequestNotificationAction(
+          actionId: 'operation:1|v2|approve',
+          label: '允许',
+        ),
       ],
     );
     final payload = notice.toPayload();
@@ -153,7 +160,9 @@ void main() {
     );
     expect(
       PendingRequestNotification.notificationIdFor(notice.requestId),
-      PendingRequestNotification.notificationIdFor('operation:session-1:call-1'),
+      PendingRequestNotification.notificationIdFor(
+        'operation:session-1:call-1',
+      ),
     );
 
     notifier.dispose();
@@ -199,7 +208,10 @@ void main() {
     final notifier = PendingRequestNotifier(service, port);
     await notifier.start();
 
-    await notifier.handleResponse('operation:session-1:call-1|v1|approve');
+    final result = await notifier.handleResponse(
+      'operation:session-1:call-1|v1|approve',
+    );
+    expect(result?.status, PendingRequestActionResultStatus.submitted);
     expect(adapter.acted, hasLength(1));
     expect(adapter.acted.single.action, PendingRequestAction.approve);
     expect(adapter.acted.single.version, 'v1');

@@ -8,7 +8,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/execution_entities.dart';
 import '../../../domain/entities/mission_entities.dart';
-import '../../widgets/app_chrome.dart';
+import '../../widgets/adaptive_columns.dart';
 import 'mission_display_widgets.dart';
 
 String executionDuration(Duration duration) {
@@ -107,12 +107,10 @@ class MissionPageBody extends StatelessWidget {
   const MissionPageBody({
     super.key,
     required this.children,
-    this.footer,
     this.listKey,
     this.centerWhenShort = false,
   });
   final List<Widget> children;
-  final Widget? footer;
   final Key? listKey;
   final bool centerWhenShort;
 
@@ -123,57 +121,54 @@ class MissionPageBody extends StatelessWidget {
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: pageContentMaxWidth(context, AppLayout.maxPageWidth),
+            // 任务工作区（执行/报告/记录）与顶栏同宽并整体居中，宽屏不再铺满整个窗口。
+            maxWidth: AppLayout.formMaxWidth,
           ),
           child: LayoutBuilder(
-            builder: (context, available) => Column(
-              children: [
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, bodyConstraints) {
-                      final padding = AppLayout.pagePadding(context);
-                      final content = centerWhenShort
-                          ? [
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minHeight:
-                                      (bodyConstraints.maxHeight -
-                                              padding.vertical)
-                                          .clamp(0.0, double.infinity),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: children,
-                                ),
-                              ),
-                            ]
-                          : children;
-                      return ListView(
-                        key: listKey,
-                        padding: padding,
-                        children: content,
-                      );
-                    },
-                  ),
-                ),
-                if (footer != null)
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: available.maxHeight * .5,
-                    ),
-                    child: SingleChildScrollView(
-                      child: PageFooterBar(child: footer!),
-                    ),
-                  ),
-              ],
-            ),
+            builder: (context, bodyConstraints) {
+              final padding = AppLayout.pagePadding(context);
+              final content = centerWhenShort
+                  ? [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: (bodyConstraints.maxHeight - padding.vertical)
+                              .clamp(0.0, double.infinity),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: children,
+                        ),
+                      ),
+                    ]
+                  : children;
+              return ListView(key: listKey, padding: padding, children: content);
+            },
           ),
         ),
       ),
     );
   }
+}
+
+/// 任务页共用的自适应业务分区；同一组件实例在宽窄屏间迁移，保留输入与展开状态。
+class MissionSectionGrid extends StatelessWidget {
+  const MissionSectionGrid({
+    super.key,
+    required this.children,
+    this.flow = AdaptiveColumnsFlow.rows,
+  });
+
+  final List<Widget> children;
+  final AdaptiveColumnsFlow flow;
+
+  @override
+  Widget build(BuildContext context) => AdaptiveColumns(
+    minColumnWidth: 360,
+    maxColumns: 2,
+    flow: flow,
+    children: children,
+  );
 }
 
 class MissionActionFeedback extends StatelessWidget {

@@ -92,17 +92,24 @@ void main() {
     await open(tester);
     tester.view.physicalSize = const Size(390, 600);
     await tester.pumpAndSettle();
+    // 圆环与右侧内容之间的留白随窗口高度增加。
     double gap() =>
-        tester.getTopLeft(find.byKey(const Key('execution-toggle'))).dy -
+        tester.getTopLeft(find.byKey(const Key('execution-extend'))).dy -
         tester.getBottomLeft(find.byKey(const Key('execution-ring'))).dy;
     final shortGap = gap();
     expect(shortGap, greaterThanOrEqualTo(40));
+    // 操作按钮固定在底部，不随窗口高度漂移。
+    double barBottom() =>
+        tester.getBottomLeft(find.byKey(const Key('execution-toggle'))).dy;
+    expect(barBottom(), greaterThan(600 - 40));
     tester.view.physicalSize = const Size(390, 1000);
     await tester.pumpAndSettle();
     expect(gap(), closeTo(shortGap + 24, .01));
+    expect(barBottom(), greaterThan(1000 - 40));
     tester.view.physicalSize = const Size(390, 1400);
     await tester.pumpAndSettle();
     expect(gap(), closeTo(shortGap + 24, .01));
+    expect(barBottom(), greaterThan(1400 - 40));
     expect(tester.takeException(), isNull);
   });
 

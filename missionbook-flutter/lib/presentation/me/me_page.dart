@@ -224,12 +224,18 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   Future<void> _openPage({
     required String label,
     required WidgetBuilder builder,
+    double? maxWidth,
   }) async {
     final standalone = DetailPaneScope.maybeOf(context) == null;
     if (standalone && _openingStandalonePage) return;
     if (standalone) _openingStandalonePage = true;
     try {
-      await openDetailPane<void>(context, label: label, builder: builder);
+      await openDetailPane<void>(
+        context,
+        label: label,
+        builder: builder,
+        maxWidth: maxWidth,
+      );
     } finally {
       // 上面的 await 等待页面关闭，不能用它锁住仍可操作的左栏入口。
       if (standalone) _openingStandalonePage = false;
@@ -277,6 +283,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
           label: '执行记录',
           builder: (_) =>
               MissionRecordWorkspace(detail: detail, service: service),
+          maxWidth: AppLayout.formMaxWidth,
         );
         return;
       }

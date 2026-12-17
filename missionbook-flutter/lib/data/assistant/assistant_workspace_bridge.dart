@@ -77,6 +77,8 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   int _lastAttachmentCount = -1;
   String? _lastProactiveNoticeKey;
   bool _sending = false;
+  bool _assistantChatVisible = false;
+  bool _appForeground = true;
 
   bool get _current => identical(_active, this);
 
@@ -237,6 +239,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     try {
       await channel.invokeMethod<void>('pendingSummary', {
         'generation': generation,
+        'assistantChatVisible': _assistantChatVisible && _appForeground,
         'pendingCount': pendingRequests?.pendingCount ?? 0,
         'pendingRequests': _pendingRequestSummaries,
       });
@@ -246,8 +249,29 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     }
   }
 
+  void setAssistantChatVisible(bool visible) {
+    if (_assistantChatVisible == visible) return;
+    _assistantChatVisible = visible;
+    _pendingChanged();
+  }
+
+  void setAppForeground(bool foreground) {
+    if (_appForeground == foreground) return;
+    _appForeground = foreground;
+    _pendingChanged();
+  }
+
   List<Map<String, Object?>> get _pendingRequestSummaries =>
-      pendingRequests?.summaries.take(8).map((s) => s.toJson()).toList() ??
+      pendingRequests?.summaries
+          .where(
+            (summary) =>
+                summary.status == PendingRequestStatus.pending ||
+                summary.status == PendingRequestStatus.submitting ||
+                summary.status == PendingRequestStatus.executing,
+          )
+          .take(8)
+          .map((s) => s.toJson())
+          .toList() ??
       const <Map<String, Object?>>[];
 
   void _changed() {
@@ -408,6 +432,39 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           if (open == null) throw StateError('待处理请求入口未装配');
           open(requestId);
           return true;
+        case 'actPendingRequest':
+          final service = pendingRequests;
+          if (service == null) throw StateError('待处理请求服务未装配');
+          final requestId = args['requestId'];
+          final requestVersion = args['requestVersion'];
+          final actionName = args['action'];
+          if (requestId is! String ||
+              requestId.isEmpty ||
+              requestVersion is! String ||
+              requestVersion.isEmpty ||
+              actionName is! String) {
+            throw StateError('待处理动作参数无效');
+          }
+          final action = PendingRequestAction.values.asNameMap()[actionName];
+          if (action == null) throw StateError('待处理动作不受支持');
+          final rawInput = args['input'];
+          final input = rawInput is Map
+              ? <String, Object?>{
+                  for (final entry in rawInput.entries)
+                    if (entry.key is String) entry.key as String: entry.value,
+                }
+              : null;
+          final outcome = await service.act(
+            requestId,
+            requestVersion,
+            action,
+            actionId: args['actionId'] as String?,
+            input: input,
+          );
+          return {
+            'status': outcome.status.name,
+            if (outcome.message != null) 'message': outcome.message,
+          };
         case 'answerProactive':
           final result = await assistant.submitInteraction(
             InteractionAnswer(
@@ -614,8 +671,12 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       return 'waitingConfirmation';
     }
     if (_hasPendingQuestion()) return 'waitingAnswer';
-    if (assistant.isRunning && activity.toolName != null) return 'executingTool';
-    if (assistant.isRunning && activity.text.isNotEmpty) return 'receivingOutput';
+    if (assistant.isRunning && activity.toolName != null) {
+      return 'executingTool';
+    }
+    if (assistant.isRunning && activity.text.isNotEmpty) {
+      return 'receivingOutput';
+    }
     if (assistant.isRunning) return 'requestingModel';
     return 'idle';
   }
@@ -685,6 +746,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           : '',
       'phase': _phase(),
       'pendingCount': pendingRequests?.pendingCount ?? 0,
+      'assistantChatVisible': _assistantChatVisible && _appForeground,
       'pendingRequests': _pendingRequestSummaries,
       if (desktopVoice != null) ...{
         'canUseImages': assistant.supportsImages,
@@ -703,7 +765,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           if (compact
               ? item.status == AssistantOperationStatus.waitingConfirmation
               : (item.status != AssistantOperationStatus.running ||
-                  item.isWrite))
+                    item.isWrite))
             _operation(item, compact: compact),
       ],
       'error': assistant.errorMessage,

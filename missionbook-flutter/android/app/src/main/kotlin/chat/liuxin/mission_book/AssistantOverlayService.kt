@@ -107,6 +107,9 @@ class AssistantOverlayService : Service() {
     private var attachmentIndicatorParams: WindowManager.LayoutParams? = null
     private var pendingAttachmentCount = 0
     private var pendingCount = 0
+    private var pendingRequests: List<Map<*, *>> = emptyList()
+    private var assistantChatVisible = false
+    private val knownPendingKeys = mutableSetOf<String>()
     private var pendingBadge: TextView? = null
     private var captureHint: TextView? = null
     private var captureHintParams: WindowManager.LayoutParams? = null
@@ -179,8 +182,7 @@ class AssistantOverlayService : Service() {
         }
         AssistantWorkspaceHost.onPendingSummary = { summary ->
             mainHandler.post {
-                updatePendingBadge(summary["pendingCount"] as? Int ?: 0)
-                (menu as? AssistantOverlayPanel)?.pendingSummary(summary)
+                updatePendingSummary(summary)
             }
         }
         AssistantWorkspaceHost.onError = { (menu as? AssistantOverlayPanel)?.showError(it) }
@@ -233,7 +235,7 @@ class AssistantOverlayService : Service() {
         stopSelf()
     }
 
-    private fun showBubble() {
+    private fun showBubble(presentPending: Boolean = true) {
         if (bubble != null || takingCapture || !Settings.canDrawOverlays(this)) return
         val size = dp(56)
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -406,6 +408,7 @@ class AssistantOverlayService : Service() {
             bubble = null
             reportOverlayFailure("无法显示助手悬浮入口", error)
         }
+        if (presentPending) maybePresentPending()
     }
 
     private fun revealBall(label: FrameLayout, layout: WindowManager.LayoutParams, bounds: Rect) {
@@ -459,7 +462,7 @@ class AssistantOverlayService : Service() {
         val chatting = panel?.inConversation == true
         val noticeOnly = panel?.showingNoticeOnly == true
         removeBubble()
-        if (shown) showBubble()
+        if (shown) showBubble(presentPending = !reopen)
         if (shown && reopen) {
             (bubble?.layoutParams as? WindowManager.LayoutParams)?.let {
                 when {
@@ -468,6 +471,7 @@ class AssistantOverlayService : Service() {
                     else -> showMenu(it)
                 }
             }
+            maybePresentPending()
         }
     }
 
@@ -531,7 +535,76 @@ class AssistantOverlayService : Service() {
         if (menu is AssistantOverlayPanel) return
         val layout = bubble?.layoutParams as? WindowManager.LayoutParams ?: return
         removeMenu()
-        showPanel(layout)
+        showPanel(layout, pendingOnly = true)
+    }
+
+    /** 新版本请求在聊天外主动弹出动作卡；聊天中只更新当前面板，避免盖住正在编辑的内容。 */
+    private fun updatePendingSummary(summary: Map<*, *>) {
+        assistantChatVisible = summary["assistantChatVisible"] == true
+        val count = summary["pendingCount"] as? Int ?: 0
+        val requests = (summary["pendingRequests"] as? List<*>)
+            ?.filterIsInstance<Map<*, *>>()
+            ?.filter { it["status"] in setOf("pending", "submitting", "executing") }
+            ?: emptyList()
+        pendingRequests = requests
+        updatePendingBadge(count)
+        val panel = menu as? AssistantOverlayPanel
+        panel?.pendingSummary(summary)
+
+        val liveKeys = requests.mapNotNull { request ->
+            val id = request["id"] as? String ?: return@mapNotNull null
+            val version = request["version"] as? String ?: return@mapNotNull null
+            "$id|$version"
+        }.toSet()
+        knownPendingKeys.retainAll(liveKeys)
+        if (requests.isEmpty()) {
+            if (panel?.showingPendingOnly == true) removeMenu(animate = true)
+            return
+        }
+        if (assistantChatVisible) {
+            // 主应用已经打开完整助手会话，待处理卡片由该页面展示，悬浮层只保留角标。
+            knownPendingKeys.addAll(pendingRequestKeys(requests))
+            if (panel?.showingPendingOnly == true) removeMenu(animate = true)
+            return
+        }
+        if (panel?.inConversation == true) {
+            // 当前会话已经呈现请求及其动作卡，不再弹第二层气泡。
+            knownPendingKeys.addAll(pendingRequestKeys(requests))
+            return
+        }
+        maybePresentPending()
+    }
+
+    private fun pendingRequestKeys(requests: List<Map<*, *>>): List<String> =
+        requests.mapNotNull { request ->
+            val id = request["id"] as? String ?: return@mapNotNull null
+            val version = request["version"] as? String ?: return@mapNotNull null
+            "$id|$version"
+        }
+
+    private fun maybePresentPending() {
+        val waiting = pendingRequests.filter { it["status"] == "pending" }
+        if (waiting.isEmpty()) return
+        if (assistantChatVisible) return
+        val panel = menu as? AssistantOverlayPanel
+        if (panel?.inConversation == true) {
+            knownPendingKeys.addAll(pendingRequestKeys(waiting))
+            return
+        }
+        if (panel?.showingNoticeOnly == true || bubble == null) return
+        if (panel?.showingPendingOnly == true) {
+            panel.pendingSummary(
+                mapOf("pendingCount" to pendingCount, "pendingRequests" to pendingRequests),
+            )
+            knownPendingKeys.addAll(pendingRequestKeys(waiting))
+            return
+        }
+        val keys = pendingRequestKeys(waiting)
+        if (keys.none { it !in knownPendingKeys }) return
+        val layout = bubbleLayout() ?: return
+        knownPendingKeys.addAll(keys)
+        removeMenu()
+        showPanel(layout, pendingOnly = true)
     }
 
     private fun showMenu(bubbleLayout: WindowManager.LayoutParams) {
@@ -594,6 +667,7 @@ class AssistantOverlayService : Service() {
         bubbleLayout: WindowManager.LayoutParams,
         conversation: Boolean = false,
         noticeOnly: Boolean = false,
+        pendingOnly: Boolean = false,
         expectedDraftKey: String? = null,
         afterLoad: (() -> Unit)? = null,
     ) {
@@ -634,8 +708,39 @@ class AssistantOverlayService : Service() {
                 params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
                 menu?.let { windowManager?.updateViewLayout(it, params) }
             },
-            onOpenPendingRequest = { id -> AssistantWorkspaceHost.requestPendingOpen(id) },
+            onOpenPendingRequest = { id ->
+                removeMenu()
+                AssistantWorkspaceHost.requestPendingOpen(id)
+            },
+            onActPendingRequest = { id, version, action, actionId, optionId ->
+                val args = mutableMapOf<String, Any?>(
+                    "requestId" to id,
+                    "requestVersion" to version,
+                    "action" to action,
+                )
+                if (actionId != null) args["actionId"] = actionId
+                if (optionId != null) args["input"] = mapOf("optionId" to optionId)
+                AssistantWorkspaceHost.call(
+                    "actPendingRequest",
+                    args,
+                    failure = { panelRef?.showError(it) },
+                ) { response ->
+                    val result = response as? Map<*, *> ?: return@call
+                    when (result["status"] as? String) {
+                        "opened" -> {
+                            removeMenu()
+                            AssistantWorkspaceHost.requestPendingOpen(id)
+                        }
+                        "stale" -> panelRef?.showError("请求已更新，请重新查看")
+                        "retryable", "unsupported" -> panelRef?.showError(
+                            result["message"] as? String ?: "待处理操作未完成，请重试",
+                        )
+                    }
+                }
+            },
+            onDismissPending = { removeMenu(animate = true) },
             noticeOnly = noticeOnly,
+            pendingOnly = pendingOnly,
         )
         panelRef = panel
         panel.expectDraft(expectedDraftKey) {
@@ -741,7 +846,7 @@ class AssistantOverlayService : Service() {
             panel.showVoiceDraft(draftKey)
             return
         }
-        showBubble()
+        showBubble(presentPending = false)
         bubbleLayout()?.let { layout ->
             showPanel(layout, afterLoad = {
                 (menu as? AssistantOverlayPanel)?.showVoiceDraft(draftKey)
@@ -964,7 +1069,7 @@ class AssistantOverlayService : Service() {
         takingCapture = false
         if (active !== this) return
         removeMenu()
-        showBubble()
+        showBubble(presentPending = false)
         when (val plan = CaptureRestoreRules.plan(origin, outcome)) {
             OverlayRestorePlan.Bubble -> {
                 if (origin === CaptureOrigin.QuickActions && outcome == CaptureOutcome.Delivered) {
@@ -984,6 +1089,7 @@ class AssistantOverlayService : Service() {
                 } else layout?.let(::showMenu)
             }
         }
+        maybePresentPending()
     }
 
     /**
@@ -999,6 +1105,7 @@ class AssistantOverlayService : Service() {
                 if (open != null && open.showingNoticeOnly && !open.inConversation) {
                     removeMenu()
                 }
+                maybePresentPending()
             }
             return
         }
@@ -1014,7 +1121,10 @@ class AssistantOverlayService : Service() {
             open.notice(notice) {
                 latestNotice = null
                 if (open.showingNoticeOnly) open.post {
-                    if (menu === open && !open.inConversation) removeMenu()
+                    if (menu === open && !open.inConversation) {
+                        removeMenu()
+                        maybePresentPending()
+                    }
                 }
             }
             return true
@@ -1144,14 +1254,29 @@ class AssistantOverlayService : Service() {
         bubble?.takeIf { it.isLaidOut && it.width == ball.width && it.height == ball.height }
             ?.getLocationOnScreen(location)
         val (x, y) = location
-        val preferredWidthDp = if (panel.inConversation) 328 else if (panel.showingNoticeOnly) 304 else 220
-        val minWidthDp = if (panel.inConversation) 256 else if (panel.showingNoticeOnly) 220 else 172
+        val preferredWidthDp = when {
+            panel.inConversation -> 328
+            panel.showingPendingOnly -> 360
+            panel.showingNoticeOnly -> 304
+            else -> 220
+        }
+        val minWidthDp = when {
+            panel.inConversation -> 256
+            panel.showingPendingOnly -> 240
+            panel.showingNoticeOnly -> 220
+            else -> 172
+        }
         val slot = OverlayPanelPlacement.choose(
             OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
             OverlayPanelPlacement.Box(x, y, x + ball.width, y + ball.height),
             dp(preferredWidthDp), dp(minWidthDp), dp(10),
         ) ?: return false
-        panel.limitHeight(minOf(slot.height, dp(if (panel.inConversation) 384 else 316)))
+        val heightLimit = when {
+            panel.inConversation -> 384
+            panel.showingPendingOnly -> 360
+            else -> 316
+        }
+        panel.limitHeight(minOf(slot.height, dp(heightLimit)))
         panel.measure(View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(slot.height, View.MeasureSpec.AT_MOST))
         params.x = slot.x
