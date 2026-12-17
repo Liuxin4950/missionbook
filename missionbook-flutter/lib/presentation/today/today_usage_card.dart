@@ -4,6 +4,7 @@ import '../../application/usage/app_usage_service.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/app_usage.dart';
+import '../widgets/app_common_widgets.dart';
 import '../widgets/usage_chart.dart';
 import 'schedule_section.dart' show todaySectionInset;
 
@@ -95,16 +96,16 @@ class _TodayUsageCardState extends State<TodayUsageCard>
                       ),
                     ),
                     if (widget.onOpen != null)
-                      TextButton(
+                      AppInteractiveSurface(
                         key: const Key('today-usage-open'),
-                        onPressed: widget.onOpen,
-                        style: TextButton.styleFrom(
-                          textStyle: theme.textTheme.labelSmall,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppMetrics.spaceSm,
+                        onTap: widget.onOpen!,
+                        minHeight: 32,
+                        child: Text(
+                          '详情',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
                           ),
                         ),
-                        child: const Text('详情'),
                       ),
                   ],
                 ),

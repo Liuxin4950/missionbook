@@ -7,6 +7,7 @@ import '../../core/theme/app_tokens.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../missions/shared/mission_display_widgets.dart';
 import '../widgets/app_chrome.dart';
+import '../widgets/app_common_widgets.dart';
 import 'empty_schedule.dart';
 import 'today_display.dart' as display;
 
@@ -169,16 +170,16 @@ class _ScheduleSectionState extends VisibleClockState<ScheduleSection> {
                     ),
                   ),
                   if (!widget.fullList && widget.items.isNotEmpty)
-                    TextButton(
+                    AppInteractiveSurface(
                       key: const Key('today-all-missions'),
-                      onPressed: widget.onOpenAll,
-                      style: TextButton.styleFrom(
-                        textStyle: theme.textTheme.labelSmall,
-                        padding: EdgeInsets.zero,
-                        minimumSize: const Size(0, AppMetrics.touchTargetMin),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onTap: widget.onOpenAll,
+                      minHeight: 32,
+                      child: Text(
+                        '查看全部 ›',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
                       ),
-                      child: const Text('查看全部 ›'),
                     ),
                 ],
               ),

@@ -70,19 +70,26 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
                         child: Text('自选时间', style: theme.textTheme.labelLarge),
                       ),
                     ),
-                    TextButton.icon(
-                      onPressed: widget.onCreate,
-                      style: TextButton.styleFrom(
-                        textStyle: theme.textTheme.labelSmall,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceSm,
-                        ),
+                    AppInteractiveSurface(
+                      onTap: widget.onCreate,
+                      minHeight: 32,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.add_rounded,
+                            size: AppMetrics.iconSm,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: AppMetrics.spaceSm),
+                          Text(
+                            '添加自选任务',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ],
                       ),
-                      icon: const Icon(
-                        Icons.add_rounded,
-                        size: AppMetrics.iconSm,
-                      ),
-                      label: const Text('添加自选任务'),
                     ),
                   ],
                 ),
