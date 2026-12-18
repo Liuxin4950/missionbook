@@ -12,6 +12,7 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
 import '../local/app_database.dart';
+import '../local/assistant_device_state.dart';
 import 'drift_mappers.dart';
 import '../../domain/entities/record_entities.dart';
 import '../../domain/rules/execution_event_rules.dart';

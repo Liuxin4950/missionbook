@@ -56,6 +56,7 @@ class FileAppUsageRepository implements AppUsageRepository {
     void addApp(String pkg, String label, int from, int to) {
       if (pkg.isEmpty ||
           excludedUsagePackages.contains(pkg) ||
+          query.excludedPackages.contains(pkg) ||
           (query.packageName != null && query.packageName != pkg)) {
         return;
       }
@@ -75,7 +76,7 @@ class FileAppUsageRepository implements AppUsageRepository {
       if (e > s) screens.add(_Interval(s, e));
     }
 
-    for (final file in await _files(directory, query.start, query.end)) {
+    for (final file in await _files(directory, query.start.toLocal(), query.end.toLocal())) {
       try {
         for (final line in await file.readAsLines()) {
           if (line.trim().isEmpty) continue;
@@ -163,7 +164,8 @@ class FileAppUsageRepository implements AppUsageRepository {
       if (total == 0) continue;
       appTotalMs += total;
       if (rankApps) totals[key] = total;
-      for (final interval in _coalesce(sessions, gapMs: 60000)) {
+      final displayed = query.exactSegments ? _merge(sessions) : _coalesce(sessions, gapMs: 60000);
+      for (final interval in displayed) {
         items.add(
           AppUsageItem(
             key: key,
@@ -185,7 +187,8 @@ class FileAppUsageRepository implements AppUsageRepository {
     var elapsedSeconds = 0;
     var offMs = 0;
     var screenTotalMs = 0;
-    var day = DateTime(query.start.year, query.start.month, query.start.day);
+    final localStart = query.start.toLocal();
+    var day = DateTime(localStart.year, localStart.month, localStart.day);
     while (day.isBefore(query.end)) {
       final next = DateTime(day.year, day.month, day.day + 1);
       final elapsed = math.max(
@@ -257,14 +260,14 @@ class FileAppUsageRepository implements AppUsageRepository {
           .map((value) => value ~/ 1000)
           .toList(growable: false),
       elapsedSeconds: elapsedSeconds,
-      items: sessions ? items.take(query.limit).toList() : items,
+      items: sessions && !query.exactSegments ? items.take(query.limit).toList() : items,
       days: query.groupBy == 'day' ? days : const [],
       ranking: query.includeRanking
           ? ranking.take(query.limit).toList()
           : const [],
       current: _current(state, query, now),
       truncated: sessions
-          ? items.length > query.limit
+          ? !query.exactSegments && items.length > query.limit
           : ranking.length > query.limit,
       hasData: appTotalMs > 0 || screenTotalMs > 0,
       partial: screenCoverage != AppUsageScreenCoverage.full,

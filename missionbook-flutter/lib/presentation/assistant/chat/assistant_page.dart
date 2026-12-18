@@ -35,7 +35,6 @@ import '../../widgets/detail_pane.dart';
 import '../../missions/shared/mission_display_widgets.dart';
 import '../../../application/assistant/assistant_ports.dart';
 import '../shared/assistant_display_widgets.dart';
-import '../../../application/assistant/pending_request_service.dart';
 import '../shared/pending_request_center.dart';
 import '../../../domain/entities/pending_request.dart';
 import '../shared/assistant_session_list.dart';
@@ -604,12 +603,14 @@ class _AssistantPageState extends State<AssistantPage> {
               onNewSession: controller.isBusy ? null : _newSession,
             ),
           ),
-        _ProactiveInboxBanner(controller: controller, padding: padding),
+        if (AssistantScope.maybeOf(context)?.pendingRequests == null)
+          _ProactiveInboxBanner(controller: controller, padding: padding),
         if (AssistantScope.maybeOf(context)?.pendingRequests != null)
           Padding(
             padding: EdgeInsets.symmetric(horizontal: padding),
             child: PendingRequestStrip(
               service: AssistantScope.of(context).pendingRequests!,
+              matches: controller.matchesConversation,
               onOpen: () => _openPendingCenter(context),
               onAct: (request, spec) =>
                   _actPendingRequest(context, request, spec),
@@ -1667,45 +1668,26 @@ class _AssistantPageState extends State<AssistantPage> {
       await _openPendingTarget(context, request);
       return;
     }
-    try {
-      final result = await service.act(
-        request.id,
-        request.version,
-        spec.action,
-        actionId: spec.identity,
-        input: spec.optionId == null ? null : {'optionId': spec.optionId},
-      );
-      if (!context.mounted) {
-        return;
-      }
-      if (result.status == PendingRequestActionResultStatus.opened) {
-        await _openPendingTarget(context, request);
-        return;
-      }
-      final message = result.message;
-      if (message != null && message.isNotEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
-      }
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(userErrorMessage(error, fallback: '待处理操作未完成，请重试')),
-        ),
-      );
-    }
+    await submitPendingRequest(
+      context,
+      service,
+      request,
+      spec,
+      () => unawaited(_openPendingTarget(context, request)),
+    );
   }
 
+  /// 会话内摘要条只优先展示与当前会话/任务相关的请求；其余仍在待处理中心可见。
   /// 统一打开请求目标：审查操作、开发问题或系统能力设置。
   Future<void> _openPendingTarget(
     BuildContext context,
     PendingRequestSummary request,
   ) async {
     final target = request.target;
+    if (target?.inboxId case final inboxId? when inboxId.isNotEmpty) {
+      await openProactiveInboxUi(context, inboxId);
+      return;
+    }
     if (request.kind == PendingRequestKind.capability) {
       await AssistantScope.maybeOf(
         context,
@@ -1726,6 +1708,17 @@ class _AssistantPageState extends State<AssistantPage> {
         await _development.openSession(sessionId);
       }
       if (mounted) setState(() => _developmentModeSelected = true);
+      if (!context.mounted) return;
+      await showAssistantConversation(context);
+      return;
+    }
+    if (request.source == PendingRequestSource.supervision &&
+        target?.missionId != null &&
+        target!.missionId!.isNotEmpty) {
+      final controller = AssistantScope.maybeOf(context)?.controller;
+      if (controller != null) {
+        await controller.openMissionReference(target.missionId!);
+      }
       if (!context.mounted) return;
       await showAssistantConversation(context);
       return;

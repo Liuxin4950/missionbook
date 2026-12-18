@@ -4,30 +4,6 @@ import '../../domain/entities/mission_entities.dart';
 import '../../domain/notifications/notification_models.dart';
 import '../../domain/rules/execution_event_rules.dart';
 
-/// 主动助手系统通知端口：平台实现只负责呈现与撤销，不含投递策略。
-abstract interface class ProactiveNotificationPort {
-  bool get supported;
-
-  Future<void> show(ProactiveNotification notice);
-
-  Future<void> cancel(String inboxId);
-}
-
-/// Web 或不支持系统通知的平台：如实上报不支持并全部 no-op。
-class UnsupportedProactiveNotificationPort
-    implements ProactiveNotificationPort {
-  const UnsupportedProactiveNotificationPort();
-
-  @override
-  bool get supported => false;
-
-  @override
-  Future<void> show(ProactiveNotification notice) async {}
-
-  @override
-  Future<void> cancel(String inboxId) async {}
-}
-
 /// 通知插件初始化/重试的最长等待。
 ///
 /// 平台通道可能永不返回（插件挂起、通道无响应）；恢复与退出都等待这些

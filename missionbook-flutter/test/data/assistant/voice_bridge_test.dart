@@ -377,17 +377,19 @@ void main() {
     bridge = AssistantWorkspaceBridge(assistant)..install();
     await pumpEventQueue();
 
-    final ticket = await dispatch('beginCapture', {});
-    expect(ticket, isA<String>());
+    final started = await dispatchMap('beginCapture', {});
+    final ticket = started['ticket'] as String;
+    expect(started['draftKey'], assistant.draftKey);
+    expect(started['remaining'], 12);
     final png = base64Decode(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
     );
     expect(
-      await dispatch('capture', {
+      await dispatch('deliverCapture', {
         'ticket': ticket,
-        'bytes': Uint8List.fromList(png),
+        'images': [Uint8List.fromList(png)],
       }),
-      isTrue,
+      {'ok': true, 'added': 1},
     );
     await pumpEventQueue();
     // 悬浮球附件状态按 140ms 去抖推送，截图完成后需等这次推送落地。

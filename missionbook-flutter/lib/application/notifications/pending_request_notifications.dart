@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -7,196 +6,401 @@ import '../../domain/entities/pending_request.dart';
 import '../../domain/notifications/notification_models.dart';
 import '../assistant/pending_request_service.dart';
 import 'notification_ports.dart';
+import 'proactive_notifications.dart';
 
-/// 把统一待处理请求里需要用户处理的审批与问题投影为系统通知。
-///
-/// 只订阅 [PendingRequestService] 的变化：满足条件的 pending 请求发布通知，
-/// 请求消失或进入终态时撤销；payload 只带请求身份与动作，正文留在应用内。
+enum OverlayPresentation { shown, deferred, unavailable }
+
+/// 同一请求的会话、应用内气泡、悬浮窗和系统通知共用投递记录。
 class PendingRequestNotifier {
-  PendingRequestNotifier(this.service, this.port);
+  PendingRequestNotifier(
+    this.service,
+    this.port, {
+    this.policy,
+    this.presentOverlay,
+    this.clearOverlay,
+    this.loadDelivery,
+    this.saveDelivery,
+    this.onOpen,
+    this.prepare,
+    this.canInterrupt,
+    this.assistantName,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final PendingRequestService service;
   final PendingRequestNotificationPort port;
+  final ProactiveDeliveryPolicy? policy;
+  final Future<OverlayPresentation> Function(PendingRequestSummary)?
+  presentOverlay;
+  final Future<void> Function()? clearOverlay;
+  final Future<Map<String, Object?>> Function()? loadDelivery;
+  final Future<void> Function(Map<String, Object?>)? saveDelivery;
+  final Future<void> Function(String)? onOpen;
+  final Future<void> Function()? prepare;
+  final bool Function()? canInterrupt;
+  final String Function()? assistantName;
+  final DateTime Function() _clock;
 
-  static const _notifiableKinds = {
-    PendingRequestKind.operationApproval,
-    PendingRequestKind.planReview,
-    PendingRequestKind.question,
-    PendingRequestKind.dshApproval,
-    PendingRequestKind.dshQuestion,
-  };
-
-  /// 已展示通知的请求 id → 版本，用于同 id 覆盖与消失撤销判断。
-  final Map<String, String> _shown = <String, String>{};
-
+  final bubble = ValueNotifier<PendingRequestSummary?>(null);
+  final _delivered = <String, ({String version, int at, bool system})>{};
+  ({String id, String version})? _overlay;
+  // 启动时先按前台处理，等应用生命周期明确切换到后台后再走系统通知。
+  bool _foreground = true;
+  bool _surfaceReady = false;
   bool _started = false;
   bool _closed = false;
-  bool _draining = false;
-  bool _drainAgain = false;
+  bool _again = false;
+  Future<void>? _draining;
+  Timer? _retry;
+  StreamSubscription<void>? _preferences;
+  bool Function(PendingRequestSummary)? _matchesConversation;
 
   Future<void> start() async {
     if (_started || _closed) return;
+    try {
+      final saved = await loadDelivery?.call() ?? const {};
+      if (_closed) return;
+      for (final entry in saved.entries) {
+        final values = entry.value;
+        if (values is! Map) continue;
+        if (values['version'] case final String version) {
+          if (values['at'] case final int at) {
+            _delivered[entry.key] = (
+              version: version,
+              at: at,
+              system: values['system'] == true,
+            );
+          }
+        }
+      }
+    } catch (_) {
+      debugPrint('助手通知记录读取失败');
+    }
+    if (_closed) return;
     _started = true;
-    service.addListener(_onChanged);
+    service.addListener(refresh);
+    _preferences = policy?.preferences.changes.listen((_) => refresh());
     await _drain();
   }
 
-  void dispose() {
+  void setForeground(bool value) {
+    if (_foreground == value) return;
+    _foreground = value;
+    refresh();
+  }
+
+  void setSurfaceReady(bool value) {
+    if (_surfaceReady == value) return;
+    _surfaceReady = value;
+    refresh();
+  }
+
+  void setConversation(bool Function(PendingRequestSummary)? matches) {
+    _matchesConversation = matches;
+    refresh();
+  }
+
+  void dismissBubble() {
+    bubble.value = null;
+    refresh();
+  }
+
+  /// 用户在悬浮气泡上收起或打开完整页面：释放展示占位但不重复打扰同一版本。
+  void overlayDismissed(String id, String version) {
+    if (_overlay?.id == id && _overlay?.version == version) {
+      _overlay = null;
+      refresh();
+    }
+  }
+
+  void refresh() => unawaited(_drain());
+
+  Future<void> dispose() async {
     _closed = true;
-    service.removeListener(_onChanged);
+    _retry?.cancel();
+    service.removeListener(refresh);
+    await _preferences?.cancel();
+    await _draining;
+    await clearOverlay?.call();
+    bubble.dispose();
   }
 
-  void _onChanged() => unawaited(_drain());
-
-  Future<void> _drain() async {
-    if (_closed || !_started) return;
-    if (_draining) {
-      _drainAgain = true;
-      return;
-    }
-    _draining = true;
-    try {
-      do {
-        _drainAgain = false;
-        await _drainOnce();
-      } while (_drainAgain && !_closed);
-    } on Object catch (error) {
-      debugPrint('待处理请求通知投递失败：$error');
-    } finally {
-      _draining = false;
-    }
+  Future<void> _drain() {
+    if (_closed || !_started) return Future.value();
+    _again = true;
+    return _draining ??= Future<void>.microtask(_run).whenComplete(() {
+      _draining = null;
+      if (_again && !_closed) refresh();
+    });
   }
 
-  Future<void> _drainOnce() async {
-    final targets = [
-      for (final request in service.requests)
-        if (_isNotifiable(request)) request,
-    ];
-    final byId = {for (final request in targets) request.header.id: request};
-
-    for (final id in _shown.keys.toList()) {
-      final current = byId[id];
-      if (current != null && current.header.version == _shown[id]) continue;
+  Future<void> _run() async {
+    do {
+      _again = false;
       try {
-        await port.cancel(id);
-      } on Object catch (error) {
-        debugPrint('撤销待处理请求通知失败：$error');
+        await _route();
+      } on Object {
+        debugPrint('助手通知投递失败');
+        _tryLater();
       }
-      _shown.remove(id);
+    } while (_again && !_closed);
+  }
+
+  bool _presentable(PendingRequest request, int now) {
+    final header = request.header;
+    return header.status == PendingRequestStatus.pending &&
+        (header.expiresAt == null || header.expiresAt! > now) &&
+        header.kind != PendingRequestKind.capability &&
+        header.kind != PendingRequestKind.recovery;
+  }
+
+  Future<void> _route() async {
+    final now = _clock().millisecondsSinceEpoch;
+    final requests = service.requests;
+    final targets = requests.where((item) => _presentable(item, now)).toList();
+    // 正在提交的请求仍占用原展示位置。失败后用户可以直接重试。
+    final live = {
+      for (final item in [
+        ...targets,
+        ...requests.where(
+          (item) => item.header.status == PendingRequestStatus.submitting,
+        ),
+      ])
+        item.header.id: item.header.version,
+    };
+    var changed = false;
+
+    for (final entry in _delivered.entries.toList()) {
+      final stillVisible = live[entry.key] == entry.value.version;
+      if (entry.value.system && (!stillVisible || _foreground)) {
+        await port.cancel(entry.key);
+        _delivered[entry.key] = (
+          version: entry.value.version,
+          at: entry.value.at,
+          system: false,
+        );
+        changed = true;
+      }
+      // 保留仍在对账的键，启动期间来源尚未就绪时也避免重弹。
+      if (!stillVisible &&
+          now - entry.value.at > const Duration(days: 30).inMilliseconds) {
+        _delivered.remove(entry.key);
+        changed = true;
+      }
+    }
+    if (changed) await _persist();
+    if (_closed) return;
+
+    if (_overlay case final overlay?
+        when _foreground || live[overlay.id] != overlay.version) {
+      _overlay = null;
+      await clearOverlay?.call();
+    }
+    if (bubble.value case final current?
+        when !_foreground ||
+            !_surfaceReady ||
+            live[current.id] != current.version ||
+            (_matchesConversation?.call(current) ?? false)) {
+      bubble.value = null;
     }
 
-    if (!port.supported) return;
-
-    final title = '有 ${targets.length} 项待处理';
-    for (final request in targets) {
+    for (final item in targets) {
       if (_closed) return;
-      final header = request.header;
-      if (_shown[header.id] == header.version) continue;
-      try {
-        await port.show(_notificationFor(header, title));
-        _shown[header.id] = header.version;
-      } on Object catch (error) {
-        debugPrint('显示待处理请求通知失败：$error');
+      final summary = item.header.toSummary();
+      if (_delivered[summary.id]?.version == summary.version) continue;
+      if (_foreground && (_matchesConversation?.call(summary) ?? false)) {
+        await _remember(summary, system: false);
+        continue;
       }
+      if (canInterrupt?.call() == false) {
+        _tryLater();
+        return;
+      }
+      final prefs = policy?.preferences.value;
+      final proactive = item.content is ProactivePendingContent
+          ? (item.content as ProactivePendingContent).item
+          : null;
+      final interruptsQuietly =
+          proactive != null ||
+          summary.source == PendingRequestSource.supervision;
+      if (interruptsQuietly && (prefs?.isQuietAt(_clock()) ?? false)) {
+        continue;
+      }
+      if (_foreground) {
+        if (!_surfaceReady) return;
+        if (bubble.value != null) return;
+        if (!isLive(summary)) continue;
+        bubble.value = summary;
+        await _remember(summary, system: false);
+        return;
+      }
+      if (_overlay != null) return;
+      if (proactive != null && policy != null) {
+        if (await policy!.decide(
+              proactive,
+              appForeground: false,
+              allowSystem: true,
+            ) !=
+            ProactiveDeliveryDecision.systemNotification) {
+          continue;
+        }
+      }
+      if (_closed || _foreground || !isLive(summary)) continue;
+      final overlay =
+          await presentOverlay?.call(summary) ??
+          OverlayPresentation.unavailable;
+      if (overlay == OverlayPresentation.shown) {
+        _overlay = (id: summary.id, version: summary.version);
+        await _remember(summary, system: false);
+        if (proactive != null) await policy?.confirmDelivered(proactive);
+        return;
+      }
+      if (overlay == OverlayPresentation.deferred) {
+        _tryLater();
+        return;
+      }
+      if (_closed ||
+          _foreground ||
+          !isLive(summary) ||
+          !port.supported ||
+          prefs?.systemNotificationsEnabled == false) {
+        continue;
+      }
+      try {
+        await port.show(notificationFor(summary));
+      } on StateError {
+        // 渠道未授权。请求仍可从应用内打开。
+        continue;
+      }
+      await _remember(summary, system: true);
+      if (proactive != null) await policy?.confirmDelivered(proactive);
     }
   }
 
-  bool _isNotifiable(PendingRequest request) =>
-      request.header.status == PendingRequestStatus.pending &&
-      _notifiableKinds.contains(request.header.kind);
+  bool isLive(PendingRequestSummary summary) {
+    final current = service.find(summary.id);
+    return current != null &&
+        current.header.version == summary.version &&
+        _presentable(current, _clock().millisecondsSinceEpoch);
+  }
 
-  PendingRequestNotification _notificationFor(
-    PendingRequestHeader header,
-    String title,
-  ) {
-    final actions = <PendingRequestNotificationAction>[
-      PendingRequestNotificationAction(
-        actionId:
-            '${header.id}|${header.version}|${PendingRequestAction.openReview.name}',
-        label: '打开审查/回答',
-      ),
-      for (final spec in header.actions)
-        if (spec.fromNotification &&
-            (spec.action == PendingRequestAction.approve ||
-                spec.action == PendingRequestAction.reject))
-          PendingRequestNotificationAction(
-            actionId: '${header.id}|${header.version}|${spec.action.name}',
-            label: spec.label,
-          ),
-    ];
+  void _tryLater() {
+    if (_retry?.isActive == true || _closed) return;
+    _retry = Timer(const Duration(seconds: 10), refresh);
+  }
+
+  Future<void> _remember(
+    PendingRequestSummary summary, {
+    required bool system,
+  }) async {
+    _delivered[summary.id] = (
+      version: summary.version,
+      at: _clock().millisecondsSinceEpoch,
+      system: system,
+    );
+    await _persist();
+  }
+
+  Future<void> _persist() async {
+    if (saveDelivery == null) return;
+    await saveDelivery!({
+      for (final entry in _delivered.entries)
+        entry.key: {
+          'version': entry.value.version,
+          'at': entry.value.at,
+          'system': entry.value.system,
+        },
+    });
+  }
+
+  PendingRequestNotification notificationFor(PendingRequestSummary summary) {
+    final allowed = summary.actions.where(
+      (spec) => spec.enabled && !spec.requiresUi && spec.fromNotification,
+    );
+    final freeText = allowed.where((spec) => spec.takesText).firstOrNull;
+    final rawName = assistantName?.call().trim() ?? '';
+    final name = rawName.isEmpty ? '书祺' : rawName;
     return PendingRequestNotification(
-      requestId: header.id,
-      requestVersion: header.version,
-      title: title,
-      body: _truncate(header.summary, 80),
-      actions: actions,
+      requestId: summary.id,
+      requestVersion: summary.version,
+      title: summary.source == PendingRequestSource.supervision
+          ? '$name · 执行提醒'
+          : '$name · 待处理',
+      body: String.fromCharCodes(summary.summary.runes.take(240)),
+      assistantName: name,
+      actions: [
+        for (final spec in [
+          ...allowed
+              .where((spec) => !spec.takesText)
+              .take(freeText == null ? 3 : 2),
+          ?freeText,
+        ])
+          PendingRequestNotificationAction(
+            actionId: '${summary.id}|${summary.version}|${spec.identity}',
+            label: spec.label,
+            takesText: spec.takesText,
+          ),
+      ],
     );
   }
 
-  String _truncate(String value, int max) {
-    final runes = value.runes;
-    return runes.length <= max ? value : String.fromCharCodes(runes.take(max));
-  }
-
-  /// 处理通知点击：兼容 JSON payload（点正文，默认打开审查）与
-  /// `requestId|version|action.name` 形式的按钮 actionId；失败/过期不抛错。
-  Future<PendingRequestActionResult?> handleResponse(String? payload) async {
-    if (_closed) return null;
-    final parsed = _parse(payload);
-    if (parsed == null) return null;
-    final action =
-        PendingRequestAction.values.asNameMap()[parsed.action] ??
-        PendingRequestAction.openReview;
+  Future<PendingRequestActionResult?> handleResponse(
+    String? payload, {
+    String? text,
+  }) async {
+    if (_closed || payload == null || payload.isEmpty) return null;
+    await service.start();
     try {
-      return await service.act(parsed.requestId, parsed.requestVersion, action);
-    } on Object catch (error) {
-      // service.act 对过期/未知请求返回 stale；此处只兜底不阻断通知回调。
-      debugPrint('处理待处理请求通知动作失败：$error');
-      return PendingRequestActionResult(
-        PendingRequestActionResultStatus.retryable,
-        message: '$error',
+      await prepare?.call();
+    } catch (_) {
+      // 来源尚未就绪时仍按现有请求判断有效性。
+    }
+    await service.refresh();
+    final notice = PendingRequestNotification.fromPayload(payload);
+    final parts = notice == null ? payload.split('|') : const <String>[];
+    if (notice == null && parts.length != 3) return null;
+    final id = notice?.requestId ?? parts[0];
+    final version = notice?.requestVersion ?? parts[1];
+    final action = notice == null ? parts[2] : 'openReview';
+    if (action == 'openReview') {
+      final open = onOpen;
+      if (open != null) {
+        await open(id);
+      } else {
+        return service.act(id, version, PendingRequestAction.openReview);
+      }
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.opened,
       );
     }
-  }
-
-  ({String requestId, String requestVersion, String action})? _parse(
-    String? raw,
-  ) {
-    if (raw == null || raw.isEmpty) return null;
-    final trimmed = raw.trim();
-    if (trimmed.startsWith('{')) {
-      try {
-        final decoded = jsonDecode(trimmed);
-        if (decoded is! Map<String, dynamic>) return null;
-        final requestId = decoded['pendingRequestId'];
-        final requestVersion = decoded['pendingRequestVersion'];
-        final action = decoded['pendingRequestAction'];
-        if (requestId is! String || requestId.isEmpty) return null;
-        if (requestVersion is! String || requestVersion.isEmpty) return null;
-        return (
-          requestId: requestId,
-          requestVersion: requestVersion,
-          action: action is String && action.isNotEmpty ? action : 'openReview',
-        );
-      } on Object {
-        return null;
-      }
+    await service.restoreQuestion(id, version);
+    final request = service.find(id);
+    final spec = request?.header.actions
+        .where(
+          (item) =>
+              item.identity == action &&
+              item.fromNotification &&
+              item.enabled &&
+              !item.requiresUi,
+        )
+        .firstOrNull;
+    if (request?.header.version != version || spec == null) {
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.stale,
+      );
     }
-    // 按钮 actionId：requestId|version|action.name；requestId/version 不含 '|'。
-    final last = trimmed.lastIndexOf('|');
-    if (last <= 0) return null;
-    final prev = trimmed.lastIndexOf('|', last - 1);
-    if (prev <= 0) return null;
-    final requestId = trimmed.substring(0, prev);
-    final requestVersion = trimmed.substring(prev + 1, last);
-    final action = trimmed.substring(last + 1);
-    if (requestId.isEmpty || requestVersion.isEmpty || action.isEmpty) {
-      return null;
+    if (spec.takesText && (text == null || text.trim().isEmpty)) {
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.retryable,
+        message: '请输入补充情况',
+      );
     }
-    return (
-      requestId: requestId,
-      requestVersion: requestVersion,
-      action: action,
+    return service.act(
+      id,
+      version,
+      spec.action,
+      actionId: spec.identity,
+      input: spec.takesText ? {'text': text} : null,
     );
   }
 }

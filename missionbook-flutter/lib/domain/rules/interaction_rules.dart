@@ -566,6 +566,7 @@ InteractionRequest proactiveInteractionRequest(
     kind: kind,
     question: question,
     options: List.unmodifiable(options),
+    allowFreeText: !autoApplied,
     proposal: proposal,
     scheduleLink: item.missionId.trim().isEmpty
         ? null

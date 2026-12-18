@@ -53,6 +53,8 @@ class ObservationController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void invalidate() => notifyListeners();
+
   Future<void> refresh() async {
     try {
       final value = await _device.invokeMapMethod<String, Object?>(

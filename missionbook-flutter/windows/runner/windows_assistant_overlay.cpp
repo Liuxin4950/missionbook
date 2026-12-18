@@ -20,6 +20,7 @@
 
 #include "utils.h"
 #include "windows_screen_capture.h"
+#include "windows_usage_monitor.h"
 
 namespace {
 using Value = flutter::EncodableValue;
@@ -49,8 +50,6 @@ constexpr int kChatPanelMaxWidthDp = 368;
 constexpr int kChatPanelMaxHeightDp = 478;
 constexpr int kChatPanelMinWidthDp = 280;
 constexpr int kChatPanelMinHeightDp = 230;
-constexpr int kNoticeMaxWidthDp = 304;
-constexpr int kNoticeMaxHeightDp = 196;
 constexpr int kPendingMaxWidthDp = 360;
 constexpr int kPendingMaxHeightDp = 360;
 constexpr int kDockHandleWidthDp = 4;
@@ -131,22 +130,6 @@ bool SavePreference(const wchar_t* name, bool enabled) {
       reinterpret_cast<const BYTE*>(&value), sizeof(value));
   RegCloseKey(key);
   return status == ERROR_SUCCESS;
-}
-
-std::string ProcessLabel(DWORD pid) {
-  const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!process) return {};
-  wchar_t image[MAX_PATH * 4]{};
-  DWORD length = static_cast<DWORD>(std::size(image));
-  const bool ok = QueryFullProcessImageNameW(process, 0, image, &length);
-  CloseHandle(process);
-  if (!ok) return {};
-  std::wstring path(image, length);
-  path = path.substr(path.find_last_of(L"\\/") + 1);
-  if (path.size() > 4 && _wcsicmp(path.c_str() + path.size() - 4, L".exe") == 0) {
-    path.resize(path.size() - 4);
-  }
-  return Utf8FromUtf16(path.c_str());
 }
 
 int Width(RECT rect) { return rect.right - rect.left; }
@@ -331,7 +314,7 @@ class WindowsAssistantOverlay::Host {
     Trace("WorkspaceEvent " + method);
     if (method == "ready" && args) {
       if (!(generation_ == *args)) {
-        known_pending_keys_.clear();
+        presented_id_.clear();
         pending_active_ = false;
         assistant_chat_visible_ = false;
         pending_count_ = 0;
@@ -361,7 +344,7 @@ class WindowsAssistantOverlay::Host {
       assistant_chat_visible_ = false;
       pending_count_ = 0;
       pending_summary_ = Value();
-      known_pending_keys_.clear();
+      presented_id_.clear();
       ClearVoiceState();
       ResetClient();
       Layout();
@@ -383,58 +366,46 @@ class WindowsAssistantOverlay::Host {
         pending_count_ = count
             ? static_cast<int>(count->TryGetLongValue().value_or(0))
             : 0;
-        std::set<std::string> live_keys;
-        std::set<std::string> waiting_keys;
-        const auto* raw_requests = Field(args, "pendingRequests");
-        const auto* requests = raw_requests ? std::get_if<List>(raw_requests) : nullptr;
-        if (requests) {
-          for (const auto& request : *requests) {
-            const auto id = Text(&request, "id");
-            const auto version = Text(&request, "version");
-            const auto status = Text(&request, "status");
-            if (id.empty() || version.empty()) continue;
-            if (status == "pending" || status == "submitting" || status == "executing") {
-              live_keys.insert(id + "|" + version);
-            }
-            if (status == "pending") waiting_keys.insert(id + "|" + version);
-          }
-        }
-        for (auto it = known_pending_keys_.begin(); it != known_pending_keys_.end();) {
-          if (live_keys.find(*it) == live_keys.end()) it = known_pending_keys_.erase(it);
-          else ++it;
-        }
-        const bool has_new_request = std::any_of(
-            waiting_keys.begin(), waiting_keys.end(), [this](const auto& key) {
-              return known_pending_keys_.find(key) == known_pending_keys_.end();
-            });
-        const bool has_live_request = !live_keys.empty();
-        if (!has_live_request) {
-          pending_active_ = false;
-          if (mode_ == "pending") mode_ = "closed";
-        } else if (mode_ == "chat" || assistant_chat_visible_) {
-          // 待处理卡片已在会话内可见，不要再盖住当前聊天。
-          known_pending_keys_.insert(waiting_keys.begin(), waiting_keys.end());
-          if (assistant_chat_visible_ && mode_ == "pending") {
-            pending_active_ = false;
-            mode_ = "closed";
-          }
-        } else if (has_new_request && !notice_active_ && enabled_ && !capturing_) {
-          MaybeShowPending();
+        if (pending_count_ == 0 && mode_ == "pending" && presented_id_.empty()) {
+          Mode("closed");
         }
         if (client_ready_) Publish("pendingSummary", *args);
         Layout();
       }
-    } else if (method == "proactiveNotice" && args) {
-      const auto* gen = Field(args, "generation");
-      if (gen && *gen == generation_) {
-        if (Flag(args, "clear")) {
-          ClearNotice();
-        } else if (enabled_ && !capturing_) {
-          notice_active_ = true;
-          Publish("notice", *args);
-          Layout();
+    } else if (method == "presentPendingRequest" && args) {
+      // Windows 通过 pendingSummary 的待处理卡片承载请求；返回实际展示回执。
+      const auto* request = Field(args, "request");
+      const auto id = request ? Text(request, "id") : std::string();
+      const auto version = request ? Text(request, "version") : std::string();
+      bool listed = false;
+      if (!id.empty() && !version.empty() && !pending_summary_.IsNull()) {
+        const auto* raw = Field(&pending_summary_, "pendingRequests");
+        const auto* requests = raw ? std::get_if<List>(raw) : nullptr;
+        if (requests) {
+          for (const auto& item : *requests) {
+            if (Text(&item, "id") == id && Text(&item, "version") == version &&
+                Text(&item, "status") == "pending") {
+              listed = true;
+              break;
+            }
+          }
         }
       }
+      const auto* generation = Field(args, "generation");
+      if (!generation || !(*generation == generation_) || !enabled_) {
+        result->Success(Value("unavailable"));
+      } else if (!listed || !client_ready_ || capturing_ || assistant_chat_visible_ ||
+                 mode_ == "chat" || mode_ == "tools" || mode_ == "more" || dock_ != 0) {
+        result->Success(Value("deferred"));
+      } else {
+        presented_id_ = id;
+        presented_version_ = version;
+        Mode("pending");
+        result->Success(Value("shown"));
+      }
+      return;
+    } else if (method == "clearPresentedRequest") {
+      if (mode_ == "pending") Mode("closed");
     } else if (method == "error" && args) {
       Publish("error", *args);
     } else if (method == "currentUse") {
@@ -559,16 +530,9 @@ class WindowsAssistantOverlay::Host {
       Invoke(name.c_str(), *fields,
           [this, reply, name](const Value* value) {
             if (name == "openPendingRequest") {
-              pending_active_ = false;
-              if (mode_ == "pending") mode_ = "closed";
-              Layout();
+              Mode("closed");
               BringMainToFront();
             }
-            if (name == "openNotice" || name == "dismissNotice" ||
-                name == "returnToTask" || name == "helpStuck" ||
-                name == "applyProactivePlan" || name == "undoProactivePlan" ||
-                name == "replyProactive" || name == "openProactive" ||
-                name == "dismissProactive") ClearNotice();
             if (value) reply->Success(*value);
             else reply->Success();
           },
@@ -595,6 +559,11 @@ class WindowsAssistantOverlay::Host {
   }
 
   void Mode(const std::string& next, bool focus = false) {
+    if (next != "pending" && !presented_id_.empty()) {
+      Invoke("presentedRequestClosed", {{Value("id"), Value(presented_id_)},
+          {Value("version"), Value(presented_version_)}});
+      presented_id_.clear();
+    }
     const bool leaving_chat = mode_ == "chat" && next != "chat";
     const bool entering_chat = mode_ != "chat" && next == "chat";
     mode_ = next;
@@ -719,21 +688,35 @@ class WindowsAssistantOverlay::Host {
       Publish("error", Value(error));
     };
     Invoke("beginCapture", {}, [this, monitor, valid, fail](const Value* value) {
-      const auto* ticket = value ? std::get_if<std::string>(value) : nullptr;
-      if (!ticket) return fail("无法开始截图");
+      const auto ticket = Text(value, "ticket");
+      if (ticket.empty()) return fail("无法开始截图");
+      const auto cancel = [this, ticket]() {
+        Invoke("cancelCapture", {{Value("ticket"), Value(ticket)}});
+      };
       if (!valid() || !enabled_) {
-        Invoke("capture", {{Value("ticket"), Value(*ticket)}});
+        cancel();
         return;
+      }
+      const auto* remaining = Field(value, "remaining");
+      if (remaining && remaining->TryGetLongValue().value_or(0) <= 0) {
+        cancel();
+        return fail("每条消息最多添加 12 个附件");
       }
       Hide();
       ReportVoiceFeedback();
-      capture_.Start(monitor, previous_, [this, valid, fail, ticket = *ticket](auto outcome) {
+      capture_.Start(monitor, previous_, [this, valid, fail, ticket, cancel](auto outcome) {
         if (!life_) return;
+        if (!valid()) {
+          cancel();
+          return;
+        }
         const bool added = !outcome.jpeg.empty();
-        const auto restore = [this, valid, fail, added, error = outcome.error](const Value* result) {
+        const auto restore = [this, valid, fail, added, cancel, error = outcome.error](const Value* result) {
           if (!valid()) return;
-          if (added && (!result || !(*result == Value(true)))) {
-            fail("这次截图交接已过期，请重试");
+          if (added && !Flag(result, "ok")) {
+            cancel();
+            const auto message = Text(result, "message");
+            fail(message.empty() ? "这次截图交接已过期，请重试" : message);
             return;
           }
           capturing_ = false;
@@ -745,8 +728,18 @@ class WindowsAssistantOverlay::Host {
           if (error) Publish("error", Value(error));
         };
         Map args{{Value("ticket"), Value(ticket)}};
-        if (added) args[Value("bytes")] = Value(std::move(outcome.jpeg));
-        Invoke("capture", std::move(args), restore, fail);
+        if (!added) {
+          Invoke("cancelCapture", std::move(args), restore, fail);
+          return;
+        }
+        List images;
+        images.emplace_back(std::move(outcome.jpeg));
+        args[Value("images")] = Value(std::move(images));
+        Invoke("deliverCapture", std::move(args), restore,
+            [cancel, fail](const std::string& error) {
+              cancel();
+              fail(error);
+            });
       });
     }, fail);
   }
@@ -778,55 +771,17 @@ class WindowsAssistantOverlay::Host {
     if (current && current != window_) previous_ = current;
   }
 
-  void ClearNotice() {
-    if (!notice_active_) return;
-    notice_active_ = false;
-    Publish("notice", Value());
-    MaybeShowPending();
-    Layout();
-  }
-
-  void MaybeShowPending() {
-    if (!enabled_ || capturing_ || notice_active_ || assistant_chat_visible_ ||
-        mode_ == "chat" ||
-        pending_summary_.IsNull()) {
-      return;
-    }
-    const auto* raw_requests = Field(&pending_summary_, "pendingRequests");
-    const auto* requests = raw_requests ? std::get_if<List>(raw_requests) : nullptr;
-    if (!requests) return;
-    std::vector<std::string> waiting_keys;
-    for (const auto& request : *requests) {
-      if (Text(&request, "status") != "pending") continue;
-      const auto id = Text(&request, "id");
-      const auto version = Text(&request, "version");
-      if (id.empty() || version.empty()) continue;
-      waiting_keys.push_back(id + "|" + version);
-    }
-    if (waiting_keys.empty()) return;
-    const bool has_new_request = std::any_of(
-        waiting_keys.begin(), waiting_keys.end(), [this](const auto& key) {
-          return known_pending_keys_.find(key) == known_pending_keys_.end();
-        });
-    if (!has_new_request) return;
-    known_pending_keys_.insert(waiting_keys.begin(), waiting_keys.end());
-    pending_active_ = true;
-    mode_ = "pending";
-    Layout();
-  }
-
   void InvalidateUsage() {
     foreground_pid_ = 0;
     foreground_app_.clear();
     observation_id_.clear();
     ++observation_revision_;
-    ClearNotice();
-    Invoke("invalidateObservation");
+    Invoke("invalidateObservation", {{Value("clear"), Value(true)}});
   }
 
   void UpdateTimer() {
     if (!window_) return;
-    if (usage_ && enabled_ && !generation_.IsNull()) SetTimer(window_, kUsageTimer, 2000, nullptr);
+    if (enabled_ && !generation_.IsNull()) SetTimer(window_, kUsageTimer, 2000, nullptr);
     else KillTimer(window_, kUsageTimer);
   }
 
@@ -837,8 +792,27 @@ class WindowsAssistantOverlay::Host {
   }
 
   void Sample() {
+    const bool allowed = Preference(L"AssistantUsage") && !Preference(L"AssistantUsagePaused");
+    if (allowed != usage_) {
+      usage_ = allowed;
+      InvalidateUsage();
+      Layout();
+    }
     if (!usage_ || !enabled_) return;
     const auto foreground = GetForegroundWindow();
+    // 桌面、任务栏和系统壳层不算其他应用，继续保持安静。
+    if (WindowsUsageMonitor::IsDesktopWindow(foreground)) {
+      if (foreground_pid_ != 0) {
+        foreground_pid_ = 0;
+        foreground_app_.clear();
+        observation_id_.clear();
+        since_ = {};
+        paused_at_ = {};
+        last_checked_ = {};
+        ++observation_revision_;
+      }
+      return;
+    }
     DWORD pid = 0;
     if (foreground) GetWindowThreadProcessId(foreground, &pid);
     // Our own editor / toolbar does not start an app-use observation.
@@ -856,16 +830,21 @@ class WindowsAssistantOverlay::Host {
     }
     paused_at_ = {};
     foreground_pid_ = pid;
-    foreground_app_ = pid == 0 ? std::string() : ProcessLabel(pid);
+    foreground_package_ = pid == 0 ? std::string() : WindowsUsageMonitor::PackageFor(pid);
+    foreground_app_ = foreground_package_;
+    if (foreground_app_.size() > 4 && foreground_app_.substr(foreground_app_.size() - 4) == ".exe") {
+      foreground_app_.resize(foreground_app_.size() - 4);
+    }
     since_ = Clock::now();
-    observation_id_ = std::to_string(++observation_revision_);
+    observation_id_ = std::to_string(std::chrono::system_clock::now().time_since_epoch().count())
+        + "-" + std::to_string(++observation_revision_);
     last_checked_ = {};
   }
 
   void Observe() {
     Sample();
     const auto now = Clock::now();
-    if (!enabled_ || !usage_ || foreground_app_.empty() || DwellSeconds() < 90 ||
+    if (!enabled_ || !usage_ || foreground_app_.empty() || DwellSeconds() < 60 ||
         now - last_checked_ < std::chrono::seconds(30)) return;
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -873,14 +852,11 @@ class WindowsAssistantOverlay::Host {
     last_checked_ = now;
     const int revision = observation_revision_;
     Invoke("observation", {{Value("app"), Value(foreground_app_)},
+        {Value("appKey"), Value(foreground_package_)},
         {Value("seconds"), Value(DwellSeconds())}, {Value("revision"), Value(revision)},
         {Value("observationId"), Value(observation_id_)}},
-        [this, revision](const Value* notice) {
-          if (!notice || notice->IsNull() || !enabled_ || !usage_ || revision != observation_revision_) return;
-          // The bubble carries the notice. The user chooses whether to open it.
-          notice_active_ = true;
-          Publish("notice", *notice);
-          Layout();
+        [](const Value*) {
+          // 统一请求由 Dart 投递协调器通过 pendingSummary / 系统通知展示。
         });
   }
 
@@ -1059,14 +1035,6 @@ class WindowsAssistantOverlay::Host {
       else if (mode_ == "tools" || mode_ == "more") AddTools(ball, safe, parts);
       else if (mode_ == "pending" && pending_active_) {
         parts.push_back({"pending", PendingRect(ball, safe), false});
-      }
-      else if (notice_active_) {
-        const auto slot = ChatRect(ball, safe);
-        parts.push_back({
-          "notice",
-          Box(slot.left, slot.top, std::min(Width(slot), Dp(kNoticeMaxWidthDp)),
-              std::min(Height(slot), Dp(kNoticeMaxHeightDp))),
-          false});
       }
       parts.push_back({"ball", ball});
       if (pending_count_ > 0 && mode_ != "chat" && !pending_active_) {
@@ -1277,14 +1245,13 @@ class WindowsAssistantOverlay::Host {
   Value generation_;
   Value voice_state_;
   Map appearance_;
-  bool notice_active_ = false;
   bool pending_active_ = false;
   bool assistant_chat_visible_ = false;
   bool voice_active_ = false;
   bool voice_managed_ = false;
   int pending_count_ = 0;
   Value pending_summary_;
-  std::set<std::string> known_pending_keys_;
+  std::string presented_id_, presented_version_;
   bool enabled_;
   bool usage_;
   DWORD foreground_pid_ = 0;
@@ -1294,6 +1261,7 @@ class WindowsAssistantOverlay::Host {
   Clock::time_point last_checked_{};
   std::string observation_id_;
   std::string foreground_app_;
+  std::string foreground_package_;
 };
 
 WindowsAssistantOverlay::WindowsAssistantOverlay(HWND main_window,

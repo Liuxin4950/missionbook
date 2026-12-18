@@ -3,6 +3,7 @@
 
 #include <flutter/encodable_value.h>
 
+#include <windows.h>
 #include <condition_variable>
 #include <mutex>
 #include <string>
@@ -12,6 +13,8 @@
 // 同构的 segments-YYYY-MM-DD.jsonl + state.json，供 Dart 只读聚合。
 class WindowsUsageMonitor {
  public:
+  static bool IsDesktopWindow(HWND window);
+  static std::string PackageFor(DWORD pid);
   WindowsUsageMonitor();
   ~WindowsUsageMonitor();
 

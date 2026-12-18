@@ -14,6 +14,7 @@ import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.graphics.PixelFormat
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.widget.FrameLayout
@@ -108,8 +109,6 @@ class AssistantOverlayService : Service() {
     private var pendingAttachmentCount = 0
     private var pendingCount = 0
     private var pendingRequests: List<Map<*, *>> = emptyList()
-    private var assistantChatVisible = false
-    private val knownPendingKeys = mutableSetOf<String>()
     private var pendingBadge: TextView? = null
     private var voiceStatus: OverlayVoiceStatus? = null
     private var menu: View? = null
@@ -119,10 +118,24 @@ class AssistantOverlayService : Service() {
     private var dockLeft = false
     private var positionX = -1
     private var positionY = -1
-    private var takingCapture = false
-    private var capture: CaptureTicketBinding? = null
+    private var captureTicket: String? = null
+    private var captureOrigin: CaptureOrigin? = null
+    private var captureRemaining = AssistantCaptureCapsuleView.MAX_IMAGES
+    private var captureRemainingBytes = MAX_TOTAL_CAPTURE_BYTES
+    private val captureFiles = mutableListOf<File>()
+    private var captureCapsule: AssistantCaptureCapsuleView? = null
+    private var captureCapsuleParams: WindowManager.LayoutParams? = null
+    private var captureBusy = false
+    private var captureGeneration = 0
+    private var pendingProjectionAction: (() -> Unit)? = null
+    private var pendingAuthorization = false
+    private val longFrames = mutableListOf<Bitmap>()
+    private val longJoins = mutableListOf<LongCaptureMatcher.Join>()
+    private var longActive = false
     private var voiceTicket: String? = null
-    private var latestNotice: Map<*, *>? = null
+    private var requestBubble: AssistantOverlayRequestBubble? = null
+    private var requestBubbleParams: WindowManager.LayoutParams? = null
+    private var presentedRequest: Map<*, *>? = null
     private var pendingPanelAction: (() -> Unit)? = null
     private val workspaceLease = Any()
     private val fileReader = Executors.newSingleThreadExecutor()
@@ -195,9 +208,8 @@ class AssistantOverlayService : Service() {
         AssistantWorkspaceHost.onAttachmentState = { state ->
             updateAttachmentIndicator(state["count"] as? Int ?: 0)
         }
-        AssistantWorkspaceHost.onProactiveNotice = { notice ->
-            mainHandler.post { handleProactiveNotice(notice) }
-        }
+        AssistantWorkspaceHost.onPresentRequest = { request -> presentRequest(request) }
+        AssistantWorkspaceHost.onClearPresentedRequest = { mainHandler.post { clearPresentedRequest() } }
         AssistantWorkspaceHost.onPendingSummary = { summary ->
             mainHandler.post {
                 updatePendingSummary(summary)
@@ -208,10 +220,8 @@ class AssistantOverlayService : Service() {
         }
         AssistantWorkspaceHost.onError = { (menu as? AssistantOverlayPanel)?.showError(it) }
         AssistantWorkspaceHost.onUnavailable = {
-            takingCapture = false
-            capture = null
+            abandonCaptureSession()
             voiceTicket = null
-            latestNotice = null
             applyVoiceState(null)
             updateAttachmentIndicator(0)
             removeMenu()
@@ -230,6 +240,22 @@ class AssistantOverlayService : Service() {
             return START_NOT_STICKY
         }
         when (intent?.action) {
+            ACTION_CAPTURE_JOIN -> {
+                if (active === this) mainHandler.post {
+                    if (longActive && !captureBusy) requestScreenshot(CaptureMode.LongNext)
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_CAPTURE_DONE -> {
+                if (active === this) mainHandler.post {
+                    if (longActive) finishLongCapture() else finishCaptureBatch()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_CAPTURE_CANCEL -> {
+                if (active === this) mainHandler.post { cancelCaptureBatch(restore = true) }
+                return START_NOT_STICKY
+            }
             ACTION_REFRESH -> {
                 if (bubble != null) {
                     removeBubble()
@@ -257,8 +283,8 @@ class AssistantOverlayService : Service() {
         stopSelf()
     }
 
-    private fun showBubble(presentPending: Boolean = true) {
-        if (bubble != null || takingCapture || !Settings.canDrawOverlays(this)) return
+    private fun showBubble() {
+        if (bubble != null || captureActive || !Settings.canDrawOverlays(this)) return
         val size = dp(56)
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val name = prefs.getString("persona_name", "书祺") ?: "书祺"
@@ -374,6 +400,7 @@ class AssistantOverlayService : Service() {
                         positionAttachmentIndicator()
                         bubbleHint.position()
                         repositionOpenPanel(layout)
+                        repositionRequestBubble(layout)
                     }
                     true
                 }
@@ -402,6 +429,7 @@ class AssistantOverlayService : Service() {
                     positionAttachmentIndicator()
                     bubbleHint.position()
                     repositionOpenPanel(layout)
+                    repositionRequestBubble(layout)
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -436,7 +464,6 @@ class AssistantOverlayService : Service() {
             bubble = null
             reportOverlayFailure("无法显示助手悬浮入口", error)
         }
-        if (presentPending) maybePresentPending()
     }
 
     private fun revealBall(label: FrameLayout, layout: WindowManager.LayoutParams, bounds: Rect) {
@@ -484,22 +511,23 @@ class AssistantOverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (captureActive) {
+            repositionCaptureCapsule()
+            return
+        }
         val shown = bubble != null
         val reopen = menu != null
         val panel = menu as? AssistantOverlayPanel
         val chatting = panel?.inConversation == true
-        val noticeOnly = panel?.showingNoticeOnly == true
         removeBubble()
-        if (shown) showBubble(presentPending = !reopen)
+        if (shown) showBubble()
         if (shown && reopen) {
             (bubble?.layoutParams as? WindowManager.LayoutParams)?.let {
                 when {
                     chatting -> showPanel(it, true)
-                    noticeOnly -> showPanel(it, noticeOnly = true)
                     else -> showMenu(it)
                 }
             }
-            maybePresentPending()
         }
     }
 
@@ -566,9 +594,9 @@ class AssistantOverlayService : Service() {
         showPanel(layout, pendingOnly = true)
     }
 
-    /** 新版本请求在聊天外主动弹出动作卡；聊天中只更新当前面板，避免盖住正在编辑的内容。 */
+    /** 摘要只负责角标及已经打开的面板。主动展示统一由 presentRequest 接收。 */
     private fun updatePendingSummary(summary: Map<*, *>) {
-        assistantChatVisible = summary["assistantChatVisible"] == true
+        val assistantChatVisible = summary["assistantChatVisible"] == true
         val count = summary["pendingCount"] as? Int ?: 0
         val requests = (summary["pendingRequests"] as? List<*>)
             ?.filterIsInstance<Map<*, *>>()
@@ -579,64 +607,14 @@ class AssistantOverlayService : Service() {
         val panel = menu as? AssistantOverlayPanel
         panel?.pendingSummary(summary)
 
-        val liveKeys = requests.mapNotNull { request ->
-            val id = request["id"] as? String ?: return@mapNotNull null
-            val version = request["version"] as? String ?: return@mapNotNull null
-            "$id|$version"
-        }.toSet()
-        knownPendingKeys.retainAll(liveKeys)
-        if (requests.isEmpty()) {
-            if (panel?.showingPendingOnly == true) removeMenu(animate = true)
-            return
+        if ((requests.isEmpty() || assistantChatVisible) && panel?.showingPendingOnly == true) {
+            removeMenu(animate = true)
         }
-        if (assistantChatVisible) {
-            // 主应用已经打开完整助手会话，待处理卡片由该页面展示，悬浮层只保留角标。
-            knownPendingKeys.addAll(pendingRequestKeys(requests))
-            if (panel?.showingPendingOnly == true) removeMenu(animate = true)
-            return
-        }
-        if (panel?.inConversation == true) {
-            // 当前会话已经呈现请求及其动作卡，不再弹第二层气泡。
-            knownPendingKeys.addAll(pendingRequestKeys(requests))
-            return
-        }
-        maybePresentPending()
-    }
-
-    private fun pendingRequestKeys(requests: List<Map<*, *>>): List<String> =
-        requests.mapNotNull { request ->
-            val id = request["id"] as? String ?: return@mapNotNull null
-            val version = request["version"] as? String ?: return@mapNotNull null
-            "$id|$version"
-        }
-
-    private fun maybePresentPending() {
-        val waiting = pendingRequests.filter { it["status"] == "pending" }
-        if (waiting.isEmpty()) return
-        if (assistantChatVisible) return
-        val panel = menu as? AssistantOverlayPanel
-        if (panel?.inConversation == true) {
-            knownPendingKeys.addAll(pendingRequestKeys(waiting))
-            return
-        }
-        if (panel?.showingNoticeOnly == true || bubble == null) return
-        if (panel?.showingPendingOnly == true) {
-            panel.pendingSummary(
-                mapOf("pendingCount" to pendingCount, "pendingRequests" to pendingRequests),
-            )
-            knownPendingKeys.addAll(pendingRequestKeys(waiting))
-            return
-        }
-        val keys = pendingRequestKeys(waiting)
-        if (keys.none { it !in knownPendingKeys }) return
-        val layout = bubbleLayout() ?: return
-        knownPendingKeys.addAll(keys)
-        removeMenu()
-        showPanel(layout, pendingOnly = true)
     }
 
     private fun showMenu(bubbleLayout: WindowManager.LayoutParams) {
         if (menu != null) return
+        dismissPresentedRequest()
         flushClosingMenu()
         if (docked) {
             val label = bubble ?: return
@@ -663,7 +641,7 @@ class AssistantOverlayService : Service() {
             menuMotionDuration(),
             onText = ::openChat,
             onVoice = ::openVoice,
-            onCapture = { startCapture(CaptureOrigin.QuickActions) },
+            onCapture = { beginCaptureSession(CaptureOrigin.QuickActions) },
             onOpen = { openAssistant() },
             onUsage = ::toggleUsage,
             onClose = ::closeOverlay,
@@ -694,12 +672,12 @@ class AssistantOverlayService : Service() {
     private fun showPanel(
         bubbleLayout: WindowManager.LayoutParams,
         conversation: Boolean = false,
-        noticeOnly: Boolean = false,
         pendingOnly: Boolean = false,
         expectedDraftKey: String? = null,
         afterLoad: (() -> Unit)? = null,
     ) {
         if (menu is AssistantOverlayPanel) return
+        dismissPresentedRequest()
         if (menu != null) removeMenu()
         flushClosingMenu()
         if (docked) {
@@ -721,7 +699,7 @@ class AssistantOverlayService : Service() {
             overlayContext,
             onCapture = {
                 // 来源由发起动作时绑定，不依赖恢复时“当前打开的是什么”。
-                startCapture(CaptureOrigin.Conversation(panelRef?.draftKey(), panelRef?.activeNoticeId))
+                beginCaptureSession(CaptureOrigin.Conversation(panelRef?.draftKey()))
             },
             onVoice = ::openVoice,
             onOpen = { openAssistant() },
@@ -740,7 +718,7 @@ class AssistantOverlayService : Service() {
                 removeMenu()
                 AssistantWorkspaceHost.requestPendingOpen(id)
             },
-            onActPendingRequest = { id, version, action, actionId, optionId ->
+            onActPendingRequest = { id, version, action, actionId, optionId, text ->
                 val args = mutableMapOf<String, Any?>(
                     "requestId" to id,
                     "requestVersion" to version,
@@ -748,6 +726,7 @@ class AssistantOverlayService : Service() {
                 )
                 if (actionId != null) args["actionId"] = actionId
                 if (optionId != null) args["input"] = mapOf("optionId" to optionId)
+                if (text != null) args["input"] = mapOf("text" to text)
                 AssistantWorkspaceHost.call(
                     "actPendingRequest",
                     args,
@@ -767,7 +746,6 @@ class AssistantOverlayService : Service() {
                 }
             },
             onDismissPending = { removeMenu(animate = true) },
-            noticeOnly = noticeOnly,
             pendingOnly = pendingOnly,
         )
         panelRef = panel
@@ -783,15 +761,6 @@ class AssistantOverlayService : Service() {
             windowManager?.addView(panel, params)
             menu = panel
             menuParams = params
-            latestNotice?.let { notice ->
-                panel.notice(notice) {
-                    latestNotice = null
-                    // 提醒面结束后回到主球；但“回复”会先切到会话，不能在切会话的同一帧撤掉面板。
-                    if (noticeOnly) panel.post {
-                        if (menu === panel && !panel.inConversation) removeMenu()
-                    }
-                }
-            }
             var queued = false
             fun reposition() {
                 if (queued || menu !== panel) return
@@ -878,7 +847,7 @@ class AssistantOverlayService : Service() {
             panel.showVoiceDraft(draftKey)
             return
         }
-        showBubble(presentPending = false)
+        showBubble()
         bubbleLayout()?.let { layout ->
             showPanel(layout, afterLoad = {
                 (menu as? AssistantOverlayPanel)?.showVoiceDraft(draftKey)
@@ -1032,76 +1001,598 @@ class AssistantOverlayService : Service() {
         (menu as? AssistantOverlayPanel)?.refreshUsageStatus()
     }
 
-    private fun startCapture(origin: CaptureOrigin) {
-        if (takingCapture) return
-        takingCapture = true
-        AssistantWorkspaceHost.call("beginCapture", failure = {
-            takingCapture = false
-            (menu as? AssistantOverlayPanel)?.showError(it)
-                ?: Toast.makeText(this, it, Toast.LENGTH_SHORT).show()
-        }) { value ->
-            val ticket = value as? String
-            if (ticket == null) { takingCapture = false; return@call }
+    private val captureActive: Boolean get() = captureTicket != null
+
+    private enum class CaptureMode { Single, Selection, LongFirst, LongNext }
+
+    private fun beginCaptureSession(origin: CaptureOrigin) {
+        if (captureTicket != null || captureBusy) return
+        captureBusy = true
+        AssistantWorkspaceHost.call(
+            "beginCapture",
+            failure = { message ->
+                captureBusy = false
+                (menu as? AssistantOverlayPanel)?.showError(message)
+                    ?: Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            },
+        ) { value ->
+            captureBusy = false
+            val map = value as? Map<*, *>
+            val ticket = (map?.get("ticket") as? String) ?: (value as? String)
+            if (ticket == null) return@call
             if (active !== this) {
-                takingCapture = false
-                AssistantWorkspaceHost.call("capture", mapOf("ticket" to ticket), failure = {})
+                AssistantWorkspaceHost.call("cancelCapture", mapOf("ticket" to ticket), failure = {})
                 return@call
             }
-            // 来源与 ticket 同时绑定：迟到或伪造 ticket 不能触发恢复。
-            capture = CaptureTicketBinding(ticket, origin)
+            val remaining = (map?.get("remaining") as? Number)?.toInt()
+                ?: AssistantCaptureCapsuleView.MAX_IMAGES
+            val remainingBytes = (map?.get("remainingBytes") as? Number)?.toLong()
+                ?: MAX_TOTAL_CAPTURE_BYTES
+            if (remaining <= 0) {
+                AssistantWorkspaceHost.call("cancelCapture", mapOf("ticket" to ticket), failure = {})
+                Toast.makeText(this, "每条消息最多添加 12 个附件", Toast.LENGTH_SHORT).show()
+                return@call
+            }
+            captureTicket = ticket
+            captureOrigin = origin
+            captureRemaining = remaining.coerceAtMost(AssistantCaptureCapsuleView.MAX_IMAGES)
+            captureRemainingBytes = remainingBytes.coerceAtLeast(0L)
+            captureFiles.clear()
+            longReset()
+            captureGeneration++
+            captureBusy = false
             removeBubble()
-            try {
-                startActivity(Intent(this, AssistantCaptureConsentActivity::class.java)
-                    .putExtra(AssistantScreenCaptureService.EXTRA_TICKET, ticket)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (error: Exception) {
-                finishCapture(ticket, null, CaptureOutcome.Failed)
-                reportOverlayFailure("无法打开系统截屏授权", error)
+            showCaptureCapsule()
+        }
+    }
+
+    private fun showCaptureCapsule() {
+        if (captureTicket == null) return
+        val existing = captureCapsule
+        if (existing != null && existing.isAttachedToWindow) {
+            updateCaptureCapsule()
+            return
+        }
+        val view = AssistantCaptureCapsuleView(
+            overlayContext,
+            onCapture = { requestScreenshot(CaptureMode.Single) },
+            onSelect = { requestScreenshot(CaptureMode.Selection) },
+            onLong = { if (!longActive && !captureBusy) requestScreenshot(CaptureMode.LongFirst) },
+            onPreview = { openCapturePreview() },
+            onUndo = { undoLastCapture() },
+            onDone = { finishCaptureBatch() },
+            onCancel = { cancelCaptureBatch(restore = true) },
+            onJoinNext = { if (longActive && !captureBusy) requestScreenshot(CaptureMode.LongNext) },
+            onLongUndo = { undoLongFrame() },
+            onLongDone = { finishLongCapture() },
+            onLongCancel = { cancelLongCapture() },
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply { useScreenCoordinates(this) }
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(dp(360), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
+        val width = view.measuredWidth.coerceAtLeast(dp(200))
+        val height = view.measuredHeight.coerceAtLeast(dp(76))
+        val startX = if (positionX >= 0) positionX else frame.right - width - dp(12)
+        val startY = if (positionY >= 0) positionY else frame.top + frame.height() / 3
+        params.x = startX.coerceIn(frame.left, maxOf(frame.left, frame.right - width))
+        params.y = startY.coerceIn(frame.top, maxOf(frame.top, frame.bottom - height))
+        var downX = 0f
+        var downY = 0f
+        var originX = 0
+        var originY = 0
+        view.setDragTouchListener { _, event ->
+            val layout = captureCapsuleParams ?: params
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    originX = layout.x
+                    originY = layout.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val bounds = safeFrame().apply { inset(dp(8), dp(8)) }
+                    val capsule = captureCapsule ?: return@setDragTouchListener true
+                    val w = if (layout.width > 0) layout.width else capsule.width
+                    val h = if (layout.height > 0) layout.height else capsule.height
+                    layout.x = (originX + (event.rawX - downX).toInt())
+                        .coerceIn(bounds.left, maxOf(bounds.left, bounds.right - w))
+                    layout.y = (originY + (event.rawY - downY).toInt())
+                        .coerceIn(bounds.top, maxOf(bounds.top, bounds.bottom - h))
+                    runCatching { windowManager?.updateViewLayout(capsule, layout) }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    // 可拖动、可贴边：靠近左右边界时吸附到安全边。
+                    val capsule = captureCapsule
+                    if (capsule != null) {
+                        val bounds = safeFrame().apply { inset(dp(8), dp(8)) }
+                        val w = if (layout.width > 0) layout.width else capsule.width
+                        val margin = dp(18)
+                        if (layout.x - bounds.left <= margin) {
+                            layout.x = bounds.left
+                        } else if (bounds.right - (layout.x + w) <= margin) {
+                            layout.x = bounds.right - w
+                        }
+                        runCatching { windowManager?.updateViewLayout(capsule, layout) }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        try {
+            windowManager?.addView(view, params)
+            captureCapsule = view
+            captureCapsuleParams = params
+            updateCaptureCapsule()
+        } catch (error: Exception) {
+            Log.e(TAG, "无法显示截图工具栏", error)
+            Toast.makeText(this, "无法显示截图工具栏", Toast.LENGTH_SHORT).show()
+            cancelCaptureBatch(restore = true)
+        }
+    }
+
+    private fun updateCaptureCapsule() {
+        val view = captureCapsule ?: return
+        if (longActive) {
+            view.renderLongState(
+                count = longFrames.size.coerceAtLeast(1),
+                canUndo = longFrames.size > 1,
+                busy = captureBusy,
+            )
+        } else {
+            view.renderBatch(
+                count = captureFiles.size,
+                canUndo = captureFiles.isNotEmpty(),
+                remaining = captureRemaining,
+                longMode = false,
+                busy = captureBusy,
+            )
+        }
+    }
+
+    private fun setCapsuleVisible(visible: Boolean) {
+        captureCapsule?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }
+
+    private fun repositionCaptureCapsule() {
+        val view = captureCapsule ?: return
+        val params = captureCapsuleParams ?: return
+        if (!view.isAttachedToWindow) return
+        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
+        val w = if (params.width > 0) params.width else view.width
+        val h = if (params.height > 0) params.height else view.height
+        params.x = params.x.coerceIn(frame.left, maxOf(frame.left, frame.right - w))
+        params.y = params.y.coerceIn(frame.top, maxOf(frame.top, frame.bottom - h))
+        runCatching { windowManager?.updateViewLayout(view, params) }
+    }
+
+    private fun removeCaptureCapsule() {
+        captureCapsule?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
+        captureCapsule = null
+        captureCapsuleParams = null
+    }
+
+    private fun requestScreenshot(mode: CaptureMode) {
+        if (captureTicket == null || captureBusy) return
+        if (!longActive && captureFiles.size >= captureRemaining) {
+            Toast.makeText(this, "本批最多还能加入 $captureRemaining 张截图", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (mode == CaptureMode.LongFirst && captureFiles.size >= captureRemaining) return
+        if (mode == CaptureMode.LongNext) {
+            if (!longActive || longFrames.isEmpty()) return
+            if (longFrames.size >= AssistantCaptureCapsuleView.MAX_LONG_SCREENS) {
+                Toast.makeText(this, "长截图已采集满 12 屏，请完成后再继续", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        val generation = captureGeneration
+        withProjection {
+            if (generation != captureGeneration || captureTicket == null) return@withProjection
+            captureBusy = true
+            updateCaptureCapsule()
+            // 截图瞬间隐藏自身胶囊与悬浮界面，等待新画面生成后再取图。
+            setCapsuleVisible(false)
+            mainHandler.postDelayed({
+                if (generation != captureGeneration || captureTicket == null) return@postDelayed
+                AssistantScreenCaptureService.captureFrame { bitmap ->
+                    if (generation != captureGeneration || captureTicket == null) {
+                        bitmap?.recycle()
+                        return@captureFrame
+                    }
+                    if (mode == CaptureMode.Selection) {
+                        // 选区编辑进入全屏 Activity，胶囊在返回后恢复。
+                    } else {
+                        setCapsuleVisible(true)
+                    }
+                    if (bitmap == null) {
+                        setCapsuleVisible(true)
+                        captureBusy = false
+                        updateCaptureCapsule()
+                        Toast.makeText(this, "暂未获取到可截取的画面，请重试", Toast.LENGTH_SHORT).show()
+                        return@captureFrame
+                    }
+                    handleCapturedBitmap(mode, bitmap, generation)
+                }
+            }, HIDE_BEFORE_CAPTURE_MS)
+        }
+    }
+
+    private fun withProjection(action: () -> Unit) {
+        if (AssistantScreenCaptureService.ready) {
+            action()
+            return
+        }
+        if (pendingProjectionAction != null || pendingAuthorization) return
+        captureBusy = true
+        updateCaptureCapsule()
+        pendingAuthorization = true
+        pendingProjectionAction = action
+        AssistantScreenCaptureService.awaitAuthorization(
+            onReady = {
+                pendingAuthorization = false
+                captureBusy = false
+                val next = pendingProjectionAction
+                pendingProjectionAction = null
+                if (active === this && next != null) next() else updateCaptureCapsule()
+            },
+            onFailed = { message ->
+                pendingAuthorization = false
+                captureBusy = false
+                pendingProjectionAction = null
+                if (active === this) {
+                    updateCaptureCapsule()
+                    setCapsuleVisible(true)
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+        try {
+            startActivity(
+                Intent(this, AssistantCaptureConsentActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (error: Exception) {
+            AssistantScreenCaptureService.failAuthorization("无法打开系统截屏授权")
+        }
+    }
+
+    private fun handleCapturedBitmap(mode: CaptureMode, bitmap: Bitmap, generation: Int) {
+        when (mode) {
+            CaptureMode.Single -> saveCapturedBitmap(bitmap, generation)
+            CaptureMode.Selection -> {
+                AssistantCaptureConsentActivity.presentEditor(this, bitmap) { cropped ->
+                    if (generation != captureGeneration || captureTicket == null) {
+                        cropped?.recycle()
+                        return@presentEditor
+                    }
+                    if (cropped == null) {
+                        captureBusy = false
+                        setCapsuleVisible(true)
+                        updateCaptureCapsule()
+                    } else {
+                        saveCapturedBitmap(cropped, generation)
+                    }
+                }
+            }
+            CaptureMode.LongFirst -> {
+                val scaled = LongCaptureVerifier.scaleToWidth(bitmap, longTargetWidth(bitmap.width))
+                if (scaled !== bitmap) bitmap.recycle()
+                longReset()
+                longFrames.add(scaled)
+                longActive = true
+                captureBusy = false
+                setCapsuleVisible(true)
+                updateCaptureCapsule()
+                Toast.makeText(this, "已截取首屏，滑动页面后点“接下一屏”", Toast.LENGTH_SHORT).show()
+            }
+            CaptureMode.LongNext -> {
+                val scaled = LongCaptureVerifier.scaleToWidth(bitmap, longTargetWidth(bitmap.width))
+                if (scaled !== bitmap) bitmap.recycle()
+                val previous = longFrames.lastOrNull()
+                val baseJoins = longJoins.toList()
+                val baseFrames = longFrames.toList()
+                if (previous == null) {
+                    scaled.recycle()
+                    longReset()
+                    captureBusy = false
+                    updateCaptureCapsule()
+                    return
+                }
+                fileReader.execute {
+                    var error: String? = null
+                    var join: LongCaptureMatcher.Join? = null
+                    try {
+                        if (scaled.width != previous.width || scaled.height != previous.height) {
+                            throw IllegalStateException("屏幕方向或尺寸已改变，请结束本段后重新截图")
+                        }
+                        val candidate = LongCaptureVerifier.match(previous, scaled)
+                        val framesPreview = baseFrames + scaled
+                        val joinsPreview = baseJoins + candidate
+                        val height = LongCaptureVerifier.outputHeight(framesPreview, joinsPreview)
+                        if (height > MAX_LONG_CAPTURE_HEIGHT) {
+                            throw IllegalStateException("长截图已达高度上限，请完成后分段提问")
+                        }
+                        if (scaled.width.toLong() * height * 4 > longMemoryBudget()) {
+                            throw IllegalStateException("长截图占用内存较多，请先完成")
+                        }
+                        join = candidate
+                    } catch (failure: Exception) {
+                        error = failure.message ?: "无法可靠拼接，请少滚动一些并保留上一屏的部分内容"
+                    }
+                    mainHandler.post {
+                        if (generation != captureGeneration || captureTicket == null) {
+                            scaled.recycle()
+                            return@post
+                        }
+                        setCapsuleVisible(true)
+                        captureBusy = false
+                        if (error != null || join == null) {
+                            scaled.recycle()
+                            updateCaptureCapsule()
+                            Toast.makeText(
+                                this,
+                                error ?: "无法可靠拼接，请重新采集",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            longJoins.add(join!!)
+                            longFrames.add(scaled)
+                            updateCaptureCapsule()
+                        }
+                    }
+                }
             }
         }
     }
 
-    /**
-     * 截图结束的唯一回收入口：先校验 ticket 仍是当前绑定，再释放图片、把图片交给
-     * 截图开始时的草稿，最后按绑定来源恢复悬浮层。成功/取消/失败走同一恢复分支。
-     */
-    private fun finishCapture(ticket: String, file: File?, outcome: CaptureOutcome = CaptureOutcome.Cancelled) {
-        val binding = capture
-        if (binding == null || !binding.matches(ticket)) { file?.delete(); return }
-        capture = null
-        fun deliver(bytes: ByteArray?) {
-            // 图片投递期间仍保持 takingCapture，避免主动提醒抢在来源恢复前插入面板；
-            // restoreOrigin 会先释放捕获互斥，再恢复来源。
-            if (active !== this) return
-            AssistantWorkspaceHost.call("capture", mapOf("ticket" to ticket, "bytes" to bytes), failure = {
-                restoreOrigin(binding.origin, CaptureOutcome.Failed)
-                Toast.makeText(this, it, Toast.LENGTH_SHORT).show()
-            }) {
-                restoreOrigin(binding.origin, if (bytes == null) outcome else CaptureOutcome.Delivered)
-            }
+    private fun saveCapturedBitmap(bitmap: Bitmap, generation: Int) {
+        val ticket = captureTicket
+        if (ticket == null) {
+            bitmap.recycle()
+            return
         }
-        if (file == null) { deliver(null); return }
+        if (captureFiles.size >= captureRemaining) {
+            bitmap.recycle()
+            captureBusy = false
+            setCapsuleVisible(true)
+            updateCaptureCapsule()
+            Toast.makeText(this, "每条消息最多添加 12 个附件", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val usedBytes = captureFiles.sumOf { it.length() }
         fileReader.execute {
-            val bytes = try {
-                file.takeIf { it.length() in 1L..MainActivity.MAX_ASSISTANT_CAPTURE_BYTES }?.readBytes()
-            } catch (_: Exception) { null }
-            finally { file.delete() }
+            var file: File? = null
+            var error: String? = null
+            try {
+                val root = File(cacheDir, MainActivity.ASSISTANT_CAPTURE_DIR)
+                val tenant = File(root, ticket).apply { mkdirs() }
+                val output = File(tenant, "shot-${UUID.randomUUID()}.jpg")
+                writeCompressed(bitmap, output)
+                if (output.length() > MainActivity.MAX_ASSISTANT_CAPTURE_BYTES) {
+                    output.delete()
+                    throw IllegalStateException("单张截图不能超过 4 MiB，请缩小选区后重试")
+                }
+                if (usedBytes + output.length() > captureRemainingBytes) {
+                    output.delete()
+                    throw IllegalStateException("本条消息附件合计不能超过 24 MiB")
+                }
+                file = output
+            } catch (failure: Exception) {
+                error = failure.message ?: "截图保存失败，请重试"
+            } finally {
+                bitmap.recycle()
+            }
             mainHandler.post {
-                if (bytes == null && active === this) Toast.makeText(this, "截图读取失败", Toast.LENGTH_SHORT).show()
-                deliver(bytes)
+                if (generation != captureGeneration || captureTicket == null) {
+                    file?.delete()
+                    return@post
+                }
+                captureBusy = false
+                setCapsuleVisible(true)
+                if (file == null) {
+                    updateCaptureCapsule()
+                    Toast.makeText(this, error ?: "截图保存失败，请重试", Toast.LENGTH_SHORT).show()
+                } else {
+                    captureFiles.add(file)
+                    updateCaptureCapsule()
+                }
             }
         }
     }
 
-    /**
-     * 截图恢复与主动通知分流：这里只恢复截图发起时的悬浮表面，不打开矩形工具首页。
-     * 成功、取消、授权拒绝、投影失效、编码/Activity 异常都走同一入口。
-     */
-    private fun restoreOrigin(origin: CaptureOrigin, outcome: CaptureOutcome) {
-        takingCapture = false
+    private fun writeCompressed(source: Bitmap, file: File) {
+        var bitmap = source
+        try {
+            while (true) {
+                val stream = java.io.ByteArrayOutputStream()
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, stream))
+                if (stream.size() <= MainActivity.MAX_ASSISTANT_CAPTURE_BYTES) {
+                    file.writeBytes(stream.toByteArray())
+                    return
+                }
+                require(bitmap.width > 320) { "截图过大，请分段提问" }
+                val next = Bitmap.createScaledBitmap(
+                    bitmap,
+                    bitmap.width * 3 / 4,
+                    maxOf(1, bitmap.height * 3 / 4),
+                    true,
+                )
+                if (bitmap !== source) bitmap.recycle()
+                bitmap = next
+            }
+        } finally {
+            if (bitmap !== source) bitmap.recycle()
+        }
+    }
+
+    private fun undoLastCapture() {
+        if (captureBusy || longActive) return
+        val removed = captureFiles.removeLastOrNull() ?: return
+        removed.delete()
+        updateCaptureCapsule()
+    }
+
+    private fun openCapturePreview() {
+        if (captureBusy) return
+        if (longActive) finishLongCapture(previewOnly = true)
+        else if (captureFiles.isNotEmpty()) showPreview(captureFiles)
+    }
+
+    private fun showPreview(files: List<File>, temporary: Boolean = false) {
+        val generation = captureGeneration
+        captureBusy = true
+        setCapsuleVisible(false)
+        AssistantCapturePreviewActivity.present(this, files, temporary) { updated ->
+            if (temporary) files.forEach { it.delete() }
+            if (generation != captureGeneration || captureTicket == null) return@present
+            if (!temporary) {
+                captureFiles.clear()
+                captureFiles.addAll(updated)
+            }
+            captureBusy = false
+            setCapsuleVisible(true)
+            updateCaptureCapsule()
+        }
+    }
+
+    private fun finishCaptureBatch() {
+        if (captureBusy || longActive) return
+        val ticket = captureTicket ?: return
+        if (captureFiles.isEmpty()) {
+            Toast.makeText(this, "请先截图", Toast.LENGTH_SHORT).show()
+            return
+        }
+        captureBusy = true
+        updateCaptureCapsule()
+        val generation = captureGeneration
+        val files = captureFiles.toList()
+        fileReader.execute {
+            var images: List<ByteArray>? = null
+            var error: String? = null
+            try {
+                images = files.map { file ->
+                    file.takeIf {
+                        it.exists() && it.length() in 1L..MainActivity.MAX_ASSISTANT_CAPTURE_BYTES
+                    }?.readBytes() ?: throw IllegalStateException("截图文件已失效，请重新采集")
+                }
+            } catch (failure: Exception) {
+                error = failure.message ?: "截图读取失败，请重试"
+            }
+            mainHandler.post {
+                if (generation != captureGeneration || captureTicket != ticket) return@post
+                val loaded = images
+                if (loaded == null) {
+                    captureBusy = false
+                    updateCaptureCapsule()
+                    Toast.makeText(this, error ?: "截图读取失败", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                AssistantWorkspaceHost.call(
+                    "deliverCapture",
+                    mapOf("ticket" to ticket, "images" to loaded),
+                    failure = { message ->
+                        if (generation != captureGeneration || captureTicket != ticket) return@call
+                        captureBusy = false
+                        updateCaptureCapsule()
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                    },
+                ) { value ->
+                    if (generation != captureGeneration || captureTicket != ticket) return@call
+                    val result = value as? Map<*, *>
+                    if (result?.get("ok") == true) {
+                        completeCaptureSession(delivered = true)
+                    } else {
+                        captureBusy = false
+                        updateCaptureCapsule()
+                        Toast.makeText(
+                            this,
+                            (result?.get("message") as? String) ?: "图片未能加入草稿，请调整后重试",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelCaptureBatch(restore: Boolean) {
+        if (captureBusy) return
+        val ticket = captureTicket ?: return
+        val origin = captureOrigin
+        captureGeneration++
+        captureBusy = false
+        pendingProjectionAction = null
+        pendingAuthorization = false
+        longReset()
+        removeCaptureCapsule()
+        captureFiles.clear()
+        File(File(cacheDir, MainActivity.ASSISTANT_CAPTURE_DIR), ticket).deleteRecursively()
+        captureTicket = null
+        captureOrigin = null
+        AssistantWorkspaceHost.call("cancelCapture", mapOf("ticket" to ticket), failure = {})
+        AssistantScreenCaptureService.stop(this)
+        if (restore) restoreAfterCapture(origin, CaptureOutcome.Cancelled)
+    }
+
+    private fun completeCaptureSession(delivered: Boolean) {
+        val origin = captureOrigin
+        val ticket = captureTicket
+        captureGeneration++
+        captureBusy = false
+        pendingProjectionAction = null
+        pendingAuthorization = false
+        longReset()
+        removeCaptureCapsule()
+        captureFiles.clear()
+        if (ticket != null) {
+            File(File(cacheDir, MainActivity.ASSISTANT_CAPTURE_DIR), ticket).deleteRecursively()
+        }
+        captureTicket = null
+        captureOrigin = null
+        AssistantScreenCaptureService.stop(this)
+        restoreAfterCapture(origin, if (delivered) CaptureOutcome.Delivered else CaptureOutcome.Cancelled)
+    }
+
+    private fun abandonCaptureSession() {
+        val ticket = captureTicket
+        captureGeneration++
+        captureBusy = false
+        pendingProjectionAction = null
+        pendingAuthorization = false
+        longReset()
+        removeCaptureCapsule()
+        captureFiles.clear()
+        if (ticket != null) {
+            File(File(cacheDir, MainActivity.ASSISTANT_CAPTURE_DIR), ticket).deleteRecursively()
+        }
+        captureTicket = null
+        captureOrigin = null
+        if (ticket != null) {
+            AssistantWorkspaceHost.call("cancelCapture", mapOf("ticket" to ticket), failure = {})
+        }
+        AssistantScreenCaptureService.stop(this)
+    }
+
+    private fun restoreAfterCapture(origin: CaptureOrigin?, outcome: CaptureOutcome) {
         if (active !== this) return
         removeMenu()
-        showBubble(presentPending = false)
+        showBubble()
         when (val plan = CaptureRestoreRules.plan(origin, outcome)) {
             OverlayRestorePlan.Bubble -> {
                 if (origin === CaptureOrigin.QuickActions && outcome == CaptureOutcome.Delivered) {
@@ -1112,59 +1603,268 @@ class AssistantOverlayService : Service() {
             is OverlayRestorePlan.Conversation -> bubbleLayout()?.let { layout ->
                 showPanel(layout, conversation = true, expectedDraftKey = plan.draftKey)
             }
-            is OverlayRestorePlan.Notice -> {
-                val notice = latestNotice
-                val layout = bubbleLayout()
-                if (layout != null && notice != null &&
-                    (plan.noticeId == null || notice["sessionId"] == plan.noticeId)) {
-                    showPanel(layout, noticeOnly = true)
-                } else layout?.let(::showMenu)
+            is OverlayRestorePlan.Notice -> bubbleLayout()?.let(::showMenu)
+        }
+        AssistantWorkspaceHost.call("deliveryChanged", failure = {})
+    }
+
+    private fun longReset() {
+        for (frame in longFrames) {
+            if (!frame.isRecycled) frame.recycle()
+        }
+        longFrames.clear()
+        longJoins.clear()
+        longActive = false
+    }
+
+    private fun undoLongFrame() {
+        if (captureBusy || !longActive || longFrames.size <= 1) return
+        longFrames.removeLastOrNull()?.let { if (!it.isRecycled) it.recycle() }
+        if (longJoins.isNotEmpty()) longJoins.removeLast()
+        updateCaptureCapsule()
+    }
+
+    private fun cancelLongCapture() {
+        if (captureBusy) return
+        longReset()
+        updateCaptureCapsule()
+    }
+
+    private fun finishLongCapture(previewOnly: Boolean = false) {
+        if (captureBusy || !longActive) return
+        val ticket = captureTicket ?: return
+        if (longFrames.isEmpty()) {
+            cancelLongCapture()
+            return
+        }
+        val frames = longFrames.toList()
+        val joins = longJoins.toList()
+        val generation = captureGeneration
+        captureBusy = true
+        updateCaptureCapsule()
+        setCapsuleVisible(false)
+        fileReader.execute {
+            var file: File? = null
+            var error: String? = null
+            var composite: Bitmap? = null
+            try {
+                val output = if (frames.size == 1) {
+                    frames.first().copy(Bitmap.Config.ARGB_8888, false)
+                } else {
+                    LongCaptureVerifier.compose(frames, joins, longMemoryBudget())
+                }
+                composite = output
+                val root = File(cacheDir, MainActivity.ASSISTANT_CAPTURE_DIR)
+                val tenant = File(root, ticket).apply { mkdirs() }
+                val target = File(tenant, "long-${UUID.randomUUID()}.jpg")
+                writeCompressed(output, target)
+                if (target.length() > MainActivity.MAX_ASSISTANT_CAPTURE_BYTES) {
+                    target.delete()
+                    throw IllegalStateException("长截图不能超过 4 MiB，请减少内容后重试")
+                }
+                file = target
+            } catch (failure: Exception) {
+                error = failure.message ?: "长截图合成失败，请重试"
+            } finally {
+                composite?.let { if (!it.isRecycled) it.recycle() }
+            }
+            mainHandler.post {
+                if (generation != captureGeneration || captureTicket != ticket) {
+                    file?.delete()
+                    return@post
+                }
+                captureBusy = false
+                setCapsuleVisible(true)
+                val created = file
+                if (created == null) {
+                    updateCaptureCapsule()
+                    Toast.makeText(this, error ?: "长截图合成失败", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                if (previewOnly) {
+                    showPreview(listOf(created), temporary = true)
+                    return@post
+                }
+                if (captureFiles.size >= captureRemaining) {
+                    created.delete()
+                    updateCaptureCapsule()
+                    Toast.makeText(this, "每条消息最多添加 12 个附件", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val used = captureFiles.sumOf { it.length() }
+                if (used + created.length() > captureRemainingBytes) {
+                    created.delete()
+                    updateCaptureCapsule()
+                    Toast.makeText(this, "本条消息附件合计不能超过 24 MiB", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                captureFiles.add(created)
+                longReset()
+                updateCaptureCapsule()
             }
         }
-        maybePresentPending()
+    }
+
+    private fun longMemoryBudget(): Long {
+        val max = Runtime.getRuntime().maxMemory()
+        return (max / 4).coerceIn(32L * 1024L * 1024L, 128L * 1024L * 1024L)
+    }
+
+    private fun longTargetWidth(originalWidth: Int): Int {
+        val target = if (Runtime.getRuntime().maxMemory() >= 512L * 1024L * 1024L) 1080 else 720
+        return minOf(originalWidth, target)
     }
 
     /**
-     * 主动通知的独立展示路径：有聊天窗口就叠加在原面板上；没有时建立专用提醒面，
-     * 不再借用截图恢复打开矩形工具首页。回复/稍后/本次不再/回到任务仍由面板提供。
+     * Dart 投递协调器请求在悬浮球旁展示一条结构化问题。返回 shown/deferred/unavailable
+     * 作为展示回执：只有真正建立气泡窗口才返回 shown，展示失败由协调器回退系统通知。
      */
-    private fun handleProactiveNotice(notice: Map<*, *>) {
-        if (notice["clear"] == true) {
-            if (latestNotice?.get("inboxId") != null) {
-                latestNotice = null
-                val open = menu as? AssistantOverlayPanel
-                open?.clearNotice()
-                if (open != null && open.showingNoticeOnly && !open.inConversation) {
-                    removeMenu()
-                }
-                maybePresentPending()
-            }
-            return
-        }
-        if (latestNotice?.get("inboxId") != null) {
-            latestNotice = null
-        }
-        showNotice(notice)
-    }
-
-    private fun presentNotice(notice: Map<*, *>): Boolean {
-        val open = menu as? AssistantOverlayPanel
-        if (open != null) {
-            open.notice(notice) {
-                latestNotice = null
-                if (open.showingNoticeOnly) open.post {
-                    if (menu === open && !open.inConversation) {
-                        removeMenu()
-                        maybePresentPending()
+    private fun presentRequest(request: Map<*, *>): String {
+        if (active !== this || !Settings.canDrawOverlays(this)) return "unavailable"
+        if (captureActive || captureBusy || voiceStatus?.active == true || voiceTicket != null) return "deferred"
+        val id = request["id"] as? String ?: return "unavailable"
+        val version = request["version"] as? String ?: return "unavailable"
+        val current = presentedRequest
+        if (current != null && current["id"] == id && current["version"] == version &&
+            requestBubble != null) return "shown"
+        if (menu != null) return "deferred"
+        if (bubble == null) showBubble()
+        val ball = bubbleLayout() ?: return "unavailable"
+        removeRequestBubble()
+        val name = getSharedPreferences(PREFS, MODE_PRIVATE).getString("persona_name", "书祺") ?: "书祺"
+        lateinit var view: AssistantOverlayRequestBubble
+        view = AssistantOverlayRequestBubble(
+            overlayContext,
+            request,
+            name,
+            onOpen = {
+                notifyPresentedClosed(request)
+                clearPresentedRequest()
+                AssistantWorkspaceHost.requestPendingOpen(id)
+            },
+            onDismiss = {
+                notifyPresentedClosed(request)
+                clearPresentedRequest()
+            },
+            onAct = { action, actionId, optionId, text ->
+                val args = mutableMapOf<String, Any?>(
+                    "requestId" to id,
+                    "requestVersion" to version,
+                    "action" to action,
+                )
+                if (actionId != null) args["actionId"] = actionId
+                val input = mutableMapOf<String, Any?>()
+                if (optionId != null) input["optionId"] = optionId
+                if (text != null) input["text"] = text
+                if (input.isNotEmpty()) args["input"] = input
+                AssistantWorkspaceHost.call(
+                    "actPendingRequest",
+                    args,
+                    failure = { message -> if (requestBubble === view) view.showError(message) },
+                ) { response ->
+                    if (requestBubble !== view) return@call
+                    val result = response as? Map<*, *>
+                    when (result?.get("status") as? String) {
+                        "handled", "submitted", "stale", "opened" -> {
+                            notifyPresentedClosed(request)
+                            clearPresentedRequest()
+                        }
+                        else -> view.showError(
+                            result?.get("message") as? String ?: "提交未完成，请重试",
+                        )
                     }
                 }
-            }
-            return true
+            },
+            enableIme = ::enableRequestBubbleIme,
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply { useScreenCoordinates(this) }
+        if (!placeRequestBubble(view, params, ball)) return "unavailable"
+        try {
+            windowManager?.addView(view, params)
+            requestBubble = view
+            requestBubbleParams = params
+            presentedRequest = request
+            return "shown"
+        } catch (error: Exception) {
+            Log.e(TAG, "无法显示助手提问气泡", error)
+            removeRequestBubble()
+            return "unavailable"
         }
-        if (bubbleLayout() == null) showBubble()
-        val layout = bubbleLayout() ?: return false
-        showPanel(layout, noticeOnly = true)
-        return menu != null
+    }
+
+    private fun enableRequestBubbleIme() {
+        val params = requestBubbleParams ?: return
+        if (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0) return
+        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        requestBubble?.let {
+            runCatching { windowManager?.updateViewLayout(it, params) }
+        }
+    }
+
+    private fun clearPresentedRequest() {
+        presentedRequest = null
+        removeRequestBubble()
+    }
+
+    private fun dismissPresentedRequest() {
+        presentedRequest?.let(::notifyPresentedClosed)
+        clearPresentedRequest()
+    }
+
+    private fun notifyPresentedClosed(request: Map<*, *>) {
+        val id = request["id"] as? String ?: return
+        val version = request["version"] as? String ?: return
+        AssistantWorkspaceHost.call(
+            "presentedRequestClosed",
+            mapOf("id" to id, "version" to version),
+            failure = {},
+        )
+    }
+
+    private fun removeRequestBubble() {
+        requestBubble?.let { view ->
+            runCatching { windowManager?.removeView(view) }
+        }
+        requestBubble = null
+        requestBubbleParams = null
+    }
+
+    private fun placeRequestBubble(
+        view: AssistantOverlayRequestBubble,
+        params: WindowManager.LayoutParams,
+        ball: WindowManager.LayoutParams,
+    ): Boolean {
+        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
+        val safe = OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom)
+        val box = OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height)
+        val slot = OverlayPanelPlacement.choose(
+            safe, box, dp(320), dp(240), dp(10),
+        ) ?: return false
+        val maxHeight = minOf(slot.height, dp(360))
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST),
+        )
+        params.width = slot.width
+        params.x = slot.x
+        params.y = slot.y(view.measuredHeight)
+        return true
+    }
+
+    private fun repositionRequestBubble(ball: WindowManager.LayoutParams) {
+        val view = requestBubble ?: return
+        val params = requestBubbleParams ?: return
+        if (!view.isAttachedToWindow) return
+        if (placeRequestBubble(view, params, ball)) {
+            runCatching { windowManager?.updateViewLayout(view, params) }
+        }
     }
 
     private fun bubbleLayout(): WindowManager.LayoutParams? =
@@ -1252,13 +1952,11 @@ class AssistantOverlayService : Service() {
         val preferredWidthDp = when {
             panel.inConversation -> 328
             panel.showingPendingOnly -> 360
-            panel.showingNoticeOnly -> 304
             else -> 220
         }
         val minWidthDp = when {
             panel.inConversation -> 256
             panel.showingPendingOnly -> 240
-            panel.showingNoticeOnly -> 220
             else -> 172
         }
         val slot = OverlayPanelPlacement.choose(
@@ -1342,6 +2040,7 @@ class AssistantOverlayService : Service() {
     }
 
     private fun removeBubble() {
+        dismissPresentedRequest()
         removeCaptureHint()
         bubbleHint.remove()
         removeAttachmentIndicator()
@@ -1365,11 +2064,9 @@ class AssistantOverlayService : Service() {
 
     @Suppress("DEPRECATION")
     override fun onDestroy() {
-        capture?.let { binding ->
-            AssistantWorkspaceHost.call("capture", mapOf("ticket" to binding.ticket), failure = {})
-        }
-        capture = null
+        abandonCaptureSession()
         voiceTicket = null
+        dismissPresentedRequest()
         removeBubble()
         fileReader.shutdown()
         mainHandler.removeCallbacks(feedbackUpdate)
@@ -1379,7 +2076,8 @@ class AssistantOverlayService : Service() {
             AssistantWorkspaceHost.onReady = null
             AssistantWorkspaceHost.onState = null
             AssistantWorkspaceHost.onAttachmentState = null
-            AssistantWorkspaceHost.onProactiveNotice = null
+            AssistantWorkspaceHost.onPresentRequest = null
+            AssistantWorkspaceHost.onClearPresentedRequest = null
             AssistantWorkspaceHost.onPendingSummary = null
             AssistantWorkspaceHost.onVoiceState = null
             AssistantWorkspaceHost.onUnavailable = null
@@ -1400,35 +2098,33 @@ class AssistantOverlayService : Service() {
             active?.refreshUsageViews()
         }
 
-        internal fun showNotice(notice: Map<*, *>): Boolean {
-            val service = active ?: return false
-            if (!CaptureRestoreRules.noticeAllowed(
-                    service.takingCapture,
-                    service.latestNotice != null,
-                    Settings.canDrawOverlays(service),
-                )) return false
-            // 提醒内容必须能落到面板上；失败时交回系统通知兜底，且不留下永远待处理的提醒。
-            if (notice["sessionId"] !is String || notice["message"] !is String) return false
-            service.latestNotice = notice
-            val shown = service.presentNotice(notice)
-            if (!shown) service.latestNotice = null
-            return shown
+        internal fun onProjectionFailed(message: String) {
+            val service = active ?: return
+            service.mainHandler.post {
+                if (active !== service) return@post
+                service.captureBusy = false
+                service.pendingAuthorization = false
+                service.pendingProjectionAction = null
+                service.updateCaptureCapsule()
+                service.setCapsuleVisible(true)
+                Toast.makeText(service, message, Toast.LENGTH_SHORT).show()
+            }
         }
 
-        internal fun maskForSample(masked: Boolean) {
-            val value = if (masked) View.INVISIBLE else View.VISIBLE
-            active?.bubble?.visibility = value
-            active?.menu?.visibility = value
-        }
-
-        internal fun captureDone(
-            ticket: String?,
-            file: File?,
-            outcome: CaptureOutcome = CaptureOutcome.Cancelled,
-        ) {
-            val service = active
-            if (service == null || ticket == null) file?.delete()
-            else service.finishCapture(ticket, file, outcome)
+        internal fun onProjectionLost() {
+            val service = active ?: return
+            service.mainHandler.post {
+                if (active !== service) return@post
+                service.captureBusy = false
+                service.pendingAuthorization = false
+                service.pendingProjectionAction = null
+                if (service.captureActive) {
+                    // 授权撤销或屏幕变化时安全中止本次取图，保留已经成功采集的批次。
+                    service.updateCaptureCapsule()
+                    service.setCapsuleVisible(true)
+                    Toast.makeText(service, "屏幕捕获已中断，已保留当前截图", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
         internal fun voiceDone(ticket: String, draftKey: String) {
@@ -1438,11 +2134,17 @@ class AssistantOverlayService : Service() {
         const val ACTION_REFRESH = "chat.liuxin.mission_book.overlay.REFRESH"
         const val ACTION_SHOW = "chat.liuxin.mission_book.overlay.SHOW"
         const val ACTION_STOP = "chat.liuxin.mission_book.overlay.STOP"
+        const val ACTION_CAPTURE_JOIN = "chat.liuxin.mission_book.overlay.CAPTURE_JOIN"
+        const val ACTION_CAPTURE_DONE = "chat.liuxin.mission_book.overlay.CAPTURE_DONE"
+        const val ACTION_CAPTURE_CANCEL = "chat.liuxin.mission_book.overlay.CAPTURE_CANCEL"
         const val PREFS = "assistant_overlay"
         const val ENABLED_KEY = "enabled"
         private const val TAG = "AssistantOverlay"
         private const val CHANNEL_ID = "assistant_overlay"
         private const val NOTIFICATION_ID = 7402
         private const val CAPTURE_HINT_DURATION_MS = 5000L
+        private const val HIDE_BEFORE_CAPTURE_MS = 120L
+        private const val MAX_TOTAL_CAPTURE_BYTES = 24L * 1024L * 1024L
+        private const val MAX_LONG_CAPTURE_HEIGHT = 20000
     }
 }

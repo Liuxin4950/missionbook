@@ -68,6 +68,25 @@ final class _FakeAdapter implements PendingRequestAdapter {
 }
 
 void main() {
+  test('实时请求接管后旧版本快照不会在处理完毕后复活', () async {
+    final store = MemoryPendingRequestStore();
+    final initial = PendingRequestService(store: store)
+      ..attach(_FakeAdapter('first', [_request(id: 'q', version: '1')]));
+    await initial.start();
+    final restored = PendingRequestService(store: store);
+    await restored.start();
+    expect(restored.find('q')!.header.status, PendingRequestStatus.stale);
+    final adapter = _FakeAdapter('second', [_request(id: 'q', version: '2')]);
+    restored.attach(adapter);
+    await restored.refresh();
+    expect(restored.requests.single.header.version, '2');
+    adapter.replace([]);
+    await restored.refresh();
+    expect(restored.requests, isEmpty);
+    restored.dispose();
+    initial.dispose();
+  });
+
   test('合并相同 dedupeKey 请求并合并动作与来源引用', () async {
     final question = _FakeAdapter('question', [
       _request(

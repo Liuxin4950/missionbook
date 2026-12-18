@@ -11,6 +11,8 @@ import '../../../domain/rules/interaction_rules.dart';
 import '../../../application/assistant/assistant_planning_scope.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/pending_request_service.dart';
+import '../../../application/notifications/pending_request_notifications.dart';
+import '../../../application/usage/app_usage_service.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
@@ -34,6 +36,9 @@ class AssistantScope extends InheritedWidget {
     this.device,
     this.createVoiceTest,
     this.pendingRequests,
+    this.requestDelivery,
+    this.usage,
+    this.onRequestOpen,
     this.onAssistantConversationVisibilityChanged,
     required super.child,
   });
@@ -50,6 +55,9 @@ class AssistantScope extends InheritedWidget {
 
   /// 统一待处理请求服务；旧测试不装配时保持原有页面行为。
   final PendingRequestService? pendingRequests;
+  final PendingRequestNotifier? requestDelivery;
+  final AppUsageService? usage;
+  final ValueChanged<String>? onRequestOpen;
   final ValueChanged<bool>? onAssistantConversationVisibilityChanged;
 
   static AssistantScope? maybeOf(BuildContext context) =>
@@ -72,6 +80,9 @@ class AssistantScope extends InheritedWidget {
       device != oldWidget.device ||
       createVoiceTest != oldWidget.createVoiceTest ||
       pendingRequests != oldWidget.pendingRequests ||
+      requestDelivery != oldWidget.requestDelivery ||
+      usage != oldWidget.usage ||
+      onRequestOpen != oldWidget.onRequestOpen ||
       onAssistantConversationVisibilityChanged !=
           oldWidget.onAssistantConversationVisibilityChanged ||
       missions != oldWidget.missions ||

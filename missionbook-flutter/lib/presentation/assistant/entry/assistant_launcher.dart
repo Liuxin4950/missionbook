@@ -777,7 +777,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
                       alignment: Alignment.center,
                       children: [
                         child!,
-                        if (count > 0)
+                        if (count > 0 && scope.pendingRequests == null)
                           Positioned(
                             top: 0,
                             right: 0,
@@ -869,41 +869,8 @@ class AssistantLauncherState extends State<AssistantLauncher>
     PendingRequestSummary request,
     PendingRequestActionSpec spec,
   ) async {
-    if (spec.requiresUi) {
-      await _openPendingTarget(context, request);
-      return;
-    }
-    try {
-      final result = await service.act(
-        request.id,
-        request.version,
-        spec.action,
-        actionId: spec.identity,
-        input: spec.optionId == null ? null : {'optionId': spec.optionId},
-      );
-      if (!context.mounted) {
-        return;
-      }
-      if (result.status == PendingRequestActionResultStatus.opened) {
-        await _openPendingTarget(context, request);
-        return;
-      }
-      final message = result.message;
-      if (message != null && message.isNotEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
-      }
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(userErrorMessage(error, fallback: '待处理操作未完成，请重试')),
-        ),
-      );
-    }
+    await submitPendingRequest(context, service, request, spec,
+        () => unawaited(_openPendingTarget(context, request)));
   }
 
   Future<void> _openPendingTarget(
@@ -911,6 +878,11 @@ class AssistantLauncherState extends State<AssistantLauncher>
     PendingRequestSummary request,
   ) async {
     final scope = AssistantScope.maybeOf(context);
+    final route = scope?.onRequestOpen;
+    if (route != null) {
+      route(request.id);
+      return;
+    }
     final target = request.target;
     if (request.kind == PendingRequestKind.capability) {
       await scope?.device?.openSettings(exactAlarms: false);

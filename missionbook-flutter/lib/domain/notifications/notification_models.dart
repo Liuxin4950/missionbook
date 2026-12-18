@@ -205,6 +205,7 @@ final class PendingRequestNotification {
     required this.title,
     required this.body,
     required this.actions,
+    this.assistantName = '书祺',
   });
 
   final String requestId;
@@ -212,10 +213,16 @@ final class PendingRequestNotification {
   final String title;
   final String body;
   final List<PendingRequestNotificationAction> actions;
+  final String assistantName;
 
   /// 与任务提醒（0x50000000 附近）隔离的高位命名空间；同请求复用同 id 以便覆盖。
-  static int notificationIdFor(String requestId) =>
-      0x60000000 | (requestId.hashCode & 0x0FFFFFFF);
+  static int notificationIdFor(String requestId) {
+    var hash = 2166136261;
+    for (final byte in utf8.encode(requestId)) {
+      hash = ((hash ^ byte) * 16777619) & 0xffffffff;
+    }
+    return 0x60000000 | (hash & 0x0fffffff);
+  }
 
   String toPayload() => jsonEncode({
     'pendingRequestId': requestId,
@@ -262,8 +269,10 @@ final class PendingRequestNotificationAction {
   const PendingRequestNotificationAction({
     required this.actionId,
     required this.label,
+    this.takesText = false,
   });
 
   final String actionId;
   final String label;
+  final bool takesText;
 }

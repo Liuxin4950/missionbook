@@ -33,7 +33,8 @@ internal object AssistantWorkspaceHost {
     var onReady: (() -> Unit)? = null
     var onUnavailable: (() -> Unit)? = null
     var onError: ((String) -> Unit)? = null
-    var onProactiveNotice: ((Map<*, *>) -> Unit)? = null
+    var onPresentRequest: ((Map<*, *>) -> String)? = null
+    var onClearPresentedRequest: (() -> Unit)? = null
     /** 待处理摘要不受 watch（聊天面板是否打开）限制，面板收起时也要能更新角标。 */
     var onPendingSummary: ((Map<*, *>) -> Unit)? = null
 
@@ -59,7 +60,10 @@ internal object AssistantWorkspaceHost {
                     "ready" -> if (!closing) {
                         generation = call.arguments as? Int
                         latestAttachmentState = null
-                        if (generation != null) onReady?.invoke()
+                        if (generation != null) {
+                            AssistantRequestNotifications.clearLegacy(app)
+                            onReady?.invoke()
+                        }
                     }
                     "unavailable" -> if (generation == call.arguments) {
                         generation = null
@@ -75,10 +79,23 @@ internal object AssistantWorkspaceHost {
                             onAttachmentState?.invoke(it)
                         }
                     }
-                    "proactiveNotice" -> (call.arguments as? Map<*, *>)?.let {
-                        if (it["generation"] == generation) {
-                            onProactiveNotice?.invoke(it)
-                        }
+                    "presentPendingRequest" -> {
+                        val data = call.arguments as? Map<*, *>
+                        val request = data?.get("request") as? Map<*, *>
+                        val response = if (request != null && data["generation"] == generation)
+                            onPresentRequest?.invoke(request) else null
+                        result.success(response ?: "unavailable")
+                        return@setMethodCallHandler
+                    }
+                    "clearPresentedRequest" -> if (call.arguments == generation) onClearPresentedRequest?.invoke()
+                    "showRequestNotification" -> {
+                        result.success(runCatching {
+                            AssistantRequestNotifications.show(app, call.arguments as Map<*, *>)
+                        }.getOrDefault(false))
+                        return@setMethodCallHandler
+                    }
+                    "cancelRequestNotification" -> (call.arguments as? Map<*, *>)?.let {
+                        AssistantRequestNotifications.cancel(app, it)
                     }
                     "pendingSummary" -> (call.arguments as? Map<*, *>)?.let {
                         if (it["generation"] == generation) onPendingSummary?.invoke(it)
@@ -112,6 +129,12 @@ internal object AssistantWorkspaceHost {
      * 使用记录方法的 device 通道，避免悬浮聊天的 usage_query 因 MissingPlugin 失败。
      * Activity 重建时会用自己的完整 handler 覆盖它。
      */
+    fun acquireForNotification(context: Context, owner: Any) {
+        val starting = engine == null
+        acquire(context, owner)
+        if (starting) restoreDeviceChannel()
+    }
+
     fun restoreDeviceChannel() {
         val created = engine ?: return
         val app = appContext ?: return
@@ -128,9 +151,9 @@ internal object AssistantWorkspaceHost {
                         result.success(AssistantUsageMonitorService.status(app))
                     }
                     "usageLogDirectory" -> result.success(AssistantUsageMonitorService.usageDirectory(app))
+                    "supervisionApps" -> result.success(UsagePackages.launchable(app))
                     "clearUsageLogs" -> {
-                        AssistantUsageMonitorService.clearUsageLogs(app)
-                        result.success(null)
+                        AssistantUsageMonitorService.clearUsageLogs(app) { result.success(null) }
                     }
                     "requestUsageAccess" -> {
                         app.startActivity(

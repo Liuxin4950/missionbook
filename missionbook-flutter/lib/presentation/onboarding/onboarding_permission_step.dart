@@ -40,7 +40,7 @@ const _featureOptions = [
     feature: _PermissionFeature.appAwareness,
     icon: Icons.query_stats_outlined,
     title: '应用感知',
-    description: '读取前台应用与停留时长作为对话上下文。',
+    description: '记录前台应用与停留时长，用于执行监督与本机时间线，可设置免提醒应用。',
   ),
 ];
 
@@ -70,7 +70,7 @@ _PermissionCopy _permissionCopy(AndroidPermissionKind kind) => switch (kind) {
   ),
   AndroidPermissionKind.usage => const _PermissionCopy(
     '开启应用感知',
-    '仅读取当前应用名称和停留时长，作为悬浮对话上下文。',
+    '仅读取当前应用名称和停留时长，用于执行监督与应用使用记录；不上传截图或应用内内容，可随时关闭。',
     Icons.query_stats_outlined,
   ),
 };

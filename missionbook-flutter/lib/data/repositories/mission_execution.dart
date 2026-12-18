@@ -377,6 +377,10 @@ mixin _MissionExecution on _MissionStore, _MissionCommands, _MissionEvidence {
       await database
           .into(database.executionEvents)
           .insert(eventToCompanion(event));
+      if (event.type == ExecutionEventType.start &&
+          detail.schedule.timePolicy == TimePolicy.fixed) {
+        await AssistantDeviceState(database).recordExecutionStart(event.id, checkedAt);
+      }
       if (event.type == ExecutionEventType.end &&
           event.userReportedResult == UserReportedResult.notCompleted) {
         await database

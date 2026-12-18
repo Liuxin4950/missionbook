@@ -4,7 +4,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../application/notifications/proactive_notifications.dart';
 import '../../application/usage/app_usage_service.dart';
+import '../assistant/entry/assistant_scope.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
@@ -22,10 +24,12 @@ class AppUsagePage extends StatefulWidget {
     super.key,
     required this.service,
     this.clock = DateTime.now,
+    this.preferences,
   });
 
   final AppUsageService service;
   final DateTime Function() clock;
+  final ProactivePreferencesStore? preferences;
 
   @override
   State<AppUsagePage> createState() => _AppUsagePageState();
@@ -42,12 +46,45 @@ class _AppUsagePageState extends State<AppUsagePage>
   String? _error;
   bool _loading = true;
   int _generation = 0;
+  ProactivePreferencesStore? _preferences;
+  StreamSubscription<void>? _preferenceChanges;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_load());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = widget.preferences ??
+        AssistantScope.maybeOf(context)?.controller.proactivePolicy?.preferences;
+    if (store == _preferences) return;
+    unawaited(_preferenceChanges?.cancel());
+    _preferences = store;
+    _preferenceChanges = store?.changes.listen((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _toggleExempt(AppUsageItem item) async {
+    final store = _preferences;
+    if (store == null) return;
+    final current = store.value;
+    final next = Map<String, String>.of(current.exemptApps);
+    if (next.containsKey(item.key)) {
+      next.remove(item.key);
+    } else {
+      next[item.key] = item.label;
+    }
+    try {
+      await store.save(current.copyWith(exemptApps: next));
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) setState(() => _error = '免提醒设置未保存，请重试');
+    }
   }
 
   @override
@@ -58,6 +95,7 @@ class _AppUsagePageState extends State<AppUsagePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_preferenceChanges?.cancel());
     super.dispose();
   }
 
@@ -642,15 +680,32 @@ class _AppUsagePageState extends State<AppUsagePage>
                           Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  item.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: _selected?.key == item.key
-                                        ? theme.colorScheme.primary
-                                        : null,
-                                  ),
+                                child: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        item.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodyMedium?.copyWith(
+                                          color: _selected?.key == item.key
+                                              ? theme.colorScheme.primary
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                    if (_preferences?.value.exemptApps
+                                            .containsKey(item.key) ==
+                                        true) ...[
+                                      const SizedBox(width: AppMetrics.spaceXs),
+                                      Text(
+                                        '免提醒',
+                                        style: theme.textTheme.labelSmall?.copyWith(
+                                          color: theme.colorScheme.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                               Text(
@@ -709,6 +764,15 @@ class _AppUsagePageState extends State<AppUsagePage>
               ),
             ],
           ),
+          if (_preferences != null)
+            SwitchListTile(
+              key: ValueKey('usage-exempt-${_selected!.key}'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('执行期间免提醒'),
+              subtitle: const Text('仍保留使用统计与时间线'),
+              value: _preferences!.value.exemptApps.containsKey(_selected!.key),
+              onChanged: (_) => unawaited(_toggleExempt(_selected!)),
+            ),
           if (sessions == null)
             const LinearProgressIndicator()
           else if (sessions.isEmpty)

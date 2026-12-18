@@ -4,7 +4,31 @@ import 'package:mission_book/application/assistant/pending_request_service.dart'
 import 'package:mission_book/application/notifications/notification_ports.dart';
 import 'package:mission_book/application/notifications/pending_request_notifications.dart';
 import 'package:mission_book/domain/entities/pending_request.dart';
+import 'package:mission_book/application/assistant/assistant_ports.dart';
+import 'package:mission_book/application/notifications/proactive_notifications.dart';
 import 'package:mission_book/domain/notifications/notification_models.dart';
+
+final class _MemoryPreferences implements ProactivePreferencesStore {
+  ProactivePreferences _value = const ProactivePreferences();
+
+  @override
+  ProactivePreferences get value => _value;
+
+  @override
+  Stream<void> get changes => const Stream<void>.empty();
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> save(ProactivePreferences value) async => _value = value;
+}
+
+final class _NoopInbox implements ProactiveInboxStore {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('测试中不应访问主动待办队列');
+}
 
 PendingRequest _request({
   String id = 'operation:session-1:call-1',
@@ -12,15 +36,18 @@ PendingRequest _request({
   PendingRequestStatus status = PendingRequestStatus.pending,
   String summary = '保存「写周报」这一任务',
   bool approvableFromNotification = true,
+  PendingRequestSource source = PendingRequestSource.chat,
+  int? expiresAt,
 }) => PendingRequest(
   header: PendingRequestHeader(
     id: id,
     version: version,
     kind: PendingRequestKind.operationApproval,
-    source: PendingRequestSource.chat,
+    source: source,
     status: status,
     summary: summary,
     createdAt: 0,
+    expiresAt: expiresAt,
     actions: [
       PendingRequestActionSpec(
         action: PendingRequestAction.approve,
@@ -30,6 +57,13 @@ PendingRequest _request({
       PendingRequestActionSpec(
         action: PendingRequestAction.reject,
         label: '拒绝',
+        fromNotification: true,
+      ),
+      const PendingRequestActionSpec(
+        action: PendingRequestAction.answer,
+        actionId: 'answer:text',
+        label: '补充情况',
+        takesText: true,
         fromNotification: true,
       ),
     ],
@@ -87,14 +121,44 @@ class _FakePort implements PendingRequestNotificationPort {
   Future<void> cancel(String requestId) async => cancelled.add(requestId);
 }
 
-Future<void> _settle() => Future<void>.delayed(Duration.zero);
+Future<void> _settle() async {
+  for (var index = 0; index < 6; index++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
 
 void main() {
+  test('提交中保留原通知，失败回到待处理后不重复投递', () async {
+    final adapter = _FakeAdapter([_request()]);
+    final service = PendingRequestService()..attach(adapter);
+    await service.start();
+    final port = _FakePort();
+    final notifier = PendingRequestNotifier(service, port)
+      ..setForeground(false);
+    await notifier.start();
+    for (final status in [
+      PendingRequestStatus.submitting,
+      PendingRequestStatus.pending,
+    ]) {
+      adapter.requests = [_request(status: status)];
+      await service.refresh();
+      await _settle();
+    }
+    expect(port.cancelled, isEmpty);
+    expect(port.shown, hasLength(1));
+    adapter.requests = [];
+    await service.refresh();
+    await _settle();
+    expect(port.cancelled, hasLength(1));
+    await notifier.dispose();
+    service.dispose();
+  });
+
   test('payload 只携带身份、版本与动作，可往返解析', () {
     const notice = PendingRequestNotification(
       requestId: 'operation:1',
       requestVersion: 'v2',
-      title: '有 1 项待处理',
+      title: '书祺 · 待处理',
       body: '摘要正文',
       actions: [
         PendingRequestNotificationAction(
@@ -111,31 +175,11 @@ void main() {
     expect(parsed, isNotNull);
     expect(parsed!.requestId, 'operation:1');
     expect(parsed.requestVersion, 'v2');
-
     expect(PendingRequestNotification.fromPayload('not-json'), isNull);
     expect(PendingRequestNotification.fromPayload(''), isNull);
   });
 
-  test('从通知按钮 actionId 提取请求身份', () {
-    expect(
-      PendingRequestNotification.requestIdFromActionId(
-        'operation:session-1:call-1|v1|reject',
-      ),
-      'operation:session-1:call-1',
-    );
-    expect(
-      PendingRequestNotification.requestIdFromActionId('not-an-action'),
-      isNull,
-    );
-    expect(
-      PendingRequestNotification.requestIdFromActionId(
-        '{"pendingRequestId":"x"}',
-      ),
-      isNull,
-    );
-  });
-
-  test('对 pending 审批发通知，带打开审查与通知内动作', () async {
+  test('后台展示一次系统通知，优先两个快捷回答、补充输入与忽略，重复刷新不重复打扰', () async {
     final adapter = _FakeAdapter([_request()]);
     final service = PendingRequestService(store: MemoryPendingRequestStore());
     service.attach(adapter);
@@ -143,21 +187,20 @@ void main() {
 
     final port = _FakePort();
     final notifier = PendingRequestNotifier(service, port);
+    notifier.setForeground(false);
     await notifier.start();
+    await _settle();
 
     expect(port.shown, hasLength(1));
     final notice = port.shown.single;
-    expect(notice.title, '有 1 项待处理');
+    expect(notice.title, '书祺 · 待处理');
     expect(notice.body, '保存「写周报」这一任务');
-    expect(notice.actions.first.label, '打开审查/回答');
-    expect(
-      notice.actions.map((action) => action.actionId),
-      containsAll(<String>[
-        'operation:session-1:call-1|v1|openReview',
-        'operation:session-1:call-1|v1|approve',
-        'operation:session-1:call-1|v1|reject',
-      ]),
-    );
+    expect(notice.actions.map((action) => action.actionId), [
+      'operation:session-1:call-1|v1|approve',
+      'operation:session-1:call-1|v1|reject',
+      'operation:session-1:call-1|v1|answer:text',
+    ]);
+    expect(notice.actions.last.takesText, isTrue);
     expect(
       PendingRequestNotification.notificationIdFor(notice.requestId),
       PendingRequestNotification.notificationIdFor(
@@ -165,11 +208,15 @@ void main() {
       ),
     );
 
-    notifier.dispose();
+    notifier.refresh();
+    await _settle();
+    expect(port.shown, hasLength(1));
+
+    await notifier.dispose();
     service.dispose();
   });
 
-  test('版本变化用同 notificationId 覆盖，请求消失时撤销', () async {
+  test('版本变化重新提醒且请求消失时撤销；忽略能力请求', () async {
     final adapter = _FakeAdapter([_request()]);
     final service = PendingRequestService(store: MemoryPendingRequestStore());
     service.attach(adapter);
@@ -177,28 +224,186 @@ void main() {
 
     final port = _FakePort();
     final notifier = PendingRequestNotifier(service, port);
+    notifier.setForeground(false);
     await notifier.start();
+    await _settle();
     expect(port.shown, hasLength(1));
 
     adapter.requests = [_request(version: 'v2')];
     await service.refresh();
     await _settle();
     expect(port.shown, hasLength(2));
-    expect(
-      PendingRequestNotification.notificationIdFor(port.shown[0].requestId),
-      PendingRequestNotification.notificationIdFor(port.shown[1].requestId),
-    );
 
     adapter.requests = const [];
     await service.refresh();
     await _settle();
     expect(port.cancelled, contains('operation:session-1:call-1'));
 
-    notifier.dispose();
+    await notifier.dispose();
     service.dispose();
   });
 
-  test('handleResponse 解析按钮 actionId 并交给 service 执行', () async {
+  test('前台只展示一条气泡并落一次投递记录，切后台不再主动弹出', () async {
+    final adapter = _FakeAdapter([
+      _request(expiresAt: DateTime(2026, 12, 18, 12).millisecondsSinceEpoch),
+      _request(id: 'operation:2', summary: '第二条'),
+    ]);
+    final service = PendingRequestService(store: MemoryPendingRequestStore());
+    service.attach(adapter);
+    await service.start();
+
+    final saved = <String, Object?>{};
+    final port = _FakePort();
+    final notifier = PendingRequestNotifier(
+      service,
+      port,
+      loadDelivery: () async => Map<String, Object?>.of(saved),
+      saveDelivery: (value) async {
+        saved
+          ..clear()
+          ..addAll(value);
+      },
+      clock: () => DateTime(2026, 12, 18, 10),
+    );
+    notifier.setSurfaceReady(true);
+    await notifier.start();
+    await _settle();
+
+    expect(notifier.bubble.value?.id, 'operation:session-1:call-1');
+    expect(port.shown, isEmpty);
+    expect(saved.keys, contains('operation:session-1:call-1'));
+
+    notifier.setForeground(false);
+    await _settle();
+    expect(notifier.bubble.value, isNull);
+    expect(port.shown, hasLength(1));
+    expect(port.shown.single.requestId, 'operation:2');
+
+    await notifier.dispose();
+    service.dispose();
+  });
+
+  test('正在查看对应会话时直接由会话卡片承接，不弹气泡也不发通知', () async {
+    final adapter = _FakeAdapter([_request()]);
+    final service = PendingRequestService(store: MemoryPendingRequestStore());
+    service.attach(adapter);
+    await service.start();
+
+    final port = _FakePort();
+    final notifier = PendingRequestNotifier(
+      service,
+      port,
+      clock: () => DateTime(2026, 12, 18, 10),
+    );
+    notifier.setSurfaceReady(true);
+    notifier.setConversation(
+      (summary) => summary.id == 'operation:session-1:call-1',
+    );
+    await notifier.start();
+    await _settle();
+
+    expect(notifier.bubble.value, isNull);
+    expect(port.shown, isEmpty);
+
+    notifier.setConversation(null);
+    await _settle();
+    expect(notifier.bubble.value, isNull);
+    expect(service.find('operation:session-1:call-1'), isNotNull);
+
+    await notifier.dispose();
+    service.dispose();
+  });
+
+  test('悬浮窗展示失败时回退系统通知，展示成功则不重复通知', () async {
+    final adapter = _FakeAdapter([_request()]);
+    final service = PendingRequestService(store: MemoryPendingRequestStore());
+    service.attach(adapter);
+    await service.start();
+
+    final port = _FakePort();
+    final shownOverlay = <String>[];
+    final notifier = PendingRequestNotifier(
+      service,
+      port,
+      presentOverlay: (summary) async {
+        shownOverlay.add(summary.id);
+        return OverlayPresentation.unavailable;
+      },
+      clock: () => DateTime(2026, 12, 18, 10),
+    );
+    notifier.setForeground(false);
+    await notifier.start();
+    await _settle();
+    expect(shownOverlay, hasLength(1));
+    expect(port.shown, hasLength(1));
+
+    final overlayService = PendingRequestService(
+      store: MemoryPendingRequestStore(),
+    );
+    overlayService.attach(_FakeAdapter([_request()]));
+    await overlayService.start();
+    final port2 = _FakePort();
+    final notifier2 = PendingRequestNotifier(
+      overlayService,
+      port2,
+      presentOverlay: (_) async => OverlayPresentation.shown,
+      clock: () => DateTime(2026, 12, 18, 10),
+    );
+    notifier2.setForeground(false);
+    await notifier2.start();
+    await _settle();
+    expect(port2.shown, isEmpty);
+
+    await notifier.dispose();
+    await notifier2.dispose();
+    service.dispose();
+    overlayService.dispose();
+  });
+
+  test('过期请求不再展示，安静时段不弹监督提醒', () async {
+    final now = DateTime(2026, 12, 18, 23, 30);
+    final adapter = _FakeAdapter([
+      _request(
+        id: 'expired',
+        expiresAt: now
+            .subtract(const Duration(minutes: 1))
+            .millisecondsSinceEpoch,
+      ),
+      _request(
+        id: 'supervision:1',
+        source: PendingRequestSource.supervision,
+        summary: '要回到任务吗？',
+      ),
+    ]);
+    final service = PendingRequestService(
+      store: MemoryPendingRequestStore(),
+      clock: () => now,
+    );
+    service.attach(adapter);
+    await service.start();
+
+    final port = _FakePort();
+    final notifier = PendingRequestNotifier(
+      service,
+      port,
+      policy: ProactiveDeliveryPolicy(
+        preferences: _MemoryPreferences(),
+        inbox: _NoopInbox(),
+        now: () => now,
+      ),
+      clock: () => now,
+    );
+    notifier.setForeground(false);
+    await notifier.start();
+    await _settle();
+    expect(port.shown, isEmpty);
+    expect(notifier.bubble.value, isNull);
+
+    await notifier.dispose();
+    service.dispose();
+  });
+
+  test('handleResponse 只在当前版本与动作仍有效时提交，并传递补充文字', () async {
     final adapter = _FakeAdapter([_request()]);
     final service = PendingRequestService(store: MemoryPendingRequestStore());
     service.attach(adapter);
@@ -207,16 +412,28 @@ void main() {
     final port = _FakePort();
     final notifier = PendingRequestNotifier(service, port);
     await notifier.start();
+    await _settle();
+
+    final stale = await notifier.handleResponse(
+      'operation:session-1:call-1|v0|approve',
+    );
+    expect(stale?.status, PendingRequestActionResultStatus.stale);
 
     final result = await notifier.handleResponse(
       'operation:session-1:call-1|v1|approve',
     );
     expect(result?.status, PendingRequestActionResultStatus.submitted);
-    expect(adapter.acted, hasLength(1));
     expect(adapter.acted.single.action, PendingRequestAction.approve);
-    expect(adapter.acted.single.version, 'v1');
 
-    notifier.dispose();
+    final text = await notifier.handleResponse(
+      'operation:session-1:call-1|v1|answer:text',
+      text: '需要先确认',
+    );
+    expect(text?.status, PendingRequestActionResultStatus.submitted);
+    expect(adapter.acted.last.action, PendingRequestAction.answer);
+    expect(adapter.acted.last.version, 'v1');
+
+    await notifier.dispose();
     service.dispose();
   });
 }

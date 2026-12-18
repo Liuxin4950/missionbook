@@ -1,11 +1,8 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/data/notifications/android_notification_dispatcher.dart';
-import 'package:mission_book/domain/entities/interaction_entities.dart';
 import 'package:mission_book/domain/notifications/notification_models.dart';
 
 void main() {
@@ -146,38 +143,67 @@ void main() {
     expect((calls.last.arguments as Map)['stopped'], isTrue);
   });
 
-  test('主动通知动作按 option ID 路由并携带请求版本，不序列化选项正文', () async {
-    const notice = ProactiveNotification(
-      inboxId: 'inbox-plan',
-      kind: ProactiveNotificationKind.plan,
-      title: '计划建议',
-      body: '有一个待处理的任务建议，点击查看',
-      notificationId: 0x50000003,
-      requestId: 'proactive:inbox-plan',
-      requestVersion: 'plan-version-1',
-      options: [
-        InteractionOption(id: 'opt-1', label: '改到周末'),
-        InteractionOption(id: 'opt-2', label: '先保持不变'),
-        InteractionOption(id: 'apply', label: '一键应用'),
+  test('待处理请求通知走原生统一渠道并透传动作与文字回复标记', () async {
+    const workspace = MethodChannel('mission_book/assistant_workspace');
+    final sent = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(workspace, (call) async {
+          sent.add(call);
+          return call.method == 'showRequestNotification' ? true : null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(workspace, null);
+    });
+    const notice = PendingRequestNotification(
+      requestId: 'supervision:1',
+      requestVersion: 'v1',
+      title: '书祺 · 执行提醒',
+      body: '要回到任务吗？',
+      actions: [
+        PendingRequestNotificationAction(
+          actionId: 'supervision:1|v1|answer:related',
+          label: '与任务有关',
+        ),
+        PendingRequestNotificationAction(
+          actionId: 'supervision:1|v1|answer:text',
+          label: '补充情况',
+          takesText: true,
+        ),
       ],
-      canApplyPlan: true,
     );
+    const port = AndroidPendingRequestNotificationPort();
+    await port.show(notice);
+    expect(sent.single.method, 'showRequestNotification');
+    final arguments = sent.single.arguments as Map;
+    expect(arguments['id'], 'supervision:1');
+    expect(arguments['notificationId'],
+        PendingRequestNotification.notificationIdFor('supervision:1'));
+    expect((arguments['actions'] as List).last['text'], isTrue);
 
-    await dispatcher.proactivePort.show(notice);
+    await port.cancel('supervision:1');
+    expect(sent.last.method, 'cancelRequestNotification');
+  });
 
-    final sent = calls.single.arguments as Map;
-    final android = sent['platformSpecifics'] as Map;
-    final actions = android['actions'] as List;
-    expect(actions.map((action) => (action as Map)['id']), [
-      'proactive_answer_apply',
-      'proactive_answer_opt-1',
-      'proactive_answer_opt-2',
-    ]);
-    final payload = sent['payload'] as String;
-    final decoded = jsonDecode(payload) as Map<String, Object?>;
-    expect(decoded['proactiveRequestId'], 'proactive:inbox-plan');
-    expect(decoded['proactiveRequestVersion'], 'plan-version-1');
-    expect(payload, isNot(contains('改到周末')));
+  test('待处理请求通知渠道不可用时抛出 StateError 交由协调器降级', () async {
+    const workspace = MethodChannel('mission_book/assistant_workspace');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(workspace, (call) async => false);
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(workspace, null);
+    });
+    const port = AndroidPendingRequestNotificationPort();
+    await expectLater(
+      port.show(const PendingRequestNotification(
+        requestId: 'r1',
+        requestVersion: 'v1',
+        title: 't',
+        body: 'b',
+        actions: [],
+      )),
+      throwsA(isA<StateError>()),
+    );
   });
 
   test('外观失效通道失败仍撤销系统通知，不阻断后续对账', () async {

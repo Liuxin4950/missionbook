@@ -178,7 +178,6 @@ internal class CaptureEditorView(
     context: Context,
     image: Bitmap,
     onConfirm: (android.graphics.Rect) -> Unit,
-    onLongCapture: (android.graphics.Rect) -> Unit,
     private val onCancel: () -> Unit,
 ) : FrameLayout(context) {
     private fun dp(value: Int) = AssistantNativeTheme.dp(context, value)
@@ -249,11 +248,6 @@ internal class CaptureEditorView(
             canvas.selectFull()
             syncToolbarState()
         }
-        val long = tool("长截图") {
-            if (canvas.selection.box == null) canvas.selectFull()
-            canvas.crop()?.let(onLongCapture)
-        }
-        long.contentDescription = "长截图"
         val done = tool("完成") { canvas.crop()?.let(onConfirm) }
         tool("×") { onCancel() }.contentDescription = "取消截图"
         val hint = TextView(context).apply {

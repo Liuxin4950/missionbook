@@ -134,7 +134,7 @@ void main() {
     expect(result.status, ProactiveOpenStatus.missing);
   });
 
-  test('打开 review 待办写回问句并消费', () async {
+  test('打开 review 待办只标记已查看，不消费也不直接写入会话', () async {
     final detail = await finishMission();
     final item = await readyItem(detail.mission.id);
     final assistant = await buildController();
@@ -144,12 +144,16 @@ void main() {
     expect(result.status, ProactiveOpenStatus.opened, reason: result.message);
     expect(
       (await inbox.findById(item.id))!.status,
-      ProactiveInboxStatus.consumed,
+      ProactiveInboxStatus.seen,
     );
     expect(
       assistant.transcript.whereType<AssistantMessage>().any(
         (message) => message.text == item.question,
       ),
+      isFalse,
+    );
+    expect(
+      assistant.proactiveInboxItems.any((entry) => entry.id == item.id),
       isTrue,
     );
   });

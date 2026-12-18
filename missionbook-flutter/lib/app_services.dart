@@ -66,7 +66,11 @@ class _AppServices {
       materials: repository,
     );
     _memory = DriftMemoryRepository(_database);
-    _usage = AppUsageService(createAppUsageRepository());
+    final deviceState = AssistantDeviceState(_database);
+    _usage = AppUsageService(
+      createAppUsageRepository(),
+      executionStart: deviceState.executionStart,
+    );
     _records = RecordService(recordRepository, _missionService);
     final analysisStore = DriftAnalysisStore(_database);
     _web = WebService(
@@ -136,13 +140,30 @@ class _AppServices {
     // 统一待处理请求：五个来源适配器共享同一控制器实例；持久化只存头部快照，
     // 启动时先恢复，实时来源出现同 id/version 时以实时请求为准。
     _pendingRequests =
-        PendingRequestService(store: DriftPendingRequestStore(_database))
+        PendingRequestService(
+          store: DriftPendingRequestStore(_database),
+          openQuestionSession: (id) async {
+            await _assistant.initialize();
+            if (!_assistant.isBusy && !_assistant.needsOutcomeResolution) {
+              await _assistant.openConversation(id);
+            }
+          },
+        )
           ..attach(AssistantQuestionPendingAdapter(_assistant))
           ..attach(AssistantOperationPendingAdapter(_assistant))
           ..attach(ProactivePendingAdapter(_assistant))
           ..attach(DevelopmentApprovalPendingAdapter(_development))
           ..attach(DevelopmentQuestionPendingAdapter(_development));
-    unawaited(_pendingRequests.start());
+    if (proactivePreferences != null && _usage.supported) {
+      _supervision = AssistantSupervision(
+        _assistant, _missionService,
+        preferences: proactivePreferences,
+        executionStart: deviceState.executionStart,
+        loadState: () => deviceState.load('supervision'),
+        saveState: (state) => deviceState.save('supervision', state),
+      );
+      _pendingRequests.attach(_supervision!);
+    }
     final planningProfile = UserPlanningProfileBuilder(
       missions: _missionService,
       memory: MemoryContextAssembler(
@@ -179,7 +200,10 @@ class _AppServices {
         _assistant,
         speech: speech,
         appVoice: _assistantVoice,
-        supervision: AssistantSupervision(_assistant, _missionService),
+        supervision: _supervision,
+        onDeliveryChanged: () => _requestDelivery.refresh(),
+        onNotificationAction: (payload, text) => _requestDelivery.handleResponse(payload, text: text),
+        onOverlayDismissed: (id, version) => _requestDelivery.overlayDismissed(id, version),
         pendingRequests: _pendingRequests,
         onOpenPendingRequest: requestPendingRequestOpen,
       )..install();
@@ -187,11 +211,35 @@ class _AppServices {
       _overlay = AssistantWorkspaceBridge(
         _assistant,
         desktopVoice: _assistantVoice,
-        supervision: AssistantSupervision(_assistant, _missionService),
+        supervision: _supervision,
+        onDeliveryChanged: () => _requestDelivery.refresh(),
+        onNotificationAction: (payload, text) => _requestDelivery.handleResponse(payload, text: text),
+        onOverlayDismissed: (id, version) => _requestDelivery.overlayDismissed(id, version),
         pendingRequests: _pendingRequests,
         onOpenPendingRequest: requestPendingRequestOpen,
       )..install();
     }
+    _requestDelivery = PendingRequestNotifier(
+      _pendingRequests,
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? const AndroidPendingRequestNotificationPort()
+          : const UnsupportedPendingRequestNotificationPort(),
+      policy: _proactivePolicy,
+      presentOverlay: _overlay?.presentRequest,
+      clearOverlay: _overlay?.clearPresentedRequest,
+      loadDelivery: () => deviceState.load('request_delivery'),
+      saveDelivery: (state) => deviceState.save('request_delivery', state),
+      canInterrupt: () => !_assistantVoice.active && !_assistantInputBlocked,
+      onOpen: (id) async => requestPendingRequestOpen(id),
+      assistantName: () => _assistant.persona.name,
+      prepare: () async {
+        await _assistant.initialize();
+        await _pendingRequests.refresh();
+      },
+    );
+    _requestDelivery.setConversation(_conversationMatches);
+    _assistant.addListener(_syncAssistantContext);
+    unawaited(_startRequestDelivery());
     // 工作区就绪后启动主动编排：先恢复遗留 generating，再开始消费。
     unawaited(_proactiveOrchestrator.start());
   }
@@ -213,7 +261,26 @@ class _AppServices {
   ProactiveDeliveryPolicy? get proactivePolicy => _proactivePolicy;
   final _proactiveOpen = StreamController<String>.broadcast(sync: true);
   final _pendingProactiveInboxIds = <String>[];
-  bool _appForeground = true;
+  bool _appForeground = false;
+  AssistantSupervision? _supervision;
+  late final PendingRequestNotifier _requestDelivery;
+  Future<void>? _deliveryClose;
+
+  Future<void> _startRequestDelivery() async {
+    try {
+      await _pendingRequests.start();
+      await _assistant.initialize();
+      await _pendingRequests.refresh();
+      if (_deliveryClose == null) await _requestDelivery.start();
+    } on Object catch (error) {
+      debugPrint('助手通知初始化失败：${error.runtimeType}');
+    }
+  }
+
+  Future<void> closeRequestDelivery() => _deliveryClose ??= () async {
+    _assistant.removeListener(_syncAssistantContext);
+    await _requestDelivery.dispose();
+  }();
 
   /// 主动待办打开请求：冷启动/后台点击先入缓冲，外壳订阅后按顺序重放。
   Stream<String> get proactiveOpenRequests async* {
@@ -255,9 +322,26 @@ class _AppServices {
   }
 
   bool get appForeground => _appForeground;
+  bool _assistantChatVisible = false;
+  bool _assistantInputBlocked = false;
+  String _assistantContextKey = '';
+
+  bool _conversationMatches(PendingRequestSummary summary) =>
+      _assistantChatVisible && _appForeground && _assistant.matchesConversation(summary);
+
+  void _syncAssistantContext() {
+    if (_deliveryClose != null) return;
+    final reference = _assistant.reference;
+    final key =
+        '${_assistant.currentSessionId}|${reference?.type.name}:${reference?.id}';
+    if (key == _assistantContextKey) return;
+    _assistantContextKey = key;
+    if (_assistantChatVisible) _requestDelivery.refresh();
+  }
 
   void setAppForeground(bool value) {
     _appForeground = value;
+    _requestDelivery.setForeground(value);
     final overlay = _overlay;
     if (overlay != null) {
       overlay.setAppForeground(value);
@@ -300,8 +384,18 @@ class _AppServices {
   late final AttachmentCoordinator _attachments;
   late final AttachmentStore _attachmentStore;
   AssistantWorkspaceBridge? _overlay;
-  void setAssistantChatVisible(bool visible) =>
-      _overlay?.setAssistantChatVisible(visible);
+  void setAssistantChatVisible(bool visible) {
+    _assistantChatVisible = visible;
+    _overlay?.setAssistantChatVisible(visible);
+    if (_deliveryClose == null) _requestDelivery.refresh();
+  }
+
+  /// 键盘/输入区正在编辑时暂缓弹出新气泡，保留角标与待处理请求。
+  void setAssistantInputBlocked(bool blocked) {
+    if (_assistantInputBlocked == blocked) return;
+    _assistantInputBlocked = blocked;
+    if (!blocked && _deliveryClose == null) _requestDelivery.refresh();
+  }
   TodayWidgetBridge? _todayWidget;
   Future<void> Function()? closeFrontend;
   Future<void>? _closing;
@@ -311,9 +405,10 @@ class _AppServices {
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
-    stopExternalEntry();
     await closeResources(
       [
+        (name: 'assistant request delivery', close: closeRequestDelivery),
+        (name: 'assistant native bridge', close: stopExternalEntry),
         (
           name: 'development bridge',
           close: () => _development.setBridgeEnabled(false),
@@ -325,7 +420,10 @@ class _AppServices {
         // 待处理请求读取聊天/开发控制器，须在它们释放前停用。
         (
           name: 'pending requests',
-          close: () async => _pendingRequests.dispose(),
+          close: () async {
+            _pendingRequests.dispose();
+            _supervision?.dispose();
+          },
         ),
         (name: 'pending request open', close: _pendingRequestOpen.close),
         // 主动编排先停止写入，再释放它依赖的任务/目标订阅与数据库。

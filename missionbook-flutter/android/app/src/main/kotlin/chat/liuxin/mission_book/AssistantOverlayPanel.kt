@@ -38,9 +38,8 @@ internal class AssistantOverlayPanel(
     private val onRecord: (String) -> Unit,
     private val enableIme: () -> Unit,
     private val onOpenPendingRequest: (String) -> Unit,
-    private val onActPendingRequest: (String, String, String, String?, String?) -> Unit,
+    private val onActPendingRequest: (String, String, String, String?, String?, String?) -> Unit,
     private val onDismissPending: () -> Unit,
-    private val noticeOnly: Boolean = false,
     private val pendingOnly: Boolean = false,
 ) : LinearLayout(context) {
     private val heading = textView("书祺", AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
@@ -75,7 +74,6 @@ internal class AssistantOverlayPanel(
         })
     }
     private val timeline = LinearLayout(context).apply { orientation = VERTICAL }
-    private val noticeArea = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
     private val pendingArea = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
     private val moreArea = LinearLayout(context).apply { visibility = GONE; orientation = VERTICAL }
     private val tools = LinearLayout(context).apply { orientation = HORIZONTAL }
@@ -137,10 +135,6 @@ internal class AssistantOverlayPanel(
     private var expectedDraft: String? = null
     private var draftMismatch: (() -> Unit)? = null
     private var pendingVoiceDraft: String? = null
-    /** 当前仍在提醒面上的主动提醒身份；截图来源会带上它，恢复时据此保住提醒。 */
-    var activeNoticeId: String? = null
-        private set
-    val showingNoticeOnly: Boolean get() = noticeOnly
     val showingPendingOnly: Boolean get() = pendingOnly
     private val back = icon(R.drawable.assistant_back, "返回工具") { showTools() }.apply { visibility = GONE }
     private val clearSessionButton = textView("清空", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
@@ -200,7 +194,6 @@ internal class AssistantOverlayPanel(
         tools.addView(tool(R.drawable.assistant_chat, "文字") { openComposer(true) })
         body.addView(tools)
         body.addView(moreArea)
-        body.addView(noticeArea)
         body.addView(pendingArea)
         body.addView(timeline)
         body.addView(hint)
@@ -228,12 +221,6 @@ internal class AssistantOverlayPanel(
                 if (!changingInput) { updateSend(); syncDraft() }
             }
         })
-        if (noticeOnly) {
-            // 主动提醒面只承载提醒内容与动作，不重新出现“书祺 + 截图/语音/文字”的矩形工具首页。
-            tools.visibility = GONE
-            moreArea.visibility = GONE
-            back.visibility = GONE
-        }
         if (pendingOnly) {
             // 待处理气泡沿用同一聊天面板卡片和字体，仅保留请求内容与动作。
             tools.visibility = GONE
@@ -449,8 +436,6 @@ internal class AssistantOverlayPanel(
 
     private fun renderPending() {
         pendingArea.removeAllViews()
-        pendingArea.removeAllViews()
-        if (noticeOnly) { pendingArea.visibility = GONE; return }
         val currentOperationIds = if (inConversation) {
             operations.mapNotNull { it["id"] as? String }.toSet()
         } else emptySet()
@@ -517,20 +502,51 @@ internal class AssistantOverlayPanel(
                 textView(reason, AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary),
                 LayoutParams(-1, -2),
             )
-            if (actions.isNotEmpty()) {
+            val supplement = actions.firstOrNull { it["takesText"] == true && it["requiresUi"] != true }
+            if (supplement != null) {
+                val editor = EditText(context).apply {
+                    hint = "补充情况…"
+                    setTextColor(AssistantNativeTheme.textPrimary)
+                    setHintTextColor(AssistantNativeTheme.textSecondary)
+                    maxLines = 3
+                    isEnabled = status == "pending" && supplement["enabled"] != false
+                    setOnTouchListener { _, event ->
+                        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                            enableIme()
+                            post {
+                                requestFocus()
+                                context.getSystemService(InputMethodManager::class.java)
+                                    .showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+                            }
+                        }
+                        false
+                    }
+                }
+                addView(LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(editor, LayoutParams(0, -2, 1f))
+                    addView(pendingActionButton("发送", "answer", editor.isEnabled) {
+                        val text = editor.text.toString().trim()
+                        if (text.isEmpty()) editor.error = "请输入补充情况"
+                        else onActPendingRequest(id, version, "answer", supplement["actionId"] as? String, null, text)
+                    })
+                }, LayoutParams(-1, -2))
+            }
+            for (row in actions.filter { it !== supplement }.chunked(2)) {
                 addView(LinearLayout(context).apply {
                     orientation = HORIZONTAL
                     gravity = Gravity.END
-                    actions.forEach { spec ->
+                    row.forEach { spec ->
                         val action = spec["action"] as? String ?: return@forEach
                         val label = spec["label"] as? String ?: return@forEach
                         val enabled = spec["enabled"] != false && status == "pending"
-                        val requiresUi = spec["requiresUi"] == true || action == "openReview"
+                        val requiresUi = spec["requiresUi"] == true || spec["takesText"] == true || action == "openReview"
                         val actionId = spec["actionId"] as? String
                         val optionId = spec["optionId"] as? String
                         addView(pendingActionButton(label, action, enabled) {
                             if (requiresUi) onOpenPendingRequest(id)
-                            else onActPendingRequest(id, version, action, actionId, optionId)
+                            else onActPendingRequest(id, version, action,
+                                actionId ?: optionId?.let { "$action:$it" } ?: action, optionId, null)
                         }, LayoutParams(0, -2, 1f).apply {
                             marginStart = dp(AssistantNativeTheme.spaceXs)
                         })
@@ -581,107 +597,6 @@ internal class AssistantOverlayPanel(
     private fun applyHint(error: String?) {
         hint.setTextColor(if (error == null) AssistantNativeTheme.textSecondary else AssistantNativeTheme.error)
         hint.background = if (error == null) null else shape(AssistantNativeTheme.errorSoft, AssistantNativeTheme.radiusSm)
-    }
-
-    fun clearNotice() {
-        activeNoticeId = null
-        noticeArea.visibility = GONE
-        noticeArea.removeAllViews()
-    }
-
-    fun notice(value: Map<*, *>, clear: () -> Unit) {
-        val id = value["sessionId"] as? String ?: return
-        val inboxId = value["inboxId"] as? String
-        val requestId = value["requestId"] as? String
-        val requestVersion = value["requestVersion"] as? String
-        val task = value["missionId"] as? String
-        val message = value["message"] as? String ?: return
-        activeNoticeId = id
-        fun gone() {
-            activeNoticeId = null
-            noticeArea.visibility = GONE
-            noticeArea.removeAllViews()
-            clear()
-        }
-        noticeArea.removeAllViews()
-        if (inboxId != null) {
-            val preview = (value["preview"] as? String)?.trim().orEmpty()
-            val canApply = value["canApply"] == true
-            val options = (value["options"] as? List<*>)
-                ?.mapNotNull { it as? Map<*, *> }
-                ?.mapNotNull { option ->
-                    val optionId = option["id"] as? String
-                    val label = (option["label"] as? String)?.trim()
-                    if (optionId.isNullOrBlank() || label.isNullOrBlank()) null
-                    else optionId to label
-                }
-                ?.take(4)
-                ?: emptyList()
-            val body = if (preview.isEmpty()) message else "$message\n$preview"
-            noticeArea.addView(textView(body, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
-                background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusMd)
-            }, LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) })
-            if (!requestId.isNullOrBlank() && !requestVersion.isNullOrBlank()) {
-                options.forEach { (optionId, label) ->
-                    noticeArea.addView(
-                        textView(label, AssistantNativeTheme.textMetadata, AssistantNativeTheme.primary).apply {
-                            minHeight = dp(40)
-                            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                            isClickable = true
-                            isFocusable = true
-                            background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
-                            setOnClickListener {
-                                AssistantWorkspaceHost.call("answerProactive", mapOf(
-                                    "requestId" to requestId,
-                                    "requestVersion" to requestVersion,
-                                    "optionId" to optionId,
-                                ), ::showError) { snapshot ->
-                                    gone(); accept(snapshot); openComposer(true)
-                                }
-                            }
-                        },
-                        LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) },
-                    )
-                }
-            }
-            val row = mutableListOf<Pair<String, () -> Unit>>()
-            row.add((if (canApply) "微调" else "查看") to {
-                AssistantWorkspaceHost.call("openProactive", mapOf(
-                    "inboxId" to inboxId,
-                    "requestId" to requestId,
-                    "requestVersion" to requestVersion,
-                ), ::showError) { snapshot ->
-                    gone(); accept(snapshot); openComposer(true)
-                }
-            })
-            noticeArea.addView(actions(*row.toTypedArray()))
-            noticeArea.visibility = VISIBLE
-            return
-        }
-        fun dismiss(later: Boolean) {
-            AssistantWorkspaceHost.call("dismissNotice", mapOf("later" to later), ::showError) { gone() }
-        }
-        noticeArea.addView(textView(message, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
-            background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusMd)
-        }, LayoutParams(-1, -2).apply { bottomMargin = dp(AssistantNativeTheme.spaceXs) })
-        noticeArea.addView(actions("回复" to {
-            AssistantWorkspaceHost.call("openNotice", mapOf("sessionId" to id), ::showError) { snapshot ->
-                gone(); accept(snapshot); openComposer(true)
-            }
-        }, "稍后 5 分钟" to { dismiss(true) }, "本次不再" to { dismiss(false) }))
-        if (task != null) {
-            noticeArea.addView(actions(
-                "回到任务" to {
-                    AssistantWorkspaceHost.call("returnToTask", emptyMap(), ::showError) { gone(); onMission(task) }
-                },
-                "我卡住了" to {
-                    AssistantWorkspaceHost.call("helpStuck", mapOf("missionId" to task), ::showError) { snapshot ->
-                        gone(); accept(snapshot); openComposer(true)
-                    }
-                },
-            ))
-        }
-        noticeArea.visibility = VISIBLE
     }
 
     /**
@@ -791,7 +706,7 @@ internal class AssistantOverlayPanel(
         renderPending()
         stickToBottom = true
         // 提醒面进入会话后不再提供“返回工具”，避免把主动提醒面变成矩形工具首页。
-        back.visibility = if (noticeOnly) GONE else VISIBLE
+        back.visibility = VISIBLE
         tools.visibility = GONE; moreArea.visibility = GONE
         previewId = null
         redrawConversation()
@@ -805,7 +720,6 @@ internal class AssistantOverlayPanel(
     }
 
     private fun showTools() {
-        if (noticeOnly) return
         hideKeyboard(); requestFocus(); editing = false
         inConversation = false; previewId = null; stickToBottom = true
         renderPending()

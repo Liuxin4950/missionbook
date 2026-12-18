@@ -40,12 +40,17 @@ final class PendingRequestActionResult {
 
 /// 汇总多个来源的待处理请求，负责合并、版本门禁、单飞提交与持久快照对账。
 final class PendingRequestService extends ChangeNotifier {
-  PendingRequestService({PendingRequestStore? store, DateTime Function()? clock})
+  PendingRequestService({
+    PendingRequestStore? store,
+    DateTime Function()? clock,
+    this.openQuestionSession,
+  })
     : _store = store ?? MemoryPendingRequestStore(),
       _clock = clock ?? DateTime.now;
 
   final PendingRequestStore _store;
   final DateTime Function() _clock;
+  final Future<void> Function(String sessionId)? openQuestionSession;
 
   final Map<String, PendingRequestAdapter> _adapters = {};
   final Map<String, VoidCallback> _listeners = {};
@@ -127,19 +132,14 @@ final class PendingRequestService extends ChangeNotifier {
         collected.add(_SourceRequest(request, adapter));
       }
     }
-    final liveKeys = {
-      for (final source in collected)
-        '${source.request.header.id}\u0000${source.request.header.version}',
-    };
+    // 实时来源接管同一 id 后，旧快照不能在答复完成后重新进入列表。
+    final liveIds = {for (final source in collected) source.request.header.id};
+    _recoveryRequests.removeWhere((id, _) => liveIds.contains(id) || _manualRequests.containsKey(id));
     for (final recovery in _recoveryRequests.values) {
-      final key = '${recovery.header.id}\u0000${recovery.header.version}';
-      if (!liveKeys.contains(key)) {
-        collected.add(_SourceRequest(recovery, null));
-      }
+      collected.add(_SourceRequest(recovery, null));
     }
     for (final manual in _manualRequests.values) {
-      final key = '${manual.header.id}\u0000${manual.header.version}';
-      if (!liveKeys.contains(key)) {
+      if (!liveIds.contains(manual.header.id)) {
         collected.add(_SourceRequest(manual, null));
       }
     }
@@ -148,6 +148,27 @@ final class PendingRequestService extends ChangeNotifier {
     _actionAdapters = merged.actionAdapters;
     notifyListeners();
     await _persist();
+  }
+
+  /// 冷启动时只用快照定位原会话，必须重新从原消息生成请求和动作。
+  Future<void> restoreQuestion(String id, String version) async {
+    final open = openQuestionSession;
+    final current = find(id);
+    if (open == null ||
+        current?.header.source != PendingRequestSource.recovery ||
+        !id.startsWith('chat:') ||
+        current?.header.version != version ||
+        current?.header.kind != PendingRequestKind.question) {
+      return;
+    }
+    final sessionId = current?.header.target?.sessionId;
+    if (sessionId == null) return;
+    try {
+      await open(sessionId);
+      await refresh();
+    } on Object {
+      // 找不到来源时只保留恢复提示，不按快照提交动作。
+    }
   }
 
   /// 用持久化快照重建恢复请求并与实时来源对齐；供启动恢复与运行期对账复用。
@@ -169,6 +190,10 @@ final class PendingRequestService extends ChangeNotifier {
       return const PendingRequestActionResult(PendingRequestActionResultStatus.stale);
     }
     if (request.header.version != version) {
+      return const PendingRequestActionResult(PendingRequestActionResultStatus.stale);
+    }
+    if (request.header.expiresAt case final int at
+        when at <= _clock().millisecondsSinceEpoch) {
       return const PendingRequestActionResult(PendingRequestActionResultStatus.stale);
     }
     final spec = _specFor(request, action, actionId);
@@ -204,7 +229,14 @@ final class PendingRequestService extends ChangeNotifier {
 
     PendingRequestActionResult result;
     try {
-      result = await adapter.act(request, action, input: input);
+      final option = spec.optionId;
+      result = await adapter.act(
+        request,
+        action,
+        input: option == null || actionId == null
+            ? input
+            : {...?input, 'optionId': option},
+      );
     } catch (error) {
       result = PendingRequestActionResult(
         PendingRequestActionResultStatus.retryable,
@@ -369,7 +401,8 @@ final class PendingRequestService extends ChangeNotifier {
       final now = _clock().millisecondsSinceEpoch;
       final snapshots = <PendingRequestSnapshot>[
         for (final request in _requests)
-          if (_isPersistable(request.header.status))
+          if (request.header.source != PendingRequestSource.supervision &&
+              _isPersistable(request.header.status))
             PendingRequestSnapshot(
               id: request.header.id,
               version: request.header.version,

@@ -49,6 +49,7 @@ class MainActivity : FlutterActivity() {
     private var pendingAssistantOpen = false
     private var pendingMission: String? = null
     private var pendingAssistantSession: String? = null
+    private var pendingAssistantRequest: String? = null
     private var pendingAssistantRecord: String? = null
     private var pendingAssistantRoute: String? = null
     private var pendingExternalLaunch = false
@@ -70,6 +71,7 @@ class MainActivity : FlutterActivity() {
         pendingAssistantOpen = intent?.getBooleanExtra(EXTRA_OPEN_ASSISTANT, false) == true
         pendingMission = intent?.getStringExtra(EXTRA_ASSISTANT_MISSION)
         pendingAssistantSession = intent?.getStringExtra(EXTRA_ASSISTANT_SESSION)
+        pendingAssistantRequest = intent?.getStringExtra(AssistantRequestNotifications.REQUEST)
         pendingAssistantRecord = intent?.getStringExtra(EXTRA_ASSISTANT_RECORD)
         captureAssistantRoute(intent)
         captureWidgetEntry(intent)
@@ -275,6 +277,11 @@ class MainActivity : FlutterActivity() {
                         result.success(id)
                     }
                     // 悬浮语音面板的「打开语音设置」：一次性取走，重复调用返回 null。
+                    "consumeAssistantRequest" -> {
+                        result.success(pendingAssistantRequest)
+                        pendingAssistantRequest = null
+                        intent?.removeExtra(AssistantRequestNotifications.REQUEST)
+                    }
                     "consumeAssistantRoute" -> {
                         val route = pendingAssistantRoute
                         pendingAssistantRoute = null
@@ -364,9 +371,9 @@ class MainActivity : FlutterActivity() {
                             result.success(AssistantUsageMonitorService.status(this))
                         }
                         "usageLogDirectory" -> result.success(AssistantUsageMonitorService.usageDirectory(this))
+                        "supervisionApps" -> result.success(UsagePackages.launchable(this))
                         "clearUsageLogs" -> {
-                            AssistantUsageMonitorService.clearUsageLogs(this)
-                            result.success(null)
+                            AssistantUsageMonitorService.clearUsageLogs(this) { result.success(null) }
                         }
                         "usageSystemAggregate" -> {
                             val start = call.argument<Number>("start")?.toLong()
@@ -441,6 +448,8 @@ class MainActivity : FlutterActivity() {
             deviceChannel?.invokeMethod("externalEntryOpened", null)
         }
         pendingAssistantSession = intent.getStringExtra(EXTRA_ASSISTANT_SESSION)
+        pendingAssistantRequest = intent.getStringExtra(AssistantRequestNotifications.REQUEST)
+        if (pendingAssistantRequest != null) assistantOverlayChannel?.invokeMethod("pendingAssistantRequest", null)
         captureWidgetEntry(intent)
         // 热启动：应用已在运行时也要把同一份路由交给已在监听的外壳。
         if (captureAssistantRoute(intent) != null) {
@@ -917,8 +926,8 @@ class MainActivity : FlutterActivity() {
         val files = assistantCaptureRoot().listFiles() ?: return
         val cutoff = System.currentTimeMillis() - STALE_ASSISTANT_CAPTURE_MILLIS
         for (file in files) {
-            if (!file.isFile || file.lastModified() >= cutoff) continue
-            file.delete()
+            if (file.lastModified() >= cutoff) continue
+            if (file.isDirectory) file.deleteRecursively() else file.delete()
         }
     }
 

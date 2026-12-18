@@ -17,6 +17,10 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
     </queries>
     <application
         android:fullBackupContent="@xml/assistant_backup_rules"
@@ -49,6 +53,11 @@
             </intent-filter>
         </activity>
         <activity android:name=".AssistantCaptureConsentActivity"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.capture"
+            android:excludeFromRecents="true"
+            android:theme="@style/AssistantCaptureTheme" />
+        <activity android:name=".AssistantCapturePreviewActivity"
             android:exported="false"
             android:taskAffinity="${applicationId}.capture"
             android:excludeFromRecents="true"
@@ -118,6 +127,7 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/usage_widget_medium_info" />
         </receiver>
+        <receiver android:name=".AssistantRequestActionReceiver" android:exported="false" />
         <receiver android:name=".TodayWidgetDateReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

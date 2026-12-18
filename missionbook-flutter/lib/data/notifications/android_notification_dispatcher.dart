@@ -107,14 +107,6 @@ class AndroidNotificationDispatcher implements NotificationDispatcher {
   void updateExactAlarmPermission(bool allowed) =>
       _exactAlarmsAllowed = allowed;
 
-  /// 主动助手通知复用同一插件实例，但走独立通道与 payload 命名空间。
-  ProactiveNotificationPort get proactivePort =>
-      AndroidProactiveNotificationPort(_plugin);
-
-  /// 待处理请求通知同样复用插件实例，走独立通道与 payload 命名空间。
-  PendingRequestNotificationPort get pendingRequestPort =>
-      AndroidPendingRequestNotificationPort(_plugin);
-
   static const _appearance = MethodChannel(
     'mission_book/notification_appearance',
   );
@@ -271,131 +263,34 @@ class AndroidNotificationDispatcher implements NotificationDispatcher {
   }
 }
 
-/// 主动助手通道：低重要性、可清除，与任务提醒的 ID/payload 完全隔离。
-class AndroidProactiveNotificationPort implements ProactiveNotificationPort {
-  const AndroidProactiveNotificationPort(this._plugin);
+class AndroidPendingRequestNotificationPort implements PendingRequestNotificationPort {
+  const AndroidPendingRequestNotificationPort();
 
-  final FlutterLocalNotificationsPlugin _plugin;
-
-  NotificationDetails _detailsFor(ProactiveNotification notice) {
-    final actions = <AndroidNotificationAction>[];
-    if (notice.requestId != null && notice.requestVersion != null) {
-      final options = [
-        ...notice.options.where((option) => option.id == 'apply'),
-        ...notice.options.where((option) => option.id == 'dismiss'),
-        ...notice.options.where(
-          (option) => option.id != 'apply' && option.id != 'dismiss',
-        ),
-      ];
-      for (final option in options.take(3)) {
-        actions.add(
-          AndroidNotificationAction(
-            'proactive_answer_${option.id}',
-            option.label,
-            showsUserInterface: true,
-            cancelNotification: true,
-          ),
-        );
-      }
-    }
-    return NotificationDetails(
-      android: AndroidNotificationDetails(
-        'proactive_assistant',
-        '主动助手',
-        channelDescription: '主动助手建议与提醒，低优先级且可清除',
-        icon: 'ic_stat_mission',
-        importance: Importance.low,
-        priority: Priority.low,
-        playSound: false,
-        enableVibration: false,
-        silent: true,
-        onlyAlertOnce: true,
-        autoCancel: true,
-        channelShowBadge: true,
-        color: const Color(BrandColors.forestGreenArgb),
-        styleInformation: BigTextStyleInformation(
-          notice.body,
-          contentTitle: notice.title,
-        ),
-        actions: actions,
-      ),
-    );
-  }
+  static const _channel = MethodChannel('mission_book/assistant_workspace');
 
   @override
   bool get supported => true;
 
   @override
-  Future<void> show(ProactiveNotification notice) => _plugin.show(
-    id: notice.notificationId,
-    title: notice.title,
-    body: notice.body,
-    notificationDetails: _detailsFor(notice),
-    payload: notice.toPayload(),
-  );
-
-  @override
-  Future<void> cancel(String inboxId) =>
-      _plugin.cancel(id: ProactiveNotification.notificationIdFor(inboxId));
-}
-
-/// 待处理请求通道：与任务提醒、主动助手的通道与 payload 完全隔离。
-class AndroidPendingRequestNotificationPort
-    implements PendingRequestNotificationPort {
-  const AndroidPendingRequestNotificationPort(this._plugin);
-
-  final FlutterLocalNotificationsPlugin _plugin;
-
-  static const _channelId = 'pending_request_assistant';
-
-  NotificationDetails _detailsFor(PendingRequestNotification notification) {
-    return NotificationDetails(
-      android: AndroidNotificationDetails(
-        _channelId,
-        '待处理请求',
-        channelDescription: '审批与提问等待用户处理时提醒',
-        icon: 'ic_stat_mission',
-        importance: Importance.high,
-        priority: Priority.high,
-        onlyAlertOnce: true,
-        autoCancel: true,
-        channelShowBadge: true,
-        color: const Color(BrandColors.forestGreenArgb),
-        styleInformation: BigTextStyleInformation(
-          notification.body,
-          contentTitle: notification.title,
-        ),
-        actions: [
-          for (final action in notification.actions)
-            AndroidNotificationAction(
-              action.actionId,
-              action.label,
-              showsUserInterface: true,
-              cancelNotification: true,
-            ),
-        ],
-      ),
-    );
+  Future<void> show(PendingRequestNotification notification) async {
+    final shown = await _channel.invokeMethod<bool>('showRequestNotification', {
+      'id': notification.requestId,
+      'version': notification.requestVersion,
+      'notificationId': PendingRequestNotification.notificationIdFor(notification.requestId),
+      'title': notification.title,
+      'body': notification.body,
+      'assistantName': notification.assistantName,
+      'actions': [
+        for (final action in notification.actions)
+          {'payload': action.actionId, 'label': action.label, 'text': action.takesText},
+      ],
+    }).timeout(notificationRuntimeTimeout);
+    if (shown != true) throw StateError('助手通知渠道不可用');
   }
 
   @override
-  bool get supported => true;
-
-  @override
-  Future<void> show(PendingRequestNotification notification) => _plugin.show(
-    id: PendingRequestNotification.notificationIdFor(notification.requestId),
-    title: notification.title,
-    body: notification.body,
-    notificationDetails: _detailsFor(notification),
-    payload: notification.toPayload(),
-  );
-
-  @override
-  Future<void> cancel(String requestId) => _plugin.cancel(
-    id: PendingRequestNotification.notificationIdFor(requestId),
-  );
+  Future<void> cancel(String requestId) => _channel.invokeMethod<void>('cancelRequestNotification', {
+    'id': requestId,
+    'notificationId': PendingRequestNotification.notificationIdFor(requestId),
+  }).timeout(notificationRuntimeTimeout);
 }
-
-/// 判断当前进程是否在 Android 上（供装配层选择分发端）。
-bool get isAndroidTarget =>
-    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;

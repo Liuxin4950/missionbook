@@ -46,7 +46,14 @@ enum PendingRequestAction {
 }
 
 /// 请求来源；用于跨入口去重与路由回对应业务域。
-enum PendingRequestSource { chat, proactive, development, platform, recovery }
+enum PendingRequestSource {
+  chat,
+  proactive,
+  supervision,
+  development,
+  platform,
+  recovery,
+}
 
 /// 请求定位信息；仅保存业务身份，不携带正文或工具参数。
 final class PendingRequestTarget {
@@ -104,6 +111,7 @@ final class PendingRequestActionSpec {
     this.reason,
     this.requiresUi = false,
     this.fromNotification = false,
+    this.takesText = false,
   });
 
   final PendingRequestAction action;
@@ -116,6 +124,7 @@ final class PendingRequestActionSpec {
   final String? reason;
   final bool requiresUi;
   final bool fromNotification;
+  final bool takesText;
 
   String get identity =>
       actionId ?? (optionId == null ? action.name : '${action.name}:$optionId');
@@ -129,6 +138,7 @@ final class PendingRequestActionSpec {
     if (reason != null) 'reason': reason,
     if (requiresUi) 'requiresUi': true,
     if (fromNotification) 'fromNotification': true,
+    if (takesText) 'takesText': true,
   };
 
   static PendingRequestActionSpec? fromJson(Object? value) {
@@ -155,6 +165,7 @@ final class PendingRequestActionSpec {
       requiresUi: value['requiresUi'] is bool
           ? value['requiresUi']! as bool
           : false,
+      takesText: value['takesText'] == true,
       fromNotification: value['fromNotification'] is bool
           ? value['fromNotification']! as bool
           : false,

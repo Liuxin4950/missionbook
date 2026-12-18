@@ -556,6 +556,20 @@ class _AssistantSessions {
       )
       .firstOrNull;
 
+  /// 打开或新建关联会话并设为当前会话；用于需要在会话内还原草案/提交回答的入口。
+  Future<void> openReferenceConversation(AssistantReference reference) async {
+    final id = await ensureReferenceConversation(reference);
+    if (active?.id == id &&
+        _reference?.type == reference.type &&
+        _reference?.id == reference.id) {
+      return;
+    }
+    await _closeSession();
+    _reference = reference;
+    await _openSession(id, reference: reference);
+    _controller._notifyListeners();
+  }
+
   Future<String> ensureReferenceConversation(
     AssistantReference reference,
   ) async {

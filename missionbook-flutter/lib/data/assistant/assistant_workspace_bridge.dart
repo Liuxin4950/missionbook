@@ -17,8 +17,7 @@ import '../../application/settings/device_settings_ports.dart';
 import '../../application/errors/user_error_message.dart';
 import '../../domain/entities/interaction_entities.dart';
 import '../../domain/entities/pending_request.dart';
-import '../../domain/entities/proactive_inbox.dart';
-import '../../domain/rules/interaction_rules.dart';
+import '../../application/notifications/pending_request_notifications.dart';
 import 'assistant_overlay_voice.dart';
 import 'assistant_voice_ticket.dart';
 import 'configured_assistant_speech.dart';
@@ -33,6 +32,9 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     this.supervision,
     this.pendingRequests,
     this.onOpenPendingRequest,
+    this.onDeliveryChanged,
+    this.onNotificationAction,
+    this.onOverlayDismissed,
   }) : assert(appVoice == null || desktopVoice == null) {
     _overlayVoice = AssistantOverlayVoice(
       controller: desktopVoice ?? appVoice,
@@ -73,6 +75,9 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
 
   /// 用户在悬浮窗点选待处理条目时，交给上层定位到完整审查位置。
   final void Function(String requestId)? onOpenPendingRequest;
+  final VoidCallback? onDeliveryChanged;
+  final Future<PendingRequestActionResult?> Function(String, String?)? onNotificationAction;
+  final void Function(String id, String version)? onOverlayDismissed;
   final int generation = ++_serial;
   final _attachmentIds = Expando<String>();
   final _proposalVersions = Expando<String>();
@@ -86,7 +91,6 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   int _snapshotRevision = 0;
   String? _lastAttachmentDraftKey;
   int _lastAttachmentCount = -1;
-  String? _lastProactiveNoticeKey;
   bool _sending = false;
   bool _assistantChatVisible = false;
   bool _appForeground = true;
@@ -100,7 +104,6 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     channel.setMethodCallHandler(_handle);
     assistant.addListener(_changed);
     assistant.liveActivity.addListener(_changed);
-    assistant.proactiveInboxListenable.addListener(_proactiveChanged);
     pendingRequests?.addListener(_pendingChanged);
     _overlayVoice.attach();
     if (desktopVoice == null) {
@@ -114,7 +117,6 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   void detach() {
     _capture = null;
     _record = null;
-    supervision?.close();
     // 只释放本桥接的悬浮票据；不取消 AssistantVoiceController 正在使用的录音会话。
     unawaited(_voice.release());
     _overlayVoice.detach();
@@ -123,10 +125,8 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     _draftPush?.cancel();
     if (!_current) return;
     _active = null;
-    _lastProactiveNoticeKey = null;
     assistant.removeListener(_changed);
     assistant.liveActivity.removeListener(_changed);
-    assistant.proactiveInboxListenable.removeListener(_proactiveChanged);
     pendingRequests?.removeListener(_pendingChanged);
     if (desktopVoice == null) {
       assistant.draftChanges.removeListener(_draftChanged);
@@ -139,7 +139,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
 
   /// 系统授权与模型选择不跟随备份替换。
   Future<void> resetObservation() async {
-    supervision?.invalidate();
+    supervision?.invalidate(clear: true);
     await _notifyHost('resetObservation');
   }
 
@@ -169,77 +169,24 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     await _notifyHost('ready');
     _publishAttachmentState(force: true);
     unawaited(_publishVoiceState(force: true));
-    _proactiveChanged(force: true);
     _pendingChanged();
+    onDeliveryChanged?.call();
   }
 
-  void _proactiveChanged({bool force = false}) {
-    if (!_current) return;
-    final ready = assistant.proactiveInboxItems
-        .where((item) => item.status == ProactiveInboxStatus.ready)
-        .firstOrNull;
-    if (ready == null) {
-      if (_lastProactiveNoticeKey != null) {
-        _lastProactiveNoticeKey = null;
-        unawaited(
-          _notifyHost('proactiveNotice', {
-            'generation': generation,
-            'clear': true,
-          }),
-        );
-      }
-      return;
-    }
-    final request = proactiveInteractionRequest(ready);
-    final requestKey = '${request.id}:${request.version}';
-    if (!force && requestKey == _lastProactiveNoticeKey) return;
-    _lastProactiveNoticeKey = requestKey;
-    final decoded = ready.plan;
-    final autoApplied = decoded?['autoApplied'] == true;
-    final canApply = decoded != null && !autoApplied;
-    var preview = '';
-    if (canApply && decoded['items'] is List) {
-      try {
-        final lines = <String>[];
-        for (final raw in (decoded['items'] as List).take(3)) {
-          if (raw is! Map) continue;
-          final kind = raw['kind'] as String? ?? 'CREATE';
-          final title = raw['title'] as String? ?? '任务';
-          final date = raw['scheduledDate'] as String? ?? '';
-          if (kind == 'SKIP') {
-            lines.add('• [跳过] $title');
-          } else {
-            final mins = raw['plannedMinutes'];
-            final suffix = mins is int ? ' ${mins}m' : '';
-            lines.add('• ${date.isEmpty ? '' : '$date '}$title$suffix');
-          }
-        }
-        preview = lines.join('\n');
-      } catch (_) {
-        // 草案异常时降级为普通查看入口。
-      }
-    }
-    final question = ready.question?.trim() ?? '';
-    unawaited(
-      _notifyHost('proactiveNotice', {
+  Future<OverlayPresentation> presentRequest(PendingRequestSummary summary) async {
+    if (!_current || _appForeground) return OverlayPresentation.unavailable;
+    try {
+      final response = await channel.invokeMethod<String>('presentPendingRequest', {
         'generation': generation,
-        'inboxId': ready.id,
-        'requestId': request.id,
-        'requestVersion': request.version,
-        'kind': ready.kind.name,
-        'sessionId': 'proactive:${ready.id}',
-        'missionId': ready.missionId,
-        'message': question.isEmpty ? '助手有新的排期建议' : question,
-        'options': [
-          for (final option in request.options)
-            {'id': option.id, 'label': option.label},
-        ],
-        'preview': preview,
-        'canApply': canApply,
-        'autoApplied': autoApplied,
-      }),
-    );
+        'request': summary.toJson(),
+      }).timeout(const Duration(seconds: 2));
+      return OverlayPresentation.values.asNameMap()[response] ?? OverlayPresentation.unavailable;
+    } on Object {
+      return OverlayPresentation.unavailable;
+    }
   }
+
+  Future<void> clearPresentedRequest() => _notifyHost('clearPresentedRequest');
 
   /// 待处理摘要独立推送，不依赖面板是否处于观察状态，保证悬浮球角标实时。
   void _pendingChanged() {
@@ -338,9 +285,13 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   Future<Object?> _handle(MethodCall call) async {
     final args = call.arguments as Map? ?? const {};
     if (call.method == 'observationChanged') {
+      if (!_current || args['generation'] != generation) return null;
       ObservationController.instance.update(
         Map<String, Object?>.from(args)..remove('generation'),
       );
+      if (args['enabled'] == false || args['paused'] == true || args['granted'] == false) {
+        supervision?.invalidate(clear: true);
+      }
       return null;
     }
     if (call.method == 'beginVoice' ||
@@ -382,70 +333,44 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           return null;
         case 'getVoiceState':
           return _overlayVoice.state;
+        case 'deliveryChanged':
+          onDeliveryChanged?.call();
+          return null;
+        case 'notificationAction':
+          final payload = args['payload'];
+          if (payload is! String) return null;
+          final result = await onNotificationAction?.call(payload, args['text'] as String?);
+          return {'status': result?.status.name, 'message': result?.message};
+        case 'presentedRequestClosed':
+          final id = args['id'];
+          final version = args['version'];
+          if (id is String && version is String) {
+            onOverlayDismissed?.call(id, version);
+          }
+          return null;
         case 'invalidateObservation':
-          supervision?.invalidate();
+          supervision?.invalidate(clear: args['clear'] == true);
           return null;
         case 'observation':
           final service = supervision;
           if (service == null) return null;
-          await assistant.initialize();
-          if (!_current) return null;
           final revision = args['revision'];
-          final id = args['observationId'] as String;
+          final id = args['observationId'];
+          final appKey = args['appKey'];
+          final label = args['app'];
+          final seconds = args['seconds'];
+          if (id is! String || appKey is! String || label is! String || seconds is! int) return null;
           final authorization = {
             'generation': generation,
             'revision': revision,
             'observationId': id,
           };
-          final notice = await service.observe(
-            (
-              id: id,
-              label: args['app'] as String,
-              seconds: args['seconds'] as int,
-            ),
-            isCurrent: () async =>
-                _current &&
-                await channel.invokeMethod<bool>(
-                      'verifyObservation',
-                      authorization,
-                    ) ==
-                    true,
+          await service.observe(
+            (id: id, appKey: appKey, label: label, seconds: seconds),
+            isCurrent: () async => _current &&
+                await channel.invokeMethod<bool>('verifyObservation', authorization) == true,
           );
-          return notice == null || !_current
-              ? null
-              : {
-                  'sessionId': notice.sessionId,
-                  'missionId': notice.missionId,
-                  'message': notice.message,
-                };
-        case 'dismissNotice':
-          supervision?.dismiss(onlyLater: args['later'] == true);
           return null;
-        case 'returnToTask':
-          // 只关闭这条分心提示；任务页跳转仍由原生宿主完成。
-          supervision?.dismiss(onlyLater: false);
-          return null;
-        case 'helpStuck':
-          final missionId = args['missionId'] as String;
-          supervision?.dismiss(onlyLater: false);
-          await assistant.initialize();
-          if (!_current) return null;
-          await assistant.openMissionReference(missionId);
-          if (!_current) return null;
-          await assistant.sendMessage(
-            UserMessage.withContent(
-              content: [TextBlock(text: '我卡住了。请结合当前执行记录帮我拆解下一步，不要猜测已完成步骤。')],
-            ),
-            entryPoint: AssistantToolEntryPoint.overlay,
-          );
-          if (!_current) return null;
-          return _snapshot();
-        case 'openNotice':
-          final id = args['sessionId'] as String;
-          if (assistant.isBusy) throw StateError('请先处理当前会话');
-          await assistant.openConversation(id);
-          if (!_current) return null;
-          return _snapshot();
         case 'openPendingRequest':
           final requestId = args['requestId'];
           if (requestId is! String || requestId.isEmpty) {
@@ -488,27 +413,6 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
             'status': outcome.status.name,
             if (outcome.message != null) 'message': outcome.message,
           };
-        case 'answerProactive':
-          final result = await assistant.submitInteraction(
-            InteractionAnswer(
-              requestId: args['requestId'] as String,
-              version: args['requestVersion'] as String,
-              optionIds: [args['optionId'] as String],
-            ),
-          );
-          if (!result.isSuccess) {
-            throw StateError(result.message ?? '主动建议已更新，请重新查看');
-          }
-          if (!_current) return null;
-          return _snapshot();
-        case 'openProactive':
-          final inboxId = args['inboxId'] as String;
-          final result = await assistant.openProactiveInbox(inboxId);
-          if (result.status != ProactiveOpenStatus.opened) {
-            throw StateError(result.message ?? '无法打开主动建议');
-          }
-          if (!_current) return null;
-          return _snapshot();
         case 'watch':
           final revision = ++_watchRevision;
           await assistant.initialize();
@@ -525,18 +429,65 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           return null;
         case 'beginCapture':
           await assistant.prepareExternalEntry();
-          if (!_current || _capture != null) throw StateError('助手尚不能开始新的截图');
-          final ticket = (id: const Uuid().v4(), draft: assistant.draftKey);
+          if (!_current || _capture != null) {
+            throw StateError('助手尚不能开始新的截图');
+          }
+          final key = assistant.draftKey;
+          final files = assistant.attachmentsFor(key);
+          final bytes = files.fold<int>(0, (sum, file) => sum + file.bytes.length);
+          final ticket = (id: const Uuid().v4(), draft: key);
           _capture = ticket;
-          return ticket.id;
-        case 'capture':
+          return {
+            'ticket': ticket.id,
+            'draftKey': key,
+            'remaining': AssistantAttachment.maxCount - files.length,
+            'remainingBytes': AssistantAttachment.maxTotalBytes - bytes,
+          };
+        case 'deliverCapture':
           final ticket = _capture;
-          if (ticket == null || args['ticket'] != ticket.id) return false;
+          if (ticket == null || args['ticket'] != ticket.id) {
+            return const {'ok': false, 'message': '截图会话已失效，请重新打开'};
+          }
+          final rawImages = args['images'];
+          final images = <AssistantAttachment>[];
+          if (rawImages is List) {
+            for (final entry in rawImages) {
+              final rawBytes = entry is Uint8List
+                  ? entry
+                  : (entry is Map ? entry['bytes'] : null);
+              if (rawBytes is! Uint8List || rawBytes.isEmpty) {
+                return const {'ok': false, 'message': '截图数据无效'};
+              }
+              if (rawBytes.length > AssistantAttachment.maxImageBytes) {
+                return const {'ok': false, 'message': '单张截图不能超过 4 MiB'};
+              }
+              images.add(
+                AssistantAttachment.fromBytes(
+                  '截图-${ticket.id}-${images.length + 1}.jpg',
+                  rawBytes,
+                ),
+              );
+            }
+          }
+          if (images.isEmpty) {
+            return const {'ok': false, 'message': '没有可加入的截图'};
+          }
+          try {
+            assistant.addAttachments(images, target: ticket.draft);
+          } on FormatException catch (error) {
+            return {'ok': false, 'message': error.message};
+          } on StateError catch (error) {
+            return {'ok': false, 'message': error.message};
+          }
           _capture = null;
-          if (args['bytes'] case final Uint8List bytes) {
-            assistant.addAttachments([
-              AssistantAttachment.fromBytes('截图-${ticket.id}.jpg', bytes),
-            ], target: ticket.draft);
+          if (_current && _watching) {
+            unawaited(_notifyHost('state', _snapshot(compact: _compact)));
+          }
+          return {'ok': true, 'added': images.length};
+        case 'cancelCapture':
+          final ticket = _capture;
+          if (ticket != null && args['ticket'] == ticket.id) {
+            _capture = null;
           }
           return true;
         case 'voiceCancel':

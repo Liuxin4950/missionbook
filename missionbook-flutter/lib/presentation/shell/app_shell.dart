@@ -1,3 +1,4 @@
+import '../../application/notifications/pending_request_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
@@ -51,6 +52,7 @@ class AppShell extends StatefulWidget {
     this.missionSync,
     this.proactiveOpenRequests = const Stream.empty(),
     this.pendingRequests,
+    this.requestDelivery,
     this.pendingRequestOpenRequests = const Stream.empty(),
     this.clock = DateTime.now,
   });
@@ -71,6 +73,7 @@ class AppShell extends StatefulWidget {
 
   /// 统一待处理请求服务；为空时外部入口保持旧行为。
   final PendingRequestService? pendingRequests;
+  final PendingRequestNotifier? requestDelivery;
 
   /// 菜单/悬浮/通知提出的打开请求，外壳按请求 target 路由。
   final Stream<String> pendingRequestOpenRequests;
@@ -139,6 +142,8 @@ class _AppShellState extends State<AppShell> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        widget.requestDelivery?.setSurfaceReady(true);
+        unawaited(_consumeNewAssistantRequest());
         unawaited(_consumePendingAssistantOpen());
         unawaited(_consumeAssistantMission());
         unawaited(_consumeAssistantRecord());
@@ -148,7 +153,13 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
+  Future<void> _consumeNewAssistantRequest() => _platformRead(() async {
+    final id = await _overlayChannel.invokeMethod<String>('consumeAssistantRequest');
+    if (mounted && id != null) await _openPendingRequest(id);
+  }, '无法打开助手提问');
+
   Future<void> _handleOverlayCall(MethodCall call) async {
+    if (call.method == 'pendingAssistantRequest') await _consumeNewAssistantRequest();
     if (call.method == 'pendingOpen') await _consumePendingAssistantOpen();
     if (call.method == 'pendingMission') await _consumeAssistantMission();
     if (call.method == 'pendingRecord') await _consumeAssistantRecord();
@@ -161,12 +172,25 @@ class _AppShellState extends State<AppShell> {
   Future<void> _openPendingRequest(String requestId) async {
     final service = widget.pendingRequests;
     if (!mounted || service == null) return;
+    await service.start();
+    if (widget.assistant case final assistant?) await assistant.initialize();
+    await service.refresh();
+    if (!mounted) return;
     final request = service.find(requestId);
     if (request == null) {
       _message('该待处理请求已失效，请从助手页面重新查看');
       return;
     }
     final target = request.header.target;
+    if (target?.inboxId case final id?) {
+      await openProactiveInboxUi(context, id);
+      return;
+    }
+    if (request.header.source == PendingRequestSource.supervision && target?.missionId != null) {
+      await widget.assistant?.openMissionReference(target!.missionId!);
+      if (mounted) await showAssistantConversation(context);
+      return;
+    }
     switch (request.header.kind) {
       case PendingRequestKind.operationApproval:
       case PendingRequestKind.planReview:
@@ -572,6 +596,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    widget.requestDelivery?.setSurfaceReady(false);
     _overlayChannel.setMethodCallHandler(null);
     unawaited(_uiActions?.cancel());
     unawaited(_proactiveOpenRequests?.cancel());

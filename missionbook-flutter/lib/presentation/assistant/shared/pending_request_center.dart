@@ -85,9 +85,11 @@ class PendingRequestStrip extends StatelessWidget {
     required this.service,
     required this.onOpen,
     required this.onAct,
+    this.matches,
   });
 
   final PendingRequestService service;
+  final bool Function(PendingRequestSummary)? matches;
   final VoidCallback onOpen;
   final PendingRequestActCallback onAct;
 
@@ -96,7 +98,9 @@ class PendingRequestStrip extends StatelessWidget {
     return ListenableBuilder(
       listenable: service,
       builder: (context, _) {
-        final summaries = service.summaries;
+        final summaries = service.summaries
+            .where((item) => matches?.call(item) ?? true)
+            .toList();
         if (summaries.isEmpty) {
           return const SizedBox.shrink();
         }
@@ -129,11 +133,18 @@ class PendingRequestStrip extends StatelessWidget {
                   ],
                 ),
               ),
-              PendingRequestActionCard(
-                summary: latest,
-                compact: true,
-                onOpen: onOpen,
-                onAct: onAct,
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * .25,
+                ),
+                child: SingleChildScrollView(
+                  child: PendingRequestActionCard(
+                    summary: latest,
+                    compact: true,
+                    onOpen: onOpen,
+                    onAct: onAct,
+                  ),
+                ),
               ),
             ],
           ),
@@ -399,4 +410,137 @@ class _PendingRequestTile extends StatelessWidget {
       onAct: onAct,
     );
   }
+}
+
+/// 应用内会话、底部气泡和待处理列表走同一个提交入口。
+Future<void> submitPendingRequest(
+  BuildContext context,
+  PendingRequestService service,
+  PendingRequestSummary summary,
+  PendingRequestActionSpec spec,
+  VoidCallback open,
+) async {
+  String? text;
+  if (spec.takesText) {
+    text = await requestSupplement(context);
+    if (text == null || !context.mounted) return;
+  }
+  final result = await service.act(
+    summary.id,
+    summary.version,
+    spec.action,
+    actionId: spec.identity,
+    input: text == null ? null : {'text': text},
+  );
+  if (!context.mounted) return;
+  if (result.status == PendingRequestActionResultStatus.opened) {
+    open();
+    return;
+  }
+  final message =
+      result.message ??
+      switch (result.status) {
+        PendingRequestActionResultStatus.stale => '请求已更新，请重新查看',
+        PendingRequestActionResultStatus.retryable => '提交未完成，请重试',
+        PendingRequestActionResultStatus.unsupported => '该动作暂不可用',
+        _ => null,
+      };
+  if (message != null) {
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+Future<String?> requestSupplement(BuildContext context) {
+  var text = '';
+  return showDialog<String>(
+    context: context,
+    builder: (_) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: const Text('补充情况'),
+        content: TextField(
+          autofocus: true,
+          minLines: 2,
+          maxLines: 4,
+          maxLength: 1000,
+          decoration: const InputDecoration(hintText: '告诉助手实际情况'),
+          onChanged: (value) => update(() => text = value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: text.isEmpty ? null : () => Navigator.pop(context, text),
+            child: const Text('提交'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class AssistantRequestBubble extends StatelessWidget {
+  const AssistantRequestBubble({
+    super.key,
+    required this.summary,
+    required this.onDismiss,
+    required this.onOpen,
+    required this.onAct,
+    required this.assistantName,
+  });
+
+  final PendingRequestSummary summary;
+  final String assistantName;
+  final VoidCallback onDismiss, onOpen;
+  final PendingRequestActCallback onAct;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    key: const Key('assistant-request-bubble'),
+    elevation: 6,
+    color: context.appColors.card,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
+      side: BorderSide(color: context.appColors.hairline),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Padding(
+      padding: const EdgeInsets.all(AppMetrics.spaceSm),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: AppMetrics.spaceSm),
+              Icon(
+                Icons.auto_awesome_rounded,
+                color: context.appColors.primary,
+                size: AppMetrics.iconMd,
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
+                child: Text(
+                  assistantName,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              IconButton(
+                tooltip: '收起提醒',
+                onPressed: onDismiss,
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          ),
+          PendingRequestActionCard(
+            summary: summary,
+            onOpen: onOpen,
+            onAct: onAct,
+          ),
+        ],
+      ),
+    ),
+  );
 }

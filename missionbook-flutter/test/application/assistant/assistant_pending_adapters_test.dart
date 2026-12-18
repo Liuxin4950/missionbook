@@ -249,8 +249,12 @@ void main() {
     final optionActions = request.header.actions
         .where((spec) => spec.action == PendingRequestAction.answer)
         .toList();
-    expect(optionActions, hasLength(2));
-    expect(optionActions.map((spec) => spec.optionId).toSet(), hasLength(2));
+    expect(optionActions, hasLength(3));
+    expect(
+      optionActions.map((spec) => spec.optionId).whereType<String>().toSet(),
+      hasLength(2),
+    );
+    expect(optionActions.any((spec) => spec.takesText), isTrue);
     expect(
       request.header.actions.where(
         (spec) => spec.action == PendingRequestAction.dismiss,

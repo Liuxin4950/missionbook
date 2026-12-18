@@ -20,6 +20,8 @@ class AppUsageQuery {
     this.packageName,
     this.limit = 10,
     this.includeRanking = false,
+    this.exactSegments = false,
+    this.excludedPackages = const {},
   });
 
   final DateTime start;
@@ -30,6 +32,8 @@ class AppUsageQuery {
 
   /// 本机趋势图和排行共享同一批日志，助手只返回指定分组。
   final bool includeRanking;
+  final bool exactSegments;
+  final Set<String> excludedPackages;
 }
 
 class AppUsageItem {

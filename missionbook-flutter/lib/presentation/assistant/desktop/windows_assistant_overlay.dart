@@ -474,12 +474,20 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       await _workspace('openPendingRequest', {'requestId': request.id});
       return;
     }
+    String? supplement;
+    if (spec.takesText) {
+      supplement = await requestSupplement(context);
+      if (supplement == null || !mounted) return;
+    }
     final response = await _workspace('actPendingRequest', {
       'requestId': request.id,
       'requestVersion': request.version,
       'action': spec.action.name,
       'actionId': spec.identity,
-      if (spec.optionId != null) 'input': {'optionId': spec.optionId},
+      if (supplement != null)
+        'input': {'text': supplement}
+      else if (spec.optionId != null)
+        'input': {'optionId': spec.optionId},
     });
     final result = _fields(response);
     final status = result['status'];

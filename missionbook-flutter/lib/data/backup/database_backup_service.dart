@@ -1,3 +1,4 @@
+import '../local/assistant_device_state.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -417,7 +418,7 @@ class DatabaseBackupService implements BackupExporter {
   /// 非派生设置保留；文件夹键只保留选中会话；开发键不进入本次分区。
   bool _keepSetting(Object? key, Set<String> sessionIds) {
     if (key is! String) return true;
-    if (DriftSessionStore.isDerivedSetting(key)) return false;
+    if (DriftSessionStore.isDerivedSetting(key) || isLocalAssistantSetting(key)) return false;
     if (DriftMissionSyncReplica.isLocalSetting(key)) return false;
     if (key.startsWith(_developmentSettingPrefix)) return false;
     if (key.startsWith(_folderKeyPrefix)) {

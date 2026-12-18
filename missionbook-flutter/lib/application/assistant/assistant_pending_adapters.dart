@@ -15,6 +15,7 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
   AssistantQuestionPendingAdapter(this.controller);
 
   final AssistantController controller;
+  final _recent = <String, List<PendingRequest>>{};
 
   @override
   String get adapterId => 'assistant-question';
@@ -35,7 +36,12 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
           if (view.state != InteractionState.open) continue;
           final request = view.request;
           // 主动待办由 ProactivePendingAdapter 负责，避免同一问题出现两个来源。
-          if (request.id.startsWith('proactive:')) continue;
+          if (request.id.startsWith('proactive:') ||
+              request.proposal != null ||
+              request.kind == InteractionKind.confirm ||
+              request.kind == InteractionKind.scheduleProposal) {
+            continue;
+          }
           result.add(
             PendingRequest(
               header: PendingRequestHeader(
@@ -54,11 +60,21 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
                         actionId: 'answer:${option.id}',
                         optionId: option.id,
                         label: option.label,
+                        requiresUi: !request.isChoice || request.kind == InteractionKind.multiChoice,
+                        fromNotification: request.kind == InteractionKind.quickReplies ||
+                            request.kind == InteractionKind.singleChoice,
                       ),
-                  PendingRequestActionSpec(
-                    action: PendingRequestAction.answer,
-                    actionId: request.options.isEmpty ? null : 'answer:open',
-                    label: request.options.isEmpty ? '回答' : '填写回答',
+                  if (request.allowFreeText)
+                    const PendingRequestActionSpec(
+                      action: PendingRequestAction.answer,
+                      actionId: 'answer:text',
+                      label: '补充情况',
+                      takesText: true,
+                      fromNotification: true,
+                    ),
+                  const PendingRequestActionSpec(
+                    action: PendingRequestAction.openReview,
+                    label: '打开会话',
                     requiresUi: true,
                   ),
                 ],
@@ -72,7 +88,16 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
           );
         }
       }
-      return result;
+      final existing = controller.conversations.map((item) => item.id).toSet();
+      _recent.removeWhere((id, _) => !existing.contains(id));
+      if (sessionId != null) {
+        _recent.remove(sessionId);
+        if (result.isNotEmpty) _recent[sessionId] = result;
+      }
+      while (_recent.length > 16) {
+        _recent.remove(_recent.keys.first);
+      }
+      return _recent.values.expand((items) => items).toList(growable: false);
     } catch (error) {
       debugPrint('待处理请求读取失败（会话提问）：$error');
       return const [];
@@ -97,6 +122,15 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
       );
     }
     try {
+      final sessionId = request.header.target?.sessionId;
+      if (sessionId != null && sessionId != controller.currentSessionId) {
+        if (controller.isBusy || controller.needsOutcomeResolution) {
+          return const PendingRequestActionResult(
+            PendingRequestActionResultStatus.retryable, message: '请先结束当前会话操作',
+          );
+        }
+        await controller.openConversation(sessionId);
+      }
       final result = await controller.submitInteraction(
         InteractionAnswer(
           requestId: content.request.id,
@@ -297,7 +331,7 @@ final class ProactivePendingAdapter implements PendingRequestAdapter {
   String get adapterId => 'assistant-proactive';
 
   @override
-  Listenable get listenable => controller;
+  Listenable get listenable => controller.proactiveInboxListenable;
 
   @override
   List<PendingRequest> read() {
@@ -306,8 +340,8 @@ final class ProactivePendingAdapter implements PendingRequestAdapter {
       final createdAt = DateTime.now().millisecondsSinceEpoch;
       final result = <PendingRequest>[];
       for (final item in controller.proactiveInboxItems) {
-        if (item.status != ProactiveInboxStatus.pending &&
-            item.status != ProactiveInboxStatus.ready) {
+        if (item.status != ProactiveInboxStatus.ready &&
+            item.status != ProactiveInboxStatus.seen) {
           continue;
         }
         final request = proactiveInteractionRequest(item);
@@ -348,7 +382,21 @@ final class ProactivePendingAdapter implements PendingRequestAdapter {
                       actionId: 'answer:${option.id}',
                       optionId: option.id,
                       label: option.label,
+                      fromNotification: true,
                     ),
+                if (request.allowFreeText)
+                  const PendingRequestActionSpec(
+                    action: PendingRequestAction.answer,
+                    actionId: 'answer:text',
+                    label: '补充情况',
+                    takesText: true,
+                    fromNotification: true,
+                  ),
+                const PendingRequestActionSpec(
+                  action: PendingRequestAction.openReview,
+                  label: '打开关联会话',
+                  requiresUi: true,
+                ),
                 const PendingRequestActionSpec(
                   action: PendingRequestAction.dismiss,
                   label: '忽略本次',
@@ -408,16 +456,20 @@ final class ProactivePendingAdapter implements PendingRequestAdapter {
             input,
             eventOptionId: _eventOptionId(request),
           );
-    if (optionIds.isEmpty) {
+    final answerInput = action == PendingRequestAction.answer
+        ? _interactionInputFrom(input)
+        : null;
+    if (optionIds.isEmpty && answerInput == null) {
       return const PendingRequestActionResult(
         PendingRequestActionResultStatus.retryable,
-        message: '请先选择具体选项',
+        message: '请选择选项或补充情况',
       );
     }
     try {
       final result = await controller.submitInteractionOption(
         interaction,
-        optionIds: optionIds,
+        optionIds: answerInput == null ? optionIds : const [],
+        input: answerInput,
       );
       return _mapInteractionResult(result);
     } catch (error) {

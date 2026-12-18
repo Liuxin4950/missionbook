@@ -21,13 +21,6 @@ class WindowsNotificationDispatcher implements NotificationDispatcher {
   /// 非 MSIX 直发形态下为 false；实测后由装配层传入。
   final bool canCancelScheduled;
 
-  /// 主动助手通知复用同一插件实例直发；撤销受限时如实降级。
-  ProactiveNotificationPort get proactivePort =>
-      WindowsProactiveNotificationPort(
-        _plugin,
-        canCancel: canCancelScheduled,
-      );
-
   @override
   bool get supportsScheduling => true;
 
@@ -62,34 +55,4 @@ class WindowsNotificationDispatcher implements NotificationDispatcher {
     notificationDetails: const NotificationDetails(),
     payload: request.toPayload(),
   );
-}
-/// 主动助手通知：复用插件直发；无法撤销时只放弃本地呈现记录。
-class WindowsProactiveNotificationPort implements ProactiveNotificationPort {
-  const WindowsProactiveNotificationPort(
-    this._plugin, {
-    required bool canCancel,
-  }) : _canCancel = canCancel;
-
-  final FlutterLocalNotificationsPlugin _plugin;
-  final bool _canCancel;
-
-  @override
-  bool get supported => true;
-
-  @override
-  Future<void> show(ProactiveNotification notice) => _plugin.show(
-    id: notice.notificationId,
-    title: notice.title,
-    body: notice.body,
-    notificationDetails: const NotificationDetails(),
-    payload: notice.toPayload(),
-  );
-
-  @override
-  Future<void> cancel(String inboxId) async {
-    if (!_canCancel) return;
-    await _plugin.cancel(
-      id: ProactiveNotification.notificationIdFor(inboxId),
-    );
-  }
 }

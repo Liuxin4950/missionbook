@@ -377,7 +377,7 @@ class _AssistantInteractions {
         message: error,
       );
     }
-    final optionId = answer.optionIds.single;
+    final optionId = answer.optionIds.singleOrNull;
     if (optionId == 'undo') {
       final message = await _controller.undoProactiveAutoApply(inboxId);
       return InteractionResult(
@@ -434,17 +434,8 @@ class _AssistantInteractions {
         ),
       };
     }
-    if (optionId.startsWith('opt-')) {
-      final index = int.tryParse(optionId.substring(4));
-      final replies = item.quickReplies;
-      if (index == null || index < 1 || index > replies.length) {
-        return InteractionResult(
-          InteractionResultStatus.stale,
-          requestId: request.id,
-          version: request.version,
-          message: '选项已失效，请重新打开',
-        );
-      }
+    if (optionId?.startsWith('opt-') == true ||
+        answer.input is InteractionTextInput) {
       if (_controller.isRunning || _controller.needsOutcomeResolution) {
         return InteractionResult(
           InteractionResultStatus.retryable,

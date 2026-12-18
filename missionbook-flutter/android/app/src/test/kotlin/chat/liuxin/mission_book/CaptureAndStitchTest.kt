@@ -38,6 +38,24 @@ class CaptureAndStitchTest {
         assertEquals(828, slot.y(400))
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun `unchanged page cannot add a second screen`() {
+        val page = IntArray(64 * 160) { it * 317 }
+        LongCaptureMatcher.match(page, page.copyOf(), 64, 160)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `repeating rows with multiple equal offsets must not silently stitch`() {
+        fun page(offset: Int) = IntArray(64 * 160) { ((it / 64 + offset) % 12) * 0x121212 }
+        LongCaptureMatcher.match(page(0), page(5), 64, 160)
+    }
+
+    @Test
+    fun `static bars tolerate small clock changes at both resolutions`() {
+        assertEquals(61, LongCaptureMatcher.requiredMatches(64))
+        assertEquals(1026, LongCaptureMatcher.requiredMatches(1080))
+    }
+
     @Test
     fun `long capture matcher finds scroll shift despite static top and bottom bars`() {
         val width = 32

@@ -1,12 +1,8 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-
 import '../../domain/entities/proactive_inbox.dart';
-import '../../domain/notifications/notification_models.dart';
 import '../../domain/rules/interaction_rules.dart';
 import '../assistant/assistant_ports.dart';
-import 'notification_ports.dart';
 
 /// 主动助手提醒的本机偏好；只控制提示渠道与频率，不影响任务事实。
 class ProactivePreferences {
@@ -17,6 +13,11 @@ class ProactivePreferences {
     this.cooldownMinutes = 30,
     this.hourlyLimit = 2,
     this.dailyLimit = 6,
+    this.supervisionEnabled = true,
+    this.supervisionModelEnabled = false,
+    this.supervisionThresholdSeconds = 90,
+    this.supervisionFrequency = 1,
+    this.exemptApps = const {},
   });
 
   final bool systemNotificationsEnabled;
@@ -25,6 +26,34 @@ class ProactivePreferences {
   final int cooldownMinutes;
   final int hourlyLimit;
   final int dailyLimit;
+  final bool supervisionEnabled;
+  final bool supervisionModelEnabled;
+  final int supervisionThresholdSeconds;
+
+  /// 0 低频、1 适中、2 高频；只映射为监督提醒的最小间隔与每小时上限。
+  final int supervisionFrequency;
+  final Map<String, String> exemptApps;
+
+  int get supervisionCooldownMinutes => switch (supervisionFrequency) {
+    0 => 20,
+    2 => 5,
+    _ => 10,
+  };
+
+  int get supervisionHourlyLimit => switch (supervisionFrequency) {
+    0 => 1,
+    2 => 4,
+    _ => 2,
+  };
+
+  bool isQuietAt(DateTime at) {
+    final start = quietStartHour;
+    final end = quietEndHour;
+    if (start == end) return false;
+    return start < end
+        ? at.hour >= start && at.hour < end
+        : at.hour >= start || at.hour < end;
+  }
 
   ProactivePreferences copyWith({
     bool? systemNotificationsEnabled,
@@ -33,6 +62,11 @@ class ProactivePreferences {
     int? cooldownMinutes,
     int? hourlyLimit,
     int? dailyLimit,
+    bool? supervisionEnabled,
+    bool? supervisionModelEnabled,
+    int? supervisionThresholdSeconds,
+    int? supervisionFrequency,
+    Map<String, String>? exemptApps,
   }) => ProactivePreferences(
     systemNotificationsEnabled:
         systemNotificationsEnabled ?? this.systemNotificationsEnabled,
@@ -41,6 +75,13 @@ class ProactivePreferences {
     cooldownMinutes: cooldownMinutes ?? this.cooldownMinutes,
     hourlyLimit: hourlyLimit ?? this.hourlyLimit,
     dailyLimit: dailyLimit ?? this.dailyLimit,
+    supervisionEnabled: supervisionEnabled ?? this.supervisionEnabled,
+    supervisionModelEnabled:
+        supervisionModelEnabled ?? this.supervisionModelEnabled,
+    supervisionThresholdSeconds:
+        supervisionThresholdSeconds ?? this.supervisionThresholdSeconds,
+    supervisionFrequency: supervisionFrequency ?? this.supervisionFrequency,
+    exemptApps: Map.unmodifiable(exemptApps ?? this.exemptApps),
   );
 
   Map<String, Object?> toJson() => {
@@ -50,6 +91,11 @@ class ProactivePreferences {
     'cooldownMinutes': cooldownMinutes,
     'hourlyLimit': hourlyLimit,
     'dailyLimit': dailyLimit,
+    'supervisionEnabled': supervisionEnabled,
+    'supervisionModelEnabled': supervisionModelEnabled,
+    'supervisionThresholdSeconds': supervisionThresholdSeconds,
+    'supervisionFrequency': supervisionFrequency,
+    'exemptApps': exemptApps,
   };
 
   static ProactivePreferences fromJson(Map<String, Object?> json) {
@@ -73,6 +119,21 @@ class ProactivePreferences {
       ),
       hourlyLimit: _int(json['hourlyLimit'], 0, 100, fallback.hourlyLimit),
       dailyLimit: _int(json['dailyLimit'], 0, 1000, fallback.dailyLimit),
+      supervisionEnabled: json['supervisionEnabled'] != false,
+      supervisionModelEnabled: json['supervisionModelEnabled'] == true,
+      supervisionThresholdSeconds: _int(
+        json['supervisionThresholdSeconds'],
+        60,
+        300,
+        90,
+      ),
+      supervisionFrequency: _int(json['supervisionFrequency'], 0, 2, 1),
+      exemptApps: {
+        if (json['exemptApps'] case final Map<Object?, Object?> values)
+          for (final entry in values.entries)
+            if (entry.key is String && entry.value is String)
+              entry.key as String: entry.value as String,
+      },
     );
   }
 
@@ -85,6 +146,13 @@ class ProactivePreferences {
         quietEndHour < 0 ||
         quietEndHour > 23) {
       throw ArgumentError('安静时段必须是 0–23 之间的整点');
+    }
+    if (supervisionThresholdSeconds < 60 ||
+        supervisionThresholdSeconds > 300 ||
+        supervisionFrequency < 0 ||
+        supervisionFrequency > 2 ||
+        exemptApps.keys.any((key) => key.trim().isEmpty)) {
+      throw ArgumentError('主动监督设置无效');
     }
     if (cooldownMinutes < 0 ||
         cooldownMinutes > 1440 ||
@@ -126,10 +194,12 @@ class ProactiveDeliveryPolicy {
   Future<ProactiveDeliveryDecision> decide(
     ProactiveInboxItem item, {
     required bool appForeground,
+    bool allowSystem = false,
   }) async {
     final value = preferences.value;
     final at = now();
-    if (!value.systemNotificationsEnabled || _quietAt(at, value)) {
+    if ((!allowSystem && !value.systemNotificationsEnabled) ||
+        value.isQuietAt(at)) {
       return ProactiveDeliveryDecision.inAppOnly;
     }
     if (await _ignoredStreak(item)) {
@@ -156,15 +226,6 @@ class ProactiveDeliveryPolicy {
     _lastDeliveredAt = milliseconds;
     _deliveredAt.add(milliseconds);
     _pruneDelivered(at);
-  }
-
-  bool _quietAt(DateTime at, ProactivePreferences value) {
-    final start = value.quietStartHour;
-    final end = value.quietEndHour;
-    if (start == end) return false;
-    if (start < end) return at.hour >= start && at.hour < end;
-    // 安静时段跨午夜，例如 23–7。
-    return at.hour >= start || at.hour < end;
   }
 
   Future<bool> _ignoredStreak(ProactiveInboxItem item) async {
@@ -220,144 +281,4 @@ class ProactiveDeliveryPolicy {
 
   String _localDay(DateTime value) =>
       '${value.year}-${value.month}-${value.day}';
-}
-
-/// 把主动待办队列的 `ready` 项转成系统通知。
-///
-/// 投递判断全部交给 [ProactiveDeliveryPolicy]；本类只负责订阅、内存去重和
-/// 端口调用。前台时不发系统通知，退后台时对尚未系统通知的 ready 项重新评估。
-class ProactiveNotifier {
-  ProactiveNotifier({
-    required ProactiveInboxStore inbox,
-    required ProactiveDeliveryPolicy policy,
-    required ProactiveNotificationPort port,
-    required bool Function() appForeground,
-  }) : _inbox = inbox,
-       _policy = policy,
-       _port = port,
-       _appForeground = appForeground;
-
-  final ProactiveInboxStore _inbox;
-  final ProactiveDeliveryPolicy _policy;
-  final ProactiveNotificationPort _port;
-  final bool Function() _appForeground;
-
-  final Map<String, String> _notifiedVersions = <String, String>{};
-  StreamSubscription<void>? _changes;
-  bool _started = false;
-  bool _closed = false;
-  bool _draining = false;
-  bool _drainAgain = false;
-
-  Future<void> start() async {
-    if (_started || _closed) return;
-    _started = true;
-    _changes = _inbox.changes.listen((_) => unawaited(_scheduleDrain()));
-    await _scheduleDrain();
-  }
-
-  Future<void> onForegroundChanged(bool foreground) async {
-    if (_closed) return;
-    // 退后台后原本只应用内展示的 ready 项需要重新走一次投递判断。
-    if (!foreground) await _scheduleDrain();
-  }
-
-  Future<void> dispose() async {
-    _closed = true;
-    await _changes?.cancel();
-    _changes = null;
-  }
-
-  Future<void> _scheduleDrain() async {
-    if (_closed || !_started) return;
-    if (_draining) {
-      _drainAgain = true;
-      return;
-    }
-    _draining = true;
-    try {
-      do {
-        _drainAgain = false;
-        await _drainOnce();
-      } while (_drainAgain && !_closed);
-    } on Object catch (error) {
-      debugPrint('主动通知投递失败：$error');
-    } finally {
-      _draining = false;
-    }
-  }
-
-  Future<void> _drainOnce() async {
-    final ready = await _inbox.list(
-      statuses: const {ProactiveInboxStatus.ready},
-    );
-    final readyById = {for (final item in ready) item.id: item};
-    // 已完成或内容已更新的待办撤销旧版本通知，避免继续展示过期动作。
-    for (final entry in _notifiedVersions.entries.toList()) {
-      final current = readyById[entry.key];
-      final currentVersion = current == null
-          ? null
-          : proactiveInteractionRequest(current).version;
-      if (currentVersion == entry.value) continue;
-      try {
-        await _port.cancel(entry.key);
-        _notifiedVersions.remove(entry.key);
-      } on Object catch (error) {
-        debugPrint('撤销主动通知失败：$error');
-      }
-    }
-    if (!_port.supported) return;
-    for (final item in ready) {
-      if (_closed) return;
-      final notice = _noticeFor(item);
-      if (_notifiedVersions[item.id] == notice.requestVersion) continue;
-      final decision = await _policy.decide(
-        item,
-        appForeground: _appForeground(),
-      );
-      if (decision != ProactiveDeliveryDecision.systemNotification) continue;
-      try {
-        await _port.show(notice);
-        await _policy.confirmDelivered(item);
-        _notifiedVersions[item.id] = notice.requestVersion!;
-      } on Object catch (error) {
-        debugPrint('显示主动通知失败：$error');
-      }
-    }
-  }
-
-  ProactiveNotification _noticeFor(ProactiveInboxItem item) {
-    final kind = switch (item.kind) {
-      ProactiveInboxKind.review => ProactiveNotificationKind.review,
-      ProactiveInboxKind.recover => ProactiveNotificationKind.recover,
-      ProactiveInboxKind.plan => ProactiveNotificationKind.plan,
-    };
-    final draft = item.plan;
-    final autoApplied = draft?['autoApplied'] == true;
-    final canApply = draft != null && !autoApplied;
-    final request = proactiveInteractionRequest(item);
-    final title = autoApplied
-        ? '已自动调整排期'
-        : canApply
-        ? '新排期建议'
-        : switch (kind) {
-            ProactiveNotificationKind.review => '回顾建议',
-            ProactiveNotificationKind.recover => '主动助手',
-            ProactiveNotificationKind.plan => '计划建议',
-          };
-    return ProactiveNotification(
-      inboxId: item.id,
-      kind: kind,
-      title: title,
-      body: '有一个待处理的任务建议，点击查看',
-      notificationId: ProactiveNotification.notificationIdFor(item.id),
-      requestId: request.id,
-      requestVersion: request.version,
-      missionId: item.missionId.isEmpty ? null : item.missionId,
-      goalId: item.goalId,
-      options: request.options,
-      canApplyPlan: canApply,
-      autoApplied: autoApplied,
-    );
-  }
 }

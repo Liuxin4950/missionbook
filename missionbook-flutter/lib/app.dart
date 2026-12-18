@@ -50,6 +50,7 @@ import 'application/assistant/proactive_planner.dart';
 import 'application/assistant/user_planning_profile.dart';
 import 'application/memory/memory_context.dart';
 import 'data/assistant/drift_proactive_inbox_store.dart';
+import 'data/local/assistant_device_state.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_tokens.dart';
@@ -62,6 +63,7 @@ import 'application/assistant/assistant_pending_adapters.dart';
 import 'application/assistant/development_mode_controller.dart';
 import 'application/assistant/development_pending_adapters.dart';
 import 'application/assistant/pending_request_service.dart';
+import 'domain/entities/pending_request.dart';
 import 'application/assistant/assistant_speech.dart';
 import 'application/assistant/assistant_supervision.dart';
 import 'data/assistant/assistant_settings_store.dart';
@@ -91,6 +93,7 @@ import 'data/settings/app_device_platform.dart';
 import 'application/notifications/app_notification_service.dart';
 import 'application/notifications/notification_ports.dart';
 import 'application/notifications/pending_request_notifications.dart';
+import 'presentation/assistant/shared/pending_request_center.dart';
 import 'application/notifications/proactive_notifications.dart';
 import 'data/notifications/android_notification_dispatcher.dart';
 import 'data/assistant/drift_pending_request_store.dart';
@@ -346,6 +349,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   Future<void>? _notificationInitialization;
   Future<BackupRestoreResult>? _restore;
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _navigator = GlobalKey<NavigatorState>();
   bool _launchComplete = false; // 应用启动完成标志
   bool _launchReady = false;
   bool _skipOnboardingForEntry = false;
@@ -385,9 +389,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   final _pendingNotificationResponses = <NotificationResponse>[]; // 待处理的通知响应队列。
   final _pendingProactiveInboxIds =
       <({String inboxId, String? actionId})>[]; // 启动未完成时暂存的主动待办点击。
-  ProactiveNotifier? _proactiveNotifier; // 主动助手系统通知；复用提醒插件的直发能力。
-  PendingRequestNotifier? _pendingRequestNotifier; // 待处理请求系统通知；与主动通知分命名空间。
-  final _pendingRequestNotificationPayloads = <String>[]; // 通知初始化前的待处理通知动作。
   EvidenceDeadlineScheduler? _evidenceDeadlines; // 前台材料截止维护，独立拥有订阅与定时器。
 
   @override
@@ -395,6 +396,10 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     super.initState();
     _deviceEventChannel.setMethodCallHandler(_handleDeviceEvent);
     widget.services.closeFrontend = _closeFrontend;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    widget.services.setAppForeground(
+      lifecycle == AppLifecycleState.resumed || lifecycle == AppLifecycleState.inactive,
+    );
     final attachments = widget.services._attachments;
     final attachmentStore = widget.services._attachmentStore;
     unawaited(_analysis.start());
@@ -699,10 +704,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         state == AppLifecycleState.inactive;
     _evidenceDeadlines?.setForeground(foreground);
     widget.services.setAppForeground(foreground);
-    final proactiveNotifier = _proactiveNotifier;
-    if (proactiveNotifier != null) {
-      unawaited(proactiveNotifier.onForegroundChanged(foreground));
-    }
     if (foreground) {
       _analysis.wake();
       if (!_notificationsReady && !kIsWeb) unawaited(_retryNotifications());
@@ -719,71 +720,10 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       _notifications?.reportFailure('提醒暂不可用，请稍后重试');
     } finally {
       if (mounted) {
-        await _startProactiveNotifications();
-        await _startPendingRequestNotifications();
         await _plannedMissions?.start().catchError((Object error) {
           debugPrint('计划任务调度初始化失败：$error');
           unawaited(_plannedMissions?.refreshSafely());
         });
-      }
-    }
-  }
-
-  Future<void> _startProactiveNotifications() async {
-    if (kIsWeb || _proactiveNotifier != null) return;
-    final policy = widget.services.proactivePolicy;
-    if (policy == null) return;
-    final ProactiveNotificationPort port;
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      final dispatcher = _androidDispatcher;
-      if (dispatcher == null) return;
-      port = dispatcher.proactivePort;
-    } else {
-      if (defaultTargetPlatform == TargetPlatform.windows) {
-        debugPrint(
-          '[notifications] Windows 主动通知暂不可用：$windowsNotificationUnavailableStatus',
-        );
-      }
-      return;
-    }
-    if (!mounted || _frontendClosed || _restoring) return;
-    final notifier = ProactiveNotifier(
-      inbox: widget.services._proactiveInboxStore,
-      policy: policy,
-      port: port,
-      appForeground: () => widget.services.appForeground,
-    );
-    _proactiveNotifier = notifier;
-    await notifier.start();
-  }
-
-  /// 待处理请求通知只走 Android 直发端口；其它平台如实不启动。
-  Future<void> _startPendingRequestNotifications() async {
-    if (_pendingRequestNotifier != null) return;
-    final port = _androidDispatcher?.pendingRequestPort;
-    if (port == null) return;
-    if (!mounted || _frontendClosed || _restoring) return;
-    final notifier = PendingRequestNotifier(
-      widget.services.pendingRequests,
-      port,
-    );
-    _pendingRequestNotifier = notifier;
-    await notifier.start();
-    // 通知初始化前点击的动作按原载荷补执行，避免审批被静默丢弃。
-    final queued = List<String>.of(_pendingRequestNotificationPayloads);
-    _pendingRequestNotificationPayloads.clear();
-    for (final payload in queued) {
-      final result = await notifier.handleResponse(payload);
-      if (result != null &&
-          result.status != PendingRequestActionResultStatus.opened &&
-          result.status != PendingRequestActionResultStatus.handled &&
-          result.status != PendingRequestActionResultStatus.submitted) {
-        final requestId =
-            PendingRequestNotification.requestIdFromActionId(payload) ??
-            PendingRequestNotification.fromPayload(payload)?.requestId;
-        if (requestId != null) {
-          widget.services.requestPendingRequestOpen(requestId);
-        }
       }
     }
   }
@@ -820,7 +760,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
           await _notifications?.dispose();
           if (mounted && !_frontendClosed && !_restoring) {
             await _configureNotifications();
-            await _startProactiveNotifications();
           }
         } catch (error, stack) {
           debugPrint('提醒恢复失败：${error.runtimeType}\n$stack');
@@ -863,25 +802,12 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         ? selectedAction
         : response.payload;
     if (pendingRequestId != null && actionPayload != null) {
-      final notifier = _pendingRequestNotifier;
-      if (notifier == null) {
-        if (_pendingRequestNotificationPayloads.length >= 32) {
-          _pendingRequestNotificationPayloads.removeAt(0);
-        }
-        _pendingRequestNotificationPayloads.add(actionPayload);
-      } else {
-        final result = await notifier.handleResponse(actionPayload);
-        if (result != null &&
-            result.status != PendingRequestActionResultStatus.opened &&
-            result.status != PendingRequestActionResultStatus.handled &&
-            result.status != PendingRequestActionResultStatus.submitted) {
-          widget.services.requestPendingRequestOpen(pendingRequestId);
-        }
-      }
-      // 直接处理成功时留在通知入口；打开审查或动作失效/失败时再路由到助手。
-      if (notifier == null &&
-          response.notificationResponseType !=
-              NotificationResponseType.selectedNotificationAction) {
+      final result = await widget.services._requestDelivery.handleResponse(
+        actionPayload, text: response.input,
+      );
+      if (result?.status != PendingRequestActionResultStatus.opened &&
+          result?.status != PendingRequestActionResultStatus.handled &&
+          result?.status != PendingRequestActionResultStatus.submitted) {
         widget.services.requestPendingRequestOpen(pendingRequestId);
       }
       return;
@@ -1085,6 +1011,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     // 先解绑旧工作区；重建后旧 State.dispose 不能清掉新工作区的通道监听。
     _plannedBridge?.dispose();
     await widget.services._overlay?.resetObservation();
+    await widget.services.closeRequestDelivery();
     widget.services.stopExternalEntry();
     final stopped = await closeResources([
       (
@@ -1113,10 +1040,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         close: () async => _plannedMissions?.dispose(),
       ),
       (name: 'notifications', close: () async => _notifications?.dispose()),
-      (
-        name: 'proactive notifications',
-        close: () async => _proactiveNotifier?.dispose(),
-      ),
       (
         name: 'system schedule',
         close: () async {
@@ -1152,21 +1075,58 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         close: () async => _plannedMissions?.dispose(),
       ),
       (name: 'notifications', close: () async => _notifications?.dispose()),
-      (
-        name: 'proactive notifications',
-        close: () async => _proactiveNotifier?.dispose(),
-      ),
-      (
-        name: 'pending request notifications',
-        close: () async => _pendingRequestNotifier?.dispose(),
-      ),
       (name: 'motion', close: _motionSettings.dispose),
       (name: 'theme', close: _themeSettings.dispose),
       (name: 'ui scale', close: _uiScaleSettings.dispose),
     ], onError: _logCloseFailure);
     _pendingNotificationResponses.clear();
     _pendingProactiveInboxIds.clear();
-    _pendingRequestNotificationPayloads.clear();
+  }
+
+  Widget _buildAssistantRequestBubble() {
+    final delivery = widget.services._requestDelivery;
+    final service = widget.services.pendingRequests;
+    return ValueListenableBuilder(
+      valueListenable: delivery.bubble,
+      builder: (context, summary, _) {
+        final editing = MediaQuery.viewInsetsOf(context).bottom > 0;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.services.setAssistantInputBlocked(editing);
+        });
+        if (summary == null || editing) {
+          return const SizedBox.shrink();
+        }
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, 12, 12, MediaQuery.paddingOf(context).bottom + 76),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 380,
+                maxHeight: MediaQuery.sizeOf(context).height * .62,
+              ),
+              child: SingleChildScrollView(
+                child: AssistantRequestBubble(
+                  summary: summary,
+                  assistantName: _assistant.persona.name,
+                  onDismiss: delivery.dismissBubble,
+                  onOpen: () {
+                    delivery.dismissBubble();
+                    widget.services.requestPendingRequestOpen(summary.id);
+                  },
+                  onAct: (request, spec) async {
+                    final navigationContext = _navigator.currentState?.overlay?.context;
+                    if (navigationContext == null) return;
+                    await submitPendingRequest(navigationContext, service, request, spec,
+                      () => widget.services.requestPendingRequestOpen(request.id));
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -1175,6 +1135,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       listenable: _appearanceSettings,
       builder: (_, _) => MaterialApp(
         scaffoldMessengerKey: _messenger,
+        navigatorKey: _navigator,
         title: 'MissionBook',
         builder: (context, child) {
           final factor = _uiScaleSettings.factor;
@@ -1214,6 +1175,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                       backup: _backupService,
                       device: _device,
                       pendingRequests: widget.services.pendingRequests,
+                      requestDelivery: widget.services._requestDelivery,
+                      usage: widget.services._usage,
+                      onRequestOpen: widget.services.requestPendingRequestOpen,
                       onAssistantConversationVisibilityChanged:
                           widget.services.setAssistantChatVisible,
                       child: RecordScope(
@@ -1225,6 +1189,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                         child: Stack(
                           children: [
                             AbsorbPointer(absorbing: _restoring, child: child!),
+                            if (!_restoring && _launchComplete)
+                              Positioned.fill(child: _buildAssistantRequestBubble()),
                             if (_restoring)
                               const Positioned.fill(
                                 child: Material(
@@ -1320,6 +1286,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                     proactiveOpenRequests:
                         widget.services.proactiveOpenRequests,
                     pendingRequests: widget.services.pendingRequests,
+                    requestDelivery: widget.services._requestDelivery,
                     pendingRequestOpenRequests:
                         widget.services.pendingRequestOpenRequests,
                   ),

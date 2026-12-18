@@ -1,3 +1,4 @@
+import '../local/assistant_device_state.dart';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -474,6 +475,7 @@ Future<PreparedBackup> prepareBackupArchive({
   }
   rows['app_settings']?.removeWhere(
     (row) =>
+        isLocalAssistantSetting(row['key']) ||
         DriftSessionStore.isDerivedSetting(row['key']) ||
         DriftMissionSyncReplica.isLocalSetting(row['key']),
   );

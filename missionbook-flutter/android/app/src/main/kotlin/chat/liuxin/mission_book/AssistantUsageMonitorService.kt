@@ -33,6 +33,7 @@ class AssistantUsageMonitorService : Service() {
     private val lease = Any()
     private var current: Sample? = null
     private var checking = false
+    @Volatile private var stopped = false
     private var revisionRead = -1
     private var nextCheck = 0L
     private var lastQuery = 0L
@@ -58,7 +59,7 @@ class AssistantUsageMonitorService : Service() {
         prefs(this).edit().remove("last_error").apply()
         usage = UsageLogWriter(this)
         usage.start()
-        worker.execute { runCatching { usage.backfillRecent() } }
+        worker.execute { runCatching { usage.backfillRecent { !stopped && enabled(this) && usageAllowed(this) } } }
         AssistantWorkspaceHost.acquire(this, lease)
         notifyChanged(this)
     }
@@ -92,8 +93,12 @@ class AssistantUsageMonitorService : Service() {
                     val value = attempt.getOrNull()
                     try {
                         val now = System.currentTimeMillis()
-                        usage.mark(value?.pkg, value?.app, now)
-                        usage.heartbeat(now)
+                        if (!stopped && epoch == revision && enabled(this@AssistantUsageMonitorService) &&
+                            usageAllowed(this@AssistantUsageMonitorService)
+                        ) {
+                            usage.mark(value?.pkg, value?.app, now)
+                            usage.heartbeat(now)
+                        }
                     } catch (error: Exception) {
                         prefs(this@AssistantUsageMonitorService)
                             .edit().putString("last_error", "writer_failed").apply()
@@ -115,6 +120,7 @@ class AssistantUsageMonitorService : Service() {
 
     private fun sample(): Sample? {
         val now = System.currentTimeMillis()
+        val excluded = UsagePackages.systemPackages(this)
         if (!usageAllowed(this) || !unlocked(this)) {
             lastQuery = now; lastEvent = now; activePackage = null; inactive = 0
             return null
@@ -130,9 +136,9 @@ class AssistantUsageMonitorService : Service() {
             val screenStart = (state["screenStart"] as? Number)?.toLong() ?: 0L
             // 只有亮屏段仍在时才继承前台；否则等下一次 RESUMED，避免屏幕关闭期间残留。
             activePackage = pkg?.takeIf {
-                screenStart > 0 && !UsagePackages.isExcluded(it)
+                screenStart > 0 && it !in excluded
             }
-            lastForegroundPackage = pkg?.takeIf { !UsagePackages.isExcluded(it) }
+            lastForegroundPackage = pkg?.takeIf { it !in excluded }
             since = if (activePackage != null) maxOf(start, screenStart) else 0L
             lastQuery = now
             lastEvent = now
@@ -148,7 +154,7 @@ class AssistantUsageMonitorService : Service() {
             lastEvent = maxOf(lastEvent, event.timeStamp)
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    if (UsagePackages.isExcluded(event.packageName)) {
+                    if (event.packageName.isNullOrBlank() || event.packageName in excluded) {
                         activePackage = null
                         inactive = 0
                         lastForegroundPackage = null
@@ -195,7 +201,7 @@ class AssistantUsageMonitorService : Service() {
             return null
         }
         val pkg = activePackage ?: return null
-        if (inactive > 0 || UsagePackages.isExcluded(pkg)) return null
+        if (inactive > 0 || pkg in excluded) return null
         val label = runCatching { packageManager.getApplicationInfo(pkg, 0).loadLabel(packageManager).toString() }.getOrNull()
         return Sample(pkg, label?.take(80) ?: pkg, since, ((now - since).coerceAtLeast(0) / 1000).toInt())
     }
@@ -211,34 +217,23 @@ class AssistantUsageMonitorService : Service() {
             AssistantWorkspaceHost.call("invalidateObservation", failure = {})
             notifyChanged(this)
         } else current = sample
-        if (sample == null || sample.pkg == packageName || sample.seconds < 90 || checking || SystemClock.elapsedRealtime() < nextCheck) return
-        val marks = mapOf("revision" to revision,
-            "observationId" to sample.id, "app" to sample.app, "seconds" to sample.seconds)
+        if (sample == null || sample.pkg == packageName || sample.seconds < 60 || checking || SystemClock.elapsedRealtime() < nextCheck) return
+        val marks = mapOf("revision" to revision, "observationId" to sample.id,
+            "appKey" to sample.pkg, "app" to sample.app, "seconds" to sample.seconds)
         checking = true
         nextCheck = SystemClock.elapsedRealtime() + 15000
-        AssistantWorkspaceHost.call("observation", marks, failure = { checking = false }) { value ->
-            checking = false
-            if (!valid(this, marks)) return@call
-            val notice = value as? Map<*, *> ?: return@call
-            if (!AssistantOverlayService.showNotice(notice)) {
-                val id = notice["sessionId"] as? String ?: return@call
-                val manager = getSystemService(NotificationManager::class.java)
-                if (!manager.areNotificationsEnabled()) return@call
-                manager.notify(NOTICE_ID, builder(this)
-                    .setContentTitle("书祺 · 主动提醒").setContentText(notice["message"] as? String)
-                    .setAutoCancel(true).setContentIntent(PendingIntent.getActivity(this, NOTICE_ID,
-                        MainActivity.assistantIntent(this, sessionId = id),
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
-            }
-        }
+        AssistantWorkspaceHost.call("observation", marks, failure = { checking = false }) { checking = false }
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(tick)
-        runCatching { usage.close(System.currentTimeMillis()) }
+        stopped = true
+        val now = System.currentTimeMillis()
+        if (!usageAllowed(this)) UsageLogWriter.recordPause(this, now)
+        worker.execute { runCatching { usage.close(now) } }
         worker.shutdown()
         if (active === this) active = null
-        AssistantWorkspaceHost.call("invalidateObservation", failure = {})
+        AssistantWorkspaceHost.call("invalidateObservation", mapOf("clear" to true), failure = {})
         notifyChanged(this)
         AssistantWorkspaceHost.release(lease)
         super.onDestroy()
@@ -250,10 +245,9 @@ class AssistantUsageMonitorService : Service() {
         private const val PREFS = "assistant_observation_local"
         private const val CHANNEL = "assistant_observation"
         private const val ID = 7416
-        private const val NOTICE_ID = 7417
         private const val PAUSE = "observation_pause"
         private var active: AssistantUsageMonitorService? = null
-        private var revision = 0
+        @Volatile private var revision = 0
         private fun prefs(context: Context) = context.getSharedPreferences(PREFS, MODE_PRIVATE)
 
         internal fun usageAllowed(context: Context): Boolean {
@@ -319,33 +313,52 @@ class AssistantUsageMonitorService : Service() {
                 "seconds" to sample?.seconds,
                 "self" to (sample?.pkg == context.packageName),
                 "selfPackage" to context.packageName,
+                "systemPackages" to UsagePackages.systemPackages(context).toList(),
             )
         }
 
         internal fun usageDirectory(context: Context): String =
             active?.usage?.directoryPath() ?: UsageLogWriter(context).directoryPath()
 
-        internal fun clearUsageLogs(context: Context) {
+        internal fun clearUsageLogs(context: Context, done: () -> Unit) {
             val service = active
-            if (service != null) service.usage.clear()
-            else UsageLogWriter(context).apply { start(); clear() }
+            revision++
+            service?.current = null
+            AssistantWorkspaceHost.call("invalidateObservation", mapOf("clear" to true), failure = {})
+            if (service != null) {
+                service.worker.execute {
+                    runCatching { service.usage.clear() }
+                    service.lastQuery = 0L
+                    service.lastEvent = 0L
+                    service.handler.post {
+                        notifyChanged(context)
+                        done()
+                    }
+                }
+            } else {
+                UsageLogWriter(context).apply { start(); clear() }
+                notifyChanged(context)
+                done()
+            }
         }
 
         internal fun configure(context: Context, args: Map<*, *>) {
-            val wasPaused = prefs(context).getBoolean("paused", false)
-            val editor = prefs(context).edit()
-            (args["enabled"] as? Boolean)?.let { editor.clear().putBoolean(ENABLED, it) }
-            (args["paused"] as? Boolean)?.let { paused ->
-                editor.putBoolean("paused", paused)
-                val now = System.currentTimeMillis()
-                if (paused) UsageLogWriter.recordPause(context, now)
-                else if (wasPaused) UsageLogWriter.recordResume(context, now)
-            }
+            val settings = prefs(context)
+            val before = enabled(context)
+            val editor = settings.edit()
+            (args["enabled"] as? Boolean)?.let { editor.putBoolean(ENABLED, it) }
+            (args["paused"] as? Boolean)?.let { editor.putBoolean("paused", it) }
             editor.apply()
+            val after = enabled(context)
+            val now = System.currentTimeMillis()
+            if (before != after) {
+                if (after) UsageLogWriter.recordResume(context, now)
+                else UsageLogWriter.recordPause(context, now)
+            }
             revision++
             active?.current = null
             active?.checking = false
-            AssistantWorkspaceHost.call("invalidateObservation", failure = {})
+            AssistantWorkspaceHost.call("invalidateObservation", mapOf("clear" to true), failure = {})
             notifyChanged(context)
             val intent = Intent(context, AssistantUsageMonitorService::class.java)
             if (enabled(context) && usageAllowed(context)) {

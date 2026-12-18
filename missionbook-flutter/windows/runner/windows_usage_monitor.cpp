@@ -150,7 +150,7 @@ long long IdleMs() {
 
 std::string ForegroundPackage() {
   const HWND window = GetForegroundWindow();
-  if (!window) return {};
+  if (WindowsUsageMonitor::IsDesktopWindow(window)) return {};
   DWORD pid = 0;
   GetWindowThreadProcessId(window, &pid);
   return pid == 0 ? std::string() : BaseNameLower(pid);
@@ -226,6 +226,17 @@ long long ReadJsonInt(const std::string& text, const std::string& key) {
   return negative ? -value : value;
 }
 }  // namespace
+
+bool WindowsUsageMonitor::IsDesktopWindow(HWND window) {
+  if (!window || window == GetDesktopWindow()) return true;
+  wchar_t name[64]{};
+  if (GetClassNameW(window, name, 64) <= 0) return false;
+  const std::wstring cls(name);
+  return cls == L"Progman" || cls == L"WorkerW" ||
+         cls == L"Shell_TrayWnd" || cls == L"Shell_SecondaryTrayWnd";
+}
+
+std::string WindowsUsageMonitor::PackageFor(DWORD pid) { return BaseNameLower(pid); }
 
 WindowsUsageMonitor::WindowsUsageMonitor() {
   directory_ = AppDataDirectory();

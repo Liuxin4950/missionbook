@@ -27,6 +27,7 @@ internal class UsageLogWriter(private val context: Context) {
     private var screenStart = 0L
     private var heartbeat = 0L
     private var lastWritten = 0L
+    @Volatile private var generation = 0L
 
     fun start() = synchronized(lock) {
         directory.mkdirs()
@@ -52,7 +53,7 @@ internal class UsageLogWriter(private val context: Context) {
         val screenBegan = screenStart == 0L
         if (screenBegan) screenStart = now
         val normalized = if (locked()) null else packageName?.takeIf {
-            !UsagePackages.isExcluded(it)
+            it !in UsagePackages.systemPackages(context)
         }
         val changed = normalized != appPackage
         if (changed) {
@@ -84,6 +85,7 @@ internal class UsageLogWriter(private val context: Context) {
     }
 
     fun clear() = synchronized(lock) {
+        generation++
         val now = System.currentTimeMillis()
         closeAppLocked(now)
         closeScreenLocked(now)
@@ -117,8 +119,10 @@ internal class UsageLogWriter(private val context: Context) {
      * 每次服务启动补齐最近 10 天（系统事件通常保留约 10 天）；
      * 已有记录只补上次段落末尾之后的缺口，清除后从清除时刻开始，避免重复。
      */
-    fun backfillRecent() {
-        if (!AssistantUsageMonitorService.usageAllowed(context)) return
+    fun backfillRecent(stillEnabled: () -> Boolean) {
+        if (!stillEnabled()) return
+        val epoch = synchronized(lock) { generation }
+        val excluded = UsagePackages.systemPackages(context)
         val manager = context.getSystemService(UsageStatsManager::class.java) ?: return
         val end = System.currentTimeMillis()
         val cleared = prefs.getLong(CLEARED_AT, 0)
@@ -135,7 +139,7 @@ internal class UsageLogWriter(private val context: Context) {
         if (end - begin < 60_000L) return
         var cursor = begin
         // 从 state 延续当前段，避免服务重启后从 null 开始漏记/重记。
-        var current = appPackage?.takeIf { !UsagePackages.isExcluded(it) }
+        var current = appPackage?.takeIf { it !in excluded }
         // 暂停/恢复边界之后才允许延续状态段，避免把暂停期间补回来。
         var start = if (current != null) maxOf(appStart, begin) else 0L
         var screen = screenStart.takeIf { it > 0 }?.let { maxOf(it, begin) }
@@ -144,16 +148,16 @@ internal class UsageLogWriter(private val context: Context) {
         val event = UsageEvents.Event()
         fun closeAt(at: Long) {
             val pkg = current ?: return
-            if (at > start) appendSegment(pkg, labelFor(pkg), start, at)
+            if (at > start) appendSegment(pkg, labelFor(pkg), start, at, epoch)
             current = null
             start = 0
         }
         fun closeScreenAt(at: Long) {
             val began = screen ?: return
-            if (at > began) appendScreen(began, at)
+            if (at > began) appendScreen(began, at, epoch)
             screen = null
         }
-        while (cursor < end) {
+        while (cursor < end && epoch == generation && stillEnabled()) {
             val sliceEnd = minOf(end, cursor + 60L * 60L * 1000L)
             val events = manager.queryEvents(cursor, sliceEnd)
             var count = 0
@@ -163,7 +167,7 @@ internal class UsageLogWriter(private val context: Context) {
                     lastEventAt = maxOf(lastEventAt, at)
                     when (event.eventType) {
                         UsageEvents.Event.ACTIVITY_RESUMED -> {
-                            if (UsagePackages.isExcluded(event.packageName)) {
+                            if (event.packageName.isNullOrBlank() || event.packageName in excluded) {
                                 closeAt(at)
                                 lastForeground = null
                             } else if (event.packageName != current) {
@@ -211,15 +215,17 @@ internal class UsageLogWriter(private val context: Context) {
             )
         }
         // 只关闭到最后一条事件时间；之后的实时段由 mark() 从 safeEnd 继续。
+        if (!stillEnabled() || epoch != generation) return
         val safeEnd = UsageEventRules.tailEnd(end, lastEventAt)
         val openApp = current
         val openStart = start
         val openScreen = screen
         if (openApp != null && safeEnd > openStart) {
-            appendSegment(openApp, labelFor(openApp), openStart, safeEnd)
+            appendSegment(openApp, labelFor(openApp), openStart, safeEnd, epoch)
         }
-        if (openScreen != null && safeEnd > openScreen) appendScreen(openScreen, safeEnd)
+        if (openScreen != null && safeEnd > openScreen) appendScreen(openScreen, safeEnd, epoch)
         synchronized(lock) {
+            if (epoch != generation) return
             appPackage = openApp
             appLabel = openApp?.let { labelFor(it) }
             appStart = if (openApp != null) maxOf(openStart, safeEnd) else 0
@@ -283,8 +289,14 @@ internal class UsageLogWriter(private val context: Context) {
         screenStart = 0
     }
 
-    private fun appendSegment(pkg: String, label: String, start: Long, end: Long) {
-        if (end <= start || UsagePackages.isExcluded(pkg)) return
+    private fun appendSegment(
+        pkg: String,
+        label: String,
+        start: Long,
+        end: Long,
+        epoch: Long? = null,
+    ) {
+        if (end <= start || pkg in UsagePackages.systemPackages(context)) return
         appendLocked(
             JSONObject()
                 .put("v", 1)
@@ -294,22 +306,28 @@ internal class UsageLogWriter(private val context: Context) {
                 .put("start", start)
                 .put("end", end),
             start,
+            epoch,
         )
     }
 
-    private fun appendScreen(start: Long, end: Long) {
+    private fun appendScreen(start: Long, end: Long, epoch: Long? = null) {
         if (end <= start) return
         appendLocked(
             JSONObject().put("v", 1).put("kind", "screen").put("start", start).put("end", end),
             start,
+            epoch,
         )
     }
 
-    private fun appendLocked(line: JSONObject, start: Long) {
-        directory.mkdirs()
-        val name = "segments-${dayFormat.format(Date(start))}.jsonl"
-        runCatching {
-            File(directory, name).appendText(line.toString() + "\n")
+    private fun appendLocked(line: JSONObject, start: Long, epoch: Long? = null) {
+        synchronized(lock) {
+            // 清除日志会递增 generation；后台回填不得把已清除的段落写回。
+            if (epoch != null && epoch != generation) return
+            directory.mkdirs()
+            val name = "segments-${dayFormat.format(Date(start))}.jsonl"
+            runCatching {
+                File(directory, name).appendText(line.toString() + "\n")
+            }
         }
     }
 

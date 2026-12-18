@@ -3,6 +3,8 @@ package chat.liuxin.mission_book
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
 import android.os.Build
 import kotlin.math.max
 import kotlin.math.min
@@ -26,6 +28,32 @@ internal object UsagePackages {
 
     fun isExcluded(packageName: String?): Boolean =
         packageName.isNullOrBlank() || packageName in EXCLUDED
+
+    private var cachedHomes = emptySet<String>()
+    private var homesReadAt = -60_000L
+
+    @Synchronized
+    fun systemPackages(context: Context): Set<String> {
+        val now = SystemClock.elapsedRealtime()
+        if (now - homesReadAt >= 30_000L) {
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            cachedHomes = context.packageManager.queryIntentActivities(home, 0)
+                .map { it.activityInfo.packageName }.toSet()
+            homesReadAt = now
+        }
+        return EXCLUDED + cachedHomes
+    }
+
+    fun launchable(context: Context): List<Map<String, String>> {
+        val pm = context.packageManager
+        val excluded = systemPackages(context) + context.packageName
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(launcher, 0).asSequence()
+            .filter { it.activityInfo.packageName !in excluded }
+            .distinctBy { it.activityInfo.packageName }
+            .map { mapOf("key" to it.activityInfo.packageName, "label" to it.loadLabel(pm).toString()) }
+            .sortedBy { it["label"] }.toList()
+    }
 }
 
 /**

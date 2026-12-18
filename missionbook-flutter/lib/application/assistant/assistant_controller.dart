@@ -22,6 +22,7 @@ import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
 import '../../domain/entities/execution_entities.dart';
 import '../../domain/entities/interaction_entities.dart';
+import '../../domain/entities/pending_request.dart';
 import '../../domain/entities/mission_entities.dart';
 
 import '../../domain/entities/proactive_inbox.dart';
@@ -1004,29 +1005,6 @@ class AssistantController extends ChangeNotifier {
       );
     }
     try {
-      final sessionId = await _sessions.ensureReferenceConversation(reference);
-      final question = item.question?.trim() ?? '';
-      if ((item.status == ProactiveInboxStatus.pending ||
-              item.status == ProactiveInboxStatus.ready) &&
-          question.isNotEmpty) {
-        await _sessions.appendAssistantNoticeToSession(
-          sessionId,
-          AssistantMessage(
-            content: [TextBlock(text: question)],
-            provider: 'mission_book',
-            model: 'proactive',
-          ),
-        );
-        await store.markSeen(id, now: _nowMs());
-      }
-    } catch (error) {
-      debugPrint('主动待办打开失败：$error');
-      return ProactiveOpenResult(
-        ProactiveOpenStatus.degraded,
-        message: userErrorMessage(error, fallback: '无法打开引用会话'),
-      );
-    }
-    try {
       await _openProactiveReference(reference, item);
     } catch (error) {
       await _expireProactive(item);
@@ -1035,6 +1013,11 @@ class AssistantController extends ChangeNotifier {
         ProactiveOpenStatus.degraded,
         message: '关联任务或目标已删除',
       );
+    }
+    // 打开即表示用户已查看；保留回答能力，不在这里消费，失败重试也不会退回 ready。
+    if (item.status == ProactiveInboxStatus.ready) {
+      await store.markSeen(id, now: _nowMs());
+      await _refreshProactiveInbox();
     }
     if (typedAnswer != null) {
       final active = _sessions.active;
@@ -1056,12 +1039,6 @@ class AssistantController extends ChangeNotifier {
       }
     }
     if (quickReply != null || typedAnswer != null) {
-      if (draft.trim().isNotEmpty) {
-        return const ProactiveOpenResult(
-          ProactiveOpenStatus.blocked,
-          message: '请先清空当前草稿，再发送快捷回复',
-        );
-      }
       final reply = (quickReply ?? '').trim();
       if (reply.isEmpty && typedAnswer == null) {
         return const ProactiveOpenResult(
@@ -1081,7 +1058,7 @@ class AssistantController extends ChangeNotifier {
                 text: encodeInteractionAnswer(interaction, typedAnswer),
               );
         final result = await sendMessage(userMessage);
-        if (result == null) {
+        if (result == null && !transcript.any((message) => message.id == userMessage.id)) {
           return ProactiveOpenResult(
             ProactiveOpenStatus.degraded,
             message: errorMessage ?? '快捷回复未发送',
@@ -1103,19 +1080,31 @@ class AssistantController extends ChangeNotifier {
             item.kind == ProactiveInboxKind.recover) &&
         (item.draftPlanJson?.trim().isNotEmpty ?? false) &&
         !isAutoReceipt) {
+      // 草案确认卡需要写入关联会话；首次打开且尚无会话时先建立并打开它。
+      if (_sessions.active == null) {
+        try {
+          await _sessions.openReferenceConversation(reference);
+        } catch (error) {
+          debugPrint('主动计划会话打开失败：$error');
+          await _refreshProactiveInbox();
+          return const ProactiveOpenResult(
+            ProactiveOpenStatus.degraded,
+            message: '无法打开关联会话，请稍后重试',
+          );
+        }
+      }
       final failure = await _restoreProactivePlan(item);
       if (failure != null) {
         debugPrint('主动计划还原失败：$failure');
+        await _refreshProactiveInbox();
         return const ProactiveOpenResult(
           ProactiveOpenStatus.degraded,
           message: '日程/任务已更新，原草案已失效，可按最新事实重新规划',
         );
       }
+      // 草案已经还原为可交互确认卡，原队列条目消费，避免重复打开同一草案。
       await store.consume(id, now: _nowMs());
-      await _refreshProactiveInbox();
-      return const ProactiveOpenResult(ProactiveOpenStatus.opened);
     }
-    await store.consume(id, now: _nowMs());
     await _refreshProactiveInbox();
     return const ProactiveOpenResult(ProactiveOpenStatus.opened);
   }
@@ -2033,32 +2022,35 @@ class AssistantController extends ChangeNotifier {
     CancellationToken token,
   ) => _sessions.saveNotice(notice, token);
 
-  Future<String?> appendMissionNotice(
-    String missionId,
-    AssistantMessage notice,
-    CancellationToken token,
-  ) async {
-    await initialize();
-    if (token.isCancelled || _closed || isBusy) {
-      return null;
+  /// 会话卡片和气泡投递必须使用同一个归属判断，避免重复弹出或两边都遗漏。
+  bool matchesConversation(PendingRequestSummary summary) {
+    final target = summary.target;
+    switch (summary.source) {
+      case PendingRequestSource.chat:
+      case PendingRequestSource.platform:
+      case PendingRequestSource.development:
+        return target?.sessionId == null || target?.sessionId == currentSessionId;
+      case PendingRequestSource.proactive:
+      case PendingRequestSource.supervision:
+        final current = reference;
+        if (target?.missionId case final id? when id.isNotEmpty) {
+          return current?.type == AssistantReferenceType.mission && current?.id == id;
+        }
+        if (target?.goalId case final id? when id.isNotEmpty) {
+          return current?.type == AssistantReferenceType.goal && current?.id == id;
+        }
+        return current == null;
+      case PendingRequestSource.recovery:
+        return false;
     }
-    final detail = await _missions.findDetail(missionId: missionId);
-    if (detail == null) {
-      return null;
-    }
-    final reference = AssistantReference(
-      type: AssistantReferenceType.mission,
-      id: detail.mission.id,
-      title: detail.mission.title,
-      goalId: detail.mission.goalId,
-      nodeId: detail.mission.goalNodeId,
-      path: detail.ownershipInfo?.label,
-    );
-    final sessionId = await _sessions.ensureReferenceConversation(reference);
-    token.throwIfCancelled();
-    await _sessions.appendAssistantNoticeToSession(sessionId, notice);
-    return sessionId;
   }
+
+  Future<String> assessSupervision({
+    required String title,
+    required String app,
+    required int seconds,
+    required CancellationToken cancellation,
+  }) => _gateway.assessSupervision(title, app, seconds, cancellation);
 
   void stop() => _sessions.stop();
 

@@ -67,14 +67,15 @@ Host ──→ 主 Flutter 引擎 AssistantWorkspaceBridge
     checkOutcome/newSession/voiceStart/voiceFinish/voiceCancel/answerProactive/
     openPendingRequest/主动通知操作
 Host ──→ 悬浮小窗 Flutter 引擎
-  · 发布 layout/state/pendingSummary/persona/motion/notice/voiceState/reset/error
+  · 发布 layout/state/pendingSummary/persona/motion/voiceState/reset/error
 
 悬浮小窗 Flutter 引擎 ←─ mission_book/assistant_overlay ── Host
   · consumePendingOpen / consumeAssistantSession / consumePendingMission / consumeAssistantRecord
 ```
 
 - 原生 `mission_book/windows_overlay` 只允许 `Allowed` 白名单内的助手 UI 动作，不透传任意平台调用。主动悬浮提示携带 `requestId`、`requestVersion` 与选项 ID，经主引擎 `AssistantController.submitInteraction` 重读核验；回答、应用、撤销和忽略使用同一版本化请求。
-- 小窗按桥快照的 `pendingRequests`（最多 3 条 + 总数）渲染待处理条，`reviewRequired == true` 的操作显示“查看完整审查”按钮；点击条目经 `_openPendingRequest(requestId)` 调用 `_workspace('openPendingRequest', {'requestId': requestId})`，主引擎转发 `AssistantWorkspaceBridge` 的 `openPendingRequest`。白名单外方法仍返回 `NotImplemented`，Dart `_perform` 捕获 `PlatformException`/`MissingPluginException` 后显示 `无法完成：<method>`。
+- 小窗按桥快照的 `pendingRequests`（最多 8 条 + 总数）渲染待处理条，`reviewRequired == true` 的操作显示“查看完整审查”按钮；点击条目经 `_openPendingRequest(requestId)` 调用 `_workspace('openPendingRequest', {'requestId': requestId})`，主引擎转发 `AssistantWorkspaceBridge` 的 `openPendingRequest`。白名单外方法仍返回 `NotImplemented`，Dart `_perform` 捕获 `PlatformException`/`MissingPluginException` 后显示 `无法完成：<method>`。
 - 主窗口 `FlutterWindow` 持有 `assistant_overlay_`、`system_tray_`、`usage_monitor_`，窗口销毁时按逆序 `usage_monitor_.reset()` → `system_tray_.reset()` → `assistant_overlay_.reset()`。
 - 使用监控 `WindowsUsageMonitor` 与 Android 同构，见[应用使用感知](应用使用感知.md)；`granted` 恒为 true，`enabled` 由本机开关控制。
 - 完整对话仍在主窗口工作区显示：原生“会话”入口恢复主窗口并通知 AppShell，经统一助手入口打开固定身份的助手页；宽屏右栏足够时显示会话侧栏，不足时由 AssistantPage 隐藏。
+- `pendingSummary` 只同步列表，`presentPendingRequest` 才能主动打开卡片。关闭时回传版本以释放展示位置。监督与使用记录共用小写可执行文件名，过滤桌面和任务栏，保留普通资源管理器窗口。

@@ -49,7 +49,7 @@
 | [notification_ports.dart](../../../missionbook-flutter/lib/application/notifications/notification_ports.dart) | 分发器/主动通知端口契约，`executionReminder` 执行通知投影 |
 | [pending_request_notifications.dart](../../../missionbook-flutter/lib/application/notifications/pending_request_notifications.dart) | `PendingRequestNotifier` 与 `PendingRequestNotificationPort`：仅 Android 显示待处理请求系统通知，独立通道与 payload 命名空间（`0x60000000`） |
 | [app_notification_service.dart](../../../missionbook-flutter/lib/application/notifications/app_notification_service.dart) | 提醒对账编排、通知动作执行、UI 有界队列 |
-| [proactive_notifications.dart](../../../missionbook-flutter/lib/application/notifications/proactive_notifications.dart) | 主动通知投递策略与 `ProactiveNotifier` |
+| [proactive_notifications.dart](../../../missionbook-flutter/lib/application/notifications/proactive_notifications.dart) | 主动通知偏好、静默和频率策略 |
 | [notification_models.dart](../../../missionbook-flutter/lib/domain/notifications/notification_models.dart) | `ReminderRequest` / `ReminderKind` / `ProactiveNotification` 投影与 payload |
 | [reminder_store.dart](../../../missionbook-flutter/lib/data/notifications/reminder_store.dart) | 送达偏好与稳定通知编号的 JSON 持久化 |
 | [android_notification_dispatcher.dart](../../../missionbook-flutter/lib/data/notifications/android_notification_dispatcher.dart) | fln 调度/显示/撤销、澎湃 OS 3 计时模板、主动通知通道 |
@@ -110,5 +110,12 @@
 
 [AssistantWorkspaceBridge](../../../missionbook-flutter/lib/data/assistant/assistant_workspace_bridge.dart) 按工作区代次校验事件，去重推送 `voiceState`，就绪时补发。原生通过 `getVoiceState` 补查。应用内语音只读展示，桌面悬浮录音的完成和取消按会话编号处理。
 
-主动通知只携带队列编号、交互请求编号/版本和通知动作编号，不复制问题或选项正文进持久 payload。Android 通知与 Android/Windows 悬浮入口按 `optionId` 调用 `AssistantController.submitInteraction`；点击时重新读取当前待办并核对版本，旧动作只打开当前内容。通知更新按请求版本撤回旧通知，仍执行原有静默和频控。主动模型生成依赖前台进程，`Timer` 不保证进程被系统回收后继续运行；启动及回前台会对账，Web 无系统通知/悬浮。
-待处理请求通知由 [pending_request_notifications.dart](../../../missionbook-flutter/lib/application/notifications/pending_request_notifications.dart) 的 `PendingRequestNotifier` 监听 `PendingRequestService` 变化：仅对 `status == pending` 且 `kind ∈ {operationApproval, planReview, question, dshApproval, dshQuestion}` 的请求在 Android 发送，同 `id`/`version` 覆盖、终态取消。payload 仅含 `requestId`/`version`/`action`，默认只提供“打开审查/回答”，仅 `fromNotification == true` 的动作允许通知内直接执行；通知 id 命名空间 `0x60000000` 不与主动通知（`0x50000000`）冲突，`supported == false` 时整体 no-op。
+## 助手提问与快捷回复
+
+[PendingRequestNotifier](../../../missionbook-flutter/lib/application/notifications/pending_request_notifications.dart) 按请求编号和版本统一记录投递。对应会话可见时在会话内处理，其他前台页面显示底部气泡。后台优先请求悬浮窗展示，忙碌时延后，无法展示才尝试 Android 系统通知。Windows 沿用应用内和悬浮入口。系统通知受设备权限和渠道设置约束。
+
+Android 使用 `assistant_requests` 渠道和 `0x60000000` 编号空间。快捷动作必须允许通知内提交且无需完整审查，文字由 RemoteInput 收集。所有入口都由实时来源复核版本与动作。提交中保留原提醒，失效或完成后撤销。本机投递记录和监督状态不进入工作区备份。进程退出后监督问句失效，重启保留去重记录。
+
+## Android 连续截图
+
+截图胶囊独立于聊天面板。一次授权复用同一虚拟显示器，每次点击时隐藏胶囊并接入新的取图表面。截图批次绑定原草稿，预览中可以调整顺序和删除，完成时统一提交。长图由用户手动滚动并选择「接下一屏」，先粗定位再逐行复核，保留至少 10% 重叠。匹配不确定时保留已确认的画面，可预览、撤销或重新采集。退出时释放投影并清理临时文件。
