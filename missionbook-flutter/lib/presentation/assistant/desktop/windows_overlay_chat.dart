@@ -553,31 +553,18 @@ class _WindowsOverlayChat extends StatelessWidget {
     final error = _text(voice, 'error');
     final active = phase.active;
     Future<void> cancel() async {
-      await host._workspace('voiceCancel').catchError((Object _) => null);
+      await host
+          ._workspace('voiceCancel', {'session': voice['session']})
+          .catchError((Object _) => null);
     }
 
     Future<void> finish() => host._perform(() async {
-      final result = _fields(await host._workspace('voiceFinish'));
-      if (!host.mounted) return;
-      final text = _text(result, 'text').trim();
-      if (result['error'] case final String failure
-          when failure.trim().isNotEmpty) {
-        host._setError(failure);
-      }
-      if (text.isNotEmpty) {
-        final input = host._input.value;
-        final start = input.selection.isValid
-            ? math.min(input.selection.start, input.text.length)
-            : input.text.length;
-        final end = input.selection.isValid
-            ? math.min(input.selection.end, input.text.length)
-            : input.text.length;
-        host._input.value = TextEditingValue(
-          text: input.text.replaceRange(start, end, text),
-          selection: TextSelection.collapsed(offset: start + text.length),
-        );
-        await host._saveDraft();
-      }
+      final key = host._key;
+      final snapshot = _fields(
+        await host._workspace('voiceFinish', {'session': voice['session']}),
+      );
+      if (!host.mounted || host._key != key || snapshot['key'] != key) return;
+      host._acceptState(snapshot);
       if (host.mounted && host._hasChat) {
         host._inputFocus.requestFocus();
       }

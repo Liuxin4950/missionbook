@@ -244,6 +244,7 @@ class WindowsAssistantOverlay::Host {
       mode_ = "closed";
       pending_active_ = false;
       Hide();
+      ReportVoiceFeedback();
       capture_.Cancel();
     } else {
       UpdateTimer();
@@ -343,6 +344,7 @@ class WindowsAssistantOverlay::Host {
       }
       UpdateTimer();
       Layout();
+      ReportVoiceFeedback();
       if (enabled_ && client_ready_) {
         RequestWatch(mode_ != "chat");
         RequestVoiceState();
@@ -509,7 +511,7 @@ class WindowsAssistantOverlay::Host {
     if (method == "painted") {
       client_painted_ = true;
       // Reveal only after the Flutter view has rendered the initial geometry.
-      if (enabled_ && !capturing_ && window_) ShowWindow(window_, SW_SHOWNOACTIVATE);
+      RevealOverlay();
       result->Success();
       return;
     }
@@ -680,6 +682,17 @@ class WindowsAssistantOverlay::Host {
     if (changed) Layout();
   }
 
+  void RevealOverlay() {
+    if (!enabled_ || capturing_ || !window_ || IsWindowVisible(window_)) return;
+    ShowWindow(window_, SW_SHOWNOACTIVATE);
+    ReportVoiceFeedback();
+  }
+
+  void ReportVoiceFeedback() {
+    const bool visible = enabled_ && window_ && IsWindowVisible(window_);
+    Invoke("voiceFeedback", {{Value("visible"), Value(visible)}});
+  }
+
   void RequestVoiceState() {
     if (generation_.IsNull()) return;
     Invoke("getVoiceState", {}, [this](const Value* value) {
@@ -713,6 +726,7 @@ class WindowsAssistantOverlay::Host {
         return;
       }
       Hide();
+      ReportVoiceFeedback();
       capture_.Start(monitor, previous_, [this, valid, fail, ticket = *ticket](auto outcome) {
         if (!life_) return;
         const bool added = !outcome.jpeg.empty();
@@ -1099,10 +1113,10 @@ class WindowsAssistantOverlay::Host {
       if (dock_ != 0) {
         // 贴边时锚在把手上，向屏幕内侧展开，保证录音/识别状态仍然可见。
         const auto& handle = parts.front().rect;
-        const LONG x = dock_ < 0 ? handle.right + gap : handle.left - gap - width;
-        const LONG y = Clamp(CenterY(handle) - height / 2, safe.top,
-                             safe.bottom - height);
-        hint = Box(Clamp(x, safe.left, safe.right - width), y, width, height);
+        const LONG hint_x = dock_ < 0 ? handle.right + gap : handle.left - gap - width;
+        const LONG hint_y = Clamp(CenterY(handle) - height / 2, safe.top,
+                                  safe.bottom - height);
+        hint = Box(Clamp(hint_x, safe.left, safe.right - width), hint_y, width, height);
       } else {
         const LONG centeredX =
             Clamp(CenterX(ball) - width / 2, safe.left, safe.right - width);
@@ -1165,7 +1179,7 @@ class WindowsAssistantOverlay::Host {
         {Value("w"), Value(Width(bounds))}, {Value("h"), Value(Height(bounds))},
         {Value("dock"), Value(dock_)}, {Value("usage"), Value(usage_)}}));
     Trace("Layout published");
-    if (client_painted_ && !IsWindowVisible(window_)) ShowWindow(window_, SW_SHOWNOACTIVATE);
+    if (client_painted_) RevealOverlay();
     Trace("Layout done");
   }
 

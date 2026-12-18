@@ -680,7 +680,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _assistant.setForeground(false);
-      unawaited(_handleVoiceOnBackground());
     }
     if (state == AppLifecycleState.detached) {
       _assistant.setForeground(false);
@@ -710,15 +709,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       unawaited(_refreshNotifications());
       unawaited(_plannedMissions?.refreshSafely());
     }
-  }
-
-  Future<void> _handleVoiceOnBackground() async {
-    if (!widget.services.assistantVoiceActive) return;
-    if (await widget.services.canKeepVoiceInBackground()) return;
-    // 查询策略期间用户可能已回到前台或语音自行结束，不能误取消新一轮。
-    if (widget.services.appForeground) return;
-    if (!widget.services.assistantVoiceActive) return;
-    await _assistantVoice.cancel();
   }
 
   Future<void> _initNotifications() async {
@@ -1213,6 +1203,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                         ConfiguredAssistantSpeech(
                           const SecureAssistantSettingsStore(),
                         ),
+                        access: _assistantVoice.access,
                         operationTimeout: const Duration(seconds: 60),
                       ),
                       controller: _assistant,

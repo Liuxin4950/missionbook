@@ -522,6 +522,13 @@ class AssistantLauncherState extends State<AssistantLauncher>
       if (mode == 0) {
         await _expand();
       } else {
+        if (!_scope!.voice.canStart) {
+          _hide();
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('已有语音输入正在进行，请先结束当前录音')));
+          return;
+        }
         setState(() {
           _menu = false;
           _bubble = true;
@@ -566,10 +573,11 @@ class AssistantLauncherState extends State<AssistantLauncher>
     }
     _transitioning = true;
     try {
+      final wasRecording = _recording;
       _preserveVoiceDraft();
       _recording = false;
       _hide();
-      await _scope!.voice.cancel();
+      if (wasRecording) await _scope!.voice.cancel();
     } catch (error, stack) {
       _reportTransitionError(error, stack);
     } finally {
@@ -1275,7 +1283,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
                   )
                 else
                   FilledButton.tonal(
-                    onPressed: controller.isBusy
+                    onPressed: controller.isBusy || !voice.canStart
                         ? null
                         : () {
                             setState(() => _recording = true);

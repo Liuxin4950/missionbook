@@ -36,18 +36,19 @@
 
 | 方法 | 方向 | 语义 |
 |---|---|---|
-| `voiceStart` | 小窗 → 主引擎 | 开始一轮由悬浮窗管理的语音（`managed=true`），绑定当前草稿身份 |
-| `voiceFinish` | 小窗 → 主引擎 | 结束悬浮窗语音并转写，文字回填到绑定草稿，不自动发送 |
-| `voiceCancel` | 小窗 → 主引擎 | 幂等取消本轮，携带 `key`（即 `draft_key`）；只取消悬浮窗管理的语音 |
+| `voiceStart` | 小窗 → 主引擎 | 校验草稿原文，绑定草稿键与选区，分配本轮 `session` |
+| `voiceFinish` | 小窗 → 主引擎 | 请求结束录音，返回主引擎草稿快照 |
+| `voiceCancel` | 小窗 → 主引擎 | 取消当前悬浮录音或关闭错误提示，忽略过期的 `session` |
+| `voiceFeedback` | 原生 → 主引擎 | 上报窗口可见性，工作区就绪时补报 |
 | `getVoiceState` | 原生 → 主引擎 | 主动查询统一语音状态 |
-| `voiceState` | 主引擎 → 原生 | 阶段变化时去重推送，就绪时补发；载荷 `{generation, phase, seconds, managed, error?}` |
+| `voiceState` | 主引擎 → 原生 | 阶段变化时去重推送，就绪时补发；载荷 `{generation, phase, seconds, managed, session?, error?}` |
 
 - 语音只产生文字，业务统一交 `AssistantController`；录音采集与权限在原生持有，识别后端（离线 SenseVoice / 远程转写）由 Dart 决定。
 - 统一阶段来自 [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) 的 `AssistantVoicePhase`（`starting/listening/transcribing/cancelling/idle`）。Windows 主窗口与悬浮窗共用同一个 `AssistantVoiceController`，桥接监听后投影；`managed=true` 表示悬浮窗自身发起的会话，聊天面板提供完成/取消；`managed=false` 表示主窗口应用内语音，在悬浮球旁提示与聊天面板中只读展示，不会因悬浮窗收起或模式切换被 `voiceCancel` 误取消。
 - 原生 `Host` 缓存 `voiceState` 并转发给小窗 Flutter；除 `ready`/`voiceState` 推送外，在小窗就绪、宿主就绪与重新启用悬浮时通过 `getVoiceState` 补查，代次切换或工作区不可用时清空缓存。
 - 无聊天面板时（含贴边把手状态）原生布局增加 `voiceHint` 部件，在球/把手旁展示“正在准备麦克风 / 正在录音 m:ss / 正在识别语音”；进入聊天面板后由面板内状态条与共享动作条展示。
-- 离开聊天或模式切换（`Mode` 离开 `chat`）时 `CancelVoice()` 兜底调用 `voiceCancel`，由主引擎按 `desktopVoiceActive` 判定是否只针对悬浮语音；`~Host` 释放时先取消截图、注销通道 handler 再销毁窗口。
-- 录音期间切到后台：仅当 `mission_book/device` 的 `assistantOverlayEnabled` 为真且主引擎桥接在线时保留（悬浮球/把手旁状态持续可见）；悬浮关闭或无可见入口时取消。
+- [AssistantOverlayVoice](../../../missionbook-flutter/lib/data/assistant/assistant_overlay_voice.dart) 统一处理手动完成、超时停止和后端自行结束。主引擎在终态先释放会话归属，再写一次草稿。原文未变时替换选区，原文变化时追加文字。小窗只消费快照。切换草稿或离开聊天时撤销未完成的悬浮录音。
+- 主窗口在后台且原生窗口不可见时取消录音。窗口显示、隐藏和工作区就绪都会重新上报可见性。
 
 ## 与 Flutter 主进程通信
 

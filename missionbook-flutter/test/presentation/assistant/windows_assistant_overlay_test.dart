@@ -241,7 +241,12 @@ void main() {
       calls.add(call);
       if (call.method == 'workspace' &&
           (call.arguments as Map)['method'] == 'voiceFinish') {
-        return {'text': '你好', 'error': null};
+        return {
+          'key': 'draft:1',
+          'generation': 7,
+          'revision': 2,
+          'draft': '你好',
+        };
       }
       return null;
     });
@@ -306,8 +311,9 @@ void main() {
               (call.arguments as Map)['method'] == 'draft',
         )
         .toList();
-    expect(draftCalls, isNotEmpty);
-    expect(((draftCalls.last.arguments as Map)['args'] as Map)['text'], '你好');
+    expect(draftCalls, isEmpty);
+    await publish('voiceState', {'phase': 'idle', 'managed': false});
+    expect(find.text('你好'), findsOneWidget);
 
     calls.clear();
     await publish('voiceState', {

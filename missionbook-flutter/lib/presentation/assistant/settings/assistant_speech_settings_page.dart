@@ -496,12 +496,13 @@ class _AssistantSpeechTestPageState extends State<AssistantSpeechTestPage>
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       const SizedBox(height: AppMetrics.spaceLg),
-                      AssistantVoiceStatus(
-                        voice: _voice,
-                        onCancel: _voice.listening || _voice.busy
-                            ? _voice.cancel
-                            : null,
-                      ),
+                      if (_voice.occupiedElsewhere)
+                        const Text('其他语音输入正在使用麦克风，请结束后再试。')
+                      else
+                        AssistantVoiceStatus(
+                          voice: _voice,
+                          onCancel: _voice.active ? _voice.cancel : null,
+                        ),
                       if (_voice.error != null) ...[
                         const SizedBox(height: AppMetrics.spaceSm),
                         Text(

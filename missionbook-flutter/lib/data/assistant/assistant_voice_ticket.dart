@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../../application/assistant/assistant_speech.dart';
+
 /// 悬浮录音的识别方式。票据开始后固定，不因中途修改设置而切换。
 enum AssistantVoiceMode {
   offline('离线语音'),
@@ -97,8 +99,10 @@ class _VoiceTicket {
     required this.mode,
     required this.generation,
     required this.prepared,
+    required this.owner,
   });
 
+  final Object owner;
   final String ticket;
   final String draftKey;
   final AssistantVoiceMode mode;
@@ -113,6 +117,7 @@ class _VoiceTicket {
 class AssistantVoiceChannel {
   AssistantVoiceChannel({
     required AssistantVoiceSpeech? speech,
+    AssistantVoiceAccess? access,
     required Future<void> Function() prepare,
     required bool Function() isCurrent,
     required String Function() draftKey,
@@ -120,7 +125,8 @@ class AssistantVoiceChannel {
     required void Function(String key, String text) saveDraft,
     required bool Function(String key) canWrite,
     required this.generation,
-  }) : _speech = speech,
+  }) : _access = access ?? AssistantVoiceAccess(),
+       _speech = speech,
        _prepare = prepare,
        _isCurrent = isCurrent,
        _draftKey = draftKey,
@@ -137,6 +143,7 @@ class AssistantVoiceChannel {
     AssistantVoiceMessages.busy,
   );
 
+  final AssistantVoiceAccess _access;
   final AssistantVoiceSpeech? _speech;
   final Future<void> Function() _prepare;
   final bool Function() _isCurrent;
@@ -174,6 +181,13 @@ class AssistantVoiceChannel {
     final speech = _speech;
     if (speech == null) {
       return beginUnavailable(mode: _lastMode ?? AssistantVoiceMode.offline);
+    }
+    final owner = Object();
+    if (!_access.acquire(owner)) {
+      return _beginFailure(
+        _lastMode ?? AssistantVoiceMode.offline,
+        busyFailure,
+      );
     }
     _preparing = true;
     _preparingTicket = ticket;
@@ -222,10 +236,12 @@ class AssistantVoiceChannel {
         mode: preflight.mode,
         generation: generation,
         prepared: prepared,
+        owner: owner,
       );
       _ticket = session;
       return _beginReady(session);
     } finally {
+      if (_ticket == null) _access.release(owner);
       _preparing = false;
       _preparingTicket = null;
       _prepareCancelled = false;
@@ -310,7 +326,10 @@ class AssistantVoiceChannel {
         const AssistantVoiceFailure('failed', AssistantVoiceMessages.failed),
       );
     } finally {
-      if (identical(_ticket, session)) _ticket = null;
+      if (identical(_ticket, session)) {
+        _ticket = null;
+        _access.release(session.owner);
+      }
     }
   }
 
@@ -344,6 +363,8 @@ class AssistantVoiceChannel {
       await session.prepared.cancel();
     } catch (_) {
       // 取消本身是清理动作；失败不能反过来影响原生关闭窗口。
+    } finally {
+      _access.release(session.owner);
     }
   }
 

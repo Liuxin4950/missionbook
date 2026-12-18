@@ -104,7 +104,11 @@
   └→ getAppearance / setAppearance / redrawWidgets / previewAppearance（今日任务与应用使用各自独立外观文件）
 ```
 
-录音期间切后台只在存在可见悬浮入口时保留麦克风：Android 需悬浮球已开启且获得悬浮权限，悬浮服务作为前台服务保活引擎；Windows 需 `assistantOverlayEnabled` 为真且主引擎桥接在线，由悬浮球/贴边把手旁的 `voiceHint` 或聊天面板持续展示进度；Linux/Web 没有悬浮入口，切后台即取消。`targetSdk = 28` 不受 Android 11+ 后台麦克风限制。语音阶段由 [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) 的 `AssistantVoicePhase` 统一投影（`starting/listening/transcribing/cancelling/idle`），[AssistantWorkspaceBridge](../../../missionbook-flutter/lib/data/assistant/assistant_workspace_bridge.dart) 去重后经 `voiceState` 推送（载荷含 `phase/seconds/managed/error`），并在就绪时补发；原生在气泡/悬浮窗就绪、宿主就绪与重新启用时通过 `getVoiceState` 主动查询，避免推送早于已接入。`starting` 显示“正在准备麦克风”，`listening` 显示“正在录音 m:ss”，`transcribing` 显示“正在识别语音”；悬浮球移除、引擎失效或阶段回落到空闲/取消时提示消失。`managed=true` 仅标记悬浮窗发起的桌面语音（可完成/取消），`managed=false` 的应用内语音只读展示，`voiceCancel` 不会误取消主窗口录音。
+[AssistantVoiceAccess](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) 在一个工作区内协调聊天、开发模式、语音试用和 Android 悬浮录音。Android 票据在预检前申请独占权，持有至转写完成、失败、取消或工作区释放。只有当前持有者可以归还，旧票据的回调不能解除新一轮占用。
+
+[AssistantOverlayVoice](../../../missionbook-flutter/lib/data/assistant/assistant_overlay_voice.dart) 结合应用前后台状态和原生 `voiceFeedback` 决定是否保留应用内录音。Android 上报悬浮球挂载和移除，Windows 上报窗口显示和隐藏。工作区默认无可见入口，后台失去入口即取消，前台关闭入口保留应用内录音。Linux/Web 切后台直接取消。语音试用和 Android 原生录音页按各自页面生命周期结束录音。
+
+[AssistantWorkspaceBridge](../../../missionbook-flutter/lib/data/assistant/assistant_workspace_bridge.dart) 按工作区代次校验事件，去重推送 `voiceState`，就绪时补发。原生通过 `getVoiceState` 补查。应用内语音只读展示，桌面悬浮录音的完成和取消按会话编号处理。
 
 主动通知只携带队列编号、交互请求编号/版本和通知动作编号，不复制问题或选项正文进持久 payload。Android 通知与 Android/Windows 悬浮入口按 `optionId` 调用 `AssistantController.submitInteraction`；点击时重新读取当前待办并核对版本，旧动作只打开当前内容。通知更新按请求版本撤回旧通知，仍执行原有静默和频控。主动模型生成依赖前台进程，`Timer` 不保证进程被系统回收后继续运行；启动及回前台会对账，Web 无系统通知/悬浮。
 待处理请求通知由 [pending_request_notifications.dart](../../../missionbook-flutter/lib/application/notifications/pending_request_notifications.dart) 的 `PendingRequestNotifier` 监听 `PendingRequestService` 变化：仅对 `status == pending` 且 `kind ∈ {operationApproval, planReview, question, dshApproval, dshQuestion}` 的请求在 Android 发送，同 `id`/`version` 覆盖、终态取消。payload 仅含 `requestId`/`version`/`action`，默认只提供“打开审查/回答”，仅 `fromNotification == true` 的动作允许通知内直接执行；通知 id 命名空间 `0x60000000` 不与主动通知（`0x50000000`）冲突，`supported == false` 时整体 no-op。

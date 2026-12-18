@@ -24,6 +24,7 @@ import '../../support/service_fixtures.dart';
 
 class FakeLocalSpeechBackend implements LocalSpeechBackend {
   bool hasModelResult = true;
+  Completer<bool>? preflightGate;
   bool prepareResult = true;
   int transcribeCalls = 0;
   String text = '明天复习布局';
@@ -35,7 +36,7 @@ class FakeLocalSpeechBackend implements LocalSpeechBackend {
   @override
   String? get lastError => failureMessage;
   @override
-  Future<bool> hasModel() async => hasModelResult;
+  Future<bool> hasModel() async => preflightGate?.future ?? hasModelResult;
   @override
   Future<bool> prepare() async => prepareResult;
   @override
@@ -55,7 +56,10 @@ class FakeDesktopSpeech implements AssistantSpeech {
   int stops = 0;
   int cancels = 0;
   String text = '桌面语音';
-  String? error;
+  late VoidCallback done;
+  late void Function(String) fail;
+  late void Function(String) emit;
+  late VoidCallback processing;
 
   @override
   Future<bool> start({
@@ -65,6 +69,10 @@ class FakeDesktopSpeech implements AssistantSpeech {
     required void Function(String) onError,
   }) async {
     starts++;
+    done = onDone;
+    fail = onError;
+    emit = onText;
+    processing = onProcessing!;
     onText(text);
     return true;
   }
@@ -283,10 +291,10 @@ void main() {
 
     final finished = await dispatch('voiceFinish', {'key': assistant.draftKey});
     expect(finished, isA<Map<Object?, Object?>>());
-    expect((finished! as Map)['text'], '桌面语音');
-    expect((finished as Map)['error'], isNull);
+    expect((finished! as Map)['draft'], '桌面语音');
     expect(desktop.stops, 1);
-    expect(assistant.draft, isEmpty);
+    expect(assistant.draft, '桌面语音');
+    desktopVoice.dispose();
   });
 
   test('Android 悬浮发送不再注入当前应用信息', () async {
@@ -417,25 +425,207 @@ void main() {
         null,
       ),
     );
-    bridge = AssistantWorkspaceBridge(assistant, speech: speech)..install();
+    final source = FakeDesktopSpeech();
+    final voice = AssistantVoiceController(source);
+    addTearDown(voice.dispose);
+    bridge = AssistantWorkspaceBridge(
+      assistant,
+      speech: speech,
+      appVoice: voice,
+    )..install();
     await pumpEventQueue();
     calls.clear();
-
-    bridge!
-      ..reportVoiceState(AssistantVoicePhase.starting, seconds: 0)
-      ..reportVoiceState(AssistantVoicePhase.starting, seconds: 0);
+    await voice.start();
+    source.emit('更新文字不会重复推送同一阶段');
     await pumpEventQueue();
-    final published = calls
+    final phases = calls
         .where((call) => call.method == 'voiceState')
-        .toList();
-    expect(published, hasLength(1));
-    expect((published.single.arguments as Map)['phase'], 'starting');
-    expect((published.single.arguments as Map)['seconds'], 0);
-
-    bridge!.reportVoiceState(AssistantVoicePhase.listening, seconds: 7);
-    await pumpEventQueue();
+        .map((call) => (call.arguments as Map)['phase']);
+    expect(phases, ['starting', 'listening']);
     final current = await dispatchMap('getVoiceState', {});
-    expect(current, {'phase': 'listening', 'seconds': 7, 'managed': false});
+    expect(current, {'phase': 'listening', 'seconds': 0, 'managed': false});
+    await voice.cancel();
+  });
+
+  test('应用内录音与 Android 票据在预检、录音、转写时双向互斥，取消和失败释放占用', () async {
+    final source = FakeDesktopSpeech();
+    final voice = AssistantVoiceController(source);
+    addTearDown(voice.dispose);
+    bridge = AssistantWorkspaceBridge(
+      assistant,
+      speech: speech,
+      appVoice: voice,
+    )..install();
+    await voice.start();
+    expect(
+      (await dispatchMap('beginVoice', {'ticket': 'busy'}))['errorCode'],
+      'busy',
+    );
+    expect(voice.listening, isTrue);
+    await voice.cancel();
+    backend.hasModelResult = false;
+    expect(
+      (await dispatchMap('beginVoice', {'ticket': 'failed'}))['ready'],
+      false,
+    );
+    expect(voice.canStart, isTrue);
+    backend.hasModelResult = true;
+    backend.preflightGate = Completer<bool>();
+    final first = dispatchMap('beginVoice', {'ticket': 'first'});
+    await pumpEventQueue();
+    expect(voice.canStart, isFalse);
+    backend.preflightGate!.complete(true);
+    expect((await first)['ready'], true);
+    await voice.start();
+    expect(source.starts, 1);
+    await dispatch('cancelVoice', {'ticket': 'first'});
+    expect(voice.canStart, isTrue);
+    await dispatchMap('beginVoice', {'ticket': 'next'});
+    backend.gate = Completer<String>();
+    final pending = dispatch('voice', {'ticket': 'next', 'pcm': pcm});
+    await pumpEventQueue();
+    await dispatch('cancelVoice', {'ticket': 'first'});
+    expect(voice.canStart, isFalse);
+    backend.gate!.complete('完成');
+    await pending;
+    expect(assistant.draft, '完成');
+    expect(voice.canStart, isTrue);
+  });
+
+  test('后台只在有可见入口时保留录音，服务退出取消一次，前台和旧代次不误取消', () async {
+    final source = FakeDesktopSpeech();
+    final voice = AssistantVoiceController(source);
+    addTearDown(voice.dispose);
+    bridge = AssistantWorkspaceBridge(
+      assistant,
+      speech: speech,
+      appVoice: voice,
+    )..install();
+    await voice.start();
+    await dispatch('voiceFeedback', {'visible': false});
+    expect(voice.listening, isTrue);
+    await dispatch('voiceFeedback', {'visible': true});
+    bridge!.setAppForeground(false);
+    expect(voice.listening, isTrue);
+    await expectLater(
+      dispatch('voiceFeedback', {
+        'visible': false,
+      }, generation: bridge!.generation - 1),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(voice.listening, isTrue);
+    await dispatch('voiceFeedback', {'visible': false});
+    await dispatch('voiceFeedback', {'visible': false});
+    await pumpEventQueue();
+    expect(source.cancels, 1);
+    expect(voice.canStart, isTrue);
+    bridge!.setAppForeground(true);
+    await voice.start();
+    bridge!.setAppForeground(false);
+    await pumpEventQueue();
+    expect(source.cancels, 2);
+  });
+
+  test('Windows 达到录音时限自动写入选区，后到的完成和取消不影响下一轮', () async {
+    final source = FakeDesktopSpeech();
+    final voice = AssistantVoiceController(
+      source,
+      listeningLimit: Duration.zero,
+    );
+    addTearDown(voice.dispose);
+    bridge = AssistantWorkspaceBridge(assistant, desktopVoice: voice)
+      ..install();
+    assistant.draft = '前旧后';
+    final key = assistant.draftKey;
+    await dispatch('voiceStart', {
+      'key': key,
+      'selectionStart': 1,
+      'selectionEnd': 2,
+    });
+    await pumpEventQueue();
+    expect(source.stops, 1);
+    expect(assistant.draft, '前桌面语音后');
+    expect((await dispatchMap('getVoiceState', {}))['managed'], false);
+    source.done();
+    await dispatch('voiceFinish', {'key': key});
+    expect(assistant.draft, '前桌面语音后');
+    await dispatch('voiceStart', {'key': key});
+    await dispatch('voiceCancel', {'key': key, 'session': 1});
+    await pumpEventQueue();
+    expect(assistant.draft, '前桌面语音后桌面语音');
+    expect(source.cancels, 0);
+  });
+
+  test('Windows 后端自行完成保留并发编辑，取消后迟到的识别回调失效', () async {
+    final source = FakeDesktopSpeech();
+    final voice = AssistantVoiceController(source);
+    addTearDown(voice.dispose);
+    bridge = AssistantWorkspaceBridge(assistant, desktopVoice: voice)
+      ..install();
+    final args = {'key': assistant.draftKey};
+    await dispatch('voiceStart', args);
+    source.processing();
+    assistant.draft = '用户编辑';
+    source.done();
+    source.done();
+    expect(assistant.draft, '用户编辑\n桌面语音');
+    await dispatch('voiceStart', args);
+    source.processing();
+    await dispatch('voiceCancel', args);
+    source.emit('迟到');
+    source.done();
+    expect(assistant.draft, '用户编辑\n桌面语音');
+    expect(voice.canStart, isTrue);
+  });
+
+  test('Windows 转写失败后可关闭错误，新一轮忽略旧的完成和取消', () async {
+    final source = FakeDesktopSpeech()..text = '';
+    final voice = AssistantVoiceController(source);
+    addTearDown(voice.dispose);
+    bridge = AssistantWorkspaceBridge(assistant, desktopVoice: voice)
+      ..install();
+    final args = {'key': assistant.draftKey};
+    await dispatch('voiceStart', args);
+    source.fail('无法识别');
+    source.done();
+    final failed = await dispatchMap('getVoiceState', {});
+    expect(failed['managed'], true);
+    expect(failed['error'], '无法识别');
+    expect(voice.canStart, isTrue);
+    final previous = {...args, 'session': failed['session']};
+    await dispatch('voiceCancel', previous);
+    expect((await dispatchMap('getVoiceState', {}))['managed'], false);
+    await dispatch('voiceStart', args);
+    await dispatch('voiceFinish', previous);
+    await dispatch('voiceCancel', previous);
+    expect(voice.listening, isTrue);
+    source.emit('重试成功');
+    source.done();
+    expect(assistant.draft, '重试成功');
+  });
+
+  test('Windows 切换草稿撤销旧录音，旧回调无法覆盖新会话', () async {
+    final source = FakeDesktopSpeech();
+    final voice = AssistantVoiceController(source);
+    addTearDown(voice.dispose);
+    bridge = AssistantWorkspaceBridge(assistant, desktopVoice: voice)
+      ..install();
+    await assistant.initialize();
+    final oldKey = assistant.draftKey;
+    await dispatch('voiceStart', {'key': oldKey});
+    final lateText = source.emit;
+    final lateDone = source.done;
+    await assistant.startNewSession(folderName: '另一份草稿');
+    await pumpEventQueue();
+    expect(assistant.draftKey, isNot(oldKey));
+    expect(source.cancels, 1);
+    await dispatch('voiceStart', {'key': assistant.draftKey});
+    lateText('旧录音');
+    lateDone();
+    expect(voice.listening, isTrue);
+    source.done();
+    expect(assistant.draft, '桌面语音');
+    expect(assistant.draftFor(oldKey), isEmpty);
   });
 
   test('Windows 桌面语音按统一协议区分悬浮发起与只读应用语音', () async {
@@ -476,7 +666,7 @@ void main() {
 
     await dispatch('voiceFinish', {'key': assistant.draftKey});
     await pumpEventQueue();
-    expect(desktop.cancels, 1);
+    expect(desktop.cancels, 0);
     calls.clear();
 
     // 主窗口应用内语音与悬浮语音共用控制器，但悬浮入口只读展示。
@@ -493,7 +683,7 @@ void main() {
 
     await dispatch('voiceCancel', {'key': assistant.draftKey});
     await pumpEventQueue();
-    expect(desktop.cancels, 1);
+    expect(desktop.cancels, 0);
     expect(desktopVoice.phase, AssistantVoicePhase.listening);
 
     await desktopVoice.cancel();

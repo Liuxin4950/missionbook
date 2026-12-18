@@ -39,14 +39,40 @@ enum AssistantVoicePhase {
       this == AssistantVoicePhase.transcribing;
 }
 
+/// 工作区内的聊天、语音试用和原生录音共享同一个入口。申请与归还均同步完成。
+class AssistantVoiceAccess extends ChangeNotifier {
+  Object? _owner;
+
+  bool occupiedByOther(Object owner) =>
+      _owner != null && !identical(_owner, owner);
+
+  bool acquire(Object owner) {
+    if (_owner != null) return false;
+    _owner = owner;
+    notifyListeners();
+    return true;
+  }
+
+  bool release(Object owner) {
+    if (!identical(_owner, owner)) return false;
+    _owner = null;
+    notifyListeners();
+    return true;
+  }
+}
+
 class AssistantVoiceController extends ChangeNotifier {
   AssistantVoiceController(
     this._speech, {
+    AssistantVoiceAccess? access,
     this.startTimeout = const Duration(seconds: 15),
     this.operationTimeout = const Duration(seconds: 70),
     this.listeningLimit = const Duration(seconds: 50),
-  });
+  }) : access = access ?? AssistantVoiceAccess() {
+    this.access.addListener(_accessChanged);
+  }
 
+  final AssistantVoiceAccess access;
   final AssistantSpeech _speech;
   final Duration startTimeout;
   final Duration operationTimeout;
@@ -66,7 +92,18 @@ class AssistantVoiceController extends ChangeNotifier {
   Future<void>? _closing;
   bool _cancelling = false;
 
-  bool get busy => starting || stopping || _cancelling;
+  bool get busy => starting || stopping || _cancelling || occupiedElsewhere;
+  bool get canStart => !_closed && !busy && !listening;
+  bool get occupiedElsewhere => access.occupiedByOther(this);
+
+  void _accessChanged() {
+    if (!_closed) notifyListeners();
+  }
+
+  void _publishPhase() {
+    if (phase == AssistantVoicePhase.idle && access.release(this)) return;
+    if (!_closed) notifyListeners();
+  }
 
   /// 单一阶段投影，避免 UI 与平台同步各自拼装布尔状态。
   AssistantVoicePhase get phase {
@@ -94,26 +131,42 @@ class AssistantVoiceController extends ChangeNotifier {
   }
 
   Future<void> start() async {
-    if (_closed || busy || listening) return;
+    if (!canStart) return;
     final generation = ++_generation;
     starting = true;
     text = '';
     error = null;
     _elapsed.reset();
-    notifyListeners();
+    if (!access.acquire(this)) {
+      starting = false;
+      return;
+    }
+    if (_closed || generation != _generation) return;
     var finished = false;
     bool current() => !_closed && generation == _generation;
+    void complete([String? failure]) {
+      if (!current() || finished) return;
+      finished = true;
+      _watchdog?.cancel();
+      _ticker?.cancel();
+      _elapsed.stop();
+      stopping = false;
+      listening = false;
+      error = failure;
+      _publishPhase();
+    }
+
     try {
       final available = await _speech
           .start(
             onText: (value) {
-              if (current()) {
+              if (current() && !finished) {
                 text = value;
                 notifyListeners();
               }
             },
             onProcessing: () {
-              if (!current()) return;
+              if (!current() || finished) return;
               _watchdog?.cancel();
               _ticker?.cancel();
               _elapsed.stop();
@@ -122,29 +175,8 @@ class AssistantVoiceController extends ChangeNotifier {
               stopping = true;
               notifyListeners();
             },
-            onDone: () {
-              finished = true;
-              if (current()) {
-                _watchdog?.cancel();
-                _ticker?.cancel();
-                _elapsed.stop();
-                stopping = false;
-                listening = false;
-                notifyListeners();
-              }
-            },
-            onError: (value) {
-              finished = true;
-              if (current()) {
-                _watchdog?.cancel();
-                _ticker?.cancel();
-                _elapsed.stop();
-                stopping = false;
-                error = value;
-                listening = false;
-                notifyListeners();
-              }
-            },
+            onDone: () => complete(),
+            onError: complete,
           )
           .timeout(startTimeout);
       if (!current()) return;
@@ -171,7 +203,7 @@ class AssistantVoiceController extends ChangeNotifier {
     } finally {
       if (current()) {
         starting = false;
-        notifyListeners();
+        _publishPhase();
       }
     }
   }
@@ -198,10 +230,11 @@ class AssistantVoiceController extends ChangeNotifier {
         unawaited(_cancel(clear: false));
       }
     } finally {
-      if (current()) {
+      if (current() && stopping) {
+        ++_generation;
         listening = false;
         stopping = false;
-        notifyListeners();
+        _publishPhase();
       }
     }
   }
@@ -214,7 +247,9 @@ class AssistantVoiceController extends ChangeNotifier {
     }
   }
 
-  Future<void> cancel() => _cancel(clear: true);
+  Future<void> cancel() async {
+    if (!occupiedElsewhere) await _cancel(clear: true);
+  }
 
   /// 关闭控制器并等待录音、网络客户端及本地模型资源释放。
   Future<void> close() => _closing ??= _close();
@@ -222,6 +257,7 @@ class AssistantVoiceController extends ChangeNotifier {
   Future<void> _close() async {
     if (_closed) return;
     _closed = true;
+    access.removeListener(_accessChanged);
     ++_generation;
     _watchdog?.cancel();
     _ticker?.cancel();
@@ -263,7 +299,7 @@ class AssistantVoiceController extends ChangeNotifier {
       await _cancelSystem();
     } finally {
       _cancelling = false;
-      if (!_closed) notifyListeners();
+      _publishPhase();
     }
   }
 

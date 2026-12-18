@@ -173,12 +173,12 @@ class _AppServices {
       speech,
       operationTimeout: const Duration(seconds: 60),
     );
-    _assistantVoice.addListener(_onAssistantVoiceChanged);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       _todayWidget = TodayWidgetBridge(_missionService);
       _overlay = AssistantWorkspaceBridge(
         _assistant,
         speech: speech,
+        appVoice: _assistantVoice,
         supervision: AssistantSupervision(_assistant, _missionService),
         pendingRequests: _pendingRequests,
         onOpenPendingRequest: requestPendingRequestOpen,
@@ -258,49 +258,11 @@ class _AppServices {
 
   void setAppForeground(bool value) {
     _appForeground = value;
-    _overlay?.setAppForeground(value);
-  }
-
-  /// 语音是否处于占用资源的会话中；生命周期切后台时据此决定保留或取消。
-  bool get assistantVoiceActive => _assistantVoice.active;
-
-  /// 切到后台时能否保留语音：必须有悬浮入口持续反馈进度，否则后台录音对用户不可见。
-  Future<bool> canKeepVoiceInBackground() async {
-    if (kIsWeb) return false;
-    if (defaultTargetPlatform != TargetPlatform.android &&
-        defaultTargetPlatform != TargetPlatform.windows) {
-      return false;
-    }
-    if (!await _assistantOverlayEnabled()) return false;
-    // Windows 悬浮窗的语音状态由主引擎桥接推送；桥接离线时没有可见反馈。
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      return _overlay != null;
-    }
-    return true;
-  }
-
-  Future<bool> _assistantOverlayEnabled() async {
-    try {
-      return await const MethodChannel(
-            'mission_book/device',
-          ).invokeMethod<bool>('assistantOverlayEnabled') ??
-          false;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
-      return false;
-    }
-  }
-
-  /// 应用内语音阶段变化同步悬浮入口；桥接内部负责去重与就绪补发。
-  void _onAssistantVoiceChanged() {
-    if (kIsWeb) return;
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      _overlay?.reportVoiceState(
-        _assistantVoice.phase,
-        seconds: _assistantVoice.elapsedSeconds,
-        error: _assistantVoice.error,
-      );
+    final overlay = _overlay;
+    if (overlay != null) {
+      overlay.setAppForeground(value);
+    } else if (!value && _assistantVoice.active) {
+      unawaited(_assistantVoice.cancel());
     }
   }
 

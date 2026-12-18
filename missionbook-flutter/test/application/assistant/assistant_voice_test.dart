@@ -49,6 +49,33 @@ class _DisposableSpeech extends ControlledSpeech
 }
 
 void main() {
+  test('试用和聊天共用语音资源，非持有者不能抢占或取消，终态后可换入口', () async {
+    final source = ControlledSpeech();
+    final chat = AssistantVoiceController(source);
+    final preview = AssistantVoiceController(
+      ControlledSpeech(),
+      access: chat.access,
+    );
+    addTearDown(chat.dispose);
+    addTearDown(preview.dispose);
+    await chat.start();
+    expect(preview.occupiedElsewhere, isTrue);
+    await preview.start();
+    await preview.cancel();
+    expect(chat.listening, isTrue);
+    expect(preview.active, isFalse);
+    source.processing!();
+    expect(preview.canStart, isFalse);
+    source.fail!('转写失败');
+    source.done!();
+    expect(chat.error, '转写失败');
+    await preview.start();
+    expect(preview.listening, isTrue);
+    expect(chat.canStart, isFalse);
+    await preview.cancel();
+    expect(chat.canStart, isTrue);
+  });
+
   test('关闭语音控制器会等待并且只释放一次后端资源', () async {
     final speech = _DisposableSpeech();
     final voice = AssistantVoiceController(speech);

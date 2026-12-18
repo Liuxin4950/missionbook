@@ -180,6 +180,7 @@ class AssistantOverlayService : Service() {
         active = this
         AssistantWorkspaceHost.acquire(this, workspaceLease)
         AssistantWorkspaceHost.onReady = {
+            reportVoiceFeedback()
             (menu as? AssistantOverlayPanel)?.let(::loadPanel)
             requestVoiceState()
         }
@@ -421,6 +422,10 @@ class AssistantOverlayService : Service() {
         renderDock(label)
         updateAttachmentIndicator(pendingAttachmentCount)
         try {
+            label.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) = scheduleFeedbackUpdate()
+                override fun onViewDetachedFromWindow(view: View) = scheduleFeedbackUpdate()
+            })
             windowManager?.addView(label, layout)
             bubble = label
             updateAttachmentIndicator(pendingAttachmentCount)
@@ -837,6 +842,10 @@ class AssistantOverlayService : Service() {
      * 录制权限、准备/转写状态由 AssistantOverlayVoiceActivity 自己处理，服务不申请权限。
      */
     private fun openVoice() {
+        if (voiceStatus != null) {
+            Toast.makeText(this, "应用内语音正在进行，请先结束当前语音", Toast.LENGTH_SHORT).show()
+            return
+        }
         val ticket = UUID.randomUUID().toString()
         voiceTicket = ticket
         val panel = menu as? AssistantOverlayPanel
@@ -1191,6 +1200,23 @@ class AssistantOverlayService : Service() {
         bubbleHint.setVoice(if (bubble != null) voiceStatus else null)
     }
 
+    // 同一轮消息中刷新主题或旋转屏幕会重建气泡，合并拆卸与挂载通知。
+    private val feedbackUpdate = Runnable { reportVoiceFeedback() }
+
+    private fun scheduleFeedbackUpdate() {
+        mainHandler.removeCallbacks(feedbackUpdate)
+        mainHandler.post(feedbackUpdate)
+    }
+
+    private fun reportVoiceFeedback() {
+        if (active !== this) return
+        AssistantWorkspaceHost.call(
+            "voiceFeedback",
+            mapOf("visible" to (bubble?.isAttachedToWindow == true)),
+            failure = {},
+        )
+    }
+
     private fun applyVoiceState(raw: Map<*, *>?) {
         voiceStatus = OverlayVoiceStatus.fromWire(raw)
         syncVoiceHint()
@@ -1325,6 +1351,7 @@ class AssistantOverlayService : Service() {
             try { windowManager?.removeView(view) } catch (_: Exception) { }
         }
         bubble = null
+        scheduleFeedbackUpdate()
         pendingBadge = null
     }
 
@@ -1345,7 +1372,9 @@ class AssistantOverlayService : Service() {
         voiceTicket = null
         removeBubble()
         fileReader.shutdown()
+        mainHandler.removeCallbacks(feedbackUpdate)
         if (active === this) {
+            reportVoiceFeedback()
             active = null
             AssistantWorkspaceHost.onReady = null
             AssistantWorkspaceHost.onState = null

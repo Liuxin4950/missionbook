@@ -364,7 +364,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     await _mode('chat');
     if (!mounted) return;
     // 已有语音（含主窗口发起的只读语音）进行中时直接进入会话查看状态，不重复起麦。
-    if (windowsOverlayVoiceActive(_voiceState)) return;
+    if (windowsOverlayVoiceVisible(_voiceState)) return;
     if (_key.isEmpty || _snapshot['compact'] == true) {
       _startVoiceWhenReady = true;
     } else {
@@ -373,10 +373,27 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   }
 
   Future<void> _startVoice() => _perform(() async {
+    final key = _key;
+    final selection = _input.selection;
     _inputFocus.unfocus();
     await _saveDraft();
-    if (!mounted) return;
-    _acceptState(_fields(await _workspace('voiceStart')));
+    if (!mounted ||
+        key != _key ||
+        _draftConflict ||
+        windowsOverlayVoiceVisible(_voiceState)) {
+      return;
+    }
+    _acceptState(
+      _fields(
+        await _workspace('voiceStart', {
+          'previous': _syncedDraft,
+          if (selection.isValid) ...{
+            'selectionStart': selection.start,
+            'selectionEnd': selection.end,
+          },
+        }),
+      ),
+    );
   });
 
   Future<void> _capture() async {
