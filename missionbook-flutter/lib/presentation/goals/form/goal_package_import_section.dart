@@ -338,7 +338,7 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
           ? Text(timeLabel)
           : MissionLocationLabel(location: location, leadingText: timeLabel),
       insetHeader: false,
-      headerPadding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+      headerVerticalPadding: AppMetrics.spaceSm,
       childrenPadding: const EdgeInsets.only(bottom: AppMetrics.spaceLg),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -622,7 +622,6 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
             ],
             if (_reviewCode == 'DUE_AUTO_START' || _allowDue)
               SwitchListTile(
-                contentPadding: EdgeInsets.zero,
                 title: const Text('按当前时段自动开始'),
                 value: _allowDue,
                 onChanged: _busy || _unknown
@@ -634,7 +633,6 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
               ),
             if (_reviewCode == 'SCHEDULE_CONFLICT' || _allowOverlaps)
               SwitchListTile(
-                contentPadding: EdgeInsets.zero,
                 title: const Text('保留重叠课程'),
                 value: _allowOverlaps,
                 onChanged: _busy || _unknown

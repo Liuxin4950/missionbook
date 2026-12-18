@@ -44,7 +44,7 @@ void main() {
     (1024.0, 768.0, 1.0),
     (1200.0, 900.0, 1.0),
   ]) {
-    testWidgets('主页面工具栏对齐、移除重复标题且无溢出 $scenario', (tester) async {
+    testWidgets('主页面顶部内容对齐、无重复标题且无溢出 $scenario', (tester) async {
       tester.view.physicalSize = Size(scenario.$1, scenario.$2);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -78,10 +78,12 @@ void main() {
       for (final (index, title) in ['今天', '目标', '历史', '我的'].indexed) {
         await tester.tap(find.byKey(ValueKey('navigation-item-$index')));
         await tester.pumpAndSettle();
-        final header = find.byType(AppPageHeader);
-        final point = tester.getTopLeft(header);
+        final topContent = title == '我的'
+            ? find.byKey(const Key('profile-card'))
+            : find.byType(AppPageHeader);
+        final point = tester.getTopLeft(topContent);
         first ??= point;
-        expect(point, first, reason: '$title 的工具栏应使用一致页面边距');
+        expect(point, first, reason: '$title 的顶部内容应使用一致页面边距');
         final heading = find.byKey(ValueKey('page-heading-$title'));
         expect(heading, findsNothing);
         if (title == '历史') {
@@ -95,7 +97,13 @@ void main() {
         }
         if (title == '目标') expect(find.text('0 个目标'), findsOneWidget);
         if (title == '我的') {
-          expect(find.byKey(const Key('me-settings')), findsOneWidget);
+          expect(
+            find.descendant(
+              of: topContent,
+              matching: find.byKey(const Key('me-settings')),
+            ),
+            findsOneWidget,
+          );
         }
         expect(tester.takeException(), isNull);
       }

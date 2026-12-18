@@ -9,6 +9,7 @@ import '../../../domain/calendar_date.dart';
 import '../../../domain/entities/interaction_entities.dart';
 import '../../../domain/rules/interaction_rules.dart';
 import '../../widgets/app_date_picker.dart';
+import '../../widgets/app_chrome.dart';
 
 /// 普通回复与主动提示共用的选项渲染；推荐只做标记，不默认选中或提交。
 class AssistantInteractionOptions extends StatelessWidget {
@@ -98,11 +99,7 @@ class AssistantInteractionOptions extends StatelessWidget {
                         onPressed: onTap,
                         child: label,
                       )
-                    : OutlinedButton(
-                        key: key,
-                        onPressed: onTap,
-                        child: label,
-                      ),
+                    : OutlinedButton(key: key, onPressed: onTap, child: label),
               );
             },
           ),
@@ -453,9 +450,8 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
           AssistantInteractionOptions(
             options: request.options,
             enabled: enabled,
-            keyFor: (option) => ValueKey(
-              'interaction-option-${request.id}-${option.id}',
-            ),
+            keyFor: (option) =>
+                ValueKey('interaction-option-${request.id}-${option.id}'),
             onSelected: (option) => _submitOption(option),
           ),
         ];
@@ -465,9 +461,8 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
             options: request.options,
             enabled: enabled,
             selectedIds: _selected,
-            keyFor: (option) => ValueKey(
-              'interaction-option-${request.id}-${option.id}',
-            ),
+            keyFor: (option) =>
+                ValueKey('interaction-option-${request.id}-${option.id}'),
             onSelected: (option) => setState(() {
               if (!_selected.remove(option.id)) _selected.add(option.id);
             }),
@@ -528,9 +523,7 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
           ),
           const SizedBox(height: AppMetrics.spaceXs),
           Text(
-            local == null
-                ? '请选择日期与时间（$zone）'
-                : '$dateLabel $timeLabel（$zone）',
+            local == null ? '请选择日期与时间（$zone）' : '$dateLabel $timeLabel（$zone）',
             key: ValueKey('interaction-datetime-preview-${request.id}'),
             style: theme.textTheme.bodySmall,
           ),
@@ -586,15 +579,12 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
     required Key key,
     required Widget child,
     Color? border,
-  }) => Container(
+  }) => AppSectionCard(
     key: key,
     padding: const EdgeInsets.all(AppMetrics.spaceLg),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
+    shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-      border: Border.all(
-        color: border ?? context.appColors.hairline,
-      ),
+      side: BorderSide(color: border ?? context.appColors.hairline),
     ),
     child: child,
   );

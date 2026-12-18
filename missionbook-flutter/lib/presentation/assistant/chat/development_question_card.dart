@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_common_widgets.dart';
 
 class DevelopmentQuestionCard extends StatefulWidget {
   const DevelopmentQuestionCard({
@@ -235,45 +236,42 @@ class _OptionRow extends StatelessWidget {
               ? Icons.radio_button_checked_rounded
               : Icons.radio_button_unchecked_rounded);
     final detail = description?.trim();
-    return InkWell(
+    return AppInteractiveSurface(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceXs,
-          vertical: AppMetrics.spaceXs,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              icon,
-              size: AppMetrics.iconMd,
-              color: checked ? colors.primary : colors.outline,
-            ),
-            const SizedBox(width: AppMetrics.spaceSm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.rowHorizontalInset,
+        vertical: AppMetrics.spaceXs,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            icon,
+            size: AppMetrics.iconMd,
+            color: checked ? colors.primary : colors.outline,
+          ),
+          const SizedBox(width: AppMetrics.spaceSm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colors.textPrimary,
+                  ),
+                ),
+                if (detail != null && detail.isNotEmpty)
                   Text(
-                    label,
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: colors.textPrimary,
+                    detail,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colors.textSecondary,
                     ),
                   ),
-                  if (detail != null && detail.isNotEmpty)
-                    Text(
-                      detail,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

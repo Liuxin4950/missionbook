@@ -691,6 +691,8 @@ class _AppShellState extends State<AppShell> {
                 ),
               );
           final shellPaused = _detailPane.hasContent && !shellSplit;
+          final keepSideRail =
+              !compact && shellPaused && _detailPane.keepsSideRail;
           final pageBodyPaused = TickerMode(enabled: !shellPaused, child: body);
           final shell = compact
               ? Scaffold(
@@ -737,14 +739,21 @@ class _AppShellState extends State<AppShell> {
                               data: inner.copyWith(
                                 padding: inner.padding.copyWith(bottom: bottom),
                               ),
-                              child: pageBodyPaused,
+                              child: Offstage(
+                                offstage: keepSideRail,
+                                child: ExcludeFocus(
+                                  excluding: keepSideRail,
+                                  child: pageBodyPaused,
+                                ),
+                              ),
                             );
                           },
                         ),
                       ),
                     ],
                   ),
-                  bottomNavigationBar: _detailPane.hasContent && paneFullScreen
+                  bottomNavigationBar:
+                      keepSideRail || (_detailPane.hasContent && paneFullScreen)
                       ? null
                       : Padding(
                           padding: EdgeInsetsDirectional.only(
@@ -777,13 +786,16 @@ class _AppShellState extends State<AppShell> {
                 workspaceWidth = split.workspaceWidth;
                 paneWidth = split.rightPaneWidth;
               } else if (_detailPane.hasContent) {
-                paneWidth = width;
+                paneWidth = keepSideRail
+                    ? contentWidth - AppMetrics.strokeThin
+                    : width;
                 workspaceWidth = width;
               } else {
                 paneWidth = 0;
                 workspaceWidth = width;
               }
-              final workspaceHidden = _detailPane.hasContent && split == null;
+              final workspaceHidden =
+                  _detailPane.hasContent && split == null && !keepSideRail;
               final paneHidden = false;
               final showDoor = split != null;
               final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
@@ -1273,7 +1285,6 @@ class _AppShellState extends State<AppShell> {
       padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceXs),
       child: AppInteractiveSurface(
         key: ValueKey('navigation-item-$index'),
-        semanticsLabel: label,
         selected: selected,
         selectedColor: Colors.transparent,
         baseColor: Colors.transparent,

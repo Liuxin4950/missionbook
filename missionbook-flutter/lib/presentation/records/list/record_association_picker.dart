@@ -96,7 +96,6 @@ class _AssociationDialogState extends State<_AssociationDialog> {
                     children: [
                       for (final e in d['items'] as List<Map<String, Object?>>)
                         ListTile(
-                          contentPadding: EdgeInsets.zero,
                           title: Text(e['title'] as String),
                           subtitle: Text(e['id'] as String),
                           onTap: () => Navigator.pop(context, {

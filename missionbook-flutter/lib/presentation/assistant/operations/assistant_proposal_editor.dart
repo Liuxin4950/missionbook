@@ -178,7 +178,6 @@ class _AssistantProposalEditorState extends State<AssistantProposalEditor> {
                     VerificationPolicy.optionalEvidence &&
                 _draft['report'] == 'COMPLETED')
               SwitchListTile(
-                contentPadding: EdgeInsets.zero,
                 title: const Text('稍后提交可选材料'),
                 value: _draft['submitOptionalEvidence'] == true,
                 onChanged: (value) =>

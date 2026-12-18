@@ -14,10 +14,12 @@ import 'package:mission_book/data/repositories/drift_goal_repository.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/goal_entities.dart';
+import 'package:mission_book/presentation/me/app_usage_page.dart';
 import 'package:mission_book/presentation/me/me_page.dart';
 import 'package:mission_book/presentation/today/today_page.dart';
 import '../../support/me_fakes.dart';
 import '../../support/service_fixtures.dart';
+import '../../support/usage_fakes.dart';
 import '../../data/repositories/mission_cancellation_test.dart'
     show seedMission;
 
@@ -67,6 +69,7 @@ void main() {
     double scale = 1,
     Size size = const Size(390, 1000),
     bool reduceMotion = false,
+    FakeUsageService? usage,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -88,6 +91,7 @@ void main() {
             backup: TestBackup(),
             missions: missions,
             goals: goals,
+            usage: usage,
             clock: () => now,
           ),
         ),
@@ -103,10 +107,27 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('个人主页从右上角进入设置，返回保留主页；资料保存后重开仍可读取', (tester) async {
+  testWidgets('点击应用使用卡片的左侧留白可打开使用详情', (tester) async {
+    await open(tester, usage: FakeUsageService(empty: true));
+    final finder = find.byKey(const Key('profile-app-usage'));
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    final card = tester.getRect(finder);
+    await tester.tapAt(Offset(card.left + 6, card.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppUsagePage), findsOneWidget);
+  });
+
+  testWidgets('用户卡右上角可进入设置；资料保存后重开仍可读取', (tester) async {
     await open(tester);
     expect(find.text('本机使用者'), findsOneWidget);
     expect(find.text('提醒与权限'), findsNothing);
+    final card = tester.getRect(find.byKey(const Key('profile-card')));
+    final settings = tester.getRect(find.byKey(const Key('me-settings')));
+    final edit = tester.getRect(find.byKey(const Key('profile-edit')));
+    expect(settings.top, closeTo(card.top + AppMetrics.spaceXl, 0.1));
+    expect(settings.right, closeTo(card.right - AppMetrics.spaceXl, 0.1));
+    expect(settings.left, greaterThanOrEqualTo(edit.right));
     await tap(tester, 'me-settings');
     expect(find.text('提醒与权限'), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
@@ -256,11 +277,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TodayPage), findsOneWidget);
     expect(find.text('固定时间'), findsOneWidget);
-    await tester.binding.handlePopRoute();
+    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(record);
     await tester.pumpAndSettle();
-    await tester.tap(record);
+    final row = tester.getRect(record);
+    final title = find
+        .descendant(of: record, matching: find.byType(Text))
+        .first;
+    final arrow = find.descendant(
+      of: record,
+      matching: find.byIcon(Icons.chevron_right),
+    );
+    expect(
+      tester.getRect(title).left - row.left,
+      AppMetrics.rowHorizontalInset,
+    );
+    expect(
+      row.right - tester.getRect(arrow).right,
+      AppMetrics.rowHorizontalInset,
+    );
+    await tester.tapAt(Offset(row.left + 6, row.center.dy));
     await tester.pumpAndSettle();
     expect(find.text('执行记录'), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
@@ -353,6 +390,7 @@ void main() {
   });
   testWidgets('设置入口可通过键盘焦点与回车打开', (tester) async {
     await open(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);

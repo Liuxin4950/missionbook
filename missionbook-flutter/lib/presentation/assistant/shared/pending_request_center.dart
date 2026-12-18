@@ -6,6 +6,7 @@ import '../../../application/assistant/pending_request_service.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/pending_request.dart';
+import '../../widgets/app_chrome.dart';
 
 /// 待处理动作分发回调：由调用方接入具体来源与路由。
 typedef PendingRequestActCallback =
@@ -272,95 +273,87 @@ class PendingRequestActionCard extends StatelessWidget {
       PendingRequestStatus.unknown => '待核对',
     };
     final actions = summary.actions;
-    return Material(
-      color: context.appColors.card,
+    return AppSectionCard.action(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         side: BorderSide(color: context.appColors.hairline),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onOpen,
-        child: Padding(
-          padding: EdgeInsets.all(
-            compact ? AppMetrics.spaceSm : AppMetrics.spaceMd,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
+      onTap: onOpen,
+      padding: EdgeInsets.all(
+        compact ? AppMetrics.spaceSm : AppMetrics.spaceMd,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppMetrics.spaceSm,
-                      vertical: AppMetrics.radiusXxs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: context.appColors.primarySoft,
-                      borderRadius: BorderRadius.circular(
-                        AppMetrics.radiusPill,
-                      ),
-                    ),
-                    child: Text(
-                      _kindLabel(summary.kind),
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: context.appColors.primary,
-                      ),
-                    ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.spaceSm,
+                  vertical: AppMetrics.radiusXxs,
+                ),
+                decoration: BoxDecoration(
+                  color: context.appColors.primarySoft,
+                  borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+                ),
+                child: Text(
+                  _kindLabel(summary.kind),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: context.appColors.primary,
                   ),
-                  const Spacer(),
-                  Text(
-                    status,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: summary.status == PendingRequestStatus.failed
-                          ? context.appColors.error
-                          : context.appColors.textSecondary,
-                    ),
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: AppMetrics.spaceXs),
+              const Spacer(),
               Text(
-                summary.summary,
-                maxLines: compact ? 2 : null,
-                overflow: compact ? TextOverflow.ellipsis : null,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: context.appColors.textPrimary,
-                  fontWeight: FontWeight.w600,
+                status,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: summary.status == PendingRequestStatus.failed
+                      ? context.appColors.error
+                      : context.appColors.textSecondary,
                 ),
               ),
-              if ((summary.blockingReason ?? '').trim().isNotEmpty) ...[
-                const SizedBox(height: AppMetrics.spaceXs),
-                Text(
-                  summary.blockingReason!,
-                  maxLines: compact ? 2 : null,
-                  overflow: compact ? TextOverflow.ellipsis : null,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appColors.textSecondary,
-                  ),
-                ),
-              ],
-              if (actions.isNotEmpty) ...[
-                const SizedBox(height: AppMetrics.spaceSm),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: AppMetrics.spaceXs,
-                  runSpacing: AppMetrics.spaceXs,
-                  children: [
-                    for (final spec in actions)
-                      _actionButton(
-                        context,
-                        spec,
-                        enabled: canAct && spec.enabled,
-                        onPressed: () => unawaited(onAct(summary, spec)),
-                      ),
-                  ],
-                ),
-              ],
             ],
           ),
-        ),
+          const SizedBox(height: AppMetrics.spaceXs),
+          Text(
+            summary.summary,
+            maxLines: compact ? 2 : null,
+            overflow: compact ? TextOverflow.ellipsis : null,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: context.appColors.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if ((summary.blockingReason ?? '').trim().isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceXs),
+            Text(
+              summary.blockingReason!,
+              maxLines: compact ? 2 : null,
+              overflow: compact ? TextOverflow.ellipsis : null,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ),
+          ],
+          if (actions.isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceSm),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppMetrics.spaceXs,
+              runSpacing: AppMetrics.spaceXs,
+              children: [
+                for (final spec in actions)
+                  _actionButton(
+                    context,
+                    spec,
+                    enabled: canAct && spec.enabled,
+                    onPressed: () => unawaited(onAct(summary, spec)),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }

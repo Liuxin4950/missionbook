@@ -111,10 +111,7 @@ class _ReadResultCard extends StatelessWidget {
         key: PageStorageKey('read-${operation.callId}'),
         initiallyExpanded: initiallyExpanded,
         insetHeader: false,
-        headerPadding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: AppMetrics.spaceXs,
-        ),
+        headerVerticalPadding: AppMetrics.spaceXs,
         childrenPadding: const EdgeInsets.fromLTRB(
           AppMetrics.spaceMd,
           0,
@@ -230,9 +227,7 @@ class _ResultDetails extends StatelessWidget {
           else
             AppExpansionTile(
               insetHeader: false,
-              headerPadding: const EdgeInsets.symmetric(
-                vertical: AppMetrics.spaceXs,
-              ),
+              headerVerticalPadding: AppMetrics.spaceXs,
               childrenPadding: EdgeInsets.zero,
               title: Text(
                 '查看返回数据',

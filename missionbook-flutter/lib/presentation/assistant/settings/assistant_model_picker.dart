@@ -248,7 +248,6 @@ class _ModelChoiceRow extends StatelessWidget {
         horizontal: AppMetrics.spaceMd,
         vertical: 10,
       ),
-      semanticsLabel: title,
       child: Row(
         children: [
           Expanded(

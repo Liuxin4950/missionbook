@@ -75,7 +75,6 @@ class _RestoreScopePageState extends State<RestoreScopePage> {
           for (final section in _replaceable)
             SwitchListTile(
               key: Key('restore-scope-${section.name}'),
-              contentPadding: EdgeInsets.zero,
               title: Text(backupSectionLabels[section]!),
               subtitle: Text(_sectionSummary(section)),
               value: _selected.contains(section),

@@ -4,6 +4,7 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../../domain/entities/mission_entities.dart';
 import 'today_display.dart' as display;
+import '../widgets/app_chrome.dart';
 
 /// 今天视图的「待重新安排」入口：摘要按需展开，条目复用任务详情、
 /// 编辑、补做与补记入口；单独展示，不计入今天负荷。
@@ -55,55 +56,81 @@ class OverdueMissionsSection extends StatelessWidget {
     final theme = Theme.of(context);
     final items = page?.items ?? const <MissionDetail>[];
     final canMore = page?.hasMore ?? false;
-    return Material(
+    return AppSectionCard(
       key: const Key('today-overdue-section'),
-      color: theme.colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceLg,
-          vertical: AppMetrics.spaceSm,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: Text('待重新安排', style: theme.textTheme.titleSmall),
-                      ),
-                      Text(
-                        '原计划 ${_summaryDates()} · 共 ${summary.total} 项',
-                        key: const Key('today-overdue-summary'),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceLg,
+        vertical: AppMetrics.spaceSm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text('待重新安排', style: theme.textTheme.titleSmall),
+                    ),
+                    Text(
+                      '原计划 ${_summaryDates()} · 共 ${summary.total} 项',
+                      key: const Key('today-overdue-summary'),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
                 ),
-                TextButton.icon(
-                  key: const Key('today-overdue-toggle'),
-                  onPressed: onToggle,
-                  style: TextButton.styleFrom(
-                    textStyle: theme.textTheme.labelSmall,
-                    minimumSize: const Size(0, AppMetrics.touchTargetMin),
-                  ),
-                  icon: Icon(
-                    expanded ? Icons.expand_less : Icons.expand_more,
-                    size: AppMetrics.iconSm,
-                  ),
-                  iconAlignment: IconAlignment.end,
-                  label: Text(expanded ? '收起' : '展开'),
+              ),
+              TextButton.icon(
+                key: const Key('today-overdue-toggle'),
+                onPressed: onToggle,
+                style: TextButton.styleFrom(
+                  textStyle: theme.textTheme.labelSmall,
+                  minimumSize: const Size(0, AppMetrics.touchTargetMin),
                 ),
-              ],
-            ),
-            if (expanded) ...[
-              if (error != null && items.isEmpty)
+                icon: Icon(
+                  expanded ? Icons.expand_less : Icons.expand_more,
+                  size: AppMetrics.iconSm,
+                ),
+                iconAlignment: IconAlignment.end,
+                label: Text(expanded ? '收起' : '展开'),
+              ),
+            ],
+          ),
+          if (expanded) ...[
+            if (error != null && items.isEmpty)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      error!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: context.appColors.error,
+                      ),
+                    ),
+                  ),
+                  TextButton(onPressed: onRetry, child: const Text('重试')),
+                ],
+              )
+            else ...[
+              if (items.isEmpty && loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              for (final detail in items)
+                _OverdueMissionRow(
+                  detail: detail,
+                  dateLabel: _dateLabel(detail.schedule.scheduledDate),
+                  onTap: () => onOpenMission(detail.mission.id),
+                  onAssistant: onOpenAssistant == null
+                      ? null
+                      : () => onOpenAssistant!(detail),
+                ),
+              if (error != null && items.isNotEmpty)
                 Row(
                   children: [
                     Expanded(
@@ -116,54 +143,24 @@ class OverdueMissionsSection extends StatelessWidget {
                     ),
                     TextButton(onPressed: onRetry, child: const Text('重试')),
                   ],
-                )
-              else ...[
-                if (items.isEmpty && loading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
-                    child: Center(child: CircularProgressIndicator()),
+                ),
+              if (loading && items.isNotEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppMetrics.spaceXs),
+                  child: LinearProgressIndicator(),
+                ),
+              if (canMore && !loading)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    key: const Key('today-overdue-load-more'),
+                    onPressed: onLoadMore,
+                    child: Text('加载更多（已显示 ${items.length} / ${page!.total}）'),
                   ),
-                for (final detail in items)
-                  _OverdueMissionRow(
-                    detail: detail,
-                    dateLabel: _dateLabel(detail.schedule.scheduledDate),
-                    onTap: () => onOpenMission(detail.mission.id),
-                    onAssistant: onOpenAssistant == null
-                        ? null
-                        : () => onOpenAssistant!(detail),
-                  ),
-                if (error != null && items.isNotEmpty)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          error!,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: context.appColors.error,
-                          ),
-                        ),
-                      ),
-                      TextButton(onPressed: onRetry, child: const Text('重试')),
-                    ],
-                  ),
-                if (loading && items.isNotEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: AppMetrics.spaceXs),
-                    child: LinearProgressIndicator(),
-                  ),
-                if (canMore && !loading)
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: TextButton(
-                      key: const Key('today-overdue-load-more'),
-                      onPressed: onLoadMore,
-                      child: Text('加载更多（已显示 ${items.length} / ${page!.total}）'),
-                    ),
-                  ),
-              ],
+                ),
             ],
           ],
-        ),
+        ],
       ),
     );
   }
@@ -205,7 +202,7 @@ class _OverdueMissionRow extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
           child: Padding(
             padding: const EdgeInsets.symmetric(
-              horizontal: AppMetrics.spaceXs,
+              horizontal: AppMetrics.rowHorizontalInset,
               vertical: AppMetrics.spaceSm,
             ),
             child: Row(

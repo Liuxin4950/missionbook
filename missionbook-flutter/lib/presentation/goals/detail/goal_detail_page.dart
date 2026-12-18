@@ -302,9 +302,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                       AppExpansionTile(
                         key: const Key('goal-description-toggle'),
                         insetHeader: false,
-                        headerPadding: const EdgeInsets.symmetric(
-                          vertical: AppMetrics.spaceSm,
-                        ),
+                        headerVerticalPadding: AppMetrics.spaceSm,
                         childrenPadding: const EdgeInsets.only(
                           bottom: AppMetrics.spaceLg,
                         ),

@@ -49,7 +49,6 @@ Future<void> showTimetableConflicts(
                   ),
                   for (final slot in [conflict.first, conflict.second])
                     ListTile(
-                      contentPadding: EdgeInsets.zero,
                       title: Text(slot.detail.mission.title),
                       subtitle: Text(
                         '${slot.timeLabel} · ${phaseLabel(slot.detail.phase)}'

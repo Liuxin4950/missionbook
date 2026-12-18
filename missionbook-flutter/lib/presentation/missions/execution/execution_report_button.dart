@@ -391,9 +391,7 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                       AppExpansionTile(
                         initiallyExpanded: ended,
                         insetHeader: false,
-                        headerPadding: const EdgeInsets.symmetric(
-                          vertical: AppMetrics.spaceSm,
-                        ),
+                        headerVerticalPadding: AppMetrics.spaceSm,
                         childrenPadding: const EdgeInsets.only(
                           top: AppMetrics.spaceSm,
                           bottom: AppMetrics.spaceLg,
@@ -402,7 +400,6 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                         children: [
                           _textField(_date, '实际发生日期 YYYY-MM-DD'),
                           SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
                             title: const Text('具体时段未知'),
                             value: _unknown,
                             onChanged: _saving
@@ -433,7 +430,6 @@ class _ExecutionReportFormState extends State<_ExecutionReportForm> {
                           detail.mission.verificationPolicy ==
                               VerificationPolicy.optionalEvidence)
                         SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
                           title: const Text('接下来提交材料'),
                           value: _optional,
                           onChanged: _saving

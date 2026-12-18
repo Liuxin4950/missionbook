@@ -24,6 +24,7 @@ import '../widgets/adaptive_columns.dart';
 import '../widgets/app_chrome.dart';
 import '../widgets/app_inputs.dart';
 import '../widgets/app_sheets.dart';
+import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
 import 'app_usage_page.dart';
 import 'settings_page.dart';
@@ -225,6 +226,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     required String label,
     required WidgetBuilder builder,
     double? maxWidth,
+    bool keepSideRail = false,
   }) async {
     final standalone = DetailPaneScope.maybeOf(context) == null;
     if (standalone && _openingStandalonePage) return;
@@ -235,6 +237,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
         label: label,
         builder: builder,
         maxWidth: maxWidth,
+        keepSideRail: keepSideRail,
       );
     } finally {
       // 上面的 await 等待页面关闭，不能用它锁住仍可操作的左栏入口。
@@ -264,12 +267,16 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   );
 
   Future<void> _openActivityDay(MissionActivityDay day) => _openPage(
-    label: '今天',
-    builder: (_) => TodayPage(
-      missionService: widget.missions,
-      goalService: widget.goals,
-      clock: widget.clock,
-      initialDate: DateTime(day.date.year, day.date.month, day.date.day),
+    label: '当日日程',
+    keepSideRail: true,
+    builder: (_) => Scaffold(
+      appBar: const AppTopBar(title: '当日日程'),
+      body: TodayPage(
+        missionService: widget.missions,
+        goalService: widget.goals,
+        clock: widget.clock,
+        initialDate: DateUtils.dateOnly(day.date),
+      ),
     ),
   );
 
@@ -315,21 +322,11 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
         child: ListView(
           padding: AppLayout.scrollablePagePadding(context),
           children: [
-            AppPageHeader(
-              title: '我的',
-              showTitle: false,
-              action: IconButton(
-                key: const Key('me-settings'),
-                tooltip: '设置',
-                onPressed: _settings,
-                icon: const Icon(Icons.settings_outlined),
-              ),
-            ),
-            const SizedBox(height: AppMetrics.sectionGap),
             _ProfileCard(
               profile: _profile,
               error: _profileError,
               onEdit: _profile == null ? null : _editProfile,
+              onSettings: _settings,
               onRetry: _loadProfile,
             ),
             const SizedBox(height: AppMetrics.sectionGap),
@@ -378,74 +375,67 @@ class _AppUsageCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return AppSectionCard(
+    return AppSectionCard.action(
       key: const Key('profile-app-usage'),
-      child: InkWell(
-        onTap: supported ? onOpen : null,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text('应用使用', style: theme.textTheme.titleMedium),
+      onTap: supported ? onOpen : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('应用使用', style: theme.textTheme.titleMedium)),
+              if (supported)
+                Icon(
+                  Icons.chevron_right,
+                  color: context.appColors.textSecondary,
                 ),
-                if (supported)
-                  Icon(
-                    Icons.chevron_right,
-                    color: context.appColors.textSecondary,
-                  ),
-              ],
-            ),
-            const SizedBox(height: AppMetrics.spaceSm),
-            if (!supported)
-              Text('当前平台不支持应用使用记录', style: theme.textTheme.bodySmall)
-            else
-              FutureBuilder(
-                future: today,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    return Text('正在读取…', style: theme.textTheme.bodySmall);
-                  }
-                  final data = snapshot.data;
-                  if (snapshot.hasError) {
-                    return Text('使用记录读取失败', style: theme.textTheme.bodySmall);
-                  }
-                  if (data == null) {
-                    return Text(
-                      '开启应用感知后可查看今天的使用时长',
-                      style: theme.textTheme.bodySmall,
-                    );
-                  }
-                  final top = data.ranking.firstOrNull;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        '今天 ${usageDuration(data.totalSeconds)} · '
-                        '屏幕 ${usageDuration(data.screenOnSeconds)}',
-                        key: const Key('profile-app-usage-total'),
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                      if (top != null)
-                        Padding(
-                          padding: const EdgeInsets.only(
-                            top: AppMetrics.spaceXs,
-                          ),
-                          child: Text(
-                            'Top1 ${top.label} · ${usageDuration(top.seconds)}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: context.appColors.textSecondary,
-                            ),
+            ],
+          ),
+          const SizedBox(height: AppMetrics.spaceSm),
+          if (!supported)
+            Text('当前平台不支持应用使用记录', style: theme.textTheme.bodySmall)
+          else
+            FutureBuilder(
+              future: today,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return Text('正在读取…', style: theme.textTheme.bodySmall);
+                }
+                final data = snapshot.data;
+                if (snapshot.hasError) {
+                  return Text('使用记录读取失败', style: theme.textTheme.bodySmall);
+                }
+                if (data == null) {
+                  return Text(
+                    '开启应用感知后可查看今天的使用时长',
+                    style: theme.textTheme.bodySmall,
+                  );
+                }
+                final top = data.ranking.firstOrNull;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '今天 ${usageDuration(data.totalSeconds)} · '
+                      '屏幕 ${usageDuration(data.screenOnSeconds)}',
+                      key: const Key('profile-app-usage-total'),
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    if (top != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
+                        child: Text(
+                          'Top1 ${top.label} · ${usageDuration(top.seconds)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: context.appColors.textSecondary,
                           ),
                         ),
-                    ],
-                  );
-                },
-              ),
-          ],
-        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+        ],
       ),
     );
   }
@@ -457,11 +447,13 @@ class _ProfileCard extends StatelessWidget {
     required this.profile,
     required this.error,
     required this.onEdit,
+    required this.onSettings,
     required this.onRetry,
   });
   final LocalProfile? profile;
   final String? error;
   final VoidCallback? onEdit;
+  final VoidCallback onSettings;
   final VoidCallback onRetry;
 
   @override
@@ -474,20 +466,32 @@ class _ProfileCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircleAvatar(
-                backgroundColor: context.appColors.primarySoft,
-                child: Icon(
-                  Icons.person_outline,
-                  color: context.appColors.primary,
-                ),
-              ),
-              const SizedBox(width: AppMetrics.spaceMd),
               Expanded(
-                child: Text(
-                  profile?.name ?? (error == null ? '正在读取资料…' : '本机资料'),
-                  key: const Key('profile-name'),
-                  style: text.titleMedium,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: AppMetrics.touchTargetMin,
+                  ),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        backgroundColor: context.appColors.primarySoft,
+                        child: Icon(
+                          Icons.person_outline,
+                          color: context.appColors.primary,
+                        ),
+                      ),
+                      const SizedBox(width: AppMetrics.spaceMd),
+                      Expanded(
+                        child: Text(
+                          profile?.name ?? (error == null ? '正在读取资料…' : '本机资料'),
+                          key: const Key('profile-name'),
+                          style: text.titleMedium,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               IconButton(
@@ -495,6 +499,15 @@ class _ProfileCard extends StatelessWidget {
                 tooltip: '编辑资料',
                 onPressed: onEdit,
                 icon: const Icon(Icons.edit_outlined, size: AppMetrics.iconMd),
+              ),
+              IconButton(
+                key: const Key('me-settings'),
+                tooltip: '设置',
+                onPressed: onSettings,
+                icon: const Icon(
+                  Icons.settings_outlined,
+                  size: AppMetrics.iconMd,
+                ),
               ),
             ],
           ),
@@ -537,7 +550,6 @@ class _RecentRecords extends StatelessWidget {
           for (final record in records)
             ListTile(
               key: ValueKey('profile-record-${record.id}'),
-              contentPadding: EdgeInsets.zero,
               title: Text(record.title, style: text.titleSmall),
               subtitle: Text(
                 '${activityRecordDateLabel(record.date)} · Focus ${activityDurationLabel(record.focusMinutes)}',
@@ -573,55 +585,52 @@ class _ActivityOverview extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final reportedMinutes = stats?.reportedMinutes ?? 0;
+    final colors = context.appColors;
     final week = stats?.week;
     return AppSectionCard(
       key: const Key('activity-overview'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            container: true,
-            header: true,
-            child: Text('行动概览', style: text.titleMedium),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppMetrics.spaceMd,
+            runSpacing: AppMetrics.spaceXs,
+            children: [
+              Semantics(
+                header: true,
+                child: Text('行动概览', style: text.titleLarge),
+              ),
+              if (reportedMinutes > 0)
+                Text(
+                  '自报 ${activityDurationLabel(reportedMinutes)}',
+                  style: text.bodySmall?.copyWith(color: colors.textSecondary),
+                ),
+            ],
           ),
           const SizedBox(height: AppMetrics.spaceLg),
           AdaptiveColumns(
             minColumnWidth: 88,
             maxColumns: 3,
-            spacing: AppMetrics.spaceMd,
+            spacing: AppMetrics.spaceSm,
             children: [
+              _ActivityStat(label: '目标', value: goals?.length, unit: '个'),
               _ActivityStat(
-                icon: Icons.flag_outlined,
-                label: '目标',
-                value: goals?.length,
-                unit: '个',
-              ),
-              _ActivityStat(
-                icon: Icons.task_alt,
                 label: '已结束任务',
                 value: stats?.endedCount,
                 unit: '项',
               ),
               _ActivityStat(
-                icon: Icons.timelapse_rounded,
                 label: '累计专注',
                 value: stats?.focusMinutes,
                 unit: '分钟',
+                emphasized: true,
               ),
             ],
           ),
-          if (reportedMinutes > 0)
-            Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                '自报 ${activityDurationLabel(reportedMinutes)}',
-                style: text.bodySmall,
-              ),
-            ),
           if (week != null) ...[
-            const SizedBox(height: AppMetrics.spaceLg),
-            const Divider(height: 1),
-            const SizedBox(height: AppMetrics.spaceMd),
+            const SizedBox(height: AppMetrics.spaceSm),
             _ActivityWeek(summary: week, onOpenDay: onOpenActivityDay),
           ],
           if (goals?.isNotEmpty ?? false) ...[
@@ -637,7 +646,6 @@ class _ActivityOverview extends StatelessWidget {
             for (final goal in goals!.take(3))
               ListTile(
                 key: ValueKey('profile-goal-${goal.id}'),
-                contentPadding: EdgeInsets.zero,
                 title: Text(goal.title, style: text.titleSmall),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => onOpenGoal(goal),
@@ -669,32 +677,48 @@ class _ActivityOverview extends StatelessWidget {
 
 class _ActivityStat extends StatelessWidget {
   const _ActivityStat({
-    required this.icon,
     required this.label,
     required this.value,
     required this.unit,
+    this.emphasized = false,
   });
-  final IconData icon;
   final String label;
   final int? value;
   final String unit;
+  final bool emphasized;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: AppMetrics.iconMd, color: context.appColors.primary),
-        const SizedBox(height: AppMetrics.spaceSm),
-        Text(label, style: text.bodySmall),
-        const SizedBox(height: AppMetrics.spaceXs),
-        Text(
-          value == null ? '—' : '$value $unit',
-          key: ValueKey('profile-stat-$label'),
-          style: text.titleMedium,
+    final colors = context.appColors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: emphasized ? colors.primarySoft : colors.surfaceMuted,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(AppMetrics.spaceMd),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: text.labelMedium?.copyWith(
+                color: emphasized ? colors.primary : colors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: AppMetrics.spaceXs),
+            Text(
+              value == null ? '—' : '$value $unit',
+              key: ValueKey('profile-stat-$label'),
+              style: text.titleMedium?.copyWith(
+                color: emphasized ? colors.primary : colors.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -707,41 +731,59 @@ class _ActivityWeek extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final text = Theme.of(context).textTheme;
+    final colors = context.appColors;
     final maximum = summary.days.fold<int>(
       0,
       (value, day) => day.focusMinutes > value ? day.focusMinutes : value,
     );
     final total = activityDurationLabel(summary.totalFocusMinutes);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
+    return Material(
+      color: colors.surfaceMuted,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      child: Padding(
+        padding: const EdgeInsets.all(AppMetrics.spaceSm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: Text('近 7 天', style: theme.textTheme.bodySmall)),
-            Text(
-              '$total · ${summary.activeDays} 天',
-              key: const Key('profile-week-total'),
-              style: theme.textTheme.bodySmall,
+            Padding(
+              padding: const EdgeInsets.all(AppMetrics.spaceXs),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: AppMetrics.spaceMd,
+                runSpacing: AppMetrics.spaceXs,
+                children: [
+                  Text('近 7 天', style: text.titleSmall),
+                  Text(
+                    '$total · ${summary.activeDays} 天',
+                    key: const Key('profile-week-total'),
+                    style: text.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppMetrics.spaceSm),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final day in summary.days)
+                  Expanded(
+                    child: _ActivityDayBar(
+                      day: day,
+                      maximum: maximum,
+                      isToday: day == summary.days.last,
+                      onTap: () => onOpenDay(day),
+                    ),
+                  ),
+              ],
             ),
           ],
         ),
-        const SizedBox(height: AppMetrics.spaceSm),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            for (final day in summary.days)
-              Expanded(
-                child: _ActivityDayBar(
-                  day: day,
-                  maximum: maximum,
-                  onTap: () => onOpenDay(day),
-                ),
-              ),
-          ],
-        ),
-      ],
+      ),
     );
   }
 }
@@ -750,19 +792,23 @@ class _ActivityDayBar extends StatelessWidget {
   const _ActivityDayBar({
     required this.day,
     required this.maximum,
+    required this.isToday,
     required this.onTap,
   });
 
   final MissionActivityDay day;
   final int maximum;
+  final bool isToday;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final height = maximum == 0
-        ? AppMetrics.spaceXs
-        : (day.focusMinutes / maximum * 52).clamp(4.0, 52.0);
+    final theme = Theme.of(context);
+    final colors = context.appColors;
+    const trackHeight = 44.0;
+    final height = day.focusMinutes == 0 || maximum == 0
+        ? 0.0
+        : (day.focusMinutes / maximum * trackHeight).clamp(3.0, trackHeight);
     final date = day.accessibleDateLabel;
     final focusLabel = activityDurationLabel(day.focusMinutes);
 
@@ -770,7 +816,8 @@ class _ActivityDayBar extends StatelessWidget {
       container: true,
       excludeSemantics: true,
       button: true,
-      label: '$date，Focus $focusLabel，结束 ${day.endedCount} 项',
+      label:
+          '${isToday ? '今天，' : ''}$date，专注 $focusLabel，结束 ${day.endedCount} 项',
       hint: '查看当天安排',
       onTap: onTap,
       child: InkWell(
@@ -778,24 +825,28 @@ class _ActivityDayBar extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceXs),
+          padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceXs),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              SizedBox(
-                height: 56,
+              Container(
+                height: trackHeight,
+                width: AppMetrics.spaceMd,
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: .11),
+                  borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+                ),
                 child: Align(
                   alignment: Alignment.bottomCenter,
                   child: AnimatedContainer(
                     duration: AppMotion.resolve(context, AppMotion.standard),
                     curve: AppMotion.curve,
-                    width: AppMetrics.spaceXl,
+                    width: AppMetrics.spaceMd,
                     height: height,
                     decoration: BoxDecoration(
-                      color: day.focusMinutes == 0
-                          ? colors.surfaceContainerHighest
-                          : colors.primary,
-                      borderRadius: BorderRadius.circular(AppMetrics.radiusXs),
+                      color: colors.primary,
+                      borderRadius: BorderRadius.circular(
+                        AppMetrics.radiusPill,
+                      ),
                     ),
                   ),
                 ),
@@ -803,11 +854,33 @@ class _ActivityDayBar extends StatelessWidget {
               const SizedBox(height: AppMetrics.spaceXs),
               Text(
                 day.weekdayLabel,
-                style: Theme.of(context).textTheme.bodySmall,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.textSecondary,
+                ),
               ),
-              Text(
-                '${day.date.day}',
-                style: Theme.of(context).textTheme.bodySmall,
+              Container(
+                alignment: Alignment.center,
+                constraints: const BoxConstraints(
+                  minHeight: AppMetrics.spaceXxl,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.spaceXs,
+                ),
+                decoration: isToday
+                    ? BoxDecoration(
+                        color: colors.primary.withValues(alpha: .10),
+                        borderRadius: BorderRadius.circular(
+                          AppMetrics.radiusSm,
+                        ),
+                      )
+                    : null,
+                child: Text(
+                  '${day.date.day}',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: isToday ? colors.primary : colors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ],
           ),

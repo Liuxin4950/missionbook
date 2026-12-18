@@ -73,8 +73,7 @@ class MissionDetailContent extends StatelessWidget {
             ],
           ),
         ),
-      if (showNotes)
-        _DetailSection(title: '补充说明', child: Text(plan.notes!)),
+      if (showNotes) _DetailSection(title: '补充说明', child: Text(plan.notes!)),
     ];
     final supplementarySections = <Widget>[
       if (showMaterialRequirements) _MaterialRequirementsCard(detail: detail),
@@ -310,9 +309,7 @@ class _MaterialRequirementsCard extends StatelessWidget {
           Expanded(
             child: AppExpansionTile(
               insetHeader: false,
-              headerPadding: const EdgeInsets.symmetric(
-                vertical: AppMetrics.spaceXs,
-              ),
+              headerVerticalPadding: AppMetrics.spaceXs,
               childrenPadding: const EdgeInsets.only(
                 bottom: AppMetrics.spaceXs,
               ),
@@ -437,15 +434,11 @@ class _WhySection extends StatelessWidget {
     return AppSectionCard(
       child: AppExpansionTile(
         insetHeader: false,
-        headerPadding: const EdgeInsets.symmetric(
-          vertical: AppMetrics.spaceXs,
-        ),
+        headerVerticalPadding: AppMetrics.spaceXs,
         childrenPadding: const EdgeInsets.only(bottom: AppMetrics.spaceXl),
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         title: Text('为什么做', style: theme.textTheme.titleMedium),
-        children: [
-          Text(why, style: theme.textTheme.bodyMedium),
-        ],
+        children: [Text(why, style: theme.textTheme.bodyMedium)],
       ),
     );
   }

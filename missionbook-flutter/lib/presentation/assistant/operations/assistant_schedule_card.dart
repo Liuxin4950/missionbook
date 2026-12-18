@@ -11,6 +11,7 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/colors.dart';
 import '../../missions/shared/mission_display_widgets.dart';
 import '../../widgets/app_expansion.dart';
+import '../../widgets/app_chrome.dart';
 
 class AssistantScheduleCard extends StatelessWidget {
   const AssistantScheduleCard({
@@ -111,13 +112,12 @@ class AssistantScheduleCard extends StatelessWidget {
         }
       }
     }
-    return Container(
+    return AppSectionCard(
       key: ValueKey('assistant-plan-${operation.callId}'),
       padding: const EdgeInsets.all(AppMetrics.spaceLg),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-        border: Border.all(
+        side: BorderSide(
           color: failed
               ? context.appColors.error
               : context.appColors.primary.withValues(alpha: .3),
@@ -515,9 +515,7 @@ class AssistantScheduleCard extends StatelessWidget {
           if (item['steps'] is List && (item['steps'] as List).isNotEmpty)
             AppExpansionTile(
               insetHeader: false,
-              headerPadding: const EdgeInsets.symmetric(
-                vertical: AppMetrics.spaceXs,
-              ),
+              headerVerticalPadding: AppMetrics.spaceXs,
               childrenPadding: EdgeInsets.zero,
               title: Text(
                 '行动步骤',
@@ -811,7 +809,6 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
               ),
               const SizedBox(height: AppMetrics.spaceSm),
               SwitchListTile(
-                contentPadding: EdgeInsets.zero,
                 title: const Text('固定开始时间'),
                 subtitle: const Text('关闭后可在当天自行选择时间'),
                 value: _fixed,

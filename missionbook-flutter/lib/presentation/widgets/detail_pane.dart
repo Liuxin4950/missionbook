@@ -119,6 +119,7 @@ class DetailPaneEntry {
     this.identity,
     this.maxWidth,
     this.onRequestLeave,
+    this.keepSideRail = false,
   });
 
   /// 语义标签（如“任务详情”），读屏/测试用它识别入口身份。
@@ -132,6 +133,9 @@ class DetailPaneEntry {
 
   /// 该入口及其子页面使用的右栏最大宽度；为空时继承已有入口。
   final double? maxWidth;
+
+  /// 单栏详情占用正文区时，仍允许使用桌面侧边导航。
+  final bool keepSideRail;
 
   /// 离开守卫：返回 false 表示用户放弃离开（如表单有未保存修改）。
   /// 替换/清空右栏必须先问过它；页面可经 [DetailPaneController.registerTopGuard] 注册。
@@ -319,6 +323,8 @@ class DetailPaneController extends ChangeNotifier {
 
   /// 面板是否有内容：决定外壳并排、让位还是继续显示。
   bool get hasContent => entries.isNotEmpty;
+
+  bool get keepsSideRail => entries.firstOrNull?.keepSideRail ?? false;
 
   /// 当前右栏所需的最大宽度；子页面没有单独声明时继承根入口。
   double get activeMaxWidth {
@@ -792,6 +798,7 @@ Future<T?> openDetailPane<T extends Object?>(
   double? maxWidth,
   DetailPaneReplace replace = DetailPaneReplace.none,
   bool preserveExistingEntries = false,
+  bool keepSideRail = false,
 }) {
   final controller = DetailPaneScope.maybeOf(context);
   if (controller != null) {
@@ -802,7 +809,13 @@ Future<T?> openDetailPane<T extends Object?>(
         MotionSettingsScope.maybeOf(context)?.settings.openSubpagesInPane ??
         true;
     return controller.open<T>(
-      DetailPaneEntry(label, builder, identity: identity, maxWidth: maxWidth),
+      DetailPaneEntry(
+        label,
+        builder,
+        identity: identity,
+        maxWidth: maxWidth,
+        keepSideRail: keepSideRail,
+      ),
       replace:
           fromWorkspace &&
               replace == DetailPaneReplace.none &&

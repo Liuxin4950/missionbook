@@ -1084,8 +1084,12 @@ void main() {
     });
   }
 
-  for (final (width, textScale) in [(320.0, 2.0), (1106.0, 1.0)]) {
-    assistantTest('角色置顶且操作权限默认折叠并可保存 $width', (tester) async {
+  for (final (width, textScale, dark) in [
+    (320.0, 2.0, false),
+    (1106.0, 1.0, false),
+    (1106.0, 1.0, true),
+  ]) {
+    assistantTest('角色置顶且操作权限默认折叠并可保存 $width dark=$dark', (tester) async {
       await mount(
         tester,
         ScriptedModel([]),
@@ -1095,7 +1099,7 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
-          theme: AppTheme.light,
+          theme: dark ? AppTheme.dark : AppTheme.light,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(
               context,
@@ -1111,9 +1115,49 @@ void main() {
         lessThan(tester.getTopLeft(find.text('AI 模型')).dy),
       );
       final mode = find.byKey(const Key('assistant-permission-full'));
+      final permissionTitle = find.text('操作权限');
+      final permissionValue = find.descendant(
+        of: find.byKey(const Key('assistant-permission-section')),
+        matching: find.text(assistant.permissionMode.label),
+      );
       expect(mode, findsNothing);
-      await tester.ensureVisible(find.text('操作权限'));
+      await tester.ensureVisible(permissionTitle);
       await tester.pumpAndSettle();
+      final permissionHelp = find.byKey(const ValueKey('help-操作权限'));
+      expect(
+        tester.getTopLeft(permissionValue).dx,
+        greaterThan(tester.getTopRight(permissionHelp).dx),
+      );
+      expect(
+        tester.getCenter(permissionValue).dy,
+        closeTo(tester.getCenter(permissionHelp).dy, 1),
+      );
+      final permissionRule = find.textContaining('规划提案始终由你核对后保存');
+      expect(permissionRule, findsNothing);
+      await tester.tap(permissionHelp);
+      await tester.pumpAndSettle();
+      expect(permissionRule, findsOneWidget);
+      final palette = dark ? AppColors.dark : AppColors.light;
+      expect(
+        tester.widget<Text>(permissionRule).style?.color,
+        palette.textPrimary,
+      );
+      expect(
+        find.ancestor(
+          of: permissionRule,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).color == palette.card,
+          ),
+        ),
+        findsOneWidget,
+      );
+      final helpBounds = tester.getRect(permissionRule);
+      expect(helpBounds.left, greaterThan(0));
+      expect(helpBounds.right, lessThan(width));
+      expect(mode, findsNothing);
       await tester.tap(find.text('操作权限'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(mode);
@@ -1149,15 +1193,42 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final initialStrategy = assistant.planningStrategy;
+    final strategyHeader = find.text('规划策略');
+    final authorizationHeader = find.text('排期授权');
     final autonomous = find.byKey(const Key('planning-strategy-autonomous'));
+    final edit = find.byKey(const Key('planning-authorization-edit'));
+    expect(find.text(initialStrategy.label), findsOneWidget);
+    expect(find.text('未授权'), findsOneWidget);
+    expect(autonomous, findsNothing);
+    expect(edit, findsNothing);
+    final strategyHelp = find.byKey(const ValueKey('help-规划策略'));
+    final strategyRule = find.textContaining('只提出可编辑建议');
+    expect(strategyRule, findsNothing);
+    await tester.longPress(strategyHelp);
+    await tester.pumpAndSettle();
+    expect(strategyRule, findsOneWidget);
+    expect(assistant.planningStrategy, initialStrategy);
+    expect(autonomous, findsNothing);
+
+    await tester.tap(strategyHeader);
+    await tester.pumpAndSettle();
+    expect(edit, findsNothing);
     await tester.ensureVisible(autonomous);
     await tester.tap(autonomous);
     await pumpUntil(
       tester,
       () => assistant.planningStrategy.name == 'autonomous',
     );
+    await tester.ensureVisible(strategyHeader);
+    await tester.tap(strategyHeader);
+    await tester.pumpAndSettle();
+    expect(autonomous, findsNothing);
+    expect(find.text('自主管理'), findsOneWidget);
 
-    final edit = find.byKey(const Key('planning-authorization-edit'));
+    await tester.ensureVisible(authorizationHeader);
+    await tester.tap(authorizationHeader);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       edit,
       250,
@@ -1171,6 +1242,8 @@ void main() {
     await tester.tap(find.byKey(const Key('planning-authorization-confirm')));
     await pumpUntil(tester, () => assistant.planningAuthorization != null);
     await tester.pumpAndSettle();
+    expect(find.text('已授权'), findsOneWidget);
+    expect(find.textContaining('有效至'), findsOneWidget);
     expect(assistant.planningAuthorization!.confirmed, isTrue);
     expect(assistant.planningAuthorization!.dailyNewLoadLimitMinutes, 60);
 
@@ -1195,6 +1268,13 @@ void main() {
     await tester.ensureVisible(revoke);
     await tester.tap(revoke);
     await pumpUntil(tester, () => assistant.planningAuthorization!.revoked);
+    await tester.pumpAndSettle();
+    expect(find.text('已撤回'), findsOneWidget);
+    await tester.ensureVisible(authorizationHeader);
+    await tester.tap(authorizationHeader);
+    await tester.pumpAndSettle();
+    expect(edit, findsNothing);
+    expect(find.text('已撤回'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -48,6 +48,15 @@ void main() {
     );
     expect(find.text('无法打开链接，可以复制后查看'), findsOneWidget);
 
+    final licenseRow = find.byKey(const Key('about-license'));
+    await tester.ensureVisible(licenseRow);
+    await tester.tap(licenseRow);
+    await tester.pumpAndSettle();
+    expect(
+      (calls.last.arguments as Map)['url'],
+      'https://github.com/Liuxin4950/MissionBook/blob/main/missionbook-flutter/LICENSE',
+    );
+
     final privacyRow = find.byKey(const Key('about-privacy-policy'));
     await tester.ensureVisible(privacyRow);
     await tester.tap(privacyRow);

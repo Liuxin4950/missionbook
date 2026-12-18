@@ -30,7 +30,7 @@ scripts：
 | `npm run build` | 先 `typecheck` 再 `vite build`，输出 `dist/` |
 | `npm run preview` | `vite preview --host 127.0.0.1`，预览构建产物 |
 
-边界：官网是纯静态站点，**无运行时后端依赖**——不调用 Flutter 客户端、不读写 Drift 数据库、不复用 Flutter Web 入口、不伪造安装包下载或云同步；无公开安装包时“获取”区只给源码链接。`vite.config.ts` 仅注册 Vue 插件，未自定义端口或代理。
+官网是独立静态站点，获取区提供源码、构建指南、反馈和客户端许可证入口。仓库首页与官网分享预览共用 1200 × 630 封面。发布时设置 `MISSIONBOOK_SITE_ORIGIN`，由 Vite 写入 canonical、`og:url` 和绝对封面地址。
 
 ## 文件地图
 
@@ -40,8 +40,8 @@ scripts：
 | [missionbook-website/src/main.ts](../../../missionbook-website/src/main.ts) | `createApp(App).mount('#app')`，加载全局样式 |
 | [missionbook-website/src/App.vue](../../../missionbook-website/src/App.vue) | 单文件组件：页头导航、hero、journey 步骤、feature 卡片、quote、get 区、页尾；菜单开合与 `IntersectionObserver` 滚动显现 |
 | [missionbook-website/src/style.css](../../../missionbook-website/src/style.css) | 和纸/墨绿视觉令牌、布局、响应式、焦点样式与减少动效 |
-| [missionbook-website/public/images/](../../../missionbook-website/public/images/) | `mark.svg` 与 `hero-path` / `journey-garden` / `memory-notebook` 等 WebP 插画 |
-| [missionbook-website/vite.config.ts](../../../missionbook-website/vite.config.ts) | Vite + `@vitejs/plugin-vue` 配置 |
+| [missionbook-website/public/images/](../../../missionbook-website/public/images/) | 站点标识、WebP 正文插画和 `missionbook-cover.jpg` 分享封面 |
+| [missionbook-website/vite.config.ts](../../../missionbook-website/vite.config.ts) | Vue 插件与分享元信息配置 |
 | [missionbook-website/tsconfig.json](../../../missionbook-website/tsconfig.json) | TypeScript 编译配置 |
 | [missionbook-website/package.json](../../../missionbook-website/package.json) | 依赖版本固定与 scripts |
 | [missionbook-website/README.md](../../../missionbook-website/README.md) | 官网自身运行与设计边界说明 |

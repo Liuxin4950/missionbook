@@ -481,7 +481,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                 AppExpansionTile(
                   key: const Key('assistant-model-advanced'),
                   insetHeader: false,
-                  headerPadding: EdgeInsets.zero,
+                  headerVerticalPadding: 0,
                   title: const Text('特殊模型选项'),
                   subtitle: const Text('仅在模型服务要求时调整'),
                   childrenPadding: const EdgeInsets.only(
@@ -515,7 +515,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                       AppExpansionTile(
                         key: const Key('assistant-model-spellings'),
                         insetHeader: false,
-                        headerPadding: EdgeInsets.zero,
+                        headerVerticalPadding: 0,
                         title: const Text('思考档位映射（可选）'),
                         subtitle: const Text('默认使用档位名，特殊服务需要时再改'),
                         childrenPadding: const EdgeInsets.only(
@@ -574,7 +574,6 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     return AppInteractiveSurface(
       key: Key('assistant-model-effort-${effort.name}'),
       selected: selected,
-      semanticsLabel: assistantReasoningLabel(effort),
       onTap: () => _toggleLevel(effort),
       child: Row(
         children: [

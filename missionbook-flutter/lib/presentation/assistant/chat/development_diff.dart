@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_top_bar.dart';
+import '../../widgets/app_common_widgets.dart';
 
 class DevelopmentFileChange {
   const DevelopmentFileChange({
@@ -346,44 +347,42 @@ class DevelopmentChangeCard extends StatelessWidget {
               ],
             ),
             for (final change in changes.take(_maxFiles))
-              InkWell(
+              AppInteractiveSurface(
                 key: Key('development-change-file-${change.path}'),
-                borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
                 onTap: () => onOpen(change),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: AppMetrics.spaceXs,
-                    horizontal: AppMetrics.spaceXs,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          change.path,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            fontFamily: 'monospace',
-                            color: colors.textPrimary,
-                          ),
+                borderRadius: AppMetrics.radiusSm,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.rowHorizontalInset,
+                  vertical: AppMetrics.spaceXs,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        change.path,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          fontFamily: 'monospace',
+                          color: colors.textPrimary,
                         ),
                       ),
-                      const SizedBox(width: AppMetrics.spaceSm),
-                      Text(
-                        '+${change.added}',
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colors.primary,
-                        ),
+                    ),
+                    const SizedBox(width: AppMetrics.spaceSm),
+                    Text(
+                      '+${change.added}',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colors.primary,
                       ),
-                      const SizedBox(width: AppMetrics.spaceXs),
-                      Text(
-                        '−${change.removed}',
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colors.error,
-                        ),
+                    ),
+                    const SizedBox(width: AppMetrics.spaceXs),
+                    Text(
+                      '−${change.removed}',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colors.error,
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
           ],

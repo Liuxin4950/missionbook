@@ -659,7 +659,6 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                             top: AppMetrics.spaceSm,
                           ),
                           child: ListTile(
-                            contentPadding: EdgeInsets.zero,
                             title: Text(detail.mission.title),
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => _openPendingRecord(detail),
@@ -796,7 +795,9 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                               Text(
                                 '查看全部',
                                 style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(color: context.appColors.primary),
+                                    ?.copyWith(
+                                      color: context.appColors.primary,
+                                    ),
                               ),
                               const SizedBox(width: AppMetrics.spaceSm),
                               Icon(

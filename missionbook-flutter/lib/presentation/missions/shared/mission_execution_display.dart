@@ -16,6 +16,7 @@ import '../../../domain/entities/mission_entities.dart';
 import '../../assistant/entry/assistant_scope.dart';
 import '../../widgets/adaptive_columns.dart';
 import 'mission_display_widgets.dart';
+import '../../widgets/app_chrome.dart';
 
 String executionDuration(Duration duration) {
   final seconds = math.max(0, duration.inSeconds);
@@ -137,8 +138,9 @@ class MissionPageBody extends StatelessWidget {
                   ? [
                       ConstrainedBox(
                         constraints: BoxConstraints(
-                          minHeight: (bodyConstraints.maxHeight - padding.vertical)
-                              .clamp(0.0, double.infinity),
+                          minHeight:
+                              (bodyConstraints.maxHeight - padding.vertical)
+                                  .clamp(0.0, double.infinity),
                         ),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -148,7 +150,11 @@ class MissionPageBody extends StatelessWidget {
                       ),
                     ]
                   : children;
-              return ListView(key: listKey, padding: padding, children: content);
+              return ListView(
+                key: listKey,
+                padding: padding,
+                children: content,
+              );
             },
           ),
         ),
@@ -361,9 +367,11 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
     super.dispose();
   }
 
-  String _clock(DateTime time) =>
-      missionLocalTime(time, widget.detail.schedule.timeZone, includeDate: false)
-          .substring(0, 5);
+  String _clock(DateTime time) => missionLocalTime(
+    time,
+    widget.detail.schedule.timeZone,
+    includeDate: false,
+  ).substring(0, 5);
 
   String _range(DateTime start, DateTime end) {
     final left = missionLocalTime(start, widget.detail.schedule.timeZone);
@@ -424,8 +432,7 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
                       ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-              if (event.reason?.trim().isNotEmpty == true)
-                Text(event.reason!),
+              if (event.reason?.trim().isNotEmpty == true) Text(event.reason!),
             ],
           ),
         ),
@@ -450,12 +457,12 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
         : null;
     return Padding(
       padding: const EdgeInsets.only(left: 40, bottom: AppMetrics.spaceLg),
-      child: Container(
+      child: AppSectionCard(
         key: ValueKey('execution-usage-${segment.eventId}'),
-        decoration: BoxDecoration(
-          color: context.appColors.card,
+        padding: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-          border: Border.all(color: context.appColors.hairline),
+          side: BorderSide(color: context.appColors.hairline),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -499,7 +506,9 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
                           else if (estimated)
                             Text(
                               '估算：缺少本机真实开始时刻，按既有执行区间统计',
-                              key: ValueKey('execution-usage-estimated-${segment.eventId}'),
+                              key: ValueKey(
+                                'execution-usage-estimated-${segment.eventId}',
+                              ),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: context.appColors.textSecondary,
                               ),
@@ -510,7 +519,9 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
                     if (apps.isNotEmpty) ...[
                       Text(
                         _shortDuration(totalSeconds),
-                        key: ValueKey('execution-usage-total-${segment.eventId}'),
+                        key: ValueKey(
+                          'execution-usage-total-${segment.eventId}',
+                        ),
                         style: theme.textTheme.titleSmall,
                       ),
                       const SizedBox(width: AppMetrics.spaceXs),
@@ -545,11 +556,16 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             InkWell(
-                              key: ValueKey('execution-usage-app-${segment.eventId}-${app.key}'),
-                              borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+                              key: ValueKey(
+                                'execution-usage-app-${segment.eventId}-${app.key}',
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                AppMetrics.radiusSm,
+                              ),
                               onTap: _preferences == null
                                   ? null
-                                  : () => _toggleUsageExempt(app.key, app.label),
+                                  : () =>
+                                        _toggleUsageExempt(app.key, app.label),
                               child: Row(
                                 children: [
                                   Expanded(
@@ -564,12 +580,17 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
                                         right: AppMetrics.spaceSm,
                                       ),
                                       child: Text(
-                                        exempt.containsKey(app.key) ? '免提醒' : '设为免提醒',
-                                        style: theme.textTheme.labelSmall?.copyWith(
-                                          color: exempt.containsKey(app.key)
-                                              ? context.appColors.primary
-                                              : context.appColors.textSecondary,
-                                        ),
+                                        exempt.containsKey(app.key)
+                                            ? '免提醒'
+                                            : '设为免提醒',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: exempt.containsKey(app.key)
+                                                  ? context.appColors.primary
+                                                  : context
+                                                        .appColors
+                                                        .textSecondary,
+                                            ),
                                       ),
                                     ),
                                   Text(
@@ -613,9 +634,9 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
       if (mounted) setState(() {});
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('免提醒设置未保存，请重试')),
-        );
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(const SnackBar(content: Text('免提醒设置未保存，请重试')));
       }
     }
   }
@@ -691,10 +712,12 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
       }
     }
     if (_loading && _segments == null && _usage != null) {
-      children.add(const Padding(
-        padding: EdgeInsets.only(bottom: AppMetrics.spaceLg),
-        child: LinearProgressIndicator(),
-      ));
+      children.add(
+        const Padding(
+          padding: EdgeInsets.only(bottom: AppMetrics.spaceLg),
+          child: LinearProgressIndicator(),
+        ),
+      );
     }
     return Column(
       key: const Key('execution-events'),

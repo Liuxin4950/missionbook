@@ -35,6 +35,7 @@ build/
 ### 项目 ###
 # missionbook-flutter 已并入本仓库（不再整体忽略），
 # 其构建产物由下方规则和该目录内已有的 .gitignore 共同排除。
+/.screenshots/
 
 ### Flutter / Dart（missionbook-flutter） ###
 .dart_tool/

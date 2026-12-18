@@ -417,10 +417,7 @@ class _AllMissionsPageState extends State<AllMissionsPage>
                       child: AppExpansionTile(
                         key: const Key('all-missions-statistics'),
                         insetHeader: false,
-                        headerPadding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceLg,
-                          vertical: AppMetrics.spaceXs,
-                        ),
+                        headerVerticalPadding: AppMetrics.spaceXs,
                         childrenPadding: const EdgeInsets.fromLTRB(
                           AppMetrics.spaceLg,
                           0,
@@ -736,8 +733,8 @@ class _AllMissionsPageState extends State<AllMissionsPage>
         borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
         clipBehavior: Clip.antiAlias,
         child: ListTile(
-          contentPadding: EdgeInsets.symmetric(
-            horizontal: embedded ? 0 : AppMetrics.spaceLg,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.rowHorizontalInset,
             vertical: AppMetrics.spaceSm,
           ),
           leading: MissionPhaseIcon(phase: detail.phase),

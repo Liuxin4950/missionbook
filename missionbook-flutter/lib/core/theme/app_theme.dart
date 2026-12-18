@@ -4,18 +4,22 @@ import 'app_tokens.dart';
 import 'colors.dart'; // 引入全局颜色令牌
 
 abstract final class AppTheme {
+  static const _hoverOpacity = .03;
+  static const _focusOpacity = .08;
+  static const _pressOpacity = .06;
+
   // 按下、悬停、键盘聚焦只显示轻微底色，不使用扩散的大水波纹。
   static WidgetStateProperty<Color?> _feedback(Color color) =>
       WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.disabled)) return null;
         if (states.contains(WidgetState.pressed)) {
-          return color.withValues(alpha: .06);
+          return color.withValues(alpha: _pressOpacity);
         }
         if (states.contains(WidgetState.focused)) {
-          return color.withValues(alpha: .08);
+          return color.withValues(alpha: _focusOpacity);
         }
         if (states.contains(WidgetState.hovered)) {
-          return color.withValues(alpha: .03);
+          return color.withValues(alpha: _hoverOpacity);
         }
         return null;
       });
@@ -34,9 +38,9 @@ abstract final class AppTheme {
       useMaterial3: true, // 使用 Material 3 设计规范
       brightness: brightness,
       splashFactory: NoSplash.splashFactory,
-      highlightColor: palette.primary.withValues(alpha: .04),
-      hoverColor: palette.primary.withValues(alpha: .03),
-      focusColor: palette.primary.withValues(alpha: .08),
+      highlightColor: palette.primary.withValues(alpha: _pressOpacity),
+      hoverColor: palette.primary.withValues(alpha: _hoverOpacity),
+      focusColor: palette.primary.withValues(alpha: _focusOpacity),
       scaffoldBackgroundColor: palette.background, // 页面背景
       textTheme: textTheme,
       iconTheme: IconThemeData(color: palette.textSecondary),
@@ -50,6 +54,9 @@ abstract final class AppTheme {
       ),
       // 原生 ListTile/展开头的点击反馈收进圆角，不再出现整条方角激活底。
       listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.rowHorizontalInset,
+        ),
         titleTextStyle: AppTypography.itemTitle.copyWith(
           color: palette.textPrimary,
         ),

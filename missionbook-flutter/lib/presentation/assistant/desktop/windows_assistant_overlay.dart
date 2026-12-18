@@ -17,6 +17,7 @@ import '../../theme/app_settings_scopes.dart';
 import '../shared/assistant_display_widgets.dart';
 import '../shared/assistant_markdown.dart';
 import '../shared/pending_request_center.dart';
+import '../../widgets/app_chrome.dart';
 
 part 'windows_overlay_chat.dart';
 
@@ -756,13 +757,12 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
 
   Widget _pendingNoticeCard() {
     final requests = _pendingRequests;
-    return Material(
-      color: context.appColors.card,
+    return AppSectionCard(
+      padding: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
         side: BorderSide(color: context.appColors.hairline),
       ),
-      clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
           Padding(

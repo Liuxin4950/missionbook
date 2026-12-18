@@ -125,9 +125,6 @@ class MotionSettingsOption extends StatelessWidget {
         minTileHeight: AppMetrics.actionMinHeight,
         minLeadingWidth: AppMetrics.iconMd,
         horizontalTitleGap: AppMetrics.spaceSm,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         ),

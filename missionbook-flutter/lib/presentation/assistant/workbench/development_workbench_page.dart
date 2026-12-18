@@ -13,6 +13,7 @@ import '../../widgets/app_chrome.dart';
 import '../../widgets/app_top_bar.dart';
 
 import '../shared/assistant_markdown.dart';
+import '../../widgets/app_common_widgets.dart';
 
 class DevelopmentWorkbenchPage extends StatefulWidget {
   const DevelopmentWorkbenchPage({
@@ -632,61 +633,62 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     final info = record.info;
     final path = info.path?.trim();
     final whenToUse = info.whenToUse?.trim();
-    return InkWell(
+    return AppInteractiveSurface(
       key: ValueKey('workbench-skill-${info.name}-${record.source.name}'),
       onTap: () => _openSkill(context, record),
-      child: Padding(
-        padding: const EdgeInsets.all(AppMetrics.spaceMd),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '/${info.name}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.rowHorizontalInset,
+        vertical: AppMetrics.spaceMd,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '/${info.name}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall,
                 ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                _badge(context, info.modelInvocable ? '模型可调用' : '仅手动调用'),
-              ],
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              _badge(context, info.modelInvocable ? '模型可调用' : '仅手动调用'),
+            ],
+          ),
+          if (info.description.trim().isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceXs),
+            Text(
+              info.description,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium,
             ),
-            if (info.description.trim().isNotEmpty) ...[
-              const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                info.description,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ],
-            if (whenToUse != null && whenToUse.isNotEmpty) ...[
-              const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                '适用：$whenToUse',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: context.appColors.textSecondary,
-                ),
-              ),
-            ],
-            if (path != null && path.isNotEmpty) ...[
-              const SizedBox(height: AppMetrics.spaceXs),
-              Text(
-                path,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: context.appColors.textSecondary,
-                ),
-              ),
-            ],
           ],
-        ),
+          if (whenToUse != null && whenToUse.isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceXs),
+            Text(
+              '适用：$whenToUse',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ),
+          ],
+          if (path != null && path.isNotEmpty) ...[
+            const SizedBox(height: AppMetrics.spaceXs),
+            Text(
+              path,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

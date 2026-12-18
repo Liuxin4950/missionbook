@@ -425,111 +425,103 @@ class _MissionHistoryPageState extends State<MissionHistoryPage>
     return Padding(
       key: ValueKey('history-record-${detail.mission.id}'),
       padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-      child: Material(
-        color: context.appColors.card,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppMetrics.spaceLg,
-            AppMetrics.spaceMd,
-            AppMetrics.spaceLg,
-            AppMetrics.spaceMd,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              InkWell(
-                onTap: () => _open(detail),
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                child: Column(
+      child: AppSectionCard.action(
+        onTap: () => _open(detail),
+        padding: const EdgeInsets.fromLTRB(
+          AppMetrics.spaceLg,
+          AppMetrics.spaceMd,
+          AppMetrics.spaceLg,
+          AppMetrics.spaceMd,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            detail.mission.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium,
-                          ),
-                        ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          color: context.appColors.textSecondary,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppMetrics.spaceSm),
-                    Wrap(
-                      spacing: AppMetrics.spaceMd,
-                      runSpacing: AppMetrics.spaceXs,
-                      children: [
-                        Text(clock, style: theme.textTheme.bodyMedium),
-                        Text(
-                          status,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: completed
-                                ? context.appColors.primary
-                                : context.appColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (secondary.isNotEmpty) ...[
-                      const SizedBox(height: AppMetrics.spaceXs),
-                      Wrap(
-                        spacing: AppMetrics.spaceMd,
-                        runSpacing: AppMetrics.spaceXs,
-                        children: [
-                          for (final value in secondary)
-                            Text(value, style: theme.textTheme.bodySmall),
-                        ],
+                    Expanded(
+                      child: Text(
+                        detail.mission.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
                       ),
-                    ],
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: context.appColors.textSecondary,
+                    ),
                   ],
+                ),
+                const SizedBox(height: AppMetrics.spaceSm),
+                Wrap(
+                  spacing: AppMetrics.spaceMd,
+                  runSpacing: AppMetrics.spaceXs,
+                  children: [
+                    Text(clock, style: theme.textTheme.bodyMedium),
+                    Text(
+                      status,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: completed
+                            ? context.appColors.primary
+                            : context.appColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                if (secondary.isNotEmpty) ...[
+                  const SizedBox(height: AppMetrics.spaceXs),
+                  Wrap(
+                    spacing: AppMetrics.spaceMd,
+                    runSpacing: AppMetrics.spaceXs,
+                    children: [
+                      for (final value in secondary)
+                        Text(value, style: theme.textTheme.bodySmall),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+            if (images.isNotEmpty) ...[
+              const SizedBox(height: AppMetrics.spaceMd),
+              Wrap(
+                spacing: AppMetrics.spaceSm,
+                runSpacing: AppMetrics.spaceSm,
+                children: [
+                  for (final item in images.take(3))
+                    SizedBox(width: 104, child: _thumbnail(item)),
+                  if (images.length > 3)
+                    SizedBox(
+                      height: 88,
+                      child: Center(
+                        child: Text(
+                          '另有 ${images.length - 3} 张',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (detail.phase == MissionPhase.evidencePending) ...[
+              const SizedBox(height: AppMetrics.spaceSm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: Key('history-evidence-${detail.mission.id}'),
+                  onPressed: () => _open(detail),
+                  icon: const Icon(
+                    Icons.attach_file_rounded,
+                    size: AppMetrics.iconSm,
+                  ),
+                  label: Text(missionOpenLabel(detail.phase)),
                 ),
               ),
-              if (images.isNotEmpty) ...[
-                const SizedBox(height: AppMetrics.spaceMd),
-                Wrap(
-                  spacing: AppMetrics.spaceSm,
-                  runSpacing: AppMetrics.spaceSm,
-                  children: [
-                    for (final item in images.take(3))
-                      SizedBox(width: 104, child: _thumbnail(item)),
-                    if (images.length > 3)
-                      SizedBox(
-                        height: 88,
-                        child: Center(
-                          child: Text(
-                            '另有 ${images.length - 3} 张',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-              if (detail.phase == MissionPhase.evidencePending) ...[
-                const SizedBox(height: AppMetrics.spaceSm),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    key: Key('history-evidence-${detail.mission.id}'),
-                    onPressed: () => _open(detail),
-                    icon: const Icon(
-                      Icons.attach_file_rounded,
-                      size: AppMetrics.iconSm,
-                    ),
-                    label: Text(missionOpenLabel(detail.phase)),
-                  ),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
       ),
     );

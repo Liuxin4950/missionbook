@@ -13,7 +13,8 @@ import '../widgets/detail_pane.dart';
 import 'privacy_policy_page.dart';
 
 const _repositoryUrl = 'https://github.com/Liuxin4950/MissionBook';
-const _licenseUrl = '$_repositoryUrl/blob/main/LICENSE';
+const _introductionUrl = '$_repositoryUrl#readme';
+const _licenseUrl = '$_repositoryUrl/blob/main/missionbook-flutter/LICENSE';
 const _issuesUrl = '$_repositoryUrl/issues';
 
 /// 展示应用身份、安装版本、政策入口和可核对的公开项目地址。
@@ -60,7 +61,7 @@ class AboutPage extends StatelessWidget {
                     ),
                     const SizedBox(height: AppMetrics.spaceXs),
                     Text(
-                      '把目标落到行动，让记录忠于事实。',
+                      '安排目标与任务，记录执行过程，用 AI 助手协助规划和复盘。',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
@@ -76,12 +77,20 @@ class AboutPage extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppMetrics.spaceXl),
-              const AppSectionHeader('项目与政策', subtle: true),
+              const AppSectionHeader('开源项目', subtle: true),
               const SizedBox(height: AppMetrics.spaceSm),
               AppSectionCard(
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
+                    AppSettingsRow(
+                      key: const Key('about-introduction'),
+                      icon: Icons.menu_book_outlined,
+                      title: '项目介绍',
+                      subtitle: '功能说明和构建指南',
+                      onTap: () => _openExternalLink(context, _introductionUrl),
+                    ),
+                    const _AboutDivider(),
                     AppSettingsRow(
                       key: const Key('about-source'),
                       icon: Icons.code_outlined,
@@ -93,9 +102,20 @@ class AboutPage extends StatelessWidget {
                     AppSettingsRow(
                       key: const Key('about-license'),
                       icon: Icons.description_outlined,
-                      title: '开源许可',
+                      title: '客户端许可证',
                       subtitle: 'MIT License',
                       onTap: () => _openExternalLink(context, _licenseUrl),
+                    ),
+                    const _AboutDivider(),
+                    AppSettingsRow(
+                      key: const Key('about-dependency-licenses'),
+                      icon: Icons.article_outlined,
+                      title: '第三方许可证',
+                      onTap: () => showLicensePage(
+                        context: context,
+                        applicationName: 'MissionBook',
+                        applicationVersion: version,
+                      ),
                     ),
                     const _AboutDivider(),
                     AppSettingsRow(
@@ -105,18 +125,24 @@ class AboutPage extends StatelessWidget {
                       subtitle: '通过 GitHub Issues 联系项目维护者',
                       onTap: () => _openExternalLink(context, _issuesUrl),
                     ),
-                    const _AboutDivider(),
-                    AppSettingsRow(
-                      key: const Key('about-privacy-policy'),
-                      icon: Icons.privacy_tip_outlined,
-                      title: '隐私政策',
-                      onTap: () => openDetailPane<void>(
-                        context,
-                        label: '隐私政策',
-                        builder: (_) => const PrivacyPolicyPage(),
-                      ),
-                    ),
                   ],
+                ),
+              ),
+              const SizedBox(height: AppMetrics.spaceXl),
+              const AppSectionHeader('数据与隐私', subtle: true),
+              const SizedBox(height: AppMetrics.spaceSm),
+              AppSectionCard(
+                padding: EdgeInsets.zero,
+                child: AppSettingsRow(
+                  key: const Key('about-privacy-policy'),
+                  icon: Icons.privacy_tip_outlined,
+                  title: '隐私政策',
+                  subtitle: '本地保存、权限和远程服务',
+                  onTap: () => openDetailPane<void>(
+                    context,
+                    label: '隐私政策',
+                    builder: (_) => const PrivacyPolicyPage(),
+                  ),
                 ),
               ),
             ],

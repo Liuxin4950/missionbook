@@ -206,10 +206,8 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
                   // 末尾短时段的显示高度可能超出窗口，图表高度一并留出。
                   final displayEnd = slots.fold<double>(
                     end,
-                    (value, slot) => math.max(
-                      value,
-                      slot.displayEnd(minimumDisplayMinutes),
-                    ),
+                    (value, slot) =>
+                        math.max(value, slot.displayEnd(minimumDisplayMinutes)),
                   );
                   final height = (displayEnd - start) * pixelsPerMinute;
                   final chartWidth = width - gutter - 12;
@@ -356,9 +354,6 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
         for (final slot in sorted)
           ListTile(
             key: Key('timetable-compact-${slot.id}'),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppMetrics.spaceSm,
-            ),
             minVerticalPadding: AppMetrics.spaceSm,
             horizontalTitleGap: AppMetrics.spaceSm,
             title: Row(
@@ -435,11 +430,14 @@ class _MissionTimetableState extends VisibleClockState<MissionTimetable> {
   );
 
   /// 短时段也按最小显示高度绘制，保证压缩后的图表仍能显示一行文字。
-  double _slotHeight(TimetableSlot slot, double pixelsPerMinute, double scale) =>
-      math.max(
-        _minSlotHeight * scale,
-        (slot.end - slot.start) * pixelsPerMinute,
-      );
+  double _slotHeight(
+    TimetableSlot slot,
+    double pixelsPerMinute,
+    double scale,
+  ) => math.max(
+    _minSlotHeight * scale,
+    (slot.end - slot.start) * pixelsPerMinute,
+  );
 
   Widget _slot(
     BuildContext context,

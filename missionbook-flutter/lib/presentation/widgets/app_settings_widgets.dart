@@ -6,9 +6,10 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import 'adaptive_columns.dart';
 import 'app_chrome.dart';
+import 'app_common_widgets.dart';
 
 /// 设置类页面的统一行：56 高、图标、标题、短说明与尾部动作。
-/// 行所在卡片负责圆角与裁剪，按压反馈不再使用原生长条底。
+/// 行的留白和反馈圆角由 [AppInteractiveSurface] 提供。
 class AppSettingsRow extends StatelessWidget {
   const AppSettingsRow({
     super.key,
@@ -38,72 +39,65 @@ class AppSettingsRow extends StatelessWidget {
       double.infinity,
     );
     final iconSize = (AppMetrics.iconMd * factor).clamp(16.0, 24.0);
-    return Semantics(
-      button: active,
+    return AppInteractiveSurface(
       enabled: enabled,
-      child: InkWell(
-        onTap: active ? onTap : null,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: minHeight),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: AppMetrics.spaceLg * factor,
-              vertical: AppMetrics.spaceSm * factor,
-            ),
-            child: Row(
+      onTap: active ? onTap : null,
+      minHeight: minHeight,
+      padding: EdgeInsets.symmetric(
+        horizontal: AppMetrics.rowHorizontalInset,
+        vertical: AppMetrics.spaceSm * factor,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: iconSize,
+            color: enabled
+                ? context.appColors.textSecondary
+                : context.appColors.onDisabled,
+          ),
+          SizedBox(width: AppMetrics.spaceMd * factor),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  icon,
-                  size: iconSize,
-                  color: enabled
-                      ? context.appColors.textSecondary
-                      : context.appColors.onDisabled,
-                ),
-                SizedBox(width: AppMetrics.spaceMd * factor),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.titleSmall?.copyWith(
-                          color: enabled
-                              ? context.appColors.textPrimary
-                              : context.appColors.onDisabled,
-                        ),
-                      ),
-                      if (subtitle != null) ...[
-                        SizedBox(height: 2 * factor),
-                        Text(
-                          subtitle!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodyMedium?.copyWith(
-                            color: enabled
-                                ? context.appColors.textSecondary
-                                : context.appColors.onDisabled,
-                          ),
-                        ),
-                      ],
-                    ],
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.titleSmall?.copyWith(
+                    color: enabled
+                        ? context.appColors.textPrimary
+                        : context.appColors.onDisabled,
                   ),
                 ),
-                if (trailing != null) ...[
-                  SizedBox(width: AppMetrics.spaceSm * factor),
-                  trailing!,
-                ] else if (active)
-                  Icon(
-                    Icons.chevron_right,
-                    size: iconSize,
-                    color: context.appColors.textSecondary,
+                if (subtitle != null) ...[
+                  SizedBox(height: 2 * factor),
+                  Text(
+                    subtitle!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodyMedium?.copyWith(
+                      color: enabled
+                          ? context.appColors.textSecondary
+                          : context.appColors.onDisabled,
+                    ),
                   ),
+                ],
               ],
             ),
           ),
-        ),
+          if (trailing != null) ...[
+            SizedBox(width: AppMetrics.spaceSm * factor),
+            trailing!,
+          ] else if (active)
+            Icon(
+              Icons.chevron_right,
+              size: iconSize,
+              color: context.appColors.textSecondary,
+            ),
+        ],
       ),
     );
   }

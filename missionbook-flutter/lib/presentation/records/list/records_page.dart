@@ -393,72 +393,67 @@ class _RecordTile extends StatelessWidget {
     String two(int n) => n.toString().padLeft(2, '0');
     final date =
         '${local.year}-${two(local.month)}-${two(local.day)} ${two(local.hour)}:${two(local.minute)}';
-    return AppSectionCard(
-      padding: EdgeInsets.zero,
-      child: InkWell(
-        onTap: onOpen,
-        child: Padding(
-          padding: const EdgeInsets.all(AppMetrics.spaceLg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return AppSectionCard.action(
+      onTap: onOpen,
+      padding: const EdgeInsets.all(AppMetrics.spaceLg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Icon(
-                    item.type == ContentType.image
-                        ? Icons.photo_outlined
-                        : item.type == ContentType.file
-                        ? Icons.attach_file
-                        : Icons.notes_rounded,
-                    size: AppMetrics.iconMd,
-                    color: context.appColors.textSecondary,
-                  ),
-                  const SizedBox(width: AppMetrics.spaceSm),
-                  Expanded(child: Text(date, style: text.bodySmall)),
-                  PopupMenuButton<String>(
-                    popUpAnimationStyle: AppMotion.overlayStyle(context),
-                    tooltip: '记录操作',
-                    onSelected: (_) => onDelete(),
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'delete', child: Text('删除记录')),
-                    ],
-                    icon: const Icon(Icons.more_horiz, size: AppMetrics.iconMd),
-                  ),
+              Icon(
+                item.type == ContentType.image
+                    ? Icons.photo_outlined
+                    : item.type == ContentType.file
+                    ? Icons.attach_file
+                    : Icons.notes_rounded,
+                size: AppMetrics.iconMd,
+                color: context.appColors.textSecondary,
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(child: Text(date, style: text.bodySmall)),
+              PopupMenuButton<String>(
+                popUpAnimationStyle: AppMotion.overlayStyle(context),
+                tooltip: '记录操作',
+                onSelected: (_) => onDelete(),
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'delete', child: Text('删除记录')),
                 ],
+                icon: const Icon(Icons.more_horiz, size: AppMetrics.iconMd),
               ),
-              if (item.type == ContentType.image) ...[
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: _RecordThumbnail(
-                    storageKey: item.attachmentStorageKey!,
-                    name: item.attachmentFileName ?? '记录图片',
-                    service: service,
-                  ),
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-              ],
-              Text(
-                item.content?.isNotEmpty == true
-                    ? item.content!
-                    : item.attachmentFileName ?? '记录',
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-                style: text.bodyLarge,
-              ),
-              if (item.goalTitle != null) ...[
-                const SizedBox(height: AppMetrics.spaceMd),
-                Text(
-                  '${item.goalTitle}${item.nodeTitle == null ? '' : ' / ${item.nodeTitle}'}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodySmall?.copyWith(
-                    color: context.appColors.textSecondary,
-                  ),
-                ),
-              ],
             ],
           ),
-        ),
+          if (item.type == ContentType.image) ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _RecordThumbnail(
+                storageKey: item.attachmentStorageKey!,
+                name: item.attachmentFileName ?? '记录图片',
+                service: service,
+              ),
+            ),
+            const SizedBox(height: AppMetrics.spaceMd),
+          ],
+          Text(
+            item.content?.isNotEmpty == true
+                ? item.content!
+                : item.attachmentFileName ?? '记录',
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodyLarge,
+          ),
+          if (item.goalTitle != null) ...[
+            const SizedBox(height: AppMetrics.spaceMd),
+            Text(
+              '${item.goalTitle}${item.nodeTitle == null ? '' : ' / ${item.nodeTitle}'}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

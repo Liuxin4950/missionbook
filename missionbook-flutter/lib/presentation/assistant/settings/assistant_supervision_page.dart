@@ -248,9 +248,6 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
                     children: [
                       SwitchListTile(
                         key: const Key('supervision-app-usage'),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceLg,
-                        ),
                         secondary: const Icon(Icons.query_stats_rounded),
                         title: const Text('应用使用记录'),
                         subtitle: Text(
@@ -299,9 +296,6 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
                     children: [
                       SwitchListTile(
                         key: const Key('supervision-enabled'),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceLg,
-                        ),
                         secondary: const Icon(Icons.visibility_outlined),
                         title: const Text('执行期间提醒'),
                         subtitle: const Text('任务实际执行时，连续使用其他应用达到时长后询问'),
@@ -315,9 +309,6 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
                       const Divider(height: 1),
                       SwitchListTile(
                         key: const Key('supervision-model'),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceLg,
-                        ),
                         secondary: const Icon(Icons.auto_awesome_outlined),
                         title: const Text('智能监督'),
                         subtitle: const Text(
@@ -491,9 +482,6 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
                       const Divider(height: 1),
                       SwitchListTile(
                         key: const Key('assistant-proactive-notifications'),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceLg,
-                        ),
                         secondary: const Icon(
                           Icons.notifications_active_outlined,
                         ),

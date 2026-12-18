@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 
 const menuOpen = ref(false)
+const repositoryUrl = 'https://github.com/Liuxin4950/missionbook'
 
 const steps = [
   { number: '01', title: '目标与节点', description: '把长期的方向写下来，拆成能够继续前进的节点。' },
@@ -14,15 +15,21 @@ const steps = [
 const features = [
   {
     number: '一',
-    title: '数据只在本机',
-    description: 'Windows、Android 与浏览器分别保存本地数据，没有云端自动同步。备份以 ZIP 完整导入恢复，密钥不进入备份。',
+    title: '数据本地优先',
+    description: '每台设备和浏览器分别保存数据，支持按范围导出 ZIP 和恢复，密钥不进入备份。配置远端服务后，可按需手动同步符合条件的任务计划。',
     mark: '本地优先',
   },
   {
     number: '二',
     title: '助手理解上下文',
-    description: '模型、思考档位与权限可以独立配置。助手可以读取真实日程、规划任务、补记历史，也能写入记忆。',
+    description: '自行选择模型、角色和操作权限，让书祺协助拟定计划、补记历史和回顾任务。',
     mark: '由你配置',
+  },
+  {
+    number: '四',
+    title: '专注时按需提醒',
+    description: '在 Android 上，任务执行期间可以根据应用使用情况提醒。支持免提醒应用，启用由模型辅助判断的智能监督需要单独授权。',
+    mark: 'Android',
   },
   {
     number: '三',
@@ -222,13 +229,13 @@ onUnmounted(() => {
       <section id="get" class="get-section page-width" aria-labelledby="get-title">
         <div class="get-copy reveal">
           <p class="chapter-label">CHAPTER <span>三</span></p>
-          <h2 id="get-title">取一本回家</h2>
+          <h2 id="get-title">获取 MissionBook</h2>
           <p class="get-lead">
-            MissionBook 当前为本地试用版，采用 MIT 许可。可从项目源码自行构建；尚未公开发布可直接下载的安装包。
+            Flutter 客户端采用 MIT 许可证，可从源码构建 Android、Windows、Linux 和 Web 版本。各平台构建步骤见项目文档。
           </p>
           <a
             class="button button-primary source-button"
-            href="https://github.com/Liuxin4950/MissionBook"
+            :href="repositoryUrl"
             target="_blank"
             rel="noreferrer"
           >
@@ -237,7 +244,11 @@ onUnmounted(() => {
               <path d="M4 10h11m-4-5 5 5-5 5M13 4v2" />
             </svg>
           </a>
-          <p class="release-note"><span></span>浏览器预览与原生应用分别保存数据，不会自动同步。</p>
+          <div class="project-links">
+            <a class="text-link" :href="`${repositoryUrl}/blob/main/docs/运维/构建与运行/README.md`">构建指南</a>
+            <a class="text-link" :href="`${repositoryUrl}/issues`">问题反馈</a>
+            <a class="text-link" :href="`${repositoryUrl}/blob/main/missionbook-flutter/LICENSE`">客户端许可证</a>
+          </div>
         </div>
         <figure class="get-art reveal">
           <div class="book-frame">
@@ -261,7 +272,7 @@ onUnmounted(() => {
         <span>MISSION BOOK</span>
       </a>
       <p>让方向成为今天的行动</p>
-      <p>© 2026 LIUXIN <span class="footer-divider">·</span> MIT LICENSE</p>
+      <p>© 2026 LIUXIN</p>
     </footer>
   </div>
 </template>

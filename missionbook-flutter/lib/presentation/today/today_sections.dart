@@ -48,120 +48,116 @@ class _FlexibleMissionSectionState extends State<_FlexibleMissionSection> {
     return LayoutBuilder(
       builder: (context, box) {
         final inset = todaySectionInset(box.maxWidth);
-        return Material(
+        return AppSectionCard(
           key: const Key('today-flexible-section'),
-          color: theme.colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              inset,
-              AppMetrics.spaceMd,
-              inset,
-              AppMetrics.spaceMd,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text('自选时间', style: theme.textTheme.labelLarge),
-                      ),
+          padding: EdgeInsets.fromLTRB(
+            inset,
+            AppMetrics.spaceMd,
+            inset,
+            AppMetrics.spaceMd,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text('自选时间', style: theme.textTheme.labelLarge),
                     ),
-                    AppInteractiveSurface(
-                      onTap: widget.onCreate,
-                      minHeight: 32,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.add_rounded,
-                            size: AppMetrics.iconSm,
+                  ),
+                  AppInteractiveSurface(
+                    onTap: widget.onCreate,
+                    minHeight: 32,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.add_rounded,
+                          size: AppMetrics.iconSm,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: AppMetrics.spaceSm),
+                        Text(
+                          '添加自选任务',
+                          style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.primary,
                           ),
-                          const SizedBox(width: AppMetrics.spaceSm),
-                          Text(
-                            '添加自选任务',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                if (widget.items.isEmpty)
-                  const AppEmptyState(
-                    title: '这一天还没有自选任务',
-                    asset: 'assets/illustrations/flexible-plan.png',
-                    illustrationKey: Key('today-flexible-empty-illustration'),
-                    illustrationGap: AppMetrics.spaceSm,
-                  )
-                else ...[
-                  for (final item in visibleItems)
-                    Column(
-                      key: ValueKey('flexible-row-${item.id}'),
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _FlexibleMissionRow(
-                          item: item,
-                          onTap: () => widget.onOpenMission(item.id),
                         ),
                       ],
                     ),
-                  if (_expanded && widget.items.length > 50)
-                    Wrap(
-                      spacing: AppMetrics.spaceSm,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        TextButton(
-                          onPressed: page == 0
-                              ? null
-                              : () => setState(() => _page = page - 1),
-                          child: const Text('上一页自选任务'),
-                        ),
-                        Text('每页 50 项，共 ${widget.items.length} 项'),
-                        TextButton(
-                          onPressed: (page + 1) * 50 >= widget.items.length
-                              ? null
-                              : () => setState(() => _page = page + 1),
-                          child: const Text('下一页自选任务'),
-                        ),
-                      ],
-                    ),
-                  if (hasMore)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: MergeSemantics(
-                        child: Semantics(
-                          expanded: _expanded,
-                          child: TextButton.icon(
-                            key: const Key('flexible-missions-toggle'),
-                            onPressed: () => setState(() {
-                              _expanded = !_expanded;
-                              if (!_expanded) _page = 0;
-                            }),
-                            style: TextButton.styleFrom(
-                              textStyle: theme.textTheme.labelSmall,
-                              minimumSize: const Size(48, 48),
-                            ),
-                            icon: Icon(
-                              _expanded ? Icons.expand_less : Icons.expand_more,
-                              size: AppMetrics.iconSm,
-                            ),
-                            label: Text(
-                              _expanded ? '收起' : '展开全部（${widget.items.length}）',
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  ),
                 ],
+              ),
+              if (widget.items.isEmpty)
+                const AppEmptyState(
+                  title: '这一天还没有自选任务',
+                  asset: 'assets/illustrations/flexible-plan.png',
+                  illustrationKey: Key('today-flexible-empty-illustration'),
+                  illustrationGap: AppMetrics.spaceSm,
+                )
+              else ...[
+                for (final item in visibleItems)
+                  Column(
+                    key: ValueKey('flexible-row-${item.id}'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _FlexibleMissionRow(
+                        item: item,
+                        onTap: () => widget.onOpenMission(item.id),
+                      ),
+                    ],
+                  ),
+                if (_expanded && widget.items.length > 50)
+                  Wrap(
+                    spacing: AppMetrics.spaceSm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      TextButton(
+                        onPressed: page == 0
+                            ? null
+                            : () => setState(() => _page = page - 1),
+                        child: const Text('上一页自选任务'),
+                      ),
+                      Text('每页 50 项，共 ${widget.items.length} 项'),
+                      TextButton(
+                        onPressed: (page + 1) * 50 >= widget.items.length
+                            ? null
+                            : () => setState(() => _page = page + 1),
+                        child: const Text('下一页自选任务'),
+                      ),
+                    ],
+                  ),
+                if (hasMore)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: MergeSemantics(
+                      child: Semantics(
+                        expanded: _expanded,
+                        child: TextButton.icon(
+                          key: const Key('flexible-missions-toggle'),
+                          onPressed: () => setState(() {
+                            _expanded = !_expanded;
+                            if (!_expanded) _page = 0;
+                          }),
+                          style: TextButton.styleFrom(
+                            textStyle: theme.textTheme.labelSmall,
+                            minimumSize: const Size(48, 48),
+                          ),
+                          icon: Icon(
+                            _expanded ? Icons.expand_less : Icons.expand_more,
+                            size: AppMetrics.iconSm,
+                          ),
+                          label: Text(
+                            _expanded ? '收起' : '展开全部（${widget.items.length}）',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
-            ),
+            ],
           ),
         );
       },
@@ -187,7 +183,7 @@ class _FlexibleMissionRow extends StatelessWidget {
         // 外层 bottom: 8 只负责行间距，不能替代背景与图标/文字之间的距离。
         child: Padding(
           padding: const EdgeInsets.symmetric(
-            horizontal: AppMetrics.spaceMd,
+            horizontal: AppMetrics.rowHorizontalInset,
             vertical: AppMetrics.spaceSm,
           ),
           child: Row(
@@ -335,56 +331,46 @@ class _TodayNextAction extends StatelessWidget {
       label: semantics,
       hint: '打开任务',
       onTap: onTap,
-      child: Material(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-        child: InkWell(
-          key: const Key('today-next-action'),
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppMetrics.spaceLg,
-              vertical: AppMetrics.spaceMd,
+      child: AppSectionCard.action(
+        key: const Key('today-next-action'),
+        onTap: onTap,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppMetrics.spaceLg,
+          vertical: AppMetrics.spaceMd,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: AppMetrics.strokeFocus,
+              height: AppMetrics.actionMinHeight,
+              decoration: BoxDecoration(
+                color: colors.tertiary,
+                borderRadius: BorderRadius.circular(AppMetrics.radiusXs),
+              ),
             ),
-            child: Row(
-              children: [
-                Container(
-                  width: AppMetrics.strokeFocus,
-                  height: AppMetrics.actionMinHeight,
-                  decoration: BoxDecoration(
-                    color: colors.tertiary,
-                    borderRadius: BorderRadius.circular(AppMetrics.radiusXs),
+            const SizedBox(width: AppMetrics.spaceMd),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '待补材料',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: colors.tertiary),
                   ),
-                ),
-                const SizedBox(width: AppMetrics.spaceMd),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '待补材料',
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodySmall?.copyWith(color: colors.tertiary),
-                      ),
-                      Text(
-                        action.mission.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                    ],
+                  Text(
+                    action.mission.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: colors.onSurfaceVariant,
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+            const SizedBox(width: AppMetrics.spaceSm),
+            Icon(Icons.chevron_right_rounded, color: colors.onSurfaceVariant),
+          ],
         ),
       ),
     );

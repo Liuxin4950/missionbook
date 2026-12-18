@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
+import 'app_common_widgets.dart';
 
 /// 全站展开行：标题只占内缩圆角反馈面，展开内容回到所在卡片的内容边界。
 class AppExpansionTile extends StatefulWidget {
@@ -15,10 +16,7 @@ class AppExpansionTile extends StatefulWidget {
     this.children = const [],
     this.initiallyExpanded = false,
     this.onExpansionChanged,
-    this.headerPadding = const EdgeInsets.symmetric(
-      horizontal: AppMetrics.spaceMd,
-      vertical: AppMetrics.spaceSm,
-    ),
+    this.headerVerticalPadding = AppMetrics.spaceSm,
     this.childrenPadding = const EdgeInsets.fromLTRB(
       AppMetrics.spaceLg,
       AppMetrics.spaceSm,
@@ -37,7 +35,7 @@ class AppExpansionTile extends StatefulWidget {
   final List<Widget> children;
   final bool initiallyExpanded;
   final ValueChanged<bool>? onExpansionChanged;
-  final EdgeInsetsGeometry headerPadding;
+  final double headerVerticalPadding;
   final EdgeInsetsGeometry childrenPadding;
   final bool insetHeader;
   final Color? iconColor;
@@ -92,63 +90,54 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
           padding: EdgeInsets.symmetric(
             horizontal: widget.insetHeader ? AppMetrics.spaceSm : 0,
           ),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-            clipBehavior: Clip.antiAlias,
-            child: Semantics(
-              button: true,
-              expanded: _expanded,
-              child: InkWell(
-                onTap: _toggle,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: AppMetrics.touchTargetMin,
-                  ),
-                  child: Padding(
-                    padding: widget.headerPadding,
-                    child: Row(
+          child: Semantics(
+            expanded: _expanded,
+            child: AppInteractiveSurface(
+              onTap: _toggle,
+              padding: EdgeInsets.symmetric(
+                horizontal: AppMetrics.rowHorizontalInset,
+                vertical: widget.headerVerticalPadding,
+              ),
+              child: Row(
+                children: [
+                  if (widget.leading != null) ...[
+                    widget.leading!,
+                    const SizedBox(width: AppMetrics.spaceMd),
+                  ],
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (widget.leading != null) ...[
-                          widget.leading!,
-                          const SizedBox(width: AppMetrics.spaceMd),
-                        ],
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              DefaultTextStyle.merge(
-                                style: text.titleMedium,
-                                child: widget.title,
-                              ),
-                              if (widget.subtitle != null) ...[
-                                const SizedBox(height: 2),
-                                DefaultTextStyle.merge(
-                                  style: text.bodyMedium,
-                                  child: widget.subtitle!,
-                                ),
-                              ],
-                            ],
-                          ),
+                        DefaultTextStyle.merge(
+                          style: text.titleMedium,
+                          child: widget.title,
                         ),
-                        const SizedBox(width: AppMetrics.spaceSm),
-                        widget.trailing ??
-                            AnimatedRotation(
-                              turns: _expanded ? .5 : 0,
-                              duration: duration,
-                              curve: AppMotion.curve,
-                              child: Icon(
-                                Icons.expand_more,
-                                size: AppMetrics.iconLg,
-                                color:
-                                    widget.iconColor ?? context.appColors.textSecondary,
-                              ),
-                            ),
+                        if (widget.subtitle != null) ...[
+                          const SizedBox(height: 2),
+                          DefaultTextStyle.merge(
+                            style: text.bodyMedium,
+                            child: widget.subtitle!,
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  widget.trailing ??
+                      AnimatedRotation(
+                        turns: _expanded ? .5 : 0,
+                        duration: duration,
+                        curve: AppMotion.curve,
+                        child: Icon(
+                          Icons.expand_more,
+                          size: AppMetrics.iconLg,
+                          color:
+                              widget.iconColor ??
+                              context.appColors.textSecondary,
+                        ),
+                      ),
+                ],
               ),
             ),
           ),

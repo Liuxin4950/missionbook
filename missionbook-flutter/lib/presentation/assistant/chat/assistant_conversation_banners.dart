@@ -236,7 +236,6 @@ class _LocalScheduleCard extends StatelessWidget {
             else
               for (final item in missions)
                 ListTile(
-                  contentPadding: EdgeInsets.zero,
                   title: Text(
                     item.mission.title,
                     style: Theme.of(context).textTheme.titleMedium,

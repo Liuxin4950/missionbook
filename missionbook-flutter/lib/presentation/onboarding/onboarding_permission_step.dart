@@ -498,7 +498,7 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       title: Text(option.title, style: AppTypography.dialogTitle),
       subtitle: Text(option.description, style: AppTypography.metadata),
       contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
+        horizontal: AppMetrics.rowHorizontalInset,
         vertical: AppMetrics.spaceSm,
       ),
     );
@@ -628,9 +628,6 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
     final skipped = _skipped.contains(kind);
     final ready = _snapshot?.isReady(kind) == true;
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
-      ),
       leading: Icon(
         !ready
             ? Icons.remove_circle_outline_rounded

@@ -9,8 +9,13 @@ import '../../../application/goals/goal_service.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
-import '../../widgets/app_chrome.dart';
 import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_help_label.dart';
+import 'assistant_permission_setting_tile.dart';
+
+const _authorizationHelp =
+    '自动排期需要选择「自主管理」、开启完全权限并持有有效授权。'
+    '授权只允许在指定范围内调整未开始的自选任务，不会新建、取消任务或修改固定时间安排。';
 
 /// Planning behavior is user-facing policy, separate from tool permission mode.
 class AssistantPlanningSettings extends StatefulWidget {
@@ -95,136 +100,114 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
     builder: (context, _) {
       final strategy = widget.controller.planningStrategy;
       final authorization = widget.controller.planningAuthorization;
+      final now = DateTime.now();
+      final authorizationActive = authorization?.isActiveAt(now) ?? false;
+      final activeExpiry = authorizationActive
+          ? authorization?.expiresAt?.toLocal()
+          : null;
       final canManage = !_saving && !widget.controller.isBusy;
-      return AppSectionCard(
-        padding: const EdgeInsets.all(AppMetrics.spaceMd),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('规划策略', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: AppMetrics.spaceXs),
-            for (final option in AssistantPlanningStrategy.values)
-              AppInteractiveSurface(
-                key: Key('planning-strategy-${option.name}'),
-                semanticsLabel: '${option.label}，${option.description}',
-                selected: strategy == option,
-                enabled: canManage,
-                onTap: canManage
-                    ? () => unawaited(_saveStrategy(option))
-                    : null,
-                child: Row(
-                  children: [
-                    Icon(
-                      strategy == option
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_off,
-                      size: AppMetrics.iconMd,
-                      color: strategy == option
-                          ? context.appColors.primary
-                          : context.appColors.textSecondary,
-                    ),
-                    const SizedBox(width: AppMetrics.spaceSm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(option.label),
-                          Text(
-                            option.description,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: context.appColors.textSecondary,
-                                ),
-                          ),
-                        ],
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AssistantPermissionSettingTile(
+            icon: Icons.rule_rounded,
+            title: '规划策略',
+            summary: strategy.label,
+            help: [
+              for (final option in AssistantPlanningStrategy.values)
+                '${option.label} · ${option.description}',
+            ].join('\n'),
+            children: [
+              for (final option in AssistantPlanningStrategy.values)
+                AppInteractiveSurface(
+                  key: Key('planning-strategy-${option.name}'),
+                  selected: strategy == option,
+                  enabled: canManage,
+                  onTap: canManage
+                      ? () => unawaited(_saveStrategy(option))
+                      : null,
+                  child: Row(
+                    children: [
+                      Icon(
+                        strategy == option
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_off,
+                        size: AppMetrics.iconMd,
+                        color: strategy == option
+                            ? context.appColors.primary
+                            : context.appColors.textSecondary,
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            const Divider(height: AppMetrics.spaceLg),
-            Text('自主调整授权', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: AppMetrics.spaceXs),
-            Text(
-              _authorizationSummary(authorization),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: context.appColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: AppMetrics.spaceSm),
-            Wrap(
-              spacing: AppMetrics.spaceSm,
-              runSpacing: AppMetrics.spaceXs,
-              children: [
-                OutlinedButton(
-                  key: const Key('planning-authorization-edit'),
-                  onPressed: canManage ? _editAuthorization : null,
-                  child: Text(authorization == null ? '设置授权' : '查看或修改授权'),
-                ),
-                if (authorization != null && !authorization.revoked)
-                  TextButton(
-                    key: const Key('planning-authorization-revoke'),
-                    onPressed: canManage ? _revokeAuthorization : null,
-                    child: const Text('立即撤回'),
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      Expanded(child: Text(option.label)),
+                    ],
                   ),
-              ],
-            ),
-            if (strategy == AssistantPlanningStrategy.autonomous &&
-                widget.controller.permissionMode !=
-                    AssistantPermissionMode.full)
-              Padding(
-                padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
-                child: Text(
-                  '还需在“操作权限”中启用完全权限，且授权仍在有效期内，才会自动重排。',
+                ),
+            ],
+          ),
+          const SizedBox(height: AppMetrics.spaceMd),
+          AssistantPermissionSettingTile(
+            icon: Icons.event_available_outlined,
+            title: '排期授权',
+            summary: _authorizationSummary(authorization, authorizationActive),
+            help: _authorizationHelp,
+            children: [
+              if (activeExpiry != null) ...[
+                Text(
+                  '有效至 ${MaterialLocalizations.of(context).formatCompactDate(activeExpiry)}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: context.appColors.textSecondary,
                   ),
                 ),
-              ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
-                child: Text(
-                  _error!,
-                  key: const Key('planning-settings-error'),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appColors.error,
+                const SizedBox(height: AppMetrics.spaceSm),
+              ],
+              Wrap(
+                spacing: AppMetrics.spaceSm,
+                runSpacing: AppMetrics.spaceXs,
+                children: [
+                  OutlinedButton(
+                    key: const Key('planning-authorization-edit'),
+                    onPressed: canManage ? _editAuthorization : null,
+                    child: Text(authorization == null ? '设置授权' : '管理授权'),
                   ),
-                ),
+                  if (authorization != null && !authorization.revoked)
+                    TextButton(
+                      key: const Key('planning-authorization-revoke'),
+                      onPressed: canManage ? _revokeAuthorization : null,
+                      child: const Text('立即撤回'),
+                    ),
+                ],
               ),
-            if (_saving)
-              const Padding(
-                padding: EdgeInsets.only(top: AppMetrics.spaceSm),
-                child: LinearProgressIndicator(minHeight: 2),
+            ],
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+              child: Text(
+                _error!,
+                key: const Key('planning-settings-error'),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
               ),
-          ],
-        ),
+            ),
+          if (_saving)
+            const Padding(
+              padding: EdgeInsets.only(top: AppMetrics.spaceSm),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+        ],
       );
     },
   );
 
-  String _authorizationSummary(AssistantPlanningAuthorization? value) {
-    if (value == null) return '未授权。默认由你确认排期提案。';
-    final expiry = value.expiresAt;
-    final scope = value.goalId == null ? '所有目标与独立任务' : '指定目标';
-    final load = value.dailyNewLoadLimitMinutes == null
-        ? '未设置每日上限'
-        : '每日最多安排 ${value.dailyNewLoadLimitMinutes} 分钟';
-    final windows = value.forbiddenWindows.isEmpty
-        ? '无禁止时段'
-        : '禁止时段 ${value.forbiddenWindows.join('、')}';
-    final state = value.revoked
-        ? '已撤回'
-        : !value.confirmed
-        ? '等待确认'
-        : expiry != null && !expiry.isAfter(DateTime.now())
-        ? '已过期'
-        : '已确认';
-    final expiryText = expiry == null
-        ? '无到期日'
-        : '有效至 ${expiry.toLocal().year}-${expiry.toLocal().month.toString().padLeft(2, '0')}-${expiry.toLocal().day.toString().padLeft(2, '0')}';
-    return '$state · $scope · $load · $windows · $expiryText。'
-        '仅允许调整未开始的自选任务，不会取消或新建任务。';
+  String _authorizationSummary(
+    AssistantPlanningAuthorization? value,
+    bool active,
+  ) {
+    if (value == null) return '未授权';
+    if (value.revoked) return '已撤回';
+    if (value.pending) return '待确认';
+    return active ? '已授权' : '已过期';
   }
 }
 
@@ -336,7 +319,7 @@ class _PlanningAuthorizationDialogState
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('自主调整授权'),
+    title: const AppHelpLabel(label: '排期授权', message: _authorizationHelp),
     content: SizedBox(
       width: 420,
       child: FutureBuilder<void>(
@@ -346,8 +329,6 @@ class _PlanningAuthorizationDialogState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('确认后，助手可在授权范围内重排未开始的自选任务。它不会新建、取消任务或修改固定时间安排。'),
-              const SizedBox(height: AppMetrics.spaceMd),
               DropdownButtonFormField<String?>(
                 key: const Key('planning-authorization-scope'),
                 initialValue: _goalId,
@@ -370,19 +351,15 @@ class _PlanningAuthorizationDialogState
                 key: const Key('planning-authorization-load'),
                 controller: _loadLimit,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: '每日最多安排分钟数',
-                  helperText: '将重排到同一天的任务时长计入上限。',
-                ),
+                decoration: const InputDecoration(labelText: '每日排期上限（分钟）'),
               ),
               const SizedBox(height: AppMetrics.spaceSm),
               TextField(
                 key: const Key('planning-authorization-windows'),
                 controller: _forbiddenWindows,
                 decoration: const InputDecoration(
-                  labelText: '禁止自动处理时段',
-                  hintText: '例如 22:00-07:00',
-                  helperText: '可填多个时段，用逗号分隔。',
+                  labelText: '禁止排期时段',
+                  hintText: '例如 12:00-13:00, 22:00-07:00',
                 ),
               ),
               const SizedBox(height: AppMetrics.spaceSm),

@@ -307,7 +307,6 @@ class _BusinessSheetState extends State<_BusinessSheet> {
                 if (op.quote case final quote?)
                   CheckboxListTile(
                     value: verified,
-                    contentPadding: EdgeInsets.zero,
                     title: const Text('我确认这是我的原话，且内容属实'),
                     subtitle: Text(quote),
                     onChanged: (v) => setState(() => verified = v == true),
@@ -315,7 +314,6 @@ class _BusinessSheetState extends State<_BusinessSheet> {
                 if (op.irreversible)
                   CheckboxListTile(
                     value: delete,
-                    contentPadding: EdgeInsets.zero,
                     title: const Text('我已核对范围，确认永久删除且无法恢复'),
                     onChanged: (v) => setState(() => delete = v == true),
                   ),

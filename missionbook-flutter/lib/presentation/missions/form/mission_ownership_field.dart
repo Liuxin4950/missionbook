@@ -373,7 +373,7 @@ class _OwnershipPickerState extends State<_OwnershipPicker> {
                                     : 'ownership-node-${option.value.goalNodeId}',
                               ),
                               contentPadding: const EdgeInsets.symmetric(
-                                horizontal: AppMetrics.spaceXl,
+                                horizontal: AppMetrics.rowHorizontalInset,
                                 vertical: AppMetrics.spaceXs,
                               ),
                               leading: Icon(
@@ -408,7 +408,7 @@ class _OwnershipPickerState extends State<_OwnershipPicker> {
   Widget _independent(BuildContext context) => ListTile(
     key: const Key('ownership-independent'),
     contentPadding: const EdgeInsets.symmetric(
-      horizontal: AppMetrics.spaceXl,
+      horizontal: AppMetrics.rowHorizontalInset,
       vertical: AppMetrics.spaceXs,
     ),
     leading: Icon(Icons.task_alt, color: context.appColors.primary),

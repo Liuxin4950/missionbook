@@ -21,6 +21,9 @@ abstract final class AppMetrics {
   static const spaceXs = 4.0;
   static const spaceSm = 8.0;
   static const spaceMd = 12.0;
+
+  /// 交互行的背景边缘到文字、图标之间的水平留白。
+  static const rowHorizontalInset = spaceMd;
   static const spaceLg = 16.0;
   static const spaceXl = 20.0;
   static const spaceXxl = 24.0;

@@ -286,62 +286,56 @@ class _DailyRecordsStripState extends State<DailyRecordsStrip> {
                   ],
                 ),
                 for (final r in items.take(3))
-                  InkWell(
-                    borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                  AppInteractiveSurface(
                     onTap: () => openDetailPane<void>(
                       context,
                       label: '记录详情',
                       builder: (_) => RecordDetail(id: r.id),
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: AppMetrics.spaceSm,
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (r.type == ContentType.image) ...[
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(
-                                AppMetrics.radiusSm,
-                              ),
-                              child: _RecordImage(
-                                service: scope.service,
-                                storageKey: r.attachmentStorageKey!,
-                                name: r.attachmentFileName ?? '记录图片',
-                                width: 80,
-                                height: 64,
-                                compact: true,
-                              ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (r.type == ContentType.image) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              AppMetrics.radiusSm,
                             ),
-                            const SizedBox(width: AppMetrics.spaceMd),
-                          ],
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  r.content?.trim().isNotEmpty == true
-                                      ? r.content!
-                                      : (r.attachmentFileName ?? '记录'),
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodyLarge,
-                                ),
-                                const SizedBox(height: AppMetrics.spaceXs),
-                                Text(
-                                  '${r.occurredAt.toLocal().hour.toString().padLeft(2, '0')}:${r.occurredAt.toLocal().minute.toString().padLeft(2, '0')}',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
+                            child: _RecordImage(
+                              service: scope.service,
+                              storageKey: r.attachmentStorageKey!,
+                              name: r.attachmentFileName ?? '记录图片',
+                              width: 80,
+                              height: 64,
+                              compact: true,
                             ),
                           ),
-                          const Icon(
-                            Icons.chevron_right_rounded,
-                            size: AppMetrics.iconSm,
-                          ),
+                          const SizedBox(width: AppMetrics.spaceMd),
                         ],
-                      ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                r.content?.trim().isNotEmpty == true
+                                    ? r.content!
+                                    : (r.attachmentFileName ?? '记录'),
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodyLarge,
+                              ),
+                              const SizedBox(height: AppMetrics.spaceXs),
+                              Text(
+                                '${r.occurredAt.toLocal().hour.toString().padLeft(2, '0')}:${r.occurredAt.toLocal().minute.toString().padLeft(2, '0')}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: AppMetrics.iconSm,
+                        ),
+                      ],
                     ),
                   ),
               ],

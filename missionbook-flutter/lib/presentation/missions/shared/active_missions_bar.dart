@@ -166,9 +166,9 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
                   detail.mission.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 MissionLiveStatus(
                   detail: detail,
@@ -212,21 +212,23 @@ class _ActiveMissionsBarState extends State<ActiveMissionsBar>
           heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: AppLayout.maxPageWidth),
-            child: AppSectionCard(
-              padding: EdgeInsets.zero,
-              child: InkWell(
-                key: const Key('active-mission'),
-                onTap: () => _open(detail),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppMetrics.spaceLg + AppMetrics.spaceMd,
-                    AppMetrics.spaceLg,
-                    AppMetrics.spaceLg,
-                    AppMetrics.spaceLg,
-                  ),
-                  child: row,
+            child: AppSectionCard.action(
+              key: const Key('active-mission'),
+              onTap: () => _open(detail),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
+                side: BorderSide(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                  width: AppMetrics.strokeThin,
                 ),
               ),
+              padding: const EdgeInsets.fromLTRB(
+                AppMetrics.spaceLg + AppMetrics.spaceMd,
+                AppMetrics.spaceLg,
+                AppMetrics.spaceLg,
+                AppMetrics.spaceLg,
+              ),
+              child: row,
             ),
           ),
         ),

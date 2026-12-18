@@ -11,6 +11,7 @@ import 'assistant_schedule_card.dart';
 import 'assistant_outline_editor.dart';
 import '../../../application/assistant/assistant_goal_outline.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_expansion.dart';
 
 part 'assistant_operation_result.dart';
@@ -70,40 +71,38 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       if (operation.status == AssistantOperationStatus.waitingConfirmation) {
         return Padding(
           padding: const EdgeInsets.only(bottom: AppMetrics.spaceLg),
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(AppMetrics.spaceLg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _Header(operation: operation),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  const Text('询问权限下，查询应用数据也需要你确认。查询结果会提供给当前模型。'),
-                  if (operation.input.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: AppMetrics.spaceSm,
-                      ),
-                      child: Text(jsonEncode(operation.input)),
+          child: AppSectionCard(
+            padding: const EdgeInsets.all(AppMetrics.spaceLg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Header(operation: operation),
+                const SizedBox(height: AppMetrics.spaceSm),
+                const Text('询问权限下，查询应用数据也需要你确认。查询结果会提供给当前模型。'),
+                if (operation.input.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppMetrics.spaceSm,
                     ),
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: AppMetrics.spaceSm,
-                    children: [
-                      TextButton(
-                        onPressed: () =>
-                            widget.controller.cancelProposal(operation.callId),
-                        child: const Text('取消'),
-                      ),
-                      FilledButton(
-                        onPressed: () =>
-                            widget.controller.confirmProposal(operation.callId),
-                        child: const Text('允许查询'),
-                      ),
-                    ],
+                    child: Text(jsonEncode(operation.input)),
                   ),
-                ],
-              ),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: AppMetrics.spaceSm,
+                  children: [
+                    TextButton(
+                      onPressed: () =>
+                          widget.controller.cancelProposal(operation.callId),
+                      child: const Text('取消'),
+                    ),
+                    FilledButton(
+                      onPressed: () =>
+                          widget.controller.confirmProposal(operation.callId),
+                      child: const Text('允许查询'),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         );
@@ -121,8 +120,7 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: AppMetrics.spaceLg),
-      child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: AppSectionCard(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
           side: BorderSide(
@@ -131,92 +129,87 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
                 : context.appColors.primary.withValues(alpha: .45),
           ),
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(AppMetrics.spaceLg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _Header(operation: operation),
-              const SizedBox(height: AppMetrics.spaceMd),
-              if (_editing &&
-                  operation.status ==
-                      AssistantOperationStatus.waitingConfirmation)
-                AssistantProposalEditor(
-                  operation: operation,
-                  onSave: (input) {
-                    final error = widget.controller.updateProposal(
-                      operation.callId,
-                      input,
-                    );
-                    if (error == null && mounted) {
-                      setState(() => _editing = false);
-                    }
-                    return error;
-                  },
-                  onCancel: () => setState(() => _editing = false),
-                )
-              else ...[
-                if (const [
-                  AssistantOperationStatus.succeeded,
-                  AssistantOperationStatus.failed,
-                  AssistantOperationStatus.cancelled,
-                ].contains(operation.status))
-                  AppExpansionTile(
-                    insetHeader: false,
-                    headerPadding: const EdgeInsets.symmetric(
-                      vertical: AppMetrics.spaceXs,
-                    ),
-                    childrenPadding: EdgeInsets.zero,
-                    title: Text(
-                      operation.missionBefore?.mission.title ??
-                          operation.targetTitle ??
-                          '操作详情',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    children: _summaryRows(operation),
-                  )
-                else
-                  ..._summaryRows(operation),
-                ..._historySummary(operation, skippedCount),
-                if (operation.status ==
+        padding: const EdgeInsets.all(AppMetrics.spaceLg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Header(operation: operation),
+            const SizedBox(height: AppMetrics.spaceMd),
+            if (_editing &&
+                operation.status ==
                     AssistantOperationStatus.waitingConfirmation)
-                  _WaitingActions(
-                    onEdit: () => setState(() => _editing = true),
-                    onCancel: () =>
-                        widget.controller.cancelProposal(operation.callId),
-                    onConfirm: () {
-                      final error = widget.controller.confirmProposal(
-                        operation.callId,
-                      );
-                      if (error != null && mounted) {
-                        ScaffoldMessenger.of(
-                          context,
-                        ).showSnackBar(SnackBar(content: Text(error)));
-                      }
-                    },
+              AssistantProposalEditor(
+                operation: operation,
+                onSave: (input) {
+                  final error = widget.controller.updateProposal(
+                    operation.callId,
+                    input,
+                  );
+                  if (error == null && mounted) {
+                    setState(() => _editing = false);
+                  }
+                  return error;
+                },
+                onCancel: () => setState(() => _editing = false),
+              )
+            else ...[
+              if (const [
+                AssistantOperationStatus.succeeded,
+                AssistantOperationStatus.failed,
+                AssistantOperationStatus.cancelled,
+              ].contains(operation.status))
+                AppExpansionTile(
+                  insetHeader: false,
+                  headerVerticalPadding: AppMetrics.spaceXs,
+                  childrenPadding: EdgeInsets.zero,
+                  title: Text(
+                    operation.missionBefore?.mission.title ??
+                        operation.targetTitle ??
+                        '操作详情',
+                    style: Theme.of(context).textTheme.bodyMedium,
                   ),
-              ],
-              if (operation.status == AssistantOperationStatus.unknown)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
-                  child: FilledButton.icon(
-                    onPressed: () => widget.controller.resolveUnknownOutcome(
+                  children: _summaryRows(operation),
+                )
+              else
+                ..._summaryRows(operation),
+              ..._historySummary(operation, skippedCount),
+              if (operation.status ==
+                  AssistantOperationStatus.waitingConfirmation)
+                _WaitingActions(
+                  onEdit: () => setState(() => _editing = true),
+                  onCancel: () =>
+                      widget.controller.cancelProposal(operation.callId),
+                  onConfirm: () {
+                    final error = widget.controller.confirmProposal(
                       operation.callId,
-                    ),
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: const Text('按真实记录核对结果'),
-                  ),
-                ),
-              if (operation.output != null &&
-                  operation.status !=
-                      AssistantOperationStatus.waitingConfirmation)
-                _ResultDetails(
-                  decoded: _receipt,
-                  operation: operation,
-                  onOpenReference: widget.onOpenReference,
+                    );
+                    if (error != null && mounted) {
+                      ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text(error)));
+                    }
+                  },
                 ),
             ],
-          ),
+            if (operation.status == AssistantOperationStatus.unknown)
+              Padding(
+                padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
+                child: FilledButton.icon(
+                  onPressed: () =>
+                      widget.controller.resolveUnknownOutcome(operation.callId),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('按真实记录核对结果'),
+                ),
+              ),
+            if (operation.output != null &&
+                operation.status !=
+                    AssistantOperationStatus.waitingConfirmation)
+              _ResultDetails(
+                decoded: _receipt,
+                operation: operation,
+                onOpenReference: widget.onOpenReference,
+              ),
+          ],
         ),
       ),
     );
@@ -224,20 +217,17 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
 
   Widget _settledCard(AssistantOperation operation, int skippedCount) {
     final succeeded = operation.status == AssistantOperationStatus.succeeded;
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
+    return AppSectionCard(
+      padding: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         side: BorderSide(color: context.appColors.hairline),
       ),
-      clipBehavior: Clip.antiAlias,
       child: AppExpansionTile(
         key: PageStorageKey('operation-result-${operation.callId}'),
         initiallyExpanded: widget.initiallyExpanded,
         insetHeader: false,
-        headerPadding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-        ),
+        headerVerticalPadding: 0,
         childrenPadding: const EdgeInsets.fromLTRB(
           AppMetrics.spaceMd,
           0,
@@ -304,9 +294,7 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       if (operation.historyMissions.isNotEmpty)
         AppExpansionTile(
           insetHeader: false,
-          headerPadding: const EdgeInsets.symmetric(
-            vertical: AppMetrics.spaceXs,
-          ),
+          headerVerticalPadding: AppMetrics.spaceXs,
           childrenPadding: const EdgeInsets.only(top: AppMetrics.spaceSm),
           title: const Text('查看本批任务'),
           children: [_historyList(operation.historyMissions)],

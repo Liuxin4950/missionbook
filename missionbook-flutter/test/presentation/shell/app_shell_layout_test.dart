@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +69,7 @@ void main() {
     required double width,
     double height = 844,
     MotionSettings? motion,
+    DateTime Function() clock = DateTime.now,
   }) async {
     tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1;
@@ -89,11 +89,58 @@ void main() {
           goalService: goals,
           backupService: TestBackup(),
           device: TestAppDevice(),
+          clock: clock,
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('日期日程在窄桌面保留可用侧栏，返回时恢复行动概览', (tester) async {
+    await open(tester, width: 768, clock: () => DateTime.utc(2026, 10, 23, 6));
+    await tester.tap(navItem('我的'));
+    await tester.pumpAndSettle();
+    final day = find.byKey(const ValueKey('profile-activity-day-22'));
+    final sideRail = navItem('历史').hitTestable();
+
+    await tester.ensureVisible(day);
+    await tester.tap(day);
+    await tester.pumpAndSettle();
+    expect(find.text('当日日程'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('today-content-2026-10-22')),
+      findsOneWidget,
+    );
+    expect(sideRail, findsOneWidget);
+
+    tester.view.physicalSize = const Size(1280, 844);
+    await tester.pumpAndSettle();
+    expect(day.hitTestable(), findsOneWidget);
+    expect(find.text('当日日程'), findsOneWidget);
+    expect(sideRail, findsOneWidget);
+
+    tester.view.physicalSize = const Size(768, 844);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(day.hitTestable(), findsOneWidget);
+
+    await tester.tap(day);
+    await tester.pumpAndSettle();
+    await tester.tap(sideRail);
+    await tester.pumpAndSettle();
+    expect(find.text('当日日程'), findsNothing);
+    await tester.tap(navItem('我的'));
+    await tester.pumpAndSettle();
+    expect(day.hitTestable(), findsOneWidget);
+
+    await tester.tap(day);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(day.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final width in [390.0, 768.0, 1280.0]) {
     testWidgets('导航选中底色移动并在减少动效时立即到位 $width', (tester) async {
@@ -406,33 +453,14 @@ void main() {
     expect(goalSurface.shape, const CircleBorder());
     expect(goalSurface.showHoverWhenSelected, isFalse);
 
-    Material materialOf(String label) => tester.widget<Material>(
-      find
-          .descendant(of: navItem(label), matching: find.byType(Material))
-          .first,
+    InkWell inkOf(String label) => tester.widget<InkWell>(
+      find.descendant(of: navItem(label), matching: find.byType(InkWell)).first,
     );
 
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
-
-    // 悬停已选中的“今天”时，不叠加 surfaceMuted 底色，仅保留底层圆形选中指示。
-    await mouse.moveTo(tester.getCenter(navItem('今天')));
-    await tester.pumpAndSettle();
-    expect(materialOf('今天').color, Colors.transparent);
-    expect(
-      materialOf('今天').shape,
-      const CircleBorder(side: BorderSide(color: Colors.transparent)),
-    );
-
-    // 悬停未选中的“目标”时，显示圆形 surfaceMuted 底色。
-    await mouse.moveTo(tester.getCenter(navItem('目标')));
-    await tester.pumpAndSettle();
-    expect(materialOf('目标').color, AppColors.light.surfaceMuted);
-    expect(
-      materialOf('目标').shape,
-      const CircleBorder(side: BorderSide(color: Colors.transparent)),
-    );
+    expect(inkOf('今天').hoverColor, Colors.transparent);
+    expect(inkOf('目标').hoverColor, isNull); // 继承全局悬停色
+    expect(inkOf('今天').customBorder, const CircleBorder());
+    expect(inkOf('目标').customBorder, const CircleBorder());
 
     // 验证浅色与深色 TooltipTheme 对齐 inverseSurface / onInverseSurface。
     final lightBox = AppTheme.light.tooltipTheme.decoration! as BoxDecoration;

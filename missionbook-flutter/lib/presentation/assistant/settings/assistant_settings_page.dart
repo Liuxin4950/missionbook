@@ -22,6 +22,7 @@ import 'assistant_settings_form.dart';
 import 'assistant_supervision_page.dart';
 import 'assistant_speech_settings_page.dart';
 import 'assistant_planning_settings.dart';
+import 'assistant_permission_setting_tile.dart';
 import '../../../application/settings/device_settings_ports.dart';
 import '../../assistant/settings/development_mode_settings_page.dart';
 import '../../../application/assistant/development_mode_controller.dart';
@@ -440,14 +441,10 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AppSectionHeader('权限与设备', subtle: true),
+                  const AppSectionHeader('权限', subtle: true),
                   const SizedBox(height: AppMetrics.spaceSm),
                   _buildPermissionSection(),
                   const SizedBox(height: AppMetrics.spaceMd),
-                  _buildPermissionEffect(),
-                  const SizedBox(height: AppMetrics.spaceLg),
-                  const AppSectionHeader('规划与授权', subtle: true),
-                  const SizedBox(height: AppMetrics.spaceSm),
                   AssistantPlanningSettings(
                     controller: _controller,
                     goals: scope?.goals,
@@ -475,6 +472,8 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                   ],
                   if (_overlaySupported) ...[
                     const SizedBox(height: AppMetrics.spaceLg),
+                    const AppSectionHeader('设备', subtle: true),
+                    const SizedBox(height: AppMetrics.spaceSm),
                     AppSectionCard(
                       padding: EdgeInsets.zero,
                       child: AppSettingsRow(
@@ -590,10 +589,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     child: AppExpansionTile(
       key: const Key('assistant-persona-section'),
       insetHeader: false,
-      headerPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
-        vertical: AppMetrics.spaceMd,
-      ),
+      headerVerticalPadding: AppMetrics.spaceMd,
       leading: AssistantPersonaAvatar(
         avatar: _avatar,
         customAvatarBase64: _customAvatarBase64,
@@ -791,116 +787,43 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     }
   }
 
-  Widget _buildPermissionSection() => AppSectionCard(
-    padding: EdgeInsets.zero,
-    child: AppExpansionTile(
-      key: const Key('assistant-permission-section'),
-      insetHeader: false,
-      headerPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceLg,
-        vertical: AppMetrics.spaceSm,
-      ),
-      leading: Icon(
-        Icons.shield_outlined,
-        size: AppMetrics.iconMd,
-        color: context.appColors.textSecondary,
-      ),
-      title: Text('操作权限', style: Theme.of(context).textTheme.titleSmall),
-      subtitle: Text(
-        _permission.label,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: context.appColors.textSecondary,
+  Widget _buildPermissionSection() => AssistantPermissionSettingTile(
+    key: const Key('assistant-permission-section'),
+    icon: Icons.shield_outlined,
+    title: '操作权限',
+    summary: _permission.label,
+    help: [
+      for (final mode in AssistantPermissionMode.values)
+        '${mode.label} · ${mode.description}',
+      '规划提案始终由你核对后保存。',
+    ].join('\n'),
+    children: [
+      for (final mode in AssistantPermissionMode.values)
+        AppInteractiveSurface(
+          key: Key('assistant-permission-${mode.name}'),
+          selected: _permission == mode,
+          enabled: !_saving && !_controller.isBusy,
+          onTap: _saving || _controller.isBusy
+              ? null
+              : () => setState(() => _permission = mode),
+          child: Row(
+            children: [
+              Icon(
+                _permission == mode
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_off,
+                size: AppMetrics.iconMd,
+                color: _permission == mode
+                    ? context.appColors.primary
+                    : context.appColors.textSecondary,
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(child: Text(mode.label)),
+            ],
+          ),
         ),
-      ),
-      childrenPadding: const EdgeInsets.fromLTRB(
-        AppMetrics.spaceLg,
-        AppMetrics.spaceSm,
-        AppMetrics.spaceLg,
-        AppMetrics.spaceLg,
-      ),
-      children: [
-        for (final mode in AssistantPermissionMode.values)
-          AppInteractiveSurface(
-            key: Key('assistant-permission-${mode.name}'),
-            semanticsLabel: mode.label,
-            selected: _permission == mode,
-            enabled: !_saving && !_controller.isBusy,
-            onTap: _saving || _controller.isBusy
-                ? null
-                : () => setState(() => _permission = mode),
-            child: Row(
-              children: [
-                Icon(
-                  _permission == mode
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_off,
-                  size: AppMetrics.iconMd,
-                  color: _permission == mode
-                      ? context.appColors.primary
-                      : context.appColors.textSecondary,
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        mode.label,
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: AppMetrics.spaceXs),
-                      Text(
-                        mode.description,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: context.appColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    ),
+    ],
   );
-
-  /// 汇总当前权限、规划策略与授权的实际效果，避免用户误以为高权限会跳过计划审查。
-  Widget _buildPermissionEffect() {
-    final strategy = _controller.planningStrategy;
-    final authorization = _controller.planningAuthorization;
-    final authorizationText = authorization == null
-        ? '未配置规划授权'
-        : authorization.revoked
-        ? '规划授权已撤销'
-        : authorization.confirmed
-        ? '规划授权已生效'
-        : '规划授权待确认';
-    final secondary = Theme.of(context).textTheme.bodySmall?.copyWith(
-      color: context.appColors.textSecondary,
-    );
-    return AppSectionCard(
-      key: const Key('assistant-permission-effect'),
-      padding: const EdgeInsets.all(AppMetrics.spaceLg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('当前权限效果', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: AppMetrics.spaceSm),
-          Text(
-            '操作权限：${_controller.permissionMode.label} · '
-            '规划策略：${strategy.label} · $authorizationText',
-            style: secondary,
-          ),
-          const SizedBox(height: AppMetrics.spaceXs),
-          Text(
-            '规划提案（PLAN）始终需要核对后保存；即使权限为“完全”，也不会跳过计划提案审查。',
-            style: secondary,
-          ),
-        ],
-      ),
-    );
-  }
 
   Future<void> _save(AssistantPersona? persona) async {
     FocusScope.of(context).unfocus();

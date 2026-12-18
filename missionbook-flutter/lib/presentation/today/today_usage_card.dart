@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/app_chrome.dart';
 import '../../application/usage/app_usage_service.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
@@ -68,57 +69,53 @@ class _TodayUsageCardState extends State<TodayUsageCard>
     return LayoutBuilder(
       builder: (context, box) {
         final inset = todaySectionInset(box.maxWidth);
-        return Material(
+        return AppSectionCard(
           key: const Key('today-usage-card'),
-          color: theme.colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              inset,
-              AppMetrics.spaceMd,
-              inset,
-              AppMetrics.spaceMd,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          '屏幕使用 · ${widget.date.month}月${widget.date.day}日',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelLarge,
+          padding: EdgeInsets.fromLTRB(
+            inset,
+            AppMetrics.spaceMd,
+            inset,
+            AppMetrics.spaceMd,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        '屏幕使用 · ${widget.date.month}月${widget.date.day}日',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge,
+                      ),
+                    ),
+                  ),
+                  if (widget.onOpen != null)
+                    AppInteractiveSurface(
+                      key: const Key('today-usage-open'),
+                      onTap: widget.onOpen!,
+                      minHeight: 32,
+                      child: Text(
+                        '详情',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.primary,
                         ),
                       ),
                     ),
-                    if (widget.onOpen != null)
-                      AppInteractiveSurface(
-                        key: const Key('today-usage-open'),
-                        onTap: widget.onOpen!,
-                        minHeight: 32,
-                        child: Text(
-                          '详情',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
-                      ),
-                  ],
+                ],
+              ),
+              const SizedBox(height: AppMetrics.spaceSm),
+              FutureBuilder(
+                future: _usage,
+                builder: (context, snapshot) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: _body(context, snapshot),
                 ),
-                const SizedBox(height: AppMetrics.spaceSm),
-                FutureBuilder(
-                  future: _usage,
-                  builder: (context, snapshot) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: _body(context, snapshot),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         );
       },

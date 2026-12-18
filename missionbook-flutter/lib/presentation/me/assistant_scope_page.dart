@@ -117,9 +117,6 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
           for (final mode in AssistantScopeMode.values)
             ListTile(
               key: Key('assistant-scope-mode-${mode.name}'),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceSm,
-              ),
               leading: Icon(
                 _mode == mode
                     ? Icons.radio_button_checked
@@ -168,9 +165,6 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
     final name = from ? 'from' : 'to';
     return ListTile(
       key: Key('assistant-scope-$name'),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceSm,
-      ),
       title: Text(from ? '起始时间' : '截止时间'),
       subtitle: Text(value == null ? '不设限' : calendarDate(value.toLocal())),
       trailing: value == null
@@ -202,9 +196,6 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
         CheckboxListTile(
           key: Key(
             'assistant-scope-folder-${name.isEmpty ? 'ungrouped' : name}',
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: AppMetrics.spaceSm,
           ),
           title: Text(name.isEmpty ? '未分组' : name),
           value: _folders.contains(name),
@@ -240,9 +231,6 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
       for (final conversation in matches)
         CheckboxListTile(
           key: Key('assistant-scope-session-${conversation.id}'),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: AppMetrics.spaceSm,
-          ),
           title: Text(
             conversation.title.isEmpty ? '未命名会话' : conversation.title,
           ),

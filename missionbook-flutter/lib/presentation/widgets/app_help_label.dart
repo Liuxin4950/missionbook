@@ -1,0 +1,62 @@
+import 'package:flutter/material.dart';
+
+import '../../core/theme/app_tokens.dart';
+import '../../core/theme/colors.dart';
+
+/// A label with contextual help that also works on touch and with a keyboard.
+class AppHelpLabel extends StatefulWidget {
+  const AppHelpLabel({
+    super.key,
+    required this.label,
+    required this.message,
+    this.style,
+  });
+
+  final String label;
+  final String message;
+  final TextStyle? style;
+
+  @override
+  State<AppHelpLabel> createState() => _AppHelpLabelState();
+}
+
+class _AppHelpLabelState extends State<AppHelpLabel> {
+  final _tooltip = GlobalKey<TooltipState>();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: Text(widget.label, style: widget.style)),
+        Tooltip(
+          key: _tooltip,
+          message: widget.message,
+          textAlign: TextAlign.start,
+          textStyle: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: colors.textPrimary),
+          decoration: BoxDecoration(
+            color: colors.card,
+            border: Border.all(color: colors.hairline),
+            borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+            boxShadow: [BoxShadow(color: colors.shadow, blurRadius: 8)],
+          ),
+          padding: const EdgeInsets.all(AppMetrics.spaceMd),
+          triggerMode: TooltipTriggerMode.longPress,
+          constraints: const BoxConstraints(maxWidth: 320),
+          margin: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
+          showDuration: const Duration(seconds: 10),
+          child: IconButton(
+            key: ValueKey('help-${widget.label}'),
+            icon: const Icon(Icons.help_outline_rounded),
+            iconSize: AppMetrics.iconSm,
+            color: colors.textSecondary,
+            onPressed: () => _tooltip.currentState?.ensureTooltipVisible(),
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -84,7 +84,6 @@ class _MissionWeekTimetableState
       now: widget.clock(),
     );
     return ListTile(
-      contentPadding: EdgeInsets.zero,
       title: Text(detail.mission.title),
       subtitle: _daySubtitle(
         context,

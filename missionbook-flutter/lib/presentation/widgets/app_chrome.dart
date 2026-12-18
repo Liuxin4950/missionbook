@@ -96,7 +96,8 @@ class AppSectionHeader extends StatelessWidget {
   }
 }
 
-/// 内容分区共用的白色表面；不承担加载或业务状态。
+/// 内容分区的公共表面。仅当整个表面都能执行主操作时使用 [AppSectionCard.action]。
+/// 卡片内的按钮、菜单和独立行仍管理各自的交互。
 class AppSectionCard extends StatelessWidget {
   const AppSectionCard({
     super.key,
@@ -107,11 +108,27 @@ class AppSectionCard extends StatelessWidget {
     ),
     this.paperBackground = false,
     this.showSurface = true,
-  });
+    this.shape,
+  }) : onTap = null;
+
+  const AppSectionCard.action({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: AppMetrics.spaceXl,
+      vertical: AppMetrics.spaceMd,
+    ),
+    this.shape,
+  }) : paperBackground = false,
+       showSurface = true;
+
   final Widget child;
   final EdgeInsetsGeometry padding;
   final bool paperBackground; // 仅引导和摘要区使用纸纹，正文表单保持白底。
   final bool showSurface;
+  final OutlinedBorder? shape;
+  final VoidCallback? onTap;
 
   static const paperTexture = DecorationImage(
     image: ResizeImage(
@@ -124,34 +141,25 @@ class AppSectionCard extends StatelessWidget {
   );
   @override
   Widget build(BuildContext context) {
-    // 卡片密度随界面比例缩放；没有作用域或中档时保持原内边距。
-    final factor = UiScaleScope.factorOf(context);
-    final scaledPadding = switch (padding) {
-      final EdgeInsets value => EdgeInsets.fromLTRB(
-        value.left * factor,
-        value.top * factor,
-        value.right * factor,
-        value.bottom * factor,
-      ),
-      // 非 EdgeInsets 的几何值（如方向性内边距）保持原样。
-      _ => padding,
-    };
     if (!showSurface) return child;
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-      clipBehavior: Clip.antiAlias,
-      child: Ink(
-        // 纸纹是浅色专属材质，深色主题保持纯色卡片，避免浅色纹理发亮。
-        decoration: BoxDecoration(
-          image:
-              paperBackground &&
-                  Theme.of(context).brightness == Brightness.light
-              ? paperTexture
-              : null,
-        ),
-        child: Padding(padding: scaledPadding, child: child),
-      ),
+    final factor = UiScaleScope.factorOf(context);
+    final content = Padding(padding: padding * factor, child: child);
+    final theme = Theme.of(context);
+    final action = onTap;
+    return Card(
+      shape: shape,
+      semanticContainer: false,
+      child: action != null
+          ? Semantics(
+              button: true,
+              child: InkWell(onTap: action, child: content),
+            )
+          : paperBackground && theme.brightness == Brightness.light
+          ? Ink(
+              decoration: const BoxDecoration(image: paperTexture),
+              child: content,
+            )
+          : content,
     );
   }
 }

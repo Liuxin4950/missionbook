@@ -115,9 +115,7 @@ class _MessageBubble extends StatelessWidget {
                                 case final file?)
                               AppExpansionTile(
                                 insetHeader: false,
-                                headerPadding: const EdgeInsets.symmetric(
-                                  vertical: AppMetrics.spaceXs,
-                                ),
+                                headerVerticalPadding: AppMetrics.spaceXs,
                                 childrenPadding: EdgeInsets.zero,
                                 iconColor: isUser
                                     ? colors.onPrimaryContainer

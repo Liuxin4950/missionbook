@@ -1,6 +1,6 @@
 # MissionBook 官网
 
-独立的一页式官网，使用 Vite、Vue 3 和 TypeScript；复用 output/website-concepts/site-02-washi/index.html 的和纸风视觉与插画素材，不依赖 Flutter Web 页面。
+静态产品站点，使用 Vite、Vue 3 和 TypeScript。沿用和纸与墨绿的视觉设计，链接到 GitHub 源码、构建指南、反馈和客户端许可证。
 
 ## 环境
 
@@ -25,11 +25,17 @@ npm run build
 npm run preview
 ```
 
-构建结果写入 `dist/`。官网尚未部署；把它部署到站点根路径时可直接使用默认 Vite 配置。
+构建结果写入 `dist/`，适合部署到站点根路径。
 
-## 设计与边界
+## 分享封面
 
-- 视觉延续和纸底色、墨绿、章节编号和留白；桌面导航使用页内锚点，小屏导航可展开并通过 Escape 关闭。
-- 插画由原型内嵌 PNG 转成 WebP，置于 public/images/；主要内容仍是 HTML 文本，图片提供中文替代文本。
-- 页面文案明确说明本地数据、平台间无自动同步及当前尚未公开可直接下载的安装包；“查看项目源码”链接指向 GitHub 项目，不伪造下载入口。
-- 滚动显现遵守减少动态效果偏好；不依赖外部字体、图片 CDN、跟踪脚本或第三方 UI 库。
+[MissionBook 封面](public/images/missionbook-cover.jpg)为 1200 × 630 JPEG，仓库 README 和官网分享预览共用这一份图片。网页图标继续使用 [mark.svg](public/images/mark.svg)。
+
+正式构建时设置 `MISSIONBOOK_SITE_ORIGIN` 为实际站点的 HTTPS 源地址。Vite 使用它生成 canonical、`og:url` 和绝对的 `og:image`。本地预览可省略该变量，封面仍可通过本地路径访问。
+
+```powershell
+$env:MISSIONBOOK_SITE_ORIGIN = 'https://missionbook.example'
+npm run build
+```
+
+官网正文插画和封面均由站点提供，正文图提供中文替代文本。滚动显现遵守系统的减少动态效果偏好。

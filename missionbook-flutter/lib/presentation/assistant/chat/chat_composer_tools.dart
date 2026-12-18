@@ -573,7 +573,6 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                               horizontal: 10,
                                               vertical: 7,
                                             ),
-                                            semanticsLabel: option.label,
                                             onTap: () {
                                               widget.onClose();
                                               widget.onSelectModel!(

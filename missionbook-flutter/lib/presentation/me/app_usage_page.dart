@@ -59,8 +59,11 @@ class _AppUsagePageState extends State<AppUsagePage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final store = widget.preferences ??
-        AssistantScope.maybeOf(context)?.controller.proactivePolicy?.preferences;
+    final store =
+        widget.preferences ??
+        AssistantScope.maybeOf(
+          context,
+        )?.controller.proactivePolicy?.preferences;
     if (store == _preferences) return;
     unawaited(_preferenceChanges?.cancel());
     _preferences = store;
@@ -665,77 +668,79 @@ class _AppUsagePageState extends State<AppUsagePage>
           ),
           const SizedBox(height: AppMetrics.spaceSm),
           for (final item in items)
-            InkWell(
+            AppInteractiveSurface(
               key: ValueKey('usage-app-${item.key}'),
               onTap: () => _selectPackage(item),
-              borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        item.label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.bodyMedium?.copyWith(
-                                          color: _selected?.key == item.key
-                                              ? theme.colorScheme.primary
-                                              : null,
-                                        ),
-                                      ),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.rowHorizontalInset,
+                vertical: 6,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      item.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color: _selected?.key == item.key
+                                                ? theme.colorScheme.primary
+                                                : null,
+                                          ),
                                     ),
-                                    if (_preferences?.value.exemptApps
-                                            .containsKey(item.key) ==
-                                        true) ...[
-                                      const SizedBox(width: AppMetrics.spaceXs),
-                                      Text(
-                                        '免提醒',
-                                        style: theme.textTheme.labelSmall?.copyWith(
-                                          color: theme.colorScheme.primary,
-                                        ),
-                                      ),
-                                    ],
+                                  ),
+                                  if (_preferences?.value.exemptApps
+                                          .containsKey(item.key) ==
+                                      true) ...[
+                                    const SizedBox(width: AppMetrics.spaceXs),
+                                    Text(
+                                      '免提醒',
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: theme.colorScheme.primary,
+                                          ),
+                                    ),
                                   ],
-                                ),
+                                ],
                               ),
-                              Text(
-                                usageDuration(item.seconds),
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(
-                              AppMetrics.radiusXxs,
                             ),
-                            child: LinearProgressIndicator(
-                              value: item.share ?? 0,
-                              minHeight: 4,
-                              backgroundColor:
-                                  theme.colorScheme.surfaceContainerHighest,
+                            Text(
+                              usageDuration(item.seconds),
+                              style: theme.textTheme.bodySmall,
                             ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            AppMetrics.radiusXxs,
                           ),
-                        ],
-                      ),
+                          child: LinearProgressIndicator(
+                            value: item.share ?? 0,
+                            minHeight: 4,
+                            backgroundColor:
+                                theme.colorScheme.surfaceContainerHighest,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: AppMetrics.spaceSm),
-                    Text(
-                      '${((item.share ?? 0) * 100).round()}%',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Text(
+                    '${((item.share ?? 0) * 100).round()}%',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
               ),
             ),
         ],
@@ -767,7 +772,6 @@ class _AppUsagePageState extends State<AppUsagePage>
           if (_preferences != null)
             SwitchListTile(
               key: ValueKey('usage-exempt-${_selected!.key}'),
-              contentPadding: EdgeInsets.zero,
               title: const Text('执行期间免提醒'),
               subtitle: const Text('仍保留使用统计与时间线'),
               value: _preferences!.value.exemptApps.containsKey(_selected!.key),

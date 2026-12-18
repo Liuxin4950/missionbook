@@ -77,7 +77,7 @@ class _AssistantProactiveSettingsState
           SwitchListTile(
             key: const Key('assistant-proactive-notifications'),
             contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppMetrics.spaceLg,
+              horizontal: AppMetrics.rowHorizontalInset,
               vertical: AppMetrics.spaceSm,
             ),
             secondary: const Icon(Icons.notifications_active_outlined),

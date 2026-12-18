@@ -164,7 +164,6 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
           _collapsed.add(group.id);
         }
       }),
-      semanticsLabel: '${group.label}，${group.entries.length} 个会话',
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       minHeight: _groupHeaderHeight,
       borderRadius: AppMetrics.radiusSm,
@@ -190,6 +189,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
           const SizedBox(width: AppMetrics.spaceXs),
           Text(
             '${group.entries.length}',
+            semanticsLabel: '${group.entries.length} 个会话',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: context.appColors.textSecondary,
             ),
@@ -234,7 +234,6 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
         selected: entry.selected,
         enabled: entry.enabled,
         onTap: entry.onTap,
-        semanticsLabel: entry.title,
         selectedColor: context.appColors.primarySoft.withValues(alpha: .65),
         padding: EdgeInsets.only(
           left: 10,

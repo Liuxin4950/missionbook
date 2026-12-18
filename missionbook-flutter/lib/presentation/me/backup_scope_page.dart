@@ -67,7 +67,6 @@ class _BackupScopePageState extends State<BackupScopePage> {
     String? hint,
   }) => SwitchListTile(
     key: Key('backup-scope-$id'),
-    contentPadding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceLg),
     title: Text(label),
     subtitle: hint == null ? null : Text(hint),
     value: value,

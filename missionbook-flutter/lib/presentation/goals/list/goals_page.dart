@@ -467,105 +467,100 @@ class _GoalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Material(
-      color: context.appColors.card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-        side: BorderSide(
-          color: selected
-              ? context.appColors.primary
-              : context.appColors.hairline,
-          width: selected ? AppMetrics.strokeFocus : AppMetrics.strokeThin,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Semantics(
-        expanded: selected,
-        button: true,
-        child: InkWell(
-          key: Key('goal-outline-toggle-${goal.id}'),
-          onTap: onToggleOutline,
+    return Semantics(
+      expanded: selected,
+      child: AppSectionCard.action(
+        key: Key('goal-outline-toggle-${goal.id}'),
+        onTap: onToggleOutline,
+        padding: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                      child: Row(
-                        key: Key('goal-${goal.id}'),
-                        children: [
-                          Icon(
-                            selected ? Icons.expand_less : Icons.expand_more,
-                            size: AppMetrics.iconMd,
-                            color: context.appColors.primary,
-                          ),
-                          const SizedBox(width: AppMetrics.spaceSm),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  goal.title,
-                                  maxLines: selected ? null : 2,
-                                  overflow: selected
-                                      ? null
-                                      : TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall,
-                                ),
-                                const SizedBox(height: AppMetrics.spaceXs),
-                                Text(
-                                  goalStatusLabel(goal.status),
-                                  style: theme.textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    key: Key('goal-details-${goal.id}'),
-                    tooltip: '目标详情：${goal.title}',
-                    onPressed: onTap,
-                    icon: const Icon(
-                      Icons.chevron_right_rounded,
-                      size: AppMetrics.iconMd,
-                    ),
-                  ),
-                  const SizedBox(width: AppMetrics.spaceXs),
-                ],
-              ),
-              if (progress != null || onAddNode != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppMetrics.spaceMd,
-                    0,
-                    AppMetrics.spaceXs,
-                    AppMetrics.spaceXs,
-                  ),
-                  child: Row(
-                    key: Key('goal-progress-row-${goal.id}'),
-                    children: [
-                      Expanded(child: progress ?? const SizedBox.shrink()),
-                      if (onAddNode != null)
-                        IconButton(
-                          key: Key('node-add-root-${goal.id}'),
-                          tooltip: '添加节点',
-                          onPressed: onAddNode,
-                          icon: const Icon(
-                            Icons.add_rounded,
-                            size: AppMetrics.iconMd,
+          side: BorderSide(
+            color: selected
+                ? context.appColors.primary
+                : context.appColors.hairline,
+            width: selected ? AppMetrics.strokeFocus : AppMetrics.strokeThin,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                    child: Row(
+                      key: Key('goal-${goal.id}'),
+                      children: [
+                        Icon(
+                          selected ? Icons.expand_less : Icons.expand_more,
+                          size: AppMetrics.iconMd,
+                          color: context.appColors.primary,
+                        ),
+                        const SizedBox(width: AppMetrics.spaceSm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                goal.title,
+                                maxLines: selected ? null : 2,
+                                overflow: selected
+                                    ? null
+                                    : TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: AppMetrics.spaceXs),
+                              Text(
+                                goalStatusLabel(goal.status),
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
                           ),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-            ],
-          ),
+                IconButton(
+                  key: Key('goal-details-${goal.id}'),
+                  tooltip: '目标详情：${goal.title}',
+                  onPressed: onTap,
+                  icon: const Icon(
+                    Icons.chevron_right_rounded,
+                    size: AppMetrics.iconMd,
+                  ),
+                ),
+                const SizedBox(width: AppMetrics.spaceXs),
+              ],
+            ),
+            if (progress != null || onAddNode != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppMetrics.spaceMd,
+                  0,
+                  AppMetrics.spaceXs,
+                  AppMetrics.spaceXs,
+                ),
+                child: Row(
+                  key: Key('goal-progress-row-${goal.id}'),
+                  children: [
+                    Expanded(child: progress ?? const SizedBox.shrink()),
+                    if (onAddNode != null)
+                      IconButton(
+                        key: Key('node-add-root-${goal.id}'),
+                        tooltip: '添加节点',
+                        onPressed: onAddNode,
+                        icon: const Icon(
+                          Icons.add_rounded,
+                          size: AppMetrics.iconMd,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
         ),
       ),
     );
