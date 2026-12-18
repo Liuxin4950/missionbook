@@ -1,6 +1,6 @@
 # Windows 桌面助手
 
-> Windows 端跨应用悬浮球、系统托盘与前台上台采集；悬浮小窗只渲染界面，业务会话由主 Flutter 引擎持有。语音走 `voiceStart/voiceFinish/voiceCancel` 协议，与 Android 的 `beginVoice/voice/cancelVoice` 各自独立。
+> Windows 端跨应用悬浮球、系统托盘与前台上台采集；悬浮小窗只渲染界面，业务会话由主 Flutter 引擎持有。悬浮窗语音控制走 `voiceStart/voiceFinish/voiceCancel`，语音状态与 Android 共用 `voiceState/getVoiceState` 统一协议（`phase/seconds/managed/error`）；Android 票据化录音 `beginVoice/voice/cancelVoice` 仍独立。
 
 ## 悬浮窗
 
@@ -32,34 +32,44 @@
 
 ## 语音通道协议
 
-悬浮小窗经 `AssistantWorkspaceBridge` 使用受限方法白名单（原生 `Allowed` 校验），语音相关为：
+悬浮小窗经 `AssistantWorkspaceBridge` 使用受限方法白名单（原生 `Allowed` 校验），语音控制相关为：
 
 | 方法 | 方向 | 语义 |
 |---|---|---|
-| `voiceStart` | 小窗 → 主引擎 | 开始一轮语音，绑定当前草稿身份 |
-| `voiceFinish` | 小窗 → 主引擎 | 提交 PCM，文字回填到绑定草稿，不自动发送 |
-| `voiceCancel` | 小窗 → 主引擎 | 幂等取消本轮，携带 `key`（即 `draft_key`）失效票据 |
+| `voiceStart` | 小窗 → 主引擎 | 开始一轮由悬浮窗管理的语音（`managed=true`），绑定当前草稿身份 |
+| `voiceFinish` | 小窗 → 主引擎 | 结束悬浮窗语音并转写，文字回填到绑定草稿，不自动发送 |
+| `voiceCancel` | 小窗 → 主引擎 | 幂等取消本轮，携带 `key`（即 `draft_key`）；只取消悬浮窗管理的语音 |
+| `getVoiceState` | 原生 → 主引擎 | 主动查询统一语音状态 |
+| `voiceState` | 主引擎 → 原生 | 阶段变化时去重推送，就绪时补发；载荷 `{generation, phase, seconds, managed, error?}` |
 
 - 语音只产生文字，业务统一交 `AssistantController`；录音采集与权限在原生持有，识别后端（离线 SenseVoice / 远程转写）由 Dart 决定。
-- 离开聊天或模式切换（`Mode` 离开 `chat`）时 `CancelVoice()` 兜底调用 `voiceCancel`；`~Host` 释放时先取消截图、注销通道 handler 再销毁窗口。
+- 统一阶段来自 [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) 的 `AssistantVoicePhase`（`starting/listening/transcribing/cancelling/idle`）。Windows 主窗口与悬浮窗共用同一个 `AssistantVoiceController`，桥接监听后投影；`managed=true` 表示悬浮窗自身发起的会话，聊天面板提供完成/取消；`managed=false` 表示主窗口应用内语音，在悬浮球旁提示与聊天面板中只读展示，不会因悬浮窗收起或模式切换被 `voiceCancel` 误取消。
+- 原生 `Host` 缓存 `voiceState` 并转发给小窗 Flutter；除 `ready`/`voiceState` 推送外，在小窗就绪、宿主就绪与重新启用悬浮时通过 `getVoiceState` 补查，代次切换或工作区不可用时清空缓存。
+- 无聊天面板时（含贴边把手状态）原生布局增加 `voiceHint` 部件，在球/把手旁展示“正在准备麦克风 / 正在录音 m:ss / 正在识别语音”；进入聊天面板后由面板内状态条与共享动作条展示。
+- 离开聊天或模式切换（`Mode` 离开 `chat`）时 `CancelVoice()` 兜底调用 `voiceCancel`，由主引擎按 `desktopVoiceActive` 判定是否只针对悬浮语音；`~Host` 释放时先取消截图、注销通道 handler 再销毁窗口。
+- 录音期间切到后台：仅当 `mission_book/device` 的 `assistantOverlayEnabled` 为真且主引擎桥接在线时保留（悬浮球/把手旁状态持续可见）；悬浮关闭或无可见入口时取消。
 
 ## 与 Flutter 主进程通信
 
 ```text
 主 Flutter 引擎 ── mission_book/device ──→ FlutterWindow
-  · 查询/切换悬浮开关（overlayEnabled / setOverlay）
+  · 查询/切换悬浮开关（assistantOverlayEnabled / toggleAssistantOverlay）
   · observationStatus / configureObservation / usageLogDirectory / clearUsageLogs
 
-悬浮小窗引擎 ── mission_book/assistant_workspace ──→ Host → 主引擎 AssistantWorkspaceBridge
-  · 受限方法：draft/send/stop/image/removeImage/stageRecord/confirm/reject/
+主 Flutter 引擎 ── mission_book/assistant_workspace ──→ Host
+  · 推送 ready/unavailable/state/pendingSummary/proactiveNotice/voiceState/error
+Host ──→ 主 Flutter 引擎 AssistantWorkspaceBridge
+  · 调用 watch/getVoiceState/voiceCancel/附件与待处理动作等（受限请求）
+
+悬浮小窗 Flutter 引擎 ── mission_book/windows_overlay ──→ Host
+  · 受限 workspace 转发：draft/send/stop/image/removeImage/stageRecord/confirm/reject/
     checkOutcome/newSession/voiceStart/voiceFinish/voiceCancel/answerProactive/
     openPendingRequest/主动通知操作
+Host ──→ 悬浮小窗 Flutter 引擎
+  · 发布 layout/state/pendingSummary/persona/motion/notice/voiceState/reset/error
 
-悬浮小窗引擎 ←─ mission_book/assistant_overlay ── Host
+悬浮小窗 Flutter 引擎 ←─ mission_book/assistant_overlay ── Host
   · consumePendingOpen / consumeAssistantSession / consumePendingMission / consumeAssistantRecord
-
-主引擎 ── mission_book/windows_overlay ──→ Host
-  · closeOverlay / openMain / usage / workspace 转发
 ```
 
 - 原生 `mission_book/windows_overlay` 只允许 `Allowed` 白名单内的助手 UI 动作，不透传任意平台调用。主动悬浮提示携带 `requestId`、`requestVersion` 与选项 ID，经主引擎 `AssistantController.submitInteraction` 重读核验；回答、应用、撤销和忽略使用同一版本化请求。

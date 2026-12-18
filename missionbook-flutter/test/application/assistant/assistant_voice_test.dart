@@ -155,6 +155,30 @@ void main() {
     voice.dispose();
   });
 
+  test('语音阶段统一投影覆盖准备、录音、转写与空闲', () async {
+    final speech = ControlledSpeech()
+      ..permission = Completer<bool>()
+      ..stoppingGate = Completer<void>();
+    final voice = AssistantVoiceController(speech);
+    expect(voice.phase, AssistantVoicePhase.idle);
+    expect(voice.active, isFalse);
+    final starting = voice.start();
+    expect(voice.phase, AssistantVoicePhase.starting);
+    expect(voice.active, isTrue);
+    speech.permission!.complete(true);
+    await starting;
+    expect(voice.phase, AssistantVoicePhase.listening);
+    final stopping = voice.stop();
+    expect(voice.phase, AssistantVoicePhase.transcribing);
+    expect(voice.active, isTrue);
+    speech.stoppingGate!.complete();
+    speech.done!.call();
+    await stopping;
+    expect(voice.phase, AssistantVoicePhase.idle);
+    expect(voice.active, isFalse);
+    voice.dispose();
+  });
+
   test('转写结束后可修正文字，空白内容与实际内容随编辑更新', () async {
     final speech = ControlledSpeech();
     final voice = AssistantVoiceController(speech);

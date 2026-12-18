@@ -47,9 +47,10 @@ release {
 
 ## 内置 rootfs 归档
 
-`tool/development_runtime/build_rootfs_r16.sh` 在上游镜像生成后重打包：`tar -xzf` 解到临时目录，再 `tar -czf <final> -C <tmp> .`，保证归档首条目为 `./`，否则与 Android `toybox --restrict` 不兼容；随后 `cp` 与 manifest 生成均基于最终归档。
+`tool/development_runtime/build_rootfs_r16.sh` 在上游镜像生成后重打包：`tar -xzf` 解到临时目录，再 `tar -czf <final> -C <tmp> .`，使归档首条目为 `./`（toybox `tar --restrict` 以首个条目作为解压锚点，缺 `./` 时只能普通模式解压）；随后 `cp` 与 manifest 生成均基于最终归档。
 
-- 运行时安装前跑 `/system/bin/toybox tar -tvzf <archive>` 预检（15 秒超时），由 `DevelopmentArchivePolicy` 校验首条目为 `./`、拒绝条目绝对路径与 `..` 逃逸、校验符号/硬链接目标；guest root 内绝对符号链接仅在其目标确实是归档内条目时接受，越界目标拒绝；不通过抛 `运行环境归档不兼容：<reason>`。
+- 运行时安装前跑 `/system/bin/toybox tar -tvzf <archive>` 预检（90 秒超时，312 MiB 归档解压后约 955 MiB，平板列表耗时可达数十秒），由 `DevelopmentArchivePolicy` 拒绝条目绝对路径与 `..` 逃逸、校验符号/硬链接目标；guest root 内绝对符号链接仅在其目标确实是归档内条目时接受，越界目标拒绝；不通过抛 `运行环境归档不兼容：<reason>`。首条目是否为 `./` 不再作为拒绝条件，由 `isRootAnchored` 单独判断。
+- 解压按首条目分支：`./` 锚定的归档带 `--restrict` 解压；线上 `development-runtime` tag 的 rootfs 首条目为 `bin`（未重打包），此时候选条目已通过预检，改用普通模式解压，否则 `--restrict` 会把 `bin` 当作锚点并拒绝其它顶层目录。
 - `rg` 通过构建钩子直接复制到 `/usr/local/bin/rg`，不再生成绝对或上跳符号链接；首条目检查先完整写出 `tar -tzf` 列表再读取，避免 `pipefail` 下 `head` 触发 SIGPIPE 141。
 - 解压命令等待上限 10 分钟，超时 `destroyForcibly` 并清理 staging；非安装状态恢复只在未安装且无活动解压时进行，空间估算计入旧 rootfs 实际占用与新解压峰值，失败保留 `.part` 与旧 rootfs。
 

@@ -5,6 +5,330 @@ import 'package:mission_book/application/settings/appearance_settings.dart';
 import 'package:mission_book/presentation/assistant/desktop/windows_assistant_overlay.dart';
 
 void main() {
+  test('悬浮语音文案与可见性沿用统一阶段语义', () {
+    expect(
+      windowsOverlayVoiceLabel({'phase': 'starting', 'seconds': 0}),
+      '正在准备麦克风',
+    );
+    expect(
+      windowsOverlayVoiceLabel({'phase': 'listening', 'seconds': 65}),
+      '正在录音 1:05',
+    );
+    expect(
+      windowsOverlayVoiceLabel({'phase': 'transcribing', 'seconds': 65}),
+      '正在识别语音',
+    );
+    expect(windowsOverlayVoiceLabel({'phase': 'cancelling', 'seconds': 0}), '');
+    expect(windowsOverlayVoiceLabel({'phase': 'idle', 'seconds': 0}), '');
+    expect(windowsOverlayVoiceLabel(null), '');
+    expect(windowsOverlayVoiceActive({'phase': 'listening'}), isTrue);
+    expect(
+      windowsOverlayVoiceVisible({
+        'phase': 'idle',
+        'managed': true,
+        'error': '缺少语音模型',
+      }),
+      isTrue,
+    );
+    expect(
+      windowsOverlayVoiceVisible({
+        'phase': 'idle',
+        'managed': false,
+        'error': '缺少语音模型',
+      }),
+      isFalse,
+    );
+  });
+
+  testWidgets('悬浮球旁展示语音阶段并在结束后隐藏', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> publish(
+      String method,
+      Object? arguments, {
+      bool settle = true,
+    }) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      if (settle) {
+        await tester.pumpAndSettle();
+      } else {
+        await tester.pump();
+      }
+    }
+
+    tester.view.physicalSize = const Size(230, 130);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final themeSettings = ThemeSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    await tester.pumpAndSettle();
+    await publish('layout', {
+      'w': 230,
+      'h': 130,
+      'dock': 0,
+      'parts': [
+        {'id': 'ball', 'x': 12, 'y': 62, 'w': 56, 'h': 56},
+        {'id': 'voiceHint', 'x': 70, 'y': 12, 'w': 148, 'h': 34},
+      ],
+    });
+    await publish('voiceState', {
+      'phase': 'listening',
+      'seconds': 7,
+      'managed': false,
+    });
+    expect(find.text('正在录音 0:07'), findsOneWidget);
+
+    await publish('voiceState', {
+      'phase': 'transcribing',
+      'seconds': 7,
+      'managed': false,
+    }, settle: false);
+    expect(find.text('正在识别语音'), findsOneWidget);
+
+    await publish('voiceState', {
+      'phase': 'idle',
+      'seconds': 0,
+      'managed': false,
+    });
+    expect(find.text('正在识别语音'), findsNothing);
+    expect(find.text('正在录音 0:07'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('已有语音进行中时语音入口只打开会话不重复起麦', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> publish(String method, Object? arguments) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    tester.view.physicalSize = const Size(200, 200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final themeSettings = ThemeSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    await tester.pumpAndSettle();
+    await publish('layout', {
+      'w': 200,
+      'h': 200,
+      'dock': 0,
+      'parts': [
+        {'id': 'voice', 'x': 20, 'y': 20, 'w': 50, 'h': 50},
+      ],
+    });
+    await publish('voiceState', {
+      'phase': 'listening',
+      'seconds': 3,
+      'managed': false,
+    });
+    calls.clear();
+    await tester.tap(find.text('语音'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.any(
+        (call) =>
+            call.method == 'workspace' &&
+            (call.arguments as Map)['method'] == 'voiceStart',
+      ),
+      isFalse,
+    );
+    expect(
+      calls.any(
+        (call) =>
+            call.method == 'mode' && (call.arguments as Map)['value'] == 'chat',
+      ),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('悬浮聊天对应用内语音只读展示，不提供完成取消操作', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> publish(String method, Object? arguments) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    tester.view.physicalSize = const Size(420, 420);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final themeSettings = ThemeSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    await tester.pumpAndSettle();
+    await publish('layout', {
+      'w': 420,
+      'h': 420,
+      'dock': 0,
+      'parts': [
+        {'id': 'chat', 'x': 0, 'y': 0, 'w': 340, 'h': 380},
+        {'id': 'ball', 'x': 350, 'y': 190, 'w': 56, 'h': 56},
+      ],
+    });
+    await publish('state', {
+      'generation': 7,
+      'revision': 1,
+      'key': 'draft:1',
+      'draft': '',
+    });
+    await publish('voiceState', {
+      'phase': 'listening',
+      'seconds': 12,
+      'managed': false,
+    });
+    expect(find.text('正在录音'), findsOneWidget);
+    expect(find.text('0:12'), findsOneWidget);
+    expect(find.byKey(const Key('windows-overlay-voice-finish')), findsNothing);
+    expect(find.byKey(const Key('windows-overlay-voice-cancel')), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('悬浮语音完成后回填文字，取消提交 voiceCancel', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'workspace' &&
+          (call.arguments as Map)['method'] == 'voiceFinish') {
+        return {'text': '你好', 'error': null};
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> publish(String method, Object? arguments) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    tester.view.physicalSize = const Size(420, 420);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final themeSettings = ThemeSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    await tester.pumpAndSettle();
+    await publish('layout', {
+      'w': 420,
+      'h': 420,
+      'dock': 0,
+      'parts': [
+        {'id': 'chat', 'x': 0, 'y': 0, 'w': 340, 'h': 380},
+        {'id': 'ball', 'x': 350, 'y': 190, 'w': 56, 'h': 56},
+      ],
+    });
+    await publish('state', {
+      'generation': 7,
+      'revision': 1,
+      'key': 'draft:1',
+      'draft': '',
+    });
+    await publish('voiceState', {
+      'phase': 'listening',
+      'seconds': 5,
+      'managed': true,
+    });
+    await tester.tap(find.byKey(const Key('windows-overlay-voice-finish')));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where(
+        (call) =>
+            call.method == 'workspace' &&
+            (call.arguments as Map)['method'] == 'voiceFinish',
+      ),
+      hasLength(1),
+    );
+    final draftCalls = calls
+        .where(
+          (call) =>
+              call.method == 'workspace' &&
+              (call.arguments as Map)['method'] == 'draft',
+        )
+        .toList();
+    expect(draftCalls, isNotEmpty);
+    expect(((draftCalls.last.arguments as Map)['args'] as Map)['text'], '你好');
+
+    calls.clear();
+    await publish('voiceState', {
+      'phase': 'listening',
+      'seconds': 3,
+      'managed': true,
+    });
+    await tester.tap(find.byKey(const Key('windows-overlay-voice-cancel')));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where(
+        (call) =>
+            call.method == 'workspace' &&
+            (call.arguments as Map)['method'] == 'voiceCancel',
+      ),
+      hasLength(1),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Windows 悬浮待处理气泡直接提交带版本的快捷动作', (tester) async {
     const channel = MethodChannel('mission_book/windows_overlay');
     final calls = <MethodCall>[];

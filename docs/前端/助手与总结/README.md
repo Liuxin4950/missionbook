@@ -139,6 +139,8 @@
 
 [会话用量面板](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_context_sheet.dart) 共用弹层、占用环和累计用量。普通助手显示输入估算、输出预留和缺报提示，开发模式显示 DSH 上报的占用与轮次。压缩命令分别遵循各自的运行状态。
 
+开发模式的权限预设切换走 DSH 的 `permissionPresets/set`（`dsh_client` 的 `setPermissionPreset`），直接写会话的 `permission/preset` 与沙箱/审批开关。不要改走 `/permission` 斜杠命令：会话空闲（没有打开的 turn）时它会向模型注入策略变更通知并失败，返回 `current turn no longer accepts steering`——此时策略其实已写入，但 UI 会误报错误。
+
 [AssistantSurface](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) 在页面底部固定一条带：宽屏左侧是助手入口与任务快捷操作、右侧是页面操作按钮（`bottomActions`），窄屏操作按钮换到入口上方；正文用 `Expanded` 让出这一条。任务快捷操作只保留「我需要帮助」，页面可通过 `extraQuickActions` 追加（如结束后的复盘），点击一律只把提示词预填进输入框并打开会话，不自动发送。
 ## 统一待处理请求
 

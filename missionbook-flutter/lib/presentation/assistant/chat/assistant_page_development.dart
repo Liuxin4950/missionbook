@@ -70,8 +70,17 @@ extension _AssistantPageDevelopment on _AssistantPageState {
           ),
         ),
       ),
-      if (_development.connected) ...[
-        DevelopmentAttachmentStrip(
+      if (_development.connected)
+        DevelopmentComposer(
+          controller: _development,
+          input: _input,
+          focusNode: _inputFocus,
+          onSend: _sendDevelopment,
+          onStop: () => unawaited(_development.stop()),
+          // 已连接时输入区的设置入口用于打开模型目录，未连接时回到开发环境设置。
+          onOpenSettings: _development.connected
+              ? _openModelSettings
+              : _openSettings,
           attachments: _developmentAttachments,
           onRemoveAttachment: (_development.isRunning || _development.sending)
               ? null
@@ -81,8 +90,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
                   }
                   _refresh(() => _developmentAttachments.removeAt(index));
                 },
-        ),
-        DevelopmentVoiceStrip(
           voice: _voice,
           recordingVoice: _recordingVoice,
           voiceError: _voiceInputError,
@@ -96,18 +103,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
                 ),
           onCancelVoice: _cancelVoiceInput,
           onOpenSpeechSettings: _openSpeechSettings,
-        ),
-        DevelopmentComposer(
-          controller: _development,
-          input: _input,
-          focusNode: _inputFocus,
-          onSend: _sendDevelopment,
-          onStop: () => unawaited(_development.stop()),
-          // 已连接时输入区的设置入口用于打开模型目录，未连接时回到开发环境设置。
-          onOpenSettings: _development.connected
-              ? _openModelSettings
-              : _openSettings,
-          hasAttachments: _developmentAttachments.isNotEmpty,
           onPickCamera:
               (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
               ? () => _pickDevelopmentMedia(capture: true)
@@ -122,7 +117,6 @@ extension _AssistantPageDevelopment on _AssistantPageState {
               (_voice?.listening ?? false) ||
               (_voice?.busy ?? false),
         ),
-      ],
     ],
   );
 

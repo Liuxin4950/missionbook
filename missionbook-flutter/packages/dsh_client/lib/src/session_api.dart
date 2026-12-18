@@ -886,9 +886,18 @@ class DshClient {
     );
   }
 
-  /// Switches a session's permission preset through the `/permission` command.
-  Future<CommandResult> setPermissionPreset(String sessionId, String preset) =>
-      executeCommand(sessionId, '/permission $preset');
+  /// Switches a session's permission preset through `permissionPresets/set`.
+  ///
+  /// The `/permission` slash command injects a model-visible switch notice into
+  /// the current turn and fails with `current turn no longer accepts steering`
+  /// whenever the session is idle; the remote call writes the preset and its
+  /// sandbox/approval knobs without steering, so it also works between turns.
+  /// Host refusals surface as thrown [DshRemoteException]s.
+  Future<void> setPermissionPreset(String sessionId, String preset) async {
+    await rpc.call('permissionPresets/set', {
+      'request': {'sessionId': sessionId, 'preset': preset},
+    });
+  }
 
   /// `commands/execute` (slash commands as typed in the composer).
   /// Compaction waits for model generation; its request owns the cancellation

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../../../application/assistant/assistant_settings.dart';
+import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/assistant/pending_request_service.dart';
 import '../../../application/settings/appearance_settings.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -74,6 +75,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   _Fields _layout = {};
   _Fields _snapshot = {};
   _Fields _pendingSummary = {};
+  _Fields _voiceState = {};
   _Fields _persona = {};
   _Fields _notice = {};
   String _motion = 'system';
@@ -151,6 +153,8 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         });
       case 'state':
         _acceptState(data);
+      case 'voiceState':
+        setState(() => _voiceState = data);
       case 'pendingSummary':
         setState(() {
           _pendingSummary = data;
@@ -174,6 +178,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         setState(() {
           _snapshot = {};
           _pendingSummary = {};
+          _voiceState = {};
           _preview = null;
           _notice = {};
           _error = null;
@@ -358,6 +363,8 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Future<void> _openVoice() async {
     await _mode('chat');
     if (!mounted) return;
+    // 已有语音（含主窗口发起的只读语音）进行中时直接进入会话查看状态，不重复起麦。
+    if (windowsOverlayVoiceActive(_voiceState)) return;
     if (_key.isEmpty || _snapshot['compact'] == true) {
       _startVoiceWhenReady = true;
     } else {
@@ -482,6 +489,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     'ball' => _ball(),
     'badge' => _badge(),
     'pendingBadge' => _pendingBadge(),
+    'voiceHint' => _voiceHint(),
     'handle' => _handle(),
     'chat' => _WindowsOverlayChat(host: this),
     'pending' => _pendingNoticeCard(),
@@ -619,6 +627,63 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       ),
     ),
   );
+
+  Widget _voiceHint() {
+    final label = windowsOverlayVoiceLabel(_voiceState);
+    if (label.isEmpty) return const SizedBox.shrink();
+    final listening =
+        assistantVoicePhaseFromWire(_voiceState['phase']) ==
+        AssistantVoicePhase.listening;
+    return Semantics(
+      liveRegion: !listening,
+      label: label,
+      child: Material(
+        color: context.appColors.primarySoft,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+          side: BorderSide(color: context.appColors.hairline),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (listening)
+                Icon(
+                  Icons.mic_rounded,
+                  size: AppMetrics.iconSm,
+                  color: context.appColors.primary,
+                )
+              else
+                SizedBox.square(
+                  dimension: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    color: context.appColors.primary,
+                  ),
+                ),
+              const SizedBox(width: AppMetrics.spaceXs),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    key: const Key('windows-overlay-voice-hint'),
+                    style: AppTypography.metadata.copyWith(
+                      color: context.appColors.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _pendingBadge() {
     final count = _pendingRequests.length;

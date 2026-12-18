@@ -764,161 +764,30 @@ class DevelopmentAttachmentStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     if (attachments.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (attachments.isNotEmpty)
-            SizedBox(
-              height: AppMetrics.touchTargetMin,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: attachments.length,
-                separatorBuilder: (_, _) =>
-                    const SizedBox(width: AppMetrics.spaceSm),
-                itemBuilder: (context, index) {
-                  final file = attachments[index];
-                  return InputChip(
-                    avatar: Icon(
-                      file.isImage
-                          ? Icons.image_outlined
-                          : Icons.description_outlined,
-                      size: AppMetrics.iconMd,
-                      color: colors.primary,
-                    ),
-                    label: SizedBox(
-                      width: 108,
-                      child: Text(file.name, overflow: TextOverflow.ellipsis),
-                    ),
-                    onDeleted: onRemoveAttachment == null
-                        ? null
-                        : () => onRemoveAttachment!(index),
-                    deleteButtonTooltipMessage: '移除 ${file.name}',
-                  );
-                },
-              ),
+    return SizedBox(
+      height: AppMetrics.touchTargetMin,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: attachments.length,
+        separatorBuilder: (_, _) => const SizedBox(width: AppMetrics.spaceSm),
+        itemBuilder: (context, index) {
+          final file = attachments[index];
+          return InputChip(
+            avatar: Icon(
+              file.isImage ? Icons.image_outlined : Icons.description_outlined,
+              size: AppMetrics.iconMd,
+              color: colors.primary,
             ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 语音输入的独立职责：只承载麦克风入口、录音状态、取消/完成与语音错误，
-/// 不读取模型、附件、会话或工作台。
-class DevelopmentVoiceStrip extends StatelessWidget {
-  const DevelopmentVoiceStrip({
-    super.key,
-    this.voice,
-    this.recordingVoice = false,
-    this.voiceError,
-    this.onStartVoice,
-    this.onCancelVoice,
-    this.onOpenSpeechSettings,
-  });
-
-  final AssistantVoiceController? voice;
-  final bool recordingVoice;
-  final String? voiceError;
-  final Future<void> Function()? onStartVoice;
-  final Future<void> Function()? onCancelVoice;
-  final VoidCallback? onOpenSpeechSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final voice = this.voice;
-    if (voice == null) return const SizedBox.shrink();
-    final busy = voice.busy || voice.listening;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (voiceError != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: AppMetrics.spaceSm,
-                runSpacing: AppMetrics.spaceXs,
-                children: [
-                  Text(
-                    voiceError!,
-                    style: TextStyle(color: context.appColors.error),
-                  ),
-                  if (onOpenSpeechSettings != null)
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceSm,
-                        ),
-                      ),
-                      onPressed: onOpenSpeechSettings,
-                      icon: Icon(
-                        voiceError!.contains('下载')
-                            ? Icons.download_outlined
-                            : Icons.settings_voice_outlined,
-                        size: AppMetrics.iconSm,
-                      ),
-                      label: Text(
-                        voiceError!.contains('下载') ? '去下载模型' : '语音设置',
-                      ),
-                    ),
-                ],
-              ),
+            label: SizedBox(
+              width: 108,
+              child: Text(file.name, overflow: TextOverflow.ellipsis),
             ),
-          if (recordingVoice) ...[
-            const SizedBox(height: AppMetrics.spaceSm),
-            AssistantVoiceStatus(voice: voice),
-            Row(
-              children: [
-                Tooltip(
-                  message: '取消本次语音',
-                  child: TextButton.icon(
-                    key: const Key('development-composer-voice'),
-                    onPressed: onCancelVoice,
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: AppMetrics.iconMd,
-                    ),
-                    label: const Text('取消'),
-                  ),
-                ),
-                const Spacer(),
-                Tooltip(
-                  message: '结束录音并转文字',
-                  child: FilledButton.icon(
-                    key: const Key('development-send'),
-                    onPressed: voice.listening ? voice.stop : null,
-                    icon: const Icon(
-                      Icons.check_rounded,
-                      size: AppMetrics.iconMd,
-                    ),
-                    label: const Text('完成'),
-                  ),
-                ),
-              ],
-            ),
-          ] else
-            Align(
-              alignment: Alignment.centerLeft,
-              child: IconButton(
-                key: const Key('development-composer-voice'),
-                tooltip: '语音输入',
-                onPressed: (busy || onStartVoice == null)
-                    ? null
-                    : () => unawaited(onStartVoice!()),
-                icon: const Icon(
-                  Icons.mic_none_rounded,
-                  size: AppMetrics.iconMd,
-                ),
-              ),
-            ),
-        ],
+            onDeleted: onRemoveAttachment == null
+                ? null
+                : () => onRemoveAttachment!(index),
+            deleteButtonTooltipMessage: '移除 ${file.name}',
+          );
+        },
       ),
     );
   }
@@ -933,7 +802,14 @@ class DevelopmentComposer extends StatefulWidget {
     required this.onSend,
     required this.onStop,
     required this.onOpenSettings,
-    this.hasAttachments = false,
+    this.attachments = const [],
+    this.onRemoveAttachment,
+    this.voice,
+    this.recordingVoice = false,
+    this.voiceError,
+    this.onStartVoice,
+    this.onCancelVoice,
+    this.onOpenSpeechSettings,
     this.voiceActive = false,
     this.onPickCamera,
     this.onPickImage,
@@ -948,11 +824,19 @@ class DevelopmentComposer extends StatefulWidget {
   final VoidCallback onStop;
   final VoidCallback onOpenSettings;
 
-  /// 草稿附件是否非空。仅用于判断能否发送，附件本身由 [DevelopmentAttachmentStrip] 维护。
-  final bool hasAttachments;
+  /// 草稿附件：与输入框同卡片展示，列表为空时不占空间。
+  final List<DevelopmentPendingAttachment> attachments;
+  final ValueChanged<int>? onRemoveAttachment;
 
-  /// 语音是否正在占用输入（录音/识别中）。仅用于禁用输入与发送，语音控件由
-  /// [DevelopmentVoiceStrip] 维护。
+  /// 语音输入状态与动作；录音中在卡片内展示状态条和取消/完成，空闲时工具栏给出麦克风入口。
+  final AssistantVoiceController? voice;
+  final bool recordingVoice;
+  final String? voiceError;
+  final Future<void> Function()? onStartVoice;
+  final Future<void> Function()? onCancelVoice;
+  final VoidCallback? onOpenSpeechSettings;
+
+  /// 语音是否正在占用输入（录音/识别中）。仅用于禁用输入与发送。
   final bool voiceActive;
   final Future<void> Function()? onPickCamera;
   final Future<void> Function()? onPickImage;
@@ -1383,7 +1267,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
         final running = _controller.isRunning;
         final desktopKeyboard = isDesktopKeyboardPlatform;
         final hasText =
-            (value.text.trim().isNotEmpty || widget.hasAttachments) &&
+            (value.text.trim().isNotEmpty || widget.attachments.isNotEmpty) &&
             value.composing.isCollapsed;
         final canSend =
             _controller.canChangeModel &&
@@ -1518,6 +1402,15 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.attachments.isNotEmpty)
+                DevelopmentAttachmentStrip(
+                  attachments: widget.attachments,
+                  onRemoveAttachment: widget.onRemoveAttachment,
+                ),
+              if (widget.recordingVoice && widget.voice != null) ...[
+                const SizedBox(height: AppMetrics.spaceSm),
+                AssistantVoiceStatus(voice: widget.voice!),
+              ],
               if (_controller.planModeActive) _planModeBanner(context),
               if (activeSlashHint?.hint?.trim().isNotEmpty ?? false)
                 Padding(
@@ -1579,12 +1472,25 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
                   ),
                 ),
               ),
-              _toolsRow(
-                context,
-                running: running,
-                canSend: canSend,
-                canSendDuringRun: canSendDuringRun,
-              ),
+              if (widget.voiceError != null)
+                AssistantVoiceErrorNotice(
+                  error: widget.voiceError!,
+                  onOpenSettings: widget.onOpenSpeechSettings,
+                ),
+              if (widget.recordingVoice && widget.voice != null)
+                AssistantVoiceActions(
+                  cancelKey: const Key('development-composer-voice'),
+                  finishKey: const Key('development-send'),
+                  onCancel: widget.onCancelVoice,
+                  onFinish: widget.voice!.listening ? widget.voice!.stop : null,
+                )
+              else
+                _toolsRow(
+                  context,
+                  running: running,
+                  canSend: canSend,
+                  canSendDuringRun: canSendDuringRun,
+                ),
             ],
           ),
         );
@@ -1668,6 +1574,19 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
               ),
             ),
           );
+    final voice = widget.voice;
+    final micButton = voice == null
+        ? null
+        : IconButton(
+            key: const Key('development-composer-voice'),
+            tooltip: '语音输入',
+            style: toolStyle,
+            onPressed:
+                (voice.busy || voice.listening || widget.onStartVoice == null)
+                ? null
+                : () => unawaited(widget.onStartVoice!()),
+            icon: const Icon(Icons.mic_none_rounded, size: AppMetrics.iconMd),
+          );
     return ChatComposerTools(
       leading: [
         IconButton(
@@ -1691,7 +1610,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
         if (_controller.connected && _controller.permissionOptions.length > 1)
           _permissionChip(context, toolStyle: toolStyle, showLabel: wideTools),
       ],
-      trailing: [?contextUsageButton],
+      trailing: [?micButton, ?contextUsageButton],
       model: _controller.connected
           ? ChatModelControl(
               key: ValueKey((

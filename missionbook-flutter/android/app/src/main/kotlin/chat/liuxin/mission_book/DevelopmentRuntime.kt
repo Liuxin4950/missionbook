@@ -278,8 +278,8 @@ internal object DevelopmentRuntime {
                 deleteRecursively()
                 mkdirs()
             }
-            // 解压前先校验归档条目契约，避免 --restrict 在非法归档上产生部分结果。
-            preflightArchive(completeArchive)
+            // 解压前先校验归档条目契约，避免在非法归档上产生部分结果；返回是否以 ./ 锚定。
+            val rooted = preflightArchive(completeArchive)
             ensureNotCancelled()
             onProgress(
                 mapOf(
@@ -288,11 +288,14 @@ internal object DevelopmentRuntime {
                     "total" to manifest.bytes,
                 ),
             )
-            // Release archives start with a `.` directory record so toybox --restrict anchors to staging.
-            val extract = ProcessBuilder(
+            // toybox --restrict 把首个条目当作解压锚点：仅 ./ 锚定归档可启用；
+            // 线上 rootfs 首条目为 bin，此时条目校验已通过，改用普通模式解压。
+            val extractCommand = mutableListOf(
                 "/system/bin/toybox", "tar", "-xzf", completeArchive.absolutePath,
-                "-C", staging.absolutePath, "-o", "--restrict",
-            ).redirectErrorStream(true).start()
+                "-C", staging.absolutePath, "-o",
+            )
+            if (rooted) extractCommand.add("--restrict")
+            val extract = ProcessBuilder(extractCommand).redirectErrorStream(true).start()
             activeExtract = extract
             val extractOutput = StringBuilder()
             val extractReader = Thread {
@@ -974,8 +977,8 @@ internal object DevelopmentRuntime {
         }.getOrDefault(0L)
     }
 
-    /** 用 toybox 读取归档条目并校验 `./` 首条目、路径与链接逃逸；失败抛中文原因。 */
-    private fun preflightArchive(archive: File) {
+    /** 用 toybox 读取归档条目并校验路径与链接逃逸；返回值表示归档是否以 ./ 锚定（可启用 --restrict）。 */
+    private fun preflightArchive(archive: File): Boolean {
         val process = runCatching {
             ProcessBuilder("/system/bin/toybox", "tar", "-tvzf", archive.absolutePath)
                 .redirectErrorStream(true)
@@ -993,7 +996,8 @@ internal object DevelopmentRuntime {
                 }
             }
         }.apply { name = "missionbook-runtime-preflight"; isDaemon = true; start() }
-        val finished = runCatching { process.waitFor(15, TimeUnit.SECONDS) }.getOrDefault(false)
+        // 312 MiB 归档解压后约 955 MiB，平板上列表耗时可达数十秒，不能用 15 秒这类短预算。
+        val finished = runCatching { process.waitFor(90, TimeUnit.SECONDS) }.getOrDefault(false)
         if (!finished) {
             process.destroyForcibly()
             runCatching { reader.join(500) }
@@ -1008,6 +1012,7 @@ internal object DevelopmentRuntime {
         if (reason != null) {
             throw IllegalStateException("运行环境归档不兼容：$reason")
         }
+        return DevelopmentArchivePolicy.isRootAnchored(entries)
     }
 
     private fun downloadJson(url: String): JSONObject {

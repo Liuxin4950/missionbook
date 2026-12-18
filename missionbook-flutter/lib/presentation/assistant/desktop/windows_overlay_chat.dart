@@ -11,7 +11,8 @@ class _WindowsOverlayChat extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = host._snapshot;
     final key = host._key;
-    final voice = _fields(state['voice']);
+    final voice = host._voiceState;
+    final showVoice = windowsOverlayVoiceVisible(voice);
     final ready = key.isNotEmpty;
     final isShort = MediaQuery.sizeOf(context).height < 340;
     final title = _text(state, 'title');
@@ -59,7 +60,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                     _icon(
                       '截图',
                       Icons.screenshot_monitor_outlined,
-                      host._working || voice.isNotEmpty ? null : host._capture,
+                      host._working || showVoice ? null : host._capture,
                     ),
                     PopupMenuButton<String>(
                       tooltip: '会话选项',
@@ -79,7 +80,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                       itemBuilder: (_) => [
                         PopupMenuItem<String>(
                           value: 'new',
-                          enabled: ready && !host._busy && voice.isEmpty,
+                          enabled: ready && !host._busy && !showVoice,
                           child: const Text('新会话'),
                         ),
                         const PopupMenuItem<String>(
@@ -104,7 +105,7 @@ class _WindowsOverlayChat extends StatelessWidget {
               else ...[
                 Expanded(child: _conversation(context)),
                 if (host._images.isNotEmpty) _imageStrip(),
-                if (voice.isNotEmpty)
+                if (showVoice)
                   _voice(voice)
                 else
                   _composer(context, ready: ready, short: short),
@@ -545,17 +546,42 @@ class _WindowsOverlayChat extends StatelessWidget {
   );
 
   Widget _voice(_Fields voice) {
-    final error = voice['error'] is String ? voice['error'] as String : null;
-    final label = voice['starting'] == true
-        ? '正在准备麦克风…'
-        : voice['listening'] == true
-        ? '录音中 · ${_number(voice, 'seconds')} 秒'
-        : voice['busy'] == true
-        ? '正在转写…'
-        : '语音输入';
+    final phase =
+        assistantVoicePhaseFromWire(voice['phase']) ?? AssistantVoicePhase.idle;
+    final seconds = math.max(0, _number(voice, 'seconds'));
+    final managed = voice['managed'] == true;
+    final error = _text(voice, 'error');
+    final active = phase.active;
     Future<void> cancel() async {
       await host._workspace('voiceCancel').catchError((Object _) => null);
     }
+
+    Future<void> finish() => host._perform(() async {
+      final result = _fields(await host._workspace('voiceFinish'));
+      if (!host.mounted) return;
+      final text = _text(result, 'text').trim();
+      if (result['error'] case final String failure
+          when failure.trim().isNotEmpty) {
+        host._setError(failure);
+      }
+      if (text.isNotEmpty) {
+        final input = host._input.value;
+        final start = input.selection.isValid
+            ? math.min(input.selection.start, input.text.length)
+            : input.text.length;
+        final end = input.selection.isValid
+            ? math.min(input.selection.end, input.text.length)
+            : input.text.length;
+        host._input.value = TextEditingValue(
+          text: input.text.replaceRange(start, end, text),
+          selection: TextSelection.collapsed(offset: start + text.length),
+        );
+        await host._saveDraft();
+      }
+      if (host.mounted && host._hasChat) {
+        host._inputFocus.requestFocus();
+      }
+    });
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -565,67 +591,82 @@ class _WindowsOverlayChat extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            error ?? label,
-            style: error == null
-                ? AppTypography.metadata
-                : AppTypography.metadata.copyWith(
-                    color: host.context.appColors.error,
-                  ),
-            maxLines: error == null ? 1 : 3,
-            overflow: TextOverflow.ellipsis,
-          ),
-          Wrap(
-            alignment: WrapAlignment.end,
-            children: [
-              if (error != null)
-                TextButton(
-                  onPressed: () async {
-                    await cancel();
-                    await host._openMain();
-                  },
-                  child: Text(error.contains('下载') ? '去下载模型' : '去配置语音'),
-                ),
-              TextButton(onPressed: cancel, child: const Text('取消')),
-              TextButton(
-                onPressed: host._working || voice['busy'] == true
-                    ? null
-                    : () => host._perform(() async {
-                        final result = _fields(
-                          await host._workspace('voiceFinish'),
-                        );
-                        if (!host.mounted) return;
-                        final text = _text(result, 'text').trim();
-                        if (result['error'] case final String failure) {
-                          host._setError(failure);
-                        }
-                        if (text.isNotEmpty) {
-                          final input = host._input.value;
-                          final start = input.selection.isValid
-                              ? math.min(
-                                  input.selection.start,
-                                  input.text.length,
-                                )
-                              : input.text.length;
-                          final end = input.selection.isValid
-                              ? math.min(input.selection.end, input.text.length)
-                              : input.text.length;
-                          host._input.value = TextEditingValue(
-                            text: input.text.replaceRange(start, end, text),
-                            selection: TextSelection.collapsed(
-                              offset: start + text.length,
-                            ),
-                          );
-                          await host._saveDraft();
-                        }
-                        if (host.mounted && host._hasChat) {
-                          host._inputFocus.requestFocus();
-                        }
-                      }),
-                child: const Text('完成'),
+          if (active)
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceMd,
+                vertical: AppMetrics.spaceSm,
               ),
-            ],
-          ),
+              decoration: BoxDecoration(
+                color: host.context.appColors.primarySoft,
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+              ),
+              child: Row(
+                children: [
+                  if (phase == AssistantVoicePhase.listening)
+                    Icon(
+                      Icons.mic_rounded,
+                      size: AppMetrics.iconMd,
+                      color: host.context.appColors.primary,
+                    )
+                  else
+                    SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: host.context.appColors.primary,
+                      ),
+                    ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Expanded(
+                    child: Text(
+                      assistantVoicePhaseTitle(phase),
+                      style: Theme.of(host.context).textTheme.bodyMedium,
+                    ),
+                  ),
+                  if (phase == AssistantVoicePhase.listening)
+                    Text(
+                      assistantVoiceElapsedLabel(seconds),
+                      key: const Key('windows-overlay-voice-time'),
+                      style: Theme.of(host.context).textTheme.labelMedium,
+                    ),
+                ],
+              ),
+            ),
+          if (error.isNotEmpty)
+            AssistantVoiceErrorNotice(
+              error: error,
+              onOpenSettings: managed
+                  ? () async {
+                      await cancel();
+                      await host._openMain();
+                    }
+                  : null,
+              settingsKey: const Key('windows-overlay-voice-settings'),
+            ),
+          if (managed && active)
+            AssistantVoiceActions(
+              cancelKey: const Key('windows-overlay-voice-cancel'),
+              finishKey: const Key('windows-overlay-voice-finish'),
+              onCancel: cancel,
+              onFinish: phase == AssistantVoicePhase.listening && !host._working
+                  ? finish
+                  : null,
+            )
+          else if (managed)
+            Padding(
+              padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    key: const Key('windows-overlay-voice-cancel'),
+                    onPressed: cancel,
+                    child: const Text('取消'),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -808,6 +849,30 @@ class _WindowsOverlayChat extends StatelessWidget {
 
 /// 待处理条最多展示的条目数；其余仅在总数中体现。
 const windowsOverlayPendingPreviewLimit = 3;
+
+/// 悬浮窗语音状态是否处于占用资源的阶段（starting/listening/transcribing）。
+bool windowsOverlayVoiceActive(Object? voice) =>
+    assistantVoicePhaseFromWire(_fields(voice)['phase'])?.active ?? false;
+
+/// 悬浮窗是否展示语音面板：活动阶段，或悬浮窗发起但失败的待关闭错误。
+bool windowsOverlayVoiceVisible(Object? voice) {
+  final fields = _fields(voice);
+  if (windowsOverlayVoiceActive(fields)) return true;
+  final error = fields['error'];
+  return fields['managed'] == true && error is String && error.isNotEmpty;
+}
+
+/// 悬浮球旁短提示的统一文案；空闲、取消中或未知阶段不显示。
+String windowsOverlayVoiceLabel(Object? voice) {
+  final fields = _fields(voice);
+  final phase = assistantVoicePhaseFromWire(fields['phase']);
+  if (phase == null || !phase.active) return '';
+  if (phase == AssistantVoicePhase.listening) {
+    return '${assistantVoicePhaseTitle(phase)} '
+        '${assistantVoiceElapsedLabel(_number(fields, 'seconds'))}';
+  }
+  return assistantVoicePhaseTitle(phase);
+}
 
 /// 悬浮窗仅展示阶段文案，不暴露内部枚举名；未知/空闲阶段返回空串。
 String windowsOverlayPhaseLabel(String phase) => switch (phase) {

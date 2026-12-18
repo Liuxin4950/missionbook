@@ -8,8 +8,10 @@ internal data class DevelopmentArchiveEntry(
 )
 
 /**
- * Android rootfs 归档的纯规则校验：toybox `tar --restrict` 要求归档以 `./` 作为首个有效条目，
- * 且所有条目与链接目标都不得逃逸出解压根目录。这里只做文本与路径判断，不触碰文件系统，便于单测。
+ * Android rootfs 归档的纯规则校验：所有条目与链接目标都不得逃逸出解压根目录。
+ * toybox `--restrict` 以首个条目作为解压锚点，缺少 `./` 首条目时只能普通模式解压，
+ * 因此首条目是否锚定由 [isRootAnchored] 单独判断，不再作为拒绝条件。
+ * 这里只做文本与路径判断，不触碰文件系统，便于单测。
  */
 internal object DevelopmentArchivePolicy {
     private val tarTypes = "-dlhcbps".toSet()
@@ -41,6 +43,10 @@ internal object DevelopmentArchivePolicy {
         return entries
     }
 
+    /** toybox `--restrict` 以首个条目为解压锚点，只有 `.` / `./` 首条目才能安全启用。 */
+    fun isRootAnchored(entries: List<DevelopmentArchiveEntry>): Boolean =
+        entries.firstOrNull()?.path.let { it == "." || it == "./" }
+
     /** 返回 null 表示通过；否则返回面向用户的中文失败原因。 */
     fun validate(entries: List<DevelopmentArchiveEntry>): String? {
         if (entries.isEmpty()) return "归档中没有可识别的条目"
@@ -49,11 +55,6 @@ internal object DevelopmentArchivePolicy {
             val path = entry.path
             if (path.startsWith("/")) return "归档包含绝对路径：$path"
             if (hasParentSegment(path)) return "归档路径包含 .. 段：$path"
-        }
-
-        val first = entries.first()
-        if (first.path != "." && first.path != "./") {
-            return "归档首个有效条目不是 ./，与 toybox --restrict 不兼容"
         }
 
         val normalizedPaths = entries

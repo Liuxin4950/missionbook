@@ -496,6 +496,25 @@ class AssistantProactiveHintPanel extends StatelessWidget {
   }
 }
 
+/// 语音阶段在应用内与悬浮窗共用的文案。
+String assistantVoicePhaseTitle(AssistantVoicePhase phase) => switch (phase) {
+  AssistantVoicePhase.starting => '正在准备麦克风',
+  AssistantVoicePhase.transcribing => '正在识别语音',
+  AssistantVoicePhase.cancelling => '正在取消',
+  AssistantVoicePhase.listening => '正在录音',
+  AssistantVoicePhase.idle => '',
+};
+
+/// 录音计时的统一 m:ss 格式。
+String assistantVoiceElapsedLabel(int seconds) {
+  final safe = seconds < 0 ? 0 : seconds;
+  return '${safe ~/ 60}:${(safe % 60).toString().padLeft(2, '0')}';
+}
+
+/// 解析原生悬浮通道收到的阶段名；未知值不作为有效阶段。
+AssistantVoicePhase? assistantVoicePhaseFromWire(Object? value) =>
+    value is String ? AssistantVoicePhase.values.asNameMap()[value] : null;
+
 class AssistantVoiceStatus extends StatelessWidget {
   const AssistantVoiceStatus({super.key, required this.voice, this.onCancel});
   final AssistantVoiceController voice;
@@ -503,23 +522,24 @@ class AssistantVoiceStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pending = voice.busy;
-    final recording = voice.listening;
-    final title = voice.starting
-        ? '正在准备麦克风'
-        : voice.stopping
-        ? '正在识别语音'
-        : pending
-        ? '正在取消'
-        : recording
-        ? '正在录音'
-        : voice.error != null
-        ? '语音未完成'
-        : voice.text.trim().isNotEmpty
-        ? '检查文字后发送'
-        : '可以开始说话';
-    final elapsed =
-        '${voice.elapsedSeconds ~/ 60}:${(voice.elapsedSeconds % 60).toString().padLeft(2, '0')}';
+    final phase = voice.phase;
+    final pending = switch (phase) {
+      AssistantVoicePhase.starting ||
+      AssistantVoicePhase.transcribing ||
+      AssistantVoicePhase.cancelling => true,
+      _ => false,
+    };
+    final recording = phase == AssistantVoicePhase.listening;
+    final title = switch (phase) {
+      AssistantVoicePhase.idle =>
+        voice.error != null
+            ? '语音未完成'
+            : voice.text.trim().isNotEmpty
+            ? '检查文字后发送'
+            : '可以开始说话',
+      _ => assistantVoicePhaseTitle(phase),
+    };
+    final elapsed = assistantVoiceElapsedLabel(voice.elapsedSeconds);
     return Semantics(
       liveRegion: !recording,
       child: Container(
@@ -571,6 +591,119 @@ class AssistantVoiceStatus extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 录音中的取消/完成动作条：普通与开发输入区共用同一尺寸、圆角、间距与主次层级。
+class AssistantVoiceActions extends StatelessWidget {
+  const AssistantVoiceActions({
+    super.key,
+    required this.onCancel,
+    required this.onFinish,
+    this.cancelKey,
+    this.finishKey,
+  });
+
+  final VoidCallback? onCancel;
+  final VoidCallback? onFinish;
+  final Key? cancelKey;
+  final Key? finishKey;
+
+  ButtonStyle _actionStyle(BuildContext context) => ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
+    ),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge),
+    iconSize: const WidgetStatePropertyAll(AppMetrics.iconSm),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final style = _actionStyle(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          Tooltip(
+            message: '取消本次语音',
+            child: TextButton.icon(
+              key: cancelKey,
+              style: style,
+              onPressed: onCancel,
+              icon: const Icon(Icons.close_rounded),
+              label: const Text('取消'),
+            ),
+          ),
+          const SizedBox(width: AppMetrics.spaceSm),
+          Tooltip(
+            message: '结束录音并转文字',
+            child: FilledButton.tonalIcon(
+              key: finishKey,
+              style: style,
+              onPressed: onFinish,
+              icon: const Icon(Icons.check_rounded),
+              label: const Text('完成'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 语音错误与设置入口：两个输入区共用，保持文案、按钮和间距一致。
+class AssistantVoiceErrorNotice extends StatelessWidget {
+  const AssistantVoiceErrorNotice({
+    super.key,
+    required this.error,
+    this.onOpenSettings,
+    this.settingsKey,
+  });
+
+  final String error;
+  final VoidCallback? onOpenSettings;
+  final Key? settingsKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final opensDownload = error.contains('下载');
+    return Padding(
+      padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppMetrics.spaceSm,
+        runSpacing: AppMetrics.spaceXs,
+        children: [
+          Text(error, style: TextStyle(color: context.appColors.error)),
+          if (onOpenSettings != null)
+            TextButton.icon(
+              key: settingsKey,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.spaceSm,
+                ),
+              ),
+              onPressed: onOpenSettings,
+              icon: Icon(
+                opensDownload
+                    ? Icons.download_outlined
+                    : Icons.settings_voice_outlined,
+                size: AppMetrics.iconSm,
+              ),
+              label: Text(opensDownload ? '去下载模型' : '语音设置'),
+            ),
+        ],
       ),
     );
   }

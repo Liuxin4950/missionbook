@@ -62,4 +62,5 @@ Linux 桌面端与 Windows 共用桌面原生运行时（`lib/data/assistant/nat
 - 桌面启动/退出复用 Windows 桌面路径：退出前等待工作区释放，避免会话写租约残留。
 - Linux 暂未实现系统提醒调度，启动日志输出 `[notifications] 当前 Linux 版本暂不支持系统提醒` 并跳过初始化；设置页显示“当前平台无法配置提前提醒”。
 - 应用使用统计（Android/Windows）、桌面小组件、悬浮助手、相机与离线语音仍按平台守卫在 Linux 不可用或走安全降级，待后续按 1.0 范围单独实现。
+- Linux 无跨应用悬浮入口，后台无法持续展示录音/识别状态；按统一后台策略，语音处于起步/录音/识别阶段时切到后台会自动取消，录音需保持应用在前台（`canKeepVoiceInBackground` 在 Linux/Web 返回 `false`）。
 - 运行助手/备份等使用 `flutter_secure_storage_linux` 的功能需要 Secret Service（gnome-keyring 等）在会话中可用，否则相关页面会读取失败。

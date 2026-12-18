@@ -455,16 +455,14 @@ class _LivePermissionClient extends _FakeClient {
   Stream<SessionControlUpdate> watchSessionControl() => controls.stream;
 
   @override
-  Future<CommandResult> setPermissionPreset(
-    String sessionId,
-    String preset,
-  ) async {
+  Future<void> setPermissionPreset(String sessionId, String preset) async {
     permissionCalls.add('$sessionId:$preset');
-    return CommandResult(
-      'permission-${permissionCalls.length}',
-      permissionSucceeds,
-      permissionSucceeds ? null : 'sandbox preset rejected',
-    );
+    if (!permissionSucceeds) {
+      throw const DshRemoteException(
+        'gateway/bad-request',
+        'sandbox preset rejected',
+      );
+    }
   }
 }
 

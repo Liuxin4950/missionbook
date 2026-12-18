@@ -171,41 +171,18 @@ extension _AssistantComposer on _AssistantPageState {
               ),
             ),
             if (_voiceInputError != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-                child: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: AppMetrics.spaceSm,
-                  runSpacing: AppMetrics.spaceXs,
-                  children: [
-                    Text(
-                      _voiceInputError!,
-                      style: TextStyle(color: context.appColors.error),
-                    ),
-                    TextButton.icon(
-                      key: const Key('assistant-voice-open-settings'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppMetrics.spaceSm,
-                        ),
-                      ),
-                      onPressed: _openSpeechSettings,
-                      icon: Icon(
-                        _voiceInputError!.contains('下载')
-                            ? Icons.download_outlined
-                            : Icons.settings_voice_outlined,
-                        size: AppMetrics.iconSm,
-                      ),
-                      label: Text(
-                        _voiceInputError!.contains('下载') ? '去下载模型' : '语音设置',
-                      ),
-                    ),
-                  ],
-                ),
+              AssistantVoiceErrorNotice(
+                error: _voiceInputError!,
+                onOpenSettings: _openSpeechSettings,
+                settingsKey: const Key('assistant-voice-open-settings'),
               ),
             if (_recordingVoice)
-              _voiceActions()
+              AssistantVoiceActions(
+                cancelKey: const Key('assistant-composer-voice'),
+                finishKey: const Key('assistant-send'),
+                onCancel: _cancelVoiceInput,
+                onFinish: _voice!.listening ? _voice!.stop : null,
+              )
             else
               _composerTools(controller, canStop: canStop, action: action),
           ],
@@ -213,32 +190,6 @@ extension _AssistantComposer on _AssistantPageState {
       );
     },
   );
-  Widget _voiceActions() {
-    final voice = _voice!;
-    return Row(
-      children: [
-        Tooltip(
-          message: '取消本次语音',
-          child: TextButton.icon(
-            key: const Key('assistant-composer-voice'),
-            onPressed: _cancelVoiceInput,
-            icon: const Icon(Icons.close_rounded, size: AppMetrics.iconMd),
-            label: const Text('取消'),
-          ),
-        ),
-        const Spacer(),
-        Tooltip(
-          message: '结束录音并转文字',
-          child: FilledButton.icon(
-            key: const Key('assistant-send'),
-            onPressed: voice.listening ? voice.stop : null,
-            icon: const Icon(Icons.check_rounded, size: AppMetrics.iconMd),
-            label: const Text('完成'),
-          ),
-        ),
-      ],
-    );
-  }
 
   ButtonStyle get _toolStyle => chatComposerToolStyle(context);
 

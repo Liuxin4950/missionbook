@@ -11,6 +11,34 @@ internal object OverlayEdgeGeometry {
         (if (left) gap else screenWidth - bubbleWidth - gap).coerceIn(0, (screenWidth - bubbleWidth).coerceAtLeast(0))
 }
 
+/** 悬浮球旁提示条（截图/语音进度共用）的屏幕坐标定位。 */
+internal object OverlayHintGeometry {
+    /**
+     * 提示条与球垂直居中，并按球所在半屏放到球内侧；越界时夹回安全框。
+     * 坐标全部使用屏幕像素，与 WindowManager 布局参数一致。
+     */
+    fun place(
+        frameLeft: Int,
+        frameTop: Int,
+        frameRight: Int,
+        frameBottom: Int,
+        ballX: Int,
+        ballY: Int,
+        ballWidth: Int,
+        ballHeight: Int,
+        hintWidth: Int,
+        hintHeight: Int,
+        gap: Int,
+    ): Pair<Int, Int> {
+        val opensLeft = ballX + ballWidth / 2 >= (frameLeft + frameRight) / 2
+        val x = (if (opensLeft) ballX - hintWidth - gap else ballX + ballWidth + gap)
+            .coerceIn(frameLeft, maxOf(frameLeft, frameRight - hintWidth))
+        val y = (ballY + (ballHeight - hintHeight) / 2)
+            .coerceIn(frameTop, maxOf(frameTop, frameBottom - hintHeight))
+        return x to y
+    }
+}
+
 /** 可用区域和头像均用同一屏幕坐标；先选与头像不相交的区域，再测量面板。 */
 internal object OverlayPanelPlacement {
     data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {

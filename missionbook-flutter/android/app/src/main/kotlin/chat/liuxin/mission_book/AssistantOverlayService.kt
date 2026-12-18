@@ -111,8 +111,7 @@ class AssistantOverlayService : Service() {
     private var assistantChatVisible = false
     private val knownPendingKeys = mutableSetOf<String>()
     private var pendingBadge: TextView? = null
-    private var captureHint: TextView? = null
-    private var captureHintParams: WindowManager.LayoutParams? = null
+    private var voiceStatus: OverlayVoiceStatus? = null
     private var menu: View? = null
     private var menuParams: WindowManager.LayoutParams? = null
     private var closingMenu: View? = null
@@ -129,6 +128,21 @@ class AssistantOverlayService : Service() {
     private val fileReader = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val captureHintTimeout = Runnable { removeCaptureHint() }
+    private val bubbleHint: AssistantBubbleHint by lazy {
+        AssistantBubbleHint(
+            context = overlayContext,
+            windowManager = windowManager,
+            windowType = windowType,
+            bubbleParams = { bubbleLayout() },
+            safeFrame = { safeFrame() },
+            dp = { dp(it) },
+            configureParams = { useScreenCoordinates(it) },
+            onCaptureClick = {
+                removeCaptureHint()
+                openChat()
+            },
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -165,7 +179,10 @@ class AssistantOverlayService : Service() {
         }
         active = this
         AssistantWorkspaceHost.acquire(this, workspaceLease)
-        AssistantWorkspaceHost.onReady = { (menu as? AssistantOverlayPanel)?.let(::loadPanel) }
+        AssistantWorkspaceHost.onReady = {
+            (menu as? AssistantOverlayPanel)?.let(::loadPanel)
+            requestVoiceState()
+        }
         AssistantWorkspaceHost.onState = { state ->
             (menu as? AssistantOverlayPanel)?.render(state)
             updateAttachmentIndicator(
@@ -185,12 +202,16 @@ class AssistantOverlayService : Service() {
                 updatePendingSummary(summary)
             }
         }
+        AssistantWorkspaceHost.onVoiceState = { state ->
+            mainHandler.post { applyVoiceState(state) }
+        }
         AssistantWorkspaceHost.onError = { (menu as? AssistantOverlayPanel)?.showError(it) }
         AssistantWorkspaceHost.onUnavailable = {
             takingCapture = false
             capture = null
             voiceTicket = null
             latestNotice = null
+            applyVoiceState(null)
             updateAttachmentIndicator(0)
             removeMenu()
             showBubble()
@@ -350,7 +371,7 @@ class AssistantOverlayService : Service() {
                         clampBall(layout, bounds)
                         windowManager?.updateViewLayout(view, layout)
                         positionAttachmentIndicator()
-                        positionCaptureHint()
+                        bubbleHint.position()
                         repositionOpenPanel(layout)
                     }
                     true
@@ -370,7 +391,7 @@ class AssistantOverlayService : Service() {
                             renderDock(label)
                             windowManager?.updateViewLayout(view, layout)
                             positionAttachmentIndicator()
-                            positionCaptureHint()
+                            bubbleHint.position()
                         }
                         positionX = layout.x
                         positionY = layout.y
@@ -378,7 +399,7 @@ class AssistantOverlayService : Service() {
                     positionX = layout.x
                     positionY = layout.y
                     positionAttachmentIndicator()
-                    positionCaptureHint()
+                    bubbleHint.position()
                     repositionOpenPanel(layout)
                     true
                 }
@@ -387,7 +408,7 @@ class AssistantOverlayService : Service() {
                     positionX = layout.x
                     positionY = layout.y
                     positionAttachmentIndicator()
-                    positionCaptureHint()
+                    bubbleHint.position()
                     repositionOpenPanel(layout)
                     true
                 }
@@ -404,6 +425,8 @@ class AssistantOverlayService : Service() {
             bubble = label
             updateAttachmentIndicator(pendingAttachmentCount)
             updatePendingBadge(pendingCount)
+            syncVoiceHint()
+            requestVoiceState()
         } catch (error: Exception) {
             bubble = null
             reportOverlayFailure("无法显示助手悬浮入口", error)
@@ -1138,82 +1161,12 @@ class AssistantOverlayService : Service() {
     private fun bubbleLayout(): WindowManager.LayoutParams? =
         bubble?.layoutParams as? WindowManager.LayoutParams
 
-    /** 截图已落到悬浮草稿后，在主球旁给出可点开的短时提示。 */
+    /** 截图已落到悬浮草稿后，在主球旁给出可点开的短时提示；语音进度优先占用同一提示位。 */
     private fun showCaptureHint() {
-        val ball = bubbleLayout() ?: return
-        val height = dp(40)
-        val hint = TextView(overlayContext).apply {
-            text = "已截图 · 查看"
-            AssistantNativeTheme.text(this, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary, bold = true, maxLines = 1)
-            gravity = Gravity.CENTER
-            minHeight = height
-            setPadding(dp(AssistantNativeTheme.spaceMd), 0, dp(AssistantNativeTheme.spaceMd), 0)
-            isClickable = true
-            isFocusable = true
-            contentDescription = "已截图，点按查看"
-            background = AssistantNativeTheme.clickableSurface(
-                overlayContext,
-                AssistantNativeTheme.cardSurface,
-                AssistantNativeTheme.radiusXxl,
-            )
-            elevation = dp(4).toFloat()
-            setOnClickListener {
-                removeCaptureHint()
-                openChat()
-            }
-        }
-        hint.measure(
-            View.MeasureSpec.makeMeasureSpec(dp(200), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
-        )
-        val width = hint.measuredWidth.coerceAtLeast(dp(112))
-        val params = WindowManager.LayoutParams(
-            width,
-            height,
-            windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            useScreenCoordinates(this)
-        }
-        applyCaptureHintPosition(params, ball, width, height)
-        removeCaptureHint()
-        try {
-            windowManager?.addView(hint, params)
-            captureHint = hint
-            captureHintParams = params
-            mainHandler.postDelayed(captureHintTimeout, CAPTURE_HINT_DURATION_MS)
-        } catch (error: Exception) {
-            Log.w(TAG, "无法显示截图提示", error)
-        }
-    }
-
-    private fun applyCaptureHintPosition(
-        params: WindowManager.LayoutParams,
-        ball: WindowManager.LayoutParams,
-        width: Int,
-        height: Int,
-    ) {
-        val frame = safeFrame()
-        val gap = dp(8)
-        val opensLeft = ball.x + ball.width / 2 >= frame.centerX()
-        params.x = (if (opensLeft) ball.x - width - gap else ball.x + ball.width + gap)
-            .coerceIn(frame.left, maxOf(frame.left, frame.right - width))
-        params.y = (ball.y + (ball.height - height) / 2)
-            .coerceIn(frame.top, maxOf(frame.top, frame.bottom - height))
-    }
-
-    private fun positionCaptureHint() {
-        val hint = captureHint ?: return
-        val params = captureHintParams ?: return
-        val ball = bubbleLayout() ?: return
-        if (!hint.isAttachedToWindow) return
-        applyCaptureHintPosition(params, ball, params.width, params.height)
-        try {
-            windowManager?.updateViewLayout(hint, params)
-        } catch (_: Exception) {
-        }
+        if (bubble == null) return
+        bubbleHint.showCapture()
+        mainHandler.removeCallbacks(captureHintTimeout)
+        mainHandler.postDelayed(captureHintTimeout, CAPTURE_HINT_DURATION_MS)
     }
 
     private fun repositionOpenPanel(ball: WindowManager.LayoutParams) {
@@ -1230,11 +1183,27 @@ class AssistantOverlayService : Service() {
 
     private fun removeCaptureHint() {
         mainHandler.removeCallbacks(captureHintTimeout)
-        captureHint?.let { view ->
-            try { windowManager?.removeView(view) } catch (_: Exception) { }
-        }
-        captureHint = null
-        captureHintParams = null
+        bubbleHint.hideCapture()
+    }
+
+    /** 把缓存的语音阶段投影到提示条；气泡不存在时不建立窗口，等重建后重新同步。 */
+    private fun syncVoiceHint() {
+        bubbleHint.setVoice(if (bubble != null) voiceStatus else null)
+    }
+
+    private fun applyVoiceState(raw: Map<*, *>?) {
+        voiceStatus = OverlayVoiceStatus.fromWire(raw)
+        syncVoiceHint()
+    }
+
+    /** 气泡创建或宿主就绪时主动拉取一次最新语音状态，覆盖推送早于就绪的窗口期。 */
+    private fun requestVoiceState() {
+        if (bubble == null) return
+        AssistantWorkspaceHost.call(
+            "getVoiceState",
+            success = { applyVoiceState(it as? Map<*, *>) },
+            failure = {},
+        )
     }
 
     private fun reportOverlayFailure(message: String, error: Exception) {
@@ -1348,6 +1317,7 @@ class AssistantOverlayService : Service() {
 
     private fun removeBubble() {
         removeCaptureHint()
+        bubbleHint.remove()
         removeAttachmentIndicator()
         flushClosingMenu()
         removeMenu()
@@ -1382,6 +1352,7 @@ class AssistantOverlayService : Service() {
             AssistantWorkspaceHost.onAttachmentState = null
             AssistantWorkspaceHost.onProactiveNotice = null
             AssistantWorkspaceHost.onPendingSummary = null
+            AssistantWorkspaceHost.onVoiceState = null
             AssistantWorkspaceHost.onUnavailable = null
             AssistantWorkspaceHost.onError = null
         }

@@ -79,6 +79,11 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   bool _sending = false;
   bool _assistantChatVisible = false;
   bool _appForeground = true;
+  AssistantVoicePhase _voicePhase = AssistantVoicePhase.idle;
+  int _voiceSeconds = 0;
+  String? _voiceError;
+  bool _voiceManaged = false;
+  String? _lastPublishedVoiceState;
 
   bool get _current => identical(_active, this);
 
@@ -156,7 +161,9 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
 
   Future<void> _announceReady() async {
     await _notifyHost('ready');
+    _syncDesktopVoiceState();
     _publishAttachmentState(force: true);
+    unawaited(_publishVoiceState(force: true));
     _proactiveChanged(force: true);
     _pendingChanged();
   }
@@ -261,6 +268,76 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     _pendingChanged();
   }
 
+  /// 同步语音阶段到原生悬浮入口；只在实际变化时推送，就绪时会补发最新值。
+  ///
+  /// `managed` 仅表示由悬浮窗自身发起、可由悬浮窗完成或取消的桌面语音会话；
+  /// 应用内发起的语音只作为只读状态投影，避免悬浮入口误取消主窗口录音。
+  void reportVoiceState(
+    AssistantVoicePhase phase, {
+    required int seconds,
+    String? error,
+    bool managed = false,
+  }) {
+    if (!_current) return;
+    _setVoiceState(phase, seconds, error: error, managed: managed);
+  }
+
+  void _setVoiceState(
+    AssistantVoicePhase phase,
+    int seconds, {
+    String? error,
+    required bool managed,
+  }) {
+    final safeSeconds = seconds < 0 ? 0 : seconds;
+    final cleanError = error?.trim();
+    final nextError = cleanError == null || cleanError.isEmpty
+        ? null
+        : cleanError;
+    if (_voicePhase == phase &&
+        _voiceSeconds == safeSeconds &&
+        _voiceError == nextError &&
+        _voiceManaged == managed) {
+      return;
+    }
+    _voicePhase = phase;
+    _voiceSeconds = safeSeconds;
+    _voiceError = nextError;
+    _voiceManaged = managed;
+    unawaited(_publishVoiceState());
+  }
+
+  /// Windows 悬浮窗与主窗口共用同一个语音控制器；阶段、计时与归属统一由桥接投影。
+  void _syncDesktopVoiceState() {
+    final voice = desktopVoice;
+    if (voice == null || !_current) return;
+    _setVoiceState(
+      voice.phase,
+      voice.elapsedSeconds,
+      error: voice.error,
+      managed: desktopVoiceActive,
+    );
+  }
+
+  Map<String, Object?> _voiceWire() => {
+    'phase': _voicePhase.name,
+    'seconds': _voiceSeconds,
+    'managed': _voiceManaged,
+    if (_voiceError != null) 'error': _voiceError,
+  };
+
+  Future<void> _publishVoiceState({bool force = false}) async {
+    if (!_current) return;
+    final signature =
+        '$generation:${_voicePhase.name}:$_voiceSeconds:'
+        '${_voiceError ?? ''}:$_voiceManaged';
+    if (!force && signature == _lastPublishedVoiceState) return;
+    _lastPublishedVoiceState = signature;
+    await _notifyHost('voiceState', {
+      'generation': generation,
+      ..._voiceWire(),
+    });
+  }
+
   List<Map<String, Object?>> get _pendingRequestSummaries =>
       pendingRequests?.summaries
           .where(
@@ -279,6 +356,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         _desktopVoiceDraft != assistant.draftKey) {
       unawaited(_cancelDesktopVoice());
     }
+    _syncDesktopVoiceState();
     _publishAttachmentState();
     if (!_watching || !_current || _push?.isActive == true) return;
     _push = Timer(const Duration(milliseconds: 140), () {
@@ -359,6 +437,9 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         throw StateError('助手工作区已切换，请重试');
       }
       switch (call.method) {
+        case 'getVoiceState':
+          _syncDesktopVoiceState();
+          return _voiceWire();
         case 'invalidateObservation':
           supervision?.invalidate();
           return null;
@@ -549,6 +630,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           _desktopVoiceDraft = assistant.draftKey;
           _desktopVoiceRevision++;
           unawaited(voice.start());
+          _syncDesktopVoiceState();
           return _snapshot(compact: false);
         case 'voiceFinish':
           final voice = desktopVoice;
@@ -748,18 +830,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       'pendingCount': pendingRequests?.pendingCount ?? 0,
       'assistantChatVisible': _assistantChatVisible && _appForeground,
       'pendingRequests': _pendingRequestSummaries,
-      if (desktopVoice != null) ...{
-        'canUseImages': assistant.supportsImages,
-        'voice': desktopVoiceActive
-            ? {
-                'starting': desktopVoice!.starting,
-                'listening': desktopVoice!.listening,
-                'busy': desktopVoice!.busy,
-                'error': desktopVoice!.error,
-                'seconds': desktopVoice!.elapsedSeconds,
-              }
-            : null,
-      },
+      if (desktopVoice != null) 'canUseImages': assistant.supportsImages,
       'operations': [
         for (final item in assistant.operations.reversed.take(8))
           if (compact

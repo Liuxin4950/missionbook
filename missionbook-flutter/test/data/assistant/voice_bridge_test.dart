@@ -400,4 +400,109 @@ void main() {
     final removed = calls.where((call) => call.method == 'attachmentState');
     expect((removed.last.arguments as Map)['count'], 0);
   });
+
+  test('语音阶段变化去重推送，宿主查询返回当前阶段', () async {
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(AssistantWorkspaceBridge.channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        AssistantWorkspaceBridge.channel,
+        null,
+      ),
+    );
+    bridge = AssistantWorkspaceBridge(assistant, speech: speech)..install();
+    await pumpEventQueue();
+    calls.clear();
+
+    bridge!
+      ..reportVoiceState(AssistantVoicePhase.starting, seconds: 0)
+      ..reportVoiceState(AssistantVoicePhase.starting, seconds: 0);
+    await pumpEventQueue();
+    final published = calls
+        .where((call) => call.method == 'voiceState')
+        .toList();
+    expect(published, hasLength(1));
+    expect((published.single.arguments as Map)['phase'], 'starting');
+    expect((published.single.arguments as Map)['seconds'], 0);
+
+    bridge!.reportVoiceState(AssistantVoicePhase.listening, seconds: 7);
+    await pumpEventQueue();
+    final current = await dispatchMap('getVoiceState', {});
+    expect(current, {'phase': 'listening', 'seconds': 7, 'managed': false});
+  });
+
+  test('Windows 桌面语音按统一协议区分悬浮发起与只读应用语音', () async {
+    final desktop = FakeDesktopSpeech();
+    final desktopVoice = AssistantVoiceController(desktop);
+    addTearDown(desktopVoice.dispose);
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(AssistantWorkspaceBridge.channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        AssistantWorkspaceBridge.channel,
+        null,
+      ),
+    );
+    bridge = AssistantWorkspaceBridge(assistant, desktopVoice: desktopVoice)
+      ..install();
+    await pumpEventQueue();
+    calls.clear();
+
+    await dispatchMap('voiceStart', {'key': assistant.draftKey});
+    await pumpEventQueue();
+    var current = await dispatchMap('getVoiceState', {});
+    expect(current['phase'], 'listening');
+    expect(current['managed'], true);
+    expect(current['seconds'], 0);
+    final managedStates = calls
+        .where((call) => call.method == 'voiceState')
+        .toList();
+    expect(managedStates, isNotEmpty);
+    expect((managedStates.last.arguments as Map)['managed'], true);
+
+    await dispatch('voiceFinish', {'key': assistant.draftKey});
+    await pumpEventQueue();
+    expect(desktop.cancels, 1);
+    calls.clear();
+
+    // 主窗口应用内语音与悬浮语音共用控制器，但悬浮入口只读展示。
+    await desktopVoice.start();
+    await pumpEventQueue();
+    current = await dispatchMap('getVoiceState', {});
+    expect(current['phase'], 'listening');
+    expect(current['managed'], false);
+    final readOnlyStates = calls
+        .where((call) => call.method == 'voiceState')
+        .toList();
+    expect(readOnlyStates, isNotEmpty);
+    expect((readOnlyStates.last.arguments as Map)['managed'], false);
+
+    await dispatch('voiceCancel', {'key': assistant.draftKey});
+    await pumpEventQueue();
+    expect(desktop.cancels, 1);
+    expect(desktopVoice.phase, AssistantVoicePhase.listening);
+
+    await desktopVoice.cancel();
+    await pumpEventQueue();
+    current = await dispatchMap('getVoiceState', {});
+    expect(current['phase'], 'idle');
+    expect(current['managed'], false);
+
+    final snapshot = await dispatchMap('watch', {'compact': false});
+    expect(snapshot.containsKey('voice'), isFalse);
+  });
 }

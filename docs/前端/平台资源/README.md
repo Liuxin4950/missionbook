@@ -9,7 +9,7 @@
 | [提醒恢复与资源释放](提醒恢复与资源释放.md) | 通知调度、进程/重启后的提醒恢复、稳定通知编号与有界队列、监听器与服务的关闭顺序与失败降级 |
 | [Android 桌面任务小组件](Android桌面任务小组件.md) | AppWidget/RemoteViews 真实类与刷新链路、外观契约 v2 核心（尺寸档位/布局元素/刷新时机/点击意图）、数据来源与限制 |
 | [应用使用感知](应用使用感知.md) | UsageStats 权限与采集、数据存储/脱敏、使用统计小组件契约 v1 与设置开关 |
-| [Windows 桌面助手](Windows桌面助手.md) | 悬浮窗/托盘/语音通道协议（voiceStart/voiceFinish）、与 Flutter 主进程通信 |
+| [Windows 桌面助手](Windows桌面助手.md) | 悬浮窗/托盘/语音状态统一协议（voiceState/getVoiceState）、voiceStart/voiceFinish 控制与主进程通信 |
 
 ## 模块职责
 
@@ -73,7 +73,9 @@
 | **悬浮与语音** | |
 | [AssistantOverlayService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayService.kt) / [AssistantOverlayQuickMenu.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayQuickMenu.kt) / [AssistantOverlayPanel.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayPanel.kt) | Android 跨应用悬浮球、圆形动作层、聊天面板 |
 | [AssistantOverlayVoiceActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayVoiceActivity.kt) | 票据化录音面板与 beginVoice/voice/cancelVoice 调用 |
-| [AssistantScreenCaptureService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantScreenCaptureService.kt) / [OverlayGeometry.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/OverlayGeometry.kt) | 屏幕捕获与悬浮几何 |
+| [AssistantBubbleHint.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantBubbleHint.kt) / [OverlayGeometry.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/OverlayGeometry.kt) | 悬浮球旁唯一短时提示窗口（语音进度优先于截图提示）、`OverlayVoiceStatus` 投影与提示几何计算 |
+| [AssistantScreenCaptureService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantScreenCaptureService.kt) | 屏幕捕获与悬浮几何 |
+| [assistant_workspace_bridge.dart](../../../missionbook-flutter/lib/data/assistant/assistant_workspace_bridge.dart) / [AssistantWorkspaceHost.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantWorkspaceHost.kt) | 悬浮宿主通道：快照/待处理摘要/语音阶段推送与查询、代次校验 |
 | [AssistantNativeTheme.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantNativeTheme.kt) | 原生自绘表面共用的设计令牌 |
 | [MainActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/MainActivity.kt) | 系统桥、外部入口、设备能力、通道注册 |
 | [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) | 语音控制器：录音会话、超时、watchdog、generation 隔离 |
@@ -95,9 +97,14 @@
 悬浮动作
   └→ AssistantOverlayService ── beginVoice/voice/cancelVoice ──→ ConfiguredAssistantSpeech（离线/远程）
 
+语音状态同步
+  └→ AssistantVoicePhase 统一阶段 ── AssistantWorkspaceBridge 去重推送 voiceState(phase/seconds/managed/error) ──→ Android 悬浮球旁提示 / Windows 悬浮窗提示与面板；原生就绪经 getVoiceState 补查
+
 设置/外观
   └→ getAppearance / setAppearance / redrawWidgets / previewAppearance（今日任务与应用使用各自独立外观文件）
 ```
+
+录音期间切后台只在存在可见悬浮入口时保留麦克风：Android 需悬浮球已开启且获得悬浮权限，悬浮服务作为前台服务保活引擎；Windows 需 `assistantOverlayEnabled` 为真且主引擎桥接在线，由悬浮球/贴边把手旁的 `voiceHint` 或聊天面板持续展示进度；Linux/Web 没有悬浮入口，切后台即取消。`targetSdk = 28` 不受 Android 11+ 后台麦克风限制。语音阶段由 [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) 的 `AssistantVoicePhase` 统一投影（`starting/listening/transcribing/cancelling/idle`），[AssistantWorkspaceBridge](../../../missionbook-flutter/lib/data/assistant/assistant_workspace_bridge.dart) 去重后经 `voiceState` 推送（载荷含 `phase/seconds/managed/error`），并在就绪时补发；原生在气泡/悬浮窗就绪、宿主就绪与重新启用时通过 `getVoiceState` 主动查询，避免推送早于已接入。`starting` 显示“正在准备麦克风”，`listening` 显示“正在录音 m:ss”，`transcribing` 显示“正在识别语音”；悬浮球移除、引擎失效或阶段回落到空闲/取消时提示消失。`managed=true` 仅标记悬浮窗发起的桌面语音（可完成/取消），`managed=false` 的应用内语音只读展示，`voiceCancel` 不会误取消主窗口录音。
 
 主动通知只携带队列编号、交互请求编号/版本和通知动作编号，不复制问题或选项正文进持久 payload。Android 通知与 Android/Windows 悬浮入口按 `optionId` 调用 `AssistantController.submitInteraction`；点击时重新读取当前待办并核对版本，旧动作只打开当前内容。通知更新按请求版本撤回旧通知，仍执行原有静默和频控。主动模型生成依赖前台进程，`Timer` 不保证进程被系统回收后继续运行；启动及回前台会对账，Web 无系统通知/悬浮。
 待处理请求通知由 [pending_request_notifications.dart](../../../missionbook-flutter/lib/application/notifications/pending_request_notifications.dart) 的 `PendingRequestNotifier` 监听 `PendingRequestService` 变化：仅对 `status == pending` 且 `kind ∈ {operationApproval, planReview, question, dshApproval, dshQuestion}` 的请求在 Android 发送，同 `id`/`version` 覆盖、终态取消。payload 仅含 `requestId`/`version`/`action`，默认只提供“打开审查/回答”，仅 `fromNotification == true` 的动作允许通知内直接执行；通知 id 命名空间 `0x60000000` 不与主动通知（`0x50000000`）冲突，`supported == false` 时整体 no-op。

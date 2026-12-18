@@ -1,6 +1,7 @@
 package chat.liuxin.mission_book
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -100,10 +101,16 @@ class DevelopmentArchivePolicyTest {
     }
 
     @Test
-    fun validateRejectsMissingDotFirstEntry() {
-        val reason = DevelopmentArchivePolicy.validate(listOf(entry("./usr", 'd')))
-        assertNotNull(reason)
-        assertTrue(reason!!.contains("./"))
+    fun validateAcceptsArchiveWithoutDotFirstEntry() {
+        assertNull(DevelopmentArchivePolicy.validate(listOf(entry("bin", 'l', "usr/bin"), entry("usr/bin"))))
+    }
+
+    @Test
+    fun isRootAnchoredOnlyAcceptsDotFirstEntry() {
+        assertTrue(DevelopmentArchivePolicy.isRootAnchored(listOf(entry("./", 'd'), entry("./usr"))))
+        assertTrue(DevelopmentArchivePolicy.isRootAnchored(listOf(entry(".", 'd'))))
+        assertFalse(DevelopmentArchivePolicy.isRootAnchored(listOf(entry("bin", 'l', "usr/bin"))))
+        assertFalse(DevelopmentArchivePolicy.isRootAnchored(emptyList()))
     }
 
     @Test

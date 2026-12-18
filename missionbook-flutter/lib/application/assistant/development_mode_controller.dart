@@ -1927,19 +1927,16 @@ class DevelopmentModeController extends ChangeNotifier {
       bool current() =>
           session == _activeSession && _sess.livePermissionPreset == value;
       try {
-        final result = await client.setPermissionPreset(sessionId, value);
-        if (!current() || result.success) return;
-        _sess.livePermissionPreset = null;
-        final detail = result.text?.trim();
-        _conn.error = detail == null || detail.isEmpty
-            ? 'DSH 未接受权限预设「$value」，当前仍使用原预设。'
-            : 'DSH 未接受权限预设「$value」：$detail';
+        await client.setPermissionPreset(sessionId, value);
       } catch (error) {
         if (!current()) return;
         _sess.livePermissionPreset = null;
-        _conn.error = describeError(error);
+        final detail = describeError(error).trim();
+        _conn.error = detail.isEmpty
+            ? 'DSH 未接受权限预设「$value」，当前仍使用原预设。'
+            : 'DSH 未接受权限预设「$value」：$detail';
+        _notify();
       }
-      _notify();
     }
   }
 

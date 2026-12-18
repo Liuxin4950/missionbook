@@ -37,6 +37,9 @@ internal object AssistantWorkspaceHost {
     /** 待处理摘要不受 watch（聊天面板是否打开）限制，面板收起时也要能更新角标。 */
     var onPendingSummary: ((Map<*, *>) -> Unit)? = null
 
+    /** 语音录入阶段；悬浮球据此在球旁展示录音/识别进度。 */
+    var onVoiceState: ((Map<*, *>) -> Unit)? = null
+
     fun acquire(context: Context, owner: Any): FlutterEngine {
         val app = context.applicationContext
         appContext = app
@@ -79,6 +82,9 @@ internal object AssistantWorkspaceHost {
                     }
                     "pendingSummary" -> (call.arguments as? Map<*, *>)?.let {
                         if (it["generation"] == generation) onPendingSummary?.invoke(it)
+                    }
+                    "voiceState" -> (call.arguments as? Map<*, *>)?.let {
+                        if (it["generation"] == generation) onVoiceState?.invoke(it)
                     }
                     "error" -> if (!closing) (call.arguments as? String)?.let { onError?.invoke(it) }
                     "verifyObservation" -> {

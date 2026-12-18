@@ -24,6 +24,21 @@ abstract interface class DisposableAssistantSpeech {
   Future<void> dispose();
 }
 
+/// 语音控制器对外的统一阶段；页面、悬浮球和后台保留策略共用同一投影。
+enum AssistantVoicePhase {
+  idle,
+  starting,
+  listening,
+  transcribing,
+  cancelling;
+
+  /// 是否占用麦克风或转写资源。取消中不再算活动会话。
+  bool get active =>
+      this == AssistantVoicePhase.starting ||
+      this == AssistantVoicePhase.listening ||
+      this == AssistantVoicePhase.transcribing;
+}
+
 class AssistantVoiceController extends ChangeNotifier {
   AssistantVoiceController(
     this._speech, {
@@ -52,6 +67,18 @@ class AssistantVoiceController extends ChangeNotifier {
   bool _cancelling = false;
 
   bool get busy => starting || stopping || _cancelling;
+
+  /// 单一阶段投影，避免 UI 与平台同步各自拼装布尔状态。
+  AssistantVoicePhase get phase {
+    if (_cancelling) return AssistantVoicePhase.cancelling;
+    if (starting) return AssistantVoicePhase.starting;
+    if (listening) return AssistantVoicePhase.listening;
+    if (stopping) return AssistantVoicePhase.transcribing;
+    return AssistantVoicePhase.idle;
+  }
+
+  /// 是否处于需要持续资源的语音会话中。
+  bool get active => phase.active;
 
   /// 页面打开后可在后台加载已有模型；失败由下一次 start 再重试。
   Future<void> warmUp() async {

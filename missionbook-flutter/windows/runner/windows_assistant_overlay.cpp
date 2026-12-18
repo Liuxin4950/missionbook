@@ -62,9 +62,13 @@ constexpr int kImageBadgeFallbackXInsetDp = 14;
 constexpr int kImageBadgeFallbackTopDp = 22;
 constexpr int kImageBadgeFallbackWidthDp = 28;
 constexpr int kImageBadgeFallbackHeightDp = 17;
+constexpr int kVoiceHintWidthDp = 148;
+constexpr int kVoiceHintHeightDp = 34;
+constexpr int kVoiceHintGapDp = 8;
 constexpr int kOverlayReferenceDpi = 96;
 constexpr int kChatPanelCornerRadiusDp = 22;
 constexpr int kImageBadgeCornerRadiusDp = 20;
+constexpr int kVoiceHintCornerRadiusDp = 16;
 constexpr int kDockHandleCornerRadiusDp = 4;
 constexpr int kOverlayToolCornerRadiusDp = 10;
 
@@ -159,6 +163,19 @@ struct Part {
   RECT rect;
   bool circle = true;
 };
+
+bool FitsParts(const std::vector<Part>& parts, const RECT& safe,
+               const RECT& candidate) {
+  if (candidate.left < safe.left || candidate.right > safe.right ||
+      candidate.top < safe.top || candidate.bottom > safe.bottom) {
+    return false;
+  }
+  for (const auto& part : parts) {
+    RECT overlap{};
+    if (IntersectRect(&overlap, &candidate, &part.rect)) return false;
+  }
+  return true;
+}
 }  // namespace
 
 class WindowsAssistantOverlay::Host {
@@ -231,7 +248,10 @@ class WindowsAssistantOverlay::Host {
     } else {
       UpdateTimer();
       Layout();
-      if (client_ready_) RequestWatch(true);
+      if (client_ready_) {
+        RequestWatch(true);
+        RequestVoiceState();
+      }
     }
     return true;
   }
@@ -315,6 +335,7 @@ class WindowsAssistantOverlay::Host {
         assistant_chat_visible_ = false;
         pending_count_ = 0;
         pending_summary_ = Value();
+        ClearVoiceState();
       }
       generation_ = *args;
       if (enabled_ && !EnsureWindow()) {
@@ -322,7 +343,10 @@ class WindowsAssistantOverlay::Host {
       }
       UpdateTimer();
       Layout();
-      if (enabled_ && client_ready_) RequestWatch(mode_ != "chat");
+      if (enabled_ && client_ready_) {
+        RequestWatch(mode_ != "chat");
+        RequestVoiceState();
+      }
     } else if (method == "unavailable" && args && *args == generation_) {
       generation_ = Value();
       InvalidateUsage();
@@ -336,10 +360,16 @@ class WindowsAssistantOverlay::Host {
       pending_count_ = 0;
       pending_summary_ = Value();
       known_pending_keys_.clear();
+      ClearVoiceState();
       ResetClient();
       Layout();
     } else if (method == "resetObservation") {
       InvalidateUsage();
+    } else if (method == "voiceState" && args) {
+      const auto* gen = Field(args, "generation");
+      if (gen && *gen == generation_) {
+        ApplyVoiceState(*args);
+      }
     } else if (method == "state" && args) {
       RenderState(*args);
     } else if (method == "pendingSummary" && args) {
@@ -468,8 +498,12 @@ class WindowsAssistantOverlay::Host {
         Publish(std::get<std::string>(entry.first).c_str(), entry.second);
       }
       if (!pending_summary_.IsNull()) Publish("pendingSummary", pending_summary_);
+      if (!voice_state_.IsNull()) Publish("voiceState", voice_state_);
       Layout();
-      if (enabled_) RequestWatch(mode_ != "chat");
+      if (enabled_) {
+        RequestWatch(mode_ != "chat");
+        RequestVoiceState();
+      }
       return;
     }
     if (method == "painted") {
@@ -612,6 +646,50 @@ class WindowsAssistantOverlay::Host {
     Invoke("watch", {{Value("compact"), Value(compact)}}, [this](const Value* state) {
       if (state) RenderState(*state);
     }, [this](const std::string& error) { Publish("error", Value(error)); });
+  }
+
+  static bool VoiceActive(const Value& value) {
+    const auto* phase_value = Field(&value, "phase");
+    const auto* phase = phase_value ? std::get_if<std::string>(phase_value) : nullptr;
+    return phase && (*phase == "starting" || *phase == "listening" ||
+                     *phase == "transcribing");
+  }
+
+  void ApplyVoiceState(const Value& value) {
+    const bool active = VoiceActive(value);
+    const bool managed = Flag(&value, "managed");
+    voice_state_ = value;
+    const bool layout_changed = active != voice_active_ || managed != voice_managed_;
+    voice_active_ = active;
+    voice_managed_ = managed;
+    if (client_ready_) Publish("voiceState", value);
+    if (layout_changed) Layout();
+  }
+
+  void ClearVoiceState() {
+    const bool changed = voice_active_ || voice_managed_;
+    voice_state_ = Value();
+    voice_active_ = false;
+    voice_managed_ = false;
+    if (client_ready_) {
+      Publish("voiceState", Value(Map{
+          {Value("phase"), Value("idle")},
+          {Value("seconds"), Value(0)},
+          {Value("managed"), Value(false)}}));
+    }
+    if (changed) Layout();
+  }
+
+  void RequestVoiceState() {
+    if (generation_.IsNull()) return;
+    Invoke("getVoiceState", {}, [this](const Value* value) {
+      if (!value) return;
+      const auto* fields = std::get_if<Map>(value);
+      if (!fields) return;
+      Map state = *fields;
+      state[Value("generation")] = generation_;
+      ApplyVoiceState(Value(std::move(state)));
+    });
   }
 
   void BeginCapture() {
@@ -996,22 +1074,14 @@ class WindowsAssistantOverlay::Host {
       if (image_count_ > 0) {
         const LONG badge_width = Dp(kImageBadgeWidthDp);
         const LONG badge_height = Dp(kImageBadgeHeightDp);
-        const auto fits = [&](const RECT& rect) {
-          if (rect.top < safe.top || rect.bottom > safe.bottom) return false;
-          for (const auto& part : parts) {
-            RECT overlap{};
-            if (IntersectRect(&overlap, &rect, &part.rect)) return false;
-          }
-          return true;
-        };
         const LONG badge_x = CenterX(ball) - badge_width / 2;
         auto badge = Box(badge_x, ball.top - badge_height - Dp(kImageBadgeGapDp),
                          badge_width, badge_height);
-        if (!fits(badge)) {
+        if (!FitsParts(parts, safe, badge)) {
           badge = Box(badge_x, ball.bottom + Dp(kImageBadgeGapDp),
                       badge_width, badge_height);
         }
-        if (!fits(badge)) {
+        if (!FitsParts(parts, safe, badge)) {
           badge = Box(CenterX(ball) - Dp(kImageBadgeFallbackXInsetDp),
                       ball.bottom - Dp(kImageBadgeFallbackTopDp),
                       Dp(kImageBadgeFallbackWidthDp),
@@ -1019,6 +1089,45 @@ class WindowsAssistantOverlay::Host {
         }
         parts.push_back({"badge", badge, false});
       }
+    }
+    if (voice_active_ && mode_ != "chat") {
+      const LONG width = Dp(kVoiceHintWidthDp);
+      const LONG height = Dp(kVoiceHintHeightDp);
+      const LONG gap = Dp(kVoiceHintGapDp);
+      RECT hint{};
+      bool placed = false;
+      if (dock_ != 0) {
+        // 贴边时锚在把手上，向屏幕内侧展开，保证录音/识别状态仍然可见。
+        const auto& handle = parts.front().rect;
+        const LONG x = dock_ < 0 ? handle.right + gap : handle.left - gap - width;
+        const LONG y = Clamp(CenterY(handle) - height / 2, safe.top,
+                             safe.bottom - height);
+        hint = Box(Clamp(x, safe.left, safe.right - width), y, width, height);
+      } else {
+        const LONG centeredX =
+            Clamp(CenterX(ball) - width / 2, safe.left, safe.right - width);
+        const LONG sideY =
+            Clamp(CenterY(ball) - height / 2, safe.top, safe.bottom - height);
+        const RECT candidates[] = {
+            Box(centeredX, ball.bottom + gap, width, height),
+            Box(centeredX, ball.top - gap - height, width, height),
+            Box(ball.right + gap, sideY, width, height),
+            Box(ball.left - gap - width, sideY, width, height),
+        };
+        for (const auto& candidate : candidates) {
+          if (FitsParts(parts, safe, candidate)) {
+            hint = candidate;
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          hint = Box(centeredX,
+                     Clamp(ball.bottom + gap, safe.top, safe.bottom - height),
+                     width, height);
+        }
+      }
+      parts.push_back({"voiceHint", hint, false});
     }
     RECT bounds = parts.front().rect;
     for (const auto& part : parts) UnionRect(&bounds, &bounds, &part.rect);
@@ -1033,6 +1142,8 @@ class WindowsAssistantOverlay::Host {
               ? kChatPanelCornerRadiusDp
               : part.id == "badge" || part.id == "pendingBadge"
               ? kImageBadgeCornerRadiusDp
+              : part.id == "voiceHint"
+              ? kVoiceHintCornerRadiusDp
               : part.id == "handle"
               ? kDockHandleCornerRadiusDp
               : kOverlayToolCornerRadiusDp);
@@ -1150,10 +1261,13 @@ class WindowsAssistantOverlay::Host {
   std::string mode_ = "closed";
   std::string draft_key_;
   Value generation_;
+  Value voice_state_;
   Map appearance_;
   bool notice_active_ = false;
   bool pending_active_ = false;
   bool assistant_chat_visible_ = false;
+  bool voice_active_ = false;
+  bool voice_managed_ = false;
   int pending_count_ = 0;
   Value pending_summary_;
   std::set<std::string> known_pending_keys_;

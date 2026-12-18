@@ -676,13 +676,11 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_restoring) return;
-    // 后台保留模型请求；麦克风单独结束，不能把切应用等同于用户停止AI。
+    // 后台保留模型请求；录音是否继续取决于是否有悬浮入口持续反馈进度。
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _assistant.setForeground(false);
-      if (widget.services._overlay?.desktopVoiceActive != true) {
-        unawaited(_assistantVoice.cancel());
-      }
+      unawaited(_handleVoiceOnBackground());
     }
     if (state == AppLifecycleState.detached) {
       _assistant.setForeground(false);
@@ -712,6 +710,15 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       unawaited(_refreshNotifications());
       unawaited(_plannedMissions?.refreshSafely());
     }
+  }
+
+  Future<void> _handleVoiceOnBackground() async {
+    if (!widget.services.assistantVoiceActive) return;
+    if (await widget.services.canKeepVoiceInBackground()) return;
+    // 查询策略期间用户可能已回到前台或语音自行结束，不能误取消新一轮。
+    if (widget.services.appForeground) return;
+    if (!widget.services.assistantVoiceActive) return;
+    await _assistantVoice.cancel();
   }
 
   Future<void> _initNotifications() async {
