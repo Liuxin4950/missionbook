@@ -67,7 +67,6 @@ class _AssistantSettingsLoaderState extends State<AssistantSettingsLoader> {
       appBar: AppTopBar(
         title: widget.title,
         maxContentWidth: AppLayout.settingsMaxWidth,
-        useDashboardWidthWhenFullScreen: false,
       ),
       body: SafeArea(
         top: false,
@@ -177,29 +176,17 @@ class _AssistantSettingsFormState extends State<AssistantSettingsForm> {
           appBar: AppTopBar(
             title: widget.title,
             maxContentWidth: widget.maxContentWidth,
-            useDashboardWidthWhenFullScreen: false,
             canGoBack: !widget.busy,
             onBack: _back,
             actions: widget.actions,
           ),
-          body: SafeArea(
-            top: false,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: pageContentMaxWidth(
-                    context,
-                    widget.maxContentWidth,
-                    useDashboardWidthWhenFullScreen: false,
-                  ),
-                ),
-                child: ListView(
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: AppLayout.pagePadding(context),
-                  children: [widget.child],
-                ),
-              ),
+          body: PageContentFrame(
+            maxWidth: widget.maxContentWidth,
+            child: ListView(
+              keyboardDismissBehavior:
+                  ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: AppLayout.pagePadding(context),
+              children: [widget.child],
             ),
           ),
           // 把键盘避让计入底栏，SnackBar 也会停在保存按钮上方。
@@ -212,7 +199,6 @@ class _AssistantSettingsFormState extends State<AssistantSettingsForm> {
                 child: SingleChildScrollView(
                   child: PageFooterBar(
                     maxContentWidth: widget.maxContentWidth,
-                    useDashboardWidthWhenFullScreen: false,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,

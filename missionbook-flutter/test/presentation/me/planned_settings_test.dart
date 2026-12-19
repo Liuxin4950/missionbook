@@ -140,7 +140,12 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('提前 10 分钟提醒'), findsOneWidget);
+    expect(find.textContaining('无法撤销已安排的系统提醒'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-提前提醒')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('无法撤销已安排的系统提醒'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     await tester.tap(row);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('reminder-minutes-30')));

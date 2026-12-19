@@ -432,7 +432,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                                 key: const Key('goal-analysis-replan'),
                                 icon: Icons.auto_awesome_outlined,
                                 title: '根据最近评价调整下一周',
-                                subtitle: '读取最近任务评价，只调整未来 7 天',
+                                help: '读取最近任务评价，只调整未来 7 天',
                                 onTap: () => openAssistant(
                                   context,
                                   goalId: goal.id,

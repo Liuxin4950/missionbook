@@ -119,7 +119,7 @@ class _SpeechFormState extends State<_SpeechForm> {
                 key: const Key('assistant-speech-test'),
                 icon: Icons.mic_outlined,
                 title: '试用语音',
-                subtitle: changed ? '请先保存当前修改' : '录音并检查识别文字',
+                help: changed ? '请先保存当前修改' : '录音并检查识别文字',
                 enabled: !_saving && !widget.controller.isBusy && !changed,
                 onTap: () => openDetailPane<void>(
                   context,
@@ -469,7 +469,6 @@ class _AssistantSpeechTestPageState extends State<AssistantSpeechTestPage>
     appBar: const AppTopBar(
       title: '试用语音',
       maxContentWidth: AppLayout.settingsFormMaxWidth,
-      useDashboardWidthWhenFullScreen: false,
     ),
     body: SafeArea(
       top: false,
@@ -479,7 +478,6 @@ class _AssistantSpeechTestPageState extends State<AssistantSpeechTestPage>
             maxWidth: pageContentMaxWidth(
               context,
               AppLayout.settingsFormMaxWidth,
-              useDashboardWidthWhenFullScreen: false,
             ),
           ),
           child: AnimatedBuilder(

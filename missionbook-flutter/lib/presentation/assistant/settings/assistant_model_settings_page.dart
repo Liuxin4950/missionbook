@@ -8,7 +8,6 @@ import '../../../application/errors/user_error_message.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_expansion.dart';
 import '../../widgets/app_chrome.dart';
@@ -99,14 +98,16 @@ class _ModelOverviewState extends State<_ModelOverview> {
       appBar: AppTopBar(
         title: 'AI 模型',
         maxContentWidth: AppLayout.settingsMaxWidth,
-        useDashboardWidthWhenFullScreen: false,
       ),
       body: SafeArea(
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: AppLayout.settingsMaxWidth,
+            constraints: BoxConstraints(
+              maxWidth: pageContentMaxWidth(
+                context,
+                AppLayout.settingsMaxWidth,
+              ),
             ),
             child: ListView(
               padding: AppLayout.pagePadding(context),
@@ -131,159 +132,180 @@ class _ModelOverviewState extends State<_ModelOverview> {
                   ),
                   const SizedBox(height: AppMetrics.spaceLg),
                 ],
-                AdaptiveColumns(
+                AppSettingsGrid(
                   minColumnWidth: AppLayout.paneLeftMin,
-                  maxColumns: 2,
                   children: [
                     AppSettingsSection(
                       title: '模型选择',
                       padding: EdgeInsets.zero,
                       child: Column(
                         children: [
-                            AppSettingsRow(
-                              key: const Key('assistant-default-model'),
-                              icon: Icons.star_outline,
-                              title: '新会话默认模型',
-                              subtitle: _describe(
-                                defaultModel,
-                                catalog.providerForProfile(
-                                  defaultModel?.profileId ?? '',
-                                ),
-                              ),
-                              enabled: !_busy,
-                              onTap: _chooseDefault,
-                            ),
-                            const Divider(height: 1),
-                            AppSettingsRow(
-                              key: const Key('assistant-summary-model'),
-                              icon: Icons.summarize_outlined,
-                              title: '摘要模型',
-                              subtitle:
-                                  '${catalog.selection.summaryProfileId == null ? '跟随默认 · ' : ''}${_describe(summaryModel, catalog.providerForProfile(summaryModel?.profileId ?? ''))}',
-                              enabled: !_busy,
-                              onTap: _chooseSummary,
-                            ),
-                            const Divider(height: 1),
-                            AppSettingsRow(
-                              icon: Icons.history,
-                              title: '接续近期会话',
-                              subtitle: '最多 3 个同范围会话',
-                              enabled: !_busy && !_controller.isBusy,
-                              trailing: Semantics(
-                                label: '接续近期会话',
-                                child: Switch(
-                                  key: const Key('assistant-recent-summaries'),
-                                  value:
-                                      _controller.recentConversationSummaries,
-                                  onChanged: _busy || _controller.isBusy
-                                      ? null
-                                      : (value) => _run(
-                                          () => _controller
-                                              .setRecentConversationSummaries(
-                                                value,
-                                              ),
-                                        ),
-                                ),
+                          AppSettingsRow(
+                            key: const Key('assistant-default-model'),
+                            icon: Icons.star_outline,
+                            title: '新会话默认模型',
+                            value: _describe(
+                              defaultModel,
+                              catalog.providerForProfile(
+                                defaultModel?.profileId ?? '',
                               ),
                             ),
-                            if (sessionOpen) ...[
-                              const Divider(height: 1),
-                              AppSettingsRow(
-                                key: const Key('assistant-session-model'),
-                                icon: Icons.chat_bubble_outline,
-                                title: '当前会话模型',
-                                subtitle: _describe(
-                                  sessionModel,
-                                  catalog.providerForProfile(
-                                    sessionModel?.profileId ?? '',
-                                  ),
-                                ),
-                                enabled: !_busy,
-                                onTap: _chooseSessionModel,
-                              ),
-                            ],
-                            const Divider(height: 1),
-                            AppSettingsRow(
-                              key: const Key('assistant-test-connection'),
-                              icon: Icons.wifi_tethering,
-                              title: '测试连接',
-                              subtitle: _connectionSubtitle(catalog),
-                              enabled: !_busy && !_testingConnection,
-                              onTap: _busy || _testingConnection
-                                  ? null
-                                  : _testConnection,
-                              trailing: _testingConnection
-                                  ? const SizedBox.square(
-                                      key: Key('assistant-connection-progress'),
-                                      dimension: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
+                            enabled: !_busy,
+                            onTap: _chooseDefault,
+                          ),
+                          appSettingsRowDivider,
+                          AppSettingsRow(
+                            key: const Key('assistant-summary-model'),
+                            icon: Icons.summarize_outlined,
+                            title: '摘要模型',
+                            value:
+                                '${catalog.selection.summaryProfileId == null ? '跟随默认 · ' : ''}${_describe(summaryModel, catalog.providerForProfile(summaryModel?.profileId ?? ''))}',
+                            enabled: !_busy,
+                            onTap: _chooseSummary,
+                          ),
+                          appSettingsRowDivider,
+                          AppSettingsRow(
+                            icon: Icons.history,
+                            title: '接续近期会话',
+                            help: '最多 3 个同范围会话',
+                            enabled: !_busy && !_controller.isBusy,
+                            trailing: Semantics(
+                              label: '接续近期会话',
+                              child: Switch(
+                                key: const Key('assistant-recent-summaries'),
+                                value: _controller.recentConversationSummaries,
+                                onChanged: _busy || _controller.isBusy
+                                    ? null
+                                    : (value) => _run(
+                                        () => _controller
+                                            .setRecentConversationSummaries(
+                                              value,
+                                            ),
                                       ),
-                                    )
-                                  : _connectionError != null
-                                  ? Icon(
-                                      Icons.error_outline,
-                                      color: context.appColors.error,
-                                    )
-                                  : _connectionResult != null
-                                  ? Icon(
-                                      Icons.check_circle_outline,
-                                      color: context.appColors.primary,
-                                    )
-                                  : null,
+                              ),
+                            ),
+                            onTap: _busy || _controller.isBusy
+                                ? null
+                                : () => _run(
+                                    () => _controller
+                                        .setRecentConversationSummaries(
+                                          !_controller
+                                              .recentConversationSummaries,
+                                        ),
+                                  ),
+                          ),
+                          if (sessionOpen) ...[
+                            appSettingsRowDivider,
+                            AppSettingsRow(
+                              key: const Key('assistant-session-model'),
+                              icon: Icons.chat_bubble_outline,
+                              title: '当前会话模型',
+                              value: _describe(
+                                sessionModel,
+                                catalog.providerForProfile(
+                                  sessionModel?.profileId ?? '',
+                                ),
+                              ),
+                              enabled: !_busy,
+                              onTap: _chooseSessionModel,
                             ),
                           ],
-                        ),
+                          appSettingsRowDivider,
+                          AppSettingsRow(
+                            key: const Key('assistant-test-connection'),
+                            icon: Icons.wifi_tethering,
+                            title: '测试连接',
+                            help: '测试当前模型连接',
+                            value: _connectionStatusValue(catalog),
+                            enabled: !_busy && !_testingConnection,
+                            onTap: _busy || _testingConnection
+                                ? null
+                                : _testConnection,
+                            trailing: _testingConnection
+                                ? const SizedBox.square(
+                                    key: Key('assistant-connection-progress'),
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : _connectionError != null
+                                ? Icon(
+                                    Icons.error_outline,
+                                    color: context.appColors.error,
+                                  )
+                                : _connectionResult != null
+                                ? Icon(
+                                    Icons.check_circle_outline,
+                                    color: context.appColors.primary,
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ),
                     ),
                     AppSettingsSection(
                       title: '服务与模型',
                       padding: EdgeInsets.zero,
                       child: Column(
                         children: [
-                            for (final provider in providers) ...[
-                              AppSettingsRow(
-                                key: Key(
-                                  'assistant-provider-${provider.providerId}',
-                                ),
-                                icon: Icons.dns_outlined,
-                                title: provider.displayName,
-                                subtitle: [
-                                  assistantProtocolShortLabel(
-                                    provider.protocol,
-                                  ),
-                                  '${catalog.modelsOfProvider(provider.providerId).where((model) => !model.archived).length} 个模型',
-                                  if (!provider.requiresCredential)
-                                    '免鉴权'
-                                  else if (_controller.providerHasCredential(
-                                    provider.providerId,
-                                  ))
-                                    '已配置 Key'
-                                  else
-                                    '未配置 Key',
-                                  if (provider.archived) '已停用',
-                                ].join(' · '),
-                                enabled: !_busy,
-                                onTap: () => _openProvider(provider),
-                                trailing: IconButton(
+                          for (final provider in providers) ...[
+                            Builder(
+                              builder: (_) {
+                                final modelCount = catalog
+                                    .modelsOfProvider(provider.providerId)
+                                    .where((model) => !model.archived)
+                                    .length;
+                                final keyStatus = !provider.requiresCredential
+                                    ? '免鉴权'
+                                    : _controller.providerHasCredential(
+                                        provider.providerId,
+                                      )
+                                    ? '已配置 Key'
+                                    : '未配置 Key';
+                                return AppSettingsRow(
                                   key: Key(
-                                    'assistant-delete-provider-${provider.providerId}',
+                                    'assistant-provider-${provider.providerId}',
                                   ),
-                                  tooltip: '删除服务：${provider.displayName}',
-                                  icon: const Icon(Icons.delete_outline),
-                                  onPressed: _busy || _controller.isBusy
-                                      ? null
-                                      : () => _deleteProvider(provider),
-                                ),
-                              ),
-                              const Divider(height: 1),
-                            ],
-                            AppSettingsRow(
-                              key: const Key('assistant-add-provider'),
-                              icon: Icons.add_rounded,
-                              title: '添加服务',
-                              enabled: !_busy,
-                              onTap: _busy ? null : () => _openProvider(null),
+                                  icon: Icons.dns_outlined,
+                                  title: provider.displayName,
+                                  value: [
+                                    '$modelCount 个模型',
+                                    keyStatus,
+                                    if (provider.archived) '已停用',
+                                  ].join(' · '),
+                                  help: [
+                                    assistantProtocolShortLabel(
+                                      provider.protocol,
+                                    ),
+                                    '$modelCount 个模型',
+                                    keyStatus,
+                                    if (provider.archived) '已停用',
+                                  ].join(' · '),
+                                  enabled: !_busy,
+                                  onTap: () => _openProvider(provider),
+                                  trailing: IconButton(
+                                    key: Key(
+                                      'assistant-delete-provider-${provider.providerId}',
+                                    ),
+                                    tooltip: '删除服务：${provider.displayName}',
+                                    icon: const Icon(Icons.delete_outline),
+                                    onPressed: _busy || _controller.isBusy
+                                        ? null
+                                        : () => _deleteProvider(provider),
+                                  ),
+                                );
+                              },
                             ),
+                            appSettingsRowDivider,
+                          ],
+                          AppSettingsRow(
+                            key: const Key('assistant-add-provider'),
+                            icon: Icons.add_rounded,
+                            title: '添加服务',
+                            enabled: !_busy,
+                            onTap: _busy ? null : () => _openProvider(null),
+                          ),
                         ],
                       ),
                     ),
@@ -298,21 +320,27 @@ class _ModelOverviewState extends State<_ModelOverview> {
                       leading: const Icon(Icons.pause_circle_outline),
                       title: Text('已停用模型 · ${archivedModels.length}'),
                       children: [
-                        for (final model in archivedModels) ...[
+                        for (
+                          var index = 0;
+                          index < archivedModels.length;
+                          index++
+                        ) ...[
+                          if (index > 0) appSettingsRowDivider,
                           AppSettingsRow(
                             icon: Icons.pause_circle_outline,
-                            title: model.label,
-                            subtitle: catalog
-                                .providerForProfile(model.profileId)
+                            title: archivedModels[index].label,
+                            value: catalog
+                                .providerForProfile(
+                                  archivedModels[index].profileId,
+                                )
                                 ?.displayName,
                             trailing: TextButton(
                               onPressed: _busy
                                   ? null
-                                  : () => _restoreModel(model),
+                                  : () => _restoreModel(archivedModels[index]),
                               child: const Text('恢复'),
                             ),
                           ),
-                          const Divider(height: 1),
                         ],
                       ],
                     ),
@@ -456,7 +484,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
   });
 
   /// 连接检查始终使用当前生效模型，避免复制网关内的请求实现。
-  String _connectionSubtitle(ProviderCatalog catalog) {
+  String? _connectionStatusValue(ProviderCatalog catalog) {
     final model = catalog.modelOfProfile(_controller.modelProfileId);
     final provider = catalog.providerForProfile(model?.profileId ?? '');
     if (_testingConnection) {
@@ -464,7 +492,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
     }
     if (_connectionError != null) return _connectionError!;
     if (_connectionResult != null) return '连接正常：$_connectionResult';
-    return '测试当前模型连接';
+    return null;
   }
 
   Future<void> _testConnection() async {

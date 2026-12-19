@@ -597,7 +597,7 @@ class MissionEvidenceSectionState extends State<MissionEvidenceSection>
               onTap: () => setState(() => _expanded = true),
               icon: Icons.attach_file_outlined,
               title: hasFormal ? '补充材料' : '添加材料',
-              subtitle: hasDraft ? '有未提交的草稿' : null,
+              value: hasDraft ? '有未提交的草稿' : null,
             ),
           ),
         ],

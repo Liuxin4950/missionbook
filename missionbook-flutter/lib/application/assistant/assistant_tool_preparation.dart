@@ -54,13 +54,13 @@ extension _AssistantToolPreparation on AssistantTools {
         if (input.containsKey('name')) '名称「${next.name}」',
         if (input.containsKey('userAddress'))
           next.userAddress.isEmpty ? '清除称呼' : '称呼「${next.userAddress}」',
-        if (input.containsKey('customMode'))
-          next.customMode ? '开启自定义角色' : '切回预设角色',
-        if (input.containsKey('roleMarkdown')) 'ROLE.md',
+        if (input.containsKey('rolePreset') || input.containsKey('rolePrompt'))
+          '角色定位「${next.roleLabel}」',
+        if (input.containsKey('replyStylePreset') ||
+            input.containsKey('replyStylePrompt'))
+          '回答风格「${next.replyStyleLabel}」',
         if (input.containsKey('skillsMarkdown'))
-          next.skillsMarkdown.trim().isEmpty ? '清除 SKILLS.md' : 'SKILLS.md',
-        if (input.containsKey('customRole')) '角色定位',
-        if (input.containsKey('customReplyStyle')) '回答风格',
+          next.skillsMarkdown.trim().isEmpty ? '清除个人技能' : '个人技能',
       ];
       return PreparedToolCall(
         input,

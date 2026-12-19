@@ -7,7 +7,9 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../application/notifications/proactive_notifications.dart';
 import '../../widgets/app_chrome.dart';
+import '../../widgets/app_help_label.dart';
 import '../../widgets/app_inputs.dart';
+import '../../widgets/app_settings_widgets.dart';
 
 /// 主动助手提醒的渠道与安静时段；其余频率参数沿用默认策略。
 class AssistantProactiveSettings extends StatefulWidget {
@@ -74,42 +76,46 @@ class _AssistantProactiveSettingsState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SwitchListTile(
+          AppSettingsRow(
             key: const Key('assistant-proactive-notifications'),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppMetrics.rowHorizontalInset,
-              vertical: AppMetrics.spaceSm,
+            icon: Icons.notifications_active_outlined,
+            title: '主动助手提醒',
+            help: '有待跟进任务时推送系统通知',
+            enabled: !_saving,
+            trailing: Switch(
+              value: _value.systemNotificationsEnabled,
+              onChanged: _saving
+                  ? null
+                  : (enabled) => _save(
+                      _value.copyWith(systemNotificationsEnabled: enabled),
+                    ),
             ),
-            secondary: const Icon(Icons.notifications_active_outlined),
-            title: const Text('主动助手提醒'),
-            subtitle: const Text('有待跟进任务时推送系统通知'),
-            value: _value.systemNotificationsEnabled,
-            onChanged: _saving
+            onTap: _saving
                 ? null
-                : (enabled) => _save(
-                    _value.copyWith(systemNotificationsEnabled: enabled),
+                : () => _save(
+                    _value.copyWith(
+                      systemNotificationsEnabled:
+                          !_value.systemNotificationsEnabled,
+                    ),
                   ),
           ),
-          const Divider(height: 1),
+          appSettingsRowDivider,
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              AppMetrics.spaceLg,
+              AppMetrics.rowHorizontalInset,
+              AppMetrics.spaceSm,
+              AppMetrics.rowHorizontalInset,
               AppMetrics.spaceMd,
-              AppMetrics.spaceLg,
-              AppMetrics.spaceLg,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('安静时段', style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: AppMetrics.spaceXs),
-                Text(
-                  '此期间仅在应用内提示',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appColors.textSecondary,
-                  ),
+                AppHelpLabel(
+                  label: '安静时段',
+                  message: '此期间仅在应用内提示',
+                  style: Theme.of(context).textTheme.titleSmall,
                 ),
-                const SizedBox(height: AppMetrics.spaceMd),
+                const SizedBox(height: AppMetrics.spaceSm),
                 Row(
                   children: [
                     Expanded(

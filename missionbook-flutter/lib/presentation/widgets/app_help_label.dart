@@ -10,11 +10,15 @@ class AppHelpLabel extends StatefulWidget {
     required this.label,
     required this.message,
     this.style,
+    this.enabled = true,
+    this.maxLines = 2,
   });
 
   final String label;
   final String message;
   final TextStyle? style;
+  final bool enabled;
+  final int maxLines;
 
   @override
   State<AppHelpLabel> createState() => _AppHelpLabelState();
@@ -29,7 +33,15 @@ class _AppHelpLabelState extends State<AppHelpLabel> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Flexible(child: Text(widget.label, style: widget.style)),
+        Flexible(
+          child: Text(
+            widget.label,
+            maxLines: widget.maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: widget.style,
+          ),
+        ),
+        const SizedBox(width: AppMetrics.spaceXs),
         Tooltip(
           key: _tooltip,
           message: widget.message,
@@ -52,7 +64,12 @@ class _AppHelpLabelState extends State<AppHelpLabel> {
             key: ValueKey('help-${widget.label}'),
             icon: const Icon(Icons.help_outline_rounded),
             iconSize: AppMetrics.iconSm,
-            color: colors.textSecondary,
+            color: widget.enabled ? colors.textSecondary : colors.onDisabled,
+            padding: const EdgeInsets.all(AppMetrics.spaceXs),
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             onPressed: () => _tooltip.currentState?.ensureTooltipVisible(),
           ),
         ),

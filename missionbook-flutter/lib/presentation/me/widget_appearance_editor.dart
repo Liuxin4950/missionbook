@@ -284,7 +284,6 @@ abstract class _AppearanceState<
       appBar: AppTopBar(
         title: _title,
         maxContentWidth: AppLayout.settingsMaxWidth,
-        useDashboardWidthWhenFullScreen: false,
         onBack: _handlePageBack,
         canGoBack: !_saving,
         backButtonKey: Key('$_keyPrefix-close'),
@@ -303,20 +302,9 @@ abstract class _AppearanceState<
           ),
         ],
       ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: pageContentMaxWidth(
-                context,
-                AppLayout.settingsMaxWidth,
-                useDashboardWidthWhenFullScreen: false,
-              ),
-            ),
-            child: _body(context),
-          ),
-        ),
+      body: PageContentFrame(
+        maxWidth: AppLayout.settingsMaxWidth,
+        child: _body(context),
       ),
     );
   }

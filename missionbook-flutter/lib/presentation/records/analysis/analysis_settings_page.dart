@@ -129,7 +129,6 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
       appBar: AppTopBar(
         title: '自动总结',
         maxContentWidth: AppLayout.settingsFormMaxWidth,
-        useDashboardWidthWhenFullScreen: false,
         canGoBack: !_saving,
         onBack: back,
         actions: [
@@ -144,14 +143,9 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
           ),
         ],
       ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: AppLayout.settingsFormMaxWidth,
-            ),
-            child: Column(
+      body: PageContentFrame(
+        maxWidth: AppLayout.settingsFormMaxWidth,
+        child: Column(
               children: [
                 Expanded(
                   child: _scopes == null
@@ -167,9 +161,10 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
                       : ListView(
                           padding: AppLayout.pagePadding(context),
                           children: [
-                            AppSectionCard(
+                            AppSettingsSection(
+                              title: '自动总结范围',
                               padding: EdgeInsets.zero,
-                              child: Column(
+                              child: AppSettingsCardColumn(
                                 children: [
                                   for (final entry in labels.entries)
                                     AppSettingsRow(
@@ -180,7 +175,7 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
                                         _ => Icons.flag_outlined,
                                       },
                                       title: entry.value.$1,
-                                      subtitle: entry.value.$2,
+                                      help: entry.value.$2,
                                       enabled: !_saving,
                                       trailing: Switch(
                                         key: Key(
@@ -207,12 +202,13 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
                               ),
                             ),
                             const SizedBox(height: AppMetrics.spaceLg),
-                            AppSectionCard(
+                            AppSettingsSection(
+                              title: '对话记忆',
                               padding: EdgeInsets.zero,
                               child: AppSettingsRow(
                                 icon: Icons.psychology_outlined,
                                 title: '自动整理对话记忆',
-                                subtitle: _memoryEnabled
+                                help: _memoryEnabled
                                     ? '自动从新对话提取偏好与事实'
                                     : '已暂停抽取，已有记忆仍可使用',
                                 enabled: !_savingMemory,
@@ -238,7 +234,6 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
                 ),
                 PageFooterBar(
                   maxContentWidth: AppLayout.settingsFormMaxWidth,
-                  useDashboardWidthWhenFullScreen: false,
                   child: AppSettingsFooterAction(
                     child: FilledButton(
                       key: const Key('analysis-save-settings'),
@@ -249,8 +244,6 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
                 ),
               ],
             ),
-          ),
-        ),
       ),
     ),
   );

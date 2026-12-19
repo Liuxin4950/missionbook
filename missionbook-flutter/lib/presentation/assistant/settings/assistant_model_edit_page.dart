@@ -331,37 +331,30 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                 }),
               ),
               const Divider(height: AppMetrics.spaceXl),
-              SwitchListTile(
+              AppSettingsRow(
                 key: const Key('assistant-model-thinking'),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: AppMetrics.spaceLg,
+                icon: Icons.psychology_outlined,
+                title: '推理等级（思考）',
+                help: _thinking ? '聊天输入区可以选择下列档位' : '该模型不思考，请求不带推理参数',
+                trailing: Switch(
+                  value: _thinking,
+                  onChanged: _setThinking,
                 ),
-                title: const Text('推理等级（思考）'),
-                subtitle: Text(
-                  _thinking ? '聊天输入区可以选择下列档位' : '该模型不思考，请求不带推理参数',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appColors.textSecondary,
-                  ),
-                ),
-                value: _thinking,
-                onChanged: _setThinking,
+                onTap: () => _setThinking(!_thinking),
               ),
               if (_thinking) ...[
-                SwitchListTile(
+                appSettingsRowDivider,
+                AppSettingsRow(
                   key: const Key('assistant-model-off'),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppMetrics.spaceLg,
+                  icon: Icons.bolt_outlined,
+                  title: '提供「不思考」',
+                  help: _offersOff ? '可在不思考与各档位之间切换' : '该模型总是思考',
+                  trailing: Switch(
+                    value: _offersOff,
+                    onChanged: (value) =>
+                        _changeEfforts(() => _offersOff = value),
                   ),
-                  title: const Text('提供「不思考」'),
-                  subtitle: Text(
-                    _offersOff ? '可在不思考与各档位之间切换' : '该模型总是思考',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: context.appColors.textSecondary,
-                    ),
-                  ),
-                  value: _offersOff,
-                  onChanged: (value) =>
-                      _changeEfforts(() => _offersOff = value),
+                  onTap: () => _changeEfforts(() => _offersOff = !_offersOff),
                 ),
                 const SizedBox(height: AppMetrics.spaceSm),
                 Text('可选档位', style: Theme.of(context).textTheme.titleSmall),

@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_ports.dart';
 import 'package:mission_book/application/assistant/assistant_settings.dart';
+import 'package:mission_book/application/assistant/assistant_tool_router.dart';
 import 'package:mission_book/application/assistant/proactive_planner.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/data/assistant/drift_unified_reader.dart';
@@ -18,13 +19,12 @@ import '../../support/service_fixtures.dart';
 void main() {
   setUpAll(tz.initializeTimeZones);
 
-  test('自定义 ROLE.md 覆盖预设职责、支持 SKILLS.md 与历史回滚', () async {
+  test('自定义角色定位覆盖预设职责、支持 SKILLS.md 与历史回滚', () async {
     final store = MemoryAssistantSettingsStore();
     const xiaoZhou = AssistantPersona(
       name: '小舟',
       userAddress: '同学',
-      customMode: true,
-      roleMarkdown: '你是小舟，做我的读书搭档，先听我说，不主动催进度。',
+      customRole: '你是小舟，做我的读书搭档，先听我说，不主动催进度。',
       skillsMarkdown: '# 读书流程\n先讨论章节感想，明确要求后再排期。',
     );
     await store.savePersona(xiaoZhou, source: 'assistant');
@@ -44,6 +44,42 @@ void main() {
     expect(store.persona.name, '书祺');
     final updatedHistory = await store.readPersonaHistory();
     expect(updatedHistory.first.source, 'rollback');
+  });
+
+  test('旧版 customMode + roleMarkdown JSON 自动迁移为 customRole', () {
+    final migrated = AssistantPersona.fromJson({
+      'name': '旧助手',
+      'customMode': true,
+      'roleMarkdown': '# 身份\n你是专注写作的编辑助手。',
+      'skillsMarkdown': '# 写作流程\n先列提纲。',
+    });
+    expect(migrated.customRole, '# 身份\n你是专注写作的编辑助手。');
+    expect(migrated.roleLabel, '自定义定位');
+    expect(migrated.activeRole, contains('你是专注写作的编辑助手。'));
+    expect(migrated.skillsMarkdown, '# 写作流程\n先列提纲。');
+    final json = migrated.toJson();
+    expect(json.containsKey('customMode'), isFalse);
+    expect(json.containsKey('roleMarkdown'), isFalse);
+    expect(json['customRole'], '# 身份\n你是专注写作的编辑助手。');
+  });
+
+  test('persona 工具路由兼容旧参数名并映射到 rolePrompt / replyStylePrompt', () {
+    final updated = resolveToolCall('persona', {
+      'method': 'update',
+      'roleMarkdown': '新角色正文',
+      'customReplyStyle': '简短直接',
+      'skillsMarkdown': '# 流程\n先检查目标。',
+    });
+    expect(updated.legacyName, 'updateAssistantPersona');
+    expect(updated.input['rolePrompt'], '新角色正文');
+    expect(updated.input['replyStylePrompt'], '简短直接');
+    expect(updated.input['skillsMarkdown'], '# 流程\n先检查目标。');
+
+    final legacyRole = resolveToolCall('persona', {
+      'method': 'update',
+      'customRole': '旧字段定位',
+    });
+    expect(legacyRole.input['rolePrompt'], '旧字段定位');
   });
 
   test('ProactivePlanner 异步加载人格并尊重静默决策，不强行覆盖催促', () async {
@@ -77,8 +113,7 @@ void main() {
       clock: () => now,
       loadPersona: () async => const AssistantPersona(
         name: '小舟',
-        customMode: true,
-        roleMarkdown: '做我的读书搭档，先听我说，不主动催进度。',
+        customRole: '做我的读书搭档，先听我说，不主动催进度。',
       ),
       model: (prompt, {bool json = false}) async {
         seenPrompts.add(prompt);

@@ -185,7 +185,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('系统要求减少动效'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-动效')));
+    await tester.pumpAndSettle();
     expect(find.text('系统要求减少动效'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     expect(
       AppMotion.resolve(
         tester.element(find.byType(SettingsPage)),

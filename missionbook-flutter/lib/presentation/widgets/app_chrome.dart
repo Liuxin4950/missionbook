@@ -226,18 +226,48 @@ class PageSurfaceScope extends InheritedWidget {
 
 /// 页面正文、顶栏与底栏共用的限宽解析。
 ///
-/// `preferred` 为无穷大表示不设上限，直接铺满可用宽度；
-/// 否则默认整窗子页与主导航页共用 `dashboardMaxWidth`，设置页可关闭该行为。
-double pageContentMaxWidth(
-  BuildContext context,
-  double preferred, {
-  bool useDashboardWidthWhenFullScreen = true,
-}) {
+/// 全屏/整窗模式（`PageSurfaceScope.fullWidth == true`）统一铺满可用宽度；
+/// 并排右栏或无宿主作用域的独立预览保留页面传入的 `preferred` 限宽。
+double pageContentMaxWidth(BuildContext context, double preferred) {
   if (!preferred.isFinite) return preferred;
-  return useDashboardWidthWhenFullScreen &&
-          PageSurfaceScope.fullWidthOf(context)
+  return PageSurfaceScope.fullWidthOf(context)
       ? AppLayout.dashboardMaxWidth
       : preferred;
+}
+
+/// 二级页面正文共用的外框：与 [AppTopBar] 和 [PageFooterBar] 共享同一套宽度规则。
+///
+/// 全屏/整窗模式自动铺满工作区；并排右栏按 [maxWidth] 限宽居中。
+class PageContentFrame extends StatelessWidget {
+  const PageContentFrame({
+    super.key,
+    required this.child,
+    this.maxWidth = AppLayout.maxPageWidth,
+    this.alignment = Alignment.topCenter,
+    this.safeAreaBottom = true,
+  });
+
+  final Widget child;
+  final double maxWidth;
+  final AlignmentGeometry alignment;
+  final bool safeAreaBottom;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      bottom: safeAreaBottom,
+      child: Align(
+        alignment: alignment,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: pageContentMaxWidth(context, maxWidth),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
 }
 
 /// 主操作固定在滚动区外：统一左右边距、限宽居中、主按钮占满可用宽。
@@ -250,7 +280,6 @@ class PageFooterBar extends StatelessWidget {
     this.topPadding = AppMetrics.spaceSm,
     this.bottomPadding = AppMetrics.spaceLg,
     this.maxContentWidth = AppLayout.maxPageWidth,
-    this.useDashboardWidthWhenFullScreen = true,
   });
 
   /// 页面传入的主操作区（单按钮、双按钮行或按钮+提示列）。
@@ -261,9 +290,6 @@ class PageFooterBar extends StatelessWidget {
   final double bottomPadding;
   final double maxContentWidth;
 
-  /// 在全屏页面是否扩展到仪表盘宽度；应与正文和顶栏使用相同策略。
-  final bool useDashboardWidthWhenFullScreen;
-
   @override
   Widget build(BuildContext context) {
     return Center(
@@ -271,11 +297,7 @@ class PageFooterBar extends StatelessWidget {
       heightFactor: 1,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: pageContentMaxWidth(
-            context,
-            maxContentWidth,
-            useDashboardWidthWhenFullScreen: useDashboardWidthWhenFullScreen,
-          ),
+          maxWidth: pageContentMaxWidth(context, maxContentWidth),
         ),
         child: Padding(
           padding: EdgeInsets.fromLTRB(

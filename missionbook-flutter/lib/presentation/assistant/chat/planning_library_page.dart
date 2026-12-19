@@ -10,6 +10,7 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../data/platform/desktop_input_channel.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_top_bar.dart';
 
 enum _LibraryCategory {
@@ -1000,22 +1001,17 @@ class _LibraryBody extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: AppLayout.settingsMaxWidth),
-        child: ListView(
-          padding: AppLayout.pagePadding(context),
-          children: [
-            for (final child in children)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-                child: child,
-              ),
-          ],
-        ),
-      ),
+  Widget build(BuildContext context) => PageContentFrame(
+    maxWidth: AppLayout.settingsMaxWidth,
+    child: ListView(
+      padding: AppLayout.pagePadding(context),
+      children: [
+        for (final child in children)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+            child: child,
+          ),
+      ],
     ),
   );
 }

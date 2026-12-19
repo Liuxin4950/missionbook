@@ -60,15 +60,15 @@ void main() {
     );
   });
 
-  testWidgets('全屏子页与主工作区共用宽限宽，顶栏同步对齐', (tester) async {
+  testWidgets('全屏子页与主工作区统一 100% 铺满，顶栏同步对齐', (tester) async {
     await _pumpPage(tester, fullWidth: true);
 
     expect(
       tester.getSize(find.byKey(const Key('page-content-frame'))).width,
-      AppLayout.dashboardMaxWidth,
+      _windowSize.width,
     );
-    // 顶栏返回按钮与正文共用同一限宽：左内距 + 半触控宽。
-    final inset = 24 + (_windowSize.width - AppLayout.dashboardMaxWidth) / 2;
+    // 全屏无上限时，顶栏返回按钮贴合左内距（24）+ 半触控宽。
+    const inset = 24.0;
     expect(
       tester.getCenter(find.byTooltip('返回')).dx,
       closeTo(inset + 24, 0.01),

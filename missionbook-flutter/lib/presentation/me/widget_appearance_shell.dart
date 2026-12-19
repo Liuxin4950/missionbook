@@ -142,7 +142,7 @@ class WidgetSettingsSwitch extends StatelessWidget {
   Widget build(BuildContext context) => AppSettingsRow(
     icon: icon,
     title: title,
-    subtitle: subtitle,
+    help: subtitle,
     enabled: enabled,
     onTap: enabled ? () => onChanged(!value) : null,
     trailing: Switch(

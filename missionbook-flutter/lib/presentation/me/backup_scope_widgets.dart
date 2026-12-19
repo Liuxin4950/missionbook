@@ -27,17 +27,20 @@ class ScopePage extends StatelessWidget {
     appBar: AppTopBar(
       title: title,
       maxContentWidth: AppLayout.settingsFormMaxWidth,
-      useDashboardWidthWhenFullScreen: false,
     ),
     body: SafeArea(
       top: false,
       child: Column(
         children: [
           Expanded(
-            child: Center(
+            child: Align(
+              alignment: Alignment.topCenter,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: AppLayout.settingsFormMaxWidth,
+                constraints: BoxConstraints(
+                  maxWidth: pageContentMaxWidth(
+                    context,
+                    AppLayout.settingsFormMaxWidth,
+                  ),
                 ),
                 child: ListView.separated(
                   padding: AppLayout.pagePadding(context),
@@ -50,7 +53,7 @@ class ScopePage extends StatelessWidget {
             ),
           ),
           PageFooterBar(
-            useDashboardWidthWhenFullScreen: false,
+            maxContentWidth: AppLayout.settingsFormMaxWidth,
             child: AppSettingsFooterAction(
               child: FilledButton(
                 key: confirmKey,

@@ -17,15 +17,15 @@ enum WindowClass {
 
 /// 全局窗口分档、内容区宽度约束和响应式布局规则。
 abstract final class AppLayout {
-  static const maxPageWidth = 792.0; // 详情与阅读表面的限宽。
-  static const dashboardMaxWidth = 1920.0;
+  static const maxPageWidth = 792.0; // 并排右栏中详情与阅读表面的限宽。
+  static const dashboardMaxWidth = double.infinity; // 默认全屏/整窗模式铺满 100% 可用宽度。
   static const assistantPaneMaxWidth = 1180.0;
   static const formMaxWidth = 1080.0;
 
-  /// 设置首页与多栏设置页的居中最大宽度；宽屏下配合双栏卡片铺展，避免大屏单栏过度拉伸。
+  /// 并排右栏中设置首页与多栏设置页的居中最大宽度。
   static const settingsMaxWidth = 1160.0;
 
-  /// 单栏表单与明细设置子页的最大阅读/编辑宽度。
+  /// 并排右栏中单栏表单与明细设置子页的最大阅读/编辑宽度。
   static const settingsFormMaxWidth = 760.0;
   static const dashboardSplitWidth = 840.0; // 已扣除侧栏和页面边距。
 

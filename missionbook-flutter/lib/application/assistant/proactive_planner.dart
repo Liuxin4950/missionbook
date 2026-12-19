@@ -178,8 +178,7 @@ class ProactivePlanner {
   Future<ProactiveGenerationResult> generate(ProactiveInboxItem item) async {
     final initialPersona = loadPersona == null ? null : await loadPersona!();
     final useCustomRole = initialPersona != null
-        ? (initialPersona.customMode ||
-              initialPersona.customRole != null ||
+        ? (initialPersona.customRole != null ||
               initialPersona.role == AssistantRole.reviewer)
         : customRole();
     final detail = await _missions.findDetail(missionId: item.missionId);

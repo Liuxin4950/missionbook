@@ -18,22 +18,31 @@ extension _AssistantToolCatalog on AssistantTools {
       if (persona != null)
         AssistantTools._tool(
           'persona',
-          '统一助手角色与技能工具。method=get 读取 ROLE.md/SKILLS.md 或历史版本；update 修改名称/称呼/角色/风格/文档，或传 revisionId 回滚到指定历史版本。',
+          '统一助手角色与技能工具。method=get 读取角色定位、回答风格、个人技能或历史版本；update 修改名称/称呼/角色定位/回答风格/个人技能，或传 revisionId 回滚到指定历史版本。',
           AssistantTools._schema(
             {
               'method': AssistantTools._enum('操作类型', ['get', 'update']),
-              'document': AssistantTools._enum('文档', ['ROLE.md', 'SKILLS.md']),
               'includeHistory': AssistantTools._boolean('同时返回可回滚的历史版本列表'),
               'revisionId': AssistantTools._string('回滚目标历史版本编号（传则执行回滚）'),
-              'customMode': AssistantTools._boolean('开启/关闭自定义 ROLE.md 模式'),
-              'roleMarkdown': AssistantTools._string('完整 ROLE.md，最多3500字'),
-              'skillsMarkdown': AssistantTools._string(
-                '完整 SKILLS.md，最多3500字，空串清除',
-              ),
               'name': AssistantTools._string('助手名称，1至24字符'),
               'userAddress': AssistantTools._string('对用户的称呼，最多24字符'),
-              'customRole': AssistantTools._string('角色定位，最多2000字符'),
-              'customReplyStyle': AssistantTools._string('回答风格，最多2000字符'),
+              'rolePreset': AssistantTools._enum(
+                '切换为预设角色定位（清空自定义定位）',
+                AssistantRole.values.map((role) => role.name).toList(),
+              ),
+              'rolePrompt': AssistantTools._string(
+                '角色定位完整正文（支持 Markdown，最多3500字；空串恢复预设）',
+              ),
+              'replyStylePreset': AssistantTools._enum(
+                '切换为预设回答风格（清空自定义风格）',
+                AssistantReplyStyle.values.map((style) => style.name).toList(),
+              ),
+              'replyStylePrompt': AssistantTools._string(
+                '回答风格完整正文（最多2000字；空串恢复预设）',
+              ),
+              'skillsMarkdown': AssistantTools._string(
+                '完整个人技能 SKILLS.md（最多3500字，空串清除）',
+              ),
             },
             required: ['method'],
           ),
@@ -42,7 +51,6 @@ extension _AssistantToolCatalog on AssistantTools {
             final input = resolved.input;
             if (resolved.legacyName == 'getAssistantPersona') {
               final current = persona!();
-              final skills = input['document'] == 'SKILLS.md';
               final includeHistory = input['includeHistory'] == true;
               final history = includeHistory && readPersonaHistory != null
                   ? await readPersonaHistory!()
@@ -50,15 +58,14 @@ extension _AssistantToolCatalog on AssistantTools {
               return AssistantTools._success({
                 'name': current.name,
                 'userAddress': current.userAddress,
-                'customMode': current.customMode,
-                'document': skills ? 'SKILLS.md' : 'ROLE.md',
-                'content': skills
-                    ? current.skillsMarkdown
-                    : current.roleMarkdown.isEmpty
-                    ? current.roleTemplate
-                    : current.roleMarkdown,
-                if (!current.customMode && !skills)
-                  'activePreset': current.roleTemplate,
+                'roleLabel': current.roleLabel,
+                'rolePreset': current.role.name,
+                'rolePrompt': current.roleInstruction,
+                'replyStyleLabel': current.replyStyleLabel,
+                'replyStylePreset': current.replyStyle.name,
+                'replyStylePrompt': current.replyStyleInstruction,
+                'skillsMarkdown': current.skillsMarkdown,
+                'activePrompt': current.activeRole,
                 if (includeHistory)
                   'history': [
                     for (final rev in history)
@@ -67,7 +74,8 @@ extension _AssistantToolCatalog on AssistantTools {
                         'source': rev.source,
                         'archivedAt': rev.archivedAt.toIso8601String(),
                         'name': rev.persona.name,
-                        'customMode': rev.persona.customMode,
+                        'roleLabel': rev.persona.roleLabel,
+                        'replyStyleLabel': rev.persona.replyStyleLabel,
                         'hasSkills': rev.persona.skillsMarkdown
                             .trim()
                             .isNotEmpty,
@@ -103,8 +111,6 @@ extension _AssistantToolCatalog on AssistantTools {
                 name: target.name,
                 role: target.role,
                 replyStyle: target.replyStyle,
-                customMode: target.customMode,
-                roleMarkdown: target.roleMarkdown,
                 skillsMarkdown: target.skillsMarkdown,
                 customRole: target.customRole,
                 customReplyStyle: target.customReplyStyle,
@@ -117,7 +123,8 @@ extension _AssistantToolCatalog on AssistantTools {
               return AssistantTools._success({
                 'rolledBackTo': input['revisionId'],
                 'name': restored.name,
-                'customMode': restored.customMode,
+                'roleLabel': restored.roleLabel,
+                'replyStyleLabel': restored.replyStyleLabel,
                 'effective': 'next_turn',
               });
             }
@@ -131,6 +138,8 @@ extension _AssistantToolCatalog on AssistantTools {
             await savePersona!(next, source: 'assistant');
             return AssistantTools._success({
               'name': next.name,
+              'roleLabel': next.roleLabel,
+              'replyStyleLabel': next.replyStyleLabel,
               'updated': input.keys.toList(),
               'effective': 'next_turn',
             });

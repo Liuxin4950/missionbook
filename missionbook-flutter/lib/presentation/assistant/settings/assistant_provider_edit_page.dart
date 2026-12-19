@@ -11,6 +11,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_expansion.dart';
 import '../../widgets/app_inputs.dart';
@@ -260,21 +261,27 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
                       ),
                     ),
                     const SizedBox(height: AppMetrics.spaceSm),
-                    SwitchListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: AppMetrics.spaceLg,
-                      ),
-                      title: const Text('API Key 鉴权'),
-                      subtitle: !_requiresCredential
-                          ? const Text('免鉴权')
+                    AppSettingsRow(
+                      icon: Icons.key_outlined,
+                      title: 'API Key 鉴权',
+                      value: !_requiresCredential
+                          ? '免鉴权'
                           : _hasSavedKey
-                          ? const Text('已保存')
+                          ? '已保存'
                           : null,
-                      value: _requiresCredential,
-                      onChanged: _busy
+                      enabled: !_busy,
+                      trailing: Switch(
+                        value: _requiresCredential,
+                        onChanged: _busy
+                            ? null
+                            : (value) =>
+                                  setState(() => _requiresCredential = value),
+                      ),
+                      onTap: _busy
                           ? null
-                          : (value) =>
-                                setState(() => _requiresCredential = value),
+                          : () => setState(
+                              () => _requiresCredential = !_requiresCredential,
+                            ),
                     ),
                     if (_requiresCredential) ...[
                       const SizedBox(height: AppMetrics.spaceSm),

@@ -55,7 +55,7 @@ class ExecutionReportButton extends StatelessWidget {
         key: const Key('execution-report-entry'),
         icon: Icons.edit_calendar_outlined,
         title: '更正实际日期 / 时段',
-        subtitle: report == null
+        value: report == null
             ? null
             : '${report.occurrenceDate} · ${report.duration == null ? '具体时段未知' : '${report.duration!.inMinutes} 分钟'}',
         enabled: enabled,

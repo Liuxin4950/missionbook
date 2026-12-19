@@ -203,8 +203,7 @@ void main() {
 
   test('自定义静默角色下主动信号返回 none 后直接过期', () async {
     persona = const AssistantPersona(
-      customMode: true,
-      roleMarkdown: '# 倾听者\n除非用户主动提问，否则保持安静，不要主动打扰。',
+      customRole: '# 倾听者\n除非用户主动提问，否则保持安静，不要主动打扰。',
     );
     modelResponse = '{"decision":"none","question":"","quickReplies":[]}';
     final detail = await createMission('静默测试');

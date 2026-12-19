@@ -156,45 +156,76 @@ class AssistantTools {
     if (input.isEmpty) {
       throw const ToolRejected('invalid_input', '至少提供一个要修改的字段');
     }
-    String? instruction(String field, String? previous) {
-      final value = (input[field] as String?)?.trim();
-      return value == null
-          ? previous
-          : value.isEmpty
-          ? null
-          : value;
+
+    var role = old.role;
+    String? customRole = old.customRole;
+    if (input.containsKey('rolePreset')) {
+      final presetName = (input['rolePreset'] as String?)?.trim();
+      final matched = AssistantRole.values
+          .where((item) => item.name == presetName)
+          .firstOrNull;
+      if (matched == null) {
+        throw ToolRejected('invalid_input', '无效的角色预设: $presetName');
+      }
+      role = matched;
+      customRole = null;
+    }
+    if (input.containsKey('rolePrompt')) {
+      final prompt = (input['rolePrompt'] as String?)?.trim() ?? '';
+      if (prompt.isEmpty) {
+        customRole = null;
+      } else {
+        final matched = AssistantRole.values
+            .where((item) => item.instruction == prompt)
+            .firstOrNull;
+        if (matched != null) {
+          role = matched;
+          customRole = null;
+        } else {
+          customRole = prompt;
+        }
+      }
     }
 
-    final custom = input['customMode'] as bool? ?? old.customMode;
-    if (custom &&
-        (input.containsKey('customRole') ||
-            input.containsKey('customReplyStyle'))) {
-      throw const ToolRejected(
-        'invalid_input',
-        '自定义模式请修改 roleMarkdown，预设定位和风格不会生效',
-      );
+    var replyStyle = old.replyStyle;
+    String? customReplyStyle = old.customReplyStyle;
+    if (input.containsKey('replyStylePreset')) {
+      final presetName = (input['replyStylePreset'] as String?)?.trim();
+      final matched = AssistantReplyStyle.values
+          .where((item) => item.name == presetName)
+          .firstOrNull;
+      if (matched == null) {
+        throw ToolRejected('invalid_input', '无效的风格预设: $presetName');
+      }
+      replyStyle = matched;
+      customReplyStyle = null;
     }
-    if (!custom && input.containsKey('roleMarkdown')) {
-      throw const ToolRejected(
-        'invalid_input',
-        '修改 ROLE.md 请同时提交 customMode=true',
-      );
+    if (input.containsKey('replyStylePrompt')) {
+      final prompt = (input['replyStylePrompt'] as String?)?.trim() ?? '';
+      if (prompt.isEmpty) {
+        customReplyStyle = null;
+      } else {
+        final matched = AssistantReplyStyle.values
+            .where((item) => item.instruction == prompt)
+            .firstOrNull;
+        if (matched != null) {
+          replyStyle = matched;
+          customReplyStyle = null;
+        } else {
+          customReplyStyle = prompt;
+        }
+      }
     }
+
     final next = AssistantPersona(
-      customMode: custom,
-      roleMarkdown:
-          (input['roleMarkdown'] as String?)?.trim() ??
-          (custom && old.roleMarkdown.isEmpty
-              ? old.roleTemplate
-              : old.roleMarkdown),
-      skillsMarkdown:
-          (input['skillsMarkdown'] as String?)?.trim() ?? old.skillsMarkdown,
       name: (input['name'] as String?)?.trim() ?? old.name,
       userAddress: (input['userAddress'] as String?)?.trim() ?? old.userAddress,
-      customRole: instruction('customRole', old.customRole),
-      customReplyStyle: instruction('customReplyStyle', old.customReplyStyle),
-      role: old.role,
-      replyStyle: old.replyStyle,
+      role: role,
+      customRole: customRole,
+      replyStyle: replyStyle,
+      customReplyStyle: customReplyStyle,
+      skillsMarkdown:
+          (input['skillsMarkdown'] as String?)?.trim() ?? old.skillsMarkdown,
       avatar: old.avatar,
       customAvatarBase64: old.customAvatarBase64,
     );

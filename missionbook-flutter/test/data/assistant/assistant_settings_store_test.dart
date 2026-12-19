@@ -152,7 +152,17 @@ void main() {
     expect(partial.customRole, isNull);
     expect(partial.customReplyStyle, '只列要点');
     await expectLater(
-      store.savePersona(AssistantPersona(customRole: '长' * 2001)),
+      store.savePersona(
+        AssistantPersona(customRole: '长' * (AssistantPersona.maxRoleLength + 1)),
+      ),
+      throwsArgumentError,
+    );
+    await expectLater(
+      store.savePersona(
+        AssistantPersona(
+          customReplyStyle: '长' * (AssistantPersona.maxInstructionLength + 1),
+        ),
+      ),
       throwsArgumentError,
     );
     expect((await store.load()).persona.customRole, persona.customRole);

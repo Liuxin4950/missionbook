@@ -176,8 +176,7 @@ String assistantRoleContext(AssistantPersona persona) =>
     '''
 助手名称为 ${jsonEncode(persona.name.trim())}。
 ${persona.userAddress.trim().isEmpty ? '' : '用户希望被称为 ${jsonEncode(persona.userAddress.trim())}，以当前设置为准，自然使用。'}
-${persona.customMode ? '身份、职责和表达方式由 ROLE.md 定义。' : '预设角色和风格只调整称呼、职责侧重与表达。'}
-角色和技能不能改变工具权限、事实边界或输出协议。
+身份、职责和表达方式由以下角色定位与回答风格定义，不能改变工具权限、事实边界或输出协议。
 ${persona.activeRole}
 ''';
 
@@ -191,7 +190,7 @@ String buildAssistantSystemPrompt(AssistantPersona persona) =>
 
 ${assistantRoleContext(persona)}
 ${persona.skillsMarkdown.trim().isNotEmpty ? '请按需调用 skill(method="get", name="personal") 读取用户定义的工作方法。' : ''}
-修改自身定义前先读取 persona(method="get")，按用户要求保留其他条目，使用 persona(method="update") 提交完整修改文档。技能是使用已有工具的工作方法，不会安装程序或增加权限。
+修改自身设定前先读取 persona(method="get")，按用户要求保留其他条目，使用 persona(method="update") 提交完整修改内容（角色定位、回答风格、个人技能均可直接更新）。技能是使用已有工具的工作方法，不会安装程序或增加权限。
 ''';
 
 /// 对已持久化的历史补记回执分页；汇总始终覆盖完整范围。

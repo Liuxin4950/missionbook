@@ -28,14 +28,16 @@ class AboutPage extends StatelessWidget {
     appBar: const AppTopBar(
       title: '关于 MissionBook',
       maxContentWidth: AppLayout.settingsMaxWidth,
-      useDashboardWidthWhenFullScreen: false,
     ),
     body: SafeArea(
       top: false,
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: AppLayout.settingsMaxWidth,
+          constraints: BoxConstraints(
+            maxWidth: pageContentMaxWidth(
+              context,
+              AppLayout.settingsMaxWidth,
+            ),
           ),
           child: ListView(
             padding: AppLayout.pagePadding(context),
@@ -77,9 +79,8 @@ class AboutPage extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppMetrics.spaceXl),
-              const AppSectionHeader('开源项目', subtle: true),
-              const SizedBox(height: AppMetrics.spaceSm),
-              AppSectionCard(
+              AppSettingsSection(
+                title: '开源项目',
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
@@ -87,26 +88,26 @@ class AboutPage extends StatelessWidget {
                       key: const Key('about-introduction'),
                       icon: Icons.menu_book_outlined,
                       title: '项目介绍',
-                      subtitle: '功能说明和构建指南',
+                      help: '功能说明和构建指南',
                       onTap: () => _openExternalLink(context, _introductionUrl),
                     ),
-                    const _AboutDivider(),
+                    appSettingsRowDivider,
                     AppSettingsRow(
                       key: const Key('about-source'),
                       icon: Icons.code_outlined,
                       title: '开源代码',
-                      subtitle: 'github.com/Liuxin4950/MissionBook',
+                      help: 'github.com/Liuxin4950/MissionBook',
                       onTap: () => _openExternalLink(context, _repositoryUrl),
                     ),
-                    const _AboutDivider(),
+                    appSettingsRowDivider,
                     AppSettingsRow(
                       key: const Key('about-license'),
                       icon: Icons.description_outlined,
                       title: '客户端许可证',
-                      subtitle: 'MIT License',
+                      value: 'MIT License',
                       onTap: () => _openExternalLink(context, _licenseUrl),
                     ),
-                    const _AboutDivider(),
+                    appSettingsRowDivider,
                     AppSettingsRow(
                       key: const Key('about-dependency-licenses'),
                       icon: Icons.article_outlined,
@@ -117,27 +118,26 @@ class AboutPage extends StatelessWidget {
                         applicationVersion: version,
                       ),
                     ),
-                    const _AboutDivider(),
+                    appSettingsRowDivider,
                     AppSettingsRow(
                       key: const Key('about-feedback'),
                       icon: Icons.feedback_outlined,
                       title: '问题反馈',
-                      subtitle: '通过 GitHub Issues 联系项目维护者',
+                      help: '通过 GitHub Issues 联系项目维护者',
                       onTap: () => _openExternalLink(context, _issuesUrl),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: AppMetrics.spaceXl),
-              const AppSectionHeader('数据与隐私', subtle: true),
-              const SizedBox(height: AppMetrics.spaceSm),
-              AppSectionCard(
+              AppSettingsSection(
+                title: '数据与隐私',
                 padding: EdgeInsets.zero,
                 child: AppSettingsRow(
                   key: const Key('about-privacy-policy'),
                   icon: Icons.privacy_tip_outlined,
                   title: '隐私政策',
-                  subtitle: '本地保存、权限和远程服务',
+                  help: '本地保存、权限和远程服务',
                   onTap: () => openDetailPane<void>(
                     context,
                     label: '隐私政策',
@@ -150,17 +150,6 @@ class AboutPage extends StatelessWidget {
         ),
       ),
     ),
-  );
-}
-
-class _AboutDivider extends StatelessWidget {
-  const _AboutDivider();
-
-  @override
-  Widget build(BuildContext context) => const Divider(
-    height: 1,
-    indent: AppMetrics.spaceLg,
-    endIndent: AppMetrics.spaceLg,
   );
 }
 

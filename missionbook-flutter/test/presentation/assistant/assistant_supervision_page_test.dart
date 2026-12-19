@@ -94,7 +94,12 @@ void main() {
 
     expect(find.text('主动监督'), findsOneWidget);
     expect(find.text('系统授权'), findsOneWidget);
+    expect(find.text('已授权读取本机应用使用情况'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-系统授权')));
+    await tester.pumpAndSettle();
     expect(find.text('已授权读取本机应用使用情况'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
     await tester.runAsync(() async {
       await tester.tap(find.byKey(const Key('supervision-model')));

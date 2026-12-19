@@ -1040,7 +1040,7 @@ ResolvedToolCall _resolvePersona(Map<String, Object?> raw) {
   if (method == 'get') {
     return ResolvedToolCall(
       legacyName: 'getAssistantPersona',
-      input: _pick(raw, {}, keys: ['document', 'includeHistory']),
+      input: _pick(raw, {}, keys: ['includeHistory']),
       readOnly: true,
     );
   }
@@ -1053,21 +1053,34 @@ ResolvedToolCall _resolvePersona(Map<String, Object?> raw) {
       readOnly: false,
     );
   }
+  final input = _pick(
+    raw,
+    {},
+    keys: [
+      'name',
+      'userAddress',
+      'rolePreset',
+      'rolePrompt',
+      'replyStylePreset',
+      'replyStylePrompt',
+      'skillsMarkdown',
+    ],
+  );
+  // 兼容旧参数名，统一映射到 rolePrompt / replyStylePrompt。
+  if (!input.containsKey('rolePrompt')) {
+    if (raw.containsKey('customRole')) {
+      input['rolePrompt'] = raw['customRole'];
+    } else if (raw.containsKey('roleMarkdown')) {
+      input['rolePrompt'] = raw['roleMarkdown'];
+    }
+  }
+  if (!input.containsKey('replyStylePrompt') &&
+      raw.containsKey('customReplyStyle')) {
+    input['replyStylePrompt'] = raw['customReplyStyle'];
+  }
   return ResolvedToolCall(
     legacyName: 'updateAssistantPersona',
-    input: _pick(
-      raw,
-      {},
-      keys: [
-        'customMode',
-        'roleMarkdown',
-        'skillsMarkdown',
-        'name',
-        'userAddress',
-        'customRole',
-        'customReplyStyle',
-      ],
-    ),
+    input: input,
     readOnly: false,
   );
 }

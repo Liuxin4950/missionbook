@@ -7,15 +7,45 @@ import '../../core/theme/colors.dart';
 import 'adaptive_columns.dart';
 import 'app_chrome.dart';
 import 'app_common_widgets.dart';
+import 'app_help_label.dart';
 
-/// 设置类页面的统一行：56 高、图标、标题、短说明与尾部动作。
+/// 设置页卡片内统一使用的行分隔线。
+const appSettingsRowDivider = Divider(
+  height: 1,
+  indent: AppMetrics.spaceLg,
+  endIndent: AppMetrics.spaceLg,
+);
+
+/// 自动在设置项之间插入 [appSettingsRowDivider] 的列容器。
+class AppSettingsCardColumn extends StatelessWidget {
+  const AppSettingsCardColumn({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) items.add(appSettingsRowDivider);
+      items.add(children[i]);
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: items,
+    );
+  }
+}
+
+/// 设置类页面的统一行：56 高、单行标题（可选问号说明）、右侧当前值与尾部动作。
 /// 行的留白和反馈圆角由 [AppInteractiveSurface] 提供。
 class AppSettingsRow extends StatelessWidget {
   const AppSettingsRow({
     super.key,
     required this.icon,
     required this.title,
-    this.subtitle,
+    this.help,
+    this.value,
     this.trailing,
     this.onTap,
     this.enabled = true,
@@ -23,7 +53,8 @@ class AppSettingsRow extends StatelessWidget {
 
   final IconData icon;
   final String title;
-  final String? subtitle;
+  final String? help;
+  final String? value;
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool enabled;
@@ -31,6 +62,7 @@ class AppSettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final colors = context.appColors;
     final active = enabled && onTap != null;
     // 比例只调整行密度；触控高度仍保留项目统一的 48dp 下限。
     final factor = UiScaleScope.factorOf(context);
@@ -39,6 +71,13 @@ class AppSettingsRow extends StatelessWidget {
       double.infinity,
     );
     final iconSize = (AppMetrics.iconMd * factor).clamp(16.0, 24.0);
+    final trimmedHelp = help?.trim();
+    final hasHelp = trimmedHelp != null && trimmedHelp.isNotEmpty;
+    final trimmedValue = value?.trim();
+    final hasValue = trimmedValue != null && trimmedValue.isNotEmpty;
+    final titleStyle = text.titleSmall?.copyWith(
+      color: enabled ? colors.textPrimary : colors.onDisabled,
+    );
     return AppInteractiveSurface(
       enabled: enabled,
       onTap: active ? onTap : null,
@@ -47,57 +86,72 @@ class AppSettingsRow extends StatelessWidget {
         horizontal: AppMetrics.rowHorizontalInset,
         vertical: AppMetrics.spaceSm * factor,
       ),
-      child: Row(
-        children: [
-          Icon(
-            icon,
-            size: iconSize,
-            color: enabled
-                ? context.appColors.textSecondary
-                : context.appColors.onDisabled,
-          ),
-          SizedBox(width: AppMetrics.spaceMd * factor),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.titleSmall?.copyWith(
-                    color: enabled
-                        ? context.appColors.textPrimary
-                        : context.appColors.onDisabled,
-                  ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxValueWidth = (constraints.maxWidth * 0.42).clamp(
+            80.0,
+            240.0,
+          );
+          return Row(
+            children: [
+              Icon(
+                icon,
+                size: iconSize,
+                color: enabled ? colors.textSecondary : colors.onDisabled,
+              ),
+              SizedBox(width: AppMetrics.spaceMd * factor),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  heightFactor: 1,
+                  child: hasHelp
+                      ? AppHelpLabel(
+                          label: title,
+                          message: trimmedHelp,
+                          enabled: enabled,
+                          style: titleStyle,
+                        )
+                      : Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: titleStyle,
+                        ),
                 ),
-                if (subtitle != null) ...[
-                  SizedBox(height: 2 * factor),
-                  Text(
-                    subtitle!,
-                    maxLines: 2,
+              ),
+              if (hasValue) ...[
+                SizedBox(width: AppMetrics.spaceSm * factor),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxValueWidth),
+                  child: Text(
+                    trimmedValue,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
                     style: text.bodyMedium?.copyWith(
-                      color: enabled
-                          ? context.appColors.textSecondary
-                          : context.appColors.onDisabled,
+                      color: enabled ? colors.textSecondary : colors.onDisabled,
                     ),
                   ),
-                ],
+                ),
               ],
-            ),
-          ),
-          if (trailing != null) ...[
-            SizedBox(width: AppMetrics.spaceSm * factor),
-            trailing!,
-          ] else if (active)
-            Icon(
-              Icons.chevron_right,
-              size: iconSize,
-              color: context.appColors.textSecondary,
-            ),
-        ],
+              if (trailing != null) ...[
+                SizedBox(width: AppMetrics.spaceSm * factor),
+                trailing!,
+              ] else if (active) ...[
+                SizedBox(
+                  width: hasValue
+                      ? AppMetrics.spaceXs
+                      : AppMetrics.spaceSm * factor,
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: iconSize,
+                  color: colors.textSecondary,
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

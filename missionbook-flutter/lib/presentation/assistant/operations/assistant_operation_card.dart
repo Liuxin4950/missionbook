@@ -301,11 +301,11 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       'document': '读取文档',
       'includeHistory': '包含历史版本',
       'userAddress': '对我的称呼',
-      'customRole': '角色定位',
-      'customReplyStyle': '回复风格',
-      'roleMarkdown': 'ROLE.md',
-      'skillsMarkdown': 'SKILLS.md',
-      'customMode': '自定义模式',
+      'rolePreset': '预设角色',
+      'rolePrompt': '角色定位',
+      'replyStylePreset': '预设风格',
+      'replyStylePrompt': '回答风格',
+      'skillsMarkdown': '个人技能',
       'title': '名称',
       'scheduledDate': '新日期',
       'plannedMinutes': '计划分钟',
@@ -343,11 +343,21 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       final value = entry.value;
       if (label != null && value != null && value is! List) {
         final display = switch (entry.key) {
-          'customMode' => value == true ? '开启' : '关闭',
-          'customRole' ||
-          'customReplyStyle' ||
-          'userAddress' ||
-          'skillsMarkdown' when value == '' => '清空',
+          'rolePrompt' ||
+          'replyStylePrompt' when value == '' => '恢复预设',
+          'userAddress' || 'skillsMarkdown' when value == '' => '清空',
+          'rolePreset' =>
+            AssistantRole.values
+                    .where((role) => role.name == value)
+                    .firstOrNull
+                    ?.label ??
+                '$value',
+          'replyStylePreset' =>
+            AssistantReplyStyle.values
+                    .where((style) => style.name == value)
+                    .firstOrNull
+                    ?.label ??
+                '$value',
           'timePolicy' => value == 'FIXED' ? '固定时间' : '自选时间',
           'report' => value == 'COMPLETED' ? '已完成' : '未完成',
           'type' => switch (value) {

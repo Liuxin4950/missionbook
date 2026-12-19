@@ -388,6 +388,9 @@ void main() {
     await open(tester);
     expect(find.text('执行状态通知已关闭'), findsOneWidget);
     expect(find.text('提醒权限已就绪'), findsNothing);
+    expect(find.text('超级岛焦点通知未授权'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-执行计时通知')));
+    await tester.pumpAndSettle();
     expect(find.text('超级岛焦点通知未授权'), findsOneWidget);
   });
 
@@ -396,10 +399,16 @@ void main() {
     device.focusPermission = true;
     device.focusConfigured = false;
     await open(tester);
+    expect(find.text('超级岛待平台开通，使用普通通知'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-执行计时通知')));
+    await tester.pumpAndSettle();
     expect(find.text('超级岛待平台开通，使用普通通知'), findsOneWidget);
     device.focusConfigured = true;
     await tester.pumpWidget(const SizedBox.shrink());
     await open(tester);
+    expect(find.text('超级岛已就绪'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-执行计时通知')));
+    await tester.pumpAndSettle();
     expect(find.text('超级岛已就绪'), findsOneWidget);
     expect(find.textContaining('当前版本仍使用普通通知'), findsNothing);
   });
@@ -409,7 +418,12 @@ void main() {
     device.notifications = null;
     await open(tester);
     expect(find.text('Windows 提醒暂不支持'), findsOneWidget);
+    expect(find.text('当前版本未接入系统提醒'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-Windows 提醒暂不支持')));
+    await tester.pumpAndSettle();
     expect(find.text('当前版本未接入系统提醒'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     expect(find.textContaining('小米超级岛'), findsNothing);
     expect(find.text('准时提醒权限'), findsNothing);
     expect(
@@ -438,6 +452,9 @@ void main() {
     );
     expect(find.byKey(const Key('grant-notifications')), findsNothing);
     expect(find.byKey(const Key('planned-reminder-setting')), findsNothing);
+    expect(find.textContaining('无法配置提前提醒'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-提前提醒')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('无法配置提前提醒'), findsOneWidget);
   });
 

@@ -9,6 +9,7 @@ import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../widgets/adaptive_columns.dart';
+import '../widgets/app_chrome.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/data_export_card.dart';
 import '../assistant/entry/assistant_scope.dart';
@@ -42,16 +43,10 @@ class DataBackupPage extends StatelessWidget {
     appBar: const AppTopBar(
       title: '数据备份',
       maxContentWidth: AppLayout.settingsMaxWidth,
-      useDashboardWidthWhenFullScreen: false,
     ),
-    body: SafeArea(
-      top: false,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: AppLayout.settingsMaxWidth,
-          ),
-          child: ListView(
+    body: PageContentFrame(
+      maxWidth: AppLayout.settingsMaxWidth,
+      child: ListView(
             padding: AppLayout.pagePadding(context),
             children: [
               Padding(
@@ -86,8 +81,6 @@ class DataBackupPage extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
     ),
   );
 }

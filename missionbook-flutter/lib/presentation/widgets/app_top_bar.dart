@@ -17,7 +17,6 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.canGoBack = true,
     this.actions,
     this.maxContentWidth = AppLayout.maxPageWidth,
-    this.useDashboardWidthWhenFullScreen = true,
     this.backButtonKey,
     this.showBackButton = true,
   });
@@ -33,9 +32,6 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   // 详情页可提供“更多”菜单；未提供时保持原有顶栏。
   final List<Widget>? actions;
   final double maxContentWidth; // 与所在页面的正文外框限宽一致。
-
-  /// 在全屏页面是否扩展到仪表盘宽度；独立设置页关闭以保留表单限宽。
-  final bool useDashboardWidthWhenFullScreen;
   final Key? backButtonKey; // 需要稳定定位返回按钮的页面使用。
   final bool showBackButton;
 
@@ -58,11 +54,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
 
     return LayoutBuilder(
       builder: (context, box) {
-        final contentWidth = pageContentMaxWidth(
-          context,
-          maxContentWidth,
-          useDashboardWidthWhenFullScreen: useDashboardWidthWhenFullScreen,
-        );
+        final contentWidth = pageContentMaxWidth(context, maxContentWidth);
         final inset =
             AppLayout.horizontalPadding(context) +
             ((box.maxWidth - contentWidth) / 2).clamp(0.0, double.infinity);

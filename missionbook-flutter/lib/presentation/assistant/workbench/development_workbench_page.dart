@@ -97,18 +97,11 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
         title: '开发工作台',
         maxContentWidth: AppLayout.settingsMaxWidth,
       ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: AppLayout.settingsMaxWidth,
-            ),
-            child: ListenableBuilder(
-              listenable: _controller,
-              builder: (context, _) => _buildBody(context),
-            ),
-          ),
+      body: PageContentFrame(
+        maxWidth: AppLayout.settingsMaxWidth,
+        child: ListenableBuilder(
+          listenable: _controller,
+          builder: (context, _) => _buildBody(context),
         ),
       ),
     ),

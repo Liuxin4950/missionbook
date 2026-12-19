@@ -17,6 +17,9 @@ class AppExpansionTile extends StatefulWidget {
     this.initiallyExpanded = false,
     this.onExpansionChanged,
     this.headerVerticalPadding = AppMetrics.spaceSm,
+    this.headerMinHeight,
+    this.leadingSpacing = AppMetrics.spaceMd,
+    this.trailingIconSize = AppMetrics.iconLg,
     this.childrenPadding = const EdgeInsets.fromLTRB(
       AppMetrics.spaceLg,
       AppMetrics.spaceSm,
@@ -36,6 +39,9 @@ class AppExpansionTile extends StatefulWidget {
   final bool initiallyExpanded;
   final ValueChanged<bool>? onExpansionChanged;
   final double headerVerticalPadding;
+  final double? headerMinHeight;
+  final double leadingSpacing;
+  final double trailingIconSize;
   final EdgeInsetsGeometry childrenPadding;
   final bool insetHeader;
   final Color? iconColor;
@@ -94,6 +100,7 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
             expanded: _expanded,
             child: AppInteractiveSurface(
               onTap: _toggle,
+              minHeight: widget.headerMinHeight ?? AppMetrics.touchTargetMin,
               padding: EdgeInsets.symmetric(
                 horizontal: AppMetrics.rowHorizontalInset,
                 vertical: widget.headerVerticalPadding,
@@ -102,7 +109,7 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
                 children: [
                   if (widget.leading != null) ...[
                     widget.leading!,
-                    const SizedBox(width: AppMetrics.spaceMd),
+                    SizedBox(width: widget.leadingSpacing),
                   ],
                   Expanded(
                     child: Column(
@@ -131,7 +138,7 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
                         curve: AppMotion.curve,
                         child: Icon(
                           Icons.expand_more,
-                          size: AppMetrics.iconLg,
+                          size: widget.trailingIconSize,
                           color:
                               widget.iconColor ??
                               context.appColors.textSecondary,

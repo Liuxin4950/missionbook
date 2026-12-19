@@ -252,7 +252,6 @@ class _MemoryPageState extends State<MemoryPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppTopBar(
       title: 'AI 日记本',
-      useDashboardWidthWhenFullScreen: false,
       actions: [
         IconButton(
           tooltip: '日记本说明',
@@ -291,7 +290,6 @@ class _MemoryPageState extends State<MemoryPage> {
             maxWidth: pageContentMaxWidth(
               context,
               AppLayout.maxPageWidth,
-              useDashboardWidthWhenFullScreen: false,
             ),
           ),
           child: FutureBuilder<Map<String, Object?>>(
@@ -361,7 +359,7 @@ class _MemoryPageState extends State<MemoryPage> {
                             child: AppSettingsRow(
                               icon: Icons.auto_awesome_outlined,
                               title: jobs.isEmpty ? '正在整理新的记忆' : '部分记忆尚未整理完成',
-                              subtitle: jobs.isEmpty
+                              value: jobs.isEmpty
                                   ? '${extraction?['pending']} 项等待整理'
                                   : '点击重试整理',
                               enabled: !_retrying,
@@ -861,7 +859,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
                       AppSettingsRow(
                         icon: Icons.event_outlined,
                         title: '有效期',
-                        subtitle: _expiry == null
+                        value: _expiry == null
                             ? '长期有效'
                             : '至 ${_dateLabel(_expiry!)} 当天结束',
                         enabled: !_saving,

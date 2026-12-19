@@ -11,6 +11,7 @@ import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_help_label.dart';
+import '../../widgets/app_settings_widgets.dart';
 import 'assistant_permission_setting_tile.dart';
 
 const _authorizationHelp =
@@ -23,10 +24,12 @@ class AssistantPlanningSettings extends StatefulWidget {
     super.key,
     required this.controller,
     this.goals,
+    this.embedded = true,
   });
 
   final AssistantController controller;
   final GoalService? goals;
+  final bool embedded;
 
   @override
   State<AssistantPlanningSettings> createState() =>
@@ -108,8 +111,10 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
       final canManage = !_saving && !widget.controller.isBusy;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
           AssistantPermissionSettingTile(
+            card: !widget.embedded,
             icon: Icons.rule_rounded,
             title: '规划策略',
             summary: strategy.label,
@@ -144,8 +149,12 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
                 ),
             ],
           ),
-          const SizedBox(height: AppMetrics.spaceMd),
+          if (widget.embedded)
+            appSettingsRowDivider
+          else
+            const SizedBox(height: AppMetrics.spaceMd),
           AssistantPermissionSettingTile(
+            card: !widget.embedded,
             icon: Icons.event_available_outlined,
             title: '排期授权',
             summary: _authorizationSummary(authorization, authorizationActive),
@@ -181,7 +190,14 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
           ),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+              padding: widget.embedded
+                  ? const EdgeInsets.fromLTRB(
+                      AppMetrics.spaceLg,
+                      AppMetrics.spaceSm,
+                      AppMetrics.spaceLg,
+                      AppMetrics.spaceSm,
+                    )
+                  : const EdgeInsets.only(top: AppMetrics.spaceSm),
               child: Text(
                 _error!,
                 key: const Key('planning-settings-error'),
@@ -191,9 +207,16 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
               ),
             ),
           if (_saving)
-            const Padding(
-              padding: EdgeInsets.only(top: AppMetrics.spaceSm),
-              child: LinearProgressIndicator(minHeight: 2),
+            Padding(
+              padding: widget.embedded
+                  ? const EdgeInsets.fromLTRB(
+                      AppMetrics.spaceLg,
+                      AppMetrics.spaceXs,
+                      AppMetrics.spaceLg,
+                      AppMetrics.spaceSm,
+                    )
+                  : const EdgeInsets.only(top: AppMetrics.spaceSm),
+              child: const LinearProgressIndicator(minHeight: 2),
             ),
         ],
       );

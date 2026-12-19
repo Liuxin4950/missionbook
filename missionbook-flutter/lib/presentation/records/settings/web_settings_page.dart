@@ -147,7 +147,6 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
         appBar: AppTopBar(
           title: '联网搜索',
           maxContentWidth: AppLayout.settingsFormMaxWidth,
-          useDashboardWidthWhenFullScreen: false,
           canGoBack: !_busy,
           onBack: back,
           actions: [
@@ -162,14 +161,9 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
             ),
           ],
         ),
-        body: SafeArea(
-          top: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AppLayout.settingsFormMaxWidth,
-              ),
-              child: Column(
+        body: PageContentFrame(
+          maxWidth: AppLayout.settingsFormMaxWidth,
+          child: Column(
                 children: [
                   Expanded(
                     child: _loading
@@ -191,8 +185,8 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
                                 child: AppSettingsRow(
                                   icon: Icons.travel_explore,
                                   title: configured ? '搜索 Key 已配置' : '搜索尚未配置',
-                                  subtitle:
-                                      '${_config?['month']} · 本地已预留 ${_config?['used'] ?? 0} 次搜索',
+                                  value:
+                                      '${_config?['month']} · 已预留 ${_config?['used'] ?? 0} 次',
                                 ),
                               ),
                               const SizedBox(height: AppMetrics.spaceLg),
@@ -260,7 +254,7 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
                                 child: AppSettingsRow(
                                   icon: Icons.wifi_tethering,
                                   title: '检查搜索连接',
-                                  subtitle: !configured
+                                  help: !configured
                                       ? '保存 Key 后可检查连接'
                                       : _changed
                                       ? '请先保存当前修改'
@@ -302,7 +296,6 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
                   ),
                   PageFooterBar(
                     maxContentWidth: AppLayout.settingsFormMaxWidth,
-                    useDashboardWidthWhenFullScreen: false,
                     child: AppSettingsFooterAction(
                       child: FilledButton(
                         key: const Key('web-save-settings'),
@@ -313,8 +306,6 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
                   ),
                 ],
               ),
-            ),
-          ),
         ),
       ),
     );

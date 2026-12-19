@@ -29,6 +29,7 @@ import '../../assistant/settings/development_mode_settings_page.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
+import '../../../application/assistant/assistant_ports.dart';
 import '../../../application/assistant/pending_request_service.dart';
 import '../../../domain/entities/pending_request.dart';
 import '../../../core/layout/app_layout.dart';
@@ -41,12 +42,6 @@ import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/detail_pane.dart';
-
-const _rowDivider = Divider(
-  height: 1,
-  indent: AppMetrics.spaceLg,
-  endIndent: AppMetrics.spaceLg,
-);
 
 /// 助手设置页的初始定位分区；用于外壳一次性定位到语音设置，无需轮询扫描。
 enum AssistantSettingsSection { general, speech }
@@ -101,13 +96,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   );
   late AssistantRole _role = _controller.persona.role;
   late AssistantReplyStyle _replyStyle = _controller.persona.replyStyle;
-  late bool _customMode = _controller.persona.customMode;
-  late final _roleDocument = TextEditingController(
-    text: _controller.persona.roleMarkdown,
-  );
-  late final _skillsDocument = TextEditingController(
-    text: _controller.persona.skillsMarkdown,
-  );
+  late String _skillsMarkdown = _controller.persona.skillsMarkdown;
   late String? _customRole = _controller.persona.customRole;
   late String? _customReplyStyle = _controller.persona.customReplyStyle;
   late AssistantAvatar _avatar = _controller.persona.avatar;
@@ -175,12 +164,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     if (_overlaySupported) {
       unawaited(_loadOverlay());
     }
-    for (final field in [
-      _personaName,
-      _userAddress,
-      _roleDocument,
-      _skillsDocument,
-    ]) {
+    for (final field in [_personaName, _userAddress]) {
       field.addListener(_fieldChanged);
     }
     _controller.addListener(_onControllerChanged);
@@ -309,9 +293,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     _userAddress.text = persona.userAddress;
     _role = persona.role;
     _replyStyle = persona.replyStyle;
-    _customMode = persona.customMode;
-    _roleDocument.text = persona.roleMarkdown;
-    _skillsDocument.text = persona.skillsMarkdown;
+    _skillsMarkdown = persona.skillsMarkdown;
     _customRole = persona.customRole;
     _customReplyStyle = persona.customReplyStyle;
     _avatar = persona.avatar;
@@ -327,9 +309,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     userAddress: _userAddress.text.trim(),
     role: _role,
     replyStyle: _replyStyle,
-    customMode: _customMode,
-    roleMarkdown: _roleDocument.text.trim(),
-    skillsMarkdown: _skillsDocument.text.trim(),
+    skillsMarkdown: _skillsMarkdown.trim(),
     customRole: _customRole,
     customReplyStyle: _customReplyStyle,
     avatar: _avatar,
@@ -348,8 +328,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onControllerChanged);
-    _roleDocument.dispose();
-    _skillsDocument.dispose();
     _personaName.dispose();
     _userAddress.dispose();
     super.dispose();
@@ -399,8 +377,13 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                       key: const Key('assistant-model-settings-entry'),
                       icon: Icons.auto_awesome_outlined,
                       title: 'AI 模型',
-                      subtitle:
-                          '${_controller.providerCatalog.modelOfProfile(_controller.defaultProfileId)?.label ?? '未选择默认模型'} · ${_controller.providerCatalog.providers.where((provider) => !provider.archived).length} 个服务',
+                      value:
+                          _controller.providerCatalog
+                              .modelOfProfile(_controller.defaultProfileId)
+                              ?.label ??
+                          '未选择默认模型',
+                      help:
+                          '当前已配置 ${_controller.providerCatalog.providers.where((provider) => !provider.archived).length} 个服务，点击管理默认模型、摘要模型与服务商',
                       onTap: _saving || _controller.isBusy
                           ? null
                           : () => openDetailPane<void>(
@@ -411,11 +394,11 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                               ),
                             ),
                     ),
-                    _rowDivider,
+                    appSettingsRowDivider,
                     AppSettingsRow(
                       icon: Icons.menu_book_outlined,
                       title: '规划技能',
-                      subtitle: '查看助手可按需加载的操作指南',
+                      help: '查看助手可按需加载的操作指南',
                       onTap: () => openDetailPane<void>(
                         context,
                         label: '规划技能',
@@ -423,14 +406,14 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                             PlanningSkillsPage(catalog: _controller.skills),
                       ),
                     ),
-                    _rowDivider,
+                    appSettingsRowDivider,
                     KeyedSubtree(
                       key: _speechEntry,
                       child: AppSettingsRow(
                         key: const Key('assistant-speech-settings-entry'),
                         icon: Icons.mic_outlined,
                         title: '语音输入',
-                        subtitle:
+                        value:
                             widget
                                 .page
                                 .controller
@@ -438,6 +421,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                                 .useTranscription
                             ? '录音转写'
                             : '离线识别',
+                        help: '配置离线语音识别或在线录音转写服务',
                         onTap: _saving || _controller.isBusy
                             ? null
                             : () => openDetailPane<void>(
@@ -451,11 +435,12 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                       ),
                     ),
                     if (records != null) ...[
-                      _rowDivider,
+                      appSettingsRowDivider,
                       AppSettingsRow(
                         key: const Key('assistant-memory-entry'),
                         icon: Icons.psychology_outlined,
                         title: 'AI 日记本',
+                        help: '查看与管理助手记录的偏好与事实',
                         onTap: () => openDetailPane<void>(
                           context,
                           label: 'AI 日记本',
@@ -463,11 +448,12 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                         ),
                       ),
                       if (records.web != null) ...[
-                        _rowDivider,
+                        appSettingsRowDivider,
                         AppSettingsRow(
                           key: const Key('assistant-web-settings-entry'),
                           icon: Icons.travel_explore,
                           title: '联网搜索',
+                          help: '配置 Tavily 搜索 Key 与每月本地额度',
                           onTap: () => openDetailPane<void>(
                             context,
                             label: '联网搜索',
@@ -475,12 +461,12 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                           ),
                         ),
                       ],
-                      _rowDivider,
+                      appSettingsRowDivider,
                       AppSettingsRow(
                         key: const Key('assistant-analysis-settings-entry'),
                         icon: Icons.auto_awesome_outlined,
                         title: '自动总结',
-                        subtitle: '记录 · 任务 · 节点 · 目标',
+                        help: '记录 · 任务 · 节点 · 目标',
                         onTap: () => openDetailPane<void>(
                           context,
                           label: '自动总结',
@@ -491,28 +477,26 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                   ],
                 ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const AppSectionHeader('权限', subtle: true),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  _buildPermissionSection(),
-                  const SizedBox(height: AppMetrics.spaceMd),
-                  AssistantPlanningSettings(
-                    controller: _controller,
-                    goals: scope?.goals,
-                  ),
-                  if (_controller.proactivePolicy case final policy?) ...[
-                    const SizedBox(height: AppMetrics.spaceMd),
-                    AppSectionCard(
-                      padding: EdgeInsets.zero,
-                      child: AppSettingsRow(
+              AppSettingsSection(
+                title: '权限',
+                padding: EdgeInsets.zero,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildPermissionSection(),
+                    appSettingsRowDivider,
+                    AssistantPlanningSettings(
+                      controller: _controller,
+                      goals: scope?.goals,
+                    ),
+                    if (_controller.proactivePolicy case final policy?) ...[
+                      appSettingsRowDivider,
+                      AppSettingsRow(
                         key: const Key('assistant-supervision-entry'),
                         icon: Icons.visibility_outlined,
                         title: '主动监督',
-                        subtitle: '应用使用记录、智能监督、提醒频率与免提醒应用',
-                        trailing: const Icon(Icons.chevron_right_rounded),
+                        help: '应用使用记录、智能监督、提醒频率与免提醒应用',
                         onTap: () => openDetailPane<void>(
                           context,
                           label: '主动监督',
@@ -522,82 +506,83 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                  if (_overlaySupported) ...[
-                    const SizedBox(height: AppMetrics.spaceLg),
-                    const AppSectionHeader('设备', subtle: true),
-                    const SizedBox(height: AppMetrics.spaceSm),
-                    AppSectionCard(
-                      padding: EdgeInsets.zero,
-                      child: AppSettingsRow(
-                        icon: Icons.open_in_new_rounded,
-                        title: '跨应用悬浮窗',
-                        subtitle: _overlayEnabled == null
-                            ? '正在读取悬浮窗状态…'
-                            : _overlayBusy
-                            ? '正在切换悬浮窗…'
-                            : defaultTargetPlatform == TargetPlatform.windows
-                            ? '桌面快捷截图与提问'
-                            : '离开应用后显示 AI 悬浮入口',
-
-                        trailing: Semantics(
-                          container: true,
-                          label: '跨应用悬浮窗',
-                          toggled: _overlayEnabled,
-                          enabled: _overlayEnabled != null && !_overlayBusy,
-                          excludeSemantics: true,
+                ),
+              ),
+              if (_overlaySupported ||
+                  widget.page.development != null ||
+                  hasBackup)
+                AppSettingsSection(
+                  title: '设备与扩展',
+                  padding: EdgeInsets.zero,
+                  child: AppSettingsCardColumn(
+                    children: [
+                      if (_overlaySupported)
+                        AppSettingsRow(
+                          icon: Icons.open_in_new_rounded,
+                          title: '跨应用悬浮窗',
+                          help: defaultTargetPlatform == TargetPlatform.windows
+                              ? '桌面快捷截图与提问'
+                              : '离开应用后显示 AI 悬浮入口',
+                          value: _overlayEnabled == null
+                              ? '读取中…'
+                              : _overlayBusy
+                              ? '切换中…'
+                              : null,
+                          trailing: Semantics(
+                            container: true,
+                            label: '跨应用悬浮窗',
+                            toggled: _overlayEnabled,
+                            enabled: _overlayEnabled != null && !_overlayBusy,
+                            excludeSemantics: true,
+                            onTap: _overlayEnabled == null || _overlayBusy
+                                ? null
+                                : _toggleOverlay,
+                            child: Switch(
+                              value: _overlayEnabled ?? false,
+                              onChanged: _overlayEnabled == null || _overlayBusy
+                                  ? null
+                                  : (_) => _toggleOverlay(),
+                            ),
+                          ),
                           onTap: _overlayEnabled == null || _overlayBusy
                               ? null
                               : _toggleOverlay,
-                          child: Switch(
-                            value: _overlayEnabled ?? false,
-                            onChanged: _overlayEnabled == null || _overlayBusy
-                                ? null
-                                : (_) => _toggleOverlay(),
+                        ),
+                      if (widget.page.development != null)
+                        AppSettingsRow(
+                          key: const Key('assistant-development-mode-settings'),
+                          icon: Icons.code_rounded,
+                          title: '开发模式',
+                          value: widget.page.development!.isNativeDesktop
+                              ? '本机 DSH 环境'
+                              : '本机 Linux 环境',
+                          help: '管理本机开发环境、运行方式、模型同步与工具互通',
+                          onTap: () => openDetailPane<void>(
+                            context,
+                            label: '开发模式',
+                            builder: (_) => DevelopmentModeSettingsPage(
+                              controller: widget.page.development!,
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              if (hasBackup)
-                AppSettingsSection(
-                  title: '数据与隐私',
-                  padding: EdgeInsets.zero,
-                  child: AppSettingsRow(
-                    key: const Key('assistant-backup-entry'),
-                    icon: Icons.archive_outlined,
-                    title: '数据备份',
-                    onTap: () => openDetailPane<void>(
-                      context,
-                      label: '数据备份',
-                      builder: (_) => DataBackupPage(
-                        backup: scope!.backup!,
-                        device: scope.device!,
-                      ),
-                    ),
-                  ),
-                ),
-              if (widget.page.development != null)
-                AppSettingsSection(
-                  title: '开发',
-                  padding: EdgeInsets.zero,
-                  child: AppSettingsRow(
-                    key: const Key('assistant-development-mode-settings'),
-                    icon: Icons.code_rounded,
-                    title: '开发模式',
-                    subtitle: widget.page.development!.isNativeDesktop
-                        ? '本机 DSH 环境'
-                        : '本机 Linux 环境',
-                    onTap: () => openDetailPane<void>(
-                      context,
-                      label: '开发模式',
-                      builder: (_) => DevelopmentModeSettingsPage(
-                        controller: widget.page.development!,
-                      ),
-                    ),
+                      if (hasBackup)
+                        AppSettingsRow(
+                          key: const Key('assistant-backup-entry'),
+                          icon: Icons.archive_outlined,
+                          title: '数据备份',
+                          help: '导出或恢复任务、记录、附件与助手会话',
+                          onTap: () => openDetailPane<void>(
+                            context,
+                            label: '数据备份',
+                            builder: (_) => DataBackupPage(
+                              backup: scope!.backup!,
+                              device: scope.device!,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
             ],
@@ -609,271 +594,416 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
 
   Future<void> _editPersonaText(AssistantPersonaTextKind kind) async {
     final persona = _readPersona();
-    final isRole = kind == AssistantPersonaTextKind.role;
+    final (label, initialText) = switch (kind) {
+      AssistantPersonaTextKind.role => ('编辑角色定位', persona.roleInstruction),
+      AssistantPersonaTextKind.replyStyle => (
+        '编辑回答风格',
+        persona.replyStyleInstruction,
+      ),
+      AssistantPersonaTextKind.skills => ('编辑个人技能', persona.skillsMarkdown),
+    };
     final result = await openDetailPane<String>(
       context,
-      label: isRole ? '编辑助手角色' : '编辑回复风格',
-      builder: (_) => AssistantPersonaTextPage(
-        kind: kind,
-        initialText: isRole
-            ? persona.roleInstruction
-            : persona.replyStyleInstruction,
-      ),
+      label: label,
+      builder: (_) =>
+          AssistantPersonaTextPage(kind: kind, initialText: initialText),
     );
     if (!mounted || result == null) return;
     setState(() {
-      if (isRole) {
-        final preset = AssistantRole.values
-            .where((value) => value.instruction == result)
-            .firstOrNull;
-        _role = preset ?? _role;
-        _customRole = preset == null ? result : null;
-      } else {
-        final preset = AssistantReplyStyle.values
-            .where((value) => value.instruction == result)
-            .firstOrNull;
-        _replyStyle = preset ?? _replyStyle;
-        _customReplyStyle = preset == null ? result : null;
+      switch (kind) {
+        case AssistantPersonaTextKind.role:
+          final preset = AssistantRole.values
+              .where((value) => value.instruction == result)
+              .firstOrNull;
+          _role = preset ?? _role;
+          _customRole = preset == null ? result : null;
+        case AssistantPersonaTextKind.replyStyle:
+          final preset = AssistantReplyStyle.values
+              .where((value) => value.instruction == result)
+              .firstOrNull;
+          _replyStyle = preset ?? _replyStyle;
+          _customReplyStyle = preset == null ? result : null;
+        case AssistantPersonaTextKind.skills:
+          _skillsMarkdown = result.trim();
       }
     });
   }
 
-  Widget _buildPersonaSection(AssistantPersona draft) => AppSectionCard(
-    padding: EdgeInsets.zero,
-    child: AppExpansionTile(
-      key: const Key('assistant-persona-section'),
-      insetHeader: false,
-      headerVerticalPadding: AppMetrics.spaceMd,
-      leading: AssistantPersonaAvatar(
-        avatar: _avatar,
-        customAvatarBase64: _customAvatarBase64,
-        size: 48,
-        color: context.appColors.primary,
-      ),
-      title: Text('角色与风格', style: Theme.of(context).textTheme.titleMedium),
-      subtitle: Text(
-        '${draft.name.isEmpty ? '书祺' : draft.name} · ${draft.customMode ? '自定义模式' : '${draft.roleLabel} · ${draft.replyStyleLabel}'}',
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: context.appColors.textSecondary,
-        ),
-      ),
-      childrenPadding: const EdgeInsets.fromLTRB(
-        AppMetrics.spaceLg,
-        AppMetrics.spaceSm,
-        AppMetrics.spaceLg,
-        AppMetrics.spaceLg,
-      ),
-      children: [
-        AdaptiveColumns(
-          minColumnWidth: 240,
-          maxColumns: 2,
-          children: [
-            TextField(
-              key: const Key('assistant-persona-name'),
-              controller: _personaName,
-              style: Theme.of(context).textTheme.bodyLarge,
-              enabled: !_saving && !_controller.isBusy,
-              maxLength: 24,
-              decoration: const InputDecoration(
-                labelText: '角色名称',
-                hintText: '例如：小书、阿青',
-              ),
-            ),
-            TextField(
-              key: const Key('assistant-user-address'),
-              controller: _userAddress,
-              style: Theme.of(context).textTheme.bodyLarge,
-              enabled: !_saving && !_controller.isBusy,
-              maxLength: 24,
-              decoration: const InputDecoration(
-                labelText: '对我的称呼',
-                hintText: '例如：小刘；留空使用自然称呼',
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppMetrics.spaceLg),
-        SwitchListTile.adaptive(
-          key: const Key('assistant-custom-mode'),
-          contentPadding: EdgeInsets.zero,
-          title: const Text('自定义模式'),
-          subtitle: Text(
-            _customMode
-                ? 'ROLE.md 完整替代预设职责和风格。关闭后保留两份文档。'
-                : '使用下方定位和风格。开启后可以改写全部角色提示词。',
-          ),
-          value: _customMode,
-          onChanged: _saving || _controller.isBusy
-              ? null
-              : (enabled) {
-                  if (enabled && _roleDocument.text.trim().isEmpty) {
-                    _roleDocument.text = draft.roleTemplate;
-                  }
-                  setState(() => _customMode = enabled);
-                },
-        ),
-        if (_customMode) ...[
-          const SizedBox(height: AppMetrics.spaceMd),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              key: const Key('assistant-load-preset-template'),
-              onPressed: _saving || _controller.isBusy
-                  ? null
-                  : () async {
-                      final ok =
-                          _roleDocument.text.trim().isEmpty ||
-                          await AppConfirmDialog.show(
-                            context: context,
-                            title: '从预设载入模板？',
-                            message:
-                                '这会用当前预设角色提示词覆盖编辑框中的 ROLE.md 草稿，保存前不会影响已生效设定。',
-                            confirmText: '载入模板',
-                          );
-                      if (ok && mounted) {
-                        setState(() => _roleDocument.text = draft.roleTemplate);
+  String _previewSnippet(String text) {
+    final compact = text
+        .replaceAll(RegExp(r'^\s*#+\s*', multiLine: true), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (compact.isEmpty) return '';
+    return compact;
+  }
+
+  Future<void> _previewPrompt(AssistantPersona draft) {
+    final colors = context.appColors;
+    final textTheme = Theme.of(context).textTheme;
+    final rolePrompt = assistantRoleContext(draft).trim();
+    final hasSkills = draft.skillsMarkdown.trim().isNotEmpty;
+    final copyText = hasSkills
+        ? '$rolePrompt\n\n# 个人技能（按需读取：SKILLS.md）\n${draft.skillsMarkdown.trim()}'
+        : rolePrompt;
+    return showAdaptiveSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppMetrics.spaceXl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: AppMetrics.spaceSm,
+                runSpacing: AppMetrics.spaceXs,
+                children: [
+                  Text('生效提示词预览', style: textTheme.titleLarge),
+                  TextButton.icon(
+                    onPressed: () async {
+                      try {
+                        await Clipboard.setData(ClipboardData(text: copyText));
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(
+                          context,
+                        ).showSnackBar(const SnackBar(content: Text('已复制')));
+                      } on PlatformException {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('复制失败，请重试')),
+                        );
                       }
                     },
-              icon: const Icon(
-                Icons.description_outlined,
-                size: AppMetrics.iconSm,
+                    icon: const Icon(
+                      Icons.copy_outlined,
+                      size: AppMetrics.iconSm,
+                    ),
+                    label: const Text('复制'),
+                  ),
+                ],
               ),
-              label: const Text('从预设载入模板'),
-            ),
-          ),
-          TextField(
-            key: const Key('assistant-role-markdown'),
-            controller: _roleDocument,
-            enabled: !_saving && !_controller.isBusy,
-            minLines: 6,
-            maxLines: 16,
-            maxLength: AssistantPersona.maxDocumentLength,
-            decoration: const InputDecoration(
-              labelText: 'ROLE.md · 身份、职责与表达',
-              alignLabelWithHint: true,
-            ),
-          ),
-        ] else ...[
-          AppSettingsRow(
-            key: const Key('assistant-persona-role'),
-            icon: Icons.badge_outlined,
-            title: '角色定位',
-            subtitle: draft.roleLabel,
-            onTap: _saving || _controller.isBusy
-                ? null
-                : () => _editPersonaText(AssistantPersonaTextKind.role),
-          ),
-          const Divider(height: 1),
-          AppSettingsRow(
-            key: const Key('assistant-reply-style'),
-            icon: Icons.chat_bubble_outline_rounded,
-            title: '回答风格',
-            subtitle: draft.replyStyleLabel,
-            onTap: _saving || _controller.isBusy
-                ? null
-                : () => _editPersonaText(AssistantPersonaTextKind.replyStyle),
-          ),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            title: const Text('查看预设角色提示词'),
-            children: [SelectableText(draft.roleTemplate)],
-          ),
-        ],
-        if (_customMode) ...[
-          const SizedBox(height: AppMetrics.spaceMd),
-          TextField(
-            key: const Key('assistant-skills-markdown'),
-            controller: _skillsDocument,
-            enabled: !_saving && !_controller.isBusy,
-            minLines: 4,
-            maxLines: 14,
-            maxLength: AssistantPersona.maxDocumentLength,
-            decoration: const InputDecoration(
-              labelText: 'SKILLS.md · 个人技能',
-              alignLabelWithHint: true,
-              hintText: '# 教材学习计划\n先看目录，再按章节安排练习和复习。',
-            ),
-          ),
-          Text(
-            _controller.permissionMode == AssistantPermissionMode.full
-                ? '可以直接让助手修改这两份文档。完全授权模式下修改会直接保存并在下一轮生效，个人技能由助手按需读取。技能可以说明如何使用已有工具，不能新增系统权限。'
-                : '可以直接让助手修改这两份文档。确认后，角色在下一轮生效，个人技能由助手按需读取。技能可以说明如何使用已有工具，不能新增系统权限。',
-          ),
-        ] else
-          ExpansionTile(
-            key: const Key('assistant-skills-tile'),
-            tilePadding: EdgeInsets.zero,
-            title: const Text('SKILLS.md · 个人技能'),
-            subtitle: Text(
-              _skillsDocument.text.trim().isEmpty
-                  ? '可选，自定义工作方法与流程'
-                  : '已配置 · 助手按需读取',
-            ),
-            childrenPadding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-            children: [
-              TextField(
-                key: const Key('assistant-skills-markdown'),
-                controller: _skillsDocument,
-                enabled: !_saving && !_controller.isBusy,
-                minLines: 4,
-                maxLines: 14,
-                maxLength: AssistantPersona.maxDocumentLength,
-                decoration: const InputDecoration(
-                  labelText: 'SKILLS.md · 个人技能',
-                  alignLabelWithHint: true,
-                  hintText: '# 教材学习计划\n先看目录，再按章节安排练习和复习。',
+              const SizedBox(height: AppMetrics.spaceXs),
+              Text(
+                '以下内容会注入对话、悬浮入口、总结、执行监督与主动提醒（工具权限始终由宿主决定）。',
+                style: textTheme.bodySmall?.copyWith(
+                  color: colors.textSecondary,
                 ),
               ),
-              Text(
-                _controller.permissionMode == AssistantPermissionMode.full
-                    ? '可以直接让助手修改这两份文档。完全授权模式下修改会直接保存并在下一轮生效，个人技能由助手按需读取。技能可以说明如何使用已有工具，不能新增系统权限。'
-                    : '可以直接让助手修改这两份文档。确认后，角色在下一轮生效，个人技能由助手按需读取。技能可以说明如何使用已有工具，不能新增系统权限。',
+              const SizedBox(height: AppMetrics.spaceLg),
+              Container(
+                padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                decoration: BoxDecoration(
+                  color: colors.surfaceMuted,
+                  borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                  border: Border.all(color: colors.hairline),
+                ),
+                child: SelectableText(rolePrompt, style: textTheme.bodyMedium),
+              ),
+              if (hasSkills) ...[
+                const SizedBox(height: AppMetrics.spaceLg),
+                Text('个人技能（按需读取）', style: textTheme.titleSmall),
+                const SizedBox(height: AppMetrics.spaceXs),
+                Container(
+                  padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceMuted,
+                    borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                    border: Border.all(color: colors.hairline),
+                  ),
+                  child: SelectableText(
+                    draft.skillsMarkdown.trim(),
+                    style: textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppMetrics.spaceLg),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(sheetContext),
+                child: const Text('关闭'),
               ),
             ],
           ),
-        AppSettingsRow(
-          icon: Icons.history,
-          title: '角色版本历史',
-          subtitle: '查看变更和恢复旧版本',
-          onTap: _saving || _controller.isBusy ? null : _showRoleHistory,
         ),
-        const Text('角色用于规划聊天、悬浮入口、总结、执行监督和主动提醒。'),
-        const SizedBox(height: AppMetrics.spaceLg),
-        Text('角色头像', style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: AppMetrics.spaceSm),
-        AdaptiveColumns(
-          minColumnWidth: 104,
-          maxColumns: AppLayout.windowClassOf(context) == WindowClass.compact
-              ? 2
-              : 4,
-          spacing: AppMetrics.spaceSm,
+      ),
+    );
+  }
+
+  Widget _buildPersonaGroupCard(List<Widget> children) {
+    final colors = context.appColors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.card,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        border: Border.all(color: colors.hairline),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPersonaSection(AssistantPersona draft) {
+    final colors = context.appColors;
+    final textTheme = Theme.of(context).textTheme;
+    final hasSkills = draft.skillsMarkdown.trim().isNotEmpty;
+    final roleSnippet = _previewSnippet(draft.roleInstruction);
+    final styleSnippet = _previewSnippet(draft.replyStyleInstruction);
+    final skillsSnippet = _previewSnippet(draft.skillsMarkdown);
+    final summaryParts = [
+      draft.name.isEmpty ? '书祺' : draft.name,
+      draft.roleLabel,
+      draft.replyStyleLabel,
+      if (hasSkills) '已配技能',
+    ];
+    final formEnabled = !_saving && !_controller.isBusy;
+
+    return AppSectionCard(
+      padding: EdgeInsets.zero,
+      child: AppExpansionTile(
+        key: const Key('assistant-persona-section'),
+        insetHeader: false,
+        headerVerticalPadding: AppMetrics.spaceMd,
+        leading: AssistantPersonaAvatar(
+          avatar: _avatar,
+          customAvatarBase64: _customAvatarBase64,
+          size: 48,
+          color: colors.primary,
+        ),
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            for (final choice in [
-              (AssistantAvatar.spark, '书祺'),
-              (AssistantAvatar.book, '书页'),
-              (AssistantAvatar.compass, '指南针'),
-            ])
-              _buildAvatarChoice(choice.$1, choice.$2),
-            _buildAvatarChoice(null, _pickingAvatar ? '处理中' : '自定义'),
+            Flexible(
+              flex: 2,
+              child: Text(
+                '角色与风格',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.titleMedium,
+              ),
+            ),
+            const SizedBox(width: AppMetrics.spaceSm),
+            Flexible(
+              flex: 3,
+              child: Text(
+                summaryParts.join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: textTheme.bodyMedium?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
           ],
         ),
-        if (_customAvatarBase64 != null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              key: const Key('assistant-avatar-reset'),
-              onPressed: _saving || _pickingAvatar || _controller.isBusy
-                  ? null
-                  : () => setState(() {
-                      _customAvatarBase64 = null;
-                      _avatar = AssistantAvatar.spark;
-                    }),
-              child: const Text('恢复默认头像'),
+        childrenPadding: const EdgeInsets.fromLTRB(
+          AppMetrics.spaceLg,
+          AppMetrics.spaceSm,
+          AppMetrics.spaceLg,
+          AppMetrics.spaceLg,
+        ),
+        children: [
+          Text(
+            '基础身份',
+            style: textTheme.labelLarge?.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: AppMetrics.spaceSm),
+          AdaptiveColumns(
+            minColumnWidth: 240,
+            maxColumns: 2,
+            children: [
+              TextField(
+                key: const Key('assistant-persona-name'),
+                controller: _personaName,
+                style: textTheme.bodyLarge,
+                enabled: formEnabled,
+                maxLength: 24,
+                buildCounter: (
+                  context, {
+                  required currentLength,
+                  required isFocused,
+                  required maxLength,
+                }) => isFocused ? Text('$currentLength/$maxLength') : null,
+                decoration: const InputDecoration(
+                  labelText: '角色名称',
+                  hintText: '例如：小书、阿青',
+                ),
+              ),
+              TextField(
+                key: const Key('assistant-user-address'),
+                controller: _userAddress,
+                style: textTheme.bodyLarge,
+                enabled: formEnabled,
+                maxLength: 24,
+                buildCounter: (
+                  context, {
+                  required currentLength,
+                  required isFocused,
+                  required maxLength,
+                }) => isFocused ? Text('$currentLength/$maxLength') : null,
+                decoration: const InputDecoration(
+                  labelText: '对我的称呼',
+                  hintText: '例如：小刘；留空使用自然称呼',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppMetrics.spaceMd),
+          Text(
+            '角色头像',
+            style: textTheme.labelLarge?.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: AppMetrics.spaceSm),
+          AdaptiveColumns(
+            minColumnWidth: 104,
+            maxColumns: AppLayout.windowClassOf(context) == WindowClass.compact
+                ? 2
+                : 4,
+            spacing: AppMetrics.spaceSm,
+            children: [
+              for (final choice in [
+                (AssistantAvatar.spark, '书祺'),
+                (AssistantAvatar.book, '书页'),
+                (AssistantAvatar.compass, '指南针'),
+              ])
+                _buildAvatarChoice(choice.$1, choice.$2),
+              _buildAvatarChoice(null, _pickingAvatar ? '处理中' : '自定义'),
+            ],
+          ),
+          if (_customAvatarBase64 != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const Key('assistant-avatar-reset'),
+                onPressed: _saving || _pickingAvatar || _controller.isBusy
+                    ? null
+                    : () => setState(() {
+                        _customAvatarBase64 = null;
+                        _avatar = AssistantAvatar.spark;
+                      }),
+                child: const Text('恢复默认头像'),
+              ),
+            ),
+          const SizedBox(height: AppMetrics.spaceXl),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppMetrics.spaceSm,
+            runSpacing: AppMetrics.spaceXs,
+            children: [
+              Text(
+                '提示词与技能',
+                style: textTheme.labelLarge?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('assistant-preview-prompt'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppMetrics.spaceSm,
+                    vertical: AppMetrics.spaceXs,
+                  ),
+                ),
+                onPressed: () => _previewPrompt(draft),
+                icon: const Icon(
+                  Icons.visibility_outlined,
+                  size: AppMetrics.iconSm,
+                ),
+                label: const Text('预览提示词'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppMetrics.spaceXs),
+          _buildPersonaGroupCard([
+            AppSettingsRow(
+              key: const Key('assistant-persona-role'),
+              icon: Icons.badge_outlined,
+              title: '角色定位',
+              value: draft.roleLabel,
+              help: roleSnippet.isEmpty ? null : roleSnippet,
+              enabled: formEnabled,
+              onTap: formEnabled
+                  ? () => _editPersonaText(AssistantPersonaTextKind.role)
+                  : null,
+            ),
+            appSettingsRowDivider,
+            AppSettingsRow(
+              key: const Key('assistant-reply-style'),
+              icon: Icons.chat_bubble_outline_rounded,
+              title: '回答风格',
+              value: draft.replyStyleLabel,
+              help: styleSnippet.isEmpty ? null : styleSnippet,
+              enabled: formEnabled,
+              onTap: formEnabled
+                  ? () => _editPersonaText(AssistantPersonaTextKind.replyStyle)
+                  : null,
+            ),
+            appSettingsRowDivider,
+            AppSettingsRow(
+              key: const Key('assistant-persona-skills'),
+              icon: Icons.auto_stories_outlined,
+              title: '个人技能',
+              value: hasSkills ? '已配置' : '未配置',
+              help: hasSkills ? skillsSnippet : '可选 · 自定义工作方法与流程（按需读取）',
+              enabled: formEnabled,
+              onTap: formEnabled
+                  ? () => _editPersonaText(AssistantPersonaTextKind.skills)
+                  : null,
+            ),
+            appSettingsRowDivider,
+            AppSettingsRow(
+              key: const Key('assistant-persona-history'),
+              icon: Icons.history_rounded,
+              title: '角色版本历史',
+              help: '查看变更记录与恢复旧版本',
+              enabled: formEnabled,
+              onTap: formEnabled ? _showRoleHistory : null,
+            ),
+          ]),
+          const SizedBox(height: AppMetrics.spaceMd),
+          Container(
+            padding: const EdgeInsets.all(AppMetrics.spaceMd),
+            decoration: BoxDecoration(
+              color: colors.surfaceMuted,
+              borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: AppMetrics.iconSm,
+                  color: colors.textSecondary,
+                ),
+                const SizedBox(width: AppMetrics.spaceSm),
+                Expanded(
+                  child: Text(
+                    _controller.permissionMode == AssistantPermissionMode.full
+                        ? '用于规划聊天、悬浮入口、总结、执行监督和主动提醒。你也可以在对话中直接让助手优化定位、风格与个人技能，完全授权模式下会自动保存并在下一轮生效。'
+                        : '用于规划聊天、悬浮入口、总结、执行监督和主动提醒。你也可以在对话中直接让助手优化定位、风格与个人技能，确认后在下一轮生效。',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   Widget _buildAvatarChoice(AssistantAvatar? avatar, String label) {
     final enabled = !_saving && !_pickingAvatar && !_controller.isBusy;
@@ -901,33 +1031,39 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       child: AppSelectionOption(
         selected: selected,
         enabled: enabled,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (custom && _pickingAvatar)
-              const SizedBox.square(
-                dimension: 40,
-                child: Padding(
-                  padding: EdgeInsets.all(AppMetrics.spaceSm),
-                  child: CircularProgressIndicator(strokeWidth: 2),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.spaceSm,
+            vertical: AppMetrics.spaceMd,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (custom && _pickingAvatar)
+                const SizedBox.square(
+                  dimension: 40,
+                  child: Padding(
+                    padding: EdgeInsets.all(AppMetrics.spaceSm),
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else if (custom && !selected)
+                const Icon(Icons.add_photo_alternate_outlined, size: 40)
+              else
+                AssistantPersonaAvatar(
+                  avatar: avatar ?? AssistantAvatar.spark,
+                  customAvatarBase64: custom ? _customAvatarBase64 : null,
+                  size: 40,
+                  color: custom
+                      ? null
+                      : enabled
+                      ? context.appColors.primary
+                      : context.appColors.onDisabled,
                 ),
-              )
-            else if (custom && !selected)
-              const Icon(Icons.add_photo_alternate_outlined, size: 40)
-            else
-              AssistantPersonaAvatar(
-                avatar: avatar ?? AssistantAvatar.spark,
-                customAvatarBase64: custom ? _customAvatarBase64 : null,
-                size: 40,
-                color: custom
-                    ? null
-                    : enabled
-                    ? context.appColors.primary
-                    : context.appColors.onDisabled,
-              ),
-            const SizedBox(height: AppMetrics.spaceSm),
-            Text(label, textAlign: TextAlign.center),
-          ],
+              const SizedBox(height: AppMetrics.spaceSm),
+              Text(label, textAlign: TextAlign.center),
+            ],
+          ),
         ),
       ),
     );
@@ -1027,14 +1163,10 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   ) sync* {
     final changes = [
       ('助手名称', previous.name, current.name),
-      ('用户称呼', previous.userAddress, current.userAddress),
-      (
-        '角色来源',
-        previous.customMode ? '自定义' : '预设',
-        current.customMode ? '自定义' : '预设',
-      ),
-      ('ROLE.md', previous.roleMarkdown, current.roleMarkdown),
-      ('SKILLS.md', previous.skillsMarkdown, current.skillsMarkdown),
+      ('对我的称呼', previous.userAddress, current.userAddress),
+      ('角色定位', previous.roleInstruction, current.roleInstruction),
+      ('回答风格', previous.replyStyleInstruction, current.replyStyleInstruction),
+      ('个人技能', previous.skillsMarkdown, current.skillsMarkdown),
     ];
     var count = 0;
     for (final (name, old, now) in changes) {

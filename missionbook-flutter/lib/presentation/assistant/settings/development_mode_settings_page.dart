@@ -49,8 +49,11 @@ class _DevelopmentModeSettingsPageState
       top: false,
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: AppLayout.settingsMaxWidth,
+          constraints: BoxConstraints(
+            maxWidth: pageContentMaxWidth(
+              context,
+              AppLayout.settingsMaxWidth,
+            ),
           ),
           child: ListenableBuilder(
             listenable: _controller,
@@ -131,35 +134,61 @@ class _DevelopmentModeSettingsPageState
                                   !bridge.active;
                               return Column(
                                 children: [
-                                  SwitchListTile(
-                                    title: const Text('允许本机 DSH 使用日程工具'),
-                                    value: enabled,
-                                    subtitle: Text(
-                                      bridge.connected
-                                          ? '已连接 · 本次环境内各会话共享授权，关闭立即撤销。'
-                                          : bridge.active
-                                          ? '等待 DSH 发现工具'
-                                          : _controller.runtimeStatus.running
-                                          ? '请先停止环境，再启用互通并重新启动。'
-                                          : '仅本次启动生效。可读任务名称、时间和时长，导入固定日程需在应用内确认。',
+                                  AppSettingsRow(
+                                    icon: Icons.cable_rounded,
+                                    title: '允许本机 DSH 使用日程工具',
+                                    value: bridge.connected
+                                        ? '已连接'
+                                        : bridge.active
+                                        ? '等待发现'
+                                        : null,
+                                    help: bridge.connected
+                                        ? '已连接 · 本次环境内各会话共享授权，关闭立即撤销。'
+                                        : bridge.active
+                                        ? '等待 DSH 发现工具'
+                                        : _controller.runtimeStatus.running
+                                        ? '请先停止环境，再启用互通并重新启动。'
+                                        : '仅本次启动生效。可读任务名称、时间和时长，导入固定日程需在应用内确认。',
+                                    enabled: enabled || configurable,
+                                    trailing: Switch(
+                                      value: enabled,
+                                      onChanged: enabled || configurable
+                                          ? (v) => unawaited(
+                                              _controller.setBridgeEnabled(v),
+                                            )
+                                          : null,
                                     ),
-                                    onChanged: enabled || configurable
-                                        ? (v) => unawaited(
-                                            _controller.setBridgeEnabled(v),
+                                    onTap: enabled || configurable
+                                        ? () => unawaited(
+                                            _controller.setBridgeEnabled(
+                                              !enabled,
+                                            ),
                                           )
                                         : null,
                                   ),
-                                  if (enabled && bridge.createBusiness != null)
-                                    SwitchListTile(
-                                      title: const Text('同时开放全部规划业务工具'),
-                                      value: _controller.fullBridgeAccess,
-                                      subtitle: const Text(
-                                        '允许所有本机 DSH 会话查询任务、目标、记录、材料、记忆和应用使用情况，使用联网检索与图片分析。数据可能发送至所用模型及搜索服务。写入需逐次确认。',
+                                  if (enabled &&
+                                      bridge.createBusiness != null) ...[
+                                    appSettingsRowDivider,
+                                    AppSettingsRow(
+                                      icon: Icons.hub_outlined,
+                                      title: '同时开放全部规划业务工具',
+                                      help:
+                                          '允许所有本机 DSH 会话查询任务、目标、记录、材料、记忆和应用使用情况，使用联网检索与图片分析。数据可能发送至所用模型及搜索服务。写入需逐次确认。',
+                                      enabled: configurable,
+                                      trailing: Switch(
+                                        value: _controller.fullBridgeAccess,
+                                        onChanged: configurable
+                                            ? _controller.setFullBridgeAccess
+                                            : null,
                                       ),
-                                      onChanged: configurable
-                                          ? _controller.setFullBridgeAccess
+                                      onTap: configurable
+                                          ? () =>
+                                                _controller.setFullBridgeAccess(
+                                                  !_controller.fullBridgeAccess,
+                                                )
                                           : null,
                                     ),
+                                  ],
                                 ],
                               );
                             },
@@ -171,9 +200,9 @@ class _DevelopmentModeSettingsPageState
                         child: _modelAndViewCard(context),
                       ),
                       AppSettingsSection(
-                        title: '开发工作台',
+                        title: '工作区与工作台',
                         padding: EdgeInsets.zero,
-                        child: _workbenchCard(context),
+                        child: _workspaceAndWorkbenchCard(context),
                       ),
                       AppSettingsSection(
                         title: '环境版本与工具链',
@@ -184,11 +213,6 @@ class _DevelopmentModeSettingsPageState
                         title: '开发权限',
                         padding: EdgeInsets.zero,
                         child: _permissionCard(context),
-                      ),
-                      AppSettingsSection(
-                        title: '工作区',
-                        padding: EdgeInsets.zero,
-                        child: _workspaceCard(context),
                       ),
                     ],
                   ),
@@ -216,7 +240,7 @@ class _DevelopmentModeSettingsPageState
         AppSettingsRow(
           icon: Icons.terminal_rounded,
           title: DevelopmentBackend.proot.label,
-          subtitle: DevelopmentBackend.proot.description,
+          help: DevelopmentBackend.proot.description,
           trailing: _controller.backend == DevelopmentBackend.proot
               ? Icon(
                   Icons.check_circle_rounded,
@@ -229,11 +253,16 @@ class _DevelopmentModeSettingsPageState
                   _controller.selectBackend(DevelopmentBackend.proot),
                 ),
         ),
-        const Divider(height: 1),
+        appSettingsRowDivider,
         AppSettingsRow(
           icon: Icons.admin_panel_settings_rounded,
           title: DevelopmentBackend.chroot.label,
-          subtitle: _chrootSubtitle(root, probing),
+          value: probing
+              ? '授权中…'
+              : root.checked && root.available
+              ? (_rootManagerName(root).isEmpty ? '可用' : _rootManagerName(root))
+              : null,
+          help: _chrootSubtitle(root, probing),
           trailing: probing
               ? const SizedBox(
                   width: 18,
@@ -262,7 +291,7 @@ class _DevelopmentModeSettingsPageState
                 )
               : null,
         ),
-        const Divider(height: 1),
+        appSettingsRowDivider,
         Padding(
           padding: const EdgeInsets.all(AppMetrics.spaceMd),
           child: Column(
@@ -321,13 +350,41 @@ class _DevelopmentModeSettingsPageState
     );
   }
 
-  Widget _workbenchCard(BuildContext context) => AppSettingsRow(
-    key: const Key('development-settings-workbench'),
-    icon: Icons.dashboard_customize_outlined,
-    title: '插件与技能工作台',
-    subtitle: _controller.connected ? '管理 DSH 插件与技能' : '连接后可查看插件与技能',
-    onTap: () => unawaited(_openWorkbench(context)),
-  );
+  Widget _workspaceAndWorkbenchCard(BuildContext context) {
+    final workspaces = _controller.workspaces;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppSettingsRow(
+          key: const Key('development-settings-workbench'),
+          icon: Icons.dashboard_customize_outlined,
+          title: '插件与技能工作台',
+          help: _controller.connected ? '管理 DSH 插件与技能' : '连接后可查看插件与技能',
+          onTap: () => unawaited(_openWorkbench(context)),
+        ),
+        appSettingsRowDivider,
+        if (workspaces.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(AppMetrics.spaceMd),
+            child: Text(
+              '连接后在聊天页左侧选择或新建项目目录。',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ),
+          )
+        else
+          for (var index = 0; index < workspaces.length; index++) ...[
+            if (index > 0) appSettingsRowDivider,
+            AppSettingsRow(
+              icon: Icons.folder_outlined,
+              title: workspaces[index].title,
+              help: workspaces[index].path,
+            ),
+          ],
+      ],
+    );
+  }
 
   Future<void> _openWorkbench(BuildContext context) => openDetailPane<void>(
     context,
@@ -374,18 +431,18 @@ class _DevelopmentModeSettingsPageState
           AppSettingsRow(
             icon: icon,
             title: title,
-            subtitle: version == null || version.trim().isEmpty
+            value: version == null || version.trim().isEmpty
                 ? '未读取'
                 : version,
           ),
-          const Divider(height: 1),
+          appSettingsRowDivider,
         ],
         AppSettingsRow(
           icon: compatibility == DevelopmentCompatibilityState.verified
               ? Icons.verified_outlined
               : Icons.info_outline_rounded,
           title: '兼容性',
-          subtitle: compatibility.label,
+          value: compatibility.label,
           trailing: Icon(
             compatibility == DevelopmentCompatibilityState.verified
                 ? Icons.check_circle_outline_rounded
@@ -396,7 +453,7 @@ class _DevelopmentModeSettingsPageState
           ),
         ),
         if (warning != null && warning.trim().isNotEmpty) ...[
-          const Divider(height: 1),
+          appSettingsRowDivider,
           Padding(
             padding: const EdgeInsets.all(AppMetrics.spaceMd),
             child: Row(
@@ -420,11 +477,11 @@ class _DevelopmentModeSettingsPageState
             ),
           ),
         ],
-        const Divider(height: 1),
+        appSettingsRowDivider,
         AppSettingsRow(
           icon: Icons.copy_all_rounded,
           title: '复制诊断信息',
-          subtitle: '复制版本、工具链与错误码（已脱敏）',
+          help: '复制版本、工具链与错误码（已脱敏）',
           onTap: () => unawaited(_copyDiagnostics(context)),
         ),
       ],
@@ -445,7 +502,17 @@ class _DevelopmentModeSettingsPageState
         AppSettingsRow(
           icon: Icons.memory_rounded,
           title: _controller.isNativeDesktop ? '本机 DSH 运行环境' : '本机 Linux 运行环境',
-          subtitle: corrupt
+          value: corrupt
+              ? '需重装'
+              : installed
+              ? [
+                  '已安装',
+                  if (status.runtimeVersion case final version?
+                      when version.isNotEmpty)
+                    version,
+                ].join(' · ')
+              : '未安装',
+          help: corrupt
               ? '环境不完整，需要重新安装'
               : installed
               ? [
@@ -459,7 +526,7 @@ class _DevelopmentModeSettingsPageState
               ? '未安装 · 需本机 Node.js，自动安装 @deepseek-ai/dsh'
               : '未安装 · 约 233 MiB',
         ),
-        const Divider(height: 1),
+        appSettingsRowDivider,
         AppSettingsRow(
           icon: _controller.connected
               ? Icons.link_rounded
@@ -469,14 +536,15 @@ class _DevelopmentModeSettingsPageState
               : running
               ? 'DSH 进程已启动'
               : 'DSH 未启动',
-          subtitle: _controller.connected ? '共享本机 DSH 服务' : '启动后由聊天页连接',
+          help: _controller.connected ? '共享本机 DSH 服务' : '启动后由聊天页连接',
         ),
         if (update != null) ...[
-          const Divider(height: 1),
+          appSettingsRowDivider,
           AppSettingsRow(
             icon: Icons.system_update_alt_rounded,
             title: update.updateAvailable ? '有可用运行环境更新' : '运行环境已是最新',
-            subtitle: [
+            value: update.remoteVersion ?? update.installedVersion,
+            help: [
               if (update.installedVersion != null)
                 '当前 ${update.installedVersion}',
               if (update.remoteVersion != null) '远端 ${update.remoteVersion}',
@@ -484,7 +552,7 @@ class _DevelopmentModeSettingsPageState
           ),
         ],
         if (_controller.installing) ...[
-          const Divider(height: 1),
+          appSettingsRowDivider,
           Padding(
             padding: const EdgeInsets.all(AppMetrics.spaceMd),
             child: Column(
@@ -528,7 +596,7 @@ class _DevelopmentModeSettingsPageState
           ),
         ],
         if (_controller.error != null) ...[
-          const Divider(height: 1),
+          appSettingsRowDivider,
           Padding(
             padding: const EdgeInsets.all(AppMetrics.spaceMd),
             child: Text(
@@ -537,7 +605,7 @@ class _DevelopmentModeSettingsPageState
             ),
           ),
         ],
-        const Divider(height: 1),
+        appSettingsRowDivider,
         Padding(
           padding: const EdgeInsets.all(AppMetrics.spaceMd),
           child: Wrap(
@@ -667,29 +735,6 @@ class _DevelopmentModeSettingsPageState
     );
   }
 
-  Widget _workspaceCard(BuildContext context) {
-    final workspaces = _controller.workspaces;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (workspaces.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(AppMetrics.spaceMd),
-            child: Text('连接后在聊天页左侧选择或新建项目目录。'),
-          )
-        else
-          for (var index = 0; index < workspaces.length; index++) ...[
-            if (index > 0) const Divider(height: 1),
-            AppSettingsRow(
-              icon: Icons.folder_outlined,
-              title: workspaces[index].title,
-              subtitle: workspaces[index].path,
-            ),
-          ],
-      ],
-    );
-  }
-
   Widget _modelAndViewCard(BuildContext context) {
     final syncEnabled = _controller.syncModelsToDsh;
     final viewMode = _controller.viewMode;
@@ -700,7 +745,7 @@ class _DevelopmentModeSettingsPageState
           key: const Key('development-sync-models-row'),
           icon: Icons.sync_rounded,
           title: '自动同步助手模型到 DSH',
-          subtitle: syncEnabled ? '同步助手模型与密钥到 DSH' : '关闭后由 DSH 独立管理模型',
+          help: syncEnabled ? '同步助手模型与密钥到 DSH' : '关闭后由 DSH 独立管理模型',
           trailing: Switch.adaptive(
             key: const Key('development-sync-models-switch'),
             value: syncEnabled,
@@ -709,12 +754,12 @@ class _DevelopmentModeSettingsPageState
           ),
           onTap: () => unawaited(_controller.setSyncModelsToDsh(!syncEnabled)),
         ),
-        const Divider(height: 1),
+        appSettingsRowDivider,
         AppSettingsRow(
           key: const Key('development-view-mode-native'),
           icon: Icons.view_compact_alt_outlined,
           title: DevelopmentViewMode.native.label,
-          subtitle: DevelopmentViewMode.native.description,
+          help: DevelopmentViewMode.native.description,
           trailing: viewMode == DevelopmentViewMode.native
               ? Icon(
                   Icons.check_circle_rounded,
@@ -727,12 +772,12 @@ class _DevelopmentModeSettingsPageState
                   _controller.setViewMode(DevelopmentViewMode.native),
                 ),
         ),
-        const Divider(height: 1),
+        appSettingsRowDivider,
         AppSettingsRow(
           key: const Key('development-view-mode-web'),
           icon: Icons.web_asset_rounded,
           title: DevelopmentViewMode.web.label,
-          subtitle: _controller.supportsEmbeddedWebView
+          help: _controller.supportsEmbeddedWebView
               ? DevelopmentViewMode.web.description
               : '${DevelopmentViewMode.web.description}（当前平台将通过系统浏览器打开）',
           trailing: viewMode == DevelopmentViewMode.web

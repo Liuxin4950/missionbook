@@ -430,7 +430,7 @@ void main() {
     expect(prompt, contains('EXECUTE'));
     expect(prompt, contains('工具提交成功前不得声称'));
     expect(prompt, contains('STOP 只表示到点停止计时'));
-    expect(prompt, contains('角色和风格只调整称呼'));
+    expect(prompt, contains('身份、职责和表达方式由以下角色定位与回答风格定义'));
     expect(restored.transcript.whereType<UserMessage>(), hasLength(2));
   });
 }

@@ -55,7 +55,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('外观'), findsOneWidget);
     expect(find.text('跟随系统'), findsOneWidget);
+    expect(find.text('系统当前为浅色'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-外观')));
+    await tester.pumpAndSettle();
     expect(find.text('系统当前为浅色'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     final pageContext = tester.element(find.byType(SettingsPage));
     expect(Theme.of(pageContext).brightness, Brightness.light);
     expect(Theme.of(pageContext).extension<AppColors>(), AppColors.light);
@@ -90,7 +95,12 @@ void main() {
     await tester.pumpAndSettle();
     final pageContext = tester.element(find.byType(SettingsPage));
     expect(settings.preference, ThemePreference.system);
+    expect(find.text('系统当前为深色'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('help-外观')));
+    await tester.pumpAndSettle();
     expect(find.text('系统当前为深色'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     expect(Theme.of(pageContext).brightness, Brightness.dark);
 
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;

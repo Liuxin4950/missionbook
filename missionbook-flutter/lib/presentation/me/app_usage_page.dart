@@ -206,14 +206,16 @@ class _AppUsagePageState extends State<AppUsagePage>
     appBar: const AppTopBar(
       title: '应用使用',
       maxContentWidth: AppLayout.settingsMaxWidth,
-      useDashboardWidthWhenFullScreen: false,
     ),
     body: SafeArea(
       top: false,
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: AppLayout.settingsMaxWidth,
+          constraints: BoxConstraints(
+            maxWidth: pageContentMaxWidth(
+              context,
+              AppLayout.settingsMaxWidth,
+            ),
           ),
           child: RefreshIndicator(
             onRefresh: _load,

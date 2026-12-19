@@ -15,16 +15,10 @@ class PrivacyPolicyPage extends StatelessWidget {
     appBar: const AppTopBar(
       title: '隐私政策',
       maxContentWidth: AppLayout.settingsMaxWidth,
-      useDashboardWidthWhenFullScreen: false,
     ),
-    body: SafeArea(
-      top: false,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: AppLayout.settingsMaxWidth,
-          ),
-          child: ListView(
+    body: PageContentFrame(
+      maxWidth: AppLayout.settingsMaxWidth,
+      child: ListView(
             padding: AppLayout.pagePadding(context),
             children: [
               Text(
@@ -97,8 +91,6 @@ class PrivacyPolicyPage extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
     ),
   );
 }

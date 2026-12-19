@@ -11,7 +11,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/notifications/app_notification_service.dart';
-import '../widgets/adaptive_columns.dart';
 import '../widgets/app_sheets.dart';
 import '../widgets/app_chrome.dart';
 import '../widgets/app_settings_widgets.dart';
@@ -222,41 +221,24 @@ class _SettingsPageState extends State<SettingsPage>
       appBar: const AppTopBar(
         title: '设置',
         maxContentWidth: AppLayout.settingsMaxWidth,
-        useDashboardWidthWhenFullScreen: false,
       ),
       body: SafeArea(
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: AppLayout.settingsMaxWidth,
+            constraints: BoxConstraints(
+              maxWidth: pageContentMaxWidth(
+                context,
+                AppLayout.settingsMaxWidth,
+              ),
             ),
             child: ListView(
               padding: AppLayout.pagePadding(context),
               children: [
-                AdaptiveColumns(
-                  minColumnWidth: 520,
-                  maxColumns: 2,
-                  flow: AdaptiveColumnsFlow.masonry,
+                AppSettingsGrid(
+                  minColumnWidth: 420,
                   children: [
-                    if (AssistantScope.maybeOf(context) case final scope?)
-                      _section(
-                        '助手',
-                        child: AppSettingsRow(
-                          key: const Key('settings-assistant-entry'),
-                          icon: Icons.auto_awesome_outlined,
-                          title: 'AI 助手设置',
-                          subtitle: '模型、语音与操作权限',
-                          onTap: () => openDetailPane<void>(
-                            context,
-                            label: '助手设置',
-                            builder: (_) => AssistantSettingsPage(
-                              controller: scope.controller,
-                              development: scope.development,
-                            ),
-                          ),
-                        ),
-                      ),
+                    _buildAssistantAndDataSection(context),
                     if (motion != null ||
                         themeSettings != null ||
                         uiScale != null ||
@@ -268,9 +250,6 @@ class _SettingsPageState extends State<SettingsPage>
                         showTodayWidget: showTodayWidget,
                       ),
                     _buildPermissionSection(context),
-
-                    _buildBackupSection(context),
-
                     _buildAboutSection(context),
                   ],
                 ),
@@ -282,54 +261,82 @@ class _SettingsPageState extends State<SettingsPage>
     );
   }
 
-  Widget _section(String title, {required Widget child, bool card = true}) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _buildAssistantAndDataSection(BuildContext context) {
+    final scope = AssistantScope.maybeOf(context);
+    return AppSettingsSection(
+      title: '助手与数据',
+      padding: EdgeInsets.zero,
+      child: AppSettingsCardColumn(
         children: [
-          AppSectionHeader(title, subtle: true),
-          const SizedBox(height: AppMetrics.spaceSm),
-          if (card)
-            AppSectionCard(padding: EdgeInsets.zero, child: child)
-          else
-            child,
-          const SizedBox(height: AppMetrics.spaceLg),
+          if (scope != null)
+            AppSettingsRow(
+              key: const Key('settings-assistant-entry'),
+              icon: Icons.auto_awesome_outlined,
+              title: 'AI 助手设置',
+              help: '模型、语音与操作权限',
+              onTap: () => openDetailPane<void>(
+                context,
+                label: '助手设置',
+                builder: (_) => AssistantSettingsPage(
+                  controller: scope.controller,
+                  development: scope.development,
+                ),
+              ),
+            ),
+          AppSettingsRow(
+            key: const Key('settings-backup-entry'),
+            icon: Icons.archive_outlined,
+            title: '数据备份',
+            help: '导出任务、记录、附件与助手会话',
+            onTap: () => openDetailPane<void>(
+              context,
+              label: '数据备份',
+              builder: (_) =>
+                  DataBackupPage(backup: widget.backup, device: widget.device),
+            ),
+          ),
+          if (widget.missionSync case final service?)
+            AppSettingsRow(
+              key: const Key('settings-mission-sync-entry'),
+              icon: Icons.cloud_sync_outlined,
+              title: '任务同步',
+              help: '手动上传并拉取任务',
+              onTap: () => showAdaptiveSheet<void>(
+                context: context,
+                isDismissible: false,
+                enableDrag: false,
+                builder: (_) => MissionSyncSheet(service: service),
+              ),
+            ),
         ],
-      );
-
-  static const _rowDivider = Divider(
-    height: 1,
-    indent: AppMetrics.spaceLg,
-    endIndent: AppMetrics.spaceLg,
-  );
+      ),
+    );
+  }
 
   Widget _interfaceSection(
     MotionSettingsScope? motion,
     ThemeSettingsScope? themeSettings,
     UiScaleSettingsScope? uiScale, {
     required bool showTodayWidget,
-  }) => _section(
-    '界面',
+  }) => AppSettingsSection(
+    title: '界面',
+    padding: EdgeInsets.zero,
     child: Column(
       children: [
         if (uiScale != null) ..._uiScaleRows(uiScale),
         if (uiScale != null &&
             (themeSettings != null || motion != null || showTodayWidget))
-          _rowDivider,
+          appSettingsRowDivider,
         if (themeSettings != null) ..._themeRows(themeSettings),
-        if (themeSettings != null && motion != null) _rowDivider,
+        if (themeSettings != null && motion != null) appSettingsRowDivider,
         if (motion != null) ..._motionRows(motion),
         if (showTodayWidget) ...[
-          if (motion != null || themeSettings != null) _rowDivider,
+          if (motion != null || themeSettings != null) appSettingsRowDivider,
           AppSettingsRow(
             key: const Key('settings-today-widget-entry'),
             icon: Icons.widgets_outlined,
             title: '今日任务小组件',
-            subtitle: '支持 2×1 / 2×2 / 4×2',
-            trailing: Icon(
-              Icons.chevron_right_rounded,
-              size: AppMetrics.iconMd,
-              color: context.appColors.textSecondary,
-            ),
+            help: '支持 2×1 / 2×2 / 4×2',
             onTap: () => openDetailPane<void>(
               context,
               label: '今日任务小组件',
@@ -337,17 +344,12 @@ class _SettingsPageState extends State<SettingsPage>
               builder: (_) => const TodayWidgetSettingsPage(),
             ),
           ),
-          _rowDivider,
+          appSettingsRowDivider,
           AppSettingsRow(
             key: const Key('settings-usage-widget-entry'),
             icon: Icons.insights_outlined,
             title: '使用统计小组件',
-            subtitle: '亮屏、前台应用与刷新频率',
-            trailing: Icon(
-              Icons.chevron_right_rounded,
-              size: AppMetrics.iconMd,
-              color: context.appColors.textSecondary,
-            ),
+            help: '亮屏、前台应用与刷新频率',
             onTap: () => openDetailPane<void>(
               context,
               label: '使用统计小组件',
@@ -367,11 +369,9 @@ class _SettingsPageState extends State<SettingsPage>
         key: const Key('app-ui-scale'),
         icon: Icons.aspect_ratio_outlined,
         title: '界面比例',
-        subtitle: '小更紧凑，高更宽松',
+        help: '小更紧凑，高更宽松',
         enabled: !settings.saving,
-        trailing: _selectionValue(
-          UiScalePreferencesSheet.label(settings.preference),
-        ),
+        value: UiScalePreferencesSheet.label(settings.preference),
         onTap: settings.saving ? null : () => _chooseUiScale(scope),
       ),
     ];
@@ -393,11 +393,9 @@ class _SettingsPageState extends State<SettingsPage>
         key: ValueKey('app-theme-${settings.preference.name}'),
         icon: Icons.brightness_6_outlined,
         title: '外观',
-        subtitle: note,
+        help: note,
         enabled: !settings.saving,
-        trailing: _selectionValue(
-          ThemePreferencesSheet.label(settings.preference),
-        ),
+        value: ThemePreferencesSheet.label(settings.preference),
         onTap: settings.saving ? null : () => _chooseTheme(scope),
       ),
       if (settings.error case final error?) ..._errorRow(error),
@@ -421,29 +419,29 @@ class _SettingsPageState extends State<SettingsPage>
         key: ValueKey('page-motion-${settings.preference.name}'),
         icon: Icons.animation_outlined,
         title: '动效',
-        subtitle: note,
+        help: note,
         enabled: !settings.saving,
-        trailing: _selectionValue(_motionLabel(settings.preference)),
+        value: _motionLabel(settings.preference),
         onTap: settings.saving ? null : () => _chooseMotion(scope),
       ),
-      _rowDivider,
+      appSettingsRowDivider,
       AppSettingsRow(
         key: const Key('page-motion-style'),
         icon: Icons.open_in_new,
         title: '页面切换',
-        trailing: _selectionValue(MotionStyleSheet.label(settings.pageStyle)),
+        value: MotionStyleSheet.label(settings.pageStyle),
         enabled: !settings.saving,
         onTap: () => showAdaptiveSheet<void>(
           context: context,
           builder: (_) => MotionStyleSheet(settings: settings),
         ),
       ),
-      _rowDivider,
+      appSettingsRowDivider,
       AppSettingsRow(
         key: const Key('open-subpages-in-pane'),
         icon: Icons.view_sidebar_outlined,
         title: '以分页打开子页面',
-        subtitle: '平板与大屏使用可调的右侧工作区',
+        help: '平板与大屏使用可调的右侧工作区',
         enabled: !settings.saving,
         trailing: Switch(
           value: settings.openSubpagesInPane,
@@ -460,7 +458,7 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   List<Widget> _errorRow(String error) => [
-    _rowDivider,
+    appSettingsRowDivider,
     Padding(
       padding: const EdgeInsets.fromLTRB(
         AppMetrics.spaceLg,
@@ -476,19 +474,6 @@ class _SettingsPageState extends State<SettingsPage>
       ),
     ),
   ];
-
-  Widget _selectionValue(String value) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text(value, style: Theme.of(context).textTheme.bodyMedium),
-      const SizedBox(width: AppMetrics.spaceXs),
-      Icon(
-        Icons.chevron_right,
-        size: AppMetrics.iconMd,
-        color: context.appColors.textSecondary,
-      ),
-    ],
-  );
 
   String _motionLabel(MotionPreference preference) => switch (preference) {
     MotionPreference.system => '跟随系统',
@@ -595,19 +580,19 @@ class _SettingsPageState extends State<SettingsPage>
       AppSettingsRow(
         icon: icon,
         title: title,
-        subtitle: description,
+        help: description,
         trailing: summaryTrailing,
       ),
     ];
     if (_capabilityError == null && supported) {
       if (needsExactAlarms &&
           (needsNotifications || needsExecutionChannel || unknownPermission)) {
-        rows.add(_rowDivider);
+        rows.add(appSettingsRowDivider);
         rows.add(
           AppSettingsRow(
             icon: Icons.alarm_outlined,
             title: '准时提醒权限',
-            subtitle: '固定任务提醒可能延迟',
+            help: '固定任务提醒可能延迟',
             trailing: TextButton(
               key: const Key('grant-exact-alarms'),
               onPressed: _openingSettings ? null : () => _settings(true),
@@ -620,12 +605,12 @@ class _SettingsPageState extends State<SettingsPage>
     if ((platform == DevicePlatform.android ||
             platform == DevicePlatform.windows) &&
         !windowsUnavailable) {
-      rows.add(_rowDivider);
+      rows.add(appSettingsRowDivider);
       rows.add(
         AppSettingsRow(
           icon: Icons.notifications_active_outlined,
           title: platform == DevicePlatform.android ? '执行计时通知' : '执行状态通知',
-          subtitle: capabilities?.islandSupported == true
+          help: capabilities?.islandSupported == true
               ? _islandDescription(capabilities)
               : null,
           trailing: widget.notifications == null
@@ -641,21 +626,24 @@ class _SettingsPageState extends State<SettingsPage>
       );
     }
     if (platform == DevicePlatform.android) {
-      rows.add(_rowDivider);
+      rows.add(appSettingsRowDivider);
       rows.add(
         AppSettingsRow(
           key: const Key('settings-android-permission-manager'),
           icon: Icons.tune_rounded,
           title: '更多系统权限',
-          subtitle: '悬浮助手和应用感知',
-          trailing: const Icon(Icons.chevron_right_rounded),
+          help: '悬浮助手和应用感知',
           onTap: _openAndroidPermissionManager,
         ),
       );
     }
-    rows.add(_rowDivider);
+    rows.add(appSettingsRowDivider);
     rows.addAll(_scheduleRows(context));
-    return _section('提醒与权限', child: Column(children: rows));
+    return AppSettingsSection(
+      title: '提醒与权限',
+      padding: EdgeInsets.zero,
+      child: Column(children: rows),
+    );
   }
 
   List<Widget> _scheduleRows(BuildContext context) {
@@ -673,24 +661,25 @@ class _SettingsPageState extends State<SettingsPage>
         ? AppSettingsRow(
             key: const Key('planned-reminder-setting'),
             icon: Icons.alarm_outlined,
-            title: _reminderLabel(service!.reminderLeadMinutes),
-            subtitle: platform == DevicePlatform.windows
+            title: '提前提醒',
+            value: _reminderLabel(service!.reminderLeadMinutes),
+            help: platform == DevicePlatform.windows
                 ? '应用关闭期间不会自动开始；无法撤销已安排的系统提醒'
                 : '对未开始的固定任务生效',
             onTap: _savingScheduleSettings ? null : _chooseReminder,
           )
         : windowsUnavailable
-        ? AppSettingsRow(
-            key: const Key('planned-reminder-unavailable'),
+        ? const AppSettingsRow(
+            key: Key('planned-reminder-unavailable'),
             icon: Icons.alarm_off_outlined,
             title: '提前提醒',
-
+            help: '当前平台暂不支持提前提醒',
             enabled: false,
           )
         : AppSettingsRow(
             icon: Icons.alarm_outlined,
             title: '提前提醒',
-            subtitle:
+            help:
                 service == null &&
                     (platform == null ||
                         platform == DevicePlatform.android ||
@@ -725,41 +714,6 @@ class _SettingsPageState extends State<SettingsPage>
         ),
     ];
   }
-
-  Widget _buildBackupSection(BuildContext context) => _section(
-    '数据',
-    child: Column(
-      children: [
-        AppSettingsRow(
-          key: const Key('settings-backup-entry'),
-          icon: Icons.archive_outlined,
-          title: '数据备份',
-          subtitle: '导出任务、记录、附件与助手会话',
-          onTap: () => openDetailPane<void>(
-            context,
-            label: '数据备份',
-            builder: (_) =>
-                DataBackupPage(backup: widget.backup, device: widget.device),
-          ),
-        ),
-        if (widget.missionSync case final service?) ...[
-          _rowDivider,
-          AppSettingsRow(
-            key: const Key('settings-mission-sync-entry'),
-            icon: Icons.cloud_sync_outlined,
-            title: '任务同步',
-            subtitle: '手动上传并拉取任务',
-            onTap: () => showAdaptiveSheet<void>(
-              context: context,
-              isDismissible: false,
-              enableDrag: false,
-              builder: (_) => MissionSyncSheet(service: service),
-            ),
-          ),
-        ],
-      ],
-    ),
-  );
 
   Future<void> _checkRelease() async {
     final checker = widget.releaseChecker;
@@ -809,8 +763,9 @@ class _SettingsPageState extends State<SettingsPage>
   Widget _buildAboutSection(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final release = _availableRelease;
-    return _section(
-      '更多',
+    return AppSettingsSection(
+      title: '更多',
+      padding: EdgeInsets.zero,
       child: Column(
         children: [
           AppSettingsRow(
@@ -828,12 +783,12 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             ),
           ),
-          _rowDivider,
+          appSettingsRowDivider,
           AppSettingsRow(
             key: const Key('about-toggle'),
             icon: Icons.info_outline,
             title: '关于 MissionBook',
-            subtitle: _capabilities?.version ?? '版本读取中…',
+            value: _capabilities?.version ?? '版本读取中…',
             onTap: () => openDetailPane<void>(
               context,
               label: '关于 MissionBook',
@@ -841,7 +796,7 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
           if (widget.releaseChecker != null) ...[
-            _rowDivider,
+            appSettingsRowDivider,
             AppSettingsRow(
               key: const Key('check-app-update'),
               icon: Icons.system_update_outlined,

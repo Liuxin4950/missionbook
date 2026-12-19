@@ -40,8 +40,13 @@ void main() {
     final row = find.byKey(const Key('app-ui-scale'));
     expect(row, findsOneWidget);
     expect(find.text('界面比例'), findsOneWidget);
-    expect(find.text('小更紧凑，高更宽松'), findsOneWidget);
+    expect(find.text('小更紧凑，高更宽松'), findsNothing);
     expect(find.descendant(of: row, matching: find.text('中')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('help-界面比例')));
+    await tester.pumpAndSettle();
+    expect(find.text('小更紧凑，高更宽松'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
     await tester.tap(row);
     await tester.pumpAndSettle();

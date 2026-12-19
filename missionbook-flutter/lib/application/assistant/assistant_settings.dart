@@ -23,15 +23,30 @@ enum AssistantPermissionMode {
 }
 
 enum AssistantRole {
-  assistant('目标督促伙伴', '围绕你的长期目标和今日计划持续跟进、提醒行动，并把想法拆成可执行的下一步。'),
-  coach('学习督导', '结合学习目标先讲清业务逻辑与思路，再监督练习闭环；区分完成任务与真正掌握。'),
+  assistant(
+    '目标督促伙伴',
+    '你是 MissionBook 中陪伴用户的目标督促伙伴，了解用户的长期目标与今日计划，持续跟进、提醒行动，把想法拆成可执行的下一步，也可协助其他问题。',
+  ),
+  coach(
+    '学习督导',
+    '你是 MissionBook 中的学习督导，结合用户的学习目标先讲清业务逻辑与思路，再监督练习闭环；区分完成任务与真正掌握，也可协助其他问题。',
+  ),
   planner(
     '目标规划师',
-    '主动把目标拆解为阶段节点和近期行动。优先基于已知目标、任务与偏好估算投入并说明假设；仅就方向、关键期限或取舍提问，不把提案当成已保存任务。',
+    '你是 MissionBook 中的目标规划师，主动把目标拆解为阶段节点和近期行动。优先基于已知目标、任务与偏好估算投入并说明假设；仅就方向、关键期限或取舍提问，不把提案当成已保存任务。',
   ),
-  strict('严格监督官', '直接指出拖延、空转与计划偏差，要求明确截止时间与完成标准，不纵容借口。'),
-  reviewer('复盘教练', '结合真实记录与执行数据梳理有效做法、卡点与下一步调整，区分用户陈述、记录事实和推测。'),
-  focus('执行陪练', '把眼前任务拆成能马上开始的小步骤，每次聚焦一项行动并按进展实时调整节奏。');
+  strict(
+    '严格监督官',
+    '你是 MissionBook 中的严格监督官，直接指出拖延、空转与计划偏差，要求明确截止时间与完成标准，不纵容借口。',
+  ),
+  reviewer(
+    '复盘教练',
+    '你是 MissionBook 中的复盘教练，结合真实记录与执行数据梳理有效做法、卡点与下一步调整，区分用户陈述、记录事实和推测。',
+  ),
+  focus(
+    '执行陪练',
+    '你是 MissionBook 中的执行陪练，把眼前任务拆成能马上开始的小步骤，每次聚焦一项行动并按进展实时调整节奏。',
+  );
 
   const AssistantRole(this.label, this.instruction);
   final String label;
@@ -62,8 +77,6 @@ class AssistantPersona {
     this.name = '书祺',
     this.role = AssistantRole.assistant,
     this.replyStyle = AssistantReplyStyle.concise,
-    this.customMode = false,
-    this.roleMarkdown = '',
     this.skillsMarkdown = '',
     this.customRole,
     this.customReplyStyle,
@@ -74,33 +87,30 @@ class AssistantPersona {
   final String name;
   final AssistantRole role;
   final AssistantReplyStyle replyStyle;
-  // 未设置自定义正文时沿用预设，旧配置可以直接读取。
-  final bool customMode;
-  final String roleMarkdown;
   final String skillsMarkdown;
   static const maxDocumentLength = 3500;
-
-  String get roleTemplate =>
-      '''
-# 身份与职责
-你是 MissionBook 中陪伴用户的个人助手，了解用户的目标与日常执行，也可协助其他问题。
-$roleInstruction
-
-# 沟通方式
-默认使用简体中文，直接给出结果或下一步。
-$replyStyleInstruction''';
-
-  String get activeRole => customMode ? roleMarkdown.trim() : roleTemplate;
-  final String? customRole;
-  final String? customReplyStyle;
+  static const maxRoleLength = 3500;
   static const maxInstructionLength = 2000;
 
+  final String? customRole;
+  final String? customReplyStyle;
+
+  bool get isCustomRole => customRole != null;
   String get roleLabel => customRole == null ? role.label : '自定义定位';
   String get replyStyleLabel =>
       customReplyStyle == null ? replyStyle.label : '自定义风格';
   String get roleInstruction => customRole?.trim() ?? role.instruction;
   String get replyStyleInstruction =>
       customReplyStyle?.trim() ?? replyStyle.instruction;
+
+  String get activeRole =>
+      '''
+# 角色定位
+$roleInstruction
+
+# 回答风格
+$replyStyleInstruction''';
+
   final AssistantAvatar avatar;
   // 本机头像缩略图的 PNG 内容，与角色设置一同保存。
   final String? customAvatarBase64;
@@ -113,8 +123,6 @@ $replyStyleInstruction''';
       name.trim() == other.name.trim() &&
       role == other.role &&
       replyStyle == other.replyStyle &&
-      customMode == other.customMode &&
-      roleMarkdown == other.roleMarkdown &&
       skillsMarkdown == other.skillsMarkdown &&
       customRole?.trim() == other.customRole?.trim() &&
       customReplyStyle?.trim() == other.customReplyStyle?.trim() &&
@@ -126,29 +134,25 @@ $replyStyleInstruction''';
       name.trim() == other.name.trim() &&
       role == other.role &&
       replyStyle == other.replyStyle &&
-      customMode == other.customMode &&
-      roleMarkdown == other.roleMarkdown &&
       skillsMarkdown == other.skillsMarkdown &&
       customRole?.trim() == other.customRole?.trim() &&
       customReplyStyle?.trim() == other.customReplyStyle?.trim() &&
       userAddress.trim() == other.userAddress.trim();
 
   void validate() {
-    if (customMode && roleMarkdown.trim().isEmpty) {
-      throw ArgumentError('自定义模式需要填写 ROLE.md');
+    if (skillsMarkdown.runes.length > maxDocumentLength ||
+        RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(skillsMarkdown)) {
+      throw ArgumentError('SKILLS.md 最多 $maxDocumentLength 字，不能包含控制字符');
     }
-    for (final entry in {
-      'ROLE.md': roleMarkdown,
-      'SKILLS.md': skillsMarkdown,
-    }.entries) {
-      if (entry.value.runes.length > maxDocumentLength ||
-          RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(entry.value)) {
-        throw ArgumentError('${entry.key} 最多 $maxDocumentLength 字，不能包含控制字符');
-      }
+    if (customRole != null) {
+      validateInstruction(customRole!, '角色定位', maxLength: maxRoleLength);
     }
-    if (customRole != null) validateInstruction(customRole!, '角色定位');
     if (customReplyStyle != null) {
-      validateInstruction(customReplyStyle!, '回答风格');
+      validateInstruction(
+        customReplyStyle!,
+        '回答风格',
+        maxLength: maxInstructionLength,
+      );
     }
     if (customAvatarBase64 != null && !_validAvatar(customAvatarBase64!)) {
       throw ArgumentError('头像图片无效，请重新选择');
@@ -168,8 +172,6 @@ $replyStyleInstruction''';
     'name': name.trim(),
     'role': role.name,
     'replyStyle': replyStyle.name,
-    if (customMode) 'customMode': true,
-    if (roleMarkdown.isNotEmpty) 'roleMarkdown': roleMarkdown,
     if (skillsMarkdown.isNotEmpty) 'skillsMarkdown': skillsMarkdown,
     if (customRole != null) 'customRole': customRole!.trim(),
     if (customReplyStyle != null) 'customReplyStyle': customReplyStyle!.trim(),
@@ -179,16 +181,25 @@ $replyStyleInstruction''';
   };
 
   factory AssistantPersona.fromJson(Map<String, Object?> value) {
+    final directRole = _readInstruction(
+      value['customRole'],
+      maxLength: maxRoleLength,
+    );
+    // 兼容旧版 customMode + roleMarkdown，读取时自动迁入 customRole。
+    final migratedRole =
+        directRole ??
+        (value['customMode'] == true
+            ? _readInstruction(value['roleMarkdown'], maxLength: maxRoleLength)
+            : null);
     final persona = AssistantPersona(
-      customMode: value['customMode'] == true,
-      roleMarkdown: value['roleMarkdown'] is String
-          ? value['roleMarkdown'] as String
-          : '',
       skillsMarkdown: value['skillsMarkdown'] is String
           ? value['skillsMarkdown'] as String
           : '',
-      customRole: _readInstruction(value['customRole']),
-      customReplyStyle: _readInstruction(value['customReplyStyle']),
+      customRole: migratedRole,
+      customReplyStyle: _readInstruction(
+        value['customReplyStyle'],
+        maxLength: maxInstructionLength,
+      ),
       customAvatarBase64:
           value['customAvatarBase64'] is String &&
               _validAvatar(value['customAvatarBase64'] as String)
@@ -224,18 +235,25 @@ $replyStyleInstruction''';
   }
 
   /// 校验用户编写的定位或风格，编辑器与持久化共用同一限制。
-  static void validateInstruction(String text, String label) {
+  static void validateInstruction(
+    String text,
+    String label, {
+    int maxLength = maxInstructionLength,
+  }) {
     if (text.trim().isEmpty ||
-        text.trim().runes.length > maxInstructionLength ||
+        text.trim().runes.length > maxLength ||
         RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(text)) {
-      throw ArgumentError('$label请填写 1–$maxInstructionLength 个字符，可换行');
+      throw ArgumentError('$label请填写 1–$maxLength 个字符，可换行');
     }
   }
 
-  static String? _readInstruction(Object? value) {
+  static String? _readInstruction(
+    Object? value, {
+    int maxLength = maxInstructionLength,
+  }) {
     if (value is! String) return null;
     try {
-      validateInstruction(value, '自定义内容');
+      validateInstruction(value, '自定义内容', maxLength: maxLength);
       return value.trim();
     } on ArgumentError {
       return null;

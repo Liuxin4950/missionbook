@@ -19,8 +19,9 @@ Widget _host({double? factor, required Widget child}) => MaterialApp(
 Widget _settingsRow() => AppSettingsRow(
   icon: Icons.aspect_ratio_outlined,
   title: '界面比例',
-  subtitle: '小更紧凑，高更宽松',
-  trailing: const Icon(Icons.chevron_right),
+  help: '小更紧凑，高更宽松',
+  value: '中',
+  trailing: const Icon(Icons.chevron_right_rounded),
   onTap: () {},
 );
 

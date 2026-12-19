@@ -51,9 +51,7 @@ class AssistantSupervision extends ChangeNotifier
   }
 
   static bool _requiresModelPersonaCheck(AssistantPersona persona) =>
-      persona.customMode ||
-      persona.customRole != null ||
-      persona.role == AssistantRole.reviewer;
+      persona.customRole != null || persona.role == AssistantRole.reviewer;
 
   final AssistantController _assistant;
   final MissionService _missions;

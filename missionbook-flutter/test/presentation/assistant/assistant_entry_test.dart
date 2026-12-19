@@ -673,7 +673,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.getSize(find.byKey(const Key('assistant-page-content'))).width,
-      AppLayout.dashboardMaxWidth,
+      2560,
     );
     expect(
       tester.getSize(find.byKey(const Key('assistant-sidebar-pane'))).width,
@@ -1408,6 +1408,46 @@ void main() {
     await pumpUntil(tester, () => assistant.persona.customRole != null);
     expect(assistant.persona.customRole, '协助我修改小说，保留我的原意。');
     expect(assistant.persona.customReplyStyle, '每次先给结论，然后列两条要点。');
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('个人技能子页编辑保存与生效提示词预览正常', (tester) async {
+    await mount(tester, ScriptedModel([]), width: 1106);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: AssistantSettingsPage(controller: assistant),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('assistant-persona-section')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('assistant-custom-mode')), findsNothing);
+    expect(find.text('查看预设角色提示词'), findsNothing);
+
+    await tester.ensureVisible(find.byKey(const Key('assistant-persona-skills')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('assistant-persona-skills')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('周复盘流程').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('persona-text-done')));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('assistant-preview-prompt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('assistant-preview-prompt')));
+    await tester.pumpAndSettle();
+    expect(find.text('生效提示词预览'), findsOneWidget);
+    expect(find.textContaining('个人技能（按需读取）'), findsOneWidget);
+    await tester.tap(find.text('关闭').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('assistant-save-settings')));
+    await pumpUntil(
+      tester,
+      () => assistant.persona.skillsMarkdown.contains('周复盘流程'),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -3225,7 +3265,12 @@ void main() {
       );
       await tester.ensureVisible(providerEntry);
       await tester.pumpAndSettle();
-      await tester.tap(providerEntry);
+      await tester.tap(
+        find.descendant(
+          of: providerEntry,
+          matching: find.byIcon(Icons.dns_outlined),
+        ),
+      );
       await tester.pumpAndSettle();
       final connection = find.byKey(
         const Key('assistant-provider-connection-section'),

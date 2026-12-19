@@ -1524,11 +1524,25 @@ void main() {
     );
     expect(chrootRow().enabled, isTrue);
     expect(chrootRow().onTap, isNotNull);
+    expect(find.textContaining('轻点请求 Root 授权'), findsNothing);
+    await tester.tap(
+      find.byKey(ValueKey('help-${DevelopmentBackend.chroot.label}')),
+    );
+    await tester.pumpAndSettle();
     expect(find.textContaining('轻点请求 Root 授权'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text(DevelopmentBackend.chroot.label));
     await tester.pump();
+    expect(find.textContaining('正在请求 Root 授权'), findsNothing);
+    await tester.tap(
+      find.byKey(ValueKey('help-${DevelopmentBackend.chroot.label}')),
+    );
+    await tester.pump();
     expect(find.textContaining('正在请求 Root 授权'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pump();
 
     gate.complete();
     await tester.pumpAndSettle();

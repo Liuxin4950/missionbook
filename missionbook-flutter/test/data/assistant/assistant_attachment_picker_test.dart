@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
@@ -28,7 +29,7 @@ void main() {
     selector.files = List.generate(
       6,
       (i) => XFile.fromData(
-        Uint8List.fromList('内容$i'.codeUnits.map((v) => v % 128).toList()),
+        Uint8List.fromList(utf8.encode('内容$i')),
         path: '$i.txt',
       ),
     );
