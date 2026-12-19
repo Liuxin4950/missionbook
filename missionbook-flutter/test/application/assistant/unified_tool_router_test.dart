@@ -100,6 +100,48 @@ void main() {
     expect(bound.isWriteTool('usage', {'method': 'get'}), isFalse);
   });
 
+  test('library(get, info) 按需建立文本索引并传递取消令牌', () async {
+    final db = AppDatabase(executor: NativeDatabase.memory());
+    addTearDown(db.close);
+    final missions = MissionService(DriftMissionRepository(db));
+    final goals = goalServiceForTest(DriftGoalRepository(db));
+    addTearDown(missions.dispose);
+    addTearDown(goals.dispose);
+    final library = _RecordingLibrary();
+    final factory = AssistantToolFactory(
+      unifiedReader: DriftUnifiedReader(db),
+      missions: missions,
+      goals: goals,
+      records: RecordService(DriftRecordRepository(db), missions),
+      memory: DriftMemoryRepository(db),
+      analysis: DriftAnalysisStore(db),
+      web: _FakeWebService(),
+      usage: _FakeUsageService(),
+    );
+    final bound = factory.bind(
+      library: library,
+      planningVision: (_, _, _) async => 'ok',
+      planningDelegate: (_, _, _, _, _, _) async => {'ok': true},
+      persona: () => const AssistantPersona(),
+      readPersonaHistory: () async => const [],
+      savePersona: (_, {source = 'settings'}) async {},
+      resolveCall: (_) => throw StateError('unused'),
+      userStatement: () => '',
+      userMessageId: () => null,
+      analyze: (_, {imageKey, mime, json = false}) async => '',
+    );
+    final tool = bound.tools.firstWhere((t) => t.definition.name == 'library');
+    final token = CancellationToken();
+    final output = await tool.execute(
+      {'method': 'get', 'scope': 'info', 'fileId': 'f1'},
+      ToolContext(callId: 'c1', sessionId: 's1', cancellation: token),
+    );
+    expect(output.isError, isFalse);
+    expect(output.text, contains('"parts":2'));
+    expect(library.ensureIndex, isTrue);
+    expect(library.token, same(token));
+  });
+
   test('统一资源工具在三档权限下保持与规范动作一致的授权边界', () {
     AssistantPermissionDecision decide(
       String tool,
@@ -397,6 +439,33 @@ class _FakeUsageService implements AppUsageService {
 }
 
 class _FakeLibrary implements PlanningLibrary {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _RecordingLibrary implements PlanningLibrary {
+  bool? ensureIndex;
+  CancellationToken? token;
+
+  @override
+  Future<Map<String, Object?>> describe(
+    String id, {
+    bool ensureIndex = false,
+    CancellationToken? token,
+  }) async {
+    this.ensureIndex = ensureIndex;
+    this.token = token;
+    return {
+      'fileId': id,
+      'name': 'notes.txt',
+      'kind': 'text',
+      'parts': 2,
+      'characters': 100,
+      'lines': 5,
+      'outline': const [],
+    };
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

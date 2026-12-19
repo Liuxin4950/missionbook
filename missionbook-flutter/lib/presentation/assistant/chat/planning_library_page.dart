@@ -502,7 +502,8 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                     if (file['pages'] != null)
                       '第 ${(file['position'] as int? ?? 0) + 1} / ${file['pages']} 页'
                     else if (file['kind'] != 'binary')
-                      '段落 ${(file['position'] as int? ?? 0) + 1}',
+                      '第 ${(file['position'] as int? ?? 0) + 1} 段'
+                          '${file['parts'] is int ? ' / ${file['parts']}' : ''}',
                     if (file['originalAvailable'] == false)
                       '原件缺失（可重新关联）',
                   ].join(' · '),
@@ -552,6 +553,8 @@ class _PlanningReader extends StatefulWidget {
 class _PlanningReaderState extends State<_PlanningReader> {
   Map<String, Object?>? _info, _part;
   String? _message;
+  List<Map<String, Object?>>? _matches;
+  int? _searchTotal;
   int _position = 0;
   int _checked = 0;
   int? _batchTotal;
@@ -568,7 +571,8 @@ class _PlanningReaderState extends State<_PlanningReader> {
   void initState() {
     super.initState();
     _work((token) async {
-      _info = await _library.describe(_id);
+      // 打开阅读器时先确保文本索引可用，迁移后的阅读位置与目录才是最新的。
+      _info = await _library.describe(_id, ensureIndex: true, token: token);
       _position = _info!['position'] as int? ?? 0;
       if (_info!['originalAvailable'] == true ||
           _info!['parts'] != null ||
@@ -611,16 +615,50 @@ class _PlanningReaderState extends State<_PlanningReader> {
 
   Future<void> _load(int position, {String? query}) async {
     final part = await _library.read(_id, position, query, token: _running);
+    final searching = query != null && query.trim().isNotEmpty;
+    if (searching && part['matches'] is List) {
+      if (part['found'] == false) {
+        _matches = null;
+        _searchTotal = null;
+        _message = part['message'] as String? ?? '没有找到匹配的文字';
+        return;
+      }
+      _matches = [
+        for (final match in (part['matches'] as List))
+          if (match is Map) match.cast<String, Object?>(),
+      ];
+      _searchTotal = part['totalMatches'] as int?;
+      _message = null;
+      return;
+    }
     if (part['found'] == false) {
       _message = part['message'] as String? ?? '没有找到匹配的文字';
       return;
     }
-    final actual = (part['page'] as int? ?? position + 1) - 1;
-    _position = part['offset'] as int? ?? actual;
+    _matches = null;
+    _searchTotal = null;
     _part = part;
     _preview = null;
+    if (part['kind'] == 'binary' || part['readableLocally'] == false) {
+      return;
+    }
+    final actual = (part['page'] as int? ?? position + 1) - 1;
+    _position = part['offset'] as int? ?? actual;
     await _library.mark(_id, _position);
     _info = await _library.describe(_id);
+  }
+
+  VoidCallback? _outlineTap(Map<String, Object?> entry, bool idle) {
+    if (!idle) return null;
+    final pageNumber = entry['page'];
+    if (pageNumber is int) {
+      return () => _work((_) => _load(pageNumber - 1));
+    }
+    final offset = entry['offset'];
+    if (offset is int) {
+      return () => _work((_) => _load(offset));
+    }
+    return null;
   }
 
   Future<void> _processBook(
@@ -696,6 +734,12 @@ class _PlanningReaderState extends State<_PlanningReader> {
     final refs = (_info?['references'] as List? ?? const []).whereType<Map<String, Object?>>();
     final processed = _info?['processedPages'] as Map? ?? const {};
     final pageCount = _pages;
+    final parts = _info?['parts'] as int?;
+    final characters = _info?['characters'] as int?;
+    final lines = _info?['lines'] as int?;
+    final outlineTruncated = _info?['outlineTruncated'] == true;
+    final matches = _matches;
+    final searchTotal = _searchTotal;
     return Scaffold(
       appBar: AppTopBar(title: widget.title),
       body: _LibraryBody(
@@ -835,26 +879,28 @@ class _PlanningReaderState extends State<_PlanningReader> {
                 ),
               ],
             ),
-            if (outline.isNotEmpty)
-              ExpansionTile(
-                title: const Text('目录'),
-                children: [
-                  for (final entry in outline)
-                    ListTile(
-                      title: Text(
-                        '${'  ' * (entry['depth'] as int)}${entry['title']}',
-                      ),
-                      subtitle: entry['page'] == null
-                          ? null
-                          : Text('第 ${entry['page']} 页'),
-                      onTap: idle && entry['page'] is int
-                          ? () =>
-                                _work((_) => _load((entry['page'] as int) - 1))
-                          : null,
-                    ),
-                ],
-              ),
           ],
+          if (outline.isNotEmpty)
+            ExpansionTile(
+              title: const Text('目录'),
+              children: [
+                for (final entry in outline)
+                  ListTile(
+                    title: Text(
+                      '${'  ' * (entry['depth'] as int? ?? 0)}${entry['title']}',
+                    ),
+                    subtitle: entry['page'] is int
+                        ? Text('第 ${entry['page']} 页')
+                        : entry['offset'] is int
+                        ? Text(
+                            '第 ${(entry['offset'] as int) + 1} 段'
+                            '${entry['line'] is int ? ' · 第 ${entry['line']} 行' : ''}',
+                          )
+                        : null,
+                    onTap: _outlineTap(entry, idle),
+                  ),
+              ],
+            ),
           if (refs.any((ref) => ref['label'] != null))
             ExpansionTile(
               title: const Text('书签'),
@@ -883,11 +929,18 @@ class _PlanningReaderState extends State<_PlanningReader> {
               ),
             ),
           if (_info != null && _info!['kind'] != 'binary') ...[
+          if (pageCount == null && parts != null)
+            Text(
+              '共 $parts 段'
+              '${lines != null ? ' · $lines 行' : ''}'
+              '${characters != null ? ' · $characters 字' : ''}'
+              '${outlineTruncated ? ' · 目录已截断' : ''}',
+            ),
           TextField(
             controller: _query,
             enabled: idle,
             decoration: InputDecoration(
-              labelText: pageCount == null ? '查找正文' : '检索已处理页',
+              labelText: pageCount == null ? '查找正文（空格分隔多个关键词）' : '检索已处理页',
               suffixIcon: IconButton(
                 tooltip: '查找',
                 icon: const Icon(Icons.search_rounded),
@@ -898,29 +951,71 @@ class _PlanningReaderState extends State<_PlanningReader> {
             ),
             onSubmitted: (text) => _work((_) => _load(0, query: text)),
           ),
+          if (matches != null) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '找到 ${searchTotal ?? matches.length} 处匹配，展示 ${matches.length} 处',
+                  ),
+                ),
+                TextButton(
+                  onPressed: idle
+                      ? () => setState(() {
+                          _matches = null;
+                          _searchTotal = null;
+                        })
+                      : null,
+                  child: const Text('返回正文'),
+                ),
+              ],
+            ),
+            for (var i = 0; i < matches.length; i++)
+              Card(
+                key: Key('library-search-match-$i'),
+                child: ListTile(
+                  title: Text(
+                    '第 ${matches[i]['line'] as int? ?? 1} 行 · '
+                    '第 ${((matches[i]['offset'] as int?) ?? 0) + 1} 段',
+                  ),
+                  subtitle: Text(matches[i]['excerpt'] as String? ?? ''),
+                  onTap: idle && matches[i]['offset'] is int
+                      ? () => _work(
+                          (_) => _load(matches[i]['offset'] as int),
+                        )
+                      : null,
+                ),
+              ),
+          ],
           Row(
             children: [
               IconButton(
                 tooltip: '上一段或页',
                 icon: const Icon(Icons.chevron_left),
-                onPressed: idle && _position > 0
+                onPressed: idle && matches == null && _position > 0
                     ? () => _work((_) => _load(_position - 1))
                     : null,
               ),
-              Text(pageCount == null ? '第 $page 段' : '第 $page 页'),
+              Text(
+                pageCount == null
+                    ? '第 $page 段${parts != null ? ' / $parts' : ''}'
+                    : '第 $page 页',
+              ),
               IconButton(
                 tooltip: '下一段或页',
                 icon: const Icon(Icons.chevron_right),
-                onPressed: idle && _part?['nextOffset'] is int
+                onPressed: idle && matches == null && _part?['nextOffset'] is int
                     ? () => _work((_) => _load(_part!['nextOffset'] as int))
                     : null,
               ),
             ],
           ),
-          if (_preview != null)
+          if (matches == null && _preview != null)
             InteractiveViewer(child: Image.memory(_preview!)),
-          if (_part?['message'] is String) Text(_part!['message'] as String),
-          if (text != null) SelectableText(text.isEmpty ? '此处没有可读文字' : text),
+          if (matches == null && _part?['message'] is String)
+            Text(_part!['message'] as String),
+          if (matches == null && text != null)
+            SelectableText(text.isEmpty ? '此处没有可读文字' : text),
           ],
         ],
       ),

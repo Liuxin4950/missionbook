@@ -1,3 +1,4 @@
+import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/planning_library.dart';
@@ -50,6 +51,90 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
     },
   ];
   final savedNotes = <({String name, String content})>[];
+  final marked = <int>[];
+  final ensureIndexRequests = <bool>[];
+
+  @override
+  Future<Map<String, Object?>> describe(
+    String id, {
+    bool ensureIndex = false,
+    CancellationToken? token,
+  }) async {
+    ensureIndexRequests.add(ensureIndex);
+    final file = files.firstWhere((f) => f['fileId'] == id);
+    if (file['kind'] != 'text') return {...file};
+    return {
+      ...file,
+      'parts': 3,
+      'characters': 12000,
+      'lines': 300,
+      'outline': [
+        {'title': '第一章 雨夜', 'offset': 1, 'line': 40, 'depth': 0},
+      ],
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> read(
+    String id,
+    int offset,
+    String? query, {
+    CancellationToken? token,
+  }) async {
+    final file = files.firstWhere((f) => f['fileId'] == id);
+    if (file['kind'] == 'binary') {
+      return {
+        'fileId': id,
+        'kind': 'binary',
+        'readableLocally': false,
+        'text': '',
+      };
+    }
+    if (query != null && query.trim().isNotEmpty) {
+      return {
+        'fileId': id,
+        'found': true,
+        'totalMatches': 2,
+        'matches': [
+          {
+            'offset': 1,
+            'line': 40,
+            'excerpt': '大小姐在雨夜出现，玉藻好美站在门口。',
+            'matchedTerms': ['大小姐'],
+            'occurrences': 1,
+          },
+          {
+            'offset': 2,
+            'line': 220,
+            'excerpt': '玉藻好美的身影消失在走廊尽头。',
+            'matchedTerms': ['玉藻好美'],
+            'occurrences': 1,
+          },
+        ],
+      };
+    }
+    return {
+      'fileId': id,
+      'offset': offset,
+      'text': offset == 1 ? '第一章 雨夜\n大小姐在雨夜出现。' : '第${offset + 1}段正文',
+      'lineStart': offset * 100 + 1,
+      'lineEnd': offset * 100 + 50,
+      'parts': 3,
+      'characters': 12000,
+      'lines': 300,
+      if (offset + 1 < 3) 'nextOffset': offset + 1,
+    };
+  }
+
+  @override
+  Future<void> mark(
+    String id,
+    int position, {
+    String? label,
+    String? sessionId,
+  }) async {
+    marked.add(position);
+  }
 
   @override
   Future<Map<String, Object?>> list(
@@ -186,5 +271,70 @@ void main() {
     expect(library.savedNotes.single.name, 'meeting-notes.md');
     expect(library.savedNotes.single.content, '本周重点清单');
     expect(find.text('meeting-notes.md'), findsOneWidget);
+  });
+
+  testWidgets('文本资料阅读器展示分段统计、目录和多命中检索结果', (tester) async {
+    final library = _FakeWorkspaceLibrary();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: PlanningLibraryWorkspace(library: library, embedded: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('main.py'));
+    await tester.pumpAndSettle();
+
+    expect(library.ensureIndexRequests.first, isTrue);
+    expect(find.textContaining('共 3 段'), findsOneWidget);
+    expect(find.textContaining('300 行'), findsOneWidget);
+    expect(find.text('目录'), findsOneWidget);
+    expect(find.textContaining('第 1 段 / 3'), findsOneWidget);
+
+    // 打开目录跳转到对应段。
+    await tester.tap(find.text('目录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第一章 雨夜'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('大小姐在雨夜出现'), findsOneWidget);
+    expect(library.marked, contains(1));
+
+    // 检索返回多条命中，点击命中进入对应段。
+    await tester.enterText(
+      find.widgetWithText(TextField, '查找正文（空格分隔多个关键词）'),
+      '大小姐 玉藻好美',
+    );
+    await tester.tap(find.byTooltip('查找'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('找到 2 处匹配'), findsOneWidget);
+    expect(find.byKey(const Key('library-search-match-0')), findsOneWidget);
+    expect(find.byKey(const Key('library-search-match-1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('library-search-match-0')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('大小姐在雨夜出现'), findsOneWidget);
+    expect(library.marked.last, 1);
+  });
+
+  testWidgets('打开二进制资料展示降级说明且不写阅读位置', (tester) async {
+    final library = _FakeWorkspaceLibrary();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: PlanningLibraryWorkspace(library: library, embedded: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('backup.zip'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('原件已安全保存在个人资料库工作空间'), findsOneWidget);
+    expect(library.marked, isEmpty);
+    expect(tester.takeException(), isNull);
   });
 }

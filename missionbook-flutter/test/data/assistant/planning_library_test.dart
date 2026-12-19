@@ -9,6 +9,7 @@ import 'package:mission_book/application/settings/device_settings_ports.dart';
 import 'package:mission_book/data/assistant/planning_library_native.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
   late NativePlanningLibrary files;
   setUp(() async {
@@ -44,7 +45,11 @@ void main() {
       },
     ]);
     expect((await other.read(id, 0, null))['nextOffset'], 1);
-    expect((await other.read(id, 0, '索引'))['text'], contains('索引'));
+    final search = await other.read(id, 0, '索引');
+    expect(search['found'], isTrue);
+    final searchMatches = search['matches'] as List;
+    expect(searchMatches, isNotEmpty);
+    expect((searchMatches.first as Map)['excerpt'], contains('索引'));
     await expectLater(other.read('../', 0, null), throwsFormatException);
     await expectLater(other.delete(id, '其他'), throwsFormatException);
     await other.delete(id, '书.txt');
@@ -297,7 +302,269 @@ void main() {
     expect((page2['files'] as List), hasLength(2));
     expect(page2['nextOffset'], isNull);
   });
+
+  test('1MB 中文长文本按段落自然分段、可检索并在 16 KiB 工具上限内', () async {
+    final buffer = StringBuffer();
+    for (var i = 1; i <= 4000; i++) {
+      buffer.writeln('第$i章 恶劣大小姐与玉藻好美的日常');
+      buffer.writeln('这一章讲述大小姐在第$i天的对话，${'普通正文内容。' * 6}');
+      buffer.writeln();
+    }
+    final info = await store('长篇小说.txt', utf8.encode(buffer.toString()));
+    final id = info['fileId'] as String;
+    final described = await files.describe(id, ensureIndex: true);
+    expect(described['indexVersion'], 2);
+    final parts = described['parts'] as int;
+    expect(parts, greaterThan(10));
+    expect(described['lines'], greaterThan(8000));
+    expect(described['characters'] as int, greaterThan(300000));
+    expect(utf8.encode(jsonEncode(described)).length, lessThanOrEqualTo(16 * 1024));
+    final outline = described['outline'] as List;
+    expect(outline.length, greaterThan(10));
+    expect(outline.length, lessThanOrEqualTo(200));
+    final firstOutline = outline.first as Map;
+    expect(firstOutline['title'], contains('第1章'));
+    expect(firstOutline['offset'], 0);
+    expect(firstOutline['line'], 1);
+
+    var offset = 0;
+    var collected = 0;
+    var partCount = 0;
+    int? previousCharEnd;
+    Map<String, Object?>? firstPart;
+    Map<String, Object?>? secondPart;
+    while (true) {
+      final part = await files.read(id, offset, null);
+      expect(utf8.encode(jsonEncode(part)).length, lessThanOrEqualTo(16 * 1024));
+      expect(part['offset'], offset);
+      expect(part['lineStart'] as int, lessThanOrEqualTo(part['lineEnd'] as int));
+      expect(part['charStart'], previousCharEnd ?? 0);
+      previousCharEnd = part['charEnd'] as int;
+      collected += (part['text'] as String).runes.length;
+      firstPart ??= part;
+      if (offset == 1) secondPart ??= part;
+      partCount++;
+      final next = part['nextOffset'] as int?;
+      if (next == null) break;
+      offset = next;
+    }
+    expect(partCount, parts);
+    expect(collected, described['characters']);
+    expect(firstPart['nextOffset'], 1);
+
+    // 空格分隔的多关键词全命中检索。
+    final search = await files.read(id, 0, '恶劣大小姐 玉藻好美');
+    expect(utf8.encode(jsonEncode(search)).length, lessThanOrEqualTo(16 * 1024));
+    expect(search['found'], isTrue);
+    expect(search['terms'], ['恶劣大小姐', '玉藻好美']);
+    expect(search['totalMatches'], greaterThan(5));
+    final matches = (search['matches'] as List).cast<Map<String, Object?>>();
+    expect(matches, hasLength(5));
+    expect(matches.first['line'], isA<int>());
+    expect(matches.first['excerpt'], contains('大小姐'));
+    final continuationOffset = search['nextOffset'] as int;
+    final continued = await files.read(id, continuationOffset, '恶劣大小姐 玉藻好美');
+    expect(continued['found'], isTrue);
+    final continuedMatches = (continued['matches'] as List).cast<Map<String, Object?>>();
+    expect(continuedMatches.first['offset'], greaterThan(matches.last['offset'] as int));
+
+    // 单关键词可返回多个命中；全部关键词无全命中时按命中数降级。
+    final single = await files.read(id, 0, '大小姐');
+    expect(single['found'], isTrue);
+    expect((single['matches'] as List).length, greaterThan(1));
+    final fallback = await files.read(id, 0, '不存在的关键词 玉藻好美');
+    expect(fallback['found'], isTrue);
+    expect((fallback['matches'] as List), isNotEmpty);
+
+    final none = await files.read(id, 0, '完全不存在的词语');
+    expect(none['found'], isFalse);
+    expect(none['matches'], isEmpty);
+    expect(none['message'], isNotNull);
+
+    // 跨段边界的词也能命中。
+    final p0Text = firstPart['text'] as String;
+    final p1Text = secondPart!['text'] as String;
+    final boundaryTerm =
+        '${p0Text.substring(p0Text.length - 4)}${p1Text.substring(0, 4)}';
+    final cross = await files.read(id, 0, boundaryTerm);
+    expect(cross['found'], isTrue, reason: '跨段关键词应能通过段尾衔接命中');
+  });
+
+  test('带大量引号/换行的代码分段后仍不超过 16 KiB 且目录可截断', () async {
+    final lines = List.generate(
+      600,
+      (i) => '  final value$i = "引号 \\"$i\\" 与反斜杠 \\\\ 以及中文";',
+    ).join('\n');
+    final code = [
+      for (var i = 0; i < 6; i++)
+        '// 第${i + 1}章 示例代码\nclass Demo$i {\n$lines\n}\n',
+    ].join('\n');
+    final info = await store('main.dart', utf8.encode(code));
+    final id = info['fileId'] as String;
+    final described = await files.describe(id, ensureIndex: true);
+    expect(described['parts'], greaterThan(1));
+    expect(utf8.encode(jsonEncode(described)).length, lessThanOrEqualTo(16 * 1024));
+    var offset = 0;
+    var partsRead = 0;
+    while (true) {
+      final part = await files.read(id, offset, null);
+      expect(utf8.encode(jsonEncode(part)).length, lessThanOrEqualTo(16 * 1024));
+      partsRead++;
+      final next = part['nextOffset'] as int?;
+      if (next == null) break;
+      offset = next;
+    }
+    expect(partsRead, described['parts']);
+  });
+
+  test('新版索引清理旧元数据、旧索引在无原件时可兼容读取', () async {
+    final sourceText = [
+      '第一章 导论',
+      for (var i = 0; i < 6000; i++) '第${i + 1}段 普通正文，用于模拟旧的 2200 字符固定分段。',
+    ].join('\n');
+    final info = await store('old-book.txt', utf8.encode(sourceText));
+    final id = info['fileId'] as String;
+    final dir = Directory('${root.path}/planning_library/$id');
+    final legacyParts = <Map<String, Object?>>[];
+    final runes = sourceText.runes.toList();
+    for (var offset = 0; offset * 2200 < runes.length; offset++) {
+      final slice = String.fromCharCodes(
+        runes.skip(offset * 2200).take(2200),
+      );
+      legacyParts.add({'offset': offset, 'text': slice});
+    }
+    ioFile(dir, 'text.jsonl').writeAsStringSync(
+      legacyParts.map(jsonEncode).join('\n'),
+    );
+    final legacyInfo = Map<String, Object?>.from(info)
+      ..['parts'] = legacyParts.length
+      ..['position'] = 2
+      ..['references'] = [
+        {'position': 2, 'label': '旧书签'},
+      ];
+    ioFile(dir, 'info.json').writeAsStringSync(jsonEncode(legacyInfo));
+
+    // 有原件时自动重建新索引并近似迁移阅读位置。
+    final described = await files.describe(id, ensureIndex: true);
+    expect(described['indexVersion'], 2);
+    expect(described['parts'] as int, isNot(legacyParts.length));
+    expect(described['position'] as int, lessThan(described['parts'] as int));
+    final migratedRefs = described['references'] as List;
+    expect((migratedRefs.first as Map)['label'], '旧书签');
+    expect((migratedRefs.first as Map)['position'], described['position']);
+
+    // 无原件、只有旧索引时保留旧格式读取，不强行重建。
+    final info2 = await store('old-only.txt', utf8.encode('第一章 旧内容\n索引词'));
+    final id2 = info2['fileId'] as String;
+    final dir2 = Directory('${root.path}/planning_library/$id2');
+    ioFile(dir2, 'text.jsonl').writeAsStringSync(
+      jsonEncode({'offset': 0, 'text': '第一章 旧内容\n索引词'}),
+    );
+    final info2Legacy = Map<String, Object?>.from(info2)..['parts'] = 1;
+    ioFile(dir2, 'info.json').writeAsStringSync(jsonEncode(info2Legacy));
+    final sourceFile = File('${dir2.path}/source');
+    if (await sourceFile.exists()) await sourceFile.delete();
+    final legacyRead = await files.read(id2, 0, null);
+    expect(legacyRead['text'], contains('旧内容'));
+    expect(legacyRead['legacy'], isTrue);
+    final legacySearch = await files.read(id2, 0, '索引词');
+    expect(legacySearch['text'], contains('索引词'));
+    final described2 = await files.describe(id2, ensureIndex: true);
+    expect(described2['parts'], 1);
+  });
+
+  test('无换行超长单行按句/硬切分，保留 emoji 且可跨段检索', () async {
+    final sentence = '大小姐与玉藻好美在走廊对话，这里有表情😀与标点。';
+    final longLine = List.generate(1600, (_) => sentence).join();
+    final info = await store('single-line.txt', utf8.encode('前言\n$longLine'));
+    final id = info['fileId'] as String;
+    final described = await files.describe(id, ensureIndex: true);
+    expect(described['lines'], 2);
+    expect(described['parts'] as int, greaterThan(1));
+    final first = await files.read(id, 0, null);
+    expect(first['text'], '前言');
+    expect(first['lineStart'], 1);
+    expect(first['lineEnd'], 1);
+    expect(first['nextOffset'], 1);
+    final second = await files.read(id, 1, null);
+    expect(second['lineStart'], 2);
+    expect(second['lineEnd'], 2);
+    expect((second['text'] as String).runes.length, greaterThan(1000));
+    expect(utf8.encode(jsonEncode(second)).length, lessThanOrEqualTo(16 * 1024));
+    final third = await files.read(id, second['nextOffset'] as int, null);
+    final p0 = second['text'] as String;
+    final p1 = third['text'] as String;
+    final boundary = '${p0.substring(p0.length - 4)}${p1.substring(0, 4)}';
+    final cross = await files.read(id, 1, boundary);
+    expect(cross['found'], isTrue);
+
+    var offset = 0;
+    var totalRunes = 0;
+    var parts = 0;
+    while (true) {
+      final part = await files.read(id, offset, null);
+      final partText = part['text'] as String;
+      expect(partText.runes.every((rune) => rune != 0xFFFD), isTrue);
+      totalRunes += partText.runes.length;
+      parts++;
+      final next = part['nextOffset'] as int?;
+      if (next == null) break;
+      offset = next;
+    }
+    expect(parts, described['parts']);
+    expect(totalRunes, described['characters']);
+  });
+
+  test('CRLF、BOM、空行、章节目录与空文本文件处理', () async {
+    final bytes = <int>[
+      0xEF, 0xBB, 0xBF,
+      ...utf8.encode('第一章 标题\r\n\r\n正文第一段\r\n正文第二段'),
+    ];
+    final info = await store('crlf.txt', bytes);
+    final id = info['fileId'] as String;
+    final described = await files.describe(id, ensureIndex: true);
+    expect(described['indexVersion'], 2);
+    expect(described['lines'], 4);
+    final part = await files.read(id, 0, null);
+    expect(part['text'], '第一章 标题\n\n正文第一段\n正文第二段');
+    expect(part['lineStart'], 1);
+    expect(part['lineEnd'], 4);
+    final outline = described['outline'] as List;
+    expect(outline, hasLength(1));
+    expect((outline.first as Map)['title'], '第一章 标题');
+    expect((outline.first as Map)['line'], 1);
+
+    final emptyInfo = await store('empty.txt', utf8.encode(''));
+    final emptyId = emptyInfo['fileId'] as String;
+    final emptyDescribed = await files.describe(emptyId, ensureIndex: true);
+    expect(emptyDescribed['indexVersion'], 2);
+    expect(emptyDescribed['parts'], 0);
+    final emptyRead = await files.read(emptyId, 0, null);
+    expect(emptyRead['found'], isFalse);
+    expect(emptyRead['message'], isNotNull);
+  });
+
+  test('资料库引用附件名不重复追加 .txt', () {
+    final textRef = libraryReference({
+      'fileId': 'f1',
+      'name': 'note.txt',
+      'version': 'v1',
+      'kind': 'text',
+    });
+    expect(textRef.name, 'note.txt');
+    expect(parseLibraryReference(textRef)?['fileId'], 'f1');
+    final pdfRef = libraryReference({
+      'fileId': 'f2',
+      'name': 'book.pdf',
+      'version': 'v1',
+      'kind': 'pdf',
+    });
+    expect(pdfRef.name, 'book.pdf.txt');
+    expect(parseLibraryReference(pdfRef)?['fileId'], 'f2');
+  });
 }
+
+File ioFile(Directory dir, String name) => File('${dir.path}/$name');
 
 class _FakeBackupDevice implements AppDevice {
   _FakeBackupDevice(this.targetPath);

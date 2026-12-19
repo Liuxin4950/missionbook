@@ -478,11 +478,14 @@ int _extractLibraryBackup(String path, String stage) {
               entries['$id/source']['sha256'] != version)) {
         throw const FormatException('资料目录或原件版本不匹配');
       }
-      // 仅元数据恢复（无原件、无正文索引）时移除无效 parts，避免打开后立即尝试重建索引报错。
-      if (!names.contains('$id/source') &&
-          !names.contains('$id/text.jsonl') &&
-          info.containsKey('parts')) {
-        final cleaned = Map<String, Object?>.from(info)..remove('parts');
+      // 恢复包没有正文索引（或只有原件）时清掉文本索引派生字段，避免把旧元数据当作有效索引。
+      if (!names.contains('$id/text.jsonl') &&
+          info['pages'] == null &&
+          _textIndexFields.any(info.containsKey)) {
+        final cleaned = Map<String, Object?>.from(info);
+        for (final field in _textIndexFields) {
+          cleaned.remove(field);
+        }
         infoFile.writeAsStringSync(jsonEncode(cleaned));
       }
     }

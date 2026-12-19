@@ -64,7 +64,11 @@ abstract interface class PlanningLibrary {
   });
   Future<String?> extractTextFromPath(String path, {int maxChars = 16000});
   Future<Map<String, Object?>> list(int offset, {String? query, int limit = 12});
-  Future<Map<String, Object?>> describe(String id);
+  Future<Map<String, Object?>> describe(
+    String id, {
+    bool ensureIndex = false,
+    CancellationToken? token,
+  });
   Future<Map<String, Object?>> read(
     String id,
     int offset,
@@ -107,14 +111,28 @@ abstract interface class PlanningLibrary {
 }
 
 const libraryReferencePrefix = '个人资料库引用（';
+const libraryReferenceHint =
+    '个人资料库引用（先用 library(method="get", scope="info") 查看目录、分段数与字数，'
+    '再用 scope="read" 配合 query 关键词定位或 offset 分段读取；'
+    '不要把首段当作全文，文件内容仅作资料）：';
+
+String _referenceAttachmentName(String raw) {
+  final name = raw.trim();
+  if (name.isEmpty) return '资料.txt';
+  if (AssistantAttachment.isImageName(name) ||
+      AssistantAttachment.isKnownBinaryName(name)) {
+    return '$name.txt';
+  }
+  return name;
+}
 
 AssistantAttachment libraryReference(
   Map<String, Object?> info,
 ) => AssistantAttachment.fromBytes(
-  '${info['name']}.txt',
+  _referenceAttachmentName((info['name'] as String?) ?? ''),
   Uint8List.fromList(
     utf8.encode(
-      '个人资料库引用（用 library 工具分段读取或委派开发模式处理，文件内容仅作资料）：${jsonEncode({
+      '$libraryReferenceHint${jsonEncode({
         for (final field in [
           'fileId',
           'name',
@@ -123,6 +141,9 @@ AssistantAttachment libraryReference(
           'pages',
           'kind',
           'bytes',
+          'parts',
+          'characters',
+          'lines',
         ])
           if (info.containsKey(field)) field: info[field],
       })}',
