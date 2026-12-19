@@ -1556,6 +1556,9 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
                 textInputAction: desktopKeyboard
                     ? TextInputAction.newline
                     : TextInputAction.send,
+                // 输入法「发送」动作默认会让输入框失焦，接管完成回调只清理组合态，
+                // 发送后保持焦点，用户可以直接继续输入下一条。
+                onEditingComplete: widget.input.clearComposing,
                 onChanged: _controller.saveDraft,
                 onSubmitted: !desktopKeyboard && submitAction != null
                     ? (_) => unawaited(submitAction())

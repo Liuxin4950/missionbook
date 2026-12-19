@@ -544,6 +544,48 @@ void main() {
       );
     }
   });
+
+  testWidgets('开发输入区经输入法发送后保持焦点，可以直接继续输入', (tester) async {
+    final controller = _ComposerController();
+    final input = TextEditingController();
+    final focus = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(input.dispose);
+    addTearDown(focus.dispose);
+    final sent = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: DevelopmentComposer(
+            controller: controller,
+            input: input,
+            focusNode: focus,
+            onSend: () async {
+              sent.add(input.text);
+              input.clear();
+            },
+            onStop: () {},
+            onOpenSettings: () {},
+          ),
+        ),
+      ),
+    );
+
+    final field = find.byKey(const Key('development-input'));
+    await tester.tap(field);
+    await tester.pump();
+    await tester.enterText(field, '继续开发');
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pumpAndSettle();
+
+    expect(sent, ['继续开发']);
+    expect(focus.hasFocus, isTrue, reason: '输入法发送后应保留输入框焦点，无需再次点击');
+  });
 }
 
 class _RichComposerController extends _ComposerController {

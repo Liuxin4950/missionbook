@@ -919,4 +919,34 @@ void main() {
       expect(reasoningCard, findsNothing);
     }
   });
+
+  assistantTest('平板发送后输入框保持焦点，可以直接继续输入', (tester) async {
+    final model = ScriptedModel([
+      (_) => textResponse('收到'),
+      (_) => textResponse('再次收到'),
+    ]);
+    await mount(tester, model);
+    await tester.tap(input);
+    await tester.pump();
+    final focusNode = tester.widget<TextField>(input).focusNode!;
+
+    // 输入法发送键路径：默认的 send 动作会让输入框失焦。
+    await tester.enterText(input, '平板发送测试');
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pump();
+    await pumpUntil(tester, () => model.requests.isNotEmpty);
+    expect(focusNode.hasFocus, isTrue, reason: '输入法发送后应保留输入框焦点，无需再次点击');
+    expect(assistant.draft, isEmpty);
+
+    // 外接键盘回车路径同样保持焦点。
+    await pumpUntil(tester, () => !assistant.isBusy);
+    await tester.enterText(input, '键盘回车发送');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await pumpUntil(tester, () => model.requests.length >= 2);
+    expect(focusNode.hasFocus, isTrue, reason: '键盘回车发送后应保留输入框焦点');
+  });
 }
