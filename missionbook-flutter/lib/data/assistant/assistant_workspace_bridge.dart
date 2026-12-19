@@ -18,6 +18,7 @@ import '../../application/settings/device_settings_ports.dart';
 import '../../application/errors/user_error_message.dart';
 import '../../domain/entities/interaction_entities.dart';
 import '../../domain/entities/pending_request.dart';
+import '../../domain/rules/interaction_rules.dart';
 import '../../application/notifications/pending_request_notifications.dart';
 import 'assistant_overlay_voice.dart';
 import 'assistant_voice_ticket.dart';
@@ -649,17 +650,34 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
 
   Map<String, Object?> _snapshot({bool compact = false}) {
     final activity = assistant.activity;
-    final recent = (compact ? const <AgentMessage>[] : assistant.transcript)
-        .reversed
-        .where(
-          (message) =>
-              (message is UserMessage || message is AssistantMessage) &&
-              (message.text.isNotEmpty ||
-                  message.content.any((block) => block is ImageBlock)),
-        )
+    final allMessages = compact
+        ? const <AgentMessage>[]
+        : assistant.transcript;
+    final recent = allMessages.reversed
+        .where((message) {
+          if (message is UserMessage) {
+            return message.text.isNotEmpty ||
+                message.content.any((block) => block is ImageBlock);
+          }
+          if (message is AssistantMessage) {
+            final clean = stripInteractionBlocks(
+              message.text,
+              hostAuthored:
+                  message.provider == 'mission_book' &&
+                  message.model == 'proactive',
+            ).trim();
+            return clean.isNotEmpty ||
+                message.content.any((block) => block is ImageBlock);
+          }
+          return false;
+        })
         .take(8)
         .toList()
         .reversed;
+    final deliveries = compact ? const <Map<String, Object?>>[] : _recentDeliveries(allMessages);
+    final processOperations = compact
+        ? const <Map<String, Object?>>[]
+        : _currentTurnProcessOperations(allMessages);
     return {
       'generation': generation,
       'revision': ++_snapshotRevision,
@@ -683,7 +701,17 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           {
             'id': message.id,
             'user': message is UserMessage,
-            'text': _short(message.text, 2600),
+            'text': _short(
+              message is AssistantMessage
+                  ? stripInteractionBlocks(
+                      message.text,
+                      hostAuthored:
+                          message.provider == 'mission_book' &&
+                          message.model == 'proactive',
+                    )
+                  : message.text,
+              2600,
+            ),
             'images': message.content.whereType<ImageBlock>().length,
           },
       ],
@@ -710,8 +738,113 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
                     item.isWrite))
             _operation(item, compact: compact),
       ],
+      'processOperations': processOperations,
+      'deliveries': deliveries,
       'error': assistant.errorMessage,
     };
+  }
+
+  List<Map<String, Object?>> _currentTurnProcessOperations(
+    List<AgentMessage> transcript,
+  ) {
+    final lastUserIndex = transcript.lastIndexWhere((m) => m is UserMessage);
+    if (lastUserIndex < 0) return const [];
+    final turnMessages = transcript
+        .sublist(lastUserIndex + 1)
+        .whereType<AssistantMessage>();
+    final items = <Map<String, Object?>>[];
+    for (final message in turnMessages) {
+      for (final call in message.toolCalls) {
+        final op = assistant.operationFor(call.id);
+        if (op == null) continue;
+        items.add({
+          'id': op.callId,
+          'label': _processOperationLabel(op),
+          'status': op.status.name,
+        });
+      }
+    }
+    if (items.length > 12) {
+      return items.sublist(items.length - 12);
+    }
+    return items;
+  }
+
+  String _processOperationLabel(AssistantOperation item) {
+    final canonical =
+        tryResolveToolCall(item.toolName, item.input)?.legacyName ??
+        item.toolName;
+    final action = switch (canonical) {
+      'getSchedule' => '查看日程',
+      'planMissions' => '安排日程',
+      'listPlanningLibrary' => '浏览资料库',
+      'readPlanningFile' => '读取资料',
+      'searchPlanningLibrary' => '检索资料库',
+      'createPlanningFile' => '新建资料文件',
+      'appendPlanningFile' => '追加资料内容',
+      'replacePlanningFile' => '修改资料内容',
+      'readPlanningSkill' => '读取操作指南',
+      'webSearch' => '联网检索',
+      'webFetch' => '读取网页',
+      _ => item.isWrite ? '执行写入' : '读取信息',
+    };
+    final target = item.targetTitle?.trim() ?? '';
+    if (target.isEmpty || target == action) return action;
+    return '$action · ${_short(target, 48)}';
+  }
+
+  List<Map<String, Object?>> _recentDeliveries(List<AgentMessage> transcript) {
+    final lastUserIndex = transcript.lastIndexWhere((m) => m is UserMessage);
+    if (lastUserIndex < 0) return const [];
+    final turnMessages = transcript
+        .sublist(lastUserIndex + 1)
+        .whereType<AssistantMessage>();
+    final byId = <String, Map<String, Object?>>{};
+    final order = <String>[];
+    for (final message in turnMessages) {
+      for (final call in message.toolCalls) {
+        final canonical =
+            tryResolveToolCall(call.name, call.input)?.legacyName ?? call.name;
+        if (canonical != 'createPlanningFile' &&
+            canonical != 'appendPlanningFile' &&
+            canonical != 'replacePlanningFile') {
+          continue;
+        }
+        final op = assistant.operationFor(call.id);
+        if (op == null || op.status != AssistantOperationStatus.succeeded) {
+          continue;
+        }
+        final output = op.output;
+        if (output == null || output.isEmpty) continue;
+        try {
+          final decoded = jsonDecode(output);
+          if (decoded is! Map) continue;
+          final fileId = decoded['fileId'];
+          final name = decoded['name'];
+          if (fileId is! String ||
+              fileId.isEmpty ||
+              name is! String ||
+              name.isEmpty) {
+            continue;
+          }
+          if (!byId.containsKey(fileId)) order.add(fileId);
+          byId[fileId] = {
+            'fileId': fileId,
+            'name': name,
+            'kind': decoded['kind'] as String? ?? 'text',
+            if (decoded['extension'] is String)
+              'extension': decoded['extension'],
+            if (decoded['characters'] is int)
+              'characters': decoded['characters'],
+            if (decoded['lines'] is int) 'lines': decoded['lines'],
+            if (decoded['bytes'] is int) 'bytes': decoded['bytes'],
+          };
+        } catch (_) {
+          // 忽略无法解析的回执输出。
+        }
+      }
+    }
+    return [for (final id in order) byId[id]!];
   }
 
   Map<String, Object?> _operation(

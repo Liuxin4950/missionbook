@@ -84,11 +84,16 @@ class AssistantTurnContent extends StatelessWidget {
     final pendingCalls = <String>[];
     var pendingRunning = false;
     var pendingStreaming = false;
+    var pendingWaitingModel = false;
     var pendingNeedsAttention = false;
     var pendingWaiting = false;
 
     void flushPendingProcess() {
-      if (pendingContent.isEmpty && pendingCalls.isEmpty) return;
+      if (pendingContent.isEmpty &&
+          pendingCalls.isEmpty &&
+          !pendingWaitingModel) {
+        return;
+      }
       final key = pendingKey ?? '$identity:process';
       final Widget widget;
       if (pendingCalls.isEmpty &&
@@ -108,6 +113,10 @@ class AssistantTurnContent extends StatelessWidget {
               ? '等待确认操作'
               : pendingNeedsAttention
               ? '操作需要处理'
+              : pendingWaitingModel &&
+                    pendingContent.isEmpty &&
+                    pendingCalls.isEmpty
+              ? '正在等待模型响应…'
               : pendingStreaming
               ? '正在思考'
               : '处理过程',
@@ -128,6 +137,7 @@ class AssistantTurnContent extends StatelessWidget {
       pendingCalls.clear();
       pendingRunning = false;
       pendingStreaming = false;
+      pendingWaitingModel = false;
       pendingNeedsAttention = false;
       pendingWaiting = false;
     }
@@ -157,21 +167,23 @@ class AssistantTurnContent extends StatelessWidget {
         pendingKey ??= key;
         pendingStreaming = true;
         pendingRunning = true;
-        pendingContent.add(
-          const Padding(
-            padding: EdgeInsets.all(AppMetrics.spaceSm),
-            child: Row(
-              children: [
-                SizedBox.square(
-                  dimension: AppMetrics.iconSm,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+        pendingWaitingModel = true;
+        if (pendingContent.isNotEmpty || pendingCalls.isNotEmpty) {
+          pendingContent.add(
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceSm,
+                vertical: AppMetrics.spaceXs,
+              ),
+              child: Text(
+                '正在等待模型响应…',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.appColors.textSecondary,
                 ),
-                SizedBox(width: AppMetrics.spaceSm),
-                Text('正在等待模型响应…'),
-              ],
+              ),
             ),
-          ),
-        );
+          );
+        }
         return;
       }
       final sections = assistantTurnSections(message, key);

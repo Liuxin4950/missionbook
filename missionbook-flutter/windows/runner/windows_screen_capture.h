@@ -24,6 +24,7 @@ class WindowsScreenCapture {
   ~WindowsScreenCapture();
   void Start(HMONITOR monitor,
              HWND previous_window,
+             RECT anchor_ball,
              int max_images,
              std::size_t max_total_bytes,
              Completion completion);

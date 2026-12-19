@@ -191,25 +191,28 @@ class _AssistantProcessState extends State<AssistantProcess> {
         children: widget.children,
       ),
     );
+    final hasChildren = widget.children.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Semantics(
-          expanded: _expanded,
+          expanded: hasChildren && _expanded,
           child: AppInteractiveSurface(
-            onTap: () {
-              setState(() {
-                _expanded = !_expanded;
-                _manuallyToggled = true;
-              });
-              if (widget.key != null) {
-                PageStorage.maybeOf(
-                  context,
-                )?.writeState(context, _expanded, identifier: widget.key);
-              }
-              AssistantExpansionNotification(_expanded).dispatch(context);
-            },
-            selected: _expanded,
+            onTap: !hasChildren
+                ? null
+                : () {
+                    setState(() {
+                      _expanded = !_expanded;
+                      _manuallyToggled = true;
+                    });
+                    if (widget.key != null) {
+                      PageStorage.maybeOf(
+                        context,
+                      )?.writeState(context, _expanded, identifier: widget.key);
+                    }
+                    AssistantExpansionNotification(_expanded).dispatch(context);
+                  },
+            selected: hasChildren && _expanded,
             child: Row(
               children: [
                 if (widget.running)
@@ -229,15 +232,16 @@ class _AssistantProcessState extends State<AssistantProcess> {
                     textAlign: TextAlign.start,
                   ),
                 ),
-                Icon(
-                  _expanded ? Icons.expand_less : Icons.expand_more,
-                  size: AppMetrics.iconSm,
-                ),
+                if (hasChildren)
+                  Icon(
+                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    size: AppMetrics.iconSm,
+                  ),
               ],
             ),
           ),
         ),
-        if (_expanded && widget.children.isNotEmpty)
+        if (_expanded && hasChildren)
           Container(
             margin: const EdgeInsets.only(top: AppMetrics.spaceSm),
             decoration: BoxDecoration(

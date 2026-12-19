@@ -722,9 +722,17 @@ class WindowsAssistantOverlay::Host {
           ? static_cast<std::size_t>(
                 std::max<int64_t>(0, remaining_bytes->TryGetLongValue().value_or(24 * 1024 * 1024)))
           : static_cast<std::size_t>(24 * 1024 * 1024);
+      const int ball_size = Dp(kAssistantBallDiameterDp);
+      RECT safe = work_;
+      InflateRect(&safe, -Dp(kOverlaySafeInsetDp), -Dp(kOverlaySafeInsetDp));
+      const LONG bx = Clamp(center_.x - ball_size / 2, safe.left,
+                            safe.right - ball_size);
+      const LONG by = Clamp(center_.y - ball_size / 2, safe.top,
+                            safe.bottom - ball_size);
+      const RECT anchor_ball = Box(bx, by, ball_size, ball_size);
       Hide();
       ReportVoiceFeedback();
-      capture_.Start(monitor, previous_, max_images, max_total_bytes,
+      capture_.Start(monitor, previous_, anchor_ball, max_images, max_total_bytes,
           [this, valid, fail, ticket, cancel](auto outcome) {
         if (!life_) return;
         if (!valid()) {
@@ -1168,7 +1176,10 @@ class WindowsAssistantOverlay::Host {
     }
     ++layout_revision_;
     layout_parts_ = std::move(parts);
-    ApplyRegion(nullptr);
+    const bool opening_surface =
+        mode_ != last_layout_mode_ && mode_ != "closed";
+    last_layout_mode_ = mode_;
+    ApplyRegion(nullptr, opening_surface);
     SetWindowPos(window_, HWND_TOPMOST, bounds.left, bounds.top, Width(bounds), Height(bounds),
                  SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     Publish("layout", Value(Map{{Value("revision"), Value(layout_revision_)},
@@ -1180,8 +1191,15 @@ class WindowsAssistantOverlay::Host {
     Trace("Layout done");
   }
 
+  static bool IsAnimatedSurfacePart(const std::string& id) {
+    return id == "chat" || id == "pending" || id == "notice" || id == "text" ||
+           id == "voice" || id == "capture" || id == "more" || id == "main" ||
+           id == "usage" || id == "close" || id == "back";
+  }
+
   // Keep native hit testing and clipping on the moving surfaces, including gaps.
-  void ApplyRegion(const std::vector<int32_t>* frame) {
+  void ApplyRegion(const std::vector<int32_t>* frame,
+                   bool omit_animated_surfaces = false) {
     HRGN region = CreateRectRgn(0, 0, 0, 0);
     if (!region) return;
     size_t offset = 1;
@@ -1191,6 +1209,10 @@ class WindowsAssistantOverlay::Host {
         r = {(*frame)[offset], (*frame)[offset + 1], (*frame)[offset + 2], (*frame)[offset + 3]};
         offset += 4;
         if (IsRectEmpty(&r)) continue;
+      } else if (omit_animated_surfaces && IsAnimatedSurfacePart(part.id)) {
+        // Wait for the first Flutter motionRegion frame before exposing newly
+        // opened tools/panels so the unpainted window surface never flashes.
+        continue;
       }
       const int radius = Dp(
           part.id == "chat" || part.id == "pending"
@@ -1305,6 +1327,7 @@ class WindowsAssistantOverlay::Host {
   std::string pending_mission_;
   std::string pending_record_;
   std::string mode_ = "closed";
+  std::string last_layout_mode_ = "closed";
   std::string capture_origin_mode_;
   std::string draft_key_;
   Value generation_;

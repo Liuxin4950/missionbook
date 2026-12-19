@@ -64,6 +64,8 @@ class _WindowsOverlayChat extends StatelessWidget {
                     ),
                     ChatComposerMenu<String>(
                       tooltip: '会话选项',
+                      menuWidth: 152,
+                      alignRight: true,
                       icon: const Icon(
                         Icons.more_horiz_rounded,
                         size: AppMetrics.iconSm,
@@ -80,10 +82,12 @@ class _WindowsOverlayChat extends StatelessWidget {
                         ChatComposerMenuItem<String>(
                           value: 'new',
                           enabled: ready && !host._busy && !showVoice,
+                          icon: Icons.add_comment_outlined,
                           label: '新会话',
                         ),
                         const ChatComposerMenuItem<String>(
                           value: 'main',
+                          icon: Icons.open_in_new_rounded,
                           label: '打开完整会话',
                         ),
                       ],
@@ -124,67 +128,56 @@ class _WindowsOverlayChat extends StatelessWidget {
 
   Widget _statusBar(BuildContext context) {
     final phase = _text(host._snapshot, 'phase');
-    final thinking = _text(host._snapshot, 'thinking').trim();
     final label = windowsOverlayPhaseLabel(phase);
-    if (label.isEmpty && thinking.isEmpty) return const SizedBox.shrink();
+    if (label.isEmpty) return const SizedBox.shrink();
+    final isRunningPhase =
+        phase == 'requestingModel' ||
+        phase == 'executingTool' ||
+        phase == 'receivingOutput';
+    final isError = phase == 'failed';
+    final isWaiting =
+        phase == 'waitingConfirmation' || phase == 'waitingAnswer';
+    final color = isError
+        ? context.appColors.error
+        : isWaiting
+        ? context.appColors.warning
+        : context.appColors.primary;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppMetrics.spaceMd,
         AppMetrics.spaceXs,
         AppMetrics.spaceMd,
-        0,
+        AppMetrics.spaceXs,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          if (label.isNotEmpty)
-            Row(
-              children: [
-                SizedBox.square(
-                  dimension: 10,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.5,
-                    value: phase == 'failed' ? 1 : null,
-                    color: phase == 'failed'
-                        ? context.appColors.error
-                        : context.appColors.primary,
-                  ),
-                ),
-                const SizedBox(width: AppMetrics.spaceXs),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: AppTypography.metadata.copyWith(
-                      color: phase == 'failed'
-                          ? context.appColors.error
-                          : context.appColors.textSecondary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          if (thinking.isNotEmpty)
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(
-                bottom: AppMetrics.spaceXs,
+          if (isRunningPhase)
+            SizedBox.square(
+              dimension: 12,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.6,
+                color: color,
               ),
-              minTileHeight: 28,
-              title: Text('思考过程', style: AppTypography.metadata),
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    thinking,
-                    style: AppTypography.metadata.copyWith(
-                      color: context.appColors.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
+            )
+          else
+            Icon(
+              isError ? Icons.error_outline_rounded : Icons.help_outline_rounded,
+              size: AppMetrics.iconSm,
+              color: color,
             ),
+          const SizedBox(width: AppMetrics.spaceXs),
+          Expanded(
+            child: Text(
+              label,
+              style: AppTypography.metadata.copyWith(
+                color: isError
+                    ? context.appColors.error
+                    : context.appColors.textSecondary,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );
@@ -232,10 +225,15 @@ class _WindowsOverlayChat extends StatelessWidget {
   Widget _conversation(BuildContext context) {
     final entries = _items(host._snapshot['messages']);
     final operations = _items(host._snapshot['operations']);
+    final processOperations = _items(host._snapshot['processOperations']);
+    final deliveries = _items(host._snapshot['deliveries']);
+    final thinking = _text(host._snapshot, 'thinking').trim();
+    final phaseLabel = windowsOverlayPhaseLabel(_text(host._snapshot, 'phase'));
     final partial = _text(host._snapshot, 'partial');
     final error = host._error ?? host._snapshot['error'] as String?;
-    final showProgress =
+    final showFallbackProgress =
         host._running &&
+        phaseLabel.isEmpty &&
         partial.isEmpty &&
         !operations.any((item) => item['status'] == 'waitingConfirmation');
     final content = <Widget>[
@@ -246,15 +244,25 @@ class _WindowsOverlayChat extends StatelessWidget {
             _text(message, 'text'),
             isUser: message['user'] == true,
             imageCount: _number(message, 'images'),
+            deliveries: deliveries,
           ),
         ),
-      if (partial.isNotEmpty) _message(partial, streaming: true),
+      if (processOperations.isNotEmpty || thinking.isNotEmpty)
+        _OverlayProcessSummary(
+          key: const Key('windows-overlay-process-summary'),
+          operations: processOperations,
+          thinking: thinking,
+          running: host._running,
+        ),
+      if (partial.isNotEmpty)
+        _message(partial, streaming: true, deliveries: deliveries),
+      for (final file in deliveries) _deliveryCard(context, file),
       for (final operation in operations)
         if (operation['status'] == 'waitingConfirmation' ||
             operation['status'] == 'unknown' ||
             operation['missionId'] is String)
           _operation(operation),
-      if (showProgress)
+      if (showFallbackProgress)
         const Align(
           alignment: Alignment.centerLeft,
           child: Padding(
@@ -336,6 +344,7 @@ class _WindowsOverlayChat extends StatelessWidget {
     bool isUser = false,
     bool streaming = false,
     int imageCount = 0,
+    List<_Fields> deliveries = const [],
   }) => Align(
     alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
     child: Container(
@@ -370,6 +379,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                 text: text,
                 compact: true,
                 streaming: streaming,
+                onLinkTap: (href) => _handleOverlayLink(href, deliveries),
               ),
           if (imageCount > 0)
             Text('图片 × $imageCount', style: AppTypography.metadata),
@@ -377,6 +387,97 @@ class _WindowsOverlayChat extends StatelessWidget {
       ),
     ),
   );
+
+  Future<bool> _handleOverlayLink(String href, List<_Fields> deliveries) async {
+    final trimmed = href.trim();
+    if (trimmed.isEmpty) return false;
+    final lower = trimmed.toLowerCase();
+    final isLocalOrLibrary =
+        lower.startsWith('library://') ||
+        lower.startsWith('file://') ||
+        deliveries.any((file) {
+          final name = _text(file, 'name').trim().toLowerCase();
+          final fileId = _text(file, 'fileId').trim().toLowerCase();
+          return (name.isNotEmpty &&
+                  (lower == name || lower.endsWith('/$name'))) ||
+              (fileId.isNotEmpty && lower.contains(fileId));
+        });
+    if (!isLocalOrLibrary) return false;
+    await host._openMain();
+    return true;
+  }
+
+  Widget _deliveryCard(BuildContext context, _Fields file) {
+    final colors = context.appColors;
+    final fileId = _text(file, 'fileId');
+    final name = _text(file, 'name');
+    final chars = file['characters'] as int?;
+    final lines = file['lines'] as int?;
+    final meta = [
+      if (chars != null)
+        chars >= 10000
+            ? '${(chars / 10000).toStringAsFixed(1)} 万字'
+            : '$chars 字',
+      if (lines != null) '$lines 行',
+      '点击打开完整会话查看/下载',
+    ].join(' · ');
+    return Material(
+      key: Key('windows-overlay-delivery-$fileId'),
+      color: colors.background,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        side: BorderSide(color: colors.hairline),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        onTap: () => unawaited(host._openMain()),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.spaceMd,
+            vertical: AppMetrics.spaceSm,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.description_outlined,
+                size: AppMetrics.iconMd,
+                color: colors.primary,
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.itemTitle.copyWith(
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.metadata.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.open_in_new_rounded,
+                size: AppMetrics.iconSm,
+                color: colors.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _operation(_Fields item) {
     final id = _text(item, 'id');
@@ -909,3 +1010,135 @@ int windowsOverlayPendingTotal(Object? value) =>
     value is List ? value.length : 0;
 
 String _assistantName(_WindowsOverlayState host) => host._personaName();
+
+class _OverlayProcessSummary extends StatefulWidget {
+  const _OverlayProcessSummary({
+    super.key,
+    required this.operations,
+    required this.thinking,
+    required this.running,
+  });
+
+  final List<_Fields> operations;
+  final String thinking;
+  final bool running;
+
+  @override
+  State<_OverlayProcessSummary> createState() => _OverlayProcessSummaryState();
+}
+
+class _OverlayProcessSummaryState extends State<_OverlayProcessSummary> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final count = widget.operations.length;
+    final title = count > 0
+        ? '${widget.running ? '正在处理' : '处理过程'} · $count 项操作'
+        : '思考过程';
+    return Material(
+      color: colors.background,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        side: BorderSide(color: colors.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceMd,
+                vertical: AppMetrics.spaceSm,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.toc_rounded,
+                    size: AppMetrics.iconSm,
+                    color: colors.textSecondary,
+                  ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.metadata.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    size: AppMetrics.iconSm,
+                    color: colors.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppMetrics.spaceMd,
+                0,
+                AppMetrics.spaceMd,
+                AppMetrics.spaceSm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final op in widget.operations)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
+                      child: Row(
+                        children: [
+                          Icon(
+                            switch (op['status']) {
+                              'succeeded' => Icons.check_circle_outline,
+                              'failed' => Icons.error_outline_rounded,
+                              'waitingConfirmation' =>
+                                Icons.help_outline_rounded,
+                              _ => Icons.schedule_rounded,
+                            },
+                            size: AppMetrics.iconSm,
+                            color: switch (op['status']) {
+                              'succeeded' => colors.primary,
+                              'failed' => colors.error,
+                              'waitingConfirmation' => colors.warning,
+                              _ => colors.textSecondary,
+                            },
+                          ),
+                          const SizedBox(width: AppMetrics.spaceXs),
+                          Expanded(
+                            child: Text(
+                              _text(op, 'label'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.metadata.copyWith(
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (widget.thinking.isNotEmpty)
+                    Text(
+                      widget.thinking,
+                      style: AppTypography.metadata.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

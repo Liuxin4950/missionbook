@@ -234,7 +234,34 @@ abstract final class AppTheme {
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
           splashFactory: NoSplash.splashFactory,
-          overlayColor: _feedback(palette.primary),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          // 保留 48dp 点击命中区，将悬停/聚焦/按下的视觉底色统一收紧为 32dp，
+          // 与输入框工具栏（chatComposerToolStyle）保持一致，避免默认 48dp 大圆圈。
+          foregroundBuilder: (context, states, child) {
+            final focused = states.contains(WidgetState.focused);
+            final opacity = states.contains(WidgetState.pressed)
+                ? .16
+                : focused || states.contains(WidgetState.hovered)
+                ? .09
+                : .0;
+            return AnimatedContainer(
+              duration: AppMotion.resolve(context, AppMotion.quick),
+              curve: AppMotion.curve,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              decoration: ShapeDecoration(
+                color: opacity == 0
+                    ? Colors.transparent
+                    : palette.primary.withValues(alpha: opacity),
+                shape: StadiumBorder(
+                  side: BorderSide(
+                    color: focused ? palette.primary : Colors.transparent,
+                    strokeAlign: BorderSide.strokeAlignInside,
+                  ),
+                ),
+              ),
+              child: Center(widthFactor: 1, heightFactor: 1, child: child),
+            );
+          },
         ),
       ),
       appBarTheme: AppBarThemeData(

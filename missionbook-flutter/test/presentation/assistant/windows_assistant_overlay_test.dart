@@ -721,4 +721,105 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('小窗无重复转圈、展示过程与文件交付卡片、且菜单不溢出到悬浮球', (
+    tester,
+  ) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> publish(String method, Object? arguments) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    tester.view.physicalSize = const Size(440, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final themeSettings = ThemeSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    await tester.pumpAndSettle();
+    await publish('layout', {
+      'w': 440,
+      'h': 480,
+      'dock': 0,
+      'parts': [
+        {'id': 'chat', 'x': 0, 'y': 0, 'w': 340, 'h': 440},
+        {'id': 'ball', 'x': 360, 'y': 200, 'w': 56, 'h': 56},
+      ],
+    });
+
+    // 运行中只允许状态栏 1 个转圈，列表底部不再重复转圈。
+    await publish('state', {
+      'generation': 9,
+      'revision': 1,
+      'key': 'draft:9',
+      'draft': '',
+      'running': true,
+      'phase': 'requestingModel',
+      'processOperations': [
+        {'id': 'op1', 'label': '新建资料文件 · 潮汐档案.txt', 'status': 'succeeded'},
+      ],
+      'deliveries': [
+        {
+          'fileId': 'f-novel',
+          'name': '潮汐档案.txt',
+          'kind': 'text',
+          'characters': 10200,
+          'lines': 380,
+        },
+      ],
+    });
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byKey(const Key('windows-overlay-process-summary')), findsOneWidget);
+    expect(find.text('正在处理 · 1 项操作'), findsOneWidget);
+    expect(find.byKey(const Key('windows-overlay-delivery-f-novel')), findsOneWidget);
+
+    // 点击文件交付卡片直接打开完整会话。
+    calls.clear();
+    await tester.tap(find.byKey(const Key('windows-overlay-delivery-f-novel')));
+    await tester.pump();
+    expect(calls.any((call) => call.method == 'openMain'), isTrue);
+
+    // 失败态不显示转圈。
+    await publish('state', {
+      'generation': 9,
+      'revision': 2,
+      'key': 'draft:9',
+      'draft': '',
+      'running': false,
+      'phase': 'failed',
+    });
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    // 右上角「会话选项」菜单右对齐于按钮，不得溢出小窗（x <= 340）蔓延到悬浮球。
+    await tester.tap(find.byTooltip('会话选项'));
+    await tester.pumpAndSettle();
+    final menuItem = find.text('打开完整会话');
+    expect(menuItem, findsOneWidget);
+    final itemRect = tester.getRect(menuItem);
+    expect(itemRect.right, lessThanOrEqualTo(340));
+
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

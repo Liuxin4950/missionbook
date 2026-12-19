@@ -64,6 +64,8 @@ class ChatComposerMenu<T> extends StatelessWidget {
     required this.icon,
     this.label,
     this.enabled = true,
+    this.menuWidth,
+    this.alignRight = false,
     required this.onSelected,
     required this.items,
   });
@@ -73,6 +75,8 @@ class ChatComposerMenu<T> extends StatelessWidget {
   final Widget icon;
   final String? label;
   final bool enabled;
+  final double? menuWidth;
+  final bool alignRight;
   final ValueChanged<T> onSelected;
   final List<ChatComposerMenuItem<T>> items;
 
@@ -80,15 +84,23 @@ class ChatComposerMenu<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.appColors;
     final caption = label;
-    final width = items.any((item) => item.subtitle != null) ? 264.0 : 192.0;
+    final width =
+        menuWidth ??
+        (items.any((item) => item.subtitle != null) ? 264.0 : 192.0);
     final available =
         MediaQuery.sizeOf(context).width -
         MediaQuery.paddingOf(context).horizontal -
         40;
+    final resolvedWidth = available.clamp(0.0, width).toDouble();
+    final totalMenuWidth = resolvedWidth + AppMetrics.spaceSm * 2;
+    final alignmentOffset = alignRight
+        ? Offset(-(totalMenuWidth - AppMetrics.touchTargetMin).clamp(0.0, totalMenuWidth), 4)
+        : Offset.zero;
 
     return MenuAnchor(
       controller: controller,
       consumeOutsideTap: true,
+      alignmentOffset: alignmentOffset,
       animated: !MediaQuery.disableAnimationsOf(context),
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(colors.card),
@@ -109,7 +121,7 @@ class ChatComposerMenu<T> extends StatelessWidget {
         for (final item in items)
           Builder(
             builder: (context) => SizedBox(
-              width: available.clamp(0.0, width),
+              width: resolvedWidth,
               child: ChatComposerOption(
                 key: item.key,
                 selected: item.selected,

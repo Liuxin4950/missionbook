@@ -1018,6 +1018,8 @@ class AssistantLauncherState extends State<AssistantLauncher>
         }
       },
       onOpenOperation: (id) => _expand(operationCallId: id),
+      onOpenLibraryFile: (fileId, name) => unawaited(_expand()),
+      onExportLibraryFile: (fileId) => unawaited(_expand()),
     );
     final text = Theme.of(context).textTheme;
     return Column(

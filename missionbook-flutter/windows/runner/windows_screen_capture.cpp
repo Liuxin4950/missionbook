@@ -350,11 +350,13 @@ class WindowsScreenCapture::Session {
 
   void Start(HMONITOR monitor,
              HWND previous,
+             RECT anchor_ball,
              int max_images,
              std::size_t max_total_bytes,
              Completion completion) {
     completion_ = std::move(completion);
     previous_ = previous;
+    anchor_ball_ = anchor_ball;
     max_images_ = std::clamp(max_images, 0, 12);
     max_total_bytes_ = max_total_bytes;
     MONITORINFO info{sizeof(info)};
@@ -538,6 +540,24 @@ class WindowsScreenCapture::Session {
     const RECT safe = SafeCapsuleWork();
     int x = safe.right - w - Dp(12);
     int y = safe.top + Height(safe) / 3;
+    if (!IsRectEmpty(&anchor_ball_)) {
+      const int gap = Dp(12);
+      const int left_space = anchor_ball_.left - gap - safe.left;
+      const int right_space = safe.right - anchor_ball_.right - gap;
+      const int ball_center_x = (anchor_ball_.left + anchor_ball_.right) / 2;
+      const int ball_center_y = (anchor_ball_.top + anchor_ball_.bottom) / 2;
+      if (std::max(left_space, right_space) >= w) {
+        x = left_space >= right_space ? anchor_ball_.left - gap - w
+                                      : anchor_ball_.right + gap;
+        y = ball_center_y - h / 2;
+      } else {
+        const int above = anchor_ball_.top - gap - safe.top;
+        const int below = safe.bottom - anchor_ball_.bottom - gap;
+        x = ball_center_x - w / 2;
+        y = above >= below ? anchor_ball_.top - gap - h
+                           : anchor_ball_.bottom + gap;
+      }
+    }
     ClampCapsuleRect(x, y, w, h);
     capsule_pos_ = {x, y};
     capsule_window_ = CreateWindowExW(
@@ -1639,6 +1659,7 @@ class WindowsScreenCapture::Session {
   bool preview_readonly_ = false;
   int preview_index_ = 0;
   std::vector<std::uint8_t> preview_temp_;
+  RECT anchor_ball_{};
 };
 
 WindowsScreenCapture::WindowsScreenCapture() = default;
@@ -1646,6 +1667,7 @@ WindowsScreenCapture::~WindowsScreenCapture() = default;
 
 void WindowsScreenCapture::Start(HMONITOR monitor,
                                  HWND previous_window,
+                                 RECT anchor_ball,
                                  int max_images,
                                  std::size_t max_total_bytes,
                                  Completion completion) {
@@ -1654,8 +1676,8 @@ void WindowsScreenCapture::Start(HMONITOR monitor,
     return;
   }
   session_ = std::make_unique<Session>();
-  session_->Start(monitor, previous_window, max_images, max_total_bytes,
-                  std::move(completion));
+  session_->Start(monitor, previous_window, anchor_ball, max_images,
+                  max_total_bytes, std::move(completion));
 }
 
 void WindowsScreenCapture::Cancel() {
