@@ -105,15 +105,13 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     _modelId = TextEditingController(text: initial?.modelId ?? '');
     _label = TextEditingController(text: initial?.displayName ?? '');
     _contextWindow = TextEditingController(
-      text: '${initial?.contextWindowTokens ?? 64000}',
+      text:
+          '${initial?.contextWindowTokens ?? ProviderModel.defaultContextWindowTokens}',
     );
-    // 已保存模型沿用存量预算；新建模型在 DeepSeek 服务下按官方默认输出，其余默认 16K 避免长回答或思考截断。
-    final defaultOutput =
-        initial?.maxOutputTokens ??
-        (widget.modelProvider == 'deepseek'
-            ? DeepSeekFlash.defaultOutputTokens
-            : 16384);
-    _outputBudget = TextEditingController(text: '$defaultOutput');
+    _outputBudget = TextEditingController(
+      text:
+          '${initial?.maxOutputTokens ?? ProviderModel.defaultMaxOutputTokens}',
+    );
     _outputLimit = TextEditingController(
       text: initial?.outputTokenLimit?.toString() ?? '',
     );
@@ -237,8 +235,10 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
       if (contextWindow != null &&
           output != null &&
           contextWindow > output &&
-          contextWindow - output <= 512) {
-        throw ArgumentError('上下文窗口需至少比单次回复预算大 513 token，为输入与系统余量留出空间');
+          contextWindow - output <= ProviderModel.minContextHeadroomTokens) {
+        throw ArgumentError(
+          '上下文窗口需至少比单次回复预算大 ${ProviderModel.minContextHeadroomTokens + 1} token，为输入与系统余量留出空间',
+        );
       }
       final model = ProviderModel(
         profileId: widget.profileId,
@@ -386,7 +386,9 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
               final parsedLimit = int.tryParse(_outputLimit.text.trim());
               final availableInput =
                   parsedContext != null && parsedOutput != null
-                  ? parsedContext - parsedOutput - 512
+                  ? parsedContext -
+                        parsedOutput -
+                        ProviderModel.minContextHeadroomTokens
                   : null;
               final overLimit =
                   parsedOutput != null &&
@@ -396,9 +398,9 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
               final summaryText = overLimit
                   ? '单次回复预算超过输出硬上限，请调小预算或清空硬上限。'
                   : noInputSpace
-                  ? '上下文窗口扣除单次回复预算与 512 系统余量后无可用输入空间，请调整额度。'
+                  ? '上下文窗口扣除单次回复预算与 ${ProviderModel.minContextHeadroomTokens} 系统余量后无可用输入空间，请调整额度。'
                   : availableInput != null
-                  ? '可用输入空间约 ${assistantFormatTokens(availableInput)}（已扣除单次回复预算与 512 系统余量）· 上下文窗口与单次回复预算会同步至开发模式。'
+                  ? '可用输入空间约 ${assistantFormatTokens(availableInput)}（已扣除单次回复预算与 ${ProviderModel.minContextHeadroomTokens} 系统余量）· 上下文窗口与单次回复预算会同步至开发模式。'
                   : '上下文窗口与单次回复预算会同步至开发模式。';
               final summaryColor = (overLimit || noInputSpace)
                   ? context.appColors.error
@@ -478,7 +480,9 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                                   onSelected:
                                       ((parsedContext != null &&
                                               entry.key >=
-                                                  parsedContext - 512) ||
+                                                  parsedContext -
+                                                      ProviderModel
+                                                          .minContextHeadroomTokens) ||
                                           (parsedLimit != null &&
                                               entry.key > parsedLimit))
                                       ? null

@@ -193,6 +193,9 @@ extension AssistantConfiguration on AssistantController {
     }
     try {
       await _rebuildRuntime(reopenSessionId: sessionId);
+      if (sessionId != null) {
+        await _applyReasoningEffort();
+      }
     } catch (_) {
       warnings.add('模型目录已保存，当前会话重载失败，请重新打开会话');
     }
@@ -339,7 +342,8 @@ extension AssistantConfiguration on AssistantController {
       return;
     }
     final effort = reasoningEffortFor(session.modelProfileId);
-    if (session.reasoningEffort != effort) {
+    if (session.reasoningEffort != effort ||
+        session.outputTokens != session.modelProfile.maxOutputTokens) {
       await session.configureGeneration(
         thinking: effort,
         clearMaxOutputTokens: true,

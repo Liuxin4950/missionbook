@@ -1045,8 +1045,24 @@ ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
           keys: ['content', 'oldText', 'newText', 'startLine', 'endLine'],
         );
         _require(input, ['fileId'], 'library(update, replace)');
-        final hasExact = input['oldText'] != null && input['newText'] != null;
-        final hasLineRange = input['startLine'] != null;
+        final hasOld = input['oldText'] != null;
+        final hasNew = input['newText'] != null;
+        if (hasOld != hasNew) {
+          throw const ToolRejected(
+            'invalid_input',
+            'library(update, replace) 精确替换需要同时提供 oldText 和 newText',
+          );
+        }
+        final hasExact = hasOld && hasNew;
+        final hasStart = input['startLine'] != null;
+        final hasEnd = input['endLine'] != null;
+        if (!hasExact && hasEnd && !hasStart) {
+          throw const ToolRejected(
+            'invalid_input',
+            'library(update, replace) 按行替换需要同时提供 startLine 和 endLine',
+          );
+        }
+        final hasLineRange = hasStart;
         final hasContent = input['content'] != null;
         if (!hasExact && !hasLineRange && !hasContent) {
           throw const ToolRejected(

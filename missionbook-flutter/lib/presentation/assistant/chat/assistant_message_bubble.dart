@@ -355,7 +355,7 @@ class _LibraryReferenceBubbleCard extends StatelessWidget {
     final kind = info['kind'] as String?;
     final bytes = info['bytes'] as int?;
     final subtitle = [
-      planningFileKindLabel(kind, extension: _extOf(name)),
+      planningFileKindLabel(kind, extension: planningFileExtension(name)),
       if (bytes != null) formatPlanningBytes(bytes),
       if (info['lines'] is int) '${info['lines']} 行',
       if (info['pages'] is int) '${info['pages']} 页',
@@ -410,12 +410,6 @@ class _LibraryReferenceBubbleCard extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  static String? _extOf(String name) {
-    final dot = name.lastIndexOf('.');
-    if (dot <= 0 || dot == name.length - 1) return null;
-    return name.substring(dot + 1).toLowerCase();
   }
 }
 

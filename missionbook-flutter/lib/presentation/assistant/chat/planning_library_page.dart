@@ -915,7 +915,7 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                 children: [
                   Icon(
                     Icons.folder_copy_outlined,
-                    size: 40,
+                    size: AppMetrics.iconXl,
                     color: appColors.textSecondary,
                   ),
                   const SizedBox(height: AppMetrics.spaceSm),

@@ -21,6 +21,7 @@ int _messagesThinkingBudget(ReasoningEffort effort, int outputLimit) {
     ReasoningEffort.xhigh || ReasoningEffort.max => 16384,
     ReasoningEffort.off => 0,
   };
+  if (outputLimit <= 1) return 1;
   return math.min(desired, outputLimit ~/ 2).clamp(1, outputLimit - 1);
 }
 

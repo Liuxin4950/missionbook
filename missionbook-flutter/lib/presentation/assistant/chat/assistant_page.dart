@@ -1869,6 +1869,21 @@ class _AssistantPageState extends State<AssistantPage> {
                   child: IconButton.filledTonal(
                     key: const Key('assistant-jump-to-latest'),
                     tooltip: '回到最新消息',
+                    style: ButtonStyle(
+                      overlayColor: WidgetStateProperty.resolveWith((states) {
+                        final primary = context.appColors.primary;
+                        if (states.contains(WidgetState.pressed)) {
+                          return primary.withValues(alpha: .16);
+                        }
+                        if (states.contains(WidgetState.hovered) ||
+                            states.contains(WidgetState.focused)) {
+                          return primary.withValues(alpha: .09);
+                        }
+                        return Colors.transparent;
+                      }),
+                      foregroundBuilder: (_, _, child) =>
+                          child ?? const SizedBox.shrink(),
+                    ),
                     onPressed: () => _scroll.follow(animateIn: context),
                     icon: const Icon(Icons.south_rounded),
                   ),

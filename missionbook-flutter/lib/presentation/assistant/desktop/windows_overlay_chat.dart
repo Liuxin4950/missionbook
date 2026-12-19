@@ -414,10 +414,7 @@ class _WindowsOverlayChat extends StatelessWidget {
     final chars = file['characters'] as int?;
     final lines = file['lines'] as int?;
     final meta = [
-      if (chars != null)
-        chars >= 10000
-            ? '${(chars / 10000).toStringAsFixed(1)} 万字'
-            : '$chars 字',
+      if (chars != null) formatPlanningCharCount(chars),
       if (lines != null) '$lines 行',
       '点击打开完整会话查看/下载',
     ].join(' · ');

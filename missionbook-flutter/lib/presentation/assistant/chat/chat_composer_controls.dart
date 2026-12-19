@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_common_widgets.dart';
@@ -25,34 +26,17 @@ ButtonStyle chatComposerToolStyle(
     splashFactory: NoSplash.splashFactory,
   ).copyWith(
     textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelMedium),
-    // 命中区保留 48，状态底色只包住图标或文字。
-    foregroundBuilder: (context, states, child) {
-      final focused = states.contains(WidgetState.focused);
-      final opacity = states.contains(WidgetState.pressed)
-          ? .16
-          : focused || states.contains(WidgetState.hovered)
-          ? .09
-          : .0;
-      return AnimatedContainer(
-        duration: AppMotion.resolve(context, AppMotion.quick),
-        curve: AppMotion.curve,
-        constraints: BoxConstraints(minWidth: diameter, minHeight: diameter),
-        padding: EdgeInsets.symmetric(horizontal: labeled ? 9 : 0),
-        decoration: ShapeDecoration(
-          color: Color.alphaBlend(
-            tint.withValues(alpha: opacity),
-            active ? colors.primarySoft : Colors.transparent,
-          ),
-          shape: StadiumBorder(
-            side: BorderSide(
-              color: focused ? tint : Colors.transparent,
-              strokeAlign: BorderSide.strokeAlignInside,
-            ),
-          ),
+    // 命中区保留 48，状态底色只包住图标或文字（与全局 iconButtonTheme 共用）。
+    foregroundBuilder: (context, states, child) =>
+        AppTheme.compactIconButtonFeedback(
+          context,
+          states,
+          child,
+          tint: tint,
+          diameter: diameter,
+          horizontalPadding: labeled ? 9 : 0,
+          baseColor: active ? colors.primarySoft : null,
         ),
-        child: Center(widthFactor: 1, heightFactor: 1, child: child),
-      );
-    },
   );
 }
 
@@ -174,7 +158,7 @@ class ChatComposerMenu<T> extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const Icon(Icons.expand_more, size: 14),
+                  const Icon(Icons.expand_more, size: AppMetrics.iconXs),
                 ],
               ),
       ),

@@ -189,13 +189,17 @@ Map<String, Object?>? parseLibraryReference(AssistantAttachment attachment) {
   return null;
 }
 
-const _planningCodeExtensions = <String>{
+const planningCodeExtensions = <String>{
   'py',
   'dart',
   'js',
+  'mjs',
+  'cjs',
   'ts',
   'tsx',
   'jsx',
+  'vue',
+  'svelte',
   'json',
   'yaml',
   'yml',
@@ -205,10 +209,14 @@ const _planningCodeExtensions = <String>{
   'htm',
   'css',
   'scss',
+  'less',
   'sql',
   'sh',
+  'bash',
+  'zsh',
   'ps1',
   'bat',
+  'cmd',
   'c',
   'h',
   'cpp',
@@ -216,6 +224,7 @@ const _planningCodeExtensions = <String>{
   'cc',
   'java',
   'kt',
+  'kts',
   'swift',
   'go',
   'rs',
@@ -228,15 +237,23 @@ const _planningCodeExtensions = <String>{
   'gradle',
   'cmake',
   'ini',
+  'cfg',
   'env',
   'conf',
+  'properties',
   'dockerfile',
   'makefile',
 };
 
+String? planningFileExtension(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot == name.length - 1) return null;
+  return name.substring(dot + 1).toLowerCase();
+}
+
 bool isPlanningCodeExtension(String? ext) {
   if (ext == null || ext.isEmpty) return false;
-  return _planningCodeExtensions.contains(ext.toLowerCase());
+  return planningCodeExtensions.contains(ext.toLowerCase());
 }
 
 bool isPlanningCodeFile(String? kind, String? ext, String? name) {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../application/assistant/planning_library.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../shared/assistant_markdown.dart';
@@ -17,9 +18,7 @@ typedef JsonFormatResult = ({
 String _resolveExtension(String? extension, String title) {
   final ext = (extension ?? '').trim().toLowerCase().replaceFirst('.', '');
   if (ext.isNotEmpty) return ext;
-  final dot = title.lastIndexOf('.');
-  if (dot <= 0 || dot == title.length - 1) return '';
-  return title.substring(dot + 1).trim().toLowerCase();
+  return planningFileExtension(title) ?? '';
 }
 
 bool isMarkdownLibraryFile(String? extension, String title) {

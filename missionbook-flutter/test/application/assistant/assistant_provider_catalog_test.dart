@@ -510,4 +510,41 @@ void main() {
     expect(respText.endpoint.path, '/v1/responses');
     expect(respText.outputLimitField, OutputLimitField.maxTokens);
   });
+
+  test('fromDiscovered 统一归一化输出上限与上下文余量', () {
+    final smallOutput = ProviderModel.fromDiscovered(
+      profileId: 'small-out',
+      providerId: 'alpha',
+      modelId: 'mini',
+      discoveredContextWindow: 8192,
+      discoveredMaxTokens: 2048,
+    );
+    expect(smallOutput.outputTokenLimit, 2048);
+    expect(smallOutput.maxOutputTokens, 2048);
+    expect(
+      smallOutput.contextWindowTokens - smallOutput.maxOutputTokens,
+      greaterThan(ProviderModel.minContextHeadroomTokens),
+    );
+
+    final tightContext = ProviderModel.fromDiscovered(
+      profileId: 'tight-ctx',
+      providerId: 'alpha',
+      modelId: 'tiny',
+      discoveredContextWindow: 4200,
+      discoveredMaxTokens: 4096,
+    );
+    expect(
+      tightContext.contextWindowTokens - tightContext.maxOutputTokens,
+      greaterThan(ProviderModel.minContextHeadroomTokens),
+    );
+
+    final defaults = ProviderModel.fromDiscovered(
+      profileId: 'defaults',
+      providerId: 'alpha',
+      modelId: 'unknown',
+    );
+    expect(defaults.contextWindowTokens, ProviderModel.defaultContextWindowTokens);
+    expect(defaults.maxOutputTokens, ProviderModel.defaultMaxOutputTokens);
+    expect(defaults.outputTokenLimit, isNull);
+  });
 }

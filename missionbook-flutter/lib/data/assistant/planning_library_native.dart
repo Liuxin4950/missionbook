@@ -66,55 +66,17 @@ class NativePlanningLibrary implements PlanningLibrary {
   static const maxFileBytes = maxBackupArchiveBytes;
   static const _ocrChannel = MethodChannel('mission_book/planning_ocr');
   static const _imageTypes = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
-  static const _textExtensions = {
+  static final _textExtensions = <String>{
     ...AssistantAttachment.textExtensions,
+    ...planningCodeExtensions,
     'markdown',
     'tsv',
     'jsonl',
-    'htm',
-    'css',
-    'scss',
-    'less',
     'svg',
-    'sql',
-    'sh',
-    'bash',
-    'zsh',
-    'ps1',
-    'bat',
-    'cmd',
-    'toml',
-    'ini',
-    'cfg',
-    'conf',
-    'env',
-    'properties',
-    'gradle',
-    'mjs',
-    'cjs',
-    'tsx',
-    'jsx',
-    'kts',
-    'c',
-    'h',
-    'cpp',
-    'hpp',
-    'cc',
-    'cs',
-    'go',
-    'rs',
-    'rb',
-    'php',
-    'swift',
-    'r',
     'tex',
     'bib',
     'ics',
     'vcf',
-    'vue',
-    'svelte',
-    'dockerfile',
-    'makefile',
   };
   static const _knownBinaryExtensions = {
     'zip',
@@ -342,6 +304,12 @@ class NativePlanningLibrary implements PlanningLibrary {
       await staged.rename(_original(dir).path);
       final legacy = _index(dir);
       if (await legacy.exists()) await legacy.delete();
+      final extracted = _extractedText(dir);
+      if (await extracted.exists()) await extracted.delete();
+      final oldPosition = info['position'] as int? ?? 0;
+      final clampedPosition = scanner.lines <= 0
+          ? 0
+          : oldPosition.clamp(0, scanner.lines - 1);
       final updated = <String, Object?>{
         ...info,
         'version': version,
@@ -352,6 +320,7 @@ class NativePlanningLibrary implements PlanningLibrary {
         'indexVersion': _textIndexVersion,
         'characters': scanner.characters,
         'lines': scanner.lines,
+        'position': clampedPosition,
         'outline': scanner.outline,
         'updatedAt': DateTime.now().toUtc().toIso8601String(),
         if (scanner.outlineTruncated) 'outlineTruncated': true,
@@ -408,7 +377,9 @@ class NativePlanningLibrary implements PlanningLibrary {
       try {
         await raf.setPosition(existingLen - 1);
         final lastByte = await raf.readByte();
-        if (lastByte != 0x0A) {
+        if (lastByte == 0x0D) {
+          payload = '\r\n$payload';
+        } else if (lastByte != 0x0A) {
           payload = '\n$payload';
         }
       } finally {
@@ -433,6 +404,8 @@ class NativePlanningLibrary implements PlanningLibrary {
     );
     final legacy = _index(dir);
     if (await legacy.exists()) await legacy.delete();
+    final extracted = _extractedText(dir);
+    if (await extracted.exists()) await extracted.delete();
     final updated = <String, Object?>{
       ...info,
       'version': version,
@@ -450,15 +423,19 @@ class NativePlanningLibrary implements PlanningLibrary {
       ..remove('parts');
     if (!scanner.outlineTruncated) updated.remove('outlineTruncated');
     await _saveInfo(dir, updated);
-    final appendedChars = payload.runes.length;
-    final appendedLines = payload.isEmpty ? 0 : payload.split('\n').length;
+    final delta = _TextMetadataScanner(isCode: false)
+      ..add(payload)
+      ..finish();
     return {
       'fileId': id,
       'name': name,
       'version': version,
       'bytes': size,
-      'appendedChars': appendedChars,
-      'appendedLines': appendedLines,
+      'kind': 'text',
+      'extension': ext,
+      'writable': true,
+      'appendedChars': delta.characters,
+      'appendedLines': delta.lines,
       'characters': scanner.characters,
       'lines': scanner.lines,
     };
@@ -508,29 +485,44 @@ class NativePlanningLibrary implements PlanningLibrary {
       }
       nextText = current.replaceRange(first, first + oldText.length, newText);
       mode = 'exact';
-    } else if (startLine != null) {
+    } else if (startLine != null || endLine != null) {
+      if (startLine == null) {
+        throw const FormatException('按行替换需要同时提供 startLine 和 endLine');
+      }
       if (startLine < 1) throw const FormatException('startLine 必须大于或等于 1');
       final replacement = content ?? '';
       if (replacement.contains('\x00')) {
         throw const FormatException('替换内容不能包含空字符');
       }
       final current = await original.readAsString();
+      final usesCrlf = current.contains('\r\n');
       final normalized = current.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-      final rows = normalized.isEmpty ? <String>[] : normalized.split('\n');
+      final hasTrailingNewline = normalized.endsWith('\n');
+      final rawRows = normalized.isEmpty ? <String>[] : normalized.split('\n');
+      if (hasTrailingNewline && rawRows.isNotEmpty) {
+        rawRows.removeLast();
+      }
       final effectiveEnd = endLine ?? startLine;
       if (effectiveEnd < startLine) {
         throw const FormatException('endLine 不能小于 startLine');
       }
-      if (startLine > rows.length + 1) {
-        throw FormatException('startLine 超出文件总行数（共 ${rows.length} 行）');
+      if (startLine > rawRows.length + 1) {
+        throw FormatException('startLine 超出文件总行数（共 ${rawRows.length} 行）');
       }
-      final startIdx = (startLine - 1).clamp(0, rows.length);
-      final endIdx = effectiveEnd.clamp(startIdx, rows.length);
+      final startIdx = (startLine - 1).clamp(0, rawRows.length);
+      final endIdx = effectiveEnd.clamp(startIdx, rawRows.length);
       final replacementLines = replacement.isEmpty
           ? <String>[]
-          : replacement.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
-      rows.replaceRange(startIdx, endIdx, replacementLines);
-      nextText = rows.join('\n');
+          : replacement
+                .replaceAll('\r\n', '\n')
+                .replaceAll('\r', '\n')
+                .split('\n');
+      rawRows.replaceRange(startIdx, endIdx, replacementLines);
+      final joined = rawRows.join('\n');
+      final restored = hasTrailingNewline && joined.isNotEmpty
+          ? '$joined\n'
+          : joined;
+      nextText = usesCrlf ? restored.replaceAll('\n', '\r\n') : restored;
       mode = 'lineRange';
     } else if (content != null) {
       if (content.contains('\x00')) {
@@ -546,16 +538,24 @@ class NativePlanningLibrary implements PlanningLibrary {
   });
 
   @override
-  Future<String?> exportFile(String id) => _lockedFor(id, () async {
-    final dir = await _directory(id);
-    final info = await _info(dir);
-    final original = _original(dir);
-    if (!await original.exists()) {
-      throw const FormatException('原件缺失，无法下载；请先重新关联原件');
-    }
-    final name = info['name'] as String? ?? 'file.txt';
-    return createPlatformFileExportPort().saveFilePath(original.path, name);
-  });
+  Future<String?> exportFile(String id) async {
+    final target = await _lockedFor(id, () async {
+      final dir = await _directory(id);
+      final info = await _info(dir);
+      final original = _original(dir);
+      if (!await original.exists()) {
+        throw const FormatException('原件缺失，无法下载；请先重新关联原件');
+      }
+      return (
+        path: original.path,
+        name: info['name'] as String? ?? 'file.txt',
+      );
+    });
+    return createPlatformFileExportPort().saveFilePath(
+      target.path,
+      target.name,
+    );
+  }
 
   @override
   Future<Uint8List?> readOriginalBytes(
@@ -1342,6 +1342,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     var escapedBytes = 0;
     var collectedChars = 0;
     var truncatedByBudget = false;
+    var midLineTruncated = false;
     var hasMore = false;
     final budgetBytes = _maxReadResultBytes - 1024;
     await for (final rawLine in _streamLines(textFile)) {
@@ -1378,6 +1379,7 @@ class NativePlanningLibrary implements PlanningLibrary {
           charEnd = charStart + slice.runes;
           collectedEnd = lineNo;
           truncatedByBudget = true;
+          midLineTruncated = true;
           hasMore = true;
           break;
         }
@@ -1394,10 +1396,14 @@ class NativePlanningLibrary implements PlanningLibrary {
       charCursor += lineRunes + 1;
     }
     if (!hasMore && collectedEnd < totalLines) hasMore = true;
-    final nextStartLine = hasMore ? collectedEnd + 1 : null;
-    final nextStartChar = hasMore && charEnd + 1 < totalChars
-        ? charEnd + 1
-        : (hasMore ? charEnd : null);
+    final nextStartLine = hasMore
+        ? (midLineTruncated ? collectedEnd : collectedEnd + 1)
+        : null;
+    final nextStartChar = hasMore
+        ? (midLineTruncated
+              ? charEnd
+              : (charEnd + 1 < totalChars ? charEnd + 1 : charEnd))
+        : null;
     return {
       ...base,
       'text': buffer.toString(),
@@ -1671,11 +1677,19 @@ class NativePlanningLibrary implements PlanningLibrary {
           }
         }
       }
-      prevRaw = line.length <= 320 ? line : line.substring(line.length - 320);
+      final lineRunesList = line.runes.toList(growable: false);
+      final keepRunes = lineRunesList.length <= 320
+          ? lineRunesList.length
+          : 320;
+      prevRaw = keepRunes == lineRunesList.length
+          ? line
+          : String.fromCharCodes(
+              lineRunesList.sublist(lineRunesList.length - keepRunes),
+            );
       prevLower = prevRaw.toLowerCase();
       prevLineNo = lineNo;
-      prevCharStart = charCursor + (line.length - prevRaw.length);
-      charCursor += line.runes.length + 1;
+      prevCharStart = charCursor + (lineRunesList.length - keepRunes);
+      charCursor += lineRunesList.length + 1;
     }
 
     final useAll = allTotal > 0;
@@ -2777,15 +2791,9 @@ if (\$ocr.Lines.Count -gt 0) {
       final stdout = process.stdout.transform(utf8.decoder).join();
       final stderr = process.stderr.transform(utf8.decoder).join();
       final code = await token.wait(process.exitCode);
-      final errText = (await stderr).trim();
+      await stderr;
       final text = await stdout;
-      if (code == 42) return null;
-      if (code != 0) {
-        if (errText.isNotEmpty) {
-          throw FormatException('Windows 本机 OCR 识别失败：$errText');
-        }
-        return null;
-      }
+      if (code != 0) return null;
       return text.trim();
     } on AgentCancelled {
       process?.kill();

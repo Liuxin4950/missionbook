@@ -9,6 +9,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import '../../../application/assistant/assistant_settings.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/assistant/pending_request_service.dart';
+import '../../../application/assistant/planning_library.dart';
 import '../../../application/settings/appearance_settings.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/app_theme.dart';

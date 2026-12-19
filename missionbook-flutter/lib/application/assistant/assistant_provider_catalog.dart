@@ -121,13 +121,17 @@ class ProviderConfig {
 
 /// 模型条目：`profileId` 是历史身份，`modelId` 才是发给供应商的编号。
 class ProviderModel {
+  static const defaultContextWindowTokens = 64000;
+  static const defaultMaxOutputTokens = 16384;
+  static const minContextHeadroomTokens = 512;
+
   ProviderModel({
     required this.profileId,
     required this.providerId,
     required this.modelId,
     this.displayName,
-    this.contextWindowTokens = 64000,
-    this.maxOutputTokens = 16384,
+    this.contextWindowTokens = defaultContextWindowTokens,
+    this.maxOutputTokens = defaultMaxOutputTokens,
     this.outputTokenLimit,
     this.supportsImages = true,
     this.reasoningEffort = ReasoningEffort.off,
@@ -224,6 +228,46 @@ class ProviderModel {
   /// 该模型是否提供某个思考档位。
   bool offers(ReasoningEffort effort) => offeredEfforts.contains(effort);
 
+  /// 从远端模型发现元数据归一化创建可保存的 [ProviderModel]。
+  ///
+  /// 统一收口输出预算、硬上限与上下文余量规则，避免页面层各自拼装临时变量。
+  factory ProviderModel.fromDiscovered({
+    required String profileId,
+    required String providerId,
+    required String modelId,
+    String? displayName,
+    int? discoveredContextWindow,
+    int? discoveredMaxTokens,
+    bool supportsImages = false,
+  }) {
+    final limit = discoveredMaxTokens != null && discoveredMaxTokens > 0
+        ? discoveredMaxTokens
+        : null;
+    final desiredOutput = limit != null
+        ? limit.clamp(1, defaultMaxOutputTokens * 2)
+        : defaultMaxOutputTokens;
+    final rawContext = discoveredContextWindow != null &&
+            discoveredContextWindow > 0
+        ? discoveredContextWindow
+        : defaultContextWindowTokens;
+    final maxOutput = rawContext > desiredOutput + minContextHeadroomTokens
+        ? desiredOutput
+        : (rawContext ~/ 2).clamp(1, desiredOutput);
+    final contextWindow = rawContext > maxOutput + minContextHeadroomTokens
+        ? rawContext
+        : maxOutput + minContextHeadroomTokens * 2;
+    return ProviderModel(
+      profileId: profileId,
+      providerId: providerId,
+      modelId: modelId,
+      displayName: displayName,
+      contextWindowTokens: contextWindow,
+      maxOutputTokens: maxOutput,
+      outputTokenLimit: limit,
+      supportsImages: supportsImages,
+    );
+  }
+
   ProviderModel copyWith({
     String? modelId,
     String? displayName,
@@ -281,8 +325,16 @@ class ProviderModel {
     displayName: json['displayName'] is String
         ? json['displayName'] as String
         : null,
-    contextWindowTokens: _readInt(json, 'contextWindowTokens', fallback: 64000),
-    maxOutputTokens: _readInt(json, 'maxOutputTokens', fallback: 16384),
+    contextWindowTokens: _readInt(
+      json,
+      'contextWindowTokens',
+      fallback: defaultContextWindowTokens,
+    ),
+    maxOutputTokens: _readInt(
+      json,
+      'maxOutputTokens',
+      fallback: defaultMaxOutputTokens,
+    ),
     outputTokenLimit: json['outputTokenLimit'] == null
         ? null
         : _readInt(json, 'outputTokenLimit'),
