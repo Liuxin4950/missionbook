@@ -26,10 +26,11 @@ description: 拆解目标、滚动排期、改期、资料库与角色设定
   - `method="update"`：改目标（`goalId`）或改节点（`scope="node"`，`nodeId`），未提供字段保留原值。
   - `method="delete"`：管理目标（`mode`: `archive`/`restore`/`detach`/`deleteFuture`/`purge`/`active`/`paused`/`achieved`/`dropped`）或节点（`scope="node"`，`goalId`+`nodeId`，`mode`: `archive`/`restore`/`moveUp`/`moveDown`）。仅说删目标时用 `detach`。
 - **`library`**（个人资料库）
-  - `method="get"`：列出资料（`scope="list"`，可选 `query`/`offset`/`limit`）、查看目录/分段数/字数与进度（`scope="info"`，`fileId`）、分段续读或检索（`scope="read"`，`fileId`+`offset`/`query`）。文本资料先看 `info` 的目录与总段数；长文本用空格分隔多个关键词做 `query` 检索（优先全部命中，返回多条命中摘要与 `totalMatches`，可用 `offset` 继续搜索），再按命中段的 `offset` 读取完整段落及相邻段。不要把首段或单个命中片段当作全文，回答时说明已读范围。
-  - `method="post"`：新建整理文档（`scope="create"`，`name`+`content`）；本机提取/OCR 页面（`scope="processPage"`，`fileId`+`page`+`mode`: `text`/`ocr`/`automatic`，只读）；用户明确同意后视觉解读原页（`scope="inspectPage"`，需 `question`+`executionBasis`）或委派开发环境（`scope="delegate"`，需 `offset`+`request`+`executionBasis`）。
-  - `method="update"`：保存阅读位置或书签（`fileId`+`position`+可选 `label`）。
+  - `method="get"`：列出资料（`scope="list"`，可选 `query`/`offset`/`limit`）、查看行数/字数/大纲与进度（`scope="info"`，`fileId`）、连续读取或检索（`scope="read"`，`fileId`+可选 `startLine`/`endLine`/`startChar`/`maxChars`（500–120000，默认 20000）/`query`/`offset`/`limit`）。文本和代码按连续全文存储不分页；大文件先看 `info` 再按需调大 `maxChars` 几轮读完，或用空格分隔的多关键词 `query`（优先全命中，否则按命中词数降序）定位行号后按 `startLine`/`endLine` 读取上下文。
+  - `method="post"`：新建文本/代码文件（`scope="create"`，`name`+`content`，可选 `overwrite`，`content` 可为空字符串先建文件）；本机提取/OCR PDF 或图片页（`scope="processPage"`，`fileId`+`page`+`mode`: `text`/`ocr`/`automatic`，只读）；用户明确同意后视觉解读原页（`scope="inspectPage"`，需 `question`+`executionBasis`）或委派开发环境（`scope="delegate"`，需 `offset`+`request`+`executionBasis`）。
+  - `method="update"`：流式追加内容（`scope="append"`，`fileId`+`content`，适合持续循环写完 20 万字长文）、精确修订（`scope="replace"`，`fileId`+`oldText`+`newText` 或 `startLine`/`endLine`+`content` 或全文 `content`），或保存阅读书签（`scope="mark"` 或省略，`fileId`+`position`+可选 `label`）。
   - `method="delete"`：永久删除资料库副本（`scope` 可省略或传 `"file"`/`"delete"`，必填 `fileId`+完整 `name`）。
+  - 涉及大文件通读或超长文档/小说持续写作时，先调用 `skill(method="get", name="workspace")` 读取完整工作方法。
 - **`persona`**（角色与个人技能）
   - `method="get"`：读取 `ROLE.md` 或 `SKILLS.md`（可选 `includeHistory=true` 查历史版本）。
   - `method="update"`：修改名称/称呼/角色/风格或完整文档；传 `revisionId` 即回滚到指定历史版本。

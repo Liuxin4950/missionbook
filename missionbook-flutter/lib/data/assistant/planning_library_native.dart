@@ -22,6 +22,7 @@ import '../../application/assistant/assistant_media.dart';
 import '../../application/assistant/planning_library.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../backup/backup_writer.dart';
+import '../platform/file_export.dart';
 import '../platform/file_picker.dart';
 
 part 'planning_library_backup.dart';
@@ -29,7 +30,7 @@ part 'planning_library_backup.dart';
 PlanningLibrary createPlanningLibrary() =>
     NativePlanningLibrary(getApplicationSupportDirectory);
 
-const _textIndexVersion = 2;
+const _textIndexVersion = 3;
 const _textKinds = {
   'text',
   'office_docx',
@@ -44,11 +45,18 @@ const _textIndexFields = [
   'lines',
   'outline',
   'outlineTruncated',
+  'writable',
 ];
-// 单段正文按 JSON 转义后的 UTF-8 字节预算，确保加上元数据后仍低于工具输出 16 KiB 上限。
-const _textPartBudgetBytes = 12 * 1024;
-const _maxToolResultBytes = 15 * 1024;
-const _maxSearchMatches = 5;
+const _eagerTextScanMaxBytes = 8 * 1024 * 1024;
+const _defaultReadMaxChars = 20000;
+const _minReadMaxChars = 500;
+const _maxReadMaxChars = 120000;
+// 单次正文读取 JSON UTF-8 字节上限，留出 16 KiB 余量以适配 AgentTool 的 256 KiB 边界。
+const _maxReadResultBytes = 240 * 1024;
+const _maxSearchResultBytes = 32 * 1024;
+const _defaultSearchLimit = 10;
+const _maxSearchLimit = 50;
+const _maxSearchCandidates = 2000;
 const _searchExcerptRadius = 80;
 
 class NativePlanningLibrary implements PlanningLibrary {
@@ -218,6 +226,7 @@ class NativePlanningLibrary implements PlanningLibrary {
 
   File _original(Directory dir) => File('${dir.path}/source');
   File _index(Directory dir) => File('${dir.path}/text.jsonl');
+  File _extractedText(Directory dir) => File('${dir.path}/extracted.txt');
 
   Future<PickedFileSource?> _pick(String title) => pickPlatformFile(
     label: '个人资料（任意格式）',
@@ -281,16 +290,272 @@ class NativePlanningLibrary implements PlanningLibrary {
   Future<Map<String, Object?>> saveTextFile(
     String name,
     String content, {
+    bool overwrite = false,
     Map<String, Object?>? provenance,
   }) {
+    if (content.contains('\x00')) {
+      throw const FormatException('文本内容不能包含空字符');
+    }
     final bytes = utf8.encode(content);
-    return _locked(
-      () => _store(
+    return _locked(() async {
+      if (overwrite) {
+        final safeName = _validFileName(name);
+        for (final dir in await _directories()) {
+          final existing = await _info(dir);
+          if (existing['name'] == safeName &&
+              (existing['kind'] as String? ?? _inferKindFromName(safeName)) ==
+                  'text') {
+            return _overwriteTextDir(
+              dir,
+              existing,
+              content,
+              provenance: provenance,
+            );
+          }
+        }
+      }
+      return _store(
         (name: name, length: bytes.length, openRead: () => Stream.value(bytes)),
         provenance: provenance,
-      ),
-    );
+      );
+    });
   }
+
+  Future<Map<String, Object?>> _overwriteTextDir(
+    Directory dir,
+    Map<String, Object?> info,
+    String content, {
+    Map<String, Object?>? provenance,
+  }) async {
+    final id = info['fileId'] as String;
+    final name = info['name'] as String;
+    final ext = (info['extension'] as String?) ?? _extension(name);
+    final temp = await dir.createTemp('write-');
+    try {
+      final staged = _original(temp);
+      await staged.writeAsBytes(utf8.encode(content), flush: true);
+      final size = await staged.length();
+      final version = await _digest(staged);
+      final scanner = _TextMetadataScanner(
+        isCode: isPlanningCodeFile('text', ext, name),
+      )..add(content)..finish();
+      await staged.rename(_original(dir).path);
+      final legacy = _index(dir);
+      if (await legacy.exists()) await legacy.delete();
+      final updated = <String, Object?>{
+        ...info,
+        'version': version,
+        'bytes': size,
+        'kind': 'text',
+        'extension': ext,
+        'writable': true,
+        'indexVersion': _textIndexVersion,
+        'characters': scanner.characters,
+        'lines': scanner.lines,
+        'outline': scanner.outline,
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        if (scanner.outlineTruncated) 'outlineTruncated': true,
+        'provenance': ?provenance,
+      }
+        ..remove('parts');
+      if (!scanner.outlineTruncated) updated.remove('outlineTruncated');
+      await _saveInfo(dir, updated);
+      return {
+        'fileId': id,
+        'name': name,
+        'version': version,
+        'bytes': size,
+        'kind': 'text',
+        'extension': ext,
+        'writable': true,
+        'characters': scanner.characters,
+        'lines': scanner.lines,
+      };
+    } finally {
+      if (await temp.exists()) await temp.delete(recursive: true);
+    }
+  }
+
+  @override
+  Future<Map<String, Object?>> appendTextFile(
+    String id,
+    String content, {
+    bool ensureNewline = true,
+  }) => _lockedFor(id, () async {
+    if (content.contains('\x00')) {
+      throw const FormatException('追加内容不能包含空字符');
+    }
+    final dir = await _directory(id);
+    final info = await _info(dir);
+    final name = info['name'] as String;
+    final kind = (info['kind'] as String?) ?? _inferKindFromName(name);
+    final ext = (info['extension'] as String?) ?? _extension(name);
+    if (kind != 'text') {
+      throw const FormatException('仅纯文本/代码文件支持追加写入');
+    }
+    final original = _original(dir);
+    if (!await original.exists()) {
+      throw const FormatException('原件缺失，请重新关联同版本文件');
+    }
+    var payload = content;
+    final existingLen = await original.length();
+    if (ensureNewline &&
+        existingLen > 0 &&
+        payload.isNotEmpty &&
+        !payload.startsWith('\n') &&
+        !payload.startsWith('\r')) {
+      final raf = await original.open(mode: FileMode.read);
+      try {
+        await raf.setPosition(existingLen - 1);
+        final lastByte = await raf.readByte();
+        if (lastByte != 0x0A) {
+          payload = '\n$payload';
+        }
+      } finally {
+        await raf.close();
+      }
+    }
+    if (payload.isNotEmpty) {
+      final sink = original.openWrite(mode: FileMode.append);
+      try {
+        sink.add(utf8.encode(payload));
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+    }
+    final size = await original.length();
+    final version = await _digest(original);
+    final scanner = await _scanTextFile(
+      original,
+      isCode: isPlanningCodeFile(kind, ext, name),
+      token: CancellationToken(),
+    );
+    final legacy = _index(dir);
+    if (await legacy.exists()) await legacy.delete();
+    final updated = <String, Object?>{
+      ...info,
+      'version': version,
+      'bytes': size,
+      'kind': 'text',
+      'extension': ext,
+      'writable': true,
+      'indexVersion': _textIndexVersion,
+      'characters': scanner.characters,
+      'lines': scanner.lines,
+      'outline': scanner.outline,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      if (scanner.outlineTruncated) 'outlineTruncated': true,
+    }
+      ..remove('parts');
+    if (!scanner.outlineTruncated) updated.remove('outlineTruncated');
+    await _saveInfo(dir, updated);
+    final appendedChars = payload.runes.length;
+    final appendedLines = payload.isEmpty ? 0 : payload.split('\n').length;
+    return {
+      'fileId': id,
+      'name': name,
+      'version': version,
+      'bytes': size,
+      'appendedChars': appendedChars,
+      'appendedLines': appendedLines,
+      'characters': scanner.characters,
+      'lines': scanner.lines,
+    };
+  });
+
+  @override
+  Future<Map<String, Object?>> replaceTextFile(
+    String id, {
+    String? content,
+    String? oldText,
+    String? newText,
+    int? startLine,
+    int? endLine,
+  }) => _lockedFor(id, () async {
+    final dir = await _directory(id);
+    final info = await _info(dir);
+    final name = info['name'] as String;
+    final kind = (info['kind'] as String?) ?? _inferKindFromName(name);
+    if (kind != 'text') {
+      throw const FormatException('仅纯文本/代码文件支持编辑修改');
+    }
+    final original = _original(dir);
+    if (!await original.exists()) {
+      throw const FormatException('原件缺失，请重新关联同版本文件');
+    }
+    final String nextText;
+    final String mode;
+    if (oldText != null || newText != null) {
+      if (oldText == null || newText == null) {
+        throw const FormatException('精确替换需要同时提供 oldText 和 newText');
+      }
+      if (oldText.isEmpty) {
+        throw const FormatException('oldText 不能为空');
+      }
+      if (newText.contains('\x00')) {
+        throw const FormatException('替换内容不能包含空字符');
+      }
+      final current = await original.readAsString();
+      final first = current.indexOf(oldText);
+      if (first < 0) {
+        throw const FormatException('未在文件中找到指定的 oldText，请先读取核对');
+      }
+      if (current.indexOf(oldText, first + oldText.length) >= 0) {
+        throw const FormatException(
+          'oldText 在文件中出现多次，请补充更多上下文或改用 startLine/endLine 替换',
+        );
+      }
+      nextText = current.replaceRange(first, first + oldText.length, newText);
+      mode = 'exact';
+    } else if (startLine != null) {
+      if (startLine < 1) throw const FormatException('startLine 必须大于或等于 1');
+      final replacement = content ?? '';
+      if (replacement.contains('\x00')) {
+        throw const FormatException('替换内容不能包含空字符');
+      }
+      final current = await original.readAsString();
+      final normalized = current.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+      final rows = normalized.isEmpty ? <String>[] : normalized.split('\n');
+      final effectiveEnd = endLine ?? startLine;
+      if (effectiveEnd < startLine) {
+        throw const FormatException('endLine 不能小于 startLine');
+      }
+      if (startLine > rows.length + 1) {
+        throw FormatException('startLine 超出文件总行数（共 ${rows.length} 行）');
+      }
+      final startIdx = (startLine - 1).clamp(0, rows.length);
+      final endIdx = effectiveEnd.clamp(startIdx, rows.length);
+      final replacementLines = replacement.isEmpty
+          ? <String>[]
+          : replacement.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+      rows.replaceRange(startIdx, endIdx, replacementLines);
+      nextText = rows.join('\n');
+      mode = 'lineRange';
+    } else if (content != null) {
+      if (content.contains('\x00')) {
+        throw const FormatException('文件内容不能包含空字符');
+      }
+      nextText = content;
+      mode = 'overwrite';
+    } else {
+      throw const FormatException('replace 需要提供 content、oldText+newText 或 startLine');
+    }
+    final result = await _overwriteTextDir(dir, info, nextText);
+    return {...result, 'mode': mode};
+  });
+
+  @override
+  Future<String?> exportFile(String id) => _lockedFor(id, () async {
+    final dir = await _directory(id);
+    final info = await _info(dir);
+    final original = _original(dir);
+    if (!await original.exists()) {
+      throw const FormatException('原件缺失，无法下载；请先重新关联原件');
+    }
+    final name = info['name'] as String? ?? 'file.txt';
+    return createPlatformFileExportPort().saveFilePath(original.path, name);
+  });
 
   @override
   Future<Uint8List?> readOriginalBytes(
@@ -521,6 +786,24 @@ class NativePlanningLibrary implements PlanningLibrary {
         });
       } else if (kind == 'image') {
         info['pages'] = 1;
+      } else if (kind == 'text' && size <= _eagerTextScanMaxBytes) {
+        try {
+          final scanner = await _scanTextFile(
+            original,
+            isCode: isPlanningCodeFile(kind, type, safeName),
+            token: CancellationToken(),
+          );
+          info['writable'] = true;
+          info['indexVersion'] = _textIndexVersion;
+          info['characters'] = scanner.characters;
+          info['lines'] = scanner.lines;
+          info['outline'] = scanner.outline;
+          if (scanner.outlineTruncated) info['outlineTruncated'] = true;
+        } on FormatException {
+          info['kind'] = 'binary';
+        }
+      } else if (kind == 'text') {
+        info['writable'] = true;
       }
       await _saveInfo(pending, info);
       await pending.rename(destination.path);
@@ -650,7 +933,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     return _describe(dir);
   });
 
-  /// 纯文本/Office/EPUB 的正文索引按需建立；分页资料和二进制文件不处理。
+  /// 纯文本/代码直接扫描原件；Office/EPUB 将连续正文提取至 extracted.txt；分页资料和二进制文件不处理。
   Future<void> _ensureTextIndex(
     Directory dir,
     Map<String, Object?> info,
@@ -659,11 +942,12 @@ class NativePlanningLibrary implements PlanningLibrary {
     final name = info['name'] as String;
     final kind = (info['kind'] as String?) ?? _inferKindFromName(name);
     if (info['pages'] != null || !_textKinds.contains(kind)) return;
+    final readyFile = kind == 'text' ? _original(dir) : _extractedText(dir);
     if (info['indexVersion'] == _textIndexVersion &&
-        await _index(dir).exists()) {
+        await readyFile.exists()) {
       return;
     }
-    // 没有原件时保留已有索引做旧版兼容读取；缺索引的情况由 read 明确报错。
+    // 没有原件时保留已有 extracted.txt 或旧版 text.jsonl 做兼容读取；缺内容由 read 明确报错。
     if (!await _original(dir).exists()) return;
     await _buildTextIndex(dir, info, kind, token);
   }
@@ -707,6 +991,7 @@ class NativePlanningLibrary implements PlanningLibrary {
       ...info,
       'kind': kind,
       'extension': ext,
+      'writable': kind == 'text',
       'originalAvailable': await _original(dir).exists(),
       'processedPages': {for (final e in ready.entries) e.key: e.value..sort()},
       'readPages': readPages,
@@ -762,6 +1047,11 @@ class NativePlanningLibrary implements PlanningLibrary {
     String id,
     int offset,
     String? query, {
+    int? startLine,
+    int? endLine,
+    int? startChar,
+    int? maxChars,
+    int? limit,
     CancellationToken? token,
   }) => _lockedFor(id, () async {
     final activeToken = token ?? CancellationToken();
@@ -771,6 +1061,18 @@ class NativePlanningLibrary implements PlanningLibrary {
     final needle = rawQuery.toLowerCase();
     final totalPages = info['pages'] as int?;
     if (offset < 0) throw const FormatException('阅读偏移无效');
+    if (startLine != null && startLine < 1) {
+      throw const FormatException('startLine 必须大于或等于 1');
+    }
+    if (endLine != null && endLine < 1) {
+      throw const FormatException('endLine 必须大于或等于 1');
+    }
+    if (startLine != null && endLine != null && endLine < startLine) {
+      throw const FormatException('endLine 不能小于 startLine');
+    }
+    if (startChar != null && startChar < 0) {
+      throw const FormatException('startChar 不能为负数');
+    }
     if (totalPages != null) {
       if (offset >= totalPages) throw FormatException('页码应为 1 至 $totalPages');
       if (needle.isEmpty) {
@@ -839,10 +1141,7 @@ class NativePlanningLibrary implements PlanningLibrary {
           '该文件格式暂不支持本地直接提取文字，原件已完整保存在个人资料库工作空间。可委托开发模式（library(method="post", scope="delegate")）解析或转换原件。',
     };
 
-    if (kind == 'binary') {
-      return binaryFallback();
-    }
-    if (!_textKinds.contains(kind)) {
+    if (kind == 'binary' || !_textKinds.contains(kind)) {
       return binaryFallback();
     }
 
@@ -850,10 +1149,28 @@ class NativePlanningLibrary implements PlanningLibrary {
     info = await _info(dir);
     final currentKind = (info['kind'] as String?) ?? kind;
     if (currentKind == 'binary') return binaryFallback();
-    if (!await _index(dir).exists()) {
-      throw const FormatException('原件缺失，请重新关联同版本文件后处理该资料');
+
+    final originalFile = _original(dir);
+    final extractedFile = _extractedText(dir);
+    final textFile = currentKind == 'text'
+        ? (await originalFile.exists() ? originalFile : extractedFile)
+        : extractedFile;
+    if (await textFile.exists() && info['indexVersion'] == _textIndexVersion) {
+      return _readContinuousText(
+        textFile: textFile,
+        info: info,
+        offset: offset,
+        needle: needle,
+        rawQuery: rawQuery,
+        startLine: startLine,
+        endLine: endLine,
+        startChar: startChar,
+        maxChars: maxChars,
+        limit: limit,
+        token: activeToken,
+      );
     }
-    if (info['indexVersion'] != _textIndexVersion) {
+    if (await _index(dir).exists()) {
       return _readLegacyText(
         dir,
         info,
@@ -864,14 +1181,7 @@ class NativePlanningLibrary implements PlanningLibrary {
         activeToken,
       );
     }
-    return _readIndexedText(
-      dir,
-      info,
-      offset,
-      needle,
-      rawQuery,
-      activeToken,
-    );
+    throw const FormatException('原件缺失，请重新关联同版本文件后处理该资料');
   });
 
   Map<String, Object?> _textBaseInfo(Map<String, Object?> info) => {
@@ -880,9 +1190,9 @@ class NativePlanningLibrary implements PlanningLibrary {
     'version': info['version'],
     'kind': info['kind'],
     'extension': info['extension'],
-    if (info['parts'] is int) 'parts': info['parts'],
-    if (info['characters'] is int) 'characters': info['characters'],
-    if (info['lines'] is int) 'lines': info['lines'],
+    'writable': info['kind'] == 'text',
+    if (info['characters'] is int) 'totalChars': info['characters'],
+    if (info['lines'] is int) 'totalLines': info['lines'],
   };
 
   /// 旧备份（无原件、只有旧 text.jsonl）保留原有读取方式，不强制重建索引。
@@ -929,142 +1239,490 @@ class NativePlanningLibrary implements PlanningLibrary {
     };
   }
 
-  Future<Map<String, Object?>> _readIndexedText(
-    Directory dir,
-    Map<String, Object?> info,
-    int offset,
-    String needle,
-    String rawQuery,
-    CancellationToken token,
-  ) async {
+  Future<Map<String, Object?>> _readContinuousText({
+    required File textFile,
+    required Map<String, Object?> info,
+    required int offset,
+    required String needle,
+    required String rawQuery,
+    required int? startLine,
+    required int? endLine,
+    required int? startChar,
+    required int? maxChars,
+    required int? limit,
+    required CancellationToken token,
+  }) async {
     final base = _textBaseInfo(info);
-    if (needle.isEmpty) {
-      return _readSequentialText(dir, info, base, offset, token);
+    if (needle.isNotEmpty) {
+      final terms = _queryTerms(needle);
+      if (terms.isNotEmpty) {
+        return _searchContinuousText(
+          textFile: textFile,
+          info: info,
+          base: base,
+          offset: offset,
+          limit: (limit ?? _defaultSearchLimit).clamp(1, _maxSearchLimit),
+          terms: terms,
+          rawQuery: rawQuery,
+          token: token,
+        );
+      }
     }
-    final terms = _queryTerms(needle);
-    if (terms.isEmpty) {
-      return _readSequentialText(dir, info, base, offset, token);
+    final effectiveMaxChars = (maxChars ?? _defaultReadMaxChars).clamp(
+      _minReadMaxChars,
+      _maxReadMaxChars,
+    );
+    if (startLine != null || endLine != null) {
+      return _readLineRange(
+        textFile: textFile,
+        info: info,
+        base: base,
+        startLine: startLine ?? 1,
+        endLine: endLine,
+        maxChars: effectiveMaxChars,
+        token: token,
+      );
     }
-    return _searchIndexedText(
-      dir,
-      info,
-      base,
-      offset,
-      terms,
-      rawQuery,
-      token,
+    final resolvedStartChar = startChar ?? offset * effectiveMaxChars;
+    return _readCharRange(
+      textFile: textFile,
+      info: info,
+      base: base,
+      startChar: resolvedStartChar,
+      maxChars: effectiveMaxChars,
+      offset: offset,
+      token: token,
     );
   }
 
-  Future<Map<String, Object?>> _readSequentialText(
-    Directory dir,
-    Map<String, Object?> info,
-    Map<String, Object?> base,
-    int offset,
-    CancellationToken token,
-  ) async {
-    final total = info['parts'] as int? ?? 0;
-    final lines = _index(
-      dir,
-    ).openRead().transform(utf8.decoder).transform(const LineSplitter());
-    await for (final line in lines.skip(offset)) {
-      token.throwIfCancelled();
-      final part = (jsonDecode(line) as Map).cast<String, Object?>();
-      final currentOffset = part['offset'] as int? ?? offset;
+  Stream<String> _streamLines(File file) => file
+      .openRead()
+      .transform(utf8.decoder)
+      .transform(const LineSplitter());
+
+  Future<Map<String, Object?>> _readLineRange({
+    required File textFile,
+    required Map<String, Object?> info,
+    required Map<String, Object?> base,
+    required int startLine,
+    required int? endLine,
+    required int maxChars,
+    required CancellationToken token,
+  }) async {
+    final totalLines = info['lines'] as int? ?? 0;
+    final totalChars = info['characters'] as int? ?? 0;
+    if (totalLines == 0) {
       return {
         ...base,
-        ...part,
-        if (currentOffset + 1 < total) 'nextOffset': currentOffset + 1,
+        'text': '',
+        'startLine': 0,
+        'endLine': 0,
+        'charStart': 0,
+        'charEnd': 0,
+        'hasMore': false,
+        'message': '该资料没有可读正文',
       };
     }
+    if (startLine > totalLines) {
+      return {
+        ...base,
+        'found': false,
+        'startLine': startLine,
+        'hasMore': false,
+        'message': 'startLine 超出总行数（共 $totalLines 行）',
+      };
+    }
+    final buffer = StringBuffer();
+    var lineNo = 0;
+    var charCursor = 0;
+    var charStart = 0;
+    var charEnd = 0;
+    var collectedStart = 0;
+    var collectedEnd = 0;
+    var escapedBytes = 0;
+    var collectedChars = 0;
+    var truncatedByBudget = false;
+    var hasMore = false;
+    final budgetBytes = _maxReadResultBytes - 1024;
+    await for (final rawLine in _streamLines(textFile)) {
+      token.throwIfCancelled();
+      lineNo++;
+      final line = lineNo == 1 && rawLine.startsWith('\uFEFF')
+          ? rawLine.substring(1)
+          : rawLine;
+      final lineRunes = line.runes.length;
+      if (lineNo < startLine) {
+        charCursor += lineRunes + 1;
+        continue;
+      }
+      if (endLine != null && lineNo > endLine) {
+        hasMore = true;
+        break;
+      }
+      final sepCost = collectedStart == 0 ? 0 : 2;
+      final lineEscaped = _jsonEscapedBytes(line);
+      if (collectedStart > 0 &&
+          (collectedChars + 1 + lineRunes > maxChars ||
+              escapedBytes + sepCost + lineEscaped > budgetBytes)) {
+        truncatedByBudget = true;
+        hasMore = true;
+        break;
+      }
+      if (collectedStart == 0) {
+        collectedStart = lineNo;
+        charStart = charCursor;
+        if (lineRunes > maxChars || lineEscaped > budgetBytes) {
+          final slice = _takePrefixWithinBudget(line, maxChars, budgetBytes);
+          buffer.write(slice.text);
+          collectedChars = slice.runes;
+          charEnd = charStart + slice.runes;
+          collectedEnd = lineNo;
+          truncatedByBudget = true;
+          hasMore = true;
+          break;
+        }
+      } else {
+        buffer.write('\n');
+        collectedChars += 1;
+        escapedBytes += 2;
+      }
+      buffer.write(line);
+      collectedChars += lineRunes;
+      escapedBytes += lineEscaped;
+      collectedEnd = lineNo;
+      charEnd = charCursor + lineRunes;
+      charCursor += lineRunes + 1;
+    }
+    if (!hasMore && collectedEnd < totalLines) hasMore = true;
+    final nextStartLine = hasMore ? collectedEnd + 1 : null;
+    final nextStartChar = hasMore && charEnd + 1 < totalChars
+        ? charEnd + 1
+        : (hasMore ? charEnd : null);
     return {
       ...base,
-      'found': false,
-      'offset': offset,
-      'message': total == 0
-          ? '该资料没有可读正文'
-          : '阅读偏移超出范围，请从有效分段重新读取',
+      'text': buffer.toString(),
+      'startLine': collectedStart,
+      'endLine': collectedEnd,
+      'charStart': charStart,
+      'charEnd': charEnd,
+      'hasMore': hasMore,
+      if (truncatedByBudget) 'truncatedByBudget': true,
+      'nextStartLine': ?nextStartLine,
+      'nextStartChar': ?nextStartChar,
     };
   }
 
-  Future<Map<String, Object?>> _searchIndexedText(
-    Directory dir,
-    Map<String, Object?> info,
-    Map<String, Object?> base,
-    int offset,
-    List<String> terms,
-    String rawQuery,
-    CancellationToken token,
-  ) async {
-    final maxTerm = terms.fold<int>(
-      0,
-      (value, term) => math.max(value, term.length),
-    );
-    final carryLimit = math.min(256, math.max(32, maxTerm - 1));
-    var carryRaw = '';
-    var carryLower = '';
-    final allHits = <Map<String, Object?>>[];
-    final anyHits = <Map<String, Object?>>[];
-    var allMatchTotal = 0;
-    var anyMatchTotal = 0;
-    var scanned = 0;
-    final lines = _index(
-      dir,
-    ).openRead().transform(utf8.decoder).transform(const LineSplitter());
-    await for (final line in lines.skip(offset)) {
+  Future<Map<String, Object?>> _readCharRange({
+    required File textFile,
+    required Map<String, Object?> info,
+    required Map<String, Object?> base,
+    required int startChar,
+    required int maxChars,
+    required int offset,
+    required CancellationToken token,
+  }) async {
+    final totalChars = info['characters'] as int? ?? 0;
+    final totalLines = info['lines'] as int? ?? 0;
+    if (totalChars == 0 && totalLines == 0) {
+      return {
+        ...base,
+        'text': '',
+        'startLine': 0,
+        'endLine': 0,
+        'charStart': 0,
+        'charEnd': 0,
+        'hasMore': false,
+        'offset': offset,
+        'message': '该资料没有可读正文',
+      };
+    }
+    if (startChar >= totalChars) {
+      return {
+        ...base,
+        'found': false,
+        'charStart': startChar,
+        'offset': offset,
+        'hasMore': false,
+        'message': 'startChar 超出文件总字数（共 $totalChars 字）',
+      };
+    }
+    final budgetBytes = _maxReadResultBytes - 1024;
+    final buffer = StringBuffer();
+    var lineNo = 0;
+    var charCursor = 0;
+    var started = false;
+    var actualStartLine = 0;
+    var actualEndLine = 0;
+    var actualCharStart = startChar;
+    var actualCharEnd = startChar;
+    var escapedBytes = 0;
+    var collectedChars = 0;
+    var hasMore = false;
+    await for (final rawLine in _streamLines(textFile)) {
       token.throwIfCancelled();
-      final part = (jsonDecode(line) as Map).cast<String, Object?>();
-      final text = part['text'] as String? ?? '';
-      final lower = text.toLowerCase();
-      final combined = carryLower + lower;
-      final carryLength = carryLower.length;
-      final match = _matchPartTerms(combined, carryLength, terms);
+      lineNo++;
+      final line = lineNo == 1 && rawLine.startsWith('\uFEFF')
+          ? rawLine.substring(1)
+          : rawLine;
+      final lineRunes = line.runes.length;
+      final lineEndChar = charCursor + lineRunes;
+      if (!started) {
+        if (lineEndChar < startChar) {
+          charCursor = lineEndChar + 1;
+          continue;
+        }
+        final skipRunes = startChar - charCursor;
+        final tail = skipRunes > 0
+            ? String.fromCharCodes(line.runes.skip(skipRunes))
+            : line;
+        final slice = _takePrefixWithinBudget(tail, maxChars, budgetBytes);
+        buffer.write(slice.text);
+        actualStartLine = lineNo;
+        actualEndLine = lineNo;
+        actualCharStart = startChar;
+        actualCharEnd = startChar + slice.runes;
+        collectedChars = slice.runes;
+        escapedBytes = slice.escapedBytes;
+        started = true;
+        if (skipRunes + slice.runes < lineRunes) {
+          hasMore = true;
+          break;
+        }
+        charCursor = lineEndChar + 1;
+        continue;
+      }
+      final sepCost = 2;
+      final lineEscaped = _jsonEscapedBytes(line);
+      if (collectedChars + 1 + lineRunes > maxChars ||
+          escapedBytes + sepCost + lineEscaped > budgetBytes) {
+        hasMore = true;
+        break;
+      }
+      buffer.write('\n');
+      buffer.write(line);
+      collectedChars += 1 + lineRunes;
+      escapedBytes += sepCost + lineEscaped;
+      actualEndLine = lineNo;
+      actualCharEnd = lineEndChar;
+      charCursor = lineEndChar + 1;
+    }
+    if (!hasMore && actualEndLine < totalLines) {
+      hasMore = true;
+    }
+    final resolvedNextChar = hasMore
+        ? (actualCharEnd < charCursor && charCursor <= totalChars
+              ? charCursor
+              : actualCharEnd)
+        : null;
+    return {
+      ...base,
+      'text': buffer.toString(),
+      'startLine': actualStartLine,
+      'endLine': actualEndLine,
+      'charStart': actualCharStart,
+      'charEnd': actualCharEnd,
+      'hasMore': hasMore,
+      'offset': offset,
+      if (hasMore) 'nextOffset': offset + 1,
+      if (hasMore) 'nextStartLine': actualEndLine + 1,
+      'nextStartChar': ?resolvedNextChar,
+    };
+  }
+
+  ({String text, int runes, int escapedBytes}) _takePrefixWithinBudget(
+    String line,
+    int maxChars,
+    int budgetBytes,
+  ) {
+    var cursor = 0;
+    var runes = 0;
+    var bytes = 0;
+    var lastSentenceEnd = -1;
+    var lastSentenceRunes = 0;
+    var lastSentenceBytes = 0;
+    while (cursor < line.length && runes < maxChars) {
+      final cu = line.codeUnitAt(cursor);
+      int rune;
+      int width;
+      if (cu >= 0xD800 &&
+          cu <= 0xDBFF &&
+          cursor + 1 < line.length &&
+          _isLowSurrogate(line.codeUnitAt(cursor + 1))) {
+        final low = line.codeUnitAt(cursor + 1);
+        rune = 0x10000 + ((cu - 0xD800) << 10) + (low - 0xDC00);
+        width = 2;
+      } else {
+        rune = cu;
+        width = 1;
+      }
+      final cost = _jsonEscapedBytesOfRune(rune);
+      if (bytes + cost > budgetBytes) break;
+      bytes += cost;
+      runes++;
+      cursor += width;
+      if (_isSentenceEnd(rune)) {
+        lastSentenceEnd = cursor;
+        lastSentenceRunes = runes;
+        lastSentenceBytes = bytes;
+      }
+    }
+    if (cursor < line.length &&
+        lastSentenceEnd > cursor ~/ 2 &&
+        lastSentenceRunes > 0) {
+      cursor = lastSentenceEnd;
+      runes = lastSentenceRunes;
+      bytes = lastSentenceBytes;
+    }
+    return (
+      text: line.substring(0, cursor),
+      runes: runes,
+      escapedBytes: bytes,
+    );
+  }
+
+  /// 连续全文多关键词检索：
+  /// 优先返回命中全部关键词的条目；若无全命中，按 matchedTerms 数量降序 -> 出现次数降序 -> 行号升序返回。
+  Future<Map<String, Object?>> _searchContinuousText({
+    required File textFile,
+    required Map<String, Object?> info,
+    required Map<String, Object?> base,
+    required int offset,
+    required int limit,
+    required List<String> terms,
+    required String rawQuery,
+    required CancellationToken token,
+  }) async {
+    final allCandidates = <_SearchCandidate>[];
+    final partialBuckets = <int, List<_SearchCandidate>>{};
+    var allTotal = 0;
+    var partialTotal = 0;
+    const perBucketCap = 500;
+    var lineNo = 0;
+    var charCursor = 0;
+    String? prevRaw;
+    String? prevLower;
+    var prevLineNo = 0;
+    var prevCharStart = 0;
+
+    await for (final rawLine in _streamLines(textFile)) {
+      token.throwIfCancelled();
+      lineNo++;
+      final line = lineNo == 1 && rawLine.startsWith('\uFEFF')
+          ? rawLine.substring(1)
+          : rawLine;
+      final lower = line.toLowerCase();
+      final match = _matchLineTerms(lower, terms);
       if (match.matchedTerms.isNotEmpty) {
         final isAll = match.matchedTerms.length == terms.length;
         if (isAll) {
-          allMatchTotal++;
+          allTotal++;
+          if (allCandidates.length < _maxSearchCandidates) {
+            allCandidates.add(
+              _SearchCandidate(
+                line: lineNo,
+                charOffset: charCursor + match.anchor,
+                excerpt: _searchExcerpt(line, match.anchor, match.anchorLength),
+                matchedTerms: match.matchedTerms,
+                occurrences: match.occurrences,
+              ),
+            );
+          }
         } else {
-          anyMatchTotal++;
-        }
-        final bucket = isAll ? allHits : anyHits;
-        if (bucket.length < _maxSearchMatches) {
-          bucket.add(
-            _buildSearchHit(
-              part: part,
-              text: text,
-              carryRaw: carryRaw,
-              carryLength: carryLength,
-              match: match,
-              fallbackTermLength: terms.first.length,
-            ),
+          // 同时检测「上一行 + \n + 当前行」跨行联合命中，保留真实换行避免伪拼词。
+          if (prevRaw != null && prevLower != null && terms.length > 1) {
+            final joinedLower = '$prevLower\n$lower';
+            final crossMatch = _matchLineTerms(joinedLower, terms);
+            if (crossMatch.matchedTerms.length == terms.length &&
+                !allCandidates.any((c) => c.line == prevLineNo)) {
+              allTotal++;
+              if (allCandidates.length < _maxSearchCandidates) {
+                final joinedRaw = '$prevRaw\n$line';
+                allCandidates.add(
+                  _SearchCandidate(
+                    line: prevLineNo,
+                    charOffset: prevCharStart + crossMatch.anchor,
+                    excerpt: _searchExcerpt(
+                      joinedRaw,
+                      crossMatch.anchor,
+                      crossMatch.anchorLength,
+                    ),
+                    matchedTerms: crossMatch.matchedTerms,
+                    occurrences: crossMatch.occurrences,
+                  ),
+                );
+              }
+            }
+          }
+          partialTotal++;
+          final bucket = partialBuckets.putIfAbsent(
+            match.matchedTerms.length,
+            () => <_SearchCandidate>[],
           );
+          if (bucket.length < perBucketCap) {
+            bucket.add(
+              _SearchCandidate(
+                line: lineNo,
+                charOffset: charCursor + match.anchor,
+                excerpt: _searchExcerpt(line, match.anchor, match.anchorLength),
+                matchedTerms: match.matchedTerms,
+                occurrences: match.occurrences,
+              ),
+            );
+          }
         }
       }
-      scanned++;
-      carryRaw = text.length <= carryLimit
-          ? text
-          : text.substring(text.length - carryLimit);
-      carryLower = carryRaw.toLowerCase();
+      prevRaw = line.length <= 320 ? line : line.substring(line.length - 320);
+      prevLower = prevRaw.toLowerCase();
+      prevLineNo = lineNo;
+      prevCharStart = charCursor + (line.length - prevRaw.length);
+      charCursor += line.runes.length + 1;
     }
-    final useAll = allMatchTotal > 0;
-    final matches = useAll ? allHits : anyHits;
-    final totalMatches = useAll ? allMatchTotal : anyMatchTotal;
+
+    final useAll = allTotal > 0;
+    final List<_SearchCandidate> ranked;
+    if (useAll) {
+      ranked = allCandidates;
+    } else {
+      ranked = <_SearchCandidate>[];
+      final counts = partialBuckets.keys.toList()
+        ..sort((a, b) => b.compareTo(a));
+      for (final count in counts) {
+        final bucket = partialBuckets[count]!
+          ..sort((a, b) {
+            final occDiff = b.occurrences.compareTo(a.occurrences);
+            if (occDiff != 0) return occDiff;
+            return a.line.compareTo(b.line);
+          });
+        ranked.addAll(bucket);
+      }
+    }
+    final totalMatches = useAll ? allTotal : partialTotal;
+    final slice = ranked.skip(offset).take(limit).toList();
+    final matches = <Map<String, Object?>>[
+      for (final hit in slice)
+        {
+          'line': hit.line,
+          'charOffset': hit.charOffset,
+          'excerpt': hit.excerpt,
+          'matchedTerms': hit.matchedTerms,
+          'occurrences': hit.occurrences,
+        },
+    ];
+    final nextOffset = offset + matches.length;
+    final hasMore = nextOffset < ranked.length || totalMatches > ranked.length;
     final response = <String, Object?>{
       ...base,
       'found': totalMatches > 0,
-      'query': String.fromCharCodes(rawQuery.runes.take(200)),
-      'terms': [
-        for (final term in terms)
-          String.fromCharCodes(term.runes.take(80)),
-      ],
+      'matchMode': useAll ? 'all' : 'partial',
+      'query': _truncateRunes(rawQuery, 200),
+      'terms': [for (final term in terms) _truncateRunes(term, 80)],
       'totalMatches': totalMatches,
+      'offset': offset,
       'matches': matches,
-      'searchedParts': scanned,
-      if (matches.isNotEmpty) 'offset': matches.first['offset'],
-      if (totalMatches > matches.length)
-        'nextOffset': (matches.last['offset'] as int) + 1,
+      'hasMore': hasMore,
+      if (hasMore && nextOffset < ranked.length) 'nextOffset': nextOffset,
       if (totalMatches == 0)
-        'message': '未找到匹配内容，可更换关键词（多个关键词用空格分隔），或用 offset 分段阅读',
+        'message': '未找到匹配内容，可更换关键词（多个关键词用空格分隔），或指定 startLine/maxChars 阅读',
     };
     return _fitToolResult(response);
   }
@@ -1072,31 +1730,27 @@ class NativePlanningLibrary implements PlanningLibrary {
   ({
     List<String> matchedTerms,
     int occurrences,
-    int? anchor,
-    int? anchorTermLength,
-  }) _matchPartTerms(
-    String combined,
-    int carryLength,
-    List<String> terms,
-  ) {
+    int anchor,
+    int anchorLength,
+  }) _matchLineTerms(String lower, List<String> terms) {
     final matchedTerms = <String>[];
     var occurrences = 0;
-    int? anchor;
-    int? anchorTermLength;
+    var anchor = 0;
+    var anchorLength = 0;
+    var hasAnchor = false;
     for (final term in terms) {
       var found = false;
       var from = 0;
       while (true) {
-        final pos = combined.indexOf(term, from);
+        final pos = lower.indexOf(term, from);
         if (pos < 0) break;
-        if (pos + term.length > carryLength) {
-          if (anchor == null) {
-            anchor = pos;
-            anchorTermLength = term.length;
-          }
-          found = true;
-          occurrences++;
+        if (!hasAnchor || pos < anchor) {
+          anchor = pos;
+          anchorLength = term.length;
+          hasAnchor = true;
         }
+        found = true;
+        occurrences++;
         from = pos + 1;
       }
       if (found) matchedTerms.add(term);
@@ -1105,48 +1759,8 @@ class NativePlanningLibrary implements PlanningLibrary {
       matchedTerms: matchedTerms,
       occurrences: occurrences,
       anchor: anchor,
-      anchorTermLength: anchorTermLength,
+      anchorLength: anchorLength,
     );
-  }
-
-  Map<String, Object?> _buildSearchHit({
-    required Map<String, Object?> part,
-    required String text,
-    required String carryRaw,
-    required int carryLength,
-    required ({
-      List<String> matchedTerms,
-      int occurrences,
-      int? anchor,
-      int? anchorTermLength,
-    })
-    match,
-    required int fallbackTermLength,
-  }) {
-    final combinedAnchor = match.anchor ?? carryLength;
-    final crossBoundary = combinedAnchor < carryLength;
-    final anchorInPart = crossBoundary
-        ? 0
-        : (combinedAnchor - carryLength).clamp(0, text.length);
-    final lineNumber =
-        (part['lineStart'] as int? ?? 1) +
-        _lineBreaksBefore(text, anchorInPart);
-    final includeCarry = crossBoundary && carryRaw.isNotEmpty;
-    final source = includeCarry ? '$carryRaw$text' : text;
-    final sourceAnchor = includeCarry
-        ? carryRaw.length + anchorInPart
-        : anchorInPart;
-    return {
-      'offset': part['offset'],
-      'line': lineNumber,
-      'excerpt': _searchExcerpt(
-        source,
-        sourceAnchor,
-        match.anchorTermLength ?? fallbackTermLength,
-      ),
-      'matchedTerms': match.matchedTerms,
-      'occurrences': match.occurrences,
-    };
   }
 
   List<String> _queryTerms(String query) {
@@ -1159,15 +1773,6 @@ class NativePlanningLibrary implements PlanningLibrary {
       if (terms.length >= 16) break;
     }
     return terms;
-  }
-
-  int _lineBreaksBefore(String text, int index) {
-    final end = index.clamp(0, text.length);
-    var count = 0;
-    for (var i = 0; i < end; i++) {
-      if (text.codeUnitAt(i) == 0x0A) count++;
-    }
-    return count;
   }
 
   String _searchExcerpt(String text, int anchor, int termLength) {
@@ -1187,41 +1792,43 @@ class NativePlanningLibrary implements PlanningLibrary {
     return '${safeStart > 0 ? '…' : ''}$snippet${safeEnd < text.length ? '…' : ''}';
   }
 
-  /// 保证检索结果作为工具返回时不会被 16 KiB 的通用边界裁剪。
+  /// 保证检索结果作为工具返回时不会被字节边界意外裁剪。
   Map<String, Object?> _fitToolResult(Map<String, Object?> response) {
     int encodedSize() => utf8.encode(jsonEncode(response)).length;
-    if (encodedSize() <= _maxToolResultBytes) return response;
+    if (encodedSize() <= _maxSearchResultBytes) return response;
+    final baseOffset = response['offset'] as int? ?? 0;
     final matches = response['matches'];
     if (matches is List<Map<String, Object?>>) {
       for (final hit in matches.reversed) {
         final excerpt = hit['excerpt'];
         if (excerpt is String && excerpt.runes.length > 80) {
           hit['excerpt'] = String.fromCharCodes(excerpt.runes.take(80));
-          if (encodedSize() <= _maxToolResultBytes) break;
+          if (encodedSize() <= _maxSearchResultBytes) break;
         }
       }
-      while (matches.length > 1 && encodedSize() > _maxToolResultBytes) {
+      while (matches.length > 1 && encodedSize() > _maxSearchResultBytes) {
         matches.removeLast();
       }
-      if (matches.isNotEmpty && encodedSize() > _maxToolResultBytes) {
+      if (matches.isNotEmpty && encodedSize() > _maxSearchResultBytes) {
         for (final hit in matches) {
           hit['excerpt'] = String.fromCharCodes(
             (hit['excerpt'] as String? ?? '').runes.take(40),
           );
         }
       }
-      while (matches.isNotEmpty && encodedSize() > _maxToolResultBytes) {
+      while (matches.isNotEmpty && encodedSize() > _maxSearchResultBytes) {
         matches.removeLast();
       }
       final total = response['totalMatches'];
-      if (total is int && total > matches.length) {
+      if (total is int && baseOffset + matches.length < total) {
+        response['hasMore'] = true;
         if (matches.isNotEmpty) {
-          response['nextOffset'] =
-              ((matches.last['offset'] as int?) ?? 0) + 1;
+          response['nextOffset'] = baseOffset + matches.length;
         } else {
           response.remove('nextOffset');
         }
       } else {
+        response['hasMore'] = false;
         response.remove('nextOffset');
       }
     }
@@ -1261,6 +1868,23 @@ class NativePlanningLibrary implements PlanningLibrary {
     return matched;
   }
 
+  Future<_TextMetadataScanner> _scanTextFile(
+    File file, {
+    required bool isCode,
+    required CancellationToken token,
+  }) async {
+    final scanner = _TextMetadataScanner(isCode: isCode);
+    await for (final chunk in file.openRead().transform(utf8.decoder)) {
+      token.throwIfCancelled();
+      if (chunk.contains('\x00')) {
+        throw const FormatException('文件不是 UTF-8 文本');
+      }
+      scanner.add(chunk);
+    }
+    scanner.finish();
+    return scanner;
+  }
+
   Future<bool> _buildTextIndex(
     Directory dir,
     Map<String, Object?> info,
@@ -1269,6 +1893,29 @@ class NativePlanningLibrary implements PlanningLibrary {
   ) async {
     final original = _original(dir);
     if (!await original.exists()) throw const FormatException('原件缺失，请重新关联');
+    final name = info['name'] as String? ?? '';
+    final ext = (info['extension'] as String?) ?? _extension(name);
+    if (kind == 'text') {
+      final _TextMetadataScanner scanner;
+      try {
+        scanner = await _scanTextFile(
+          original,
+          isCode: isPlanningCodeFile(kind, ext, name),
+          token: token,
+        );
+      } on FormatException {
+        await _demoteToBinary(dir, info);
+        return false;
+      }
+      token.throwIfCancelled();
+      final legacy = _index(dir);
+      if (await legacy.exists()) await legacy.delete();
+      await _saveInfo(
+        dir,
+        _indexedInfo(info, scanner, kind: kind, ext: ext),
+      );
+      return true;
+    }
     final temp = await dir.createTemp('index-');
     try {
       final Stream<String> text;
@@ -1279,13 +1926,11 @@ class NativePlanningLibrary implements PlanningLibrary {
         text = Stream.value(await _extractXlsxText(original));
       } else if (kind == 'office_pptx') {
         text = Stream.value(await _extractPptxText(original));
-      } else if (kind == 'ebook_epub') {
-        text = Stream.value(await _extractEpubText(original));
       } else {
-        text = original.openRead().transform(utf8.decoder);
+        text = Stream.value(await _extractEpubText(original));
       }
-      final index = _index(temp);
-      final sink = index.openWrite();
+      final extracted = _extractedText(temp);
+      final sink = extracted.openWrite();
       var sinkClosed = false;
       Future<void> closeSink() async {
         if (sinkClosed) return;
@@ -1293,39 +1938,30 @@ class NativePlanningLibrary implements PlanningLibrary {
         await sink.close();
       }
 
-      final writer = _TextIndexWriter(
-        onPart: (part) => sink.writeln(jsonEncode(part)),
-      );
+      final scanner = _TextMetadataScanner(isCode: false);
       try {
         await for (final chunk in text) {
           token.throwIfCancelled();
           if (chunk.contains('\x00')) {
             throw const FormatException('文件不是 UTF-8 文本');
           }
-          writer.add(chunk);
+          scanner.add(chunk);
+          sink.write(chunk);
           await sink.flush();
         }
-        writer.finish();
+        scanner.finish();
         await sink.flush();
-      } on FormatException {
-        await closeSink();
-        if (kind == 'text') {
-          await _demoteToBinary(dir, info);
-          return false;
-        }
-        rethrow;
       } finally {
         await closeSink();
       }
       token.throwIfCancelled();
-      await index.rename(_index(dir).path);
-      final updated = _indexedInfo(
-        info,
-        writer,
-        oldVersion: info['indexVersion'],
-        oldParts: info['parts'] as int?,
+      await extracted.rename(_extractedText(dir).path);
+      final legacy = _index(dir);
+      if (await legacy.exists()) await legacy.delete();
+      await _saveInfo(
+        dir,
+        _indexedInfo(info, scanner, kind: kind, ext: ext),
       );
-      await _saveInfo(dir, {...updated, 'kind': kind});
       return true;
     } finally {
       if (await temp.exists()) await temp.delete(recursive: true);
@@ -1341,58 +1977,38 @@ class NativePlanningLibrary implements PlanningLibrary {
       cleaned.remove(field);
     }
     cleaned['kind'] = 'binary';
+    cleaned['writable'] = false;
     final index = _index(dir);
     if (await index.exists()) await index.delete();
+    final extracted = _extractedText(dir);
+    if (await extracted.exists()) await extracted.delete();
     await _saveInfo(dir, cleaned);
   }
 
   Map<String, Object?> _indexedInfo(
     Map<String, Object?> info,
-    _TextIndexWriter writer, {
-    required Object? oldVersion,
-    required int? oldParts,
+    _TextMetadataScanner scanner, {
+    required String kind,
+    required String ext,
   }) {
     final updated = Map<String, Object?>.from(info);
     for (final field in _textIndexFields) {
       updated.remove(field);
     }
-    var position = info['position'];
-    var references = info['references'];
-    final newParts = writer.parts;
-    if (oldVersion == null &&
-        oldParts != null &&
-        oldParts > 0 &&
-        newParts > 0) {
-      int remap(Object? raw) {
-        if (raw is! int || raw <= 0) return 0;
-        return (raw * newParts / oldParts).floor().clamp(0, newParts - 1);
-      }
-
-      if (position is int) position = remap(position);
-      if (references is List) {
-        references = [
-          for (final item in references)
-            if (item is Map)
-              {
-                ...item.cast<String, Object?>(),
-                if (item['position'] is int)
-                  'position': remap(item['position']),
-              }
-            else
-              item,
-        ];
-      }
-    }
+    var position = info['position'] as int? ?? 0;
+    if (position < 0) position = 0;
+    if (scanner.lines > 0 && position >= scanner.lines) position = 0;
     return {
       ...updated,
-      'position': position ?? 0,
-      'references': ?references,
+      'kind': kind,
+      'extension': ext,
+      'writable': kind == 'text',
+      'position': position,
       'indexVersion': _textIndexVersion,
-      'parts': newParts,
-      'characters': writer.characters,
-      'lines': writer.lines,
-      'outline': writer.outline,
-      if (writer.outlineTruncated) 'outlineTruncated': true,
+      'characters': scanner.characters,
+      'lines': scanner.lines,
+      'outline': scanner.outline,
+      if (scanner.outlineTruncated) 'outlineTruncated': true,
     };
   }
 
@@ -2094,8 +2710,9 @@ $langs -join "`n"
   Future<String> _windowsOcr(Uint8List jpeg, CancellationToken token) async {
     final temporary = await (await _root()).createTemp('ocr-');
     try {
+      final sep = Platform.pathSeparator;
       final source = await File(
-        '${temporary.path}/page.jpg',
+        '${temporary.path}${sep}page.jpg',
       ).writeAsBytes(jpeg);
       token.throwIfCancelled();
       final winrtText = await _windowsWinRtOcr(source.path, token);
@@ -2112,7 +2729,9 @@ $langs -join "`n"
     String imagePath,
     CancellationToken token,
   ) async {
-    final escaped = imagePath.replaceAll("'", "''");
+    // WinRT StorageFile.GetFileFromPathAsync 严格要求使用反斜杠路径。
+    final normalizedPath = imagePath.replaceAll('/', '\\');
+    final escaped = normalizedPath.replaceAll("'", "''");
     final script = '''
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 \$ErrorActionPreference = 'Stop'
@@ -2132,6 +2751,10 @@ if (\$null -eq \$engine) {
   \$zh = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | Where-Object { \$_.LanguageTag -like 'zh-*' } | Select-Object -First 1
   if (\$null -ne \$zh) { \$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage(\$zh) }
 }
+if (\$null -eq \$engine) {
+  \$anyLang = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | Select-Object -First 1
+  if (\$null -ne \$anyLang) { \$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage(\$anyLang) }
+}
 if (\$null -eq \$engine) { exit 42 }
 \$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('$escaped')) ([Windows.Storage.StorageFile])
 \$stream = Await (\$file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
@@ -2139,7 +2762,11 @@ if (\$null -eq \$engine) { exit 42 }
 \$bitmap = Await (\$decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 \$ocr = Await (\$engine.RecognizeAsync(\$bitmap)) ([Windows.Media.Ocr.OcrResult])
 \$stream.Dispose()
-Write-Output \$ocr.Text
+if (\$ocr.Lines.Count -gt 0) {
+  (\$ocr.Lines | ForEach-Object { \$_.Text }) -join "`n"
+} else {
+  Write-Output \$ocr.Text
+}
 ''';
     Process? process;
     try {
@@ -2148,14 +2775,22 @@ Write-Output \$ocr.Text
         ['-NoProfile', '-NonInteractive', '-Command', script],
       );
       final stdout = process.stdout.transform(utf8.decoder).join();
-      final stderr = process.stderr.drain<void>();
+      final stderr = process.stderr.transform(utf8.decoder).join();
       final code = await token.wait(process.exitCode);
-      await stderr;
+      final errText = (await stderr).trim();
       final text = await stdout;
-      if (code == 42 || code != 0) return null;
+      if (code == 42) return null;
+      if (code != 0) {
+        if (errText.isNotEmpty) {
+          throw FormatException('Windows 本机 OCR 识别失败：$errText');
+        }
+        return null;
+      }
       return text.trim();
     } on AgentCancelled {
       process?.kill();
+      rethrow;
+    } on FormatException {
       rethrow;
     } catch (_) {
       process?.kill();
@@ -2344,8 +2979,11 @@ Write-Output \$ocr.Text
   }) => _lockedFor(id, () async {
     final dir = await _directory(id);
     final info = await _info(dir);
-    final total = (info['pages'] ?? info['parts']) as int?;
-    if (position < 0 || total == null || position >= total) {
+    final total = (info['pages'] ?? info['lines'] ?? info['parts']) as int?;
+    if (position < 0 ||
+        total == null ||
+        (total > 0 && position >= total) ||
+        (total == 0 && position != 0)) {
       throw const FormatException('阅读位置已变化，请重新打开资料');
     }
     final refs = [...(info['references'] as List? ?? const [])];
@@ -2479,11 +3117,27 @@ bool _isSentenceEnd(int rune) =>
     rune == 0x3B ||
     rune == 0xFF1B;
 
-/// 把已提取的文本流切成按行/句边界、受序列化字节预算约束的索引分段。
-class _TextIndexWriter {
-  _TextIndexWriter({required this.onPart});
+class _SearchCandidate {
+  const _SearchCandidate({
+    required this.line,
+    required this.charOffset,
+    required this.excerpt,
+    required this.matchedTerms,
+    required this.occurrences,
+  });
 
-  final void Function(Map<String, Object?> part) onPart;
+  final int line;
+  final int charOffset;
+  final String excerpt;
+  final List<String> matchedTerms;
+  final int occurrences;
+}
+
+/// 流式扫描连续文本/代码的行数、字符数与标题/符号大纲，不切碎原文件。
+class _TextMetadataScanner {
+  _TextMetadataScanner({required this.isCode});
+
+  final bool isCode;
 
   static const _maxOutlineEntries = 200;
   static const _maxOutlineBytes = 8 * 1024;
@@ -2494,21 +3148,17 @@ class _TextIndexWriter {
   static final _specialHeading = RegExp(
     r'^(序章|楔子|前言|后记|尾声|番外|引子)(?:\s|$|[：:、.．])',
   );
+  static final _codeSymbol = RegExp(
+    r'^(class|def|async\s+def|function|export\s+(?:async\s+)?function|interface|struct|enum|fn|func|pub\s+fn|abstract\s+class|sealed\s+class)\s+([A-Za-z_][A-Za-z0-9_]*)',
+  );
 
-  final StringBuffer _buffer = StringBuffer();
   final StringBuffer _line = StringBuffer();
-  final List<({String title, int line, int depth})> _pendingHeadings = [];
-  var _bufferEscapedBytes = 0;
-  var _bufferHasLines = false;
-  var _lineStart = 1;
-  var _lineEnd = 0;
   var _lineNumber = 1;
   var _started = false;
   var _pendingCR = false;
   var _finished = false;
   var _outlineBytes = 0;
 
-  int parts = 0;
   int characters = 0;
   int lines = 0;
   final List<Map<String, Object?>> outline = [];
@@ -2535,7 +3185,7 @@ class _TextIndexWriter {
       if (cu == 0x0D || cu == 0x0A) {
         if (i > start) _line.write(chunk.substring(start, i));
         if (cu == 0x0D) _pendingCR = true;
-        _finishLine();
+        _finishLine(hasNewline: true);
         start = i + 1;
       }
     }
@@ -2546,96 +3196,35 @@ class _TextIndexWriter {
     if (_finished) return;
     _finished = true;
     _pendingCR = false;
-    if (_line.isNotEmpty) _finishLine();
-    _flushSegment();
+    if (_line.isNotEmpty) _finishLine(hasNewline: false);
   }
 
-  void _finishLine() {
+  void _finishLine({required bool hasNewline}) {
     final text = _line.toString();
     _line.clear();
     final lineNumber = _lineNumber++;
     lines = lineNumber;
-    _emitLine(text, lineNumber);
-  }
-
-  void _emitLine(String line, int lineNumber) {
-    final escaped = _jsonEscapedBytes(line);
-    if (escaped > _textPartBudgetBytes) {
-      _flushSegment();
-      _emitLongLine(line, lineNumber);
-      return;
-    }
-    if (_bufferHasLines &&
-        _bufferEscapedBytes + 2 + escaped > _textPartBudgetBytes) {
-      _flushSegment();
-    }
-    if (!_bufferHasLines) {
-      _bufferEscapedBytes = escaped;
-      _lineStart = lineNumber;
-      _bufferHasLines = true;
-    } else {
-      _buffer.write('\n');
-      _bufferEscapedBytes += 2 + escaped;
-    }
-    _buffer.write(line);
-    _lineEnd = lineNumber;
-    final heading = _headingOf(line);
+    characters += text.runes.length + (hasNewline ? 1 : 0);
+    final heading = _headingOf(text);
     if (heading != null) {
-      _pendingHeadings.add(
-        (title: heading.$1, line: lineNumber, depth: heading.$2),
-      );
-    }
-  }
-
-  void _emitLongLine(String line, int lineNumber) {
-    var start = 0;
-    while (start < line.length) {
-      var cursor = start;
-      var bytes = 0;
-      var lastSentenceEnd = -1;
-      while (cursor < line.length) {
-        final cu = line.codeUnitAt(cursor);
-        int rune;
-        int width;
-        if (cu >= 0xD800 &&
-            cu <= 0xDBFF &&
-            cursor + 1 < line.length &&
-            _isLowSurrogate(line.codeUnitAt(cursor + 1))) {
-          final low = line.codeUnitAt(cursor + 1);
-          rune = 0x10000 + ((cu - 0xD800) << 10) + (low - 0xDC00);
-          width = 2;
-        } else {
-          rune = cu;
-          width = 1;
-        }
-        final cost = _jsonEscapedBytesOfRune(rune);
-        if (bytes + cost > _textPartBudgetBytes) break;
-        bytes += cost;
-        cursor += width;
-        if (_isSentenceEnd(rune)) lastSentenceEnd = cursor;
-      }
-      if (cursor <= start) {
-        cursor = start + 1;
-        while (cursor < line.length &&
-            _isLowSurrogate(line.codeUnitAt(cursor))) {
-          cursor++;
-        }
-      } else if (cursor < line.length &&
-          lastSentenceEnd > start + (cursor - start) ~/ 2) {
-        cursor = lastSentenceEnd;
-      }
-      final piece = line.substring(start, cursor);
-      _bufferEscapedBytes = _jsonEscapedBytes(piece);
-      _lineStart = lineNumber;
-      _lineEnd = lineNumber;
-      _bufferHasLines = true;
-      _buffer.write(piece);
-      _flushSegment();
-      start = cursor;
+      _addOutline(heading.$1, lineNumber, heading.$2);
     }
   }
 
   (String, int)? _headingOf(String line) {
+    if (isCode) {
+      final trimmedLeft = line.trimLeft();
+      final indent = line.length - trimmedLeft.length;
+      if (indent <= 4) {
+        final match = _codeSymbol.firstMatch(trimmedLeft);
+        if (match != null) {
+          final kind = match.group(1)!.replaceAll(RegExp(r'\s+'), ' ');
+          final name = match.group(2)!;
+          return (_truncateRunes('$kind $name', 120), indent >= 2 ? 1 : 0);
+        }
+      }
+      return null;
+    }
     final trimmed = line.trim();
     if (trimmed.isEmpty || trimmed.runes.length > 120) return null;
     final markdown = _markdownHeading.firstMatch(trimmed);
@@ -2650,36 +3239,7 @@ class _TextIndexWriter {
     return null;
   }
 
-  void _flushSegment() {
-    if (!_bufferHasLines) {
-      _bufferEscapedBytes = 0;
-      _pendingHeadings.clear();
-      return;
-    }
-    final text = _buffer.toString();
-    final offset = parts;
-    final runeCount = text.runes.length;
-    onPart({
-      'offset': offset,
-      'text': text,
-      'lineStart': _lineStart,
-      'lineEnd': _lineEnd,
-      'charStart': characters,
-      'charEnd': characters + runeCount,
-    });
-    for (final heading in _pendingHeadings) {
-      _addOutline(heading.title, offset, heading.line, heading.depth);
-    }
-    _pendingHeadings.clear();
-    characters += runeCount;
-    parts++;
-    _buffer.clear();
-    _bufferEscapedBytes = 0;
-    _bufferHasLines = false;
-    _lineEnd = 0;
-  }
-
-  void _addOutline(String title, int offset, int line, int depth) {
+  void _addOutline(String title, int line, int depth) {
     if (outline.length >= _maxOutlineEntries ||
         _outlineBytes >= _maxOutlineBytes) {
       outlineTruncated = true;
@@ -2687,7 +3247,6 @@ class _TextIndexWriter {
     }
     final entry = <String, Object?>{
       'title': title,
-      'offset': offset,
       'line': line,
       'depth': depth,
     };

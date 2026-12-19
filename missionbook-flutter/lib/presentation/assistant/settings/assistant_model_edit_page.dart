@@ -107,12 +107,12 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     _contextWindow = TextEditingController(
       text: '${initial?.contextWindowTokens ?? 64000}',
     );
-    // 已保存模型沿用存量预算；新建模型在 DeepSeek 服务下按官方默认输出，其余保留通用兜底。
+    // 已保存模型沿用存量预算；新建模型在 DeepSeek 服务下按官方默认输出，其余默认 16K 避免长回答或思考截断。
     final defaultOutput =
         initial?.maxOutputTokens ??
         (widget.modelProvider == 'deepseek'
             ? DeepSeekFlash.defaultOutputTokens
-            : 4096);
+            : 16384);
     _outputBudget = TextEditingController(text: '$defaultOutput');
     _outputLimit = TextEditingController(
       text: initial?.outputTokenLimit?.toString() ?? '',
@@ -233,6 +233,12 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
       }
       if (temperatureText.isNotEmpty && temperature == null) {
         throw ArgumentError('采样温度需填写 0 到 2 之间的数字');
+      }
+      if (contextWindow != null &&
+          output != null &&
+          contextWindow > output &&
+          contextWindow - output <= 512) {
+        throw ArgumentError('上下文窗口需至少比单次回复预算大 513 token，为输入与系统余量留出空间');
       }
       final model = ProviderModel(
         profileId: widget.profileId,
@@ -373,103 +379,140 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
         AppSettingsSection(
           title: '额度',
           padding: const EdgeInsets.all(AppMetrics.spaceLg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AdaptiveColumns(
-                // 宽屏里三个字段等宽并排，中等宽度回落为两列，手机单列。
-                minColumnWidth: 260,
-                maxColumns: 3,
-                spacing: AppMetrics.spaceMd,
+          child: Builder(
+            builder: (context) {
+              final parsedContext = int.tryParse(_contextWindow.text.trim());
+              final parsedOutput = int.tryParse(_outputBudget.text.trim());
+              final parsedLimit = int.tryParse(_outputLimit.text.trim());
+              final availableInput =
+                  parsedContext != null && parsedOutput != null
+                  ? parsedContext - parsedOutput - 512
+                  : null;
+              final overLimit =
+                  parsedOutput != null &&
+                  parsedLimit != null &&
+                  parsedOutput > parsedLimit;
+              final noInputSpace = availableInput != null && availableInput <= 0;
+              final summaryText = overLimit
+                  ? '单次回复预算超过输出硬上限，请调小预算或清空硬上限。'
+                  : noInputSpace
+                  ? '上下文窗口扣除单次回复预算与 512 系统余量后无可用输入空间，请调整额度。'
+                  : availableInput != null
+                  ? '可用输入空间约 ${assistantFormatTokens(availableInput)}（已扣除单次回复预算与 512 系统余量）· 上下文窗口与单次回复预算会同步至开发模式。'
+                  : '上下文窗口与单次回复预算会同步至开发模式。';
+              final summaryColor = (overLimit || noInputSpace)
+                  ? context.appColors.error
+                  : context.appColors.textSecondary;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  AdaptiveColumns(
+                    // 宽屏里三个字段等宽并排，中等宽度回落为两列，手机单列。
+                    minColumnWidth: 260,
+                    maxColumns: 3,
+                    spacing: AppMetrics.spaceMd,
                     children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            key: const Key('assistant-model-context-window'),
+                            controller: _contextWindow,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setState(() => _dirty = true),
+                            decoration: const InputDecoration(
+                              labelText: '上下文窗口',
+                              suffixText: 'token',
+                            ),
+                          ),
+                          const SizedBox(height: AppMetrics.spaceSm),
+                          Wrap(
+                            spacing: AppMetrics.spaceXs,
+                            runSpacing: AppMetrics.spaceXs,
+                            children: [
+                              for (final entry in _contextPresets.entries)
+                                ChoiceChip(
+                                  key: Key(
+                                    'assistant-model-context-preset-${entry.key}',
+                                  ),
+                                  label: Text(entry.value),
+                                  selected:
+                                      _contextWindow.text.trim() ==
+                                      '${entry.key}',
+                                  onSelected: (_) => setState(() {
+                                    _contextWindow.text = '${entry.key}';
+                                    _dirty = true;
+                                  }),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            key: const Key('assistant-model-output-budget'),
+                            controller: _outputBudget,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setState(() => _dirty = true),
+                            decoration: const InputDecoration(
+                              labelText: '单次回复预算',
+                              suffixText: 'token',
+                            ),
+                          ),
+                          const SizedBox(height: AppMetrics.spaceSm),
+                          Wrap(
+                            spacing: AppMetrics.spaceXs,
+                            runSpacing: AppMetrics.spaceXs,
+                            children: [
+                              for (final entry in _outputPresets.entries)
+                                ChoiceChip(
+                                  key: Key(
+                                    'assistant-model-output-preset-${entry.key}',
+                                  ),
+                                  label: Text(entry.value),
+                                  selected:
+                                      _outputBudget.text.trim() ==
+                                      '${entry.key}',
+                                  onSelected:
+                                      ((parsedContext != null &&
+                                              entry.key >=
+                                                  parsedContext - 512) ||
+                                          (parsedLimit != null &&
+                                              entry.key > parsedLimit))
+                                      ? null
+                                      : (_) => setState(() {
+                                          _outputBudget.text = '${entry.key}';
+                                          _dirty = true;
+                                        }),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                       TextField(
-                        key: const Key('assistant-model-context-window'),
-                        controller: _contextWindow,
+                        controller: _outputLimit,
                         keyboardType: TextInputType.number,
                         onChanged: (_) => setState(() => _dirty = true),
                         decoration: const InputDecoration(
-                          labelText: '上下文窗口',
+                          labelText: '输出硬上限（可选）',
+                          helperText: '服务商允许的最大输出，留空不额外限制',
                           suffixText: 'token',
                         ),
                       ),
-                      const SizedBox(height: AppMetrics.spaceSm),
-                      Wrap(
-                        spacing: AppMetrics.spaceXs,
-                        runSpacing: AppMetrics.spaceXs,
-                        children: [
-                          for (final entry in _contextPresets.entries)
-                            ChoiceChip(
-                              key: Key(
-                                'assistant-model-context-preset-${entry.key}',
-                              ),
-                              label: Text(entry.value),
-                              selected:
-                                  _contextWindow.text.trim() == '${entry.key}',
-                              onSelected: (_) => setState(() {
-                                _contextWindow.text = '${entry.key}';
-                                _dirty = true;
-                              }),
-                            ),
-                        ],
-                      ),
                     ],
                   ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextField(
-                        key: const Key('assistant-model-output-budget'),
-                        controller: _outputBudget,
-                        keyboardType: TextInputType.number,
-                        onChanged: (_) => setState(() => _dirty = true),
-                        decoration: const InputDecoration(
-                          labelText: '单次回复预算',
-                          suffixText: 'token',
-                        ),
-                      ),
-                      const SizedBox(height: AppMetrics.spaceSm),
-                      Wrap(
-                        spacing: AppMetrics.spaceXs,
-                        runSpacing: AppMetrics.spaceXs,
-                        children: [
-                          for (final entry in _outputPresets.entries)
-                            ChoiceChip(
-                              key: Key(
-                                'assistant-model-output-preset-${entry.key}',
-                              ),
-                              label: Text(entry.value),
-                              selected:
-                                  _outputBudget.text.trim() == '${entry.key}',
-                              onSelected: (_) => setState(() {
-                                _outputBudget.text = '${entry.key}';
-                                _dirty = true;
-                              }),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  TextField(
-                    controller: _outputLimit,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '输出硬上限（可选）',
-                      suffixText: 'token',
+                  const SizedBox(height: AppMetrics.spaceSm),
+                  Text(
+                    summaryText,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: summaryColor,
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: AppMetrics.spaceSm),
-              Text(
-                '上下文窗口与单次回复预算会同步至开发模式。',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: context.appColors.textSecondary,
-                ),
-              ),
-            ],
+              );
+            },
           ),
         ),
         const SizedBox(height: AppMetrics.spaceXl),
@@ -488,6 +531,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                 decoration: const InputDecoration(
                   labelText: '采样温度（可选）',
                   hintText: '0–2，留空使用服务默认值',
+                  helperText: '仅规划模式生效，留空使用服务默认值',
                 ),
               ),
               if (_canChooseOutputField || _thinking) ...[
@@ -497,7 +541,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                   insetHeader: false,
                   headerVerticalPadding: 0,
                   title: const Text('特殊模型选项'),
-                  subtitle: const Text('仅在模型服务要求时调整'),
+                  subtitle: const Text('协议兼容开关（仅特殊网关报错时调整，默认无需修改）'),
                   childrenPadding: const EdgeInsets.only(
                     top: AppMetrics.spaceSm,
                   ),
@@ -521,6 +565,13 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                           _outputLimitField = field;
                           _dirty = true;
                         }),
+                      ),
+                      const SizedBox(height: AppMetrics.spaceXs),
+                      Text(
+                        'OpenAI o 系列 / GPT-5 等推理模型需选右侧；此项会同步至开发模式。',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: context.appColors.textSecondary,
+                        ),
                       ),
                     ],
                     if (_thinking) ...[

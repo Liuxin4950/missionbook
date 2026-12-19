@@ -596,12 +596,16 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
       if (existing.archived) _toggleModelArchived(existing);
       return;
     }
-    final defaultOutput =
-        discovered?.maxTokens ??
-        (_modelProvider == 'deepseek'
-            ? DeepSeekFlash.defaultOutputTokens
-            : 4096);
+    final discoveredMax = discovered?.maxTokens;
+    final rawDefaultOutput = discoveredMax != null
+        ? discoveredMax.clamp(4096, 32768)
+        : (_modelProvider == 'deepseek'
+              ? DeepSeekFlash.defaultOutputTokens
+              : 16384);
     final rawContext = discovered?.contextWindow ?? 64000;
+    final defaultOutput = rawContext > rawDefaultOutput
+        ? rawDefaultOutput
+        : (rawContext ~/ 2).clamp(1, rawDefaultOutput);
     final contextWindow =
         rawContext > defaultOutput ? rawContext : defaultOutput + 1024;
     final supportsImages = discovered?.inputModalities != null
@@ -614,6 +618,7 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
       displayName: discovered?.name,
       contextWindowTokens: contextWindow,
       maxOutputTokens: defaultOutput,
+      outputTokenLimit: discoveredMax,
       supportsImages: supportsImages,
     );
     setState(() => _models[model.profileId] = model);

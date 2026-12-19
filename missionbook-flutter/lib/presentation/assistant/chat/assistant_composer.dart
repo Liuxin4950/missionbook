@@ -552,14 +552,31 @@ extension _AssistantComposer on _AssistantPageState {
         final target = controller.draftKey;
         _refresh(() => _picking = true);
         try {
-          final info = await Navigator.of(context).push<Map<String, Object?>>(
-            MaterialPageRoute(
+          final result = await Navigator.of(context).push<Object?>(
+            MaterialPageRoute<Object?>(
               builder: (_) => PlanningLibraryPage(library: controller.library!),
             ),
           );
-          if (info == null) return;
-          controller.addAttachments([libraryReference(info)], target: target);
-          if (mounted) _showNotice('已添加资料引用');
+          final selected = switch (result) {
+            final Map<String, Object?> one => [one],
+            final List<Map<String, Object?>> many => many,
+            final List<Object?> raw => [
+              for (final item in raw)
+                if (item is Map) item.cast<String, Object?>(),
+            ],
+            _ => const <Map<String, Object?>>[],
+          };
+          if (selected.isEmpty) return;
+          controller.addAttachments([
+            for (final info in selected) libraryReference(info),
+          ], target: target);
+          if (mounted) {
+            _showNotice(
+              selected.length == 1
+                  ? '已添加资料引用'
+                  : '已添加 ${selected.length} 个资料引用',
+            );
+          }
         } catch (e) {
           if (mounted) {
             _showNotice(userErrorMessage(e, fallback: '资料导入失败，请检查文件'));

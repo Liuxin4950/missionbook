@@ -47,8 +47,14 @@ String? _planningWriteScope(ToolCallBlock call) {
   final resolved = tryResolveToolCall(call.name, call.input);
   final name = resolved?.legacyName ?? call.name;
   final input = resolved?.input ?? call.input;
-  if (name != 'executeMission' || input['missionId'] is! String) return null;
-  return 'executeMission:${input['missionId']}';
+  if (name == 'executeMission' && input['missionId'] is String) {
+    return 'executeMission:${input['missionId']}';
+  }
+  if ((name == 'appendPlanningFile' || name == 'replacePlanningFile') &&
+      input['fileId'] is String) {
+    return 'libraryWrite:${input['fileId']}';
+  }
+  return null;
 }
 
 bool _planningWriteCommitted(ToolResultMessage result) {

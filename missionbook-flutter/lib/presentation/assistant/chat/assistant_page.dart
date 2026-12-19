@@ -1,5 +1,6 @@
 import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'development_review.dart';
 
 import 'package:flutter/foundation.dart';
@@ -121,6 +122,7 @@ class _AssistantPageState extends State<AssistantPage> {
   String _voiceSuffix = '';
   TextEditingValue? _voiceDraftBefore;
   String? _voiceInputError;
+  String? _selectedConversationText;
   ValueChanged<bool>? _conversationVisibilityCallback;
   void _controllerChanged() {
     if (_developmentModeSelected) {
@@ -952,8 +954,12 @@ class _AssistantPageState extends State<AssistantPage> {
     );
   }
 
-  Widget _buildCompactModeMenu() => PopupMenuButton<bool>(
-    key: const Key('assistant-mode-switch-compact'),
+  Widget _buildCompactModeMenu({
+    Key? key,
+    ButtonStyle? style,
+    double? iconSize,
+  }) => PopupMenuButton<bool>(
+    key: key ?? const Key('assistant-mode-switch-compact'),
     tooltip: _developmentModeSelected ? '当前模式：开发' : '当前模式：规划',
     onSelected: _selectMode,
     itemBuilder: (context) => [
@@ -980,11 +986,14 @@ class _AssistantPageState extends State<AssistantPage> {
         ),
       ),
     ],
-    style: IconButton.styleFrom(
-      minimumSize: const Size.square(AppMetrics.touchTargetMin),
-    ),
+    style:
+        style ??
+        IconButton.styleFrom(
+          minimumSize: const Size.square(AppMetrics.touchTargetMin),
+        ),
     icon: Icon(
       _developmentModeSelected ? Icons.code_rounded : Icons.route_outlined,
+      size: iconSize,
     ),
   );
 
@@ -1035,19 +1044,24 @@ class _AssistantPageState extends State<AssistantPage> {
     );
   }
 
-  void _referenceLibraryFileFromSpace(Map<String, Object?> file) {
+  void _referenceLibraryFileFromSpace(Map<String, Object?> file) =>
+      _referenceLibraryFilesFromSpace([file]);
+
+  void _referenceLibraryFilesFromSpace(List<Map<String, Object?>> files) {
+    if (files.isEmpty) return;
     final controller = widget.controller;
     if (_developmentModeSelected) {
       _selectMode(false);
     }
     setState(() => _librarySpaceSelected = false);
     controller.addAttachments([
-      libraryReference(file),
+      for (final file in files) libraryReference(file),
     ], target: controller.draftKey);
     _inputFocus.requestFocus();
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('已引用到对话：${file['name']}')));
+    final label = files.length == 1
+        ? '已引用到对话：${files.first['name']}'
+        : '已引用 ${files.length} 个文件到对话';
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(label)));
   }
 
   void _selectMode(bool selected) {
@@ -1277,14 +1291,19 @@ class _AssistantPageState extends State<AssistantPage> {
                 ),
               ),
               const Divider(height: AppMetrics.spaceLg),
-              Icon(
-                _developmentModeSelected
-                    ? Icons.code_rounded
-                    : Icons.route_outlined,
-                size: AppMetrics.iconMd,
-                color: _librarySpaceSelected
-                    ? appColors.textSecondary
-                    : appColors.primary,
+              _buildCompactModeMenu(
+                key: const Key('assistant-sidebar-collapsed-mode'),
+                iconSize: AppMetrics.iconMd,
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(36),
+                  padding: EdgeInsets.zero,
+                  backgroundColor: _librarySpaceSelected
+                      ? null
+                      : appColors.primarySoft,
+                  foregroundColor: _librarySpaceSelected
+                      ? appColors.textSecondary
+                      : appColors.primary,
+                ),
               ),
               if (widget.controller.library != null) ...[
                 const SizedBox(height: AppMetrics.spaceXs),
@@ -1397,6 +1416,16 @@ class _AssistantPageState extends State<AssistantPage> {
     onShowActions: last && !widget.controller.isBusy
         ? () => _showMessageActions(message)
         : null,
+    onDownloadText: last
+        ? (value) => unawaited(_downloadTextAsFile(value, extension: 'txt'))
+        : null,
+    onLinkTap: widget.controller.library != null ? _handleChatLink : null,
+    onOpenLibraryFile: widget.controller.library != null
+        ? _openLibraryFile
+        : null,
+    onExportLibraryFile: widget.controller.library != null
+        ? _exportLibraryFile
+        : null,
   );
 
   String? get _latestAssistantId => widget.controller.transcript.reversed
@@ -1426,6 +1455,18 @@ class _AssistantPageState extends State<AssistantPage> {
                 leading: const Icon(Icons.copy_rounded),
                 title: const Text('复制内容'),
                 onTap: () => Navigator.of(context).pop('copy'),
+              ),
+              ListTile(
+                key: const Key('assistant-download-txt'),
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('下载为文本 (.txt)'),
+                onTap: () => Navigator.of(context).pop('download_txt'),
+              ),
+              ListTile(
+                key: const Key('assistant-download-md'),
+                leading: const Icon(Icons.article_outlined),
+                title: const Text('下载为 Markdown (.md)'),
+                onTap: () => Navigator.of(context).pop('download_md'),
               ),
               if (isUser)
                 ListTile(
@@ -1460,6 +1501,19 @@ class _AssistantPageState extends State<AssistantPage> {
       await _copyMessageText(message);
       return;
     }
+    if (choice == 'download_txt' || choice == 'download_md') {
+      final text = message.content
+          .whereType<TextBlock>()
+          .where((block) => AssistantAttachment.textFile(block) == null)
+          .map((block) => block.text)
+          .join('\n')
+          .trim();
+      await _downloadTextAsFile(
+        text,
+        extension: choice == 'download_md' ? 'md' : 'txt',
+      );
+      return;
+    }
     if (choice == 'edit' && message is UserMessage) {
       await _editUserMessage(message);
     } else if (choice == 'regenerate') {
@@ -1470,6 +1524,115 @@ class _AssistantPageState extends State<AssistantPage> {
         return null;
       });
     }
+  }
+
+  Future<void> _downloadTextAsFile(
+    String text, {
+    required String extension,
+  }) async {
+    final content = text.trim();
+    if (content.isEmpty) return;
+    final ports = PlatformPortsScope.maybeOf(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (ports == null) {
+      messenger?.showSnackBar(const SnackBar(content: Text('当前环境不支持导出文件')));
+      return;
+    }
+    final firstLine = content
+        .split('\n')
+        .map((line) => line.replaceFirst(RegExp(r'^#+\s*'), '').trim())
+        .firstWhere((line) => line.isNotEmpty, orElse: () => '书祺回复');
+    final safeBase = firstLine
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+        .trim();
+    final shortBase = safeBase.runes.length > 36
+        ? String.fromCharCodes(safeBase.runes.take(36))
+        : safeBase;
+    final fileName = '${shortBase.isEmpty ? '书祺回复' : shortBase}.$extension';
+    try {
+      final saved = await ports.fileExport.saveText(fileName, content);
+      if (saved != null && messenger != null) {
+        messenger.showSnackBar(SnackBar(content: Text(saved)));
+      }
+    } catch (error) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text(userErrorMessage(error, fallback: '导出失败，请重试'))),
+      );
+    }
+  }
+
+  Future<bool> _handleChatLink(String href) async {
+    final trimmed = href.trim();
+    if (trimmed.isEmpty) return false;
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      return false;
+    }
+    final library = widget.controller.library;
+    if (library == null) return false;
+    var decoded = trimmed;
+    try {
+      decoded = Uri.decodeFull(trimmed);
+    } catch (_) {}
+    var candidate = decoded;
+    for (final prefix in ['library://', 'sandbox://', 'sandbox:/', 'file:///']) {
+      if (candidate.toLowerCase().startsWith(prefix)) {
+        candidate = candidate.substring(prefix.length);
+        break;
+      }
+    }
+    candidate = candidate.split('?').first.split('#').first.trim();
+    if (candidate.isEmpty) return false;
+    final basename = candidate.split(RegExp(r'[/\\]')).last.trim();
+    try {
+      final info = await library.describe(candidate);
+      final fileId = info['fileId'];
+      final name = info['name'];
+      if (fileId is String && fileId.isNotEmpty && mounted) {
+        _openLibraryFile(fileId, name is String && name.isNotEmpty ? name : fileId);
+        return true;
+      }
+    } catch (_) {}
+    if (basename.isNotEmpty) {
+      try {
+        final page = await library.list(0, query: basename);
+        final files = (page['files'] as List? ?? const []).whereType<Map<Object?, Object?>>();
+        for (final file in files) {
+          final fileId = file['fileId'];
+          final name = file['name'];
+          if (fileId is String &&
+              name is String &&
+              (fileId == candidate ||
+                  name.toLowerCase() == basename.toLowerCase())) {
+            if (mounted) _openLibraryFile(fileId, name);
+            return true;
+          }
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  void _openLibraryFile(String fileId, String name) {
+    final library = widget.controller.library;
+    if (library == null) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PlanningLibraryReaderPage(
+            library: library,
+            id: fileId,
+            title: name,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _exportLibraryFile(String fileId) {
+    final library = widget.controller.library;
+    if (library == null) return;
+    unawaited(exportLibraryFileWithFeedback(context, library, fileId));
   }
 
   Future<void> _copyMessageText(AgentMessage message) async {
@@ -1600,6 +1763,12 @@ class _AssistantPageState extends State<AssistantPage> {
               onShowActions: controller.isBusy
                   ? null
                   : () => _showMessageActions(prompt),
+              onOpenLibraryFile: controller.library != null
+                  ? _openLibraryFile
+                  : null,
+              onExportLibraryFile: controller.library != null
+                  ? _exportLibraryFile
+                  : null,
             ),
           ),
         );
@@ -1623,6 +1792,12 @@ class _AssistantPageState extends State<AssistantPage> {
             tightJoin: (child) => child is _MessageBubble && !child.firstSlice,
             focusOperationCallId: widget.initialOperationCallId,
             onOpenReference: _openReference,
+            onOpenLibraryFile: controller.library != null
+                ? _openLibraryFile
+                : null,
+            onExportLibraryFile: controller.library != null
+                ? _exportLibraryFile
+                : null,
             replyBuilder: _replyBubble,
           );
       entries.add(
@@ -1646,15 +1821,30 @@ class _AssistantPageState extends State<AssistantPage> {
         child: Stack(
           children: [
             SelectionArea(
-              contextMenuBuilder: (context, state) =>
-                  AdaptiveTextSelectionToolbar.buttonItems(
-                    anchors: state.contextMenuAnchors,
-                    buttonItems: state.contextMenuButtonItems
-                        .where(
-                          (item) => item.type == ContextMenuButtonType.copy,
-                        )
-                        .toList(),
-                  ),
+              onSelectionChanged: (content) {
+                _selectedConversationText = content?.plainText;
+              },
+              contextMenuBuilder: (context, state) {
+                final items = state.contextMenuButtonItems
+                    .where((item) => item.type == ContextMenuButtonType.copy)
+                    .toList();
+                final selected = _selectedConversationText?.trim() ?? '';
+                if (selected.isNotEmpty) {
+                  items.add(
+                    ContextMenuButtonItem(
+                      label: '下载',
+                      onPressed: () {
+                        ContextMenuController.removeAny();
+                        unawaited(_downloadTextAsFile(selected, extension: 'txt'));
+                      },
+                    ),
+                  );
+                }
+                return AdaptiveTextSelectionToolbar.buttonItems(
+                  anchors: state.contextMenuAnchors,
+                  buttonItems: items,
+                );
+              },
               child: ListView.separated(
                 key: const Key('assistant-conversation-list'),
                 controller: _scroll,

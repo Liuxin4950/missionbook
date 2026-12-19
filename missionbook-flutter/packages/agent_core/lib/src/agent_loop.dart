@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'agent_event.dart';
 import 'agent_result.dart';
@@ -130,7 +131,26 @@ final class AgentLoop {
       ToolCallBlock call,
       ToolOutput output,
     ) async {
-      output = output.bounded();
+      final requestedMax = _tools[call.name]?.maxOutputBytes;
+      var toolMaxBytes = requestedMax ?? ToolOutput.maxTextBytes;
+      if (requestedMax != null && compactor != null) {
+        final inputLimit = compactor!.inputLimitFor(
+          ModelRequest(
+            systemPrompt: _requestSystemPrompt,
+            messages: const [],
+            tools: _definitions,
+            maxOutputTokens: maxOutputTokens,
+            reasoningEffort: reasoningEffort,
+            jsonOutput: jsonOutput,
+          ),
+        );
+        final windowCap = math.max(
+          ToolOutput.maxTextBytes,
+          (inputLimit * 0.45).floor() * 2,
+        );
+        toolMaxBytes = math.min(requestedMax, windowCap);
+      }
+      output = output.bounded(maxBytes: toolMaxBytes);
       final result = ToolResultMessage(
         toolCallId: call.id,
         toolName: call.name,
@@ -172,11 +192,13 @@ final class AgentLoop {
       return result;
     }
 
+    List<AgentMessage> requestContext() => _foldHistoricalWritePayloads(context);
+
     Future<bool> compact(CompactionTrigger trigger) async {
       final next = await compactor?.prepare(
         ModelRequest(
           systemPrompt: _requestSystemPrompt,
-          messages: context,
+          messages: requestContext(),
           tools: _definitions,
           maxOutputTokens: maxOutputTokens,
           reasoningEffort: reasoningEffort,
@@ -249,7 +271,7 @@ final class AgentLoop {
             response = await _requests.run(
               ModelRequest(
                 systemPrompt: _requestSystemPrompt,
-                messages: context,
+                messages: requestContext(),
                 tools: _definitions,
                 maxOutputTokens: maxOutputTokens,
                 reasoningEffort: reasoningEffort,
@@ -268,7 +290,7 @@ final class AgentLoop {
             response = await _requests.run(
               ModelRequest(
                 systemPrompt: _requestSystemPrompt,
-                messages: context,
+                messages: requestContext(),
                 tools: _definitions,
                 maxOutputTokens: maxOutputTokens,
                 reasoningEffort: reasoningEffort,
@@ -637,4 +659,83 @@ final class _ToolOutcomeUnknown implements Exception {
   const _ToolOutcomeUnknown(this.call, this.failure);
   final ToolCallBlock call;
   final AgentFailure failure;
+}
+
+const _foldableWriteTools = <String>{
+  'library',
+  'createPlanningFile',
+  'appendPlanningFile',
+  'replacePlanningFile',
+};
+const _foldPayloadMinChars = 2000;
+const _foldExcerptChars = 120;
+
+/// 生成轻量化上下文视图：仅折叠早于最近 2 条助手消息、且已成功落盘的大段正文写入参数。
+/// 不修改持久化 transcript / context 原对象，保证审计与回放完整。
+List<AgentMessage> _foldHistoricalWritePayloads(List<AgentMessage> messages) {
+  final assistantIndices = <int>[];
+  for (var i = 0; i < messages.length; i++) {
+    if (messages[i] is AssistantMessage) assistantIndices.add(i);
+  }
+  if (assistantIndices.length <= 2) return messages;
+  final keepFrom = assistantIndices[assistantIndices.length - 2];
+
+  final succeededCalls = <String>{};
+  for (final message in messages) {
+    if (message is ToolResultMessage && !message.isError) {
+      succeededCalls.add(message.toolCallId);
+    }
+  }
+  if (succeededCalls.isEmpty) return messages;
+
+  var changed = false;
+  final result = List<AgentMessage>.of(messages);
+  for (var i = 0; i < keepFrom; i++) {
+    final message = messages[i];
+    if (message is! AssistantMessage) continue;
+    var messageChanged = false;
+    final blocks = <ContentBlock>[];
+    for (final block in message.content) {
+      if (block is ToolCallBlock &&
+          _foldableWriteTools.contains(block.name) &&
+          succeededCalls.contains(block.id)) {
+        final content = block.input['content'];
+        if (content is String && content.length > _foldPayloadMinChars) {
+          final lines = content.split('\n').length;
+          final runes = content.runes.toList(growable: false);
+          final head = String.fromCharCodes(runes.take(_foldExcerptChars));
+          final tail = runes.length > _foldExcerptChars * 2
+              ? String.fromCharCodes(
+                  runes.sublist(runes.length - _foldExcerptChars),
+                )
+              : '';
+          final folded =
+              '[已落盘正文已折叠以节省上下文：共 ${runes.length} 字、$lines 行。'
+              '开头：$head'
+              '${tail.isEmpty ? '' : '\n…\n结尾：$tail'}'
+              '\n如需回看全文请用 library(method="get", scope="read") 读取]';
+          blocks.add(
+            ToolCallBlock(
+              id: block.id,
+              name: block.name,
+              input: {...block.input, 'content': folded},
+            ),
+          );
+          messageChanged = true;
+          continue;
+        }
+      }
+      blocks.add(block);
+    }
+    if (messageChanged) {
+      changed = true;
+      result[i] = AssistantMessage(
+        id: message.id,
+        content: blocks,
+        provider: message.provider,
+        model: message.model,
+      );
+    }
+  }
+  return changed ? result : messages;
 }

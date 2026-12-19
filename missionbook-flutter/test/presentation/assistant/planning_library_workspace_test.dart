@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/planning_library.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/planning_library_page.dart';
+import 'package:mission_book/presentation/assistant/chat/planning_library_preview.dart';
+import 'package:mission_book/presentation/assistant/shared/assistant_markdown.dart';
 
 class _FakeWorkspaceLibrary implements PlanningLibrary {
   final files = <Map<String, Object?>>[
@@ -65,11 +67,12 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
     if (file['kind'] != 'text') return {...file};
     return {
       ...file,
-      'parts': 3,
       'characters': 12000,
       'lines': 300,
+      'extension': 'py',
+      'writable': true,
       'outline': [
-        {'title': '第一章 雨夜', 'offset': 1, 'line': 40, 'depth': 0},
+        {'title': 'def run_sync', 'line': 40, 'depth': 0},
       ],
     };
   }
@@ -79,6 +82,11 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
     String id,
     int offset,
     String? query, {
+    int? startLine,
+    int? endLine,
+    int? startChar,
+    int? maxChars,
+    int? limit,
     CancellationToken? token,
   }) async {
     final file = files.firstWhere((f) => f['fileId'] == id);
@@ -91,20 +99,34 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
       };
     }
     if (query != null && query.trim().isNotEmpty) {
+      if (offset == 0) {
+        return {
+          'fileId': id,
+          'found': true,
+          'matchMode': 'partial',
+          'totalMatches': 2,
+          'offset': 0,
+          'hasMore': true,
+          'nextOffset': 1,
+          'matches': [
+            {
+              'line': 40,
+              'excerpt': '大小姐在雨夜出现，玉藻好美站在门口。',
+              'matchedTerms': ['大小姐', '玉藻好美'],
+              'occurrences': 2,
+            },
+          ],
+        };
+      }
       return {
         'fileId': id,
         'found': true,
+        'matchMode': 'partial',
         'totalMatches': 2,
+        'offset': offset,
+        'hasMore': false,
         'matches': [
           {
-            'offset': 1,
-            'line': 40,
-            'excerpt': '大小姐在雨夜出现，玉藻好美站在门口。',
-            'matchedTerms': ['大小姐'],
-            'occurrences': 1,
-          },
-          {
-            'offset': 2,
             'line': 220,
             'excerpt': '玉藻好美的身影消失在走廊尽头。',
             'matchedTerms': ['玉藻好美'],
@@ -113,17 +135,44 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
         ],
       };
     }
+    final sLine = startLine ?? 1;
+    if (sLine == 1) {
+      return {
+        'fileId': id,
+        'text': 'def main():\n    pass',
+        'startLine': 1,
+        'endLine': 150,
+        'totalLines': 300,
+        'hasMore': true,
+        'nextStartLine': 151,
+      };
+    }
+    if (sLine == 40) {
+      return {
+        'fileId': id,
+        'text': 'def run_sync():\n    print("大小姐在雨夜出现")',
+        'startLine': 40,
+        'endLine': 80,
+        'totalLines': 300,
+        'hasMore': false,
+      };
+    }
     return {
       'fileId': id,
-      'offset': offset,
-      'text': offset == 1 ? '第一章 雨夜\n大小姐在雨夜出现。' : '第${offset + 1}段正文',
-      'lineStart': offset * 100 + 1,
-      'lineEnd': offset * 100 + 50,
-      'parts': 3,
-      'characters': 12000,
-      'lines': 300,
-      if (offset + 1 < 3) 'nextOffset': offset + 1,
+      'text': 'def tail():\n    return True',
+      'startLine': sLine,
+      'endLine': 300,
+      'totalLines': 300,
+      'hasMore': false,
     };
+  }
+
+  final exportedIds = <String>[];
+
+  @override
+  Future<String?> exportFile(String id) async {
+    exportedIds.add(id);
+    return '已保存到 /tmp/$id';
   }
 
   @override
@@ -157,6 +206,7 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
   Future<Map<String, Object?>> saveTextFile(
     String name,
     String content, {
+    bool overwrite = false,
     Map<String, Object?>? provenance,
   }) async {
     savedNotes.add((name: name, content: content));
@@ -213,6 +263,11 @@ void main() {
     expect(find.text('main.py'), findsOneWidget);
     expect(find.text('wireframe.png'), findsOneWidget);
     expect(find.text('backup.zip'), findsOneWidget);
+    // 列表页不再展示误导性的全局 OCR 状态横幅。
+    expect(find.textContaining('测试 OCR'), findsNothing);
+    expect(find.textContaining('离线可用'), findsNothing);
+    // 代码文件显示“代码”与扩展名无关的分页提示被彻底移除。
+    expect(find.textContaining('第 1 段'), findsNothing);
 
     await tester.tap(find.byKey(const Key('library-filter-document')));
     await tester.pumpAndSettle();
@@ -238,6 +293,11 @@ void main() {
     await tester.tap(find.byKey(const Key('library-filter-other')));
     await tester.pumpAndSettle();
     expect(find.text('backup.zip'), findsOneWidget);
+    // 列表页不再展示误导性的全局 OCR 状态横幅。
+    expect(find.textContaining('测试 OCR'), findsNothing);
+    expect(find.textContaining('离线可用'), findsNothing);
+    // 代码文件显示“代码”与扩展名无关的分页提示被彻底移除。
+    expect(find.textContaining('第 1 段'), findsNothing);
     expect(find.text('wireframe.png'), findsNothing);
 
     await tester.tap(find.byTooltip('引用到对话'));
@@ -273,8 +333,13 @@ void main() {
     expect(find.text('meeting-notes.md'), findsOneWidget);
   });
 
-  testWidgets('文本资料阅读器展示分段统计、目录和多命中检索结果', (tester) async {
+  testWidgets('代码文件连续阅读器展示符号大纲、继续加载、导出和多命中搜索翻页', (tester) async {
     final library = _FakeWorkspaceLibrary();
+    library.files[2] = {
+      ...library.files[2],
+      'extension': 'py',
+      'lines': 300,
+    };
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
@@ -285,24 +350,36 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.textContaining('代码 · 512 B · 300 行'), findsOneWidget);
+    expect(find.textContaining('第 1 段'), findsNothing);
+
+    // 列表项右侧下载按钮直接导出。
+    await tester.tap(find.byKey(const Key('library-export-f-text')));
+    await tester.pumpAndSettle();
+    expect(library.exportedIds, ['f-text']);
+
     await tester.tap(find.text('main.py'));
     await tester.pumpAndSettle();
 
     expect(library.ensureIndexRequests.first, isTrue);
-    expect(find.textContaining('共 3 段'), findsOneWidget);
-    expect(find.textContaining('300 行'), findsOneWidget);
-    expect(find.text('目录'), findsOneWidget);
-    expect(find.textContaining('第 1 段 / 3'), findsOneWidget);
+    expect(find.textContaining('共 300 行 · 1.2 万字'), findsOneWidget);
+    expect(find.text('符号大纲'), findsOneWidget);
+    expect(find.textContaining('第 1 段 / 3'), findsNothing);
 
-    // 打开目录跳转到对应段。
-    await tester.tap(find.text('目录'));
+    // 连续加载后续内容拼接显示。
+    await tester.tap(find.byKey(const Key('library-text-load-more')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('第一章 雨夜'));
+    expect(find.textContaining('def main():'), findsOneWidget);
+    expect(find.textContaining('def tail():'), findsOneWidget);
+
+    // 打开符号大纲跳转到对应行。
+    await tester.tap(find.text('符号大纲'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('def run_sync'));
     await tester.pumpAndSettle();
     expect(find.textContaining('大小姐在雨夜出现'), findsOneWidget);
-    expect(library.marked, contains(1));
 
-    // 检索返回多条命中，点击命中进入对应段。
+    // 检索支持“加载更多匹配”并点击跳转。
     await tester.enterText(
       find.widgetWithText(TextField, '查找正文（空格分隔多个关键词）'),
       '大小姐 玉藻好美',
@@ -311,12 +388,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('找到 2 处匹配'), findsOneWidget);
     expect(find.byKey(const Key('library-search-match-0')), findsOneWidget);
+    expect(find.byKey(const Key('library-search-load-more')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('library-search-load-more')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('library-search-match-1')), findsOneWidget);
+    expect(find.byKey(const Key('library-search-load-more')), findsNothing);
 
     await tester.tap(find.byKey(const Key('library-search-match-0')));
     await tester.pumpAndSettle();
     expect(find.textContaining('大小姐在雨夜出现'), findsOneWidget);
-    expect(library.marked.last, 1);
   });
 
   testWidgets('打开二进制资料展示降级说明且不写阅读位置', (tester) async {
@@ -336,5 +417,150 @@ void main() {
     expect(find.textContaining('原件已安全保存在个人资料库工作空间'), findsOneWidget);
     expect(library.marked, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('宽屏下双栏展示工作空间列表，阅读器左侧常驻展开符号大纲', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final library = _FakeWorkspaceLibrary();
+    library.files[2] = {
+      ...library.files[2],
+      'extension': 'py',
+      'lines': 300,
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: PlanningLibraryWorkspace(library: library, embedded: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('architecture.pdf'), findsOneWidget);
+    expect(find.text('main.py'), findsOneWidget);
+    expect(find.text('backup.zip'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('main.py'));
+    await tester.pumpAndSettle();
+
+    // 宽屏阅读器左侧边栏常驻并直接展开符号大纲，无需点击展开即可点击跳转。
+    expect(find.byKey(const Key('library-reader-sidebar')), findsOneWidget);
+    expect(find.text('符号大纲'), findsOneWidget);
+    expect(find.text('def run_sync'), findsOneWidget);
+
+    await tester.tap(find.text('def run_sync'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('大小姐在雨夜出现'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('formatJsonPreview 支持标准 JSON、含分隔符的分段 JSON 与非法文本降级', () {
+    final standard = formatJsonPreview('{"a":1,"b":[2,3]}');
+    expect(standard.formatted, isTrue);
+    expect(standard.segmented, isFalse);
+    expect(standard.text, contains('\n  "a": 1,'));
+
+    final segmented = formatJsonPreview(
+      '{"capturedAt":"2026-10-29"}\n=====SPLIT=====\n{"tt":{"list":[{"id":"1"}]}}',
+    );
+    expect(segmented.formatted, isTrue);
+    expect(segmented.segmented, isTrue);
+    expect(segmented.text, contains('=====SPLIT====='));
+    expect(segmented.text, contains('\n  "tt": {'));
+
+    final invalid = formatJsonPreview('plain text not json');
+    expect(invalid.formatted, isFalse);
+    expect(invalid.error, isNotNull);
+  });
+
+  testWidgets('Markdown 默认渲染预览并支持切换源码，JSON 默认格式化并支持切换原文', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                LibraryTextPreviewCard(
+                  text: '# 标题一\n\n- 列表项 A',
+                  title: '大纲.md',
+                  extension: 'md',
+                  isCode: false,
+                ),
+                LibraryTextPreviewCard(
+                  text: '{"k":1,"nested":{"ok":true}}',
+                  title: 'raw_dump.json',
+                  extension: 'json',
+                  isCode: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Markdown 默认处于预览模式，使用 AssistantMarkdown 渲染。
+    expect(find.byType(AssistantMarkdown), findsOneWidget);
+    await tester.tap(find.byKey(const Key('library-md-source-tab')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AssistantMarkdown), findsNothing);
+    expect(find.textContaining('# 标题一'), findsOneWidget);
+
+    // JSON 默认已格式化并显示“已格式化”状态，点击“原文”可切回单行。
+    expect(find.textContaining('已格式化'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('library-json-raw-tab')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已格式化'), findsNothing);
+    expect(find.textContaining('{"k":1,"nested":{"ok":true}}'), findsOneWidget);
+  });
+
+  testWidgets('长按资料卡片进入多选模式并批量引用多个文件到对话', (tester) async {
+    final library = _FakeWorkspaceLibrary();
+    List<Map<String, Object?>>? referenced;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: PlanningLibraryWorkspace(
+            library: library,
+            embedded: true,
+            onReferenceFiles: (files) => referenced = files,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 长按第一个文件进入多选模式并自动选中。
+    await tester.longPress(find.text('architecture.pdf'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('library-batch-bar')), findsOneWidget);
+    expect(find.text('已选 1 个文件'), findsOneWidget);
+
+    // 点选第二个文件累加选中。
+    await tester.tap(find.text('main.py'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 个文件'), findsOneWidget);
+
+    // 点击批量引用回调。
+    await tester.tap(find.byKey(const Key('library-batch-reference')));
+    await tester.pumpAndSettle();
+    expect(referenced, isNotNull);
+    expect(referenced!.map((f) => f['name']).toList(), [
+      'architecture.pdf',
+      'main.py',
+    ]);
+    // 完成后自动退出多选模式。
+    expect(find.byKey(const Key('library-batch-bar')), findsNothing);
   });
 }

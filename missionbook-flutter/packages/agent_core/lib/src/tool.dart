@@ -53,9 +53,9 @@ final class ToolOutput {
   const ToolOutput._bounded(this.text, this.isError, this.errorCode);
 
   /// 对超长结果提供 UTF-8 有界预览，保留执行状态和可重新读取的业务编号。
-  ToolOutput bounded() {
+  ToolOutput bounded({int maxBytes = maxTextBytes}) {
     final bytes = utf8.encode(text);
-    if (bytes.length <= maxTextBytes) return this;
+    if (bytes.length <= maxBytes) return this;
     final envelope = <String, Object?>{
       'ok': !isError,
       'truncated': true,
@@ -96,11 +96,11 @@ final class ToolOutput {
     }
 
     var low = 0;
-    var high = maxTextBytes;
+    var high = maxBytes;
     while (low < high) {
       final middle = (low + high + 1) ~/ 2;
       envelope['preview'] = prefix(middle);
-      if (utf8.encode(jsonEncode(envelope)).length <= maxTextBytes) {
+      if (utf8.encode(jsonEncode(envelope)).length <= maxBytes) {
         low = middle;
       } else {
         high = middle - 1;
@@ -145,12 +145,14 @@ final class AgentTool {
     required this.execute,
     this.readOnly = false,
     this.readOnlyWhen,
+    this.maxOutputBytes,
   }) : _schema = JsonSchema.create(definition.inputSchema);
 
   final ToolDefinition definition;
   final ToolHandler execute; // 接入 App 时在这里调用已有 Service。
   final bool readOnly; // 只读工具的执行异常可安全回传；写工具的未知结果仍要核对。
   final bool Function(Map<String, Object?> input)? readOnlyWhen;
+  final int? maxOutputBytes; // 单次工具输出上限；null 时沿用 ToolOutput.maxTextBytes。
   final JsonSchema _schema;
 
   /// 按本次调用参数动态判断只读性，未提供 `readOnlyWhen` 时回退静态 `readOnly`。

@@ -2,6 +2,7 @@ import 'package:mission_book/application/platform/platform_ports.dart';
 import 'package:mission_book/data/assistant/assistant_attachment_picker.dart';
 import 'package:mission_book/data/backup/backup_file_picker.dart';
 import 'package:mission_book/data/platform/desktop_input_channel.dart';
+import 'package:mission_book/data/platform/file_export.dart';
 import 'package:mission_book/data/platform/file_picker.dart';
 import 'package:mission_book/data/settings/today_widget_appearance.dart';
 import 'package:mission_book/data/settings/usage_widget_appearance.dart';
@@ -17,4 +18,5 @@ PlatformPorts buildTestPlatformPorts() => PlatformPorts(
   usageWidgetAppearance: const PlatformUsageWidgetAppearanceStore(),
   desktopInput: DesktopInputChannel(),
   fileSources: createPlatformFileSourcePort(),
+  fileExport: createPlatformFileExportPort(),
 );

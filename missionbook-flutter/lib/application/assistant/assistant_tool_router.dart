@@ -32,6 +32,8 @@ const legacyWriteTools = <String>{
   'updateAssistantPersona',
   'rollbackAssistantPersona',
   'createPlanningFile',
+  'appendPlanningFile',
+  'replacePlanningFile',
   'deletePlanningFile',
   'markPlanningFile',
   'inspectPlanningPage',
@@ -912,7 +914,19 @@ ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
   switch (method) {
     case 'get':
       if (scope == 'read') {
-        final input = _pick(raw, {'fileId': fileId}, keys: ['offset', 'query']);
+        final input = _pick(
+          raw,
+          {'fileId': fileId},
+          keys: [
+            'offset',
+            'query',
+            'startLine',
+            'endLine',
+            'startChar',
+            'maxChars',
+            'limit',
+          ],
+        );
         _require(input, ['fileId'], 'library(get, read)');
         return ResolvedToolCall(
           legacyName: 'readPlanningFile',
@@ -939,8 +953,14 @@ ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
       );
     case 'post':
       if (scope == 'create') {
-        final input = _pick(raw, {}, keys: ['name', 'content']);
-        _require(input, ['name', 'content'], 'library(post, create)');
+        final input = _pick(raw, {}, keys: ['name', 'content', 'overwrite']);
+        _require(input, ['name'], 'library(post, create)');
+        if (input['content'] == null) {
+          throw const ToolRejected(
+            'invalid_input',
+            'library(post, create) 缺少必填参数：content（可传空字符串先建文件再 append）',
+          );
+        }
         return ResolvedToolCall(
           legacyName: 'createPlanningFile',
           input: input,
@@ -1005,6 +1025,41 @@ ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
         readOnly: true,
       );
     case 'update':
+      if (scope == 'append') {
+        final input = _pick(
+          raw,
+          {'fileId': fileId},
+          keys: ['content', 'ensureNewline'],
+        );
+        _require(input, ['fileId', 'content'], 'library(update, append)');
+        return ResolvedToolCall(
+          legacyName: 'appendPlanningFile',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope == 'replace') {
+        final input = _pick(
+          raw,
+          {'fileId': fileId},
+          keys: ['content', 'oldText', 'newText', 'startLine', 'endLine'],
+        );
+        _require(input, ['fileId'], 'library(update, replace)');
+        final hasExact = input['oldText'] != null && input['newText'] != null;
+        final hasLineRange = input['startLine'] != null;
+        final hasContent = input['content'] != null;
+        if (!hasExact && !hasLineRange && !hasContent) {
+          throw const ToolRejected(
+            'invalid_input',
+            'library(update, replace) 需要提供 content、oldText+newText 或 startLine',
+          );
+        }
+        return ResolvedToolCall(
+          legacyName: 'replacePlanningFile',
+          input: input,
+          readOnly: false,
+        );
+      }
       final input = _pick(raw, {'fileId': fileId}, keys: ['position', 'label']);
       _require(input, ['fileId', 'position'], 'library(update)');
       return ResolvedToolCall(

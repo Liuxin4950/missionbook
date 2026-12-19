@@ -3,7 +3,7 @@ description: "AI-assisted planning, execution, evidence, evaluation, and replann
 publish_to: 'none'
 
 # 应用与 Windows 安装包共用版本，发布时一并递增 build。
-version: 0.2.34+2036
+version: 4.0.0+2037
 
 environment:
   sdk: ^3.11.0
@@ -79,6 +79,7 @@ flutter:
     - assets/skills/memory/
     - assets/skills/tasks/
     - assets/skills/planning/
+    - assets/skills/workspace/
     - assets/branding/mission_book_logo_v4.png
     - assets/branding/shuqi-avatar.png
     - assets/illustrations/journey-garden-v2.png

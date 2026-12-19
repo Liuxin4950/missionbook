@@ -340,7 +340,10 @@ extension AssistantConfiguration on AssistantController {
     }
     final effort = reasoningEffortFor(session.modelProfileId);
     if (session.reasoningEffort != effort) {
-      await session.configureGeneration(thinking: effort);
+      await session.configureGeneration(
+        thinking: effort,
+        clearMaxOutputTokens: true,
+      );
     }
   }
 

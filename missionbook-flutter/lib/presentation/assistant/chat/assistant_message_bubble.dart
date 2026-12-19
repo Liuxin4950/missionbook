@@ -12,6 +12,10 @@ class _MessageBubble extends StatelessWidget {
     this.firstSlice = true,
     this.lastSlice = true,
     this.onShowActions,
+    this.onDownloadText,
+    this.onLinkTap,
+    this.onOpenLibraryFile,
+    this.onExportLibraryFile,
   });
   final AgentMessage message;
 
@@ -24,6 +28,10 @@ class _MessageBubble extends StatelessWidget {
   final bool lastSlice;
 
   final VoidCallback? onShowActions;
+  final ValueChanged<String>? onDownloadText;
+  final Future<bool> Function(String href)? onLinkTap;
+  final void Function(String fileId, String name)? onOpenLibraryFile;
+  final ValueChanged<String>? onExportLibraryFile;
 
   @override
   Widget build(BuildContext context) {
@@ -100,6 +108,7 @@ class _MessageBubble extends StatelessWidget {
                                 text: text,
                                 streaming: streaming,
                                 slice: markdownSlice,
+                                onLinkTap: onLinkTap,
                               )
                             else
                               SelectableText(
@@ -113,40 +122,50 @@ class _MessageBubble extends StatelessWidget {
                           for (final block in content)
                             if (AssistantAttachment.textFile(block)
                                 case final file?)
-                              AppExpansionTile(
-                                insetHeader: false,
-                                headerVerticalPadding: AppMetrics.spaceXs,
-                                childrenPadding: EdgeInsets.zero,
-                                iconColor: isUser
-                                    ? colors.onPrimaryContainer
-                                    : colors.onSurface,
-                                title: Text(
-                                  file.name,
-                                  style: Theme.of(context).textTheme.titleSmall
-                                      ?.copyWith(
-                                        color: isUser
-                                            ? colors.onPrimaryContainer
-                                            : colors.onSurface,
-                                      ),
-                                ),
-                                leading: Icon(
-                                  Icons.description_outlined,
-                                  color: isUser
+                              if (_parseLibraryRef(file.text) case final libRef?)
+                                _LibraryReferenceBubbleCard(
+                                  info: libRef,
+                                  isUser: isUser,
+                                  onOpen: onOpenLibraryFile,
+                                  onExport: onExportLibraryFile,
+                                )
+                              else
+                                AppExpansionTile(
+                                  insetHeader: false,
+                                  headerVerticalPadding: AppMetrics.spaceXs,
+                                  childrenPadding: EdgeInsets.zero,
+                                  iconColor: isUser
                                       ? colors.onPrimaryContainer
-                                      : colors.primary,
-                                ),
-                                children: [
-                                  SelectableText(
-                                    file.text,
-                                    style: Theme.of(context).textTheme.bodyLarge
+                                      : colors.onSurface,
+                                  title: Text(
+                                    file.name,
+                                    style: Theme.of(context).textTheme.titleSmall
                                         ?.copyWith(
                                           color: isUser
                                               ? colors.onPrimaryContainer
                                               : colors.onSurface,
                                         ),
                                   ),
-                                ],
-                              ),
+                                  leading: Icon(
+                                    Icons.description_outlined,
+                                    color: isUser
+                                        ? colors.onPrimaryContainer
+                                        : colors.primary,
+                                  ),
+                                  children: [
+                                    SelectableText(
+                                      file.text,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyLarge
+                                          ?.copyWith(
+                                            color: isUser
+                                                ? colors.onPrimaryContainer
+                                                : colors.onSurface,
+                                          ),
+                                    ),
+                                  ],
+                                ),
                           for (final block in content.whereType<ImageBlock>())
                             Padding(
                               padding: const EdgeInsets.only(
@@ -186,6 +205,20 @@ class _MessageBubble extends StatelessWidget {
                       ),
                       if (!isUser && text.isNotEmpty)
                         _CopyReplyButton(text: text),
+                      if (!isUser && text.isNotEmpty && onDownloadText != null)
+                        IconButton(
+                          key: const Key('assistant-download-reply'),
+                          tooltip: '下载回复',
+                          constraints: const BoxConstraints.tightFor(
+                            width: AppMetrics.touchTargetMin,
+                            height: AppMetrics.touchTargetMin,
+                          ),
+                          icon: const Icon(
+                            Icons.download_outlined,
+                            size: AppMetrics.iconMd,
+                          ),
+                          onPressed: () => onDownloadText!(text),
+                        ),
                     ],
                   ),
                 ),
@@ -285,6 +318,105 @@ class _CopyReplyButton extends StatelessWidget {
       ).showSnackBar(SnackBar(content: Text(feedback)));
     },
   );
+}
+
+Map<String, Object?>? _parseLibraryRef(String text) {
+  if (!text.startsWith(libraryReferencePrefix)) return null;
+  final marker = text.indexOf('）：');
+  if (marker < 0) return null;
+  try {
+    final decoded = jsonDecode(text.substring(marker + 2).trim());
+    if (decoded is Map && decoded['fileId'] is String) {
+      return decoded.cast<String, Object?>();
+    }
+  } catch (_) {}
+  return null;
+}
+
+class _LibraryReferenceBubbleCard extends StatelessWidget {
+  const _LibraryReferenceBubbleCard({
+    required this.info,
+    required this.isUser,
+    this.onOpen,
+    this.onExport,
+  });
+
+  final Map<String, Object?> info;
+  final bool isUser;
+  final void Function(String fileId, String name)? onOpen;
+  final ValueChanged<String>? onExport;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final fg = isUser ? colors.onPrimaryContainer : colors.onSurface;
+    final fileId = info['fileId'] as String;
+    final name = info['name'] as String? ?? '资料文件';
+    final kind = info['kind'] as String?;
+    final bytes = info['bytes'] as int?;
+    final subtitle = [
+      planningFileKindLabel(kind, extension: _extOf(name)),
+      if (bytes != null) formatPlanningBytes(bytes),
+      if (info['lines'] is int) '${info['lines']} 行',
+      if (info['pages'] is int) '${info['pages']} 页',
+    ].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+        onTap: onOpen != null ? () => onOpen!(fileId, name) : null,
+        onLongPress: onExport != null ? () => onExport!(fileId) : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.description_outlined, color: fg, size: AppMetrics.iconMd),
+            const SizedBox(width: AppMetrics.spaceSm),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: fg,
+                    ),
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: fg.withValues(alpha: 0.78),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (onExport != null)
+              IconButton(
+                tooltip: '下载 / 另存为',
+                icon: Icon(
+                  Icons.download_outlined,
+                  color: fg,
+                  size: AppMetrics.iconSm,
+                ),
+                onPressed: () => onExport!(fileId),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String? _extOf(String name) {
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot == name.length - 1) return null;
+    return name.substring(dot + 1).toLowerCase();
+  }
 }
 
 class _MessageImage extends StatefulWidget {

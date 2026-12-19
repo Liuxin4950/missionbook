@@ -1,9 +1,15 @@
+import 'dart:convert';
+
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
+import '../../../application/assistant/assistant_tool_router.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/colors.dart';
 import '../../../domain/rules/interaction_rules.dart';
+import '../../widgets/app_sheets.dart';
 import '../operations/assistant_operation_card.dart';
 import 'assistant_interaction_card.dart';
 import 'assistant_markdown.dart';
@@ -34,6 +40,8 @@ class AssistantTurnContent extends StatelessWidget {
     this.focusOperationCallId,
     this.replyBuilder,
     this.onOpenOperation,
+    this.onOpenLibraryFile,
+    this.onExportLibraryFile,
     this.splitReplies = false,
     this.tightJoin,
   });
@@ -47,6 +55,8 @@ class AssistantTurnContent extends StatelessWidget {
   final void Function(String, String) onOpenReference;
   final AssistantReplyBuilder? replyBuilder;
   final ValueChanged<String>? onOpenOperation;
+  final void Function(String fileId, String name)? onOpenLibraryFile;
+  final ValueChanged<String>? onExportLibraryFile;
   final bool splitReplies;
   final bool Function(Widget child)? tightJoin;
 
@@ -68,59 +78,320 @@ class AssistantTurnContent extends StatelessWidget {
   List<Widget> buildEntries(BuildContext context, {bool splitReplies = false}) {
     final children = <Widget>[];
     var requestIndex = 0;
+
+    String? pendingKey;
+    final pendingContent = <Widget>[];
+    final pendingCalls = <String>[];
+    var pendingRunning = false;
+    var pendingStreaming = false;
+    var pendingNeedsAttention = false;
+    var pendingWaiting = false;
+
+    void flushPendingProcess() {
+      if (pendingContent.isEmpty && pendingCalls.isEmpty) return;
+      final key = pendingKey ?? '$identity:process';
+      final Widget widget;
+      if (pendingCalls.isEmpty &&
+          pendingContent.length == 1 &&
+          pendingContent.single is AssistantThinking) {
+        widget = Padding(
+          padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+          child: pendingContent.single,
+        );
+      } else {
+        final process = AssistantProcess(
+          key: ValueKey(key),
+          running: pendingRunning,
+          needsAttention: pendingNeedsAttention,
+          initiallyExpanded: pendingCalls.contains(focusOperationCallId),
+          label: pendingWaiting
+              ? '等待确认操作'
+              : pendingNeedsAttention
+              ? '操作需要处理'
+              : pendingStreaming
+              ? '正在思考'
+              : '处理过程',
+          operationCount: pendingCalls.length,
+          children: List<Widget>.of(pendingContent),
+        );
+        widget = splitReplies
+            ? process
+            : Padding(
+                key: ValueKey('$key:wrap'),
+                padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+                child: process,
+              );
+      }
+      children.add(widget);
+      pendingKey = null;
+      pendingContent.clear();
+      pendingCalls.clear();
+      pendingRunning = false;
+      pendingStreaming = false;
+      pendingNeedsAttention = false;
+      pendingWaiting = false;
+    }
+
+    void addNonProcess(Widget widget, {String? wrapKey}) {
+      flushPendingProcess();
+      if (splitReplies) {
+        children.add(widget);
+      } else {
+        children.add(
+          Padding(
+            key: wrapKey == null ? null : ValueKey(wrapKey),
+            padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+            child: widget,
+          ),
+        );
+      }
+    }
+
+    void collectRequest(
+      AssistantMessage message,
+      String key, {
+      bool streaming = false,
+      InterruptedModelAttempt? interrupted,
+    }) {
+      if (streaming && message.content.isEmpty) {
+        pendingKey ??= key;
+        pendingStreaming = true;
+        pendingRunning = true;
+        pendingContent.add(
+          const Padding(
+            padding: EdgeInsets.all(AppMetrics.spaceSm),
+            child: Row(
+              children: [
+                SizedBox.square(
+                  dimension: AppMetrics.iconSm,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: AppMetrics.spaceSm),
+                Text('正在等待模型响应…'),
+              ],
+            ),
+          ),
+        );
+        return;
+      }
+      final sections = assistantTurnSections(message, key);
+      for (final section in sections) {
+        final content = <Widget>[];
+        final calls = <String>[];
+        var needsAttention = false;
+        for (var partIndex = 0; partIndex < section.parts.length; partIndex++) {
+          final block = section.parts[partIndex];
+          final blockKey = '${section.key}:block:$partIndex';
+          if (block is ThinkingBlock && block.text.trim().isNotEmpty) {
+            content.add(
+              AssistantThinking(
+                key: ValueKey(blockKey),
+                text: block.text,
+                streaming: streaming && (activity?.text.isEmpty ?? true),
+              ),
+            );
+          } else if (block is ToolCallBlock) {
+            calls.add(block.id);
+            final operation = controller.operationFor(block.id);
+            if (operation == null) {
+              content.add(
+                Text('${assistantToolLabel(block.name, block.input)} · 状态暂不可用'),
+              );
+              continue;
+            }
+            needsAttention |= const [
+              AssistantOperationStatus.waitingConfirmation,
+              AssistantOperationStatus.failed,
+              AssistantOperationStatus.unknown,
+            ].contains(operation.status);
+            content.add(
+              onOpenOperation == null
+                  ? AssistantOperationCard(
+                      key: ValueKey((controller.currentSessionId, block.id)),
+                      controller: controller,
+                      operation: operation,
+                      initiallyExpanded: block.id == focusOperationCallId,
+                      onOpenReference: onOpenReference,
+                    )
+                  : TextButton.icon(
+                      key: ValueKey(block.id),
+                      onPressed: () => onOpenOperation!(block.id),
+                      icon: Icon(
+                        operation.status == AssistantOperationStatus.succeeded
+                            ? Icons.check_circle_outline
+                            : Icons.receipt_long_outlined,
+                        size: AppMetrics.iconSm,
+                      ),
+                      label: Text(
+                        '${assistantToolLabel(block.name, block.input)} · ${assistantOperationStatusLabel(operation.status, compact: true, errorCode: operation.error)}',
+                      ),
+                    ),
+            );
+          } else if (block is TextBlock) {
+            final displayText = stripInteractionBlocks(
+              block.text,
+              hostAuthored:
+                  message.provider == 'mission_book' &&
+                  message.model == 'proactive',
+            );
+            if (displayText.trim().isEmpty) continue;
+            final blockForRender = displayText == block.text
+                ? block
+                : TextBlock(text: displayText);
+            if (!section.process &&
+                splitReplies &&
+                blockForRender.text.length >= 4000 &&
+                replyBuilder != null) {
+              final slices = AssistantMarkdown.slices(blockForRender.text);
+              for (var index = 0; index < slices.length; index++) {
+                content.add(
+                  replyBuilder!(
+                    message,
+                    blockForRender,
+                    '$blockKey:slice:$index',
+                    streaming,
+                    slices[index],
+                    index == 0,
+                    index == slices.length - 1,
+                  ),
+                );
+              }
+            } else {
+              content.add(
+                section.process
+                    ? AssistantMarkdown(
+                        key: ValueKey(blockKey),
+                        text: blockForRender.text,
+                        compact: true,
+                        streaming: streaming,
+                      )
+                    : replyBuilder?.call(
+                            message,
+                            blockForRender,
+                            blockKey,
+                            streaming,
+                            null,
+                            true,
+                            true,
+                          ) ??
+                          AssistantMarkdown(
+                            key: ValueKey(blockKey),
+                            text: blockForRender.text,
+                            streaming: streaming,
+                          ),
+              );
+            }
+          } else if (!section.process && replyBuilder != null) {
+            content.add(
+              replyBuilder!(
+                message,
+                block,
+                blockKey,
+                streaming,
+                null,
+                true,
+                true,
+              ),
+            );
+          }
+        }
+        if (section.process) {
+          if (content.isEmpty && calls.isEmpty) continue;
+          pendingKey ??= section.key;
+          pendingContent.addAll(content);
+          pendingCalls.addAll(calls);
+          pendingNeedsAttention |= needsAttention;
+          pendingStreaming |= streaming;
+          pendingRunning |=
+              streaming ||
+              (running &&
+                  calls.any(
+                    (id) =>
+                        controller.operationFor(id)?.status ==
+                        AssistantOperationStatus.running,
+                  ));
+          pendingWaiting |= calls.any(
+            (id) =>
+                controller.operationFor(id)?.status ==
+                AssistantOperationStatus.waitingConfirmation,
+          );
+        } else {
+          for (var i = 0; i < content.length; i++) {
+            addNonProcess(
+              content[i],
+              wrapKey: i == 0 ? key : null,
+            );
+          }
+        }
+      }
+      if (!streaming &&
+          message.provider != 'streaming' &&
+          message.provider != 'interrupted') {
+        for (final view in controller.interactionsFor(message)) {
+          addNonProcess(
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+              child: AssistantInteractionCard(controller: controller, view: view),
+            ),
+          );
+        }
+      }
+      if (interrupted != null) {
+        addNonProcess(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+            child: Text(
+              '本次输出未完成 · ${interrupted.message}${interrupted.willRetry ? '（已安排重试）' : ''}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        );
+      }
+    }
+
     for (var index = 0; index <= messages.length; index++) {
       for (final attempt in attempts.where(
         (item) => item.messageIndex == index,
       )) {
         final key = '$identity:request:${requestIndex++}';
-        children.addAll(
-          _request(
-            context,
-            AssistantMessage(
-              content: [
-                if (attempt.thinking.isNotEmpty)
-                  ThinkingBlock(text: attempt.thinking),
-                if (attempt.text.isNotEmpty) TextBlock(text: attempt.text),
-              ],
-              provider: 'interrupted',
-              model: 'interrupted',
-            ),
-            key,
-            interrupted: attempt,
-            splitReplies: splitReplies,
+        collectRequest(
+          AssistantMessage(
+            content: [
+              if (attempt.thinking.isNotEmpty)
+                ThinkingBlock(text: attempt.thinking),
+              if (attempt.text.isNotEmpty) TextBlock(text: attempt.text),
+            ],
+            provider: 'interrupted',
+            model: 'interrupted',
           ),
+          key,
+          interrupted: attempt,
         );
       }
       if (index < messages.length) {
-        children.addAll(
-          _request(
-            context,
-            messages[index],
-            '$identity:request:${requestIndex++}',
-            splitReplies: splitReplies,
-          ),
+        collectRequest(
+          messages[index],
+          '$identity:request:${requestIndex++}',
         );
       }
     }
     final live = running && (activity?.modelRequestRunning ?? false);
     if (live) {
-      children.addAll(
-        _request(
-          context,
-          AssistantMessage(
-            content: [
-              if (activity!.thinking.isNotEmpty)
-                ThinkingBlock(text: activity!.thinking),
-              if (activity!.text.isNotEmpty) TextBlock(text: activity!.text),
-            ],
-            provider: 'streaming',
-            model: 'streaming',
-          ),
-          '$identity:request:$requestIndex',
-          streaming: true,
+      collectRequest(
+        AssistantMessage(
+          content: [
+            if (activity!.thinking.isNotEmpty)
+              ThinkingBlock(text: activity!.thinking),
+            if (activity!.text.isNotEmpty) TextBlock(text: activity!.text),
+          ],
+          provider: 'streaming',
+          model: 'streaming',
         ),
+        '$identity:request:$requestIndex',
+        streaming: true,
       );
     } else if (running && messages.isEmpty) {
+      flushPendingProcess();
       children.add(
         const Padding(
           padding: EdgeInsets.all(AppMetrics.spaceSm),
@@ -128,236 +399,221 @@ class AssistantTurnContent extends StatelessWidget {
         ),
       );
     }
+    flushPendingProcess();
+    final deliveries = _collectLibraryDeliveries();
+    for (final file in deliveries) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+          child: _LibraryDeliveryCard(
+            file: file,
+            controller: controller,
+            onOpen: onOpenLibraryFile,
+            onExport: onExportLibraryFile,
+          ),
+        ),
+      );
+    }
     return children;
   }
 
-  List<Widget> _request(
-    BuildContext context,
-    AssistantMessage message,
-    String key, {
-    bool streaming = false,
-    InterruptedModelAttempt? interrupted,
-    bool splitReplies = false,
-  }) {
-    final children = <Widget>[];
-    if (streaming && message.content.isEmpty) {
-      children.add(
-        const Padding(
-          padding: EdgeInsets.all(AppMetrics.spaceSm),
+  List<Map<String, Object?>> _collectLibraryDeliveries() {
+    final byId = <String, Map<String, Object?>>{};
+    final order = <String>[];
+    for (final message in messages) {
+      for (final call in message.toolCalls) {
+        final canonical =
+            tryResolveToolCall(call.name, call.input)?.legacyName ?? call.name;
+        if (canonical != 'createPlanningFile' &&
+            canonical != 'appendPlanningFile' &&
+            canonical != 'replacePlanningFile') {
+          continue;
+        }
+        final op = controller.operationFor(call.id);
+        if (op == null || op.status != AssistantOperationStatus.succeeded) {
+          continue;
+        }
+        final output = op.output;
+        if (output == null || output.isEmpty) continue;
+        try {
+          final decoded = jsonDecode(output);
+          if (decoded is! Map) continue;
+          final map = decoded.cast<String, Object?>();
+          final fileId = map['fileId'];
+          final name = map['name'];
+          if (fileId is! String ||
+              fileId.isEmpty ||
+              name is! String ||
+              name.isEmpty) {
+            continue;
+          }
+          if (!byId.containsKey(fileId)) order.add(fileId);
+          byId[fileId] = map;
+        } catch (_) {
+          // 忽略无法解析的回执输出。
+        }
+      }
+    }
+    return [for (final id in order) byId[id]!];
+  }
+}
+
+class _LibraryDeliveryCard extends StatelessWidget {
+  const _LibraryDeliveryCard({
+    required this.file,
+    required this.controller,
+    this.onOpen,
+    this.onExport,
+  });
+
+  final Map<String, Object?> file;
+  final AssistantController controller;
+  final void Function(String fileId, String name)? onOpen;
+  final ValueChanged<String>? onExport;
+
+  Future<void> _showActions(BuildContext context, String fileId, String name) async {
+    final choice = await showAdaptiveSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (onExport != null)
+              ListTile(
+                key: Key('library-delivery-action-export-$fileId'),
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('下载 / 另存为'),
+                onTap: () => Navigator.of(context).pop('export'),
+              ),
+            if (onOpen != null)
+              ListTile(
+                key: Key('library-delivery-action-open-$fileId'),
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: const Text('打开查看'),
+                onTap: () => Navigator.of(context).pop('open'),
+              ),
+            if (controller.library != null)
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: const Text('复制文件全文'),
+                onTap: () => Navigator.of(context).pop('copy'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted || choice == null) return;
+    switch (choice) {
+      case 'export':
+        onExport?.call(fileId);
+      case 'open':
+        onOpen?.call(fileId, name);
+      case 'copy':
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        try {
+          final bytes = await controller.library!.readOriginalBytes(
+            fileId,
+            maxBytes: 4 * 1024 * 1024,
+          );
+          if (bytes == null) {
+            messenger?.showSnackBar(const SnackBar(content: Text('原件缺失，无法复制')));
+            return;
+          }
+          await Clipboard.setData(ClipboardData(text: utf8.decode(bytes)));
+          messenger?.showSnackBar(SnackBar(content: Text('已复制「$name」全文')));
+        } catch (_) {
+          messenger?.showSnackBar(
+            const SnackBar(content: Text('文件过大或读取失败，请直接下载查看')),
+          );
+        }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final appColors = context.appColors;
+    final fileId = file['fileId'] as String;
+    final name = file['name'] as String;
+    final ext = file['extension'] as String?;
+    final kind = file['kind'] as String? ?? 'text';
+    final chars = file['characters'] as int?;
+    final lines = file['lines'] as int?;
+    final bytes = file['bytes'] as int?;
+    final subtitle = [
+      planningFileKindLabel(kind, extension: ext),
+      if (chars != null) formatPlanningCharCount(chars),
+      if (lines != null) '$lines 行',
+      if (bytes != null) formatPlanningBytes(bytes),
+    ].join(' · ');
+
+    return Material(
+      key: Key('library-delivery-card-$fileId'),
+      color: appColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        side: BorderSide(color: appColors.hairline),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        onTap: onOpen != null ? () => onOpen!(fileId, name) : null,
+        onLongPress: () => _showActions(context, fileId, name),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.spaceMd,
+            vertical: AppMetrics.spaceSm,
+          ),
           child: Row(
             children: [
-              SizedBox.square(
-                dimension: AppMetrics.iconSm,
-                child: CircularProgressIndicator(strokeWidth: 2),
+              Container(
+                padding: const EdgeInsets.all(AppMetrics.spaceSm),
+                decoration: BoxDecoration(
+                  color: appColors.primarySoft,
+                  borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+                ),
+                child: Icon(
+                  isPlanningCodeFile(kind, ext, name)
+                      ? Icons.code_outlined
+                      : Icons.description_outlined,
+                  color: appColors.primary,
+                  size: AppMetrics.iconMd,
+                ),
               ),
-              SizedBox(width: AppMetrics.spaceSm),
-              Text('正在等待模型响应…'),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: appColors.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (onExport != null)
+                IconButton(
+                  key: Key('library-delivery-download-$fileId'),
+                  tooltip: '下载 / 另存为',
+                  icon: const Icon(Icons.download_outlined),
+                  onPressed: () => onExport!(fileId),
+                ),
             ],
           ),
         ),
-      );
-    }
-    final sections = assistantTurnSections(message, key);
-    for (final section in sections) {
-      final content = <Widget>[];
-      final calls = <String>[];
-      var needsAttention = false;
-      for (var partIndex = 0; partIndex < section.parts.length; partIndex++) {
-        final block = section.parts[partIndex];
-        final blockKey = '${section.key}:block:$partIndex';
-        if (block is ThinkingBlock && block.text.trim().isNotEmpty) {
-          content.add(
-            AssistantThinking(
-              key: ValueKey(blockKey),
-              text: block.text,
-              streaming: streaming && (activity?.text.isEmpty ?? true),
-            ),
-          );
-        } else if (block is ToolCallBlock) {
-          calls.add(block.id);
-          final operation = controller.operationFor(block.id);
-          if (operation == null) {
-            content.add(
-              Text('${assistantToolLabel(block.name, block.input)} · 状态暂不可用'),
-            );
-            continue;
-          }
-          needsAttention |= const [
-            AssistantOperationStatus.waitingConfirmation,
-            AssistantOperationStatus.failed,
-            AssistantOperationStatus.unknown,
-          ].contains(operation.status);
-          content.add(
-            onOpenOperation == null
-                ? AssistantOperationCard(
-                    key: ValueKey((controller.currentSessionId, block.id)),
-                    controller: controller,
-                    operation: operation,
-                    initiallyExpanded: block.id == focusOperationCallId,
-                    onOpenReference: onOpenReference,
-                  )
-                : TextButton.icon(
-                    key: ValueKey(block.id),
-                    onPressed: () => onOpenOperation!(block.id),
-                    icon: Icon(
-                      operation.status == AssistantOperationStatus.succeeded
-                          ? Icons.check_circle_outline
-                          : Icons.receipt_long_outlined,
-                      size: AppMetrics.iconSm,
-                    ),
-                    label: Text(
-                      '${assistantToolLabel(block.name, block.input)} · ${assistantOperationStatusLabel(operation.status, compact: true, errorCode: operation.error)}',
-                    ),
-                  ),
-          );
-        } else if (block is TextBlock) {
-          final displayText = stripInteractionBlocks(
-            block.text,
-            hostAuthored:
-                message.provider == 'mission_book' &&
-                message.model == 'proactive',
-          );
-          if (displayText.trim().isEmpty) continue;
-          final blockForRender = displayText == block.text
-              ? block
-              : TextBlock(text: displayText);
-          if (!section.process &&
-              splitReplies &&
-              blockForRender.text.length >= 4000 &&
-              replyBuilder != null) {
-            final slices = AssistantMarkdown.slices(blockForRender.text);
-            for (var index = 0; index < slices.length; index++) {
-              content.add(
-                replyBuilder!(
-                  message,
-                  blockForRender,
-                  '$blockKey:slice:$index',
-                  streaming,
-                  slices[index],
-                  index == 0,
-                  index == slices.length - 1,
-                ),
-              );
-            }
-          } else {
-            content.add(
-              section.process
-                  ? AssistantMarkdown(
-                      key: ValueKey(blockKey),
-                      text: blockForRender.text,
-                      compact: true,
-                      streaming: streaming,
-                    )
-                  : replyBuilder?.call(
-                          message,
-                          blockForRender,
-                          blockKey,
-                          streaming,
-                          null,
-                          true,
-                          true,
-                        ) ??
-                        AssistantMarkdown(
-                          key: ValueKey(blockKey),
-                          text: blockForRender.text,
-                          streaming: streaming,
-                        ),
-            );
-          }
-        } else if (!section.process && replyBuilder != null) {
-          content.add(
-            replyBuilder!(
-              message,
-              block,
-              blockKey,
-              streaming,
-              null,
-              true,
-              true,
-            ),
-          );
-        }
-      }
-      if (section.process) {
-        if (calls.isEmpty &&
-            content.length == 1 &&
-            content.single is AssistantThinking) {
-          children.add(
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-              child: content.single,
-            ),
-          );
-          continue;
-        }
-        final waiting = calls.any(
-          (id) =>
-              controller.operationFor(id)?.status ==
-              AssistantOperationStatus.waitingConfirmation,
-        );
-        children.add(
-          AssistantProcess(
-            key: ValueKey(section.key),
-            running:
-                streaming ||
-                (running &&
-                    calls.any(
-                      (id) =>
-                          controller.operationFor(id)?.status ==
-                          AssistantOperationStatus.running,
-                    )),
-            needsAttention: needsAttention,
-            initiallyExpanded: calls.contains(focusOperationCallId),
-            label: waiting
-                ? '等待确认操作'
-                : needsAttention
-                ? '操作需要处理'
-                : streaming
-                ? '正在思考'
-                : '处理过程',
-            operationCount: calls.length,
-            children: content,
-          ),
-        );
-      } else {
-        children.addAll(content);
-      }
-    }
-    if (!streaming &&
-        message.provider != 'streaming' &&
-        message.provider != 'interrupted') {
-      for (final view in controller.interactionsFor(message)) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-            child: AssistantInteractionCard(controller: controller, view: view),
-          ),
-        );
-      }
-    }
-    if (interrupted != null) {
-      children.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
-          child: Text(
-            '本次输出未完成 · ${interrupted.message}${interrupted.willRetry ? '（已安排重试）' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ),
-      );
-    }
-    if (splitReplies) {
-      return children;
-    }
-    return [
-      Padding(
-        key: ValueKey(key),
-        padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
       ),
-    ];
+    );
   }
 }

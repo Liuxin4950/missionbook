@@ -23,11 +23,13 @@ class AssistantMarkdown extends StatefulWidget {
     this.compact = false,
     this.streaming = false,
     this.slice,
+    this.onLinkTap,
   });
   final String text;
   final bool compact;
   final bool streaming;
   final AssistantMarkdownSlice? slice;
+  final Future<bool> Function(String href)? onLinkTap;
 
   static List<AssistantMarkdownSlice> slices(String text) => [
     for (final node in _assistantMarkdownAstCache.parse(text))
@@ -158,6 +160,9 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
       );
 
   Future<void> _openLink(BuildContext context, String value) async {
+    if (widget.onLinkTap != null && await widget.onLinkTap!(value)) {
+      return;
+    }
     final uri = Uri.tryParse(value);
     var opened = false;
     if (uri != null &&

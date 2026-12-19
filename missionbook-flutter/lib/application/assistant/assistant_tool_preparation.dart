@@ -102,6 +102,19 @@ extension _AssistantToolPreparation on AssistantTools {
         snapshot: {'targetTitle': '在个人资料库保存「$name」'},
       );
     }
+    if (toolName == 'appendPlanningFile' || toolName == 'replacePlanningFile') {
+      final Map<String, Object?> file;
+      try {
+        file = await library!.describe(input['fileId'] as String);
+      } on FormatException catch (error) {
+        throw ToolRejected('invalid_file', error.message);
+      }
+      final name = file['name'];
+      final title = toolName == 'appendPlanningFile'
+          ? '向「$name」追加 ${(input['content'] as String? ?? '').runes.length} 字'
+          : '编辑「$name」内容';
+      return PreparedToolCall(input, snapshot: {'targetTitle': title});
+    }
     if (const {
       'inspectPlanningPage',
       'delegatePlanningFile',

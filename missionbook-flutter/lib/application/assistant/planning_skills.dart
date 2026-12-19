@@ -25,6 +25,11 @@ SkillCatalog planningSkills({
     load: () => _load('assets/skills/planning/SKILL.md'),
   ),
   AgentSkill(
+    name: 'workspace',
+    description: '资料空间大文件高效阅读、代码查看与超长文档/小说持续分批写作交付',
+    load: () => _load('assets/skills/workspace/SKILL.md'),
+  ),
+  AgentSkill(
     name: 'tasks',
     description: '查询任务和日程、执行、撤销、删除、重做或补记',
     load: () => _load('assets/skills/tasks/SKILL.md'),

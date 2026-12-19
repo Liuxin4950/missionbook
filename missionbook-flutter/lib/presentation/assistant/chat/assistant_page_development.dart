@@ -22,6 +22,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         library: controller.library!,
         embedded: true,
         onReferenceFile: _referenceLibraryFileFromSpace,
+        onReferenceFiles: _referenceLibraryFilesFromSpace,
       );
     }
     final launchUrl = _development.webLaunchUrl;

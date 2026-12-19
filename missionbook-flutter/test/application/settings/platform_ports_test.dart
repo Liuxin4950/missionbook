@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/platform/assistant_attachment_picker.dart';
 import 'package:mission_book/application/platform/backup_file_picker.dart';
 import 'package:mission_book/application/platform/desktop_input.dart';
+import 'package:mission_book/application/platform/file_export.dart';
 import 'package:mission_book/application/platform/file_source.dart';
 import 'package:mission_book/application/platform/platform_ports.dart';
 import 'package:mission_book/application/platform/speech_model_store.dart';
@@ -16,7 +17,8 @@ class _UnusedPorts
         BackupFilePicker,
         SpeechModelStore,
         DesktopInputPort,
-        PlatformFileSourcePort {
+        PlatformFileSourcePort,
+        PlatformFileExportPort {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -45,6 +47,7 @@ void main() {
     usageWidgetAppearance: usageWidgetAppearance,
     desktopInput: unused,
     fileSources: unused,
+    fileExport: unused,
   );
 
   testWidgets('PlatformPortsScope 下发同一 ports 实例', (tester) async {

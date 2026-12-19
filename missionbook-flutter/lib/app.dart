@@ -29,6 +29,7 @@ import 'data/assistant/assistant_attachment_picker.dart';
 import 'data/assistant/planning_library_stub.dart'
     if (dart.library.io) 'data/assistant/planning_library_native.dart';
 import 'data/platform/desktop_input_channel.dart';
+import 'data/platform/file_export.dart';
 import 'data/platform/file_picker.dart';
 import 'application/assistant/planning_development.dart';
 import 'data/backup/backup_file_picker.dart';

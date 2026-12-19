@@ -414,6 +414,26 @@ class MainActivity : FlutterActivity() {
                                 throw error
                             }
                         }
+                        "saveFile" -> {
+                            check(pendingBackupResult == null) { "已有文件保存窗口" }
+                            val source = File(requireNotNull(call.argument<String>("path"))).canonicalFile
+                            check(source.path.startsWith(cacheDir.canonicalPath + File.separator) && source.isFile) { "导出缓存文件无效" }
+                            val mimeType = call.argument<String>("mimeType")?.takeIf { it.isNotBlank() }
+                                ?: "application/octet-stream"
+                            pendingBackupFile = source
+                            pendingBackupResult = result
+                            try {
+                                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = mimeType
+                                    putExtra(Intent.EXTRA_TITLE, call.argument<String>("name"))
+                                }, SAVE_BACKUP_REQUEST_CODE)
+                            } catch (error: Exception) {
+                                pendingBackupFile = null
+                                pendingBackupResult = null
+                                throw error
+                            }
+                        }
                         else -> result.notImplemented()
                     }
                 } catch (error: Exception) {

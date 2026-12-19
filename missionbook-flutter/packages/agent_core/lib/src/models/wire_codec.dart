@@ -1,9 +1,28 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import '../content_block.dart';
 import '../message.dart';
 import '../model.dart';
 import 'configuration.dart';
+
+/// 返回本次请求实际生效的输出 token 上限。
+///
+/// 严格遵循模型配置或本次请求的显式覆盖值，不在开启思考时静默改大。
+int effectiveOutputTokens(ModelProfile profile, ModelRequest request) =>
+    request.maxOutputTokens ?? profile.maxOutputTokens;
+
+int _messagesThinkingBudget(ReasoningEffort effort, int outputLimit) {
+  final desired = switch (effort) {
+    ReasoningEffort.minimal => 1024,
+    ReasoningEffort.low => 2048,
+    ReasoningEffort.medium => 4096,
+    ReasoningEffort.high => 8192,
+    ReasoningEffort.xhigh || ReasoningEffort.max => 16384,
+    ReasoningEffort.off => 0,
+  };
+  return math.min(desired, outputLimit ~/ 2).clamp(1, outputLimit - 1);
+}
 
 /// 只在协议边界转换 JSON；循环和工具不依赖某家 API 的字段名。
 Map<String, Object?> encodeModelRequest(
@@ -12,17 +31,18 @@ Map<String, Object?> encodeModelRequest(
   required bool stream,
 }) {
   validateConversation(request.messages);
-  final outputLimit = request.maxOutputTokens ?? profile.maxOutputTokens;
+  final requestedLimit = request.maxOutputTokens ?? profile.maxOutputTokens;
   final modelOutputLimit =
       profile.outputTokenLimit ?? profile.contextWindowTokens - 1;
-  if (outputLimit < 1 ||
-      outputLimit > modelOutputLimit ||
-      outputLimit >= profile.contextWindowTokens ||
+  if (requestedLimit < 1 ||
+      requestedLimit > modelOutputLimit ||
+      requestedLimit >= profile.contextWindowTokens ||
       profile.provider == 'deepseek' &&
           profile.model == 'deepseek-flash' &&
-          outputLimit > DeepSeekFlash.outputTokenLimit) {
+          requestedLimit > DeepSeekFlash.outputTokenLimit) {
     throw const ModelException('invalid_request', '本次输出上限超出模型配置');
   }
+  final outputLimit = effectiveOutputTokens(profile, request);
   final effort = request.reasoningEffort ?? profile.reasoningEffort;
   // 模型声明过档位时，本次档位必须在声明内，并按声明的拼写发送；
   // 不支持就在网络 I/O 之前失败，不做静默降级。空声明表示模型不思考，
@@ -130,7 +150,7 @@ Map<String, Object?> encodeModelRequest(
         'thinking': {
           'type': spelling == null ? 'disabled' : 'enabled',
           if (profile.provider != 'deepseek' && spelling != null)
-            'budget_tokens': outputLimit > 4096 ? 4096 : outputLimit - 1,
+            'budget_tokens': _messagesThinkingBudget(effort, outputLimit),
         },
       if (profile.provider == 'deepseek' && spelling != null)
         'output_config': {'effort': spelling},

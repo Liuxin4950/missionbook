@@ -343,7 +343,9 @@ final class SessionState {
         title = readString(data, 'title');
       case 'generation_changed':
         if (openTurnId != null) throw const FormatException('运行中不能修改生成设置');
-        outputTokens = data['maxOutputTokens'] as int;
+        if (data.containsKey('maxOutputTokens')) {
+          outputTokens = data['maxOutputTokens'] as int?;
+        }
         reasoningEffort = ReasoningEffort.values.byName(
           readString(data, 'reasoningEffort'),
         );

@@ -21,7 +21,7 @@ void main() {
     for (final profile in profiles.profiles) {
       expect(profile.contextWindowTokens, 1048576);
       expect(profile.outputTokenLimit, 393216);
-      expect(profile.maxOutputTokens, 8192);
+      expect(profile.maxOutputTokens, 16384);
     }
     expect(testProfile('other').contextWindowTokens, 24000);
     final profile = profiles.profile('deepseek-chat');

@@ -1,8 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../application/platform/platform_ports.dart';
 import '../../../application/assistant/planning_library.dart';
@@ -10,9 +11,32 @@ import '../../../application/errors/user_error_message.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_chrome.dart';
+import '../../widgets/app_expansion.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/desktop_drop_overlay.dart';
+import 'planning_library_preview.dart';
+
+/// 导出资料空间文件并弹出保存位置/失败提示。
+Future<void> exportLibraryFileWithFeedback(
+  BuildContext context,
+  PlanningLibrary library,
+  String fileId,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    final result = await library.exportFile(fileId);
+    if (result != null && messenger != null) {
+      messenger.showSnackBar(SnackBar(content: Text(result)));
+    }
+  } catch (error) {
+    if (messenger != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(userErrorMessage(error, fallback: '导出失败，请重试'))),
+      );
+    }
+  }
+}
 
 enum _LibraryCategory {
   all('全部'),
@@ -56,6 +80,7 @@ class PlanningLibraryPage extends StatelessWidget {
     body: PlanningLibraryWorkspace(
       library: library,
       onReferenceFile: (file) => Navigator.of(context).pop(file),
+      onReferenceFiles: (files) => Navigator.of(context).pop(files),
     ),
   );
 }
@@ -66,11 +91,13 @@ class PlanningLibraryWorkspace extends StatefulWidget {
     required this.library,
     this.embedded = false,
     this.onReferenceFile,
+    this.onReferenceFiles,
   });
 
   final PlanningLibrary library;
   final bool embedded;
   final ValueChanged<Map<String, Object?>>? onReferenceFile;
+  final ValueChanged<List<Map<String, Object?>>>? onReferenceFiles;
 
   @override
   State<PlanningLibraryWorkspace> createState() =>
@@ -86,7 +113,111 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   int? _next = 0;
   bool _busy = false;
   String? _failure;
-  PlanningOcrStatus? _ocr;
+  bool _selecting = false;
+  final _selectedIds = <String>{};
+
+  bool get _canReference =>
+      widget.onReferenceFile != null || widget.onReferenceFiles != null;
+
+  List<Map<String, Object?>> get _selectedFiles => [
+    for (final file in _files)
+      if (_selectedIds.contains(file['fileId'] as String?)) file,
+  ];
+
+  void _enterSelectionWith(Map<String, Object?> file) {
+    final id = file['fileId'] as String?;
+    if (id == null) return;
+    setState(() {
+      _selecting = true;
+      _selectedIds.add(id);
+    });
+  }
+
+  void _toggleSelection(Map<String, Object?> file) {
+    final id = file['fileId'] as String?;
+    if (id == null) return;
+    setState(() {
+      if (!_selectedIds.remove(id)) {
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selecting = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelectAllVisible(List<Map<String, Object?>> visible) {
+    final visibleIds = [
+      for (final file in visible)
+        if (file['fileId'] is String) file['fileId'] as String,
+    ];
+    final allSelected =
+        visibleIds.isNotEmpty && visibleIds.every(_selectedIds.contains);
+    setState(() {
+      if (allSelected) {
+        _selectedIds.removeAll(visibleIds);
+      } else {
+        _selectedIds.addAll(visibleIds);
+      }
+    });
+  }
+
+  void _referenceSelectedFiles() {
+    final chosen = _selectedFiles;
+    if (chosen.isEmpty) return;
+    _exitSelection();
+    if (widget.onReferenceFiles != null) {
+      widget.onReferenceFiles!(chosen);
+    } else if (widget.onReferenceFile != null) {
+      for (final file in chosen) {
+        widget.onReferenceFile!(file);
+      }
+    }
+  }
+
+  Future<void> _confirmBatchDelete() async {
+    final chosen = _selectedFiles;
+    if (chosen.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('批量删除资料库副本'),
+        content: Text('将删除已选的 ${chosen.length} 个资料副本、解析结果和阅读位置。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _run(() async {
+      for (final file in chosen) {
+        final id = file['fileId'] as String?;
+        final name = file['name'] as String? ?? '';
+        if (id != null) {
+          await widget.library.delete(id, name);
+        }
+      }
+    });
+    if (mounted && _failure == null) {
+      _exitSelection();
+      await _load(first: true);
+    }
+  }
 
   List<Map<String, Object?>> get _visibleFiles => [
     for (final file in _files)
@@ -97,12 +228,6 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   void initState() {
     super.initState();
     _load();
-    widget.library
-        .ocrStatus()
-        .then((status) {
-          if (mounted) setState(() => _ocr = status);
-        })
-        .catchError((Object _) {});
   }
 
   @override
@@ -229,7 +354,7 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   Future<void> _open(Map<String, Object?> file) async {
     final selected = await Navigator.of(context).push<Map<String, Object?>>(
       MaterialPageRoute(
-        builder: (_) => _PlanningReader(
+        builder: (_) => PlanningLibraryReaderPage(
           library: widget.library,
           id: file['fileId'] as String,
           title: file['name'] as String,
@@ -242,6 +367,122 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
       return;
     }
     await _load(first: true);
+  }
+
+  Future<void> _export(Map<String, Object?> file) async {
+    final id = file['fileId'] as String?;
+    if (id == null) return;
+    await exportLibraryFileWithFeedback(context, widget.library, id);
+  }
+
+  Future<void> _confirmDelete(Map<String, Object?> file) async {
+    final name = file['name'] as String;
+    final id = file['fileId'] as String;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除资料库副本'),
+        content: Text('将删除「$name」的副本、解析结果和阅读位置。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _run(() async {
+      await widget.library.delete(id, name);
+    });
+    if (mounted && _failure == null) {
+      await _load(first: true);
+    }
+  }
+
+  Future<void> _showFileActions(Map<String, Object?> file) async {
+    final choice = await showAdaptiveSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.open_in_new_rounded),
+              title: const Text('打开查看'),
+              onTap: () => Navigator.of(context).pop('open'),
+            ),
+            if (file['originalAvailable'] != false)
+              ListTile(
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('下载 / 另存为'),
+                onTap: () => Navigator.of(context).pop('export'),
+              ),
+            if (widget.onReferenceFile != null)
+              ListTile(
+                leading: const Icon(Icons.attach_file_rounded),
+                title: const Text('引用到对话'),
+                onTap: () => Navigator.of(context).pop('reference'),
+              ),
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: context.appColors.error,
+              ),
+              title: Text(
+                '删除资料',
+                style: TextStyle(color: context.appColors.error),
+              ),
+              onTap: () => Navigator.of(context).pop('delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'open':
+        await _open(file);
+      case 'export':
+        await _export(file);
+      case 'reference':
+        widget.onReferenceFile?.call(file);
+      case 'delete':
+        await _confirmDelete(file);
+    }
+  }
+
+  String _fileSubtitle(Map<String, Object?> file) {
+    final kind = file['kind'] as String?;
+    final ext = file['extension'] as String?;
+    final parts = <String>[
+      planningFileKindLabel(kind, extension: ext),
+      if (file['bytes'] is int) formatPlanningBytes(file['bytes'] as int),
+    ];
+    if (file['pages'] != null && kind == 'pdf') {
+      parts.add('第 ${(file['position'] as int? ?? 0) + 1} / ${file['pages']} 页');
+    } else if (kind != 'pdf' && kind != 'image' && kind != 'binary') {
+      if (file['lines'] is int) parts.add('${file['lines']} 行');
+      if (file['characters'] is int &&
+          (file['characters'] as int) >= 1000 &&
+          !isPlanningCodeExtension(ext)) {
+        parts.add(formatPlanningCharCount(file['characters'] as int));
+      }
+    }
+    if (file['originalAvailable'] == false) {
+      parts.add('原件缺失（可重新关联）');
+    }
+    return parts.join(' · ');
   }
 
   Widget _buildSearchField() => TextField(
@@ -361,6 +602,157 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
     );
   }
 
+  Widget _buildFileCard(Map<String, Object?> file, AppColors appColors) {
+    final missing = file['originalAvailable'] == false;
+    final fileId = file['fileId'] as String?;
+    final selected = _selecting && fileId != null && _selectedIds.contains(fileId);
+    final iconColor = missing ? appColors.error : appColors.primary;
+    final badgeColor = missing ? appColors.errorSoft : appColors.surfaceMuted;
+    return Card(
+      key: fileId == null ? null : Key('library-file-card-$fileId'),
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: selected ? appColors.primarySoft : appColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        side: BorderSide(
+          color: selected ? appColors.primary : appColors.hairline,
+          width: selected ? 1.5 : 1,
+        ),
+      ),
+      child: ListTile(
+        leading: _selecting
+            ? Icon(
+                selected
+                    ? Icons.check_circle_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                size: AppMetrics.iconMd,
+                color: selected ? appColors.primary : appColors.textSecondary,
+              )
+            : SizedBox(
+                width: 36,
+                height: 36,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+                  ),
+                  child: Icon(
+                    missing
+                        ? Icons.link_off_outlined
+                        : _kindIcon(file['kind'] as String?),
+                    size: AppMetrics.iconSm,
+                    color: iconColor,
+                  ),
+                ),
+              ),
+        title: Text(
+          file['name'] as String,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(
+          _fileSubtitle(file),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: appColors.textSecondary,
+          ),
+        ),
+        trailing: _selecting
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!missing)
+                    IconButton(
+                      key: Key('library-export-${file['fileId']}'),
+                      tooltip: '下载 / 另存为',
+                      icon: const Icon(Icons.download_outlined),
+                      onPressed: _busy ? null : () => _export(file),
+                    ),
+                  if (_canReference)
+                    IconButton(
+                      tooltip: '引用到对话',
+                      icon: const Icon(Icons.attach_file_rounded),
+                      onPressed: _busy
+                          ? null
+                          : () {
+                              if (widget.onReferenceFiles != null) {
+                                widget.onReferenceFiles!([file]);
+                              } else {
+                                widget.onReferenceFile?.call(file);
+                              }
+                            },
+                    ),
+                  IconButton(
+                    tooltip: '更多操作',
+                    icon: const Icon(Icons.more_horiz_rounded),
+                    onPressed: _busy ? null : () => _showFileActions(file),
+                  ),
+                ],
+              ),
+        onTap: _busy
+            ? null
+            : _selecting
+            ? () => _toggleSelection(file)
+            : () => _open(file),
+        onLongPress: _busy ? null : () => _enterSelectionWith(file),
+      ),
+    );
+  }
+
+  Widget _buildFileList(List<Map<String, Object?>> visible, AppColors appColors) =>
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 1280
+              ? 3
+              : constraints.maxWidth >= 800
+              ? 2
+              : 1;
+          if (columns > 1) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < visible.length; i += columns)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      bottom: i + columns < visible.length
+                          ? AppMetrics.spaceSm
+                          : 0,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (var col = 0; col < columns; col++) ...[
+                          if (col > 0) const SizedBox(width: AppMetrics.spaceSm),
+                          Expanded(
+                            child: i + col < visible.length
+                                ? _buildFileCard(visible[i + col], appColors)
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < visible.length; i++)
+                Padding(
+                  padding: EdgeInsets.only(
+                    bottom: i + 1 < visible.length ? AppMetrics.spaceSm : 0,
+                  ),
+                  child: _buildFileCard(visible[i], appColors),
+                ),
+            ],
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     final visible = _visibleFiles;
@@ -374,65 +766,136 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
         children: [
           _buildHeader(),
           _buildCategoryBar(),
-          Wrap(
-            spacing: AppMetrics.spaceSm,
-            runSpacing: AppMetrics.spaceXs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              FilledButton.icon(
-                key: const Key('library-import-button'),
-                onPressed: _busy ? null : _import,
-                icon: const Icon(Icons.file_open_outlined),
-                label: const Text('导入文件'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('library-new-note-button'),
-                onPressed: _busy ? null : _createNote,
-                icon: const Icon(Icons.note_add_outlined),
-                label: const Text('新建笔记'),
-              ),
-              if (PlatformPortsScope.maybeOf(context)?.desktopInput.supported ??
-                  false)
-                Text(
-                  '支持拖入任意格式文件批量存入',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: appColors.textSecondary,
-                  ),
-                ),
-            ],
-          ),
-          if (_ocr case final ocr?)
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceMd,
-                vertical: AppMetrics.spaceXs,
-              ),
+          if (_selecting)
+            DecoratedBox(
+              key: const Key('library-batch-bar'),
               decoration: BoxDecoration(
-                color: appColors.surfaceMuted,
+                color: appColors.card,
                 borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                border: Border.all(
+                  color: appColors.primary.withValues(alpha: 0.35),
+                ),
               ),
-              child: Row(
-                children: [
-                  Icon(
-                    ocr.available
-                        ? Icons.document_scanner_outlined
-                        : Icons.warning_amber_outlined,
-                    size: AppMetrics.iconSm,
-                    color: appColors.textSecondary,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.spaceMd,
+                  vertical: AppMetrics.spaceSm,
+                ),
+                child: Wrap(
+                  spacing: AppMetrics.spaceSm,
+                  runSpacing: AppMetrics.spaceXs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Wrap(
+                      spacing: AppMetrics.spaceSm,
+                      runSpacing: AppMetrics.spaceXs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '已选 ${_selectedIds.length} 个文件',
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        TextButton(
+                          key: const Key('library-batch-select-all'),
+                          onPressed: _busy || visible.isEmpty
+                              ? null
+                              : () => _toggleSelectAllVisible(visible),
+                          child: Text(
+                            visible.isNotEmpty &&
+                                    visible.every(
+                                      (f) => _selectedIds.contains(
+                                        f['fileId'] as String?,
+                                      ),
+                                    )
+                                ? '取消全选'
+                                : '全选当前',
+                          ),
+                        ),
+                        TextButton(
+                          key: const Key('library-batch-cancel'),
+                          onPressed: _busy ? null : _exitSelection,
+                          child: const Text('退出多选'),
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: AppMetrics.spaceSm,
+                      runSpacing: AppMetrics.spaceXs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (_canReference)
+                          FilledButton.icon(
+                            key: const Key('library-batch-reference'),
+                            onPressed: _busy || _selectedIds.isEmpty
+                                ? null
+                                : _referenceSelectedFiles,
+                            icon: const Icon(
+                              Icons.attach_file_rounded,
+                              size: AppMetrics.iconSm,
+                            ),
+                            label: Text('引用到对话 (${_selectedIds.length})'),
+                          ),
+                        OutlinedButton.icon(
+                          key: const Key('library-batch-delete'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: appColors.error,
+                            side: BorderSide(
+                              color: appColors.error.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          onPressed: _busy || _selectedIds.isEmpty
+                              ? null
+                              : _confirmBatchDelete,
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: AppMetrics.iconSm,
+                          ),
+                          label: Text('删除 (${_selectedIds.length})'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Wrap(
+              spacing: AppMetrics.spaceSm,
+              runSpacing: AppMetrics.spaceXs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.icon(
+                  key: const Key('library-import-button'),
+                  onPressed: _busy ? null : _import,
+                  icon: const Icon(Icons.file_open_outlined),
+                  label: const Text('导入文件'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('library-new-note-button'),
+                  onPressed: _busy ? null : _createNote,
+                  icon: const Icon(Icons.note_add_outlined),
+                  label: const Text('新建笔记'),
+                ),
+                if (visible.isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const Key('library-multi-select-button'),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _selecting = true),
+                    icon: const Icon(Icons.checklist_rounded),
+                    label: const Text('多选'),
                   ),
-                  const SizedBox(width: AppMetrics.spaceXs),
-                  Expanded(
-                    child: Text(
-                      '${ocr.engine} · ${ocr.offlineReady ? '离线可用' : '待配置'}${ocr.languages.isEmpty ? '' : '（${ocr.languages.join('、')}）'}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: appColors.textSecondary,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                if (PlatformPortsScope.maybeOf(context)?.desktopInput.supported ??
+                    false)
+                  Text(
+                    '支持拖入任意格式文件 · 长按卡片可多选引用',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: appColors.textSecondary,
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
           if (_busy) const LinearProgressIndicator(),
           if (_failure != null) Text(_failure!),
@@ -475,56 +938,7 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                 ],
               ),
             ),
-          for (final file in visible)
-            Card(
-              elevation: 0,
-              color: appColors.card,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                side: BorderSide(color: appColors.hairline),
-              ),
-              child: ListTile(
-                leading: Icon(
-                  file['originalAvailable'] == false
-                      ? Icons.link_off_outlined
-                      : _kindIcon(file['kind'] as String?),
-                ),
-                title: Text(
-                  file['name'] as String,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  [
-                    planningFileKindLabel(file['kind'] as String?),
-                    if (file['bytes'] is int)
-                      formatPlanningBytes(file['bytes'] as int),
-                    if (file['pages'] != null)
-                      '第 ${(file['position'] as int? ?? 0) + 1} / ${file['pages']} 页'
-                    else if (file['kind'] != 'binary')
-                      '第 ${(file['position'] as int? ?? 0) + 1} 段'
-                          '${file['parts'] is int ? ' / ${file['parts']}' : ''}',
-                    if (file['originalAvailable'] == false)
-                      '原件缺失（可重新关联）',
-                  ].join(' · '),
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (widget.onReferenceFile != null)
-                      IconButton(
-                        tooltip: '引用到对话',
-                        icon: const Icon(Icons.attach_file_rounded),
-                        onPressed: _busy
-                            ? null
-                            : () => widget.onReferenceFile!(file),
-                      ),
-                    const Icon(Icons.chevron_right),
-                  ],
-                ),
-                onTap: _busy ? null : () => _open(file),
-              ),
-            ),
+          if (visible.isNotEmpty) _buildFileList(visible, appColors),
           if (_next != null && !_busy && _files.isNotEmpty)
             Align(
               alignment: Alignment.center,
@@ -536,8 +950,9 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   }
 }
 
-class _PlanningReader extends StatefulWidget {
-  const _PlanningReader({
+class PlanningLibraryReaderPage extends StatefulWidget {
+  const PlanningLibraryReaderPage({
+    super.key,
     required this.library,
     required this.id,
     required this.title,
@@ -547,17 +962,29 @@ class _PlanningReader extends StatefulWidget {
   final String title;
 
   @override
-  State<_PlanningReader> createState() => _PlanningReaderState();
+  State<PlanningLibraryReaderPage> createState() =>
+      _PlanningLibraryReaderPageState();
 }
 
-class _PlanningReaderState extends State<_PlanningReader> {
+class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
+  static const _readerChunkChars = 60000;
+
   Map<String, Object?>? _info, _part;
   String? _message;
+  String _continuousText = '';
+  int _loadedStartLine = 1;
+  int _loadedEndLine = 0;
+  int? _nextStartLine;
+  bool _hasMoreText = false;
   List<Map<String, Object?>>? _matches;
   int? _searchTotal;
+  int? _searchNextOffset;
+  String? _searchMatchMode;
+  String? _activeSearchQuery;
   int _position = 0;
   int _checked = 0;
   int? _batchTotal;
+  PlanningOcrStatus? _ocr;
   final _failed = <int>[];
   CancellationToken? _running;
   Uint8List? _preview;
@@ -566,18 +993,45 @@ class _PlanningReaderState extends State<_PlanningReader> {
   PlanningLibrary get _library => widget.library;
   String get _id => widget.id;
   int? get _pages => _info?['pages'] as int?;
+  bool get _isPaged => _pages != null;
+  bool get _isCode => isPlanningCodeFile(
+    _info?['kind'] as String?,
+    _info?['extension'] as String?,
+    widget.title,
+  );
 
   @override
   void initState() {
     super.initState();
     _work((token) async {
-      // 打开阅读器时先确保文本索引可用，迁移后的阅读位置与目录才是最新的。
+      // 打开阅读器时先确保文本统计/提取可用，拿到最新的行数、字数与大纲。
       _info = await _library.describe(_id, ensureIndex: true, token: token);
       _position = _info!['position'] as int? ?? 0;
+      final kind = _info!['kind'] as String?;
+      if (kind == 'pdf' || kind == 'image') {
+        unawaited(
+          _library
+              .ocrStatus()
+              .then((status) {
+                if (mounted) setState(() => _ocr = status);
+              })
+              .catchError((Object _) {}),
+        );
+      }
       if (_info!['originalAvailable'] == true ||
+          _info!['characters'] != null ||
           _info!['parts'] != null ||
           (_info!['processedPages'] as Map).isNotEmpty) {
-        await _load(_position);
+        if (_isPaged) {
+          await _loadPage(_position);
+          if (kind == 'image' && _info!['originalAvailable'] == true) {
+            try {
+              _preview = await _library.previewPage(_id, _position + 1);
+            } catch (_) {}
+          }
+        } else if (kind != 'binary') {
+          await _loadText(startLine: 1);
+        }
       }
     });
   }
@@ -613,30 +1067,18 @@ class _PlanningReaderState extends State<_PlanningReader> {
     }
   }
 
-  Future<void> _load(int position, {String? query}) async {
-    final part = await _library.read(_id, position, query, token: _running);
-    final searching = query != null && query.trim().isNotEmpty;
-    if (searching && part['matches'] is List) {
-      if (part['found'] == false) {
-        _matches = null;
-        _searchTotal = null;
-        _message = part['message'] as String? ?? '没有找到匹配的文字';
-        return;
-      }
-      _matches = [
-        for (final match in (part['matches'] as List))
-          if (match is Map) match.cast<String, Object?>(),
-      ];
-      _searchTotal = part['totalMatches'] as int?;
-      _message = null;
-      return;
-    }
+  Future<void> _loadPage(int position, {String? query}) async {
+    final part = await _library.read(
+      _id,
+      position,
+      query,
+      token: _running,
+    );
     if (part['found'] == false) {
       _message = part['message'] as String? ?? '没有找到匹配的文字';
       return;
     }
-    _matches = null;
-    _searchTotal = null;
+    _clearSearch();
     _part = part;
     _preview = null;
     if (part['kind'] == 'binary' || part['readableLocally'] == false) {
@@ -648,15 +1090,119 @@ class _PlanningReaderState extends State<_PlanningReader> {
     _info = await _library.describe(_id);
   }
 
+  Future<void> _loadText({
+    int? startLine,
+    int offset = 0,
+    bool append = false,
+  }) async {
+    final part = await _library.read(
+      _id,
+      offset,
+      null,
+      startLine: startLine,
+      maxChars: _readerChunkChars,
+      token: _running,
+    );
+    if (part['found'] == false) {
+      _message = part['message'] as String? ?? '没有找到可读文字';
+      return;
+    }
+    _clearSearch();
+    _part = part;
+    _preview = null;
+    if (part['kind'] == 'binary' || part['readableLocally'] == false) {
+      return;
+    }
+    final chunk = part['text'] as String? ?? '';
+    final isLegacy = part['legacy'] == true;
+    if (isLegacy) {
+      _continuousText = chunk;
+      _hasMoreText = part['nextOffset'] is int;
+      _nextStartLine = null;
+      _position = part['offset'] as int? ?? offset;
+      return;
+    }
+    final chunkStartLine = part['startLine'] as int? ?? startLine ?? 1;
+    final chunkEndLine = part['endLine'] as int? ?? chunkStartLine;
+    if (append && _continuousText.isNotEmpty) {
+      _continuousText = '$_continuousText\n$chunk';
+      _loadedEndLine = chunkEndLine;
+    } else {
+      _continuousText = chunk;
+      _loadedStartLine = chunkStartLine;
+      _loadedEndLine = chunkEndLine;
+    }
+    _hasMoreText = part['hasMore'] == true;
+    _nextStartLine = part['nextStartLine'] as int?;
+    _position = _loadedStartLine > 0 ? _loadedStartLine - 1 : 0;
+  }
+
+  Future<void> _runSearch(String query, {int offset = 0, bool append = false}) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      _clearSearch();
+      return;
+    }
+    final part = await _library.read(
+      _id,
+      offset,
+      trimmed,
+      limit: 15,
+      token: _running,
+    );
+    if (part['matches'] is List) {
+      if (part['found'] == false) {
+        if (!append) _clearSearch();
+        _message = part['message'] as String? ?? '没有找到匹配的文字';
+        return;
+      }
+      final incoming = [
+        for (final match in (part['matches'] as List))
+          if (match is Map) match.cast<String, Object?>(),
+      ];
+      _activeSearchQuery = trimmed;
+      _matches = append && _matches != null
+          ? [..._matches!, ...incoming]
+          : incoming;
+      _searchTotal = part['totalMatches'] as int?;
+      _searchNextOffset = part['nextOffset'] as int?;
+      _searchMatchMode = part['matchMode'] as String?;
+      _message = null;
+      return;
+    }
+    if (part['found'] == false) {
+      _message = part['message'] as String? ?? '没有找到匹配的文字';
+      return;
+    }
+    _clearSearch();
+    _part = part;
+    _continuousText = part['text'] as String? ?? '';
+    _position = part['offset'] as int? ?? 0;
+  }
+
+  void _clearSearch() {
+    _matches = null;
+    _searchTotal = null;
+    _searchNextOffset = null;
+    _searchMatchMode = null;
+    _activeSearchQuery = null;
+  }
+
   VoidCallback? _outlineTap(Map<String, Object?> entry, bool idle) {
     if (!idle) return null;
     final pageNumber = entry['page'];
     if (pageNumber is int) {
-      return () => _work((_) => _load(pageNumber - 1));
+      return () => _work((_) => _loadPage(pageNumber - 1));
+    }
+    final line = entry['line'];
+    if (line is int && !_isPaged) {
+      return () => _work((_) => _loadText(startLine: line));
     }
     final offset = entry['offset'];
     if (offset is int) {
-      return () => _work((_) => _load(offset));
+      return () => _work(
+        (_) => _isPaged ? _loadPage(offset) : _loadText(offset: offset),
+      );
     }
     return null;
   }
@@ -711,6 +1257,10 @@ class _PlanningReaderState extends State<_PlanningReader> {
             child: const Text('取消'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
           ),
@@ -724,300 +1274,1354 @@ class _PlanningReaderState extends State<_PlanningReader> {
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final idle = _running == null;
-    final original = _info?['originalAvailable'] == true;
-    final page = _position + 1;
-    final text = _part?['text'] as String?;
-    final outline = (_info?['outline'] as List? ?? const []).whereType<Map<String, Object?>>();
-    final refs = (_info?['references'] as List? ?? const []).whereType<Map<String, Object?>>();
-    final processed = _info?['processedPages'] as Map? ?? const {};
-    final pageCount = _pages;
-    final parts = _info?['parts'] as int?;
-    final characters = _info?['characters'] as int?;
-    final lines = _info?['lines'] as int?;
-    final outlineTruncated = _info?['outlineTruncated'] == true;
-    final matches = _matches;
-    final searchTotal = _searchTotal;
-    return Scaffold(
-      appBar: AppTopBar(title: widget.title),
-      body: _LibraryBody(
-        children: [
-          if (_info != null)
-            Text(
-              original
-                  ? '本机原件可用'
-                  : '原件缺失 · 已缓存的识别文字仍可浏览，但无法核对原页，请重新关联同版本文件',
+  Widget _buildCountPill(int count, AppColors appColors) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: appColors.primarySoft,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceSm,
+        vertical: 2,
+      ),
+      child: Text(
+        '$count',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: appColors.primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ),
+  );
+
+  Widget _buildLocationPill(String label, AppColors appColors) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: appColors.surfaceMuted,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceSm,
+        vertical: 2,
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: appColors.textSecondary,
+        ),
+      ),
+    ),
+  );
+
+  Widget _buildOutlineRow(
+    Map<String, Object?> entry,
+    bool idle,
+    AppColors appColors,
+  ) {
+    final depth = (entry['depth'] as int? ?? 0).clamp(0, 4);
+    final barWidth = depth == 0 ? 3.0 : 2.0;
+    final barHeight = depth == 0 ? 16.0 : (depth == 1 ? 14.0 : 12.0);
+    final barColor = depth == 0
+        ? appColors.primary
+        : (depth == 1 ? appColors.textSecondary : appColors.hairline);
+    final titleColor = depth <= 1 ? appColors.textPrimary : appColors.textSecondary;
+    final fontWeight = depth == 0
+        ? FontWeight.w600
+        : (depth == 1 ? FontWeight.w500 : FontWeight.w400);
+    final baseStyle = _isCode
+        ? Theme.of(context).textTheme.bodySmall?.copyWith(fontFamily: 'monospace')
+        : Theme.of(context).textTheme.bodyMedium;
+    final location = entry['page'] is int
+        ? '第 ${entry['page']} 页'
+        : entry['line'] is int
+        ? '第 ${entry['line']} 行'
+        : null;
+    final onTap = _outlineTap(entry, idle);
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppMetrics.spaceMd + depth * 14.0,
+          AppMetrics.spaceXs + 2,
+          AppMetrics.spaceMd,
+          AppMetrics.spaceXs + 2,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: barWidth,
+              height: barHeight,
+              decoration: BoxDecoration(
+                color: barColor,
+                borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+              ),
             ),
-          if (!original && _info != null)
-            TextButton(
-              onPressed: idle
-                  ? () => _work((_) async {
-                      if (await _library.relink(_id)) {
-                        _info = await _library.describe(_id);
-                        await _load(_position);
-                      }
-                    })
-                  : null,
-              child: const Text('重新关联原件'),
+            const SizedBox(width: AppMetrics.spaceSm),
+            Expanded(
+              child: Text(
+                '${entry['title'] ?? ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: baseStyle?.copyWith(
+                  color: titleColor,
+                  fontWeight: fontWeight,
+                ),
+              ),
             ),
-          if (!idle)
-            LinearProgressIndicator(
-              value: _batchTotal == null ? null : _checked / _batchTotal!,
-            ),
-          if (_batchTotal != null) Text('已检查 $_checked / $_batchTotal 页'),
-          if (_message != null) Text(_message!),
-          if (_info != null)
-            Wrap(
-              spacing: AppMetrics.spaceSm,
-              runSpacing: AppMetrics.spaceXs,
+            if (location != null) ...[
+              const SizedBox(width: AppMetrics.spaceSm),
+              _buildLocationPill(location, appColors),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOutlineCard(
+    List<Map<String, Object?>> outlineList,
+    bool idle,
+    AppColors appColors, {
+    required bool alwaysExpanded,
+  }) {
+    final title = _isCode ? '符号大纲' : '目录';
+    final icon = _isCode
+        ? Icons.account_tree_outlined
+        : Icons.format_list_bulleted_rounded;
+    final titleRow = Row(
+      children: [
+        Text(
+          title,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(width: AppMetrics.spaceSm),
+        _buildCountPill(outlineList.length, appColors),
+      ],
+    );
+    final entries = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final entry in outlineList) _buildOutlineRow(entry, idle, appColors),
+      ],
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: appColors.card,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        border: Border.all(color: appColors.hairline),
+      ),
+      child: alwaysExpanded
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FilledButton.icon(
-                  onPressed: idle
-                      ? () => Navigator.pop(context, {
-                          ..._info!,
-                          'position': _position,
-                        })
-                      : null,
-                  icon: const Icon(Icons.attach_file),
-                  label: const Text('引用到会话'),
-                ),
-                if (_part != null)
-                  OutlinedButton(
-                    onPressed: idle
-                        ? () => _work((_) async {
-                            await _library.mark(
-                              _id,
-                              _position,
-                              label: pageCount == null
-                                  ? '段 $page'
-                                  : '第 $page 页',
-                            );
-                            _info = await _library.describe(_id);
-                          })
-                        : null,
-                    child: const Text('添加书签'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppMetrics.spaceMd,
+                    vertical: AppMetrics.spaceSm + 2,
                   ),
-                TextButton(
-                  onPressed: idle ? _delete : null,
-                  child: const Text('删除资料'),
-                ),
-                if (!idle)
-                  TextButton(
-                    onPressed: () => _running?.cancel(),
-                    child: const Text('停止处理'),
+                  child: Row(
+                    children: [
+                      Icon(icon, size: AppMetrics.iconSm, color: appColors.primary),
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      Expanded(child: titleRow),
+                    ],
                   ),
+                ),
+                Divider(height: 1, color: appColors.hairline),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppMetrics.spaceXs,
+                  ),
+                  child: entries,
+                ),
+              ],
+            )
+          : AppExpansionTile(
+              insetHeader: false,
+              leading: Icon(
+                icon,
+                size: AppMetrics.iconSm,
+                color: appColors.primary,
+              ),
+              title: titleRow,
+              childrenPadding: const EdgeInsets.only(
+                bottom: AppMetrics.spaceXs,
+              ),
+              children: [entries],
+            ),
+    );
+  }
+
+  Widget _buildBookmarksCard(
+    List<Map<String, Object?>> bookmarks,
+    bool idle,
+    AppColors appColors, {
+    required bool alwaysExpanded,
+  }) {
+    final titleRow = Row(
+      children: [
+        Text(
+          '书签',
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(width: AppMetrics.spaceSm),
+        _buildCountPill(bookmarks.length, appColors),
+      ],
+    );
+    final entries = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final ref in bookmarks)
+          InkWell(
+            borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+            onTap: idle
+                ? () => _work(
+                    (_) => _isPaged
+                        ? _loadPage(ref['position'] as int)
+                        : _loadText(startLine: (ref['position'] as int) + 1),
+                  )
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceMd,
+                vertical: AppMetrics.spaceSm,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.bookmark_rounded,
+                    size: AppMetrics.iconXs,
+                    color: appColors.primary,
+                  ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Expanded(
+                    child: Text(
+                      ref['label'] as String,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: appColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: appColors.card,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        border: Border.all(color: appColors.hairline),
+      ),
+      child: alwaysExpanded
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppMetrics.spaceMd,
+                    vertical: AppMetrics.spaceSm + 2,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.bookmark_outline_rounded,
+                        size: AppMetrics.iconSm,
+                        color: appColors.primary,
+                      ),
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      Expanded(child: titleRow),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: appColors.hairline),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppMetrics.spaceXs,
+                  ),
+                  child: entries,
+                ),
+              ],
+            )
+          : AppExpansionTile(
+              insetHeader: false,
+              leading: Icon(
+                Icons.bookmark_outline_rounded,
+                size: AppMetrics.iconSm,
+                color: appColors.primary,
+              ),
+              title: titleRow,
+              childrenPadding: const EdgeInsets.only(
+                bottom: AppMetrics.spaceXs,
+              ),
+              children: [entries],
+            ),
+    );
+  }
+
+  Future<void> _refreshOcrStatus() async {
+    try {
+      final status = await _library.ocrStatus();
+      if (!mounted) return;
+      setState(() => _ocr = status);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            status.available
+                ? '已检测到 ${status.engine}（离线可用）'
+                : '暂未检测到可用离线 OCR：${status.note}',
+          ),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _openWindowsLanguageSettings() async {
+    final uri = Uri.parse('ms-settings:regionlanguage');
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('请手动打开「Windows 设置 → 时间和语言 → 语言和区域」')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('请手动打开「Windows 设置 → 时间和语言 → 语言和区域」')),
+        );
+      }
+    }
+  }
+
+  ButtonStyle _uniformButtonStyle({
+    Color? foregroundColor,
+    Color? backgroundColor,
+    BorderSide? side,
+  }) => ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceMd,
+        vertical: AppMetrics.spaceSm,
+      ),
+    ),
+    foregroundColor: foregroundColor == null
+        ? null
+        : WidgetStatePropertyAll(foregroundColor),
+    backgroundColor: backgroundColor == null
+        ? null
+        : WidgetStatePropertyAll(backgroundColor),
+    side: side == null ? null : WidgetStatePropertyAll(side),
+  );
+
+  Widget _buildMetaAndOcrSection(
+    BuildContext context,
+    AppColors appColors, {
+    required bool idle,
+    required bool original,
+    required int page,
+    required int? pageCount,
+    required int? lines,
+    required int? characters,
+    required int? bytes,
+    required bool outlineTruncated,
+    required Map<Object?, Object?> processed,
+    required bool asCard,
+  }) {
+    final items = <Widget>[];
+    final isImage = _info?['kind'] == 'image';
+    final isWindows = Theme.of(context).platform == TargetPlatform.windows;
+    if (pageCount != null) {
+      if (_ocr case final ocr?) {
+        final ok = ocr.available;
+        items.add(
+          Container(
+            padding: const EdgeInsets.all(AppMetrics.spaceSm + 2),
+            decoration: BoxDecoration(
+              color: ok
+                  ? appColors.surfaceMuted
+                  : appColors.warning.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+              border: ok
+                  ? null
+                  : Border.all(color: appColors.warning.withValues(alpha: 0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      ok
+                          ? Icons.document_scanner_outlined
+                          : Icons.warning_amber_rounded,
+                      size: AppMetrics.iconSm,
+                      color: ok ? appColors.primary : appColors.warning,
+                    ),
+                    const SizedBox(width: AppMetrics.spaceXs),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${ocr.engine} · ${ocr.offlineReady ? '离线可用' : '待配置'}',
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  color: ok
+                                      ? appColors.textPrimary
+                                      : appColors.warning,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            ok ? ocr.sizeHint : ocr.note,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: appColors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (!ok) ...[
+                  const SizedBox(height: AppMetrics.spaceSm),
+                  Wrap(
+                    spacing: AppMetrics.spaceXs,
+                    runSpacing: AppMetrics.spaceXs,
+                    children: [
+                      if (isWindows)
+                        OutlinedButton.icon(
+                          key: const Key('library-ocr-open-settings'),
+                          style: _uniformButtonStyle(),
+                          onPressed: _openWindowsLanguageSettings,
+                          icon: const Icon(
+                            Icons.settings_outlined,
+                            size: AppMetrics.iconSm,
+                          ),
+                          label: const Text('打开语言设置'),
+                        ),
+                      OutlinedButton.icon(
+                        key: const Key('library-ocr-recheck'),
+                        style: _uniformButtonStyle(),
+                        onPressed: idle ? _refreshOcrStatus : null,
+                        icon: const Icon(
+                          Icons.refresh_rounded,
+                          size: AppMetrics.iconSm,
+                        ),
+                        label: const Text('重新检测'),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
-          if (pageCount != null) ...[
-            Builder(
-              builder: (_) {
-                final textCount = (processed['text'] as List?)?.length ?? 0;
-                final ocrCount = (processed['ocr'] as List?)?.length ?? 0;
-                final visionCount = (processed['vision'] as List?)?.length ?? 0;
-                final readCount = (_info?['readPages'] as List?)?.length ?? 0;
-                final failedMap =
-                    _info?['failedPages'] as Map? ?? const {};
-                final processedUnion = <int>{
-                  for (final k in ['text', 'ocr', 'vision'])
-                    for (final p in (processed[k] as List? ?? const []))
-                      if (p is int) p,
-                };
-                final unreadCount = (pageCount - processedUnion.length).clamp(0, pageCount);
-                return Text(
-                  '共 $pageCount 页 · 已阅读 $readCount 页 · 未处理 $unreadCount 页\n'
-                  '文字层 $textCount 页 · OCR $ocrCount 页 · 视觉 $visionCount 页'
-                  '${failedMap.isEmpty ? '' : ' · 失败 ${failedMap.length} 页'}',
-                );
-              },
+          ),
+        );
+      }
+      final textCount = (processed['text'] as List?)?.length ?? 0;
+      final ocrCount = (processed['ocr'] as List?)?.length ?? 0;
+      final visionCount = (processed['vision'] as List?)?.length ?? 0;
+      final readCount = (_info?['readPages'] as List?)?.length ?? 0;
+      final failedMap = _info?['failedPages'] as Map? ?? const {};
+      final processedUnion = <int>{
+        for (final k in ['text', 'ocr', 'vision'])
+          for (final p in (processed[k] as List? ?? const []))
+            if (p is int) p,
+      };
+      final unreadCount = (pageCount - processedUnion.length).clamp(0, pageCount);
+      items.add(
+        Text(
+          isImage
+              ? '图像原件${bytes != null ? ' · ${formatPlanningBytes(bytes)}' : ''}'
+                    '${ocrCount > 0 ? ' · 已 OCR 识别' : ''}'
+              : '共 $pageCount 页 · 已阅读 $readCount 页 · 未处理 $unreadCount 页\n'
+                    '文字层 $textCount 页 · OCR $ocrCount 页 · 视觉 $visionCount 页'
+                    '${failedMap.isEmpty ? '' : ' · 失败 ${failedMap.length} 页'}',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: appColors.textSecondary,
+          ),
+        ),
+      );
+      if (isImage) {
+        items.add(
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: _uniformButtonStyle(),
+              onPressed: idle && original
+                  ? () => _work((token) async {
+                      _part = await _library.processPage(
+                        _id,
+                        page,
+                        PlanningPageMethod.ocr,
+                        token,
+                      );
+                      _info = await _library.describe(_id);
+                    })
+                  : null,
+              icon: const Icon(
+                Icons.document_scanner_outlined,
+                size: AppMetrics.iconSm,
+              ),
+              label: const Text('本机 OCR 提取文字'),
             ),
-            Wrap(
-              spacing: AppMetrics.spaceSm,
-              children: [
-                OutlinedButton(
+          ),
+        );
+      } else {
+        items.add(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: _uniformButtonStyle(),
                   onPressed: idle && original
                       ? () => _work(
                           (token) => _processBook(token, onlyFailed: false),
                         )
                       : null,
-                  child: const Text('解析全书 · 自动续传'),
+                  icon: const Icon(
+                    Icons.auto_stories_outlined,
+                    size: AppMetrics.iconSm,
+                  ),
+                  label: const Text('解析全书 · 自动续传'),
                 ),
-                if (_failed.isNotEmpty ||
-                    (_info?['failedPages'] as Map? ?? const {}).isNotEmpty)
-                  OutlinedButton(
+              ),
+              const SizedBox(height: AppMetrics.spaceXs),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: _uniformButtonStyle(),
+                      onPressed: idle && original
+                          ? () => _work((token) async {
+                              _part = await _library.processPage(
+                                _id,
+                                page,
+                                PlanningPageMethod.ocr,
+                                token,
+                              );
+                              _info = await _library.describe(_id);
+                            })
+                          : null,
+                      icon: const Icon(
+                        Icons.document_scanner_outlined,
+                        size: AppMetrics.iconSm,
+                      ),
+                      label: const Text('本机 OCR'),
+                    ),
+                  ),
+                  const SizedBox(width: AppMetrics.spaceXs),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: _uniformButtonStyle(),
+                      onPressed: idle && original
+                          ? () => _work((_) async {
+                              _preview = _preview == null
+                                  ? await _library.previewPage(_id, page)
+                                  : null;
+                            })
+                          : null,
+                      icon: Icon(
+                        _preview == null
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: AppMetrics.iconSm,
+                      ),
+                      label: Text(_preview == null ? '查看原页' : '收起原页'),
+                    ),
+                  ),
+                ],
+              ),
+              if (_failed.isNotEmpty || failedMap.isNotEmpty) ...[
+                const SizedBox(height: AppMetrics.spaceXs),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: _uniformButtonStyle(
+                      foregroundColor: appColors.warning,
+                      side: BorderSide(
+                        color: appColors.warning.withValues(alpha: 0.45),
+                      ),
+                    ),
                     onPressed: idle && original
                         ? () => _work(
                             (token) => _processBook(token, onlyFailed: true),
                           )
                         : null,
-                    child: const Text('重试失败页'),
-                  ),
-                OutlinedButton(
-                  onPressed: idle && original
-                      ? () => _work((token) async {
-                          _part = await _library.processPage(
-                            _id,
-                            page,
-                            PlanningPageMethod.ocr,
-                            token,
-                          );
-                          _info = await _library.describe(_id);
-                        })
-                      : null,
-                  child: const Text('本机 OCR'),
-                ),
-                OutlinedButton(
-                  onPressed: idle && original
-                      ? () => _work((_) async {
-                          _preview = _preview == null
-                              ? await _library.previewPage(_id, page)
-                              : null;
-                        })
-                      : null,
-                  child: Text(_preview == null ? '查看原页' : '收起原页'),
-                ),
-              ],
-            ),
-          ],
-          if (outline.isNotEmpty)
-            ExpansionTile(
-              title: const Text('目录'),
-              children: [
-                for (final entry in outline)
-                  ListTile(
-                    title: Text(
-                      '${'  ' * (entry['depth'] as int? ?? 0)}${entry['title']}',
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      size: AppMetrics.iconSm,
                     ),
-                    subtitle: entry['page'] is int
-                        ? Text('第 ${entry['page']} 页')
-                        : entry['offset'] is int
-                        ? Text(
-                            '第 ${(entry['offset'] as int) + 1} 段'
-                            '${entry['line'] is int ? ' · 第 ${entry['line']} 行' : ''}',
-                          )
-                        : null,
-                    onTap: _outlineTap(entry, idle),
+                    label: const Text('重试失败页'),
                   ),
-              ],
-            ),
-          if (refs.any((ref) => ref['label'] != null))
-            ExpansionTile(
-              title: const Text('书签'),
-              children: [
-                for (final ref in refs.where((ref) => ref['label'] != null))
-                  ListTile(
-                    title: Text(ref['label'] as String),
-                    onTap: idle
-                        ? () => _work((_) => _load(ref['position'] as int))
-                        : null,
-                  ),
-              ],
-            ),
-          if (_info != null && _info!['kind'] == 'binary')
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.insert_drive_file_outlined),
-                title: Text(
-                  '${planningFileKindLabel('binary')} · '
-                  '${(_info!['extension'] as String? ?? '').isEmpty ? '无扩展名' : '.${_info!['extension']}'}',
                 ),
-                subtitle: Text(
-                  '大小：${_info!['bytes'] is int ? formatPlanningBytes(_info!['bytes'] as int) : '未知'}\n'
-                  '原件已安全保存在个人资料库工作空间。点击「引用到会话」后，可让规划助手委派开发模式解析或转换此文件。',
-                ),
+              ],
+            ],
+          ),
+        );
+      }
+    } else if (lines != null || characters != null || bytes != null) {
+      final summary = [
+        if (lines != null) '共 $lines 行',
+        if (characters != null) formatPlanningCharCount(characters),
+        if (bytes != null) formatPlanningBytes(bytes),
+        if (outlineTruncated) '大纲已截断',
+      ].join(' · ');
+      items.add(
+        Text(
+          summary,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: appColors.textSecondary,
+          ),
+        ),
+      );
+    }
+    if (items.isEmpty) return const SizedBox.shrink();
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(height: AppMetrics.spaceSm),
+          items[i],
+        ],
+      ],
+    );
+    if (!asCard) return content;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: appColors.card,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        border: Border.all(color: appColors.hairline),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(AppMetrics.spaceMd),
+        child: content,
+      ),
+    );
+  }
+
+  Widget _buildActionBar(
+    BuildContext context,
+    AppColors appColors, {
+    required bool idle,
+    required int? pageCount,
+    required int page,
+  }) => Wrap(
+    spacing: AppMetrics.spaceSm,
+    runSpacing: AppMetrics.spaceXs,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      FilledButton.icon(
+        style: _uniformButtonStyle(),
+        onPressed: idle
+            ? () => Navigator.pop(context, {
+                ..._info!,
+                'position': _position,
+              })
+            : null,
+        icon: const Icon(Icons.attach_file_rounded, size: AppMetrics.iconSm),
+        label: const Text('引用到会话'),
+      ),
+      if (_part != null)
+        OutlinedButton.icon(
+          style: _uniformButtonStyle(),
+          onPressed: idle
+              ? () => _work((_) async {
+                  await _library.mark(
+                    _id,
+                    _position,
+                    label: pageCount == null
+                        ? '第 $_loadedStartLine 行'
+                        : '第 $page 页',
+                  );
+                  _info = await _library.describe(_id);
+                })
+              : null,
+          icon: const Icon(
+            Icons.bookmark_add_outlined,
+            size: AppMetrics.iconSm,
+          ),
+          label: const Text('添加书签'),
+        ),
+      OutlinedButton.icon(
+        key: const Key('library-reader-delete'),
+        style: _uniformButtonStyle(
+          foregroundColor: appColors.error,
+          side: BorderSide(color: appColors.error.withValues(alpha: 0.45)),
+        ),
+        onPressed: idle ? _delete : null,
+        icon: const Icon(Icons.delete_outline_rounded, size: AppMetrics.iconSm),
+        label: const Text('删除资料'),
+      ),
+      if (!idle)
+        OutlinedButton.icon(
+          style: _uniformButtonStyle(),
+          onPressed: () => _running?.cancel(),
+          icon: const Icon(
+            Icons.stop_circle_outlined,
+            size: AppMetrics.iconSm,
+          ),
+          label: const Text('停止处理'),
+        ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final appColors = context.appColors;
+    final idle = _running == null;
+    final original = _info?['originalAvailable'] == true;
+    final page = _position + 1;
+    final outlineList = (_info?['outline'] as List? ?? const [])
+        .whereType<Map<String, Object?>>()
+        .toList();
+    final bookmarks = (_info?['references'] as List? ?? const [])
+        .whereType<Map<String, Object?>>()
+        .where((ref) => ref['label'] != null)
+        .toList();
+    final processed = _info?['processedPages'] as Map? ?? const {};
+    final pageCount = _pages;
+    final characters = _info?['characters'] as int?;
+    final lines = _info?['lines'] as int?;
+    final bytes = _info?['bytes'] as int?;
+    final outlineTruncated = _info?['outlineTruncated'] == true;
+    final isLegacy = _part?['legacy'] == true;
+    final matches = _matches;
+    final searchTotal = _searchTotal;
+    final pagedText = _part?['text'] as String?;
+
+    final statusChildren = <Widget>[
+      if (_info != null && !original)
+        Text(
+          '原件缺失 · 已缓存的内容仍可浏览，请重新关联同版本文件后下载或更新',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: appColors.warning,
+          ),
+        ),
+      if (!original && _info != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: idle
+                ? () => _work((token) async {
+                    if (await _library.relink(_id)) {
+                      _info = await _library.describe(
+                        _id,
+                        ensureIndex: true,
+                        token: token,
+                      );
+                      _position = _info!['position'] as int? ?? 0;
+                      if (_isPaged) {
+                        await _loadPage(_position);
+                      } else if (_info!['kind'] != 'binary') {
+                        await _loadText(startLine: 1);
+                      }
+                    }
+                  })
+                : null,
+            child: const Text('重新关联原件'),
+          ),
+        ),
+      if (!idle)
+        LinearProgressIndicator(
+          value: _batchTotal == null ? null : _checked / _batchTotal!,
+        ),
+      if (_batchTotal != null) Text('已检查 $_checked / $_batchTotal 页'),
+      if (_message != null) Text(_message!),
+      if (_info != null)
+        _buildActionBar(
+          context,
+          appColors,
+          idle: idle,
+          pageCount: pageCount,
+          page: page,
+        ),
+    ];
+
+    final mainContentChildren = <Widget>[
+      if (_info != null && _info!['kind'] == 'binary')
+        Card(
+          margin: EdgeInsets.zero,
+          elevation: 0,
+          color: appColors.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+            side: BorderSide(color: appColors.hairline),
+          ),
+          child: ListTile(
+            leading: Icon(
+              Icons.insert_drive_file_outlined,
+              color: appColors.primary,
+            ),
+            title: Text(
+              '${planningFileKindLabel('binary')} · '
+              '${(_info!['extension'] as String? ?? '').isEmpty ? '无扩展名' : '.${_info!['extension']}'}',
+            ),
+            subtitle: Text(
+              '大小：${bytes != null ? formatPlanningBytes(bytes) : '未知'}\n'
+              '原件已安全保存在个人资料库工作空间。点击「引用到会话」后，可让规划助手委派开发模式解析或转换此文件。',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: appColors.textSecondary,
               ),
             ),
-          if (_info != null && _info!['kind'] != 'binary') ...[
-          if (pageCount == null && parts != null)
-            Text(
-              '共 $parts 段'
-              '${lines != null ? ' · $lines 行' : ''}'
-              '${characters != null ? ' · $characters 字' : ''}'
-              '${outlineTruncated ? ' · 目录已截断' : ''}',
-            ),
+          ),
+        ),
+      if (_info != null && _info!['kind'] != 'binary') ...[
+        if (_info!['kind'] != 'image')
           TextField(
             controller: _query,
             enabled: idle,
             decoration: InputDecoration(
-              labelText: pageCount == null ? '查找正文（空格分隔多个关键词）' : '检索已处理页',
-              suffixIcon: IconButton(
-                tooltip: '查找',
-                icon: const Icon(Icons.search_rounded),
-                onPressed: idle
-                    ? () => _work((_) => _load(0, query: _query.text))
-                    : null,
+              isDense: true,
+              prefixIcon: const Icon(
+                Icons.search_rounded,
+                size: AppMetrics.iconSm,
+              ),
+              hintText: pageCount == null ? '查找正文（空格分隔多个关键词）' : '检索已处理页',
+              filled: true,
+              fillColor: appColors.card,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderSide: BorderSide(color: appColors.hairline),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderSide: BorderSide(color: appColors.hairline),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderSide: BorderSide(color: appColors.primary),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceMd,
+                vertical: AppMetrics.spaceSm + 2,
+              ),
+              suffixIcon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_query.text.isNotEmpty)
+                    IconButton(
+                      tooltip: '清空',
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: AppMetrics.iconSm,
+                      ),
+                      onPressed: idle
+                          ? () {
+                              _query.clear();
+                              setState(_clearSearch);
+                            }
+                          : null,
+                    ),
+                  IconButton(
+                    tooltip: '查找',
+                    icon: const Icon(
+                      Icons.arrow_forward_rounded,
+                      size: AppMetrics.iconSm,
+                    ),
+                    onPressed: idle
+                        ? () => _work(
+                            (_) => _isPaged
+                                ? _loadPage(0, query: _query.text)
+                                : _runSearch(_query.text),
+                          )
+                        : null,
+                  ),
+                ],
               ),
             ),
-            onSubmitted: (text) => _work((_) => _load(0, query: text)),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (text) => _work(
+              (_) => _isPaged ? _loadPage(0, query: text) : _runSearch(text),
+            ),
           ),
-          if (matches != null) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '找到 ${searchTotal ?? matches.length} 处匹配，展示 ${matches.length} 处',
-                  ),
-                ),
-                TextButton(
-                  onPressed: idle
-                      ? () => setState(() {
-                          _matches = null;
-                          _searchTotal = null;
-                        })
-                      : null,
-                  child: const Text('返回正文'),
-                ),
-              ],
-            ),
-            for (var i = 0; i < matches.length; i++)
-              Card(
-                key: Key('library-search-match-$i'),
-                child: ListTile(
-                  title: Text(
-                    '第 ${matches[i]['line'] as int? ?? 1} 行 · '
-                    '第 ${((matches[i]['offset'] as int?) ?? 0) + 1} 段',
-                  ),
-                  subtitle: Text(matches[i]['excerpt'] as String? ?? ''),
-                  onTap: idle && matches[i]['offset'] is int
-                      ? () => _work(
-                          (_) => _load(matches[i]['offset'] as int),
-                        )
-                      : null,
-                ),
-              ),
-          ],
+        if (matches != null) ...[
           Row(
             children: [
-              IconButton(
-                tooltip: '上一段或页',
-                icon: const Icon(Icons.chevron_left),
-                onPressed: idle && matches == null && _position > 0
-                    ? () => _work((_) => _load(_position - 1))
-                    : null,
+              Expanded(
+                child: Text(
+                  '找到 ${searchTotal ?? matches.length} 处匹配'
+                  '${_searchMatchMode == 'all' ? '（全部命中）' : _searchMatchMode == 'partial' ? '（按命中词数优先）' : ''}'
+                  '，展示 ${matches.length} 处',
+                ),
               ),
-              Text(
-                pageCount == null
-                    ? '第 $page 段${parts != null ? ' / $parts' : ''}'
-                    : '第 $page 页',
-              ),
-              IconButton(
-                tooltip: '下一段或页',
-                icon: const Icon(Icons.chevron_right),
-                onPressed: idle && matches == null && _part?['nextOffset'] is int
-                    ? () => _work((_) => _load(_part!['nextOffset'] as int))
-                    : null,
+              TextButton(
+                onPressed: idle ? () => setState(_clearSearch) : null,
+                child: const Text('返回正文'),
               ),
             ],
           ),
-          if (matches == null && _preview != null)
-            InteractiveViewer(child: Image.memory(_preview!)),
-          if (matches == null && _part?['message'] is String)
-            Text(_part!['message'] as String),
-          if (matches == null && text != null)
-            SelectableText(text.isEmpty ? '此处没有可读文字' : text),
-          ],
+          for (var i = 0; i < matches.length; i++)
+            Card(
+              key: Key('library-search-match-$i'),
+              margin: EdgeInsets.zero,
+              elevation: 0,
+              color: appColors.card,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                side: BorderSide(color: appColors.hairline),
+              ),
+              child: ListTile(
+                title: Text(
+                  '第 ${matches[i]['line'] as int? ?? 1} 行'
+                  '${matches[i]['matchedTerms'] is List ? ' · 命中 ${(matches[i]['matchedTerms'] as List).join('、')}' : ''}',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: appColors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  matches[i]['excerpt'] as String? ?? '',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: appColors.textSecondary,
+                  ),
+                ),
+                onTap: idle
+                    ? () => _work(
+                        (_) => matches[i]['line'] is int && !isLegacy
+                            ? _loadText(startLine: matches[i]['line'] as int)
+                            : _loadText(
+                                offset: matches[i]['offset'] as int? ?? 0,
+                              ),
+                      )
+                    : null,
+              ),
+            ),
+          if (_searchNextOffset != null && _activeSearchQuery != null)
+            Align(
+              alignment: Alignment.center,
+              child: OutlinedButton(
+                key: const Key('library-search-load-more'),
+                onPressed: idle
+                    ? () => _work(
+                        (_) => _runSearch(
+                          _activeSearchQuery!,
+                          offset: _searchNextOffset!,
+                          append: true,
+                        ),
+                      )
+                    : null,
+                child: const Text('加载更多匹配'),
+              ),
+            ),
         ],
+        if (_isPaged) ...[
+          if (_info!['kind'] != 'image')
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: appColors.card,
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                border: Border.all(color: appColors.hairline),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.spaceSm,
+                  vertical: AppMetrics.spaceXs,
+                ),
+                child: Wrap(
+                  spacing: AppMetrics.spaceSm,
+                  runSpacing: AppMetrics.spaceXs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '上一页',
+                          icon: const Icon(Icons.chevron_left),
+                          onPressed: idle && matches == null && _position > 0
+                              ? () => _work((_) => _loadPage(_position - 1))
+                              : null,
+                        ),
+                        Text(
+                          '第 $page 页 / $pageCount',
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(fontWeight: FontWeight.w500),
+                        ),
+                        IconButton(
+                          tooltip: '下一页',
+                          icon: const Icon(Icons.chevron_right),
+                          onPressed:
+                              idle &&
+                                  matches == null &&
+                                  _part?['nextOffset'] is int
+                              ? () => _work(
+                                  (_) => _loadPage(_part!['nextOffset'] as int),
+                                )
+                              : null,
+                        ),
+                      ],
+                    ),
+                    if (pagedText != null && pagedText.isNotEmpty)
+                      TextButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: pagedText),
+                          );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            const SnackBar(content: Text('已复制本页文字')),
+                          );
+                        },
+                        icon: const Icon(
+                          Icons.copy_rounded,
+                          size: AppMetrics.iconSm,
+                        ),
+                        label: const Text('复制本页'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          if (matches == null && _part?['message'] is String)
+            Text(
+              _part!['message'] as String,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: appColors.warning,
+              ),
+            ),
+          if (matches == null)
+            LayoutBuilder(
+              builder: (context, box) {
+                final hasPreview = _preview != null;
+                final previewCard = hasPreview
+                    ? DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: appColors.card,
+                          borderRadius: BorderRadius.circular(
+                            AppMetrics.radiusMd,
+                          ),
+                          border: Border.all(color: appColors.hairline),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            AppMetrics.radiusMd,
+                          ),
+                          child: InteractiveViewer(
+                            minScale: 0.5,
+                            maxScale: 4.0,
+                            child: Image.memory(
+                              _preview!,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                      )
+                    : null;
+                final textCard = pagedText != null
+                    ? DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: appColors.card,
+                          borderRadius: BorderRadius.circular(
+                            AppMetrics.radiusMd,
+                          ),
+                          border: Border.all(color: appColors.hairline),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                          child: pagedText.isEmpty
+                              ? Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _info!['kind'] == 'image'
+                                          ? '尚未提取图片文字，点击下方按钮可进行本机离线 OCR 识别。'
+                                          : '当前页没有内嵌文字层（可能是扫描页或图片页）。',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            color: appColors.textSecondary,
+                                          ),
+                                    ),
+                                    if (original) ...[
+                                      const SizedBox(
+                                        height: AppMetrics.spaceSm,
+                                      ),
+                                      Wrap(
+                                        spacing: AppMetrics.spaceSm,
+                                        runSpacing: AppMetrics.spaceXs,
+                                        children: [
+                                          if (!hasPreview)
+                                            OutlinedButton.icon(
+                                              style: _uniformButtonStyle(),
+                                              onPressed: idle
+                                                  ? () => _work((_) async {
+                                                      _preview = await _library
+                                                          .previewPage(
+                                                            _id,
+                                                            page,
+                                                          );
+                                                    })
+                                                  : null,
+                                              icon: const Icon(
+                                                Icons.visibility_outlined,
+                                                size: AppMetrics.iconSm,
+                                              ),
+                                              label: const Text('查看原页'),
+                                            ),
+                                          OutlinedButton.icon(
+                                            style: _uniformButtonStyle(),
+                                            onPressed: idle
+                                                ? () => _work((token) async {
+                                                    _part = await _library
+                                                        .processPage(
+                                                          _id,
+                                                          page,
+                                                          PlanningPageMethod
+                                                              .ocr,
+                                                          token,
+                                                        );
+                                                    _info = await _library
+                                                        .describe(_id);
+                                                  })
+                                                : null,
+                                            icon: const Icon(
+                                              Icons.document_scanner_outlined,
+                                              size: AppMetrics.iconSm,
+                                            ),
+                                            label: const Text('本机 OCR 识别本页'),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ],
+                                )
+                              : SelectableText(
+                                  pagedText,
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(height: 1.65),
+                                ),
+                        ),
+                      )
+                    : null;
+
+                if (previewCard != null &&
+                    textCard != null &&
+                    box.maxWidth >= 860) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: previewCard),
+                      const SizedBox(width: AppMetrics.spaceMd),
+                      Expanded(child: textCard),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ?previewCard,
+                    if (previewCard != null && textCard != null)
+                      const SizedBox(height: AppMetrics.spaceSm),
+                    ?textCard,
+                  ],
+                );
+              },
+            ),
+        ] else if (matches == null) ...[
+          if (_part?['message'] is String) Text(_part!['message'] as String),
+          if (_loadedStartLine > 1 && !isLegacy)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: idle ? () => _work((_) => _loadText(startLine: 1)) : null,
+                child: const Text('回到开头'),
+              ),
+            ),
+          if (_part != null)
+            LibraryTextPreviewCard(
+              text: _continuousText,
+              title: widget.title,
+              isCode: _isCode,
+              extension: _info?['extension'] as String?,
+              startLine: _loadedStartLine,
+              endLine: _loadedEndLine > 0 ? _loadedEndLine : null,
+              totalLines: lines,
+            ),
+          if (_hasMoreText && !isLegacy && _nextStartLine != null)
+            Align(
+              alignment: Alignment.center,
+              child: OutlinedButton(
+                key: const Key('library-text-load-more'),
+                onPressed: idle
+                    ? () => _work(
+                        (_) => _loadText(
+                          startLine: _nextStartLine,
+                          append: true,
+                        ),
+                      )
+                    : null,
+                child: Text(
+                  '继续加载后续内容（已显示 $_loadedStartLine–$_loadedEndLine 行'
+                  '${lines != null ? ' / 共 $lines 行' : ''}）',
+                ),
+              ),
+            ),
+          if (isLegacy && _part?['nextOffset'] is int)
+            Align(
+              alignment: Alignment.center,
+              child: OutlinedButton(
+                onPressed: idle
+                    ? () => _work(
+                        (_) => _loadText(
+                          offset: _part!['nextOffset'] as int,
+                        ),
+                      )
+                    : null,
+                child: const Text('读取下一段'),
+              ),
+            ),
+        ],
+      ],
+    ];
+
+    return Scaffold(
+      appBar: AppTopBar(
+        title: widget.title,
+        actions: [
+          if (original)
+            IconButton(
+              key: const Key('library-reader-export'),
+              tooltip: '下载 / 另存为',
+              icon: const Icon(Icons.download_outlined),
+              onPressed: idle
+                  ? () => exportLibraryFileWithFeedback(context, _library, _id)
+                  : null,
+            ),
+        ],
+      ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 960) {
+            final pad = AppLayout.pagePadding(context);
+            final sidebarItems = <Widget>[
+              if (_info != null && _info!['kind'] != 'binary')
+                _buildMetaAndOcrSection(
+                  context,
+                  appColors,
+                  idle: idle,
+                  original: original,
+                  page: page,
+                  pageCount: pageCount,
+                  lines: lines,
+                  characters: characters,
+                  bytes: bytes,
+                  outlineTruncated: outlineTruncated,
+                  processed: processed,
+                  asCard: true,
+                ),
+              if (outlineList.isNotEmpty)
+                _buildOutlineCard(
+                  outlineList,
+                  idle,
+                  appColors,
+                  alwaysExpanded: true,
+                ),
+              if (bookmarks.isNotEmpty)
+                _buildBookmarksCard(
+                  bookmarks,
+                  idle,
+                  appColors,
+                  alwaysExpanded: true,
+                ),
+            ];
+            final hasSidebar = sidebarItems.isNotEmpty;
+            return Padding(
+              padding: pad,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (hasSidebar) ...[
+                    SizedBox(
+                      key: const Key('library-reader-sidebar'),
+                      width: 300,
+                      child: ListView(
+                        children: [
+                          for (final item in sidebarItems)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppMetrics.spaceSm,
+                              ),
+                              child: item,
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppMetrics.spaceLg),
+                  ],
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        for (final child in [
+                          ...statusChildren,
+                          ...mainContentChildren,
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: AppMetrics.spaceSm,
+                            ),
+                            child: child,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return _LibraryBody(
+            children: [
+              ...statusChildren,
+              if (_info != null &&
+                  (_info!['kind'] != 'binary' || pageCount != null))
+                _buildMetaAndOcrSection(
+                  context,
+                  appColors,
+                  idle: idle,
+                  original: original,
+                  page: page,
+                  pageCount: pageCount,
+                  lines: lines,
+                  characters: characters,
+                  bytes: bytes,
+                  outlineTruncated: outlineTruncated,
+                  processed: processed,
+                  asCard: false,
+                ),
+              if (outlineList.isNotEmpty)
+                _buildOutlineCard(
+                  outlineList,
+                  idle,
+                  appColors,
+                  alwaysExpanded: false,
+                ),
+              if (bookmarks.isNotEmpty)
+                _buildBookmarksCard(
+                  bookmarks,
+                  idle,
+                  appColors,
+                  alwaysExpanded: false,
+                ),
+              ...mainContentChildren,
+            ],
+          );
+        },
       ),
     );
   }
@@ -1098,17 +2702,14 @@ class _LibraryBody extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => PageContentFrame(
-    maxWidth: AppLayout.settingsMaxWidth,
-    child: ListView(
-      padding: AppLayout.pagePadding(context),
-      children: [
-        for (final child in children)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-            child: child,
-          ),
-      ],
-    ),
+  Widget build(BuildContext context) => ListView(
+    padding: AppLayout.pagePadding(context),
+    children: [
+      for (final child in children)
+        Padding(
+          padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+          child: child,
+        ),
+    ],
   );
 }

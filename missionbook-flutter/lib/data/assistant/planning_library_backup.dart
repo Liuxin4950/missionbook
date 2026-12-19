@@ -148,6 +148,17 @@ class _NativePlanningBackup implements PlanningLibraryBackup {
       if (!options.results) continue;
       final index = library._index(dir);
       if (await index.exists()) yield ('$id/text.jsonl', index);
+      final extracted = library._extractedText(dir);
+      if (await extracted.exists()) {
+        yield ('$id/extracted.txt', extracted);
+      } else if (!options.originals &&
+          (info['kind'] as String? ??
+                  library._inferKindFromName(info['name'] as String? ?? '')) ==
+              'text' &&
+          await library._original(dir).exists()) {
+        // 仅备份解析结果时，纯文本仍可导出为 extracted.txt 以便无原件恢复后继续阅读。
+        yield ('$id/extracted.txt', library._original(dir));
+      }
       final pages = Directory('${dir.path}/pages');
       if (await pages.exists()) {
         await for (final page in pages.list(followLinks: false)) {
@@ -478,8 +489,10 @@ int _extractLibraryBackup(String path, String stage) {
               entries['$id/source']['sha256'] != version)) {
         throw const FormatException('资料目录或原件版本不匹配');
       }
-      // 恢复包没有正文索引（或只有原件）时清掉文本索引派生字段，避免把旧元数据当作有效索引。
+      // 恢复包没有正文索引/缓存且无原件时清掉文本索引派生字段，避免把旧元数据当作有效索引。
       if (!names.contains('$id/text.jsonl') &&
+          !names.contains('$id/extracted.txt') &&
+          !names.contains('$id/source') &&
           info['pages'] == null &&
           _textIndexFields.any(info.containsKey)) {
         final cleaned = Map<String, Object?>.from(info);
@@ -503,7 +516,8 @@ bool _allowedLibraryEntry(String name) {
     return false;
   }
   final entry = name.substring(slash + 1);
-  return const {'info.json', 'source', 'text.jsonl'}.contains(entry) ||
+  return const {'info.json', 'source', 'text.jsonl', 'extracted.txt'}
+          .contains(entry) ||
       _cacheEntry.hasMatch(entry);
 }
 

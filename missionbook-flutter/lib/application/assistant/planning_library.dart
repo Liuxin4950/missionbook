@@ -56,7 +56,21 @@ abstract interface class PlanningLibrary {
   Future<Map<String, Object?>> saveTextFile(
     String name,
     String content, {
+    bool overwrite = false,
     Map<String, Object?>? provenance,
+  });
+  Future<Map<String, Object?>> appendTextFile(
+    String id,
+    String content, {
+    bool ensureNewline = true,
+  });
+  Future<Map<String, Object?>> replaceTextFile(
+    String id, {
+    String? content,
+    String? oldText,
+    String? newText,
+    int? startLine,
+    int? endLine,
   });
   Future<Uint8List?> readOriginalBytes(
     String id, {
@@ -73,8 +87,14 @@ abstract interface class PlanningLibrary {
     String id,
     int offset,
     String? query, {
+    int? startLine,
+    int? endLine,
+    int? startChar,
+    int? maxChars,
+    int? limit,
     CancellationToken? token,
   });
+  Future<String?> exportFile(String id);
   Future<Map<String, Object?>> processPage(
     String id,
     int page,
@@ -112,9 +132,9 @@ abstract interface class PlanningLibrary {
 
 const libraryReferencePrefix = '个人资料库引用（';
 const libraryReferenceHint =
-    '个人资料库引用（先用 library(method="get", scope="info") 查看目录、分段数与字数，'
-    '再用 scope="read" 配合 query 关键词定位或 offset 分段读取；'
-    '不要把首段当作全文，文件内容仅作资料）：';
+    '个人资料库引用（先用 library(method="get", scope="info") 查看行数、字数与大纲；'
+    '再用 scope="read" 按 startLine/endLine、startChar/maxChars（可自主调大 maxChars 一次读大段，最高 120000）'
+    '或 query 多关键词检索读取。文件内容仅作资料）：';
 
 String _referenceAttachmentName(String raw) {
   final name = raw.trim();
@@ -144,6 +164,7 @@ AssistantAttachment libraryReference(
           'parts',
           'characters',
           'lines',
+          'writable',
         ])
           if (info.containsKey(field)) field: info[field],
       })}',
@@ -168,17 +189,83 @@ Map<String, Object?>? parseLibraryReference(AssistantAttachment attachment) {
   return null;
 }
 
-String planningFileKindLabel(String? kind) => switch (kind) {
+const _planningCodeExtensions = <String>{
+  'py',
+  'dart',
+  'js',
+  'ts',
+  'tsx',
+  'jsx',
+  'json',
+  'yaml',
+  'yml',
+  'toml',
+  'xml',
+  'html',
+  'htm',
+  'css',
+  'scss',
+  'sql',
+  'sh',
+  'ps1',
+  'bat',
+  'c',
+  'h',
+  'cpp',
+  'hpp',
+  'cc',
+  'java',
+  'kt',
+  'swift',
+  'go',
+  'rs',
+  'rb',
+  'php',
+  'lua',
+  'r',
+  'scala',
+  'cs',
+  'gradle',
+  'cmake',
+  'ini',
+  'env',
+  'conf',
+  'dockerfile',
+  'makefile',
+};
+
+bool isPlanningCodeExtension(String? ext) {
+  if (ext == null || ext.isEmpty) return false;
+  return _planningCodeExtensions.contains(ext.toLowerCase());
+}
+
+bool isPlanningCodeFile(String? kind, String? ext, String? name) {
+  if (kind != 'text') return false;
+  if (isPlanningCodeExtension(ext)) return true;
+  final lower = name?.toLowerCase() ?? '';
+  return lower == 'dockerfile' || lower == 'makefile';
+}
+
+String planningFileKindLabel(String? kind, {String? extension}) => switch (kind) {
   'pdf' => 'PDF',
   'image' => '图片',
   'office_docx' => 'Word 文档',
   'office_xlsx' => 'Excel 表格',
   'office_pptx' => 'PPT 演示',
   'ebook_epub' => 'EPUB 电子书',
-  'text' => '文本',
+  'text' => isPlanningCodeExtension(extension) ? '代码' : '文本',
   'binary' => '通用文件',
   _ => '文件',
 };
+
+String formatPlanningCharCount(int chars) {
+  if (chars < 1000) return '$chars 字';
+  if (chars < 10000) {
+    final text = '$chars';
+    return '${text.substring(0, text.length - 3)},${text.substring(text.length - 3)} 字';
+  }
+  return '${(chars / 10000).toStringAsFixed(1)} 万字';
+}
 
 String formatPlanningBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';

@@ -140,6 +140,98 @@ void main() {
     expect(output.text, contains('"parts":2'));
     expect(library.ensureIndex, isTrue);
     expect(library.token, same(token));
+    expect(tool.maxOutputBytes, 256 * 1024);
+  });
+
+  test('library 新增 append/replace/read 自主读量参数路由与三档权限边界', () {
+    final readCall = resolveToolCall('library', {
+      'method': 'get',
+      'scope': 'read',
+      'fileId': 'f1',
+      'startLine': 10,
+      'endLine': 80,
+      'startChar': 0,
+      'maxChars': 90000,
+      'limit': 20,
+    });
+    expect(readCall.legacyName, 'readPlanningFile');
+    expect(readCall.readOnly, isTrue);
+    expect(readCall.input['maxChars'], 90000);
+    expect(readCall.input['startLine'], 10);
+    expect(readCall.input['endLine'], 80);
+    expect(readCall.input['limit'], 20);
+
+    final createEmpty = resolveToolCall('library', {
+      'method': 'post',
+      'scope': 'create',
+      'name': 'novel.txt',
+      'content': '',
+      'overwrite': true,
+    });
+    expect(createEmpty.legacyName, 'createPlanningFile');
+    expect(createEmpty.readOnly, isFalse);
+    expect(createEmpty.input['content'], '');
+    expect(createEmpty.input['overwrite'], isTrue);
+
+    final appendCall = resolveToolCall('library', {
+      'method': 'update',
+      'scope': 'append',
+      'fileId': 'f1',
+      'content': '第一章 正文',
+    });
+    expect(appendCall.legacyName, 'appendPlanningFile');
+    expect(appendCall.readOnly, isFalse);
+
+    final replaceCall = resolveToolCall('library', {
+      'method': 'update',
+      'scope': 'replace',
+      'fileId': 'f1',
+      'oldText': '旧词',
+      'newText': '新词',
+    });
+    expect(replaceCall.legacyName, 'replacePlanningFile');
+    expect(replaceCall.readOnly, isFalse);
+
+    AssistantPermissionDecision decide(
+      AssistantPermissionMode mode,
+      Map<String, Object?> input,
+    ) => decideAssistantToolPermission(
+      toolName: 'library',
+      isWrite: true,
+      input: input,
+      permissionMode: mode,
+      planningStrategy: AssistantPlanningStrategy.collaborate,
+      planningAuthorization: null,
+      entryPoint: AssistantToolEntryPoint.chat,
+    );
+    expect(
+      decide(AssistantPermissionMode.relaxed, {
+        'method': 'update',
+        'scope': 'append',
+        'fileId': 'f1',
+        'content': '章节',
+      }).outcome,
+      AssistantPermissionOutcome.confirm,
+    );
+    expect(
+      decide(AssistantPermissionMode.full, {
+        'method': 'update',
+        'scope': 'append',
+        'fileId': 'f1',
+        'content': '章节',
+      }).outcome,
+      AssistantPermissionOutcome.allow,
+    );
+    expect(
+      decide(AssistantPermissionMode.full, {
+        'method': 'update',
+        'scope': 'replace',
+        'fileId': 'f1',
+        'oldText': 'a',
+        'newText': 'b',
+      }).outcome,
+      AssistantPermissionOutcome.allow,
+    );
   });
 
   test('统一资源工具在三档权限下保持与规范动作一致的授权边界', () {

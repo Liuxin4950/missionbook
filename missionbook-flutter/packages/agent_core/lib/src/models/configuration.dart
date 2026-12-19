@@ -17,7 +17,7 @@ enum OutputLimitField { maxTokens, maxCompletionTokens }
 abstract final class DeepSeekFlash {
   static const contextWindowTokens = 1048576; // 输入与输出共用 1 Mi token。
   static const outputTokenLimit = 393216; // 单次最大输出，包含思考。
-  static const defaultOutputTokens = 8192; // 日常非思考回答采用 8 Ki。
+  static const defaultOutputTokens = 16384; // 日常回答采用 16 Ki，避免长文或带思考时被截断。
   static const maxImageTokens = 1024;
   static const maxImageBytes = 32 * 1024 * 1024;
   static const maxRequestBytes = 48 * 1024 * 1024;
@@ -313,7 +313,7 @@ final class ContextPolicy {
     this.headroomTokens = 512,
     this.keepRecentMessages = 6,
     this.summaryMaxTokens = 1024,
-    this.maxSummaryCalls = 3,
+    this.maxSummaryCalls = 6,
   }) {
     if (!triggerRatio.isFinite ||
         !targetRatio.isFinite ||
@@ -363,7 +363,7 @@ final class ContextPolicy {
       headroomTokens: _integer(json, 'headroomTokens', fallback: 512),
       keepRecentMessages: _integer(json, 'keepRecentMessages', fallback: 6),
       summaryMaxTokens: _integer(json, 'summaryMaxTokens', fallback: 1024),
-      maxSummaryCalls: _integer(json, 'maxSummaryCalls', fallback: 3),
+      maxSummaryCalls: _integer(json, 'maxSummaryCalls', fallback: 6),
     );
   }
 }
@@ -402,7 +402,7 @@ final class AgentConfiguration {
     required this.defaultModelProfile,
     String? summaryModelProfile,
     this.maxSteps = 16,
-    this.maxRunDuration = const Duration(minutes: 15),
+    this.maxRunDuration = const Duration(minutes: 60),
     ContextPolicy? context,
   }) : profiles = List.unmodifiable(profiles),
        summaryModelProfile = summaryModelProfile ?? defaultModelProfile,
@@ -468,7 +468,7 @@ final class AgentConfiguration {
           : readString(json, 'summaryModelProfile'),
       maxSteps: _integer(json, 'maxSteps', fallback: 16),
       maxRunDuration: Duration(
-        milliseconds: _integer(json, 'maxRunDurationMs', fallback: 900000),
+        milliseconds: _integer(json, 'maxRunDurationMs', fallback: 3600000),
       ),
       context: json['context'] == null
           ? null

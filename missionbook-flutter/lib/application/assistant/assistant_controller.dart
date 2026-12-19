@@ -617,9 +617,21 @@ class AssistantController extends ChangeNotifier {
   int get contextWindowTokens =>
       (_sessions.active?.modelProfile ?? _configuration.profile(modelProfileId))
           .contextWindowTokens;
-  int get reservedOutputTokens =>
-      _sessions.active?.outputTokens ??
-      _configuration.profile(modelProfileId).maxOutputTokens;
+  int get reservedOutputTokens {
+    final session = _sessions.active;
+    final profile =
+        session?.modelProfile ?? _configuration.profile(modelProfileId);
+    return effectiveOutputTokens(
+      profile,
+      ModelRequest(
+        systemPrompt: '',
+        messages: const [],
+        tools: const [],
+        maxOutputTokens: session?.outputTokens ?? profile.maxOutputTokens,
+        reasoningEffort: session?.reasoningEffort ?? reasoningEffort,
+      ),
+    );
+  }
   int get contextInputLimit =>
       contextWindowTokens -
       reservedOutputTokens -

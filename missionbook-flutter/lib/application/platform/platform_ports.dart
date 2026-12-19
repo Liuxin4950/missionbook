@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'assistant_attachment_picker.dart';
 import 'backup_file_picker.dart';
 import 'desktop_input.dart';
+import 'file_export.dart';
 import 'file_source.dart';
 import 'speech_model_store.dart';
 import 'today_widget_appearance.dart';
@@ -18,6 +19,7 @@ class PlatformPorts {
     required this.usageWidgetAppearance,
     required this.desktopInput,
     required this.fileSources,
+    required this.fileExport,
   });
 
   final AssistantAttachmentPicker attachments;
@@ -27,6 +29,7 @@ class PlatformPorts {
   final UsageWidgetAppearanceStore usageWidgetAppearance;
   final DesktopInputPort desktopInput;
   final PlatformFileSourcePort fileSources;
+  final PlatformFileExportPort fileExport;
 }
 
 class PlatformPortsScope extends InheritedWidget {

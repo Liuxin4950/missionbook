@@ -127,7 +127,7 @@ class ProviderModel {
     required this.modelId,
     this.displayName,
     this.contextWindowTokens = 64000,
-    this.maxOutputTokens = 4096,
+    this.maxOutputTokens = 16384,
     this.outputTokenLimit,
     this.supportsImages = true,
     this.reasoningEffort = ReasoningEffort.off,
@@ -143,12 +143,12 @@ class ProviderModel {
     }
     if (modelId.trim().isEmpty) throw ArgumentError('请填写模型编号');
     if (contextWindowTokens <= maxOutputTokens) {
-      throw ArgumentError('上下文窗口必须大于日常输出预算');
+      throw ArgumentError('上下文窗口必须大于单次回复预算');
     }
-    if (maxOutputTokens < 1) throw ArgumentError('日常输出预算必须大于零');
+    if (maxOutputTokens < 1) throw ArgumentError('单次回复预算必须大于零');
     if (outputTokenLimit != null &&
         (outputTokenLimit! < 1 || maxOutputTokens > outputTokenLimit!)) {
-      throw ArgumentError('日常输出预算不能超过模型输出上限');
+      throw ArgumentError('单次回复预算不能超过输出硬上限');
     }
     if (temperature != null &&
         (!temperature!.isFinite || temperature! < 0 || temperature! > 2)) {
@@ -282,7 +282,7 @@ class ProviderModel {
         ? json['displayName'] as String
         : null,
     contextWindowTokens: _readInt(json, 'contextWindowTokens', fallback: 64000),
-    maxOutputTokens: _readInt(json, 'maxOutputTokens', fallback: 4096),
+    maxOutputTokens: _readInt(json, 'maxOutputTokens', fallback: 16384),
     outputTokenLimit: json['outputTokenLimit'] == null
         ? null
         : _readInt(json, 'outputTokenLimit'),

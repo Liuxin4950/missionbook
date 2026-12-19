@@ -10,6 +10,7 @@ export 'src/tool.dart';
 export 'src/skill.dart';
 export 'src/json_value.dart' show freezeJsonObject;
 export 'src/models/configuration.dart' hide readString, readObject;
+export 'src/models/wire_codec.dart' show effectiveOutputTokens;
 export 'src/models/http_agent_model.dart';
 export 'src/models/model_registry.dart';
 export 'src/models/image_input.dart';

@@ -327,6 +327,7 @@ class AssistantTools {
     FutureOr<ToolOutput> Function(Map<String, Object?>, ToolContext) handler, {
     bool readOnly = false,
     bool Function(Map<String, Object?> input)? readOnlyWhen,
+    int? maxOutputBytes,
   }) => AgentTool(
     definition: ToolDefinition(
       name: name,
@@ -336,6 +337,7 @@ class AssistantTools {
     execute: handler,
     readOnly: readOnly,
     readOnlyWhen: readOnlyWhen,
+    maxOutputBytes: maxOutputBytes,
   );
 
   static Map<String, Object?> _schema(

@@ -4,7 +4,7 @@
 
 ## 工程与工具链
 
-- 工程目录：`missionbook-flutter/`，版本 `0.2.34+2036`（`pubspec.yaml`）。
+- 工程目录：`missionbook-flutter/`，版本 `4.0.0+2037`（`pubspec.yaml`）。
 - Flutter `>=3.44.0`、Dart `>=3.12.0`（`pubspec.lock` 的 `sdks`）。
 - Android Gradle Plugin `9.1.1`、Kotlin `2.3.21`（`android/settings.gradle.kts`）；Java `17`（`compileOptions` / `jvmTarget`）。
 - `compileSdk`、`minSdk` 跟随 Flutter（`flutter.compileSdkVersion` / `flutter.minSdkVersion`）；`targetSdk = 28`，`applicationId` 与 `namespace` 均为 `chat.liuxin.mission_book`（`android/app/build.gradle.kts`）。

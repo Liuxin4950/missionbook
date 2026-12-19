@@ -6,6 +6,7 @@ import '../message.dart';
 import '../model.dart';
 import '../models/configuration.dart';
 import '../models/request_runner.dart';
+import '../models/wire_codec.dart';
 import 'token_estimator.dart';
 export 'token_estimator.dart';
 
@@ -54,10 +55,10 @@ final class ContextCompactor {
       policy.headroomTokens;
   int get triggerLimit => (inputLimit * policy.triggerRatio).floor();
 
-  /// 本次可用输入空间：窗口减去本次输出预留和安全余量。
+  /// 本次可用输入空间：窗口减去本次实际生效输出预留和安全余量。
   int inputLimitFor(ModelRequest request) =>
       conversationProfile.contextWindowTokens -
-      (request.maxOutputTokens ?? conversationProfile.maxOutputTokens) -
+      effectiveOutputTokens(conversationProfile, request) -
       policy.headroomTokens;
 
   Future<ContextCompaction?> prepare(

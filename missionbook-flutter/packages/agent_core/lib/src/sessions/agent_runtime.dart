@@ -296,7 +296,19 @@ final class AgentSession {
     toolName: _activeTool,
   ); // 页面重新订阅时先读取此快照，已经到达的增量仍然可见。
   ModelProfile get modelProfile => _modelProfile;
-  int get outputTokens => _state.outputTokens ?? modelProfile.maxOutputTokens;
+  int get outputTokens {
+    final pinned = _state.outputTokens;
+    if (pinned == null) return modelProfile.maxOutputTokens;
+    final limit = modelProfile.outputTokenLimit;
+    final valid =
+        pinned >= 1 &&
+        pinned < modelProfile.contextWindowTokens &&
+        (limit == null || pinned <= limit) &&
+        !(modelProfile.provider == 'deepseek' &&
+            modelProfile.model == 'deepseek-flash' &&
+            pinned > DeepSeekFlash.outputTokenLimit);
+    return valid ? pinned : modelProfile.maxOutputTokens;
+  }
   ReasoningEffort get reasoningEffort =>
       _state.reasoningEffort ?? modelProfile.reasoningEffort;
 
@@ -347,7 +359,7 @@ final class AgentSession {
       );
       final body = encodeModelRequest(modelProfile, candidate, stream: false);
       if (_runtime.tokenEstimator.estimate(modelProfile, candidate) >=
-          _compactor().inputLimit) {
+          _compactor().inputLimitFor(candidate)) {
         throw const ModelException('context_too_large', '当前单条输入超过上下文预算，尚未写入会话');
       }
       if (modelProfile.provider == 'deepseek' &&
@@ -696,21 +708,26 @@ final class AgentSession {
 
   Future<void> configureGeneration({
     int? maxOutputTokens,
+    bool clearMaxOutputTokens = false,
     ReasoningEffort? thinking,
     bool? jsonOutput,
   }) async {
     await _mutate(() async {
-      final output = maxOutputTokens ?? outputTokens;
-      ModelProfile.fromJson({
-        ...modelProfile.toJson(),
-        'maxOutputTokens': output,
-      });
+      if (maxOutputTokens != null) {
+        ModelProfile.fromJson({
+          ...modelProfile.toJson(),
+          'maxOutputTokens': maxOutputTokens,
+        });
+      }
       if ((jsonOutput ?? _state.jsonOutput) &&
           modelProfile.protocol == ModelProtocol.messages) {
         throw ArgumentError('JSON 对象模式需要切换到 Chat Completions 或 Responses 配置');
       }
       await _record('generation_changed', {
-        'maxOutputTokens': output,
+        if (maxOutputTokens != null)
+          'maxOutputTokens': maxOutputTokens
+        else if (clearMaxOutputTokens)
+          'maxOutputTokens': null,
         'reasoningEffort': (thinking ?? reasoningEffort).name,
         'jsonOutput': jsonOutput ?? _state.jsonOutput,
       });
