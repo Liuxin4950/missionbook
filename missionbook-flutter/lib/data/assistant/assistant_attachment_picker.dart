@@ -79,6 +79,27 @@ class PlatformAssistantAttachmentPicker implements AssistantAttachmentPicker {
   }
 
   @override
+  Future<List<PickedFileSource>> pickAnyFiles({
+    int maxCount = AssistantAttachment.maxCount,
+    String confirmButtonText = '添加到对话',
+  }) async {
+    final files = await pickPlatformFiles(
+      label: '所有文件',
+      extensions: const [],
+      mimeTypes: const [],
+      confirmButtonText: confirmButtonText,
+      allowMultiple: maxCount > 1,
+    );
+    if (files.length > maxCount) {
+      for (final file in files) {
+        await releasePlatformFile(file);
+      }
+      throw FormatException('本次最多还能添加 $maxCount 个文件');
+    }
+    return files;
+  }
+
+  @override
   Future<List<({String name, Uint8List bytes})>> pickDevelopmentFiles({
     int maxCount = AssistantAttachment.maxCount,
     int maxFileBytes = 20 * 1024 * 1024,

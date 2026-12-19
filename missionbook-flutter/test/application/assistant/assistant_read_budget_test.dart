@@ -127,7 +127,7 @@ void main() {
       ],
     );
     final query = tools.tools.firstWhere(
-      (tool) => tool.definition.name == 'getMission',
+      (tool) => tool.definition.name == 'mission',
     );
     final context = ToolContext(
       callId: 'read-call',
@@ -136,7 +136,7 @@ void main() {
     );
     var characters = 0;
     for (var offset = 0; offset < 140; offset += 20) {
-      final output = await query.execute({'offset': offset}, context);
+      final output = await query.execute({'method': 'get', 'offset': offset}, context);
       expect(output.isError, false);
       expect(
         utf8.encode(output.text).length,

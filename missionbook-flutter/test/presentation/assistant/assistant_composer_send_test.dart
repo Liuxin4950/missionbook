@@ -5,6 +5,7 @@ import 'dart:ui' show Tristate;
 import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -434,12 +435,12 @@ void main() {
 
     final attachment = find.byKey(const Key('assistant-add-attachment'));
     final mic = find.byKey(const Key('assistant-composer-voice'));
-    final context = find.byKey(const Key('assistant-context-usage'));
+    final permission = find.byKey(const Key('assistant-permission-menu'));
     final model = find.byTooltip('模型与思考程度');
 
     // 320 宽不再把模型挤到上一行：整条工具行保持单行，模型标签自行收缩。
     expect(model, findsOneWidget);
-    for (final control in [attachment, mic, context, model]) {
+    for (final control in [attachment, mic, permission, model]) {
       expect(tester.getCenter(control).dy, tester.getCenter(send).dy);
       expect(tester.getSize(control).height, AppMetrics.touchTargetMin);
     }
@@ -448,7 +449,8 @@ void main() {
       tester.getBottomRight(send).dx,
       greaterThan(tester.getBottomRight(mic).dx),
     );
-    expect(tester.getCenter(context).dx, lessThan(tester.getCenter(model).dx));
+    expect(permission.hitTestable(), findsOneWidget);
+    expect(mic.hitTestable(), findsOneWidget);
     expect(
       tester.getSize(send),
       const Size(AppMetrics.touchTargetMin, AppMetrics.touchTargetMin),
@@ -460,7 +462,7 @@ void main() {
     tester.view.physicalSize = const Size(300, 700);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    for (final control in [attachment, mic, context, model]) {
+    for (final control in [attachment, mic, permission, model]) {
       expect(tester.getCenter(control).dy, tester.getCenter(send).dy);
     }
     expect(tester.getSize(attachment).height, AppMetrics.touchTargetMin);
@@ -474,6 +476,96 @@ void main() {
     expect(send.hitTestable(), findsOneWidget);
     expect(tester.getBottomRight(send).dy, lessThanOrEqualTo(500));
     expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('工具悬停仅填充内容轮廓，保留整格点击区', (tester) async {
+    await mount(tester, ScriptedModel([]), width: 900);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    addTearDown(mouse.removePointer);
+    Color? hover;
+    for (final button in [
+      find.byKey(const Key('assistant-add-attachment')),
+      find.byKey(const Key('assistant-permission-menu')),
+      find.byKey(const Key('assistant-composer-voice')),
+      find.byKey(const Key('assistant-context-usage')),
+      find.byTooltip('模型与思考程度'),
+    ]) {
+      final surface = find.descendant(
+        of: button,
+        matching: find.byWidgetPredicate(
+          (w) => w is AnimatedContainer && w.decoration is ShapeDecoration,
+        ),
+      );
+      expect(tester.getSize(button).height, 48);
+      expect(tester.getSize(surface).height, 30);
+      await mouse.moveTo(tester.getCenter(button));
+      await tester.pumpAndSettle();
+      final color =
+          (tester.widget<AnimatedContainer>(surface).decoration
+                  as ShapeDecoration)
+              .color!;
+      expect(color.a, greaterThan(0));
+      hover ??= color;
+      expect(color, hover);
+    }
+  });
+
+  assistantTest('规划输入框切换全局操作权限，运行时禁用菜单', (tester) async {
+    final store = MemoryAssistantSettingsStore();
+    final model = _HangingModel();
+    await mount(tester, model, width: 320, settingsStore: store);
+    final menu = find.byKey(const Key('assistant-permission-menu'));
+    expect(menu.hitTestable(), findsOneWidget);
+    expect(find.byTooltip('操作权限 · 自动'), findsOneWidget);
+
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('assistant-permission-full')));
+    await tester.pumpAndSettle();
+    expect(assistant.permissionMode, AssistantPermissionMode.full);
+    expect((await store.load()).permissionMode, AssistantPermissionMode.full);
+    expect(find.byTooltip('操作权限 · 完全'), findsOneWidget);
+    expect(assistant.currentSessionId, isNull);
+
+    await tester.runAsync(
+      () => assistant.setPermissionMode(AssistantPermissionMode.standard),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('操作权限 · 询问'), findsOneWidget);
+
+    try {
+      await tester.enterText(input, '开始这轮测试');
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      await pumpUntil(
+        tester,
+        () => assistant.liveActivity.value.modelRequestRunning,
+      );
+      expect(
+        tester
+                .widget<IconButton>(
+                  find.descendant(of: menu, matching: find.byType(IconButton)),
+                )
+                .onPressed !=
+            null,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    } finally {
+      model.finish.complete();
+    }
+    await pumpUntil(tester, () => !assistant.isRunning);
+    expect(
+      tester
+              .widget<IconButton>(
+                find.descendant(of: menu, matching: find.byType(IconButton)),
+              )
+              .onPressed !=
+          null,
+      isTrue,
+    );
   });
 
   assistantTest('发送按钮可键盘聚焦并用 Enter 激活，三态共用一个按钮语义节点', (tester) async {

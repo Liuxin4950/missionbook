@@ -101,7 +101,23 @@ extension _AssistantToolExecution on AssistantTools {
     required String idempotencyKey,
     required Map<String, Object?> input,
   }) async {
+    final resolved = tryResolveToolCall(toolName, input);
+    if (resolved != null) {
+      toolName = resolved.legacyName;
+      input = resolved.input;
+    }
     const uuid = Uuid();
+    final action = toolName == 'manageGoal'
+        ? goalMaintenanceAction(input['action'])
+        : null;
+    if (action != null) {
+      return _receiptPage(
+        idempotencyKey,
+        'goal_${action.name}',
+        (result) => result..remove('attachmentKeys'),
+        entityId: input['goalId'],
+      );
+    }
     if (toolName == 'manageMissions') {
       return _receiptPage(
         idempotencyKey,
@@ -196,18 +212,17 @@ extension _AssistantToolExecution on AssistantTools {
           (result) => historyOperationPage(result, 0),
         );
       case 'planMissions':
-        final link = await _receipt(idempotencyKey);
-        if (link == null) return null;
-        final receipt = link.kind == 'planCall'
-            ? await _receipt(link.entityId)
-            : link;
-        if (receipt == null ||
-            receipt.kind != toolName ||
-            receipt.fingerprint != link.fingerprint) {
-          return null;
-        }
+        final receipt = await resolvePlanReceipt(
+          await _receipt(idempotencyKey),
+          _receipt,
+        );
+        if (receipt == null) return null;
         return AssistantTools._success(
-          planOperationPage(_receiptMap(receipt), 0),
+          planOperationPage(
+            _receiptMap(receipt),
+            0,
+            operationId: idempotencyKey,
+          ),
         );
       case 'updateGoal':
       case 'updateGoalNode':
@@ -310,6 +325,7 @@ extension _AssistantToolExecution on AssistantTools {
     PreparedToolCall prepared,
     String fallbackId, {
     String? operationId,
+    bool associateSession = false,
   }) async {
     final originals = prepared.snapshot['planOriginals'];
     if (originals is! Map<String, MissionDetail>) {
@@ -340,10 +356,18 @@ extension _AssistantToolExecution on AssistantTools {
         originals,
         resolvedOperationId,
         basis: basis,
-        callId: scope == null || operationId != null ? null : fallbackId,
+        callId:
+            resolvedOperationId != fallbackId &&
+                (operationId == null || associateSession)
+            ? fallbackId
+            : null,
       );
       final receipt = await _missions.applyPlan(plan);
-      final page = planOperationPage(_receiptMap(receipt), 0);
+      final page = planOperationPage(
+        _receiptMap(receipt),
+        0,
+        operationId: plan.callId ?? resolvedOperationId,
+      );
       final output = ToolOutput.success(
         jsonEncode({
           ...page,
@@ -751,7 +775,9 @@ extension _AssistantToolExecution on AssistantTools {
           error is StateError) {
         throw ToolRejected(
           'cancel_rejected',
-          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
+          error is ExecutionConflict
+              ? '${userErrorMessage(error, fallback: '任务已经开始，不能直接取消')}；如需撤销误标完成请用 mission(method="delete", missionId="$missionId", mode="reset")，如需彻底删除请用 mode="delete"'
+              : userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
         );
       }
       rethrow;
@@ -816,7 +842,21 @@ extension _AssistantToolExecution on AssistantTools {
       'goalId': goal.id,
       'title': goal.title,
       if (request is GoalOutlineCreation) ...{
+        if (request.existingGoal) 'appended': true,
         'nodeCount': request.nodes.length,
+        'nodes': [
+          for (final node in request.nodes)
+            {
+              'goalNodeId': node.id,
+              'title': node.title,
+              'parentNodeId': node.parentNodeId,
+              if (request.outlineKeysByNodeId[node.id] case final mapping?) ...{
+                'key': mapping.key,
+                'parentKey': mapping.parentKey,
+              },
+            },
+        ],
+        'usage': '排期使用这里返回的 goalNodeId，不要用大纲 key 或节点名称。items 必须是 JSON 数组。',
         'nextStep': AssistantGoalOutline.nextStep,
       },
       'references': [
@@ -830,13 +870,33 @@ extension _AssistantToolExecution on AssistantTools {
     Map<String, Object?> input,
     ToolContext context,
   ) async {
-    final request = _prepareWithoutWrite(
-      () => _goalRequest(
-        tool,
-        _call(context, input).input,
-        context.idempotencyKey,
-      ),
-    );
+    final callInput = _call(context, input).input;
+    final GoalCreation request;
+    if (tool == 'createGoalOutline' && callInput['goalId'] is String) {
+      final parsed = _prepareWithoutWrite(
+        () => AssistantGoalOutline.parse(callInput, existingGoal: true),
+      );
+      try {
+        request = await _goals.prepareOutlineAppend(
+          goalId: callInput['goalId'] as String,
+          outline: parsed,
+          parentNodeId: callInput['parentNodeId'] as String?,
+          requestId: context.idempotencyKey,
+        );
+      } catch (error) {
+        if (error is ArgumentError || error is StateError) {
+          throw ToolRejected(
+            'outline_rejected',
+            userErrorMessage(error, fallback: '未能保存，请核对目标和大纲'),
+          );
+        }
+        rethrow;
+      }
+    } else {
+      request = _prepareWithoutWrite(
+        () => _goalRequest(tool, callInput, context.idempotencyKey),
+      );
+    }
     if (request is GoalOutlineCreation && await _savedGoal(request)) {
       return _goalResult(request);
     }
@@ -864,7 +924,7 @@ extension _AssistantToolExecution on AssistantTools {
       }
       rethrow;
     }
-    if (request is GoalOutlineCreation) {
+    if (request is GoalOutlineCreation && !request.existingGoal) {
       onGoalOutlineCreated?.call(request.goal.id);
     }
     return _goalResult(request);

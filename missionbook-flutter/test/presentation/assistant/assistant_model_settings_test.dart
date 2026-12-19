@@ -215,4 +215,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('恢复服务'), findsOneWidget);
   });
+
+  testWidgets('支持选择 Responses 协议、勾选图片输入类型并校验重复模型编号', (tester) async {
+    await mount(tester);
+    await tester.tap(find.byKey(const Key('assistant-add-provider')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('assistant-provider-name')),
+      'OpenAI 网关',
+    );
+    await tester.enterText(
+      find.byKey(const Key('assistant-provider-address')),
+      'https://api.openai.com/v1',
+    );
+
+    final protocolField = find.byKey(
+      const ValueKey('assistant-provider-protocol-ModelProtocol.chatCompletions'),
+    );
+    await tester.ensureVisible(protocolField);
+    await tester.tap(protocolField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OpenAI Responses').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('openai-responses'), findsOneWidget);
+
+    await tester.ensureVisible(
+      find.byKey(const Key('assistant-provider-add-model')),
+    );
+    await tester.tap(find.byKey(const Key('assistant-provider-add-model')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('assistant-model-id')),
+      'gpt-5',
+    );
+    final imageToggle = find.byKey(const Key('assistant-model-input-image'));
+    await tester.ensureVisible(imageToggle);
+    await tester.tap(imageToggle);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('assistant-model-save')));
+    await tester.tap(find.byKey(const Key('assistant-model-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('文本 · 图片'), findsOneWidget);
+
+    // 再添加一个同名模型编号，保存时拦截。
+    await tester.ensureVisible(
+      find.byKey(const Key('assistant-provider-add-model')),
+    );
+    await tester.tap(find.byKey(const Key('assistant-provider-add-model')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('assistant-model-id')),
+      'gpt-5',
+    );
+    await tester.ensureVisible(find.byKey(const Key('assistant-model-save')));
+    await tester.tap(find.byKey(const Key('assistant-model-save')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('assistant-save-settings')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('重复'), findsOneWidget);
+  });
 }

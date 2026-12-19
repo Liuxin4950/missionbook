@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/settings/appearance_settings.dart';
+import 'package:mission_book/presentation/assistant/chat/chat_composer_tools.dart';
 import 'package:mission_book/presentation/assistant/desktop/windows_assistant_overlay.dart';
 
 void main() {
@@ -515,6 +516,67 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('悬浮菜单按顺序展开，完整收起后才关闭，减少动效时直接出现', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final settings = ThemeSettings(read: () async => null, write: (_) async {});
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: settings),
+    );
+    Future<void> publish(String method, Object data) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, data)),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    const layout = {
+      'w': 400,
+      'h': 300,
+      'dock': 0,
+      'revision': 7,
+      'parts': [
+        {'id': 'text', 'x': 120, 'y': 20, 'w': 50, 'h': 50},
+        {'id': 'more', 'x': 120, 'y': 230, 'w': 50, 'h': 50},
+        {'id': 'ball', 'x': 220, 'y': 122, 'w': 56, 'h': 56},
+      ],
+    };
+    List<int> region() =>
+        calls.lastWhere((call) => call.method == 'motionRegion').arguments
+            as List<int>;
+    await publish('layout', layout);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(region().first, 7);
+    expect(region()[1], greaterThan(120));
+    expect(region()[5], 0);
+    await tester.pumpAndSettle();
+    expect(region().sublist(1, 9), [120, 20, 170, 70, 120, 230, 170, 280]);
+    await tester.tap(find.byKey(const ValueKey('ball')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(calls.where((call) => call.method == 'mode'), isEmpty);
+    await tester.pumpAndSettle();
+    expect(calls.where((call) => call.method == 'mode'), hasLength(1));
+    await publish('layout', {
+      ...layout,
+      'parts': [
+        {'id': 'ball', 'x': 220, 'y': 122, 'w': 56, 'h': 56},
+      ],
+    });
+    await publish('motion', 'reduced');
+    await publish('layout', layout);
+    expect(region().sublist(1, 9), [120, 20, 170, 70, 120, 230, 170, 280]);
+  });
+
   testWidgets('更多中的关闭悬浮球请求原生关闭开关', (tester) async {
     const channel = MethodChannel('mission_book/windows_overlay');
     final calls = <MethodCall>[];
@@ -572,6 +634,91 @@ void main() {
     expect(calls.map((call) => call.method), ['closeOverlay']);
     expect(tester.takeException(), isNull);
     semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('悬浮聊天使用统一卡片输入区并可发送消息', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'workspace' &&
+          (call.arguments as Map)['method'] == 'send') {
+        return {
+          'key': 'draft:1',
+          'generation': 7,
+          'revision': 2,
+          'draft': '',
+        };
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> publish(String method, Object? arguments) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    tester.view.physicalSize = const Size(368, 420);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final themeSettings = ThemeSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    await tester.pumpAndSettle();
+    await publish('layout', {
+      'w': 368,
+      'h': 420,
+      'dock': 0,
+      'parts': [
+        {'id': 'chat', 'x': 0, 'y': 0, 'w': 340, 'h': 380},
+      ],
+    });
+    await publish('state', {
+      'generation': 7,
+      'revision': 1,
+      'key': 'draft:1',
+      'draft': '',
+    });
+
+    expect(find.byKey(const Key('windows-overlay-composer')), findsOneWidget);
+    expect(find.byType(ChatComposerSurface), findsOneWidget);
+    expect(find.byType(ChatSendButton), findsOneWidget);
+
+    final textField = tester.widget<TextField>(find.byType(TextField));
+    expect(textField.decoration?.filled, isFalse);
+    expect(textField.decoration?.border, InputBorder.none);
+    expect(textField.decoration?.enabledBorder, InputBorder.none);
+    expect(textField.decoration?.focusedBorder, InputBorder.none);
+
+    await tester.enterText(find.byType(TextField), '你好');
+    await tester.pumpAndSettle();
+    calls.clear();
+    await tester.tap(find.byKey(const Key('windows-overlay-send')));
+    await tester.pumpAndSettle();
+
+    expect(
+      calls.any(
+        (call) =>
+            call.method == 'workspace' &&
+            (call.arguments as Map)['method'] == 'send' &&
+            ((call.arguments as Map)['args'] as Map)['text'] == '你好',
+      ),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

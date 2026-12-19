@@ -35,7 +35,7 @@ class DevelopmentReview extends StatelessWidget {
                       child: Text(
                         plan.business == null
                             ? 'DSH · ${plan.schedule!.items.length} 项固定任务待确认'
-                            : 'DSH · ${assistantToolLabel(plan.business!.name)}待确认',
+                            : 'DSH · ${assistantToolLabel(plan.business!.name, plan.business!.input)}待确认',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -88,7 +88,7 @@ class DevelopmentReview extends StatelessWidget {
               '${item.schedule.scheduledDate} ${FixedScheduleImport.localTime(item.schedule.fixedStartAt)} ${item.title}',
           ]
         : [
-            assistantToolLabel(operation.name),
+            assistantToolLabel(operation.name, operation.input),
             ?operation.target,
             ..._fields(operation.input),
           ];
@@ -202,7 +202,7 @@ class DevelopmentReview extends StatelessWidget {
           'queued' => '已加入分析队列',
           'unchanged' => '相同内容已存在',
           'saved' when business != null =>
-            '已完成 · ${assistantToolLabel(business.name)}',
+            '已完成 · ${assistantToolLabel(business.name, business.input)}',
           'blocked' when business != null => '操作未提交，请核对最新数据和操作回执',
           'cancelled' when business != null => '已拒绝操作',
           'saved' => '已保存 ${plan.schedule!.items.length} 项固定任务',
@@ -233,7 +233,7 @@ class _BusinessSheetState extends State<_BusinessSheet> {
     final targets = op.targets;
     final memoryItems = op.memoryItems;
     final input = Map<String, Object?>.from(op.input);
-    if (op.name == 'manageMemory') {
+    if (op.canonicalName == 'manageMemory') {
       input.remove('items');
       input.remove('selectionId');
     }
@@ -252,7 +252,7 @@ class _BusinessSheetState extends State<_BusinessSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'DSH · ${assistantToolLabel(op.name)}',
+                    'DSH · ${assistantToolLabel(op.name, op.input)}',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   if (memoryItems.isEmpty && op.target != null)
@@ -261,7 +261,7 @@ class _BusinessSheetState extends State<_BusinessSheet> {
                     Text('涉及 ${targets.length} 项任务，排除 ${op.excluded} 项'),
                   if (op.irreversible)
                     Text(
-                      op.name == 'manageMemory'
+                      op.canonicalName == 'manageMemory'
                           ? '永久删除所选记忆及版本历史'
                           : '永久删除任务、执行记录和材料',
                       style: TextStyle(

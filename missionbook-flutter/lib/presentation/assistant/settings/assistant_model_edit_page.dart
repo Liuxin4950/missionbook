@@ -11,8 +11,9 @@ import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/app_expansion.dart';
 import '../../widgets/app_common_widgets.dart';
-import '../../widgets/app_chrome.dart';
+import '../../widgets/app_settings_widgets.dart';
 import '../shared/assistant_display_widgets.dart';
+import 'assistant_model_presentation.dart';
 import 'assistant_settings_form.dart';
 
 /// 单个模型的参数页：模型、思考与能力、额度及生成参数。
@@ -119,7 +120,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     _temperature = TextEditingController(
       text: initial?.temperature?.toString() ?? '',
     );
-    _images = initial?.supportsImages ?? true;
+    _images = initial?.supportsImages ?? (widget.modelProvider == 'deepseek');
     _outputLimitField = initial?.outputLimitField ?? OutputLimitField.maxTokens;
     // 新建时默认关闭；已有模型未声明档位时使用原有四档。
     _thinking = initial != null && (declared?.isNotEmpty ?? true);
@@ -271,61 +272,71 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _section(
-          '模型',
-          child: AdaptiveColumns(
-            minColumnWidth:
-                (AppLayout.formTwoColumnMinWidth - AppMetrics.spaceMd) / 2,
-            maxColumns: 2,
-            spacing: AppMetrics.spaceMd,
+        AppSettingsSection(
+          title: '模型',
+          padding: const EdgeInsets.all(AppMetrics.spaceLg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(
-                key: const Key('assistant-model-id'),
-                controller: _modelId,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  labelText: '模型编号',
-                  hintText: '供应商要求的 model id',
-                ),
+              AdaptiveColumns(
+                minColumnWidth:
+                    (AppLayout.formTwoColumnMinWidth - AppMetrics.spaceMd) / 2,
+                maxColumns: 2,
+                spacing: AppMetrics.spaceMd,
+                children: [
+                  TextField(
+                    key: const Key('assistant-model-id'),
+                    controller: _modelId,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: '模型编号',
+                      hintText: '供应商要求的 model id',
+                    ),
+                  ),
+                  TextField(
+                    controller: _label,
+                    decoration: const InputDecoration(
+                      labelText: '显示名称（可选）',
+                      hintText: '聊天页展示用',
+                    ),
+                  ),
+                ],
               ),
-              TextField(
-                controller: _label,
-                decoration: const InputDecoration(
-                  labelText: '显示名称（可选）',
-                  hintText: '聊天页展示用',
-                ),
+              const SizedBox(height: AppMetrics.spaceSm),
+              Wrap(
+                spacing: AppMetrics.spaceXs,
+                runSpacing: AppMetrics.spaceXs,
+                children: [
+                  AssistantCapabilityChip(
+                    icon: Icons.cable_outlined,
+                    label: assistantProtocolShortLabel(widget.protocol),
+                  ),
+                ],
               ),
             ],
           ),
         ),
-        _section(
-          '思考与能力',
+        const SizedBox(height: AppMetrics.spaceXl),
+        AppSettingsSection(
+          title: '能力与推理',
+          padding: const EdgeInsets.all(AppMetrics.spaceLg),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SwitchListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: AppMetrics.spaceLg,
-                ),
-                title: const Text('图片输入'),
-                subtitle: Text(
-                  _images ? '可发送图片' : '发送图片前会被拒绝',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appColors.textSecondary,
-                  ),
-                ),
-                value: _images,
+              AssistantModelInputTypesField(
+                supportsImages: _images,
                 onChanged: (value) => setState(() {
                   _images = value;
                   _dirty = true;
                 }),
               ),
+              const Divider(height: AppMetrics.spaceXl),
               SwitchListTile(
                 key: const Key('assistant-model-thinking'),
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: AppMetrics.spaceLg,
                 ),
-                title: const Text('思考'),
+                title: const Text('推理等级（思考）'),
                 subtitle: Text(
                   _thinking ? '聊天输入区可以选择下列档位' : '该模型不思考，请求不带推理参数',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -365,8 +376,10 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
             ],
           ),
         ),
-        _section(
-          '额度',
+        const SizedBox(height: AppMetrics.spaceXl),
+        AppSettingsSection(
+          title: '额度',
+          padding: const EdgeInsets.all(AppMetrics.spaceLg),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -456,12 +469,20 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: AppMetrics.spaceXs),
+              const SizedBox(height: AppMetrics.spaceSm),
+              Text(
+                '上下文窗口与单次回复预算会同步至开发模式。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.appColors.textSecondary,
+                ),
+              ),
             ],
           ),
         ),
-        _section(
-          '生成参数',
+        const SizedBox(height: AppMetrics.spaceXl),
+        AppSettingsSection(
+          title: '生成与高级参数',
+          padding: const EdgeInsets.all(AppMetrics.spaceLg),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -552,20 +573,6 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
         ),
       ],
     ),
-  );
-
-  /// 统一分区节奏：轻标签 → 8 → 卡片 → 20，与其他设置页一致。
-  Widget _section(String title, {required Widget child}) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      AppSectionHeader(title, subtle: true),
-      const SizedBox(height: AppMetrics.spaceSm),
-      AppSectionCard(
-        padding: const EdgeInsets.all(AppMetrics.spaceLg),
-        child: child,
-      ),
-      const SizedBox(height: AppMetrics.spaceXl),
-    ],
   );
 
   /// 一个可选档位：整行点按即勾选或取消。

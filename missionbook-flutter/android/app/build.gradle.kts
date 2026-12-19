@@ -78,6 +78,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // Flutter 生成的 GeneratedPluginRegistrant 会注册 dev 依赖 integration_test；
     // AGP 9 的 release 构建不把 dev 插件加入类路径，缺它时 compileReleaseJavaWithJavac 失败。

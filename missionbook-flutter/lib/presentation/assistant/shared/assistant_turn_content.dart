@@ -177,7 +177,9 @@ class AssistantTurnContent extends StatelessWidget {
           calls.add(block.id);
           final operation = controller.operationFor(block.id);
           if (operation == null) {
-            content.add(Text('${assistantToolLabel(block.name)} · 状态暂不可用'));
+            content.add(
+              Text('${assistantToolLabel(block.name, block.input)} · 状态暂不可用'),
+            );
             continue;
           }
           needsAttention |= const [
@@ -188,7 +190,7 @@ class AssistantTurnContent extends StatelessWidget {
           content.add(
             onOpenOperation == null
                 ? AssistantOperationCard(
-                    key: ValueKey(block.id),
+                    key: ValueKey((controller.currentSessionId, block.id)),
                     controller: controller,
                     operation: operation,
                     initiallyExpanded: block.id == focusOperationCallId,
@@ -204,7 +206,7 @@ class AssistantTurnContent extends StatelessWidget {
                       size: AppMetrics.iconSm,
                     ),
                     label: Text(
-                      '${assistantToolLabel(block.name)} · ${assistantOperationStatusLabel(operation.status, compact: true)}',
+                      '${assistantToolLabel(block.name, block.input)} · ${assistantOperationStatusLabel(operation.status, compact: true, errorCode: operation.error)}',
                     ),
                   ),
           );

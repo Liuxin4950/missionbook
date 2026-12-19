@@ -149,7 +149,7 @@ void main() {
 
   test('等待确认的工具提案映射为操作请求并区分审查动作', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('action', 'createMission', {
+      (_) => toolResponse('action', 'mission', { 'method': 'post',
         'title': '整理材料',
         'scheduledDate': '2026-10-29',
         'plannedMinutes': 30,
@@ -182,7 +182,7 @@ void main() {
 
   test('操作请求提交后从待处理列表消失', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('action', 'createMission', {
+      (_) => toolResponse('action', 'mission', { 'method': 'post',
         'title': '整理材料',
         'scheduledDate': '2026-10-29',
         'plannedMinutes': 30,

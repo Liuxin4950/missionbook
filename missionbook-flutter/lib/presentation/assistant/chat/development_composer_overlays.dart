@@ -9,8 +9,8 @@ import '../../../application/assistant/development_session_features.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
-import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_sheets.dart';
+import 'chat_composer_controls.dart';
 
 enum DevelopmentPlusAction {
   camera,
@@ -76,7 +76,42 @@ Widget _popoverHeader(BuildContext context, String title) => Padding(
   ),
 );
 
-class DevelopmentPlusPanel extends StatelessWidget {
+List<DevelopmentSlashCommand> orderDevelopmentSlashCommands(
+  List<DevelopmentSlashCommand> commands,
+  String query,
+) {
+  if (query.trim().isNotEmpty) return commands;
+  final regular = <DevelopmentSlashCommand>[];
+  final skills = <DevelopmentSlashCommand>[];
+  for (final item in commands) {
+    if (item.kind == DevelopmentSlashCommandKind.skill) {
+      skills.add(item);
+    } else {
+      regular.add(item);
+    }
+  }
+  return [...regular, ...skills];
+}
+
+List<DevelopmentPlusAction> visibleDevelopmentPlusActions({
+  required bool showCamera,
+  required bool canChangeModel,
+  required bool canExport,
+}) => [
+  if (showCamera) DevelopmentPlusAction.camera,
+  DevelopmentPlusAction.image,
+  DevelopmentPlusAction.file,
+  DevelopmentPlusAction.mention,
+  DevelopmentPlusAction.goal,
+  DevelopmentPlusAction.plan,
+  DevelopmentPlusAction.feedback,
+  DevelopmentPlusAction.compact,
+  DevelopmentPlusAction.permission,
+  if (canChangeModel) DevelopmentPlusAction.model,
+  if (canExport) DevelopmentPlusAction.exportLog,
+];
+
+class DevelopmentPlusPanel extends StatefulWidget {
   const DevelopmentPlusPanel({
     super.key,
     required this.planModeActive,
@@ -84,6 +119,7 @@ class DevelopmentPlusPanel extends StatelessWidget {
     required this.canChangeModel,
     this.showCamera = false,
     this.canExport = false,
+    this.highlightedIndex = -1,
     required this.onSelect,
   });
 
@@ -92,12 +128,56 @@ class DevelopmentPlusPanel extends StatelessWidget {
   final bool canChangeModel;
   final bool showCamera;
   final bool canExport;
+  final int highlightedIndex;
   final ValueChanged<DevelopmentPlusAction> onSelect;
+
+  @override
+  State<DevelopmentPlusPanel> createState() => _DevelopmentPlusPanelState();
+}
+
+class _DevelopmentPlusPanelState extends State<DevelopmentPlusPanel> {
+  final _itemKeys = <DevelopmentPlusAction, GlobalKey>{};
+
+  GlobalKey _keyFor(DevelopmentPlusAction action) =>
+      _itemKeys.putIfAbsent(action, GlobalKey.new);
+
+  @override
+  void didUpdateWidget(covariant DevelopmentPlusPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.highlightedIndex != widget.highlightedIndex &&
+        widget.highlightedIndex >= 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final actions = visibleDevelopmentPlusActions(
+          showCamera: widget.showCamera,
+          canChangeModel: widget.canChangeModel,
+          canExport: widget.canExport,
+        );
+        if (widget.highlightedIndex >= actions.length) return;
+        final ctx = _itemKeys[actions[widget.highlightedIndex]]?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          );
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final colors = context.appColors;
+    final actions = visibleDevelopmentPlusActions(
+      showCamera: widget.showCamera,
+      canChangeModel: widget.canChangeModel,
+      canExport: widget.canExport,
+    );
+    final highlighted = widget.highlightedIndex >= 0 &&
+            widget.highlightedIndex < actions.length
+        ? actions[widget.highlightedIndex]
+        : null;
 
     Widget row(
       DevelopmentPlusAction action,
@@ -108,60 +188,62 @@ class DevelopmentPlusPanel extends StatelessWidget {
       bool enabled = true,
       bool active = false,
     }) {
+      final isHighlighted = action == highlighted;
+      final selected = active || isHighlighted;
       final color = !enabled
           ? colors.onDisabled
-          : active
+          : selected
           ? colors.primary
           : colors.textPrimary;
-      return AppInteractiveSurface(
-        key: Key('development-plus-${action.name}'),
-        selected: active,
-        enabled: enabled,
-        borderRadius: AppMetrics.radiusMd,
-        minHeight: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        onTap: enabled ? () => onSelect(action) : null,
-        child: Row(
-          children: [
-            Icon(icon, size: AppMetrics.iconSm, color: color),
-            const SizedBox(width: AppMetrics.spaceSm),
-            Text(
-              title,
-              style: text.bodyMedium?.copyWith(
-                color: color,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              ),
-            ),
-            if (alias != null) ...[
-              const SizedBox(width: AppMetrics.spaceXs),
+      return Container(
+        key: _keyFor(action),
+        child: ChatComposerOption(
+          key: Key('development-plus-${action.name}'),
+          selected: selected,
+          enabled: enabled,
+          onTap: enabled ? () => widget.onSelect(action) : null,
+          child: Row(
+            children: [
+              Icon(icon, size: AppMetrics.iconSm, color: color),
+              const SizedBox(width: AppMetrics.spaceSm),
               Text(
-                alias,
-                style: text.bodySmall?.copyWith(color: colors.textSecondary),
+                title,
+                style: text.bodyMedium?.copyWith(
+                  color: color,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
               ),
-            ],
-            const SizedBox(width: AppMetrics.spaceSm),
-            Expanded(
-              child: description == null
-                  ? const SizedBox.shrink()
-                  : Text(
-                      description,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: text.bodySmall?.copyWith(
-                        color: colors.textSecondary,
+              if (alias != null) ...[
+                const SizedBox(width: AppMetrics.spaceXs),
+                Text(
+                  alias,
+                  style: text.bodySmall?.copyWith(color: colors.textSecondary),
+                ),
+              ],
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
+                child: description == null
+                    ? const SizedBox.shrink()
+                    : Text(
+                        description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: text.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                        ),
                       ),
-                    ),
-            ),
-            if (active) ...[
-              const SizedBox(width: AppMetrics.spaceXs),
-              Icon(
-                Icons.check_rounded,
-                size: AppMetrics.iconSm,
-                color: colors.primary,
               ),
+              if (active) ...[
+                const SizedBox(width: AppMetrics.spaceXs),
+                Icon(
+                  Icons.check_rounded,
+                  size: AppMetrics.iconSm,
+                  color: colors.primary,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       );
     }
@@ -176,7 +258,7 @@ class DevelopmentPlusPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _popoverHeader(context, '添加'),
-            if (showCamera)
+            if (widget.showCamera)
               row(
                 DevelopmentPlusAction.camera,
                 Icons.photo_camera_outlined,
@@ -196,15 +278,15 @@ class DevelopmentPlusPanel extends StatelessWidget {
               Icons.flag_outlined,
               '目标',
               alias: 'goal',
-              active: hasGoal,
-              description: hasGoal ? '查看或调整长期目标' : '设置长期任务目标',
+              active: widget.hasGoal,
+              description: widget.hasGoal ? '查看或调整长期目标' : '设置长期任务目标',
             ),
             row(
               DevelopmentPlusAction.plan,
               Icons.edit_note_rounded,
               '计划',
               alias: 'plan',
-              active: planModeActive,
+              active: widget.planModeActive,
               description: '进入或退出计划模式',
             ),
             row(
@@ -235,14 +317,14 @@ class DevelopmentPlusPanel extends StatelessWidget {
               Icons.tune_rounded,
               '模型',
               alias: 'model',
-              enabled: canChangeModel,
+              enabled: widget.canChangeModel,
               description: '选择本会话使用的模型',
             ),
             row(
               DevelopmentPlusAction.exportLog,
               Icons.download_rounded,
               '下载日志',
-              enabled: canExport,
+              enabled: widget.canExport,
             ),
           ],
         ),
@@ -251,7 +333,7 @@ class DevelopmentPlusPanel extends StatelessWidget {
   }
 }
 
-class DevelopmentSlashPalette extends StatelessWidget {
+class DevelopmentSlashPalette extends StatefulWidget {
   const DevelopmentSlashPalette({
     super.key,
     required this.commands,
@@ -266,71 +348,100 @@ class DevelopmentSlashPalette extends StatelessWidget {
   final ValueChanged<DevelopmentSlashCommand> onSelect;
 
   @override
+  State<DevelopmentSlashPalette> createState() =>
+      _DevelopmentSlashPaletteState();
+}
+
+class _DevelopmentSlashPaletteState extends State<DevelopmentSlashPalette> {
+  final _itemKeys = <int, GlobalKey>{};
+
+  @override
+  void didUpdateWidget(covariant DevelopmentSlashPalette oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.highlightedIndex != widget.highlightedIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final ctx = _itemKeys[widget.highlightedIndex]?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          );
+        }
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final colors = context.appColors;
-    final grouped = query.trim().isEmpty;
+    final grouped = widget.query.trim().isEmpty;
+    final ordered = orderDevelopmentSlashCommands(widget.commands, widget.query);
 
     Widget row(DevelopmentSlashCommand command, int flatIndex) {
-      final selected = flatIndex == highlightedIndex;
+      final selected = flatIndex == widget.highlightedIndex;
       final isSkill = command.kind == DevelopmentSlashCommandKind.skill;
-      return AppInteractiveSurface(
-        key: Key('development-slash-item-${command.name}'),
-        selected: selected,
-        borderRadius: AppMetrics.radiusMd,
-        minHeight: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        onTap: () => onSelect(command),
-        child: Row(
-          children: [
-            Icon(
-              _commandIcon(command),
-              size: AppMetrics.iconSm,
-              color: selected ? colors.primary : colors.textSecondary,
-            ),
-            const SizedBox(width: AppMetrics.spaceSm),
-            Text(
-              command.label == command.name
-                  ? '/${command.name}'
-                  : '${command.label}  /${command.name}',
-              style: text.bodyMedium?.copyWith(
-                color: selected ? colors.primary : colors.textPrimary,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+      return Container(
+        key: _itemKeys.putIfAbsent(flatIndex, GlobalKey.new),
+        child: ChatComposerOption(
+          key: Key('development-slash-item-${command.name}'),
+          selected: selected,
+          onTap: () => widget.onSelect(command),
+          child: Row(
+            children: [
+              Icon(
+                _commandIcon(command),
+                size: AppMetrics.iconSm,
+                color: selected ? colors.primary : colors.textSecondary,
               ),
-            ),
-            if (isSkill) ...[
-              const SizedBox(width: AppMetrics.spaceXs),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: colors.primarySoft,
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Text(
+                command.label == command.name
+                    ? '/${command.name}'
+                    : '${command.label}  /${command.name}',
+                style: text.bodyMedium?.copyWith(
+                  color: selected ? colors.primary : colors.textPrimary,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                 ),
+              ),
+              if (isSkill) ...[
+                const SizedBox(width: AppMetrics.spaceXs),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.primarySoft,
+                    borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+                  ),
+                  child: Text(
+                    '技能',
+                    style: text.labelSmall?.copyWith(color: colors.primary),
+                  ),
+                ),
+              ],
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
                 child: Text(
-                  '技能',
-                  style: text.labelSmall?.copyWith(color: colors.primary),
+                  command.description,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: text.bodySmall?.copyWith(color: colors.textSecondary),
                 ),
               ),
             ],
-            const SizedBox(width: AppMetrics.spaceSm),
-            Expanded(
-              child: Text(
-                command.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
-                style: text.bodySmall?.copyWith(color: colors.textSecondary),
-              ),
-            ),
-          ],
+          ),
         ),
       );
     }
 
     final regular = <({int index, DevelopmentSlashCommand item})>[];
     final skills = <({int index, DevelopmentSlashCommand item})>[];
-    for (var i = 0; i < commands.length; i++) {
-      final item = commands[i];
+    for (var i = 0; i < ordered.length; i++) {
+      final item = ordered[i];
       if (grouped && item.kind == DevelopmentSlashCommandKind.skill) {
         skills.add((index: i, item: item));
       } else {
@@ -341,7 +452,7 @@ class DevelopmentSlashPalette extends StatelessWidget {
     return _ComposerPopoverCard(
       key: const Key('development-slash-palette'),
       maxHeight: 280,
-      child: commands.isEmpty
+      child: ordered.isEmpty
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceMd),
               child: Text(
@@ -404,7 +515,7 @@ final class DevelopmentSessionMentionItem extends DevelopmentMentionItem {
   final SessionReferenceCandidate candidate;
 }
 
-class DevelopmentMentionPicker extends StatelessWidget {
+class DevelopmentMentionPicker extends StatefulWidget {
   const DevelopmentMentionPicker({
     super.key,
     required this.loading,
@@ -425,9 +536,37 @@ class DevelopmentMentionPicker extends StatelessWidget {
   final ValueChanged<SessionReferenceCandidate> onSelectSession;
 
   @override
+  State<DevelopmentMentionPicker> createState() =>
+      _DevelopmentMentionPickerState();
+}
+
+class _DevelopmentMentionPickerState extends State<DevelopmentMentionPicker> {
+  final _itemKeys = <int, GlobalKey>{};
+
+  @override
+  void didUpdateWidget(covariant DevelopmentMentionPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.highlightedIndex != widget.highlightedIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final ctx = _itemKeys[widget.highlightedIndex]?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          );
+        }
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final colors = context.appColors;
+    final files = widget.files;
+    final sessions = widget.sessions;
+    final loading = widget.loading;
     final items = <DevelopmentMentionItem>[
       for (final file in files) DevelopmentFileMentionItem(file),
       for (final session in sessions) DevelopmentSessionMentionItem(session),
@@ -463,50 +602,61 @@ class DevelopmentMentionPicker extends StatelessWidget {
                 children: [
                   if (files.isNotEmpty) _popoverHeader(context, '文件与目录'),
                   for (var i = 0; i < files.length; i++)
-                    _mentionRow(
-                      context,
-                      selected: i == highlightedIndex,
-                      icon: files[i].isDirectory
-                          ? Icons.folder_outlined
-                          : Icons.description_outlined,
-                      title: files[i].isDirectory
-                          ? '${files[i].name}/'
-                          : files[i].name,
-                      subtitle: files[i].parent.isEmpty
-                          ? null
-                          : files[i].parent,
-                      onTap: () => onSelectFile(files[i]),
-                      trailing: files[i].isDirectory
-                          ? IconButton(
-                              tooltip: '进入目录',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => onDrillDirectory(files[i]),
-                              icon: Icon(
-                                Icons.chevron_right_rounded,
-                                size: AppMetrics.iconSm,
-                                color: colors.textSecondary,
-                              ),
-                            )
-                          : null,
+                    Container(
+                      key: _itemKeys.putIfAbsent(i, GlobalKey.new),
+                      child: _mentionRow(
+                        context,
+                        selected: i == widget.highlightedIndex,
+                        icon: files[i].isDirectory
+                            ? Icons.folder_outlined
+                            : Icons.description_outlined,
+                        title: files[i].isDirectory
+                            ? '${files[i].name}/'
+                            : files[i].name,
+                        subtitle: files[i].parent.isEmpty
+                            ? null
+                            : files[i].parent,
+                        onTap: () => widget.onSelectFile(files[i]),
+                        trailing: files[i].isDirectory
+                            ? IconButton(
+                                tooltip: '进入目录',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () =>
+                                    widget.onDrillDirectory(files[i]),
+                                icon: Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: AppMetrics.iconSm,
+                                  color: colors.textSecondary,
+                                ),
+                              )
+                            : null,
+                      ),
                     ),
                   if (sessions.isNotEmpty) ...[
                     if (files.isNotEmpty) const Divider(height: 10),
                     _popoverHeader(context, '历史对话'),
                     for (var i = 0; i < sessions.length; i++)
-                      _mentionRow(
-                        context,
-                        selected: files.length + i == highlightedIndex,
-                        icon: Icons.forum_outlined,
-                        title: sessions[i].title,
-                        onTap: () => onSelectSession(sessions[i]),
-                        trailing: sessions[i].sameWorkspace
-                            ? Text(
-                                '同工作区',
-                                style: text.bodySmall?.copyWith(
-                                  color: colors.primary,
-                                ),
-                              )
-                            : null,
+                      Container(
+                        key: _itemKeys.putIfAbsent(
+                          files.length + i,
+                          GlobalKey.new,
+                        ),
+                        child: _mentionRow(
+                          context,
+                          selected:
+                              files.length + i == widget.highlightedIndex,
+                          icon: Icons.forum_outlined,
+                          title: sessions[i].title,
+                          onTap: () => widget.onSelectSession(sessions[i]),
+                          trailing: sessions[i].sameWorkspace
+                              ? Text(
+                                  '同工作区',
+                                  style: text.bodySmall?.copyWith(
+                                    color: colors.primary,
+                                  ),
+                                )
+                              : null,
+                        ),
                       ),
                   ],
                 ],
@@ -527,11 +677,8 @@ class DevelopmentMentionPicker extends StatelessWidget {
     final colors = context.appColors;
     final text = Theme.of(context).textTheme;
     final titleColor = selected ? colors.primary : colors.textPrimary;
-    return AppInteractiveSurface(
+    return ChatComposerOption(
       selected: selected,
-      borderRadius: AppMetrics.radiusMd,
-      minHeight: 38,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       onTap: onTap,
       child: Row(
         children: [

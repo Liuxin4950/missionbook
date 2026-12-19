@@ -187,6 +187,10 @@ class ProviderModel {
   final int? outputTokenLimit;
   final bool supportsImages;
 
+  /// Canonical modality list aligned with DSH `llm-pi-ai` (`input`).
+  List<String> get inputModalities =>
+      supportsImages ? const ['text', 'image'] : const ['text'];
+
   /// 默认思考档位；必须是模型声明过的档位。
   final ReasoningEffort reasoningEffort;
 
@@ -257,6 +261,7 @@ class ProviderModel {
     'maxOutputTokens': maxOutputTokens,
     if (outputTokenLimit != null) 'outputTokenLimit': outputTokenLimit,
     'supportsImages': supportsImages,
+    'inputModalities': inputModalities,
     'reasoningEffort': reasoningEffort.name,
     if (reasoningEfforts != null)
       'reasoningEfforts': {
@@ -281,7 +286,7 @@ class ProviderModel {
     outputTokenLimit: json['outputTokenLimit'] == null
         ? null
         : _readInt(json, 'outputTokenLimit'),
-    supportsImages: json['supportsImages'] != false,
+    supportsImages: _readSupportsImages(json),
     reasoningEffort: json['reasoningEffort'] == null
         ? ReasoningEffort.off
         : _readEnum(json, 'reasoningEffort', ReasoningEffort.values),
@@ -656,6 +661,15 @@ class ProviderCatalog {
     );
     return 'MISSIONBOOK_PROVIDER_${normalized}_KEY';
   }
+}
+
+bool _readSupportsImages(Map<String, Object?> json) {
+  final modalities = json['inputModalities'];
+  if (modalities is List) {
+    final values = modalities.whereType<String>().toSet();
+    if (values.isNotEmpty) return values.contains('image');
+  }
+  return json['supportsImages'] != false;
 }
 
 String _readString(Map<String, Object?> json, String key) {

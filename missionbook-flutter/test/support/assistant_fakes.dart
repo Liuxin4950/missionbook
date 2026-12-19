@@ -3,13 +3,15 @@ import 'dart:collection';
 import 'package:agent_core/agent_core.dart';
 import 'package:mission_book/data/assistant/assistant_settings_store.dart';
 
-class MemoryAssistantSettingsStore implements AssistantSettingsStore {
+class MemoryAssistantSettingsStore
+    implements AssistantSettingsStore, AssistantPersonaHistoryStore {
   ProviderCatalog catalog = ProviderCatalog.defaults();
   final credentials = <String, String>{'DEEPSEEK_API_KEY': 'test-credential'};
   AssistantPermissionMode permissionMode = AssistantPermissionMode.relaxed;
   AssistantSpeechSettings speech = const AssistantSpeechSettings();
   String? transcriptionCredential;
   AssistantPersona persona = const AssistantPersona();
+  final List<AssistantPersonaRevision> personaHistory = [];
   final reasoningEfforts = <String, ReasoningEffort>{};
   String? warning;
   bool failNextCatalogSave = false;
@@ -96,8 +98,27 @@ class MemoryAssistantSettingsStore implements AssistantSettingsStore {
       speech = settings;
 
   @override
-  Future<void> savePersona(AssistantPersona value) async {
+  Future<List<AssistantPersonaRevision>> readPersonaHistory() async =>
+      personaHistory.reversed.toList();
+
+  @override
+  Future<void> savePersona(
+    AssistantPersona value, {
+    String source = 'user',
+  }) async {
     value.validate();
+    if (!persona.sameBehavior(value)) {
+      final now = DateTime.now().toUtc();
+      personaHistory.add((
+        id: 'rev-${now.microsecondsSinceEpoch}-${personaHistory.length}',
+        source: source,
+        archivedAt: now.toLocal(),
+        persona: persona,
+      ));
+      if (personaHistory.length > 30) {
+        personaHistory.removeAt(0);
+      }
+    }
     persona = value;
   }
 

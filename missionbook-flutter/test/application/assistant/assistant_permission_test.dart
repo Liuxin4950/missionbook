@@ -21,6 +21,34 @@ AssistantPermissionDecision decide({
 );
 
 void main() {
+  test('角色、目标清理与资料库删除均沿用三档授权', () {
+    for (final mode in AssistantPermissionMode.values) {
+      for (final name in [
+        'manageGoal',
+        'manageGoalNode',
+        'updateAssistantPersona',
+        'rollbackAssistantPersona',
+        'deletePlanningFile',
+        'updateRecord',
+        'deleteRecord',
+        'reportExecution',
+        'correctExecutionTime',
+      ]) {
+        expect(
+          decide(
+            toolName: name,
+            isWrite: true,
+            input: {'action': 'purge'},
+            mode: mode,
+          ).outcome,
+          mode == AssistantPermissionMode.full
+              ? AssistantPermissionOutcome.allow
+              : AssistantPermissionOutcome.confirm,
+          reason: '$name under ${mode.name}',
+        );
+      }
+    }
+  });
   group('planMissions EXECUTE', () {
     const statement = '请创建并保存今天的准备任务';
     final input = <String, Object?>{

@@ -3,13 +3,14 @@ import 'dart:math' as math;
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/layout/app_layout.dart';
 import '../../../core/layout/ui_scale_scope.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../widgets/app_common_widgets.dart';
 import '../shared/assistant_display_widgets.dart';
+import 'chat_composer_controls.dart';
 
 bool get isDesktopKeyboardPlatform =>
     defaultTargetPlatform == TargetPlatform.windows ||
@@ -22,12 +23,16 @@ class ChatComposerSurface extends StatelessWidget {
     this.outerKey,
     this.maxWidth,
     this.header,
+    this.outerPadding,
+    this.contentPadding,
     required this.child,
   });
 
   final Key? outerKey;
   final double? maxWidth;
   final Widget? header;
+  final EdgeInsetsGeometry? outerPadding;
+  final EdgeInsetsGeometry? contentPadding;
   final Widget child;
 
   @override
@@ -42,12 +47,13 @@ class ChatComposerSurface extends StatelessWidget {
         side: BorderSide(color: context.appColors.hairline),
       ),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          AppMetrics.spaceMd * factor,
-          AppMetrics.spaceXs * factor,
-          AppMetrics.spaceMd * factor,
-          AppMetrics.spaceSm * factor,
-        ),
+        padding: contentPadding ??
+            EdgeInsets.fromLTRB(
+              AppMetrics.spaceMd * factor,
+              AppMetrics.spaceXs * factor,
+              AppMetrics.spaceMd * factor,
+              AppMetrics.spaceSm * factor,
+            ),
         child: child,
       ),
     );
@@ -72,18 +78,11 @@ class ChatComposerSurface extends StatelessWidget {
     }
     return Padding(
       key: outerKey,
-      padding: EdgeInsets.fromLTRB(padding, 8, padding, 12),
+      padding: outerPadding ?? EdgeInsets.fromLTRB(padding, 8, padding, 12),
       child: card,
     );
   }
 }
-
-ButtonStyle chatComposerToolStyle(BuildContext context) => IconButton.styleFrom(
-  minimumSize: const Size.square(AppMetrics.touchTargetMin),
-  iconSize: AppMetrics.iconMd,
-  foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-  disabledForegroundColor: context.appColors.onDisabled,
-);
 
 EdgeInsets chatComposerInputPadding(BuildContext context) {
   final factor = UiScaleScope.factorOf(context);
@@ -214,8 +213,6 @@ class _ChatModelControlState extends State<ChatModelControl> {
       if (adjustable)
         selected == null ? '默认' : assistantReasoningLabel(selected),
     ].join(' · ');
-    final colors = Theme.of(context).colorScheme;
-
     return RawMenuAnchor(
       controller: _menu,
       consumeOutsideTaps: true,
@@ -264,7 +261,7 @@ class _ChatModelControlState extends State<ChatModelControl> {
             message: adjustable ? '模型与思考程度' : '选择模型',
             child: Semantics(
               label: compact ? caption : null,
-              child: AppPillButton(
+              child: TextButton(
                 onPressed: !enabled
                     ? null
                     : !canOpenPopover
@@ -276,33 +273,26 @@ class _ChatModelControlState extends State<ChatModelControl> {
                           menu.open();
                         }
                       },
-                background: colors.surfaceContainerHigh,
-                foreground: colors.onSurfaceVariant,
-                hitPadding: EdgeInsets.symmetric(
-                  horizontal: iconOnly ? 0 : AppMetrics.spaceSm,
+                style: chatComposerToolStyle(
+                  context,
+                  active: menu.isOpen,
+                  labeled: !iconOnly,
                 ),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: iconOnly ? 6 : 8,
-                    vertical: 4,
-                  ),
-                  child: iconOnly
-                      ? const Icon(Icons.tune_rounded, size: AppMetrics.iconSm)
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                compact ? shortLabel : caption,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                child: iconOnly
+                    ? const Icon(Icons.tune_rounded, size: AppMetrics.iconSm)
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              compact ? shortLabel : caption,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            if (enabled)
-                              const Icon(Icons.expand_more, size: 14),
-                          ],
-                        ),
-                ),
+                          ),
+                          if (enabled) const Icon(Icons.expand_more, size: 14),
+                        ],
+                      ),
               ),
             ),
           );
@@ -565,49 +555,21 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                           ),
                                         ),
                                         for (final option in groups[i].value)
-                                          AppInteractiveSurface(
-                                            selected: false,
-                                            borderRadius: 10,
-                                            minHeight: 36,
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 7,
-                                            ),
+                                          ChatComposerOption(
+                                            selected:
+                                                option.profileId ==
+                                                widget.selectedProfileId,
                                             onTap: () {
                                               widget.onClose();
                                               widget.onSelectModel!(
                                                 option.profileId,
                                               );
                                             },
-                                            child: Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    option.label,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: text.bodyMedium
-                                                        ?.copyWith(
-                                                          color: appColors
-                                                              .textPrimary,
-                                                        ),
-                                                  ),
-                                                ),
-                                                if (option.profileId ==
-                                                    widget
-                                                        .selectedProfileId) ...[
-                                                  const SizedBox(
-                                                    width: AppMetrics.spaceSm,
-                                                  ),
-                                                  Icon(
-                                                    Icons.check_rounded,
-                                                    size: AppMetrics.iconSm,
-                                                    color:
-                                                        appColors.textPrimary,
-                                                  ),
-                                                ],
-                                              ],
+                                            child: ChatComposerOptionLabel(
+                                              label: option.label,
+                                              selected:
+                                                  option.profileId ==
+                                                  widget.selectedProfileId,
                                             ),
                                           ),
                                       ],
@@ -852,15 +814,12 @@ class ChatSendButton extends StatelessWidget {
             key: buttonKey,
             tooltip: running ? '停止本轮' : '发送',
             onPressed: onPressed,
-            style: IconButton.styleFrom(
-              padding: EdgeInsets.zero,
-              minimumSize: const Size.square(AppMetrics.touchTargetMin),
-              maximumSize: const Size.square(AppMetrics.touchTargetMin),
-              backgroundColor: Colors.transparent,
-              overlayColor: onPressed != null && !running
+            style: chatComposerToolStyle(
+              context,
+              send: true,
+              feedback: onPressed != null && !running
                   ? context.appColors.onPrimary
                   : null,
-              shape: const CircleBorder(),
             ),
             icon: Icon(
               running ? Icons.stop_rounded : Icons.arrow_upward_rounded,
@@ -872,4 +831,201 @@ class ChatSendButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 在当前光标或选区位置插入文本（安全处理无效选区）。
+void insertTextAtCursor(
+  TextEditingController controller,
+  String inserted, {
+  ValueChanged<String>? onChanged,
+}) {
+  final value = controller.value;
+  final text = value.text;
+  final selection = value.selection;
+  final start = selection.isValid
+      ? selection.start.clamp(0, text.length)
+      : text.length;
+  final end = selection.isValid
+      ? selection.end.clamp(start, text.length)
+      : text.length;
+  final nextText = text.replaceRange(start, end, inserted);
+  final nextOffset = start + inserted.length;
+  controller.value = TextEditingValue(
+    text: nextText,
+    selection: TextSelection.collapsed(offset: nextOffset),
+  );
+  onChanged?.call(nextText);
+}
+
+/// 统一的硬件键盘处理：兼容 Windows 桌面端与 Android/iOS 平板外接物理键盘。
+/// 挂载在输入框的 `FocusNode.onKeyEvent` 上，优先于 `EditableText` 默认快捷键。
+KeyEventResult handleComposerHardwareKey({
+  required KeyEvent event,
+  required TextEditingController controller,
+  ValueChanged<String>? onTextChanged,
+  bool overlayOpen = false,
+  ValueChanged<int>? onMoveOverlay,
+  VoidCallback? onAcceptOverlay,
+  bool Function()? onOverlayArrowRight,
+  VoidCallback? onSubmit,
+  bool Function()? onEscape,
+  VoidCallback? onRecallPrevious,
+  void Function({required bool pasteAsText})? onSmartPaste,
+}) {
+  final isDown = event is KeyDownEvent;
+  final isRepeat = event is KeyRepeatEvent;
+  if (!isDown && !isRepeat) return KeyEventResult.ignored;
+
+  final keyboard = HardwareKeyboard.instance;
+  final shift = keyboard.isShiftPressed;
+  final control = keyboard.isControlPressed;
+  final meta = keyboard.isMetaPressed;
+  final alt = keyboard.isAltPressed;
+  final key = event.logicalKey;
+
+  if (key == LogicalKeyboardKey.escape && isDown) {
+    if (onEscape != null && onEscape()) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  if (overlayOpen) {
+    if (key == LogicalKeyboardKey.arrowDown && onMoveOverlay != null) {
+      onMoveOverlay(1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp && onMoveOverlay != null) {
+      onMoveOverlay(-1);
+      return KeyEventResult.handled;
+    }
+    if (isDown &&
+        key == LogicalKeyboardKey.arrowRight &&
+        onOverlayArrowRight != null &&
+        onOverlayArrowRight()) {
+      return KeyEventResult.handled;
+    }
+    if (isDown &&
+        (key == LogicalKeyboardKey.tab ||
+            key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        onAcceptOverlay != null &&
+        controller.value.composing.isCollapsed) {
+      onAcceptOverlay();
+      return KeyEventResult.handled;
+    }
+  }
+
+  if (isDown &&
+      key == LogicalKeyboardKey.keyV &&
+      control &&
+      !alt &&
+      !meta &&
+      onSmartPaste != null) {
+    onSmartPaste(pasteAsText: shift);
+    return KeyEventResult.handled;
+  }
+
+  if (isDown &&
+      (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter)) {
+    if (!controller.value.composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    if (shift || alt) {
+      insertTextAtCursor(controller, '\n', onChanged: onTextChanged);
+      return KeyEventResult.handled;
+    }
+    if (onSubmit != null) {
+      onSubmit();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.handled;
+  }
+
+  if (isDown && key == LogicalKeyboardKey.arrowUp && onRecallPrevious != null) {
+    final sel = controller.value.selection;
+    final atEmptyStart =
+        controller.text.isEmpty && (!sel.isValid || sel.baseOffset <= 0);
+    if (alt || atEmptyStart) {
+      onRecallPrevious();
+      return KeyEventResult.handled;
+    }
+  }
+
+  return KeyEventResult.ignored;
+}
+
+Future<void> showAssistantShortcutsDialog(BuildContext context) {
+  final text = Theme.of(context).textTheme;
+  final colors = context.appColors;
+  const rows = <(String, String)>[
+    ('Enter / Ctrl+Enter', '发送消息或确认高亮选项（支持平板外接键盘）'),
+    ('Shift+Enter / Alt+Enter', '在输入框内换行'),
+    ('Esc', '关闭浮层 / 取消语音 / 停止正在生成'),
+    ('↑ / ↓', '在 / 指令、@ 引用、+ 菜单或问题选项中移动高亮'),
+    ('→', '在 @ 文件选择器中进入高亮目录'),
+    ('Tab', '接受当前高亮的 / 指令或 @ 引用'),
+    ('空框 ↑ / Alt+↑', '召回上一条已发送的用户消息'),
+    ('1–9（问题卡片）', '快捷选中对应编号选项，Ctrl+Enter 提交'),
+    ('Ctrl+V', '粘贴文字；Windows 下支持直接粘贴剪贴板截图或文件'),
+    ('Ctrl+Shift+V', 'Windows 下将剪贴板文件内容提取文字粘贴入输入框'),
+    ('Ctrl+U', '快速添加任意格式文件'),
+    ('Ctrl+L', '打开个人资料库工作空间'),
+    ('Ctrl+N', '新建对话'),
+    ('Ctrl+B', '宽屏下折叠/展开会话侧栏'),
+    ('Ctrl+/', '打开本快捷键说明'),
+    ('拖放文件（Windows）', '拖到对话任意位置（含输入框）统一作为附件添加；按住 Shift 松手可提取文字粘贴'),
+  ];
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('快捷键与拖放操作'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 460),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (keys, desc) in rows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 170,
+                        child: Text(
+                          keys,
+                          style: text.labelMedium?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      Expanded(
+                        child: Text(
+                          desc,
+                          style: text.bodySmall?.copyWith(
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('知道了'),
+        ),
+      ],
+    ),
+  );
 }

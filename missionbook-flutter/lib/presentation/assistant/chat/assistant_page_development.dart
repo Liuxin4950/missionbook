@@ -3,17 +3,27 @@ part of 'assistant_page.dart';
 extension _AssistantPageDevelopment on _AssistantPageState {
   bool get _developmentWebViewActive =>
       _developmentModeSelected &&
+      !_librarySpaceSelected &&
       _development.viewMode == DevelopmentViewMode.web &&
       _development.webReady;
 
   Widget _buildConversationSlot(AssistantController controller) {
     final content = _buildConversationSurface(controller);
     final bridge = _development.bridge;
-    if (bridge == null || !_developmentModeSelected) return content;
+    if (bridge == null || !_developmentModeSelected || _librarySpaceSelected) {
+      return content;
+    }
     return DevelopmentReview(bridge: bridge, child: content);
   }
 
   Widget _buildConversationSurface(AssistantController controller) {
+    if (_librarySpaceSelected && controller.library != null) {
+      return PlanningLibraryWorkspace(
+        library: controller.library!,
+        embedded: true,
+        onReferenceFile: _referenceLibraryFileFromSpace,
+      );
+    }
     final launchUrl = _development.webLaunchUrl;
     final showWeb = _developmentWebViewActive && launchUrl != null;
     if (!_development.webReady || launchUrl == null) {
@@ -56,69 +66,202 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     );
   }
 
-  Widget _buildDevelopmentNativeConversation() => Column(
-    children: [
-      Expanded(
-        child: NotificationListener<UserScrollNotification>(
-          onNotification: _developmentScroll.userScrolled,
-          child: DevelopmentModeView(
-            controller: _development,
-            scrollController: _developmentScroll,
-            onUsePrompt: _useDevelopmentPrompt,
-            onOpenSettings: _openSettings,
-            onPickWorkspace: _pickDevelopmentWorkspace,
+  Widget _buildDevelopmentNativeConversation() => DesktopDropOverlay(
+    attachLabel: '松手添加到当前开发对话',
+    onDropFiles: (paths, {required pasteAsText}) => unawaited(
+      _ingestDevelopmentFilePaths(paths, pasteTextIntoInput: pasteAsText),
+    ),
+    onDropText: (text) {
+      insertTextAtCursor(
+        _input,
+        text,
+        onChanged: _development.saveDraft,
+      );
+      _inputFocus.requestFocus();
+    },
+    child: Column(
+      children: [
+        Expanded(
+          child: NotificationListener<UserScrollNotification>(
+            onNotification: _developmentScroll.userScrolled,
+            child: DevelopmentModeView(
+              controller: _development,
+              scrollController: _developmentScroll,
+              onUsePrompt: _useDevelopmentPrompt,
+              onOpenSettings: _openSettings,
+              onPickWorkspace: _pickDevelopmentWorkspace,
+            ),
           ),
         ),
-      ),
-      if (_development.connected)
-        DevelopmentComposer(
-          controller: _development,
-          input: _input,
-          focusNode: _inputFocus,
-          onSend: _sendDevelopment,
-          onStop: () => unawaited(_development.stop()),
-          // 已连接时输入区的设置入口用于打开模型目录，未连接时回到开发环境设置。
-          onOpenSettings: _development.connected
-              ? _openModelSettings
-              : _openSettings,
-          attachments: _developmentAttachments,
-          onRemoveAttachment: (_development.isRunning || _development.sending)
-              ? null
-              : (index) {
-                  if (index < 0 || index >= _developmentAttachments.length) {
-                    return;
-                  }
-                  _refresh(() => _developmentAttachments.removeAt(index));
-                },
-          voice: _voice,
-          recordingVoice: _recordingVoice,
-          voiceError: _voiceInputError,
-          onStartVoice:
-              (!_development.connected ||
-                  _development.isRunning ||
-                  _development.sending)
-              ? null
-              : () => _startVoiceFor(
-                  busy: _development.isRunning || _development.sending,
-                ),
-          onCancelVoice: _cancelVoiceInput,
-          onOpenSpeechSettings: _openSpeechSettings,
-          onPickCamera:
-              (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
-              ? () => _pickDevelopmentMedia(capture: true)
-              : null,
-          onPickImage: () => _pickDevelopmentMedia(capture: false),
-          onPickFile: _pickDevelopmentWorkspaceFiles,
-          onExportLog: _development.canExportSessionLog
-              ? _exportDevelopmentLog
-              : null,
-          voiceActive:
-              _recordingVoice ||
-              (_voice?.listening ?? false) ||
-              (_voice?.busy ?? false),
-        ),
-    ],
+        if (_development.connected)
+          DevelopmentComposer(
+            controller: _development,
+            input: _input,
+            focusNode: _inputFocus,
+            onSend: _sendDevelopment,
+            onStop: () => unawaited(_development.stop()),
+            // 已连接时输入区的设置入口用于打开模型目录，未连接时回到开发环境设置。
+            onOpenSettings: _development.connected
+                ? _openModelSettings
+                : _openSettings,
+            attachments: _developmentAttachments,
+            onRemoveAttachment: (_development.isRunning || _development.sending)
+                ? null
+                : (index) {
+                    if (index < 0 || index >= _developmentAttachments.length) {
+                      return;
+                    }
+                    _refresh(() => _developmentAttachments.removeAt(index));
+                  },
+            voice: _voice,
+            recordingVoice: _recordingVoice,
+            voiceError: _voiceInputError,
+            onStartVoice:
+                (!_development.connected ||
+                    _development.isRunning ||
+                    _development.sending)
+                ? null
+                : () => _startVoiceFor(
+                    busy: _development.isRunning || _development.sending,
+                  ),
+            onCancelVoice: _cancelVoiceInput,
+            onOpenSpeechSettings: _openSpeechSettings,
+            onPickCamera:
+                (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
+                ? () => _pickDevelopmentMedia(capture: true)
+                : null,
+            onPickImage: () => _pickDevelopmentMedia(capture: false),
+            onPickFile: _pickDevelopmentWorkspaceFiles,
+            onExportLog: _development.canExportSessionLog
+                ? _exportDevelopmentLog
+                : null,
+            onSmartPaste: DesktopInputChannel.instance.supported
+                ? ({required pasteAsText}) => unawaited(
+                    _handleDevelopmentSmartPaste(pasteAsText: pasteAsText),
+                  )
+                : null,
+            voiceActive:
+                _recordingVoice ||
+                (_voice?.listening ?? false) ||
+                (_voice?.busy ?? false),
+          ),
+      ],
+    ),
   );
+
+  Future<void> _handleDevelopmentSmartPaste({
+    required bool pasteAsText,
+  }) async {
+    final clip = await DesktopInputChannel.instance.readClipboard();
+    if (!mounted) return;
+    switch (clip) {
+      case DesktopClipboardFiles(:final paths):
+        await _ingestDevelopmentFilePaths(
+          paths,
+          pasteTextIntoInput: pasteAsText,
+        );
+      case DesktopClipboardImage(:final name, :final bytes):
+        if (!_development.supportsImages) {
+          _showNotice('当前模型未开启图片输入，请先在「AI 模型」中开启图片输入或切换支持图片的模型');
+          return;
+        }
+        if (_developmentAttachments.length >= AssistantAttachment.maxCount) {
+          _showNotice('一次最多添加 ${AssistantAttachment.maxCount} 个附件');
+          return;
+        }
+        _refresh(() {
+          _developmentAttachments.add(
+            DevelopmentPendingAttachment(
+              name: name,
+              bytes: bytes,
+              isImage: true,
+            ),
+          );
+        });
+        _showNotice('已粘贴剪贴板图片');
+      case null:
+        final data = await Clipboard.getData(Clipboard.kTextPlain);
+        final text = data?.text;
+        if (mounted && text != null && text.isNotEmpty) {
+          insertTextAtCursor(
+            _input,
+            text,
+            onChanged: _development.saveDraft,
+          );
+        }
+    }
+  }
+
+  Future<void> _ingestDevelopmentFilePaths(
+    List<String> paths, {
+    bool pasteTextIntoInput = false,
+  }) async {
+    if (paths.isEmpty) return;
+    final remaining =
+        AssistantAttachment.maxCount - _developmentAttachments.length;
+    if (!pasteTextIntoInput && remaining <= 0) {
+      _showNotice('一次最多添加 ${AssistantAttachment.maxCount} 个附件');
+      return;
+    }
+    _refresh(() => _picking = true);
+    try {
+      final result = await AssistantFileIngestion.ingestPathsForDevelopment(
+        paths: paths,
+        library: widget.controller.library,
+        remainingSlots: remaining,
+        extractTextOnly: pasteTextIntoInput,
+        openPath: openPlatformFilePath,
+        releaseSource: releasePlatformFile,
+      );
+      if (result.extractedTexts.isNotEmpty && mounted) {
+        final prefix =
+            _input.text.isNotEmpty && !_input.text.endsWith('\n') ? '\n' : '';
+        insertTextAtCursor(
+          _input,
+          '$prefix${result.extractedTexts.join('\n\n')}',
+          onChanged: _development.saveDraft,
+        );
+        _inputFocus.requestFocus();
+      }
+      if (result.files.isNotEmpty && mounted) {
+        final allowImages = _development.supportsImages;
+        var downgradedImageCount = 0;
+        _refresh(() {
+          for (final file in result.files) {
+            final treatAsImage = file.isImage && allowImages;
+            if (file.isImage && !allowImages) downgradedImageCount++;
+            _developmentAttachments.add(
+              DevelopmentPendingAttachment(
+                name: file.name,
+                bytes: file.bytes,
+                isImage: treatAsImage,
+              ),
+            );
+          }
+        });
+        if (downgradedImageCount > 0) {
+          _showNotice('当前模型未开启图片输入，已将 $downgradedImageCount 张图片作为普通文件上传');
+        }
+      }
+      if (!mounted) return;
+      final notes = <String>[
+        if (result.extractedTexts.isNotEmpty)
+          '已提取 ${result.extractedTexts.length} 个文件的文字到输入框',
+        if (result.files.isNotEmpty) '已添加 ${result.files.length} 个文件到开发对话',
+        if (result.skippedCount > 0)
+          '超出单条消息上限，已跳过 ${result.skippedCount} 个文件',
+        if (result.skippedNonFileCount > 0)
+          '暂不支持拖入文件夹，已跳过 ${result.skippedNonFileCount} 项',
+      ];
+      if (notes.isNotEmpty) _showNotice(notes.join('；'));
+    } catch (error) {
+      if (mounted) {
+        _showNotice(userErrorMessage(error, fallback: '拖入文件失败'));
+      }
+    } finally {
+      if (mounted) _refresh(() => _picking = false);
+    }
+  }
 
   void _setDevelopmentViewMode(DevelopmentViewMode mode) {
     if (_development.viewMode == mode) return;
@@ -218,6 +361,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         search: _sidebarSearch,
         onNewSession: () {
           if (closeDrawer) _closeSidebarDrawer();
+          if (_librarySpaceSelected) {
+            _refresh(() => _librarySpaceSelected = false);
+          }
           unawaited(_newDevelopmentSession());
         },
         onOpenSession: (id) {
@@ -301,6 +447,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
   }
 
   Future<void> _selectDevelopmentSession(String id) async {
+    if (_librarySpaceSelected) {
+      _refresh(() => _librarySpaceSelected = false);
+    }
     if (id == _development.currentSessionId) return;
     _development.saveDraft(_input.text);
     try {
@@ -403,17 +552,22 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     }
   }
 
-  Future<void> _pickDevelopmentMedia({required bool capture}) =>
-      _pickDevelopmentAttachments((remaining) async {
-        final files = capture
-            ? [?await _captureImage()]
-            : await PlatformPortsScope.of(context).attachments.pickAttachments(
-                image: true,
-                maxCount: remaining,
-                onOversizedImage: _compressImage,
-              );
-        return files.map(_toDevelopmentAttachment).toList();
-      });
+  Future<void> _pickDevelopmentMedia({required bool capture}) {
+    if (!_development.supportsImages) {
+      _showNotice('当前模型未开启图片输入，请先在「AI 模型」中开启图片输入或切换支持图片的模型');
+      return Future.value();
+    }
+    return _pickDevelopmentAttachments((remaining) async {
+      final files = capture
+          ? [?await _captureImage()]
+          : await PlatformPortsScope.of(context).attachments.pickAttachments(
+              image: true,
+              maxCount: remaining,
+              onOversizedImage: _compressImage,
+            );
+      return files.map(_toDevelopmentAttachment).toList();
+    });
+  }
 
   Future<void> _pickDevelopmentWorkspaceFiles() =>
       _pickDevelopmentAttachments((remaining) async {

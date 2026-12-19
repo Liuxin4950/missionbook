@@ -26,6 +26,9 @@ import 'application/settings/device_settings_ports.dart';
 import 'data/settings/local_settings_stores.dart';
 import 'application/platform/platform_ports.dart';
 import 'data/assistant/assistant_attachment_picker.dart';
+import 'data/assistant/planning_library_stub.dart'
+    if (dart.library.io) 'data/assistant/planning_library_native.dart';
+import 'application/assistant/planning_development.dart';
 import 'data/backup/backup_file_picker.dart';
 import 'data/speech/speech_model_store.dart';
 import 'data/settings/today_widget_appearance.dart';
@@ -398,7 +401,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     widget.services.closeFrontend = _closeFrontend;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     widget.services.setAppForeground(
-      lifecycle == AppLifecycleState.resumed || lifecycle == AppLifecycleState.inactive,
+      lifecycle == AppLifecycleState.resumed ||
+          lifecycle == AppLifecycleState.inactive,
     );
     final attachments = widget.services._attachments;
     final attachmentStore = widget.services._attachmentStore;
@@ -707,8 +711,11 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     if (foreground) {
       _analysis.wake();
       if (!_notificationsReady && !kIsWeb) unawaited(_retryNotifications());
-      unawaited(_refreshNotifications());
-      unawaited(_plannedMissions?.refreshSafely());
+      // 仅在真正回到前台时刷新提醒，避免拉下通知栏（inactive）导致运行中焦点通知闪烁。
+      if (state == AppLifecycleState.resumed) {
+        unawaited(_refreshNotifications());
+        unawaited(_plannedMissions?.refreshSafely());
+      }
     }
   }
 
@@ -803,7 +810,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         : response.payload;
     if (pendingRequestId != null && actionPayload != null) {
       final result = await widget.services._requestDelivery.handleResponse(
-        actionPayload, text: response.input,
+        actionPayload,
+        text: response.input,
       );
       if (result?.status != PendingRequestActionResultStatus.opened &&
           result?.status != PendingRequestActionResultStatus.handled &&
@@ -1099,7 +1107,12 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         return Align(
           alignment: Alignment.bottomCenter,
           child: Padding(
-            padding: EdgeInsets.fromLTRB(12, 12, 12, MediaQuery.paddingOf(context).bottom + 76),
+            padding: EdgeInsets.fromLTRB(
+              12,
+              12,
+              12,
+              MediaQuery.paddingOf(context).bottom + 76,
+            ),
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 maxWidth: 380,
@@ -1115,10 +1128,17 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                     widget.services.requestPendingRequestOpen(summary.id);
                   },
                   onAct: (request, spec) async {
-                    final navigationContext = _navigator.currentState?.overlay?.context;
+                    final navigationContext =
+                        _navigator.currentState?.overlay?.context;
                     if (navigationContext == null) return;
-                    await submitPendingRequest(navigationContext, service, request, spec,
-                      () => widget.services.requestPendingRequestOpen(request.id));
+                    await submitPendingRequest(
+                      navigationContext,
+                      service,
+                      request,
+                      spec,
+                      () =>
+                          widget.services.requestPendingRequestOpen(request.id),
+                    );
                   },
                 ),
               ),
@@ -1190,7 +1210,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                           children: [
                             AbsorbPointer(absorbing: _restoring, child: child!),
                             if (!_restoring && _launchComplete)
-                              Positioned.fill(child: _buildAssistantRequestBubble()),
+                              Positioned.fill(
+                                child: _buildAssistantRequestBubble(),
+                              ),
                             if (_restoring)
                               const Positioned.fill(
                                 child: Material(

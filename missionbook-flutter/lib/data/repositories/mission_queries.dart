@@ -816,6 +816,32 @@ AND r.scheduled_date < $caseSql''';
   }
 
   @override
+  Future<String?> findPlanCallId(
+    String sessionId,
+    OperationReceiptInfo plan,
+  ) async {
+    final row = await database
+        .customSelect(
+          """
+      SELECT id FROM operation_receipts
+      WHERE kind = ? AND entity_id = ? AND fingerprint = ?
+        AND instr(id, ?) = 1
+      ORDER BY created_at DESC, id
+      LIMIT 1
+      """,
+          variables: [
+            const Variable<String>('planCall'),
+            Variable(plan.id),
+            Variable(plan.fingerprint),
+            Variable('$sessionId:'),
+          ],
+          readsFrom: {database.operationReceipts},
+        )
+        .getSingleOrNull();
+    return row?.read<String>('id');
+  }
+
+  @override
   Future<MissionDetail?> findDetail(String missionId) =>
       database.transaction(() async {
         final missions = database.missions;

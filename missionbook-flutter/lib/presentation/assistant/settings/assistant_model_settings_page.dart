@@ -15,6 +15,7 @@ import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
 import 'assistant_model_picker.dart';
+import 'assistant_model_presentation.dart';
 import 'assistant_provider_edit_page.dart';
 import 'assistant_settings_form.dart';
 import '../../widgets/detail_pane.dart';
@@ -134,12 +135,11 @@ class _ModelOverviewState extends State<_ModelOverview> {
                   minColumnWidth: AppLayout.paneLeftMin,
                   maxColumns: 2,
                   children: [
-                    _labeled(
-                      '模型选择',
-                      AppSectionCard(
-                        padding: EdgeInsets.zero,
-                        child: Column(
-                          children: [
+                    AppSettingsSection(
+                      title: '模型选择',
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
                             AppSettingsRow(
                               key: const Key('assistant-default-model'),
                               icon: Icons.star_outline,
@@ -234,14 +234,12 @@ class _ModelOverviewState extends State<_ModelOverview> {
                             ),
                           ],
                         ),
-                      ),
                     ),
-                    _labeled(
-                      '服务与模型',
-                      AppSectionCard(
-                        padding: EdgeInsets.zero,
-                        child: Column(
-                          children: [
+                    AppSettingsSection(
+                      title: '服务与模型',
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
                             for (final provider in providers) ...[
                               AppSettingsRow(
                                 key: Key(
@@ -250,11 +248,17 @@ class _ModelOverviewState extends State<_ModelOverview> {
                                 icon: Icons.dns_outlined,
                                 title: provider.displayName,
                                 subtitle: [
+                                  assistantProtocolShortLabel(
+                                    provider.protocol,
+                                  ),
                                   '${catalog.modelsOfProvider(provider.providerId).where((model) => !model.archived).length} 个模型',
-                                  if (provider.requiresCredential &&
-                                      !_controller.providerHasCredential(
-                                        provider.providerId,
-                                      ))
+                                  if (!provider.requiresCredential)
+                                    '免鉴权'
+                                  else if (_controller.providerHasCredential(
+                                    provider.providerId,
+                                  ))
+                                    '已配置 Key'
+                                  else
                                     '未配置 Key',
                                   if (provider.archived) '已停用',
                                 ].join(' · '),
@@ -280,8 +284,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
                               enabled: !_busy,
                               onTap: _busy ? null : () => _openProvider(null),
                             ),
-                          ],
-                        ),
+                        ],
                       ),
                     ),
                   ],
@@ -336,16 +339,6 @@ class _ModelOverviewState extends State<_ModelOverview> {
       ),
     );
   }
-
-  /// 分区标签与卡片同列；窄屏堆叠时仍能看出每组内容。
-  Widget _labeled(String title, Widget card) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      AppSectionHeader(title, subtle: true),
-      const SizedBox(height: AppMetrics.spaceSm),
-      card,
-    ],
-  );
 
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
@@ -513,7 +506,7 @@ String _connectionFailure(Object error) => switch (error) {
         : value.code == 'invalid_response' ||
               value.code == 'invalid_history' ||
               value.code == 'connection_test_failed'
-        ? '服务响应与所选协议不一致，请检查请求协议（Chat Completions / Messages）'
+        ? '服务响应与所选协议不一致，请检查请求协议（OpenAI Chat Completions / OpenAI Responses / Anthropic Messages）'
         : value.code == 'rate_limit'
         ? '服务请求过于频繁，请稍后再试'
         : '连接测试失败，请检查地址、Key 与协议',

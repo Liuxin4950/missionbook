@@ -1819,7 +1819,10 @@ void main() {
     await mount(
       tester,
       ScriptedModel([
-        (_) => toolResponse('capture-running', 'getSchedule', {}),
+        (_) => toolResponse('capture-running', 'mission', {
+          'method': 'get',
+          'scope': 'schedule',
+        }),
         (_) => textResponse('完成'),
       ]),
     );
@@ -2267,7 +2270,9 @@ void main() {
     await mount(
       tester,
       ScriptedModel([
-        (_) => toolResponse('voice-move', 'rescheduleMission', {
+        (_) => toolResponse('voice-move', 'mission', {
+          'method': 'update',
+          'scope': 'schedule',
           'missionId': missionId,
           'scheduledDate': '2026-10-31',
           'plannedMinutes': 45,
@@ -2307,8 +2312,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(assistant.currentSessionId, session);
     expect(find.text('把这个任务挪到后天，改成45分钟'), findsOneWidget);
-    await tester.ensureVisible(find.text('确认执行'));
-    await tester.tap(find.text('确认执行'));
+    if (find.text('确认执行').evaluate().isEmpty) {
+      final operation = find.byKey(
+        PageStorageKey(('assistant-tool', session, 'voice-move')),
+      );
+      await tester.ensureVisible(operation);
+      await tester.tap(operation);
+    }
+    await tester.pumpAndSettle();
+    final confirm = find.text('确认执行');
+    await Scrollable.ensureVisible(tester.element(confirm), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm.hitTestable());
     await pumpUntil(tester, () => !assistant.isRunning);
     final detail = (await missions.findDetail(missionId: missionId))!;
     expect(detail.schedule.scheduledDate, '2026-10-31');
@@ -2401,7 +2416,9 @@ void main() {
     await mount(
       tester,
       ScriptedModel([
-        (_) => toolResponse('visual-move', 'rescheduleMission', {
+        (_) => toolResponse('visual-move', 'mission', {
+          'method': 'update',
+          'scope': 'schedule',
           'missionId': missionId,
           'scheduledDate': '2026-10-31',
           'plannedMinutes': 45,
@@ -2458,7 +2475,8 @@ void main() {
     await mount(
       tester,
       ScriptedModel([
-        (_) => toolResponse('edited-create', 'createMission', {
+        (_) => toolResponse('edited-create', 'mission', {
+          'method': 'post',
           'title': '待编辑标题',
           'scheduledDate': '2026-10-31',
           'plannedMinutes': 25,
@@ -2486,28 +2504,39 @@ void main() {
         (item) => item.status == AssistantOperationStatus.waitingConfirmation,
       ),
     );
-    await tester.ensureVisible(find.text('修改'));
-    await tester.tap(find.text('修改'));
-    await tester.pump();
+    expect(find.text('确认执行'), findsNothing);
+    final operation = find.text('创建任务 · 待编辑标题');
+    await tester.ensureVisible(operation);
+    await tester.tap(operation);
+    await tester.pumpAndSettle();
+    final edit = find.text('修改');
+    await Scrollable.ensureVisible(tester.element(edit), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(edit.hitTestable());
+    await tester.pumpAndSettle();
     final title = find.byWidgetPredicate(
       (widget) => widget is TextField && widget.decoration?.labelText == '名称',
     );
     await tester.ensureVisible(title);
     await tester.enterText(title, '通过表单修改的新标题');
     FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pump();
-    await tester.ensureVisible(find.text('保存提案'));
-    await tester.pump();
-    await tester.tap(find.text('保存提案'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    final save = find.text('保存提案');
+    await Scrollable.ensureVisible(tester.element(save), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(save.hitTestable());
+    await tester.pumpAndSettle();
     expect(assistant.operations.single.input.keys.toSet(), {
+      'method',
       'title',
       'scheduledDate',
       'plannedMinutes',
     });
     expect(assistant.operations.single.input['title'], '通过表单修改的新标题');
-    await tester.ensureVisible(find.text('确认执行'));
-    await tester.tap(find.text('确认执行'));
+    final confirm = find.text('确认执行');
+    await Scrollable.ensureVisible(tester.element(confirm), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm.hitTestable());
     await pumpUntil(tester, () => !assistant.isRunning);
     expect(
       (await missions.reader.findAllDetails()).any(
@@ -2973,12 +3002,15 @@ void main() {
     await tester.ensureVisible(saveModel);
     await tester.tap(saveModel);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('assistant-save-settings')));
+    await tester.ensureVisible(
+      find.byKey(const Key('assistant-save-settings')),
+    );
     await tester.tap(find.byKey(const Key('assistant-save-settings')));
     await pumpUntil(
       tester,
-      () =>
-          store.catalog.models.any((model) => model.modelId == 'deepseek-budget'),
+      () => store.catalog.models.any(
+        (model) => model.modelId == 'deepseek-budget',
+      ),
     );
     final saved = store.catalog.models.singleWhere(
       (model) => model.modelId == 'deepseek-budget',
@@ -3417,7 +3449,10 @@ void main() {
       await tester.runAsync(() => goals.dispose());
       goals = goalServiceForTest(_UnavailableGoalRepository(database));
       final model = ScriptedModel([
-        (_) => toolResponse('unknown-goal', 'createGoal', {'title': '测试目标'}),
+        (_) => toolResponse('unknown-goal', 'goal', {
+          'method': 'post',
+          'title': '测试目标',
+        }),
         (_) => textResponse('新会话可以正常发送'),
       ]);
       await mount(
@@ -3560,8 +3595,11 @@ void main() {
     await mount(
       tester,
       ScriptedModel([
-        (_) =>
-            toolResponse('tablet-query', 'getSchedule', {'date': '2026-10-29'}),
+        (_) => toolResponse('tablet-query', 'mission', {
+          'method': 'get',
+          'scope': 'schedule',
+          'date': '2026-10-29',
+        }),
         (_) => textResponse(
           '## 当前安排\n\n**今天没有排期。**\n\n- 可以创建新的学习任务\n- 也可以调整现有安排\n\n```dart\nfinal title = "复习布局";\n```',
         ),
@@ -3614,7 +3652,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .getSize(find.byKey(const Key('assistant-read-tablet-query')))
+          .getSize(
+            find.byKey(
+              PageStorageKey((
+                'assistant-tool',
+                assistant.currentSessionId,
+                'tablet-query',
+              )),
+            ),
+          )
           .height,
       lessThan(80),
     );

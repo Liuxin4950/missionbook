@@ -499,7 +499,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(about);
     await tester.pumpAndSettle();
-    expect(find.text('把目标落到行动，让记录忠于事实。'), findsOneWidget);
+    expect(find.text('安排目标与任务，记录执行过程，用 AI 助手协助规划和复盘。'), findsOneWidget);
     expect(find.byKey(const Key('about-source')), findsOneWidget);
     expect(find.byType(AnimatedSize), findsNothing);
     expect(tester.takeException(), isNull);

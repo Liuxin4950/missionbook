@@ -32,11 +32,11 @@ extension AssistantConfiguration on AssistantController {
       if (_closed) {
         return;
       }
+      _sessions._errorMessage = null;
       if (_sessions._conversations.isNotEmpty) {
         await _sessions._openSession(_sessions._conversations.first.id);
       }
       _initialized = true;
-      _sessions._errorMessage = null;
     } catch (error) {
       _initializeFuture = null;
       if (identical(_runtime, runtime)) {
@@ -346,8 +346,9 @@ extension AssistantConfiguration on AssistantController {
 
   Future<void> setPermissionMode(AssistantPermissionMode mode) =>
       _updateConfiguration(() async {
+        if (mode == permissionMode) return;
         await _settingsStore.savePermissionMode(mode);
-        await _reloadSettings();
+        _settings = _settings.copyWith(permissionMode: mode);
       });
 
   AssistantPlanningStrategy get planningStrategy => _settings.planningStrategy;
@@ -376,15 +377,31 @@ extension AssistantConfiguration on AssistantController {
     if (!_closed) _notifyListeners();
   }
 
-  Future<void> savePersona(AssistantPersona persona) =>
-      _updateConfiguration(() async {
-        persona.validate();
-        await _settingsStore.savePersona(persona);
-        await _reloadSettings();
-        if (_sessions.active != null) {
-          await _sessions.active!.setSystemPrompt(_effectiveSystemPrompt);
-        }
-      });
+  Future<void> savePersona(
+    AssistantPersona persona, {
+    String source = 'user',
+  }) => _updateConfiguration(() async {
+    persona.validate();
+    await _settingsStore.savePersona(persona, source: source);
+    await _reloadSettings();
+    final session = _sessions.active;
+    if (session != null && !session.hasOpenTurn) {
+      await session.invalidateToolResults(
+        toolNames: const {'persona', 'skill', 'getAssistantPersona', 'loadSkill'},
+        persist: false,
+      );
+      if (session.systemPrompt != _effectiveSystemPrompt) {
+        await session.setSystemPrompt(_effectiveSystemPrompt);
+      }
+    }
+  });
+
+  Future<List<AssistantPersonaRevision>> readPersonaHistory() {
+    final store = _settingsStore;
+    return store is AssistantPersonaHistoryStore
+        ? (store as AssistantPersonaHistoryStore).readPersonaHistory()
+        : Future.value(const []);
+  }
 
   Future<void> saveSpeechSettings(
     AssistantSpeechSettings settings, {
@@ -426,7 +443,11 @@ extension AssistantConfiguration on AssistantController {
   Future<void> _reloadSettings() async {
     await _loadSettings();
     await _applySummaryModel();
-    await _analysis?.resumeBlocked();
+    if (onAnalysisResumed case final resume?) {
+      await resume();
+    } else {
+      await _analysis?.resumeBlocked();
+    }
     _sessions._errorMessage = null;
   }
 }

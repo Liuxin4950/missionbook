@@ -43,8 +43,7 @@ constexpr int kAssistantDockThresholdDp = 18;
 constexpr int kOverlaySafeInsetDp = 10;
 constexpr int kToolDiameterDp = 50;
 constexpr int kToolGapDp = 7;
-constexpr int kToolOuterOffsetDp = 12;
-constexpr int kToolInnerOffsetDp = 38;
+constexpr int kToolRadiusDp = 101;
 constexpr int kChatPanelGapDp = 10;
 constexpr int kChatPanelMaxWidthDp = 368;
 constexpr int kChatPanelMaxHeightDp = 478;
@@ -65,7 +64,8 @@ constexpr int kVoiceHintWidthDp = 148;
 constexpr int kVoiceHintHeightDp = 34;
 constexpr int kVoiceHintGapDp = 8;
 constexpr int kOverlayReferenceDpi = 96;
-constexpr int kChatPanelCornerRadiusDp = 22;
+// CreateRoundRectRgn takes the corner diameter for a 16 dp radius.
+constexpr int kChatPanelCornerDiameterDp = 32;
 constexpr int kImageBadgeCornerRadiusDp = 20;
 constexpr int kVoiceHintCornerRadiusDp = 16;
 constexpr int kDockHandleCornerRadiusDp = 4;
@@ -164,14 +164,16 @@ bool FitsParts(const std::vector<Part>& parts, const RECT& safe,
 class WindowsAssistantOverlay::Host {
  public:
   Host(HWND main_window, flutter::BinaryMessenger* messenger,
-       const flutter::DartProject& project)
+       const flutter::DartProject& project,
+       WindowsUsageMonitor* usage_monitor)
       : main_window_(main_window), project_(project),
+        usage_monitor_(usage_monitor),
         workspace_(messenger, "mission_book/assistant_workspace",
                    &flutter::StandardMethodCodec::GetInstance()),
         navigation_(messenger, "mission_book/assistant_overlay",
                     &flutter::StandardMethodCodec::GetInstance()),
         enabled_(Preference(L"AssistantOverlay")),
-        usage_(Preference(L"AssistantUsage")) {
+        usage_(usage_monitor_ && usage_monitor_->active()) {
     workspace_.SetMethodCallHandler([this](const Call& call, auto result) {
       WorkspaceEvent(call, std::move(result));
     });
@@ -479,6 +481,15 @@ class WindowsAssistantOverlay::Host {
       }
       return;
     }
+    if (method == "motionRegion") {
+      const auto* frame = args ? std::get_if<std::vector<int32_t>>(args) : nullptr;
+      if (window_ && frame && frame->size() == 1 + 4 * layout_parts_.size() &&
+          frame->front() == layout_revision_) {
+        ApplyRegion(frame);
+      }
+      result->Success();
+      return;
+    }
     if (method == "painted") {
       client_painted_ = true;
       // Reveal only after the Flutter view has rendered the initial geometry.
@@ -502,11 +513,11 @@ class WindowsAssistantOverlay::Host {
     } else if (method == "capture") {
       BeginCapture();
     } else if (method == "usage") {
-      if (!SavePreference(L"AssistantUsage", !usage_)) {
+      if (!usage_monitor_ || !usage_monitor_->SetEnabled(!usage_)) {
         result->Error("usage_preference", "无法保存应用感知开关");
         return;
       }
-      usage_ = !usage_;
+      usage_ = usage_monitor_->active();
       InvalidateUsage();
       UpdateTimer();
       Layout();
@@ -678,6 +689,7 @@ class WindowsAssistantOverlay::Host {
     if (capturing_) return;
     RememberForeground();
     const auto monitor = MonitorFromPoint(center_, MONITOR_DEFAULTTONEAREST);
+    capture_origin_mode_ = mode_;
     capturing_ = true;
     const auto sequence = ++capture_sequence_;
     const auto valid = [this, sequence] { return capturing_ && sequence == capture_sequence_; };
@@ -698,19 +710,28 @@ class WindowsAssistantOverlay::Host {
         return;
       }
       const auto* remaining = Field(value, "remaining");
-      if (remaining && remaining->TryGetLongValue().value_or(0) <= 0) {
+      const int max_images = remaining
+          ? static_cast<int>(remaining->TryGetLongValue().value_or(12))
+          : 12;
+      if (max_images <= 0) {
         cancel();
         return fail("每条消息最多添加 12 个附件");
       }
+      const auto* remaining_bytes = Field(value, "remainingBytes");
+      const std::size_t max_total_bytes = remaining_bytes
+          ? static_cast<std::size_t>(
+                std::max<int64_t>(0, remaining_bytes->TryGetLongValue().value_or(24 * 1024 * 1024)))
+          : static_cast<std::size_t>(24 * 1024 * 1024);
       Hide();
       ReportVoiceFeedback();
-      capture_.Start(monitor, previous_, [this, valid, fail, ticket, cancel](auto outcome) {
+      capture_.Start(monitor, previous_, max_images, max_total_bytes,
+          [this, valid, fail, ticket, cancel](auto outcome) {
         if (!life_) return;
         if (!valid()) {
           cancel();
           return;
         }
-        const bool added = !outcome.jpeg.empty();
+        const bool added = !outcome.jpegs.empty();
         const auto restore = [this, valid, fail, added, cancel, error = outcome.error](const Value* result) {
           if (!valid()) return;
           if (added && !Flag(result, "ok")) {
@@ -721,10 +742,18 @@ class WindowsAssistantOverlay::Host {
           }
           capturing_ = false;
           if (!enabled_) return;
-          if (added) RequestWatch(mode_ != "chat");
-          if (error) Mode("chat");
-          else if (mode_ == "tools" || mode_ == "more") Mode("closed");
-          else Layout();
+          const bool from_tools = capture_origin_mode_ == "tools" ||
+                                  capture_origin_mode_ == "more";
+          if (added) RequestWatch(capture_origin_mode_ != "chat");
+          if (error) {
+            Mode("chat");
+          } else if (added) {
+            if (from_tools) Mode("closed");
+            else Layout();
+          } else {
+            if (from_tools) Mode("tools");
+            else Layout();
+          }
           if (error) Publish("error", Value(error));
         };
         Map args{{Value("ticket"), Value(ticket)}};
@@ -733,7 +762,9 @@ class WindowsAssistantOverlay::Host {
           return;
         }
         List images;
-        images.emplace_back(std::move(outcome.jpeg));
+        for (auto& jpeg : outcome.jpegs) {
+          images.emplace_back(std::move(jpeg));
+        }
         args[Value("images")] = Value(std::move(images));
         Invoke("deliverCapture", std::move(args), restore,
             [cancel, fail](const std::string& error) {
@@ -792,7 +823,7 @@ class WindowsAssistantOverlay::Host {
   }
 
   void Sample() {
-    const bool allowed = Preference(L"AssistantUsage") && !Preference(L"AssistantUsagePaused");
+    const bool allowed = usage_monitor_ && usage_monitor_->active();
     if (allowed != usage_) {
       usage_ = allowed;
       InvalidateUsage();
@@ -922,17 +953,29 @@ class WindowsAssistantOverlay::Host {
     const LONG size = Dp(kToolDiameterDp);
     const LONG gap = Dp(kToolGapDp);
     const bool left = CenterX(ball) >= CenterX(safe);
-    if ((left ? ball.left - safe.left : safe.right - ball.right) >= 2 * size + gap &&
-        Height(safe) >= size * 4 + gap * 3) {
-      const LONG top = Clamp(CenterY(ball) - (size * 4 + gap * 3) / 2,
-                             safe.top, safe.bottom - size * 4 - gap * 3);
+    // Match AssistantOverlayQuickMenu.place at -60, -20, 20 and 60 degrees.
+    const LONG available = left ? ball.left - safe.left : safe.right - ball.right;
+    const LONG pad = Dp(5);
+    const double radius = std::min<double>(Dp(kToolRadiusDp), (available - size / 2.0 - pad) / .95);
+    const LONG span_y = static_cast<LONG>(std::lround(radius * std::sin(std::acos(-1.0) / 3)));
+    if (radius > size && Height(safe) >= 2 * (span_y + pad) + size) {
+      const LONG center_y = Clamp(CenterY(ball), safe.top + pad + size / 2 + span_y,
+                                  safe.bottom - pad - (size - size / 2) - span_y);
+      std::vector<Part> fan;
       for (int i = 0; i < 4; ++i) {
-        const LONG out =
-            Dp(i == 0 || i == 3 ? kToolOuterOffsetDp : kToolInnerOffsetDp);
-        const LONG x = left ? ball.left - gap - out - size : ball.right + gap + out;
-        parts.push_back({names[i], Box(x, top + i * (size + gap), size, size)});
+        const double angle = (-60 + i * 40) * std::acos(-1.0) / 180;
+        const LONG dx = std::max<LONG>(Width(ball) / 2 + size / 2 + pad,
+                                       std::lround(std::cos(angle) * radius));
+        const LONG dy = std::lround(std::sin(angle) * radius);
+        const auto item = Box(CenterX(ball) + (left ? -dx : dx) - size / 2,
+                              center_y + dy - size / 2, size, size);
+        if (!FitsParts(fan, safe, item)) break;
+        fan.push_back({names[i], item});
       }
-      return;
+      if (fan.size() == 4) {
+        parts.insert(parts.end(), fan.begin(), fan.end());
+        return;
+      }
     }
     const LONG above = ball.top - gap - safe.top;
     const LONG below = safe.bottom - ball.bottom - gap;
@@ -1113,15 +1156,45 @@ class WindowsAssistantOverlay::Host {
     }
     RECT bounds = parts.front().rect;
     for (const auto& part : parts) UnionRect(&bounds, &bounds, &part.rect);
-    HRGN region = CreateRectRgn(0, 0, 0, 0);
     List shapes;
     chat_hit_ = {};
     for (auto& part : parts) {
       OffsetRect(&part.rect, -bounds.left, -bounds.top);
       const auto& r = part.rect;
+      if (part.id == "chat") chat_hit_ = r;
+      shapes.emplace_back(Map{{Value("id"), Value(part.id)},
+          {Value("x"), Value(static_cast<int>(r.left))}, {Value("y"), Value(static_cast<int>(r.top))},
+          {Value("w"), Value(Width(r))}, {Value("h"), Value(Height(r))}});
+    }
+    ++layout_revision_;
+    layout_parts_ = std::move(parts);
+    ApplyRegion(nullptr);
+    SetWindowPos(window_, HWND_TOPMOST, bounds.left, bounds.top, Width(bounds), Height(bounds),
+                 SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    Publish("layout", Value(Map{{Value("revision"), Value(layout_revision_)},
+        {Value("parts"), Value(std::move(shapes))},
+        {Value("w"), Value(Width(bounds))}, {Value("h"), Value(Height(bounds))},
+        {Value("dock"), Value(dock_)}, {Value("usage"), Value(usage_)}}));
+    Trace("Layout published");
+    if (client_painted_) RevealOverlay();
+    Trace("Layout done");
+  }
+
+  // Keep native hit testing and clipping on the moving surfaces, including gaps.
+  void ApplyRegion(const std::vector<int32_t>* frame) {
+    HRGN region = CreateRectRgn(0, 0, 0, 0);
+    if (!region) return;
+    size_t offset = 1;
+    for (const auto& part : layout_parts_) {
+      RECT r = part.rect;
+      if (frame) {
+        r = {(*frame)[offset], (*frame)[offset + 1], (*frame)[offset + 2], (*frame)[offset + 3]};
+        offset += 4;
+        if (IsRectEmpty(&r)) continue;
+      }
       const int radius = Dp(
           part.id == "chat" || part.id == "pending"
-              ? kChatPanelCornerRadiusDp
+              ? kChatPanelCornerDiameterDp
               : part.id == "badge" || part.id == "pendingBadge"
               ? kImageBadgeCornerRadiusDp
               : part.id == "voiceHint"
@@ -1135,20 +1208,8 @@ class WindowsAssistantOverlay::Host {
         CombineRgn(region, region, piece, RGN_OR);
         DeleteObject(piece);
       }
-      if (part.id == "chat") chat_hit_ = r;
-      shapes.emplace_back(Map{{Value("id"), Value(part.id)},
-          {Value("x"), Value(static_cast<int>(r.left))}, {Value("y"), Value(static_cast<int>(r.top))},
-          {Value("w"), Value(Width(r))}, {Value("h"), Value(Height(r))}});
     }
-    if (region && !SetWindowRgn(window_, region, TRUE)) DeleteObject(region);
-    SetWindowPos(window_, HWND_TOPMOST, bounds.left, bounds.top, Width(bounds), Height(bounds),
-                 SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-    Publish("layout", Value(Map{{Value("parts"), Value(std::move(shapes))},
-        {Value("w"), Value(Width(bounds))}, {Value("h"), Value(Height(bounds))},
-        {Value("dock"), Value(dock_)}, {Value("usage"), Value(usage_)}}));
-    Trace("Layout published");
-    if (client_painted_) RevealOverlay();
-    Trace("Layout done");
+    if (!SetWindowRgn(window_, region, TRUE)) DeleteObject(region);
   }
 
   static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam,
@@ -1213,12 +1274,15 @@ class WindowsAssistantOverlay::Host {
 
   HWND main_window_;
   flutter::DartProject project_;
+  WindowsUsageMonitor* usage_monitor_;
   Channel workspace_;
   Channel navigation_;
   std::unique_ptr<flutter::FlutterViewController> controller_;
   std::unique_ptr<Channel> client_;
   std::shared_ptr<int> life_ = std::make_shared<int>(0);
   WindowsScreenCapture capture_;
+  int32_t layout_revision_ = 0;
+  std::vector<Part> layout_parts_;
   HWND window_ = nullptr;
   HWND child_ = nullptr;
   HWND previous_ = nullptr;
@@ -1241,6 +1305,7 @@ class WindowsAssistantOverlay::Host {
   std::string pending_mission_;
   std::string pending_record_;
   std::string mode_ = "closed";
+  std::string capture_origin_mode_;
   std::string draft_key_;
   Value generation_;
   Value voice_state_;
@@ -1265,8 +1330,9 @@ class WindowsAssistantOverlay::Host {
 };
 
 WindowsAssistantOverlay::WindowsAssistantOverlay(HWND main_window,
-    flutter::BinaryMessenger* messenger, const flutter::DartProject& project)
-    : host_(std::make_unique<Host>(main_window, messenger, project)) {}
+    flutter::BinaryMessenger* messenger, const flutter::DartProject& project,
+    WindowsUsageMonitor* usage_monitor)
+    : host_(std::make_unique<Host>(main_window, messenger, project, usage_monitor)) {}
 WindowsAssistantOverlay::~WindowsAssistantOverlay() = default;
 bool WindowsAssistantOverlay::enabled() const { return host_->enabled(); }
 bool WindowsAssistantOverlay::SetEnabled(bool enabled) { return host_->SetEnabled(enabled); }

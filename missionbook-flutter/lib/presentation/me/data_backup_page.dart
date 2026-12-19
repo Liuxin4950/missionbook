@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../application/assistant/assistant_ports.dart';
+import '../../application/assistant/planning_library.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
@@ -10,8 +11,10 @@ import '../../core/theme/app_tokens.dart';
 import '../widgets/adaptive_columns.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/data_export_card.dart';
+import '../assistant/entry/assistant_scope.dart';
 
 import 'backup_restore_card.dart';
+import 'planning_backup_card.dart';
 
 /// 软件设置与助手共用的完整备份页面。
 class DataBackupPage extends StatelessWidget {
@@ -28,7 +31,8 @@ class DataBackupPage extends StatelessWidget {
   final Future<Uint8List?> Function()? selectBackup;
 
   /// 打开导出范围页前重新读取助手会话；不注入时使用助手作用域里的快照。
-  final Future<List<AssistantConversationSummary>> Function()? loadConversations;
+  final Future<List<AssistantConversationSummary>> Function()?
+  loadConversations;
 
   /// DSH 连接状态；不注入时从助手作用域读取，供测试与预览固定开关可用性。
   final bool? dshConnected;
@@ -75,6 +79,9 @@ class DataBackupPage extends StatelessWidget {
                       restorer: restorer,
                       selectBackup: selectBackup,
                     ),
+                  if (AssistantScope.maybeOf(context)?.controller.library
+                      case final PlanningLibrary library)
+                    PlanningBackupCard(backup: library.backup, device: device),
                 ],
               ),
             ],

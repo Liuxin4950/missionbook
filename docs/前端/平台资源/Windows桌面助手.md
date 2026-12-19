@@ -79,3 +79,11 @@ Host ──→ 悬浮小窗 Flutter 引擎
 - 使用监控 `WindowsUsageMonitor` 与 Android 同构，见[应用使用感知](应用使用感知.md)；`granted` 恒为 true，`enabled` 由本机开关控制。
 - 完整对话仍在主窗口工作区显示：原生“会话”入口恢复主窗口并通知 AppShell，经统一助手入口打开固定身份的助手页；宽屏右栏足够时显示会话侧栏，不足时由 AssistantPage 隐藏。
 - `pendingSummary` 只同步列表，`presentPendingRequest` 才能主动打开卡片。关闭时回传版本以释放展示位置。监督与使用记录共用小写可执行文件名，过滤桌面和任务栏，保留普通资源管理器窗口。
+
+## 桌面拖放与剪贴板输入
+
+- 实现类 `WindowsDesktopInput`（[windows_desktop_input.h](../../../missionbook-flutter/windows/runner/windows_desktop_input.h) / [windows_desktop_input.cpp](../../../missionbook-flutter/windows/runner/windows_desktop_input.cpp)），由 `FlutterWindow` 持有（`desktop_input_`），并在 `main.cpp` 使用 `OleInitialize`/`OleUninitialize` 初始化 OLE 环境；`OnDestroy` 先 `reset()` 撤销注册再销毁 `flutter_controller_`。
+- 通道 `mission_book/desktop_input`：
+  - 原生 → Dart：向 `flutter_view_hwnd` 注册 OLE `IDropTarget`（若遇 `DRAGDROP_E_ALREADYREGISTERED` 则回退至顶层 `HWND`），将屏幕坐标换算为逻辑像素坐标并推送 `dragEnter` / `dragOver` / `dragLeave` / `drop`（含 `x`、`y`、`shiftPressed`、`hasFiles`、`hasText`、`paths`、`text`）。
+  - Dart → 原生：`readClipboard` 按 `CF_HDROP` 文件列表 → `"PNG"` 原始字节 → `CF_DIB`（拼装 14 字节 `BITMAPFILEHEADER` 成 BMP）优先级读取，上限 25 MiB；Dart 侧（[desktop_input_channel.dart](../../../missionbook-flutter/lib/data/platform/desktop_input_channel.dart)）在 isolate 将 BMP 转为 PNG。
+- Flutter 侧 `DesktopDropOverlay` 按 `ModalRoute.of(context)?.isCurrent` 隔离后台页面，聊天页与开发模式提供双区落点（上方存入资料库/附加，底部输入框或按住 Shift 直接提取文件文字粘贴入输入框），资料库页支持拖放批量导入。

@@ -199,7 +199,7 @@ class ProactiveOrchestrator {
     final cycle = events.skip(startIndex);
     if (!_isStuck(cycle)) return;
     final now = _now();
-    await _store.publishReady(
+    await _store.upsert(
       ProactiveInboxDraft(
         id: '$missionId:stuck:${start.id}',
         kind: ProactiveInboxKind.recover,
@@ -209,21 +209,19 @@ class ProactiveOrchestrator {
         dedupeKey: '$missionId:stuck:${start.id}',
         expiresAt: now + 2 * 60 * 60 * 1000,
       ),
-      question: '这个任务已暂停/延长多次，似乎遇到卡点。要拆小当前步骤吗？',
-      quickRepliesJson: jsonEncode(const ['拆成 15 分钟第一步', '顺延到明天并减量', '调整验收标准']),
       now: now,
     );
     await kick();
   }
 
-  /// 材料截止临近：每任务+截止时刻只入箱一次。
+  /// 材料截止临近：每任务+截止时刻只入箱一次，统一经 ProactivePlanner 按当前角色评估。
   Future<void> onEvidenceNearDeadline(String missionId, DateTime deadlineAt) =>
       _track(
         _signal(missionId, (detail) async {
           final now = _now();
           final key =
               '$missionId:evidence:${deadlineAt.millisecondsSinceEpoch}';
-          await _store.publishReady(
+          await _store.upsert(
             ProactiveInboxDraft(
               id: key,
               kind: ProactiveInboxKind.recover,
@@ -232,15 +230,13 @@ class ProactiveOrchestrator {
               analysisVersion: detail.lastSequence,
               dedupeKey: key,
             ),
-            question: '材料截止还剩不到 30 分钟，要现在补交还是让 AI 帮你整理记录？',
-            quickRepliesJson: jsonEncode(const ['去补交材料', '让 AI 整理记录']),
             now: now,
           );
           await kick();
         }),
       );
 
-  /// 失败事实（含材料超时）按任务和最后事件序号去重。
+  /// 失败事实（含材料超时）按任务和最后事件序号去重，统一经 ProactivePlanner 按当前角色评估。
   Future<void> onEvidenceFailed(String missionId) =>
       _track(_signal(missionId, _publishFailure));
 
@@ -250,7 +246,7 @@ class ProactiveOrchestrator {
     final sequence = detail.lastSequence;
     final now = _now();
     final key = '$missionId:evidence-failed:$sequence';
-    await _store.publishReady(
+    await _store.upsert(
       ProactiveInboxDraft(
         id: key,
         kind: ProactiveInboxKind.recover,
@@ -259,8 +255,6 @@ class ProactiveOrchestrator {
         analysisVersion: sequence,
         dedupeKey: key,
       ),
-      question: '材料举证超时了，先补交记录还是调整验收标准？',
-      quickRepliesJson: jsonEncode(const ['重试材料任务', '让 AI 整理已有记录', '调整验收标准']),
       now: now,
     );
     await kick();

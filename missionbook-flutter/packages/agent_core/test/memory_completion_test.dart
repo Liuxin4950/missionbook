@@ -226,4 +226,165 @@ void main() {
     );
     await session.close();
   });
+
+  test('参数校验错误不被失效规则覆写，且保留原调用参数', () async {
+    var step = 0;
+    final runtime = testRuntime(
+      tools: [
+        AgentTool(
+          definition: ToolDefinition(
+            name: 'mission',
+            description: '统一任务',
+            inputSchema: {
+              'type': 'object',
+              'properties': {
+                'method': {
+                  'type': 'string',
+                  'enum': ['get', 'post'],
+                },
+                'scope': {'type': 'string'},
+              },
+              'required': ['method'],
+              'additionalProperties': false,
+            },
+          ),
+          execute: (_, _) => const ToolOutput.success('正常任务列表'),
+        ),
+      ],
+      main: (_, _) {
+        step++;
+        if (step == 1) {
+          return toolReply('bad-call', name: 'mission', input: {});
+        }
+        return textReply('请补充 method 参数');
+      },
+    );
+    addTearDown(runtime.close);
+    final session = await runtime.createSession();
+    await session.send('查一下任务');
+    await session.invalidateToolResults(toolNames: const {'mission'});
+    final result = session.contextMessages
+        .whereType<ToolResultMessage>()
+        .single;
+    expect(result.errorCode, 'invalid_arguments');
+    expect(result.text, contains('缺少必填参数 method（可选值：get、post）'));
+    expect(result.text, isNot(contains('旧查询结果已失效')));
+    expect(
+      session.contextMessages.whereType<AssistantMessage>().last.text,
+      '请补充 method 参数',
+    );
+    await session.close();
+  });
+
+  test('scope 规则仅失效匹配的调用，不影响同工具其他 scope', () async {
+    var step = 0;
+    final runtime = testRuntime(
+      tools: [
+        AgentTool(
+          definition: ToolDefinition(
+            name: 'mission',
+            description: '统一任务',
+            inputSchema: {'type': 'object'},
+          ),
+          execute: (input, _) => ToolOutput.success(
+            input['scope'] == 'operation' ? '回执SECRET' : '日程KEEP',
+          ),
+        ),
+      ],
+      main: (_, _) {
+        step++;
+        if (step == 1) {
+          return toolReply(
+            'op-call',
+            name: 'mission',
+            input: {'method': 'get', 'scope': 'operation'},
+          );
+        }
+        if (step == 2) return textReply('回执SECRET');
+        if (step == 3) {
+          return toolReply(
+            'sched-call',
+            name: 'mission',
+            input: {'method': 'get', 'scope': 'schedule'},
+          );
+        }
+        return textReply('日程KEEP');
+      },
+    );
+    addTearDown(runtime.close);
+    final session = await runtime.createSession();
+    await session.send('查回执');
+    await session.send('查日程');
+    await session.invalidateToolResults(toolNames: const {'mission:operation'});
+    final joined = session.contextMessages.map((m) => m.text).join('\n');
+    expect(joined, isNot(contains('回执SECRET')));
+    expect(joined, contains('日程KEEP'));
+    expect(
+      session.contextMessages
+          .whereType<ToolResultMessage>()
+          .firstWhere((m) => m.toolCallId == 'op-call')
+          .text,
+      contains('旧查询结果已失效'),
+    );
+    await session.close();
+  });
+
+  test('persist=false 仅失效当前已有结果，replace=true 可收窄旧刷新集合', () async {
+    var step = 0;
+    final runtime = testRuntime(
+      tools: [
+        AgentTool(
+          definition: ToolDefinition(
+            name: 'skill',
+            description: '技能',
+            inputSchema: {'type': 'object'},
+          ),
+          execute: (_, _) => ToolOutput.success('技能内容$step'),
+        ),
+      ],
+      main: (_, _) {
+        step++;
+        if (step == 1) {
+          return toolReply('s1', name: 'skill', input: {'name': 'planning'});
+        }
+        if (step == 2) return textReply('已读技能1');
+        if (step == 3) {
+          return toolReply('s2', name: 'skill', input: {'name': 'tasks'});
+        }
+        if (step == 4) return textReply('已读技能2');
+        return textReply('下一轮');
+      },
+    );
+    addTearDown(runtime.close);
+    final session = await runtime.createSession();
+    // 模拟旧会话曾持久注册了宽泛的 skill 规则。
+    await session.invalidateToolResults(toolNames: const {'skill'});
+    // 使用 replace=true 收窄为仅 memory。
+    await session.invalidateToolResults(
+      toolNames: const {'memory'},
+      replace: true,
+    );
+    await session.send('读技能1');
+    // 一次性失效旧 skill 结果（persist=false）。
+    await session.invalidateToolResults(
+      toolNames: const {'skill'},
+      persist: false,
+    );
+    expect(
+      session.contextMessages
+          .whereType<ToolResultMessage>()
+          .singleWhere((m) => m.toolCallId == 's1')
+          .text,
+      contains('旧查询结果已失效'),
+    );
+    // 后续轮次新读到的 skill 不应在下次 send 时再次被失效。
+    await session.send('读技能2');
+    await session.send('继续聊');
+    final s2Result = session.contextMessages
+        .whereType<ToolResultMessage>()
+        .singleWhere((m) => m.toolCallId == 's2');
+    expect(s2Result.text, isNot(contains('旧查询结果已失效')));
+    expect(s2Result.text, contains('技能内容'));
+    await session.close();
+  });
 }

@@ -1,5 +1,63 @@
 part of 'assistant_controller.dart';
 
+const _planningToolProgress = ToolProgressPolicy(
+  operation: _planningOperationIdentity,
+  result: _planningResultIdentity,
+  writeScope: _planningWriteScope,
+  committed: _planningWriteCommitted,
+);
+
+Object _planningOperationIdentity(ToolCallBlock call) {
+  final resolved = tryResolveToolCall(call.name, call.input);
+  final input = resolved?.input ?? call.input;
+  return [
+    resolved?.legacyName ?? call.name,
+    {
+      for (final entry in input.entries)
+        if (entry.value != null && (entry.key != 'offset' || entry.value != 0))
+          entry.key: entry.value,
+    },
+  ];
+}
+
+Map<String, Object?>? _planningResultObject(ToolResultMessage result) {
+  try {
+    final value = jsonDecode(result.text);
+    return value is Map<String, Object?> ? value : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+Object _planningResultIdentity(ToolResultMessage result) {
+  final data = _planningResultObject(result);
+  if (data == null) return result.text;
+  final timeContext = data['timeContext'];
+  if (timeContext is Map<String, Object?>) {
+    data['timeContext'] = {...timeContext}..remove('now');
+  }
+  // 每次查询生成的新清单编号不是记忆内容的变化。
+  if (result.toolName == 'memory' || result.toolName == 'getMemory') {
+    data.remove('selectionId');
+  }
+  return data;
+}
+
+String? _planningWriteScope(ToolCallBlock call) {
+  final resolved = tryResolveToolCall(call.name, call.input);
+  final name = resolved?.legacyName ?? call.name;
+  final input = resolved?.input ?? call.input;
+  if (name != 'executeMission' || input['missionId'] is! String) return null;
+  return 'executeMission:${input['missionId']}';
+}
+
+bool _planningWriteCommitted(ToolResultMessage result) {
+  final data = _planningResultObject(result);
+  return data?['status'] != 'blocked' &&
+      data?['ok'] != false &&
+      data?['saved'] != false;
+}
+
 /// 会话选择、订阅和本轮发送都由同一个对象管理。
 class _AssistantSessions {
   _AssistantSessions(this._controller);
@@ -290,6 +348,7 @@ class _AssistantSessions {
       });
 
   void _beginTurn({required AssistantToolEntryPoint entryPoint}) {
+    _turnPersona = _controller.persona;
     _controller._resumeWatchdog?.cancel();
     _sending = true;
     _sendCancelled = false;
@@ -298,6 +357,10 @@ class _AssistantSessions {
     _errorMessage = null;
     _controller._notifyListeners();
   }
+
+  AssistantPersona? _turnPersona;
+  AssistantPersona get requestPersona =>
+      _sending ? _turnPersona ?? _controller.persona : _controller.persona;
 
   Future<void> _finishTurn(AgentRunResult result) async {
     _errorMessage = _connectionInterrupted
@@ -309,10 +372,27 @@ class _AssistantSessions {
   Future<void> resume() async {
     _beginTurn(entryPoint: AssistantToolEntryPoint.chat);
     try {
+      final stale = active;
+      if (stale != null && stale.needsReopen) {
+        final id = stale.id;
+        await _closeSession();
+        await _openSession(id);
+      }
       final session = _requireSession();
       await _removeStaleRecentContext(session);
       if (_sendCancelled) return;
-      await _finishTurn(await session.resume());
+      await session.replaceContext(
+        source: 'mission_book_context',
+        text: _contextText(),
+      );
+      await session.replaceContext(source: 'mission_book_entry', text: null);
+      if (session.systemPrompt != _controller._effectiveSystemPrompt) {
+        await session.setSystemPrompt(_controller._effectiveSystemPrompt);
+      }
+      if (_sendCancelled) return;
+      await _finishTurn(
+        await session.resume(toolProgressPolicy: _planningToolProgress),
+      );
     } catch (error) {
       _controller._setError(
         userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
@@ -400,9 +480,8 @@ class _AssistantSessions {
       );
       await session.replaceContext(
         source: 'mission_book_entry',
-        text:
-            confirmWrites || entryPoint == AssistantToolEntryPoint.overlay
-            ? '本轮在悬浮助手中。对新增日程或改期使用 planMissions，即使只有一项；写入须展示可确认的提案。确认前不要说已保存。新任务未指定固定时段时优先 FLEXIBLE，不追问起止；已有任务改期保留原时间策略。先利用已知信息规划，仅询问真正影响决策的关键事实。'
+        text: confirmWrites || entryPoint == AssistantToolEntryPoint.overlay
+            ? '本轮在悬浮助手中，请保持回复简洁。沿用当前角色定义与授权模式处理查询和写入；确认前不要声称已保存。'
             : null,
       );
       final proactiveDraft = _pendingProactiveDraft;
@@ -434,9 +513,17 @@ class _AssistantSessions {
             r'^(你好|您好|在吗|嗨|hi|hello)[！!？?。]*$',
             caseSensitive: false,
           ).hasMatch(message.text.trim());
+      // 工具执行期间会话被锁定，下轮发送前同步刚确认的角色变更。
+      if (session.systemPrompt != _controller._effectiveSystemPrompt) {
+        await session.setSystemPrompt(_controller._effectiveSystemPrompt);
+      }
+      if (_sendCancelled) return null;
       final result = await session.sendMessage(
         message,
         includeTools: !greeting,
+        toolProgressPolicy: entryPoint == AssistantToolEntryPoint.chat
+            ? _planningToolProgress
+            : null,
       );
       await _finishTurn(result);
       return result;
@@ -775,7 +862,9 @@ class _AssistantSessions {
     try {
       _reference = null;
       _unavailableReference = null;
-      _errorMessage = null;
+      _errorMessage = session.lastFailureCode == ToolProgressPolicy.pauseCode
+          ? ToolProgressPolicy.pauseMessage
+          : null;
       _lastUserInput = null;
       _resetSchedule();
       final summary = _conversations.where((item) => item.id == id).firstOrNull;
@@ -883,10 +972,27 @@ class _AssistantSessions {
     }
   }
 
+  Future<void> invalidatePersonaToolResults() async {
+    final session = active;
+    if (session == null || session.hasOpenTurn) return;
+    await session.invalidateToolResults(
+      toolNames: const {'persona', 'skill', 'getAssistantPersona', 'loadSkill'},
+      persist: false,
+    );
+  }
+
   Future<void> _attachSession(AgentSession session) async {
     await _detachListeners();
     await session.invalidateToolResults(
-      toolNames: {'getMemory', 'saveMemory', 'manageMemory', 'getOperation'},
+      toolNames: const {
+        'memory',
+        'mission:operation',
+        'getMemory',
+        'saveMemory',
+        'manageMemory',
+        'getOperation',
+      },
+      replace: true,
     );
     if (session.systemPrompt != _controller._effectiveSystemPrompt) {
       await session.setSystemPrompt(_controller._effectiveSystemPrompt);
@@ -1050,7 +1156,7 @@ class _AssistantSessions {
       if (reference != null)
         '用户显式引用${reference.label}：编号 ${reference.id}，名称 ${reference.title}，所属目标 ${reference.goalId ?? '无额外引用'}，节点 ${reference.nodeId ?? (reference.type == AssistantReferenceType.node ? reference.id : '无额外引用')}，页面路径 ${reference.path ?? reference.label}。需要最新内容时用对应工具读取。',
       if (scope != null)
-        '当前目标规划窗口（${scope.mode.name}）：目标 ${scope.goalId}${scope.nodeId == null ? '' : '，节点 ${scope.nodeId}'}，允许排期日期 ${scope.windowStartDate} 至 ${scope.windowEndDate}（时区 ${scope.timeZone}）。调用 planMissions 前须先调用 getPlanningReview 并填写 basis。',
+        '当前目标规划窗口（${scope.mode.name}）：目标 ${scope.goalId}${scope.nodeId == null ? '' : '，节点 ${scope.nodeId}'}，允许排期日期 ${scope.windowStartDate} 至 ${scope.windowEndDate}（时区 ${scope.timeZone}）。调用 mission(method="post", scope="plan") 前须先调用 goal(method="get", scope="review") 并填写 basis。',
       ?_unavailableReference,
       '只把这条上下文当作入口信息，不把它当作已完成操作或全部业务事实。',
     ].join('\n');

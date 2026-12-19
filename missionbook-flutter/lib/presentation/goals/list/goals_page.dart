@@ -85,9 +85,13 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
 
   /// 发起一次查询，把等待结果的 Future 留给页面展示。
   Future<List<Goal>> _load() {
-    final result = _selectedStatus == GoalStatus.dropped
-        ? widget.service.reader.findGoals(filter: GoalFilter.dropped)
-        : widget.service.reader.findGoals();
+    final result = widget.service.reader.findGoals(
+      filter: switch (_selectedStatus) {
+        GoalStatus.dropped => GoalFilter.dropped,
+        GoalStatus.archived => GoalFilter.archived,
+        _ => GoalFilter.current,
+      },
+    );
     result.ignore(); // IndexedStack 中页面可能暂不可见，错误仍交给 FutureBuilder 展示。
     return result;
   }
@@ -103,9 +107,9 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
 
   void _selectStatus(GoalStatus value) {
     if (_selectedStatus == value) return;
+    const separate = {GoalStatus.dropped, GoalStatus.archived};
     final changeSource =
-        (_selectedStatus == GoalStatus.dropped) !=
-        (value == GoalStatus.dropped);
+        separate.contains(_selectedStatus) || separate.contains(value);
     setState(() {
       _outlineId = null;
       _selectedStatus = value;
@@ -212,6 +216,9 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                           if (value == 'dropped') {
                             _selectStatus(GoalStatus.dropped);
                           }
+                          if (value == 'archived') {
+                            _selectStatus(GoalStatus.archived);
+                          }
                         },
                         itemBuilder: (_) => [
                           if (_selectedStatus == GoalStatus.active)
@@ -229,6 +236,10 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                                 ],
                               ),
                             ),
+                          const PopupMenuItem(
+                            value: 'archived',
+                            child: Text('已归档的目标'),
+                          ),
                           const PopupMenuItem(
                             value: 'dropped',
                             child: Row(
@@ -266,7 +277,8 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                 const SizedBox(height: AppMetrics.spaceLg),
                 _statusTabs(context),
                 const SizedBox(height: AppMetrics.spaceMd),
-                if (_selectedStatus == GoalStatus.dropped &&
+                if ((_selectedStatus == GoalStatus.dropped ||
+                        _selectedStatus == GoalStatus.archived) &&
                     (waiting || snapshot.hasError || visible.isNotEmpty))
                   Align(
                     alignment: Alignment.centerLeft,
@@ -405,6 +417,7 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
       GoalStatus.paused: '已搁置',
       GoalStatus.achieved: '已达成',
       if (_selectedStatus == GoalStatus.dropped) GoalStatus.dropped: '已放弃',
+      if (_selectedStatus == GoalStatus.archived) GoalStatus.archived: '已归档',
     },
     selected: _selectedStatus,
     optionKey: (status) => Key('goal-filter-${status.name}'),
@@ -413,13 +426,13 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
 
   Widget _empty(BuildContext context) {
     final active = _selectedStatus == GoalStatus.active;
-    final title = active
-        ? '还没有目标'
-        : _selectedStatus == GoalStatus.paused
-        ? '没有已搁置的目标'
-        : _selectedStatus == GoalStatus.achieved
-        ? '没有已达成的目标'
-        : '没有已放弃的目标';
+    final title = switch (_selectedStatus) {
+      GoalStatus.active => '还没有目标',
+      GoalStatus.paused => '没有已搁置的目标',
+      GoalStatus.achieved => '没有已达成的目标',
+      GoalStatus.dropped => '没有已放弃的目标',
+      GoalStatus.archived => '没有已归档的目标',
+    };
     return AppSectionCard(
       key: const Key('goal-empty-state'),
       paperBackground: true,

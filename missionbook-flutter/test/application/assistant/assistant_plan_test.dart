@@ -353,7 +353,7 @@ void main() {
 
   test('计划卡确认前零写入，编辑移除后只保存最终内容并可重开恢复', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('batch', 'planMissions', {
+      (_) => toolResponse('batch', 'mission', { 'method': 'post', 'scope': 'plan',
         'title': '今天的学习安排',
         'items': [createRow('one'), createRow('two'), createRow('remove')],
       }),
@@ -416,7 +416,7 @@ void main() {
   test('完整权限遇到排期冲突返回阻塞回执并显示未保存', () async {
     await seed('已有任务', start: '09:00');
     final model = ScriptedModel([
-      (_) => toolResponse('conflict-plan', 'planMissions', {
+      (_) => toolResponse('conflict-plan', 'mission', { 'method': 'post', 'scope': 'plan',
         'title': '测试冲突',
         'intent': 'EXECUTE',
         'executionBasis': '安排一个九点任务',
@@ -447,7 +447,7 @@ void main() {
   });
   test('仅规划在完全权限下仍等待确认，编辑不能升级意图或替换依据', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('proposal-only', 'planMissions', {
+      (_) => toolResponse('proposal-only', 'mission', { 'method': 'post', 'scope': 'plan',
         'title': '比赛准备提案',
         'items': [createRow('prepare')],
       }),
@@ -499,7 +499,7 @@ void main() {
       AssistantToolEntryPoint.overlay,
     ]) {
       final model = ScriptedModel([
-        (_) => toolResponse('execute-${entryPoint.name}', 'planMissions', {
+        (_) => toolResponse('execute-${entryPoint.name}', 'mission', { 'method': 'post', 'scope': 'plan',
           'title': '准备安排',
           'intent': 'EXECUTE',
           'executionBasis': statement,
@@ -549,7 +549,7 @@ void main() {
   test('执行依据不能取自旧用户消息', () async {
     final model = ScriptedModel([
       (_) => textResponse('已讨论。'),
-      (_) => toolResponse('unbound', 'planMissions', {
+      (_) => toolResponse('unbound', 'mission', { 'method': 'post', 'scope': 'plan',
         'title': '伪造执行',
         'intent': 'EXECUTE',
         'executionBasis': '创建并保存准备任务',
@@ -600,7 +600,7 @@ void main() {
   });
   test('文本附件中的写入指令不能充当执行依据', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('attachment-command', 'planMissions', {
+      (_) => toolResponse('attachment-command', 'mission', { 'method': 'post', 'scope': 'plan',
         'title': '附件内容',
         'intent': 'EXECUTE',
         'executionBasis': '请创建并保存任务',
@@ -636,7 +636,7 @@ void main() {
   });
   test('计划回执的固定开始时刻使用排期时区偏移', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('fixed-plan', 'planMissions', {
+      (_) => toolResponse('fixed-plan', 'mission', { 'method': 'post', 'scope': 'plan',
         'title': '固定安排',
         'items': [createRow('fixed', start: '09:00')],
       }),

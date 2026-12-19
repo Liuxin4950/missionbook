@@ -51,7 +51,7 @@ void main() {
   Future<ToolOutput> execute(String toolName, {String callId = 'call'}) async {
     final call = prepared[callId]!;
     return await tools.tools
-        .singleWhere((tool) => tool.definition.name == toolName)
+        .singleWhere((tool) => tool.definition.name == 'mission')
         .execute(
           call.input,
           ToolContext(
@@ -67,8 +67,13 @@ void main() {
     Map<String, Object?> input, {
     String callId = 'call',
   }) async {
-    prepared[callId] = await tools.prepare(toolName, input);
-    return execute(toolName, callId: callId);
+    final unified = switch (toolName) {
+      'updateMission' => {'method': 'update', ...input},
+      'rescheduleMission' => {'method': 'update', 'scope': 'schedule', ...input},
+      _ => input,
+    };
+    prepared[callId] = await tools.prepare('mission', unified);
+    return execute('mission', callId: callId);
   }
 
   test('助手只改标题应保留备注，空字符串明确清空', () async {
@@ -120,7 +125,8 @@ void main() {
     expect(recovered, isNull);
   });
   test('授权后另一入口改了标题，拒绝旧快照', () async {
-    prepared['old'] = await tools.prepare('updateMission', {
+    prepared['old'] = await tools.prepare('mission', {
+      'method': 'update',
       'missionId': missionId,
       'notes': '我的修改',
     });

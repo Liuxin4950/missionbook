@@ -14,7 +14,8 @@ export '../../application/assistant/assistant_settings.dart';
 ///
 /// 目录本身是一个带版本的 JSON 文档；API Key 按独立 `credentialRef` 保存，
 /// 不进入目录、Drift、会话或日志。旧固定配置仅在目录缺失时作为迁移输入读取。
-class SecureAssistantSettingsStore implements AssistantSettingsStore {
+class SecureAssistantSettingsStore
+    implements AssistantSettingsStore, AssistantPersonaHistoryStore {
   const SecureAssistantSettingsStore({
     FlutterSecureStorage storage = const FlutterSecureStorage(
       aOptions: AndroidOptions(encryptedSharedPreferences: true),
@@ -70,11 +71,19 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
         ? <String, dynamic>{}
         : jsonDecode(speechJson) as Map<String, dynamic>;
     final personaJson = await _storage.read(key: _personaKey);
-    final persona = personaJson == null
-        ? const AssistantPersona()
-        : AssistantPersona.fromJson(
-            Map<String, Object?>.from(jsonDecode(personaJson) as Map),
+    AssistantPersona persona = const AssistantPersona();
+    if (personaJson != null) {
+      try {
+        final decoded = jsonDecode(personaJson);
+        if (decoded is Map) {
+          persona = AssistantPersona.fromJson(
+            Map<String, Object?>.from(decoded),
           );
+        }
+      } on Object {
+        persona = const AssistantPersona();
+      }
+    }
     await syncAssistantOverlayPersona(persona);
     final permission = await _storage.read(key: _permissionKey);
     return AssistantSettings(
@@ -120,9 +129,7 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
   AssistantPlanningAuthorization? _decodePlanningAuthorization(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     try {
-      return AssistantPlanningAuthorization.fromJson(
-        jsonDecode(raw),
-      );
+      return AssistantPlanningAuthorization.fromJson(jsonDecode(raw));
     } on Object {
       // 损坏的授权视为不存在，避免静默生效。
       return null;
@@ -218,10 +225,93 @@ class SecureAssistantSettingsStore implements AssistantSettingsStore {
     );
   }
 
+  static const int maxPersonaHistory = 30;
+
   @override
-  Future<void> savePersona(AssistantPersona persona) async {
+  Future<List<AssistantPersonaRevision>> readPersonaHistory() async {
+    final raw = await _storage.read(key: _personaKey);
+    if (raw == null) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const [];
+      final history = decoded['history'];
+      if (history is! List) return const [];
+      final revisions = <AssistantPersonaRevision>[];
+      for (var index = history.length - 1; index >= 0; index--) {
+        final row = history[index];
+        if (row is! Map) continue;
+        try {
+          final archivedRaw = row['archivedAt'];
+          final personaRaw = row['persona'];
+          if (archivedRaw is! String || personaRaw is! Map) continue;
+          final archivedAt = DateTime.parse(archivedRaw).toLocal();
+          final id = row['id'] is String && (row['id'] as String).isNotEmpty
+              ? row['id'] as String
+              : 'rev-${archivedAt.toUtc().millisecondsSinceEpoch}-$index';
+          final source = row['source'] is String && (row['source'] as String).isNotEmpty
+              ? row['source'] as String
+              : 'user';
+          revisions.add((
+            id: id,
+            source: source,
+            archivedAt: archivedAt,
+            persona: AssistantPersona.fromJson(
+              Map<String, Object?>.from(personaRaw),
+            ),
+          ));
+        } on Object {
+          // 跳过单条损坏历史，避免整段历史无法读取。
+        }
+      }
+      return revisions;
+    } on Object {
+      return const [];
+    }
+  }
+
+  @override
+  Future<void> savePersona(
+    AssistantPersona persona, {
+    String source = 'user',
+  }) async {
     persona.validate();
-    await _storage.write(key: _personaKey, value: jsonEncode(persona.toJson()));
+    final raw = await _storage.read(key: _personaKey);
+    Map<String, Object?> document = const {};
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          document = Map<String, Object?>.from(decoded);
+        }
+      } on Object {
+        document = const {};
+      }
+    }
+    final before = AssistantPersona.fromJson(document).toJson()
+      ..remove('customAvatarBase64')
+      ..remove('avatar');
+    final after = persona.toJson()
+      ..remove('customAvatarBase64')
+      ..remove('avatar');
+    final priorHistory = document['history'] is List
+        ? List<Object?>.from(document['history'] as List)
+        : <Object?>[];
+    if (jsonEncode(before) != jsonEncode(after)) {
+      final now = DateTime.now().toUtc();
+      priorHistory.add({
+        'id': 'rev-${now.microsecondsSinceEpoch}',
+        'source': source,
+        'archivedAt': now.toIso8601String(),
+        'persona': before,
+      });
+    }
+    final trimmed = priorHistory.length > maxPersonaHistory
+        ? priorHistory.sublist(priorHistory.length - maxPersonaHistory)
+        : priorHistory;
+    await _storage.write(
+      key: _personaKey,
+      value: jsonEncode({...persona.toJson(), 'history': trimmed}),
+    );
     await syncAssistantOverlayPersona(persona);
   }
 

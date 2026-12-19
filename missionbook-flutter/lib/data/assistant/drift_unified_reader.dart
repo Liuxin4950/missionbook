@@ -178,7 +178,11 @@ class DriftUnifiedReader implements UnifiedReader {
               )).single['n']
               as int;
       final items = await recordRepository.rows(
-        '''SELECT g.id,substr(g.title,1,200) title,length(g.title) titleLength,g.status,g.created_at AS createdAt,substr(g.why,1,300) why,length(g.why) whyLength,g.desire_level AS desireLevel,
+        '''SELECT g.id,substr(g.title,1,200) title,length(g.title) titleLength,
+        CASE WHEN EXISTS (SELECT 1 FROM app_settings a WHERE a.key = 'goal.archive.' || g.id) THEN 'ARCHIVED' ELSE g.status END AS status,
+        g.status AS baseStatus,
+        EXISTS (SELECT 1 FROM app_settings a WHERE a.key = 'goal.archive.' || g.id) AS archived,
+        g.created_at AS createdAt,substr(g.why,1,300) why,length(g.why) whyLength,g.desire_level AS desireLevel,
         (SELECT COUNT(*) FROM goal_nodes n WHERE n.goal_id=g.id) nodeCount,
         (SELECT COUNT(*) FROM missions m WHERE m.goal_id=g.id) missionCount,
         (SELECT COUNT(*) FROM missions m JOIN execution_events e ON e.mission_id=m.id AND e.type='END' AND e.user_reported_result='COMPLETED' WHERE m.goal_id=g.id) completedMissionCount
@@ -211,7 +215,11 @@ class DriftUnifiedReader implements UnifiedReader {
       return _overview(d);
     }
     final root = (await recordRepository.rows(
-      'SELECT id,substr(title,1,200) title,status,created_at AS createdAt,substr(why,1,300) why,length(why) whyLength,desire_level AS desireLevel FROM goals WHERE id=?',
+      '''SELECT id,substr(title,1,200) title,
+      CASE WHEN EXISTS (SELECT 1 FROM app_settings a WHERE a.key = 'goal.archive.' || goals.id) THEN 'ARCHIVED' ELSE status END AS status,
+      status AS baseStatus,
+      EXISTS (SELECT 1 FROM app_settings a WHERE a.key = 'goal.archive.' || goals.id) AS archived,
+      created_at AS createdAt,substr(why,1,300) why,length(why) whyLength,desire_level AS desireLevel FROM goals WHERE id=?''',
       [goalId],
     )).single;
     final prefix = nodeId == null
@@ -386,7 +394,9 @@ class DriftUnifiedReader implements UnifiedReader {
       ),
       'details': {
         'plan': {
-          'tool': 'getMissionContent',
+          'tool': 'mission',
+          'method': 'get',
+          'scope': 'content',
           'missionId': d.mission.id,
           'fields': [
             'title',
@@ -400,7 +410,9 @@ class DriftUnifiedReader implements UnifiedReader {
           ],
         },
         'records': {
-          'tool': 'getMissionRecords',
+          'tool': 'mission',
+          'method': 'get',
+          'scope': 'records',
           'missionId': d.mission.id,
           'sections': {
             'execution': d.events.length,

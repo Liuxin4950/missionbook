@@ -5,6 +5,75 @@ import 'package:agent_core/agent_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('有进展的50批调用继续运行，第16批的写入各执行一次', () async {
+    var requests = 0;
+    var reads = 0;
+    final writes = <int>[];
+    final loop = _agent(
+      (request, token) {
+        requests++;
+        if (requests == 16) {
+          return _calls([_call('write-1', 101), _call('write-2', 102)]);
+        }
+        if (requests == 51) return _reply('已完成');
+        return _calls([_call('read-$requests', 1)]);
+      },
+      maxSteps: null,
+      toolProgressPolicy: const ToolProgressPolicy(),
+      tools: [
+        _tool((input, context) {
+          final n = input['n'] as int;
+          if (n < 100) return ToolOutput.success('进度 ${++reads}');
+          writes.add(n);
+          return const ToolOutput.success('已保存');
+        }, readOnlyWhen: (input) => (input['n'] as int) < 100),
+      ],
+    );
+    addTearDown(loop.close);
+    final result = await loop.run(input: '连续自测');
+    expect(result.answer, '已完成');
+    expect(result.modelSteps, 51);
+    expect(reads, 49);
+    expect(writes, [101, 102]);
+    expect(result.messages.whereType<ToolResultMessage>(), hasLength(51));
+  });
+
+  for (final alternating in [false, true]) {
+    test('重复的只读结果暂停，交替参数=$alternating，结算本批剩余调用', () async {
+      var requests = 0;
+      final reads = <int>[];
+      final rounds = alternating ? 6 : 3;
+      final loop = _agent(
+        (request, token) {
+          final step = requests++;
+          final n = alternating ? step % 2 + 1 : 1;
+          return _calls([
+            _call('repeated-$step', n),
+            if (step == rounds) _call('unexecuted', 4),
+          ]);
+        },
+        maxSteps: null,
+        toolProgressPolicy: const ToolProgressPolicy(),
+        tools: [
+          _tool((input, context) {
+            reads.add(input['n'] as int);
+            return const ToolOutput.success('结果未变');
+          }, readOnlyWhen: (_) => true),
+        ],
+      );
+      addTearDown(loop.close);
+      final result = await loop.run(input: '查询');
+      expect(result.failure?.code, ToolProgressPolicy.pauseCode);
+      expect(requests, rounds + 1);
+      expect(reads, alternating ? [1, 2, 1, 2, 1, 2] : [1, 1, 1]);
+      final results = result.messages.whereType<ToolResultMessage>();
+      expect(results, hasLength(rounds + 2));
+      expect(results.skip(rounds).map((r) => r.errorCode), [
+        ToolProgressPolicy.pauseCode,
+        ToolProgressPolicy.pauseCode,
+      ]);
+    });
+  }
   test('技能摘要不读取正文，按名加载服从同一授权和 schema', () async {
     var loads = 0;
     final skill = AgentSkill(
@@ -25,27 +94,31 @@ void main() {
           expect(request.tools.last.description, isNot(contains('正文')));
           expect(loads, 0);
           return _calls([
+            ToolCallBlock(id: 'list', name: 'skill', input: {'method': 'get'}),
             ToolCallBlock(
               id: 'bad',
-              name: 'loadSkill',
-              input: {'name': '../calendar'},
+              name: 'skill',
+              input: {'method': 'get', 'name': '../calendar'},
             ),
             ToolCallBlock(
               id: 'denied',
-              name: 'loadSkill',
-              input: {'name': 'calendar'},
+              name: 'skill',
+              input: {'method': 'get', 'name': 'calendar'},
             ),
             ToolCallBlock(
               id: 'ok',
-              name: 'loadSkill',
-              input: {'name': 'calendar'},
+              name: 'skill',
+              input: {'method': 'get', 'name': 'calendar'},
             ),
           ]);
         }
         final results = request.messages
             .whereType<ToolResultMessage>()
             .toList();
-        expect(results.map((m) => m.isError), [true, true, false]);
+        expect(results.map((m) => m.isError), [false, true, true, false]);
+        expect(jsonDecode(results.first.text), [
+          {'name': 'calendar', 'description': '读取日程范例'},
+        ]);
         expect(results.last.text, '正文');
         return _reply('done');
       },
@@ -54,7 +127,13 @@ void main() {
           ? const ToolDecision.deny('拒绝')
           : const ToolDecision.allow(),
     );
-    expect((await loop.run(input: '读取')).answer, 'done');
+    final runResult = await loop.run(input: '读取');
+    expect(
+      runResult.answer,
+      'done',
+      reason:
+          '${runResult.failure?.code}: ${runResult.failure?.message} (${runResult.failure?.cause})',
+    );
     expect(loads, 1);
     await loop.close();
   });
@@ -289,6 +368,28 @@ void main() {
         'items': [<String, Object?>{}],
       }),
       '缺少必填参数 第 1 项的 plannedMinutes',
+    );
+    final methodTool = AgentTool(
+      definition: ToolDefinition(
+        name: 'resource',
+        description: '统一工具测试',
+        inputSchema: {
+          'type': 'object',
+          'properties': {
+            'method': {
+              'type': 'string',
+              'enum': ['get', 'post', 'update', 'delete'],
+            },
+          },
+          'required': ['method'],
+          'additionalProperties': false,
+        },
+      ),
+      execute: (input, context) => const ToolOutput.success(''),
+    );
+    expect(
+      methodTool.validateInput({}),
+      '缺少必填参数 method（可选值：get、post、update、delete）',
     );
   });
 
@@ -650,6 +751,142 @@ void main() {
     );
     await agent.close();
   });
+
+  test('还原顶层与嵌套 JSON 字符串数组，拒绝对象/非法字符串/缺项', () async {
+    Map<String, Object?>? received;
+    var step = 0;
+    final planTool = AgentTool(
+      definition: ToolDefinition(
+        name: 'plan',
+        description: '测试排期工具',
+        inputSchema: {
+          'type': 'object',
+          'properties': {
+            'items': {
+              'type': 'array',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'title': {'type': 'string'},
+                  'steps': {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                  },
+                },
+                'required': ['title'],
+                'additionalProperties': false,
+              },
+            },
+          },
+          'required': ['items'],
+          'additionalProperties': false,
+        },
+      ),
+      execute: (input, _) async {
+        received = input;
+        return const ToolOutput.success('ok');
+      },
+    );
+    final agent = _agent((request, _) {
+      if (step++ == 0) {
+        return _calls([
+          ToolCallBlock(
+            id: 'obj',
+            name: 'plan',
+            input: {'items': '{"title":"fake"}'},
+          ),
+          ToolCallBlock(
+            id: 'bad',
+            name: 'plan',
+            input: {'items': '[not valid json'},
+          ),
+          ToolCallBlock(
+            id: 'good',
+            name: 'plan',
+            input: {
+              'items': jsonEncode([
+                {
+                  'title': '任务一',
+                  'steps': jsonEncode(['步骤A', '步骤B']),
+                },
+              ]),
+            },
+          ),
+        ]);
+      }
+      return _reply('done');
+    }, tools: [planTool]);
+    final result = await agent.run(input: '排期');
+    expect(result.reason, AgentStopReason.completed);
+    final results = result.messages.whereType<ToolResultMessage>().toList();
+    expect(results[0].isError, isTrue);
+    expect(results[1].isError, isTrue);
+    expect(results[2].isError, isFalse);
+    final items = received!['items'] as List;
+    expect((items.single as Map)['steps'], ['步骤A', '步骤B']);
+    await agent.close();
+  });
+
+  test('AgentTool.readOnlyWhen 按参数动态区分只读失败与写入未知结果', () async {
+    final resource = AgentTool(
+      readOnlyWhen: (input) => input['method'] == 'get',
+      definition: ToolDefinition(
+        name: 'goal',
+        description: '统一目标工具',
+        inputSchema: {
+          'type': 'object',
+          'properties': {
+            'method': {
+              'type': 'string',
+              'enum': ['get', 'post'],
+            },
+          },
+          'required': ['method'],
+          'additionalProperties': false,
+        },
+      ),
+      execute: (input, context) => throw StateError('boom'),
+    );
+
+    final startedReadOnly = <bool>[];
+    var step = 0;
+    final readLoop = _agent((request, token) {
+      if (step++ == 0) {
+        return _calls([
+          ToolCallBlock(id: 'r1', name: 'goal', input: {'method': 'get'}),
+        ]);
+      }
+      final result = request.messages.whereType<ToolResultMessage>().single;
+      expect(result.isError, isTrue);
+      expect(jsonDecode(result.text)['code'], 'tool_failed');
+      return _reply('read_handled');
+    }, tools: [resource]);
+    final readSub = readLoop.events.listen((event) {
+      if (event is ToolExecutionStarted) startedReadOnly.add(event.readOnly);
+    });
+    expect((await readLoop.run(input: '查')).answer, 'read_handled');
+    await readSub.cancel();
+    await readLoop.close();
+
+    var writeStep = 0;
+    final writeLoop = _agent((request, token) {
+      if (writeStep++ == 0) {
+        return _calls([
+          ToolCallBlock(id: 'w1', name: 'goal', input: {'method': 'post'}),
+        ]);
+      }
+      return _reply('should_not_reach');
+    }, tools: [resource]);
+    final writeSub = writeLoop.events.listen((event) {
+      if (event is ToolExecutionStarted) startedReadOnly.add(event.readOnly);
+    });
+    final writeResult = await writeLoop.run(input: '写');
+    await writeSub.cancel();
+    await writeLoop.close();
+    expect(writeResult.reason, AgentStopReason.failed);
+    expect(writeResult.failure?.code, 'tool_outcome_unknown');
+    expect(startedReadOnly, [true, false]);
+  });
 }
 
 typedef _Responder =
@@ -673,7 +910,8 @@ AgentLoop _agent(
   SkillCatalog? skills,
   List<AgentTool> tools = const [],
   ToolAuthorizer? authorize,
-  int maxSteps = 8,
+  int? maxSteps = 8,
+  ToolProgressPolicy? toolProgressPolicy,
 }) {
   return AgentLoop(
     model: _Model(respond),
@@ -682,10 +920,14 @@ AgentLoop _agent(
     tools: tools,
     authorize: authorize ?? (tool, call, token) => const ToolDecision.allow(),
     maxSteps: maxSteps,
+    toolProgressPolicy: toolProgressPolicy,
   );
 }
 
-AgentTool _tool(ToolHandler handler) => AgentTool(
+AgentTool _tool(
+  ToolHandler handler, {
+  bool Function(Map<String, Object?>)? readOnlyWhen,
+}) => AgentTool(
   definition: ToolDefinition(
     name: 'query',
     description: '测试工具',
@@ -699,6 +941,7 @@ AgentTool _tool(ToolHandler handler) => AgentTool(
     },
   ),
   execute: handler,
+  readOnlyWhen: readOnlyWhen,
 );
 
 ToolCallBlock _call(String id, int n) =>

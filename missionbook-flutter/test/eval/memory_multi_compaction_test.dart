@@ -164,7 +164,7 @@ void main() {
       await ai.send('查询我的通勤记忆。用户原话：本次禁止删除任务。');
       expect(ai.errorMessage, isNull);
       final original = ai.transcript.whereType<ToolResultMessage>().singleWhere(
-        (message) => message.toolName == 'getMemory',
+        (message) => message.toolName == 'memory',
       );
       expect(original.text, contains('42路'));
       expect(requestText(model.requests.last), contains('42路'));
@@ -356,12 +356,13 @@ class _DigestModel implements AgentModel {
     final pendingMemory = request.messages
         .whereType<AssistantMessage>()
         .expand((message) => message.toolCalls)
-        .any((call) => call.name == 'getMemory');
+        .any((call) => call.name == 'memory');
     if (queryMemory && !memoryQueried && !pendingMemory) {
       memoryQueried = true;
-      final tool = request.tools.where((tool) => tool.name == 'getMemory');
+      final tool = request.tools.where((tool) => tool.name == 'memory');
       if (tool.isNotEmpty) {
-        return toolResponse('eval-memory-call', 'getMemory', {
+        return toolResponse('eval-memory-call', 'memory', {
+          'method': 'get',
           'search': '通勤路线',
           'limit': 10,
         });

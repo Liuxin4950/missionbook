@@ -39,8 +39,21 @@ class _BackupRestoreCardState extends State<BackupRestoreCard> {
       context,
     ).backupFiles.pickBackupFileSource();
     if (source == null) return null;
+    const maxInMemoryMainBackup = 256 * 1024 * 1024;
+    if (source.length > maxInMemoryMainBackup) {
+      throw const FormatException(
+        '该备份超过 256 MiB。如果这是个人资料库独立备份，请使用下方的“恢复资料库”。',
+      );
+    }
     final builder = BytesBuilder(copy: false);
+    var total = 0;
     await for (final chunk in source.openRead()) {
+      total += chunk.length;
+      if (total > maxInMemoryMainBackup) {
+        throw const FormatException(
+          '该备份超过 256 MiB。如果这是个人资料库独立备份，请使用下方的“恢复资料库”。',
+        );
+      }
       builder.add(chunk);
     }
     return builder.takeBytes();

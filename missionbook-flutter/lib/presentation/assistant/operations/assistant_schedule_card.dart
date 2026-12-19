@@ -11,7 +11,7 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/colors.dart';
 import '../../missions/shared/mission_display_widgets.dart';
 import '../../widgets/app_expansion.dart';
-import '../../widgets/app_chrome.dart';
+import 'assistant_tool_row.dart';
 
 class AssistantScheduleCard extends StatelessWidget {
   const AssistantScheduleCard({
@@ -19,10 +19,12 @@ class AssistantScheduleCard extends StatelessWidget {
     required this.controller,
     required this.operation,
     required this.onOpenReference,
+    this.initiallyExpanded = false,
   });
   final AssistantController controller;
   final AssistantOperation operation;
   final void Function(String, String) onOpenReference;
+  final bool initiallyExpanded;
 
   bool get _waiting =>
       operation.status == AssistantOperationStatus.waitingConfirmation;
@@ -76,7 +78,15 @@ class AssistantScheduleCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AssistantToolRow(
+    sessionId: controller.currentSessionId,
+    operation: operation,
+    label: '批量安排任务',
+    initiallyExpanded: initiallyExpanded,
+    details: _buildDetails,
+  );
+
+  Widget _buildDetails(BuildContext context) {
     final items = AssistantScheduleService.rows(operation.input);
     final totalMinutes = items.fold<int>(
       0,
@@ -89,15 +99,6 @@ class AssistantScheduleCard extends StatelessWidget {
     final failed = operation.status == AssistantOperationStatus.failed;
     final success = operation.status == AssistantOperationStatus.succeeded;
     final editable = _waiting && !operation.planChecking;
-    final status = switch (operation.status) {
-      AssistantOperationStatus.waitingConfirmation =>
-        operation.planChecking ? '检查安排中' : '待确认',
-      AssistantOperationStatus.running => '正在保存',
-      AssistantOperationStatus.succeeded => '已保存',
-      AssistantOperationStatus.failed => '未保存',
-      AssistantOperationStatus.cancelled => '已取消',
-      AssistantOperationStatus.unknown => '结果待核对',
-    };
     Map<String, dynamic>? result;
     try {
       result = jsonDecode(operation.output ?? '') as Map<String, dynamic>;
@@ -112,216 +113,159 @@ class AssistantScheduleCard extends StatelessWidget {
         }
       }
     }
-    return AppSectionCard(
-      key: ValueKey('assistant-plan-${operation.callId}'),
-      padding: const EdgeInsets.all(AppMetrics.spaceLg),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-        side: BorderSide(
-          color: failed
-              ? context.appColors.error
-              : context.appColors.primary.withValues(alpha: .3),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '${items.length} 项任务 · $totalMinutes 分钟',
+          style: Theme.of(context).textTheme.bodySmall,
         ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: EdgeInsets.only(top: 2, right: AppMetrics.spaceMd),
-                child: Icon(
-                  Icons.event_note_outlined,
-                  color: context.appColors.primary,
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  '${operation.input['title'] ?? '任务计划'}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-            ],
-          ),
+        if (operation.planningBasis case final basis?) ...[
           const SizedBox(height: AppMetrics.spaceSm),
-          Wrap(
-            spacing: AppMetrics.spaceMd,
-            runSpacing: AppMetrics.spaceSm,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                '${items.length} 项任务 · $totalMinutes 分钟',
-                style: Theme.of(context).textTheme.bodySmall,
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceMd,
+              vertical: AppMetrics.spaceSm,
+            ),
+            decoration: BoxDecoration(
+              color: context.appColors.primarySoft,
+              borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+            ),
+            child: Text(
+              _planningBasisLabel(basis),
+              key: ValueKey('planning-basis-${operation.callId}'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appColors.textSecondary,
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppMetrics.spaceMd,
-                  vertical: AppMetrics.spaceXs,
-                ),
-                decoration: BoxDecoration(
-                  color: failed
-                      ? context.appColors.errorSoft
-                      : context.appColors.primarySoft,
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
-                ),
-                child: Text(
-                  status,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: failed
-                        ? context.appColors.error
-                        : context.appColors.primary,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-          if (operation.planningBasis case final basis?) ...[
-            const SizedBox(height: AppMetrics.spaceSm),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceMd,
-                vertical: AppMetrics.spaceSm,
-              ),
-              decoration: BoxDecoration(
-                color: context.appColors.primarySoft,
-                borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
-              ),
-              child: Text(
-                _planningBasisLabel(basis),
-                key: ValueKey('planning-basis-${operation.callId}'),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: context.appColors.textSecondary,
-                ),
-              ),
-            ),
-          ],
-          if (success &&
-              result?['page'] is Map &&
-              (result!['page'] as Map)['complete'] == false)
-            const Padding(
-              padding: EdgeInsets.only(top: AppMetrics.spaceSm),
-              child: Text('已保存全部条目；当前展示前20项的任务入口，其余可通过操作回执查看。'),
-            ),
-          const SizedBox(height: AppMetrics.spaceLg),
-          for (var index = 0; index < items.length; index++) ...[
-            if (index > 0) const SizedBox(height: AppMetrics.spaceMd),
-            _item(context, items[index], index, editable, saved),
-          ],
-          if (operation.planChecking)
-            const Padding(
-              padding: EdgeInsets.only(top: AppMetrics.spaceMd),
-              child: LinearProgressIndicator(minHeight: 2),
-            ),
-          if (failed &&
-              result?['status'] == 'blocked' &&
-              result?['issues'] is List)
-            Padding(
-              padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '存在时间冲突，本次没有保存任何任务。',
-                    style: TextStyle(color: context.appColors.error),
-                  ),
-                  for (final issue in result!['issues'] as List)
-                    if (issue is Map)
-                      Text(
-                        '${issue['itemId']}：${issue['message']}',
-                        style: TextStyle(color: context.appColors.error),
-                      ),
-                  if (result['page'] is Map &&
-                      (result['page'] as Map)['complete'] == false)
-                    const Text('其余冲突可通过操作回执继续查看。'),
-                ],
-              ),
-            )
-          else if (operation.planPreviewError != null || failed)
-            Padding(
-              padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
-              child: Text(
-                operation.planPreviewError ??
-                    '${result?['message'] ?? operation.output ?? '计划未保存，请重新检查'}',
-                style: TextStyle(color: context.appColors.error),
-              ),
-            ),
-          if (operation.planPreviewError != null && _waiting)
-            TextButton.icon(
-              onPressed: operation.planChecking
-                  ? null
-                  : () => controller.refreshPlanPreview(operation.callId),
-              icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
-              label: const Text('重新检查安排'),
-            ),
-          if (failed)
-            TextButton.icon(
-              onPressed: controller.isBusy
-                  ? null
-                  : () => controller.send(
-                      '请重新查询相关任务与排期，核对并调整下面这份未保存的计划，继续使用计划卡提出，不直接重放旧操作。\n${jsonEncode(operation.input)}',
-                    ),
-              icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
-              label: const Text('重新核对这份计划'),
-            ),
-          if (_waiting) ...[
-            const SizedBox(height: AppMetrics.spaceLg),
-            Text(
-              '整份计划一起保存。时间冲突或任务已变化时，整份计划都不会保存。',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: AppMetrics.spaceMd),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final confirm = FilledButton.icon(
-                  key: ValueKey('confirm-plan-${operation.callId}'),
-                  onPressed: editable && operation.canConfirmPlan
-                      ? () {
-                          final error = controller.confirmProposal(
-                            operation.callId,
-                          );
-                          if (error != null) {
-                            ScaffoldMessenger.of(
-                              context,
-                            ).showSnackBar(SnackBar(content: Text(error)));
-                          }
-                        }
-                      : null,
-                  icon: const Icon(Icons.check, size: AppMetrics.iconSm),
-                  label: Text('确认保存 ${items.length} 项'),
-                );
-                final cancel = TextButton(
-                  onPressed: () => controller.cancelProposal(operation.callId),
-                  child: const Text('取消计划'),
-                );
-                return constraints.maxWidth < 400
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [confirm, cancel],
-                      )
-                    : Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          cancel,
-                          const SizedBox(width: AppMetrics.spaceSm),
-                          confirm,
-                        ],
-                      );
-              },
-            ),
-          ],
-          if (operation.status == AssistantOperationStatus.unknown) ...[
-            const SizedBox(height: AppMetrics.spaceMd),
-            const Text('保存结果尚未确认，请先核对，避免重复创建任务。'),
-            TextButton.icon(
-              onPressed: () =>
-                  controller.resolveUnknownOutcome(operation.callId),
-              icon: const Icon(Icons.fact_check_outlined),
-              label: const Text('核对真实保存结果'),
-            ),
-          ],
         ],
-      ),
+        if (success &&
+            result?['page'] is Map &&
+            (result!['page'] as Map)['complete'] == false)
+          const Padding(
+            padding: EdgeInsets.only(top: AppMetrics.spaceSm),
+            child: Text('已保存全部条目；当前展示前20项的任务入口，其余可通过操作回执查看。'),
+          ),
+        const SizedBox(height: AppMetrics.spaceLg),
+        for (var index = 0; index < items.length; index++) ...[
+          if (index > 0) const SizedBox(height: AppMetrics.spaceMd),
+          _item(context, items[index], index, editable, saved),
+        ],
+        if (operation.planChecking)
+          const Padding(
+            padding: EdgeInsets.only(top: AppMetrics.spaceMd),
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+        if (failed &&
+            result?['status'] == 'blocked' &&
+            result?['issues'] is List)
+          Padding(
+            padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '存在时间冲突，本次没有保存任何任务。',
+                  style: TextStyle(color: context.appColors.error),
+                ),
+                for (final issue in result!['issues'] as List)
+                  if (issue is Map)
+                    Text(
+                      '${issue['itemId']}：${issue['message']}',
+                      style: TextStyle(color: context.appColors.error),
+                    ),
+                if (result['page'] is Map &&
+                    (result['page'] as Map)['complete'] == false)
+                  const Text('其余冲突可通过操作回执继续查看。'),
+              ],
+            ),
+          )
+        else if (operation.planPreviewError != null || failed)
+          Padding(
+            padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
+            child: Text(
+              operation.planPreviewError ??
+                  '${result?['message'] ?? operation.output ?? '计划未保存，请重新检查'}',
+              style: TextStyle(color: context.appColors.error),
+            ),
+          ),
+        if (operation.planPreviewError != null && _waiting)
+          TextButton.icon(
+            onPressed: operation.planChecking
+                ? null
+                : () => controller.refreshPlanPreview(operation.callId),
+            icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
+            label: const Text('重新检查安排'),
+          ),
+        if (failed)
+          TextButton.icon(
+            onPressed: controller.isBusy
+                ? null
+                : () => controller.send(
+                    '请重新查询相关任务与排期，核对并调整下面这份未保存的计划，继续使用计划卡提出，不直接重放旧操作。\n${jsonEncode(operation.input)}',
+                  ),
+            icon: const Icon(Icons.refresh, size: AppMetrics.iconSm),
+            label: const Text('重新核对这份计划'),
+          ),
+        if (_waiting) ...[
+          const SizedBox(height: AppMetrics.spaceLg),
+          Text(
+            '整份计划一起保存。时间冲突或任务已变化时，整份计划都不会保存。',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: AppMetrics.spaceMd),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final confirm = FilledButton.icon(
+                key: ValueKey('confirm-plan-${operation.callId}'),
+                onPressed: editable && operation.canConfirmPlan
+                    ? () {
+                        final error = controller.confirmProposal(
+                          operation.callId,
+                        );
+                        if (error != null) {
+                          ScaffoldMessenger.of(
+                            context,
+                          ).showSnackBar(SnackBar(content: Text(error)));
+                        }
+                      }
+                    : null,
+                icon: const Icon(Icons.check, size: AppMetrics.iconSm),
+                label: Text('确认保存 ${items.length} 项'),
+              );
+              final cancel = TextButton(
+                onPressed: () => controller.cancelProposal(operation.callId),
+                child: const Text('取消计划'),
+              );
+              return constraints.maxWidth < 400
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [confirm, cancel],
+                    )
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        cancel,
+                        const SizedBox(width: AppMetrics.spaceSm),
+                        confirm,
+                      ],
+                    );
+            },
+          ),
+        ],
+        if (operation.status == AssistantOperationStatus.unknown) ...[
+          const SizedBox(height: AppMetrics.spaceMd),
+          const Text('保存结果尚未确认，请先核对，避免重复创建任务。'),
+          TextButton.icon(
+            onPressed: () => controller.resolveUnknownOutcome(operation.callId),
+            icon: const Icon(Icons.fact_check_outlined),
+            label: const Text('核对真实保存结果'),
+          ),
+        ],
+        if (result ?? operation.output case final output?)
+          AssistantToolReturnedData(data: output),
+      ],
     );
   }
 

@@ -92,6 +92,13 @@
 
 - 备份是纯本机 ZIP，不涉及任何远端上传或下载。
 - 导出与恢复都过滤本机同步状态（`app_settings` 中 `cloud.missionSync.v1.` 命名空间），恢复后由用户主动重新连接并比对版本，详见[远端服务](../远端服务/README.md)。
+
+## 个人资料库独立备份分区
+
+资料库作为独立可选 ZIP（`planning-library.json`，`missionbook-planning-library` v1）与主业务备份隔离，由 [planning_library_backup.dart](../../../missionbook-flutter/lib/data/assistant/planning_library_backup.dart) 与 [planning_backup_card.dart](../../../missionbook-flutter/lib/presentation/me/planning_backup_card.dart) 实现。默认仅含目录、阅读进度和引用位置，可分别勾选“带上原件”与“带上解析结果”（提示未加密且可能含教材全文），排除临时目录与可重新下载的 OCR 模型。
+
+- **四种恢复组合**：仅元数据（清除无效 `parts` 并标注原件缺失、可按哈希重关联）、另带原件、另带解析结果（标明无法核对原页）、原件与解析结果同时带（复用同版本缓存，避免重复识别和模型调用）。
+- **大文件与安全边界**：统一导出/选择/校验上限至 4 GiB（`MainActivity.kt`、`backup_writer_native.dart`、`backup_file_picker.dart`）；导出与解压均在可取消的 `Isolate.spawn` 中以数据记录消息执行，原件使用 `ZipFileEncoder.store` 零压缩；导出/解压前经 `mission_book/device.availableDiskSpace` 校验 1.2× 可用空间；清单经 `_BoundedOutput` 限容读取并防 int64 溢出；Android 拷贝到暂存后立即释放选择器缓存避免 3 倍磁盘峰值；主备份恢复 `BackupRestoreCard` 增加 256 MiB 内存读取上限保护并提示误选的资料库备份。
 ## 分区恢复边界
 
 导出到内存与设备共用同一份快照和文件清单。会话附件选项只控制会话单独引用的文件，业务原件始终随业务表导出。隔离库验证与写入库共用按表写入、触发器恢复及外键检查。操作结束后释放已消费的包，提交前失败可用同一预览重试。

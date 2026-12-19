@@ -26,8 +26,8 @@ extension _AssistantComposer on _AssistantPageState {
           ? () => unawaited(_send())
           : null;
       return ChatComposerSurface(
-        outerKey: const Key('assistant-composer'),
-        child: Column(
+          outerKey: const Key('assistant-composer'),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -96,14 +96,19 @@ extension _AssistantComposer on _AssistantPageState {
                         ),
                       );
                     }
+                    final libraryRef = parseLibraryReference(file);
+                    final chipName =
+                        libraryRef?['name'] as String? ?? file.name;
                     return InputChip(
-                      avatar: const Icon(
-                        Icons.description_outlined,
+                      avatar: Icon(
+                        libraryRef != null
+                            ? Icons.library_books_outlined
+                            : Icons.description_outlined,
                         size: AppMetrics.iconMd,
                       ),
                       label: SizedBox(
                         width: 108,
-                        child: Text(file.name, overflow: TextOverflow.ellipsis),
+                        child: Text(chipName, overflow: TextOverflow.ellipsis),
                       ),
                       onPressed: () => _previewAttachment(file),
                       onDeleted: controller.isBusy
@@ -112,7 +117,7 @@ extension _AssistantComposer on _AssistantPageState {
                               _draftSession,
                               [..._attachments]..remove(file),
                             ),
-                      deleteButtonTooltipMessage: '移除 ${file.name}',
+                      deleteButtonTooltipMessage: '移除 $chipName',
                     );
                   },
                 ),
@@ -121,53 +126,34 @@ extension _AssistantComposer on _AssistantPageState {
               const SizedBox(height: AppMetrics.spaceSm),
               AssistantVoiceStatus(voice: _voice!),
             ],
-            CallbackShortcuts(
-              bindings: canSubmit
-                  ? {
-                      const SingleActivator(LogicalKeyboardKey.enter): () {
-                        if (_input.value.composing.isCollapsed) {
-                          unawaited(_send());
-                        }
-                      },
-                      const SingleActivator(
-                        LogicalKeyboardKey.enter,
-                        control: true,
-                      ): () {
-                        if (_input.value.composing.isCollapsed) {
-                          unawaited(_send());
-                        }
-                      },
-                    }
-                  : const {},
-              child: TextField(
-                key: const Key('assistant-input'),
-                controller: _input,
-                autofocus:
-                    widget.showBack &&
-                    AppLayout.windowClassOf(context) == WindowClass.compact,
-                focusNode: _inputFocus,
-                readOnly:
-                    (_voice?.listening ?? false) || (_voice?.busy ?? false),
-                onChanged: (text) {
-                  _voiceInputError = null;
-                  controller.saveDraft(_draftSession, text);
-                },
-                minLines: 1,
-                maxLines: chatComposerMaxLines(context),
-                textInputAction: desktopKeyboard
-                    ? TextInputAction.newline
-                    : TextInputAction.send,
-                onSubmitted: !desktopKeyboard && canSubmit
-                    ? (_) => _send()
-                    : null,
-                decoration: InputDecoration(
-                  hintText: '发消息给${controller.persona.name}…',
-                  filled: false,
-                  contentPadding: chatComposerInputPadding(context),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                ),
+            TextField(
+              key: const Key('assistant-input'),
+              controller: _input,
+              autofocus:
+                  widget.showBack &&
+                  AppLayout.windowClassOf(context) == WindowClass.compact,
+              focusNode: _inputFocus,
+              readOnly:
+                  (_voice?.listening ?? false) || (_voice?.busy ?? false),
+              onChanged: (text) {
+                _voiceInputError = null;
+                controller.saveDraft(_draftSession, text);
+              },
+              minLines: 1,
+              maxLines: chatComposerMaxLines(context),
+              textInputAction: desktopKeyboard
+                  ? TextInputAction.newline
+                  : TextInputAction.send,
+              onSubmitted: !desktopKeyboard && canSubmit
+                  ? (_) => _send()
+                  : null,
+              decoration: InputDecoration(
+                hintText: '发消息给${controller.persona.name}…',
+                filled: false,
+                contentPadding: chatComposerInputPadding(context),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
               ),
             ),
             if (_voiceInputError != null)
@@ -199,88 +185,149 @@ extension _AssistantComposer on _AssistantPageState {
     required VoidCallback? action,
   }) {
     final enabled = controller.initialized && !controller.isBusy;
-    return ChatComposerTools(
-      leading: [
-        _attachmentMenu(controller),
-        if (_voice != null) _voiceButton(controller),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final slots = _voice == null ? 5 : 6;
+        final usageInMenu =
+            constraints.maxWidth < slots * AppMetrics.touchTargetMin;
+        return ChatComposerTools(
+          leading: [
+            _attachmentMenu(controller, usageInMenu: usageInMenu),
+            _permissionMenu(
+              controller,
+              enabled: enabled,
+              showLabel: constraints.maxWidth >= 460,
+            ),
+            if (_voice != null) _voiceButton(controller),
+          ],
 
-      trailing: [_contextIndicator(controller)],
+          trailing: [if (!usageInMenu) _contextIndicator(controller)],
 
-      model: ChatModelControl(
-        key: ValueKey((
-          'planning',
-          controller.draftKey,
-          controller.modelProfileId,
-        )),
-        modelName: controller.modelDisplayName,
-        efforts: controller.reasoningEfforts,
-        current: controller.reasoningEffort,
-        onSelect: enabled
-            ? (effort) => _selectReasoning(controller, effort)
-            : null,
-        modelOptions: _selectableModelOptions(),
-        selectedProfileId: controller.modelProfileId,
-        onSelectModel: enabled
-            ? (id) => unawaited(_selectPlanningModel(id))
-            : null,
-        onPickModel: enabled ? _switchModel : null,
-      ),
+          model: ChatModelControl(
+            key: ValueKey((
+              'planning',
+              controller.draftKey,
+              controller.modelProfileId,
+            )),
+            modelName: controller.modelDisplayName,
+            efforts: controller.reasoningEfforts,
+            current: controller.reasoningEffort,
+            onSelect: enabled
+                ? (effort) => _selectReasoning(controller, effort)
+                : null,
+            modelOptions: _selectableModelOptions(),
+            selectedProfileId: controller.modelProfileId,
+            onSelectModel: enabled
+                ? (id) => unawaited(_selectPlanningModel(id))
+                : null,
+            onPickModel: enabled ? _switchModel : null,
+          ),
 
-      send: ChatSendButton(
-        buttonKey: const Key('assistant-send'),
-        surfaceKey: const Key('assistant-send-surface'),
-        running: canStop,
-        onPressed: action,
-      ),
+          send: ChatSendButton(
+            buttonKey: const Key('assistant-send'),
+            surfaceKey: const Key('assistant-send-surface'),
+            running: canStop,
+            onPressed: action,
+          ),
+        );
+      },
     );
   }
 
-  Widget _attachmentMenu(AssistantController controller) =>
-      PopupMenuButton<String>(
-        popUpAnimationStyle: AppMotion.overlayStyle(context),
-        key: const Key('assistant-add-attachment'),
-        tooltip: '附件与快捷指令',
-        style: _toolStyle,
-        constraints: const BoxConstraints(minWidth: 188, maxWidth: 240),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+  Widget _permissionMenu(
+    AssistantController controller, {
+    required bool enabled,
+    required bool showLabel,
+  }) {
+    final mode = controller.permissionMode;
+    return ChatComposerMenu<AssistantPermissionMode>(
+      key: const Key('assistant-permission-menu'),
+      tooltip: '操作权限 · ${mode.label}',
+      enabled: enabled,
+      label: showLabel ? mode.label : null,
+      icon: Icon(
+        Icons.shield_outlined,
+        size: showLabel ? AppMetrics.iconSm : AppMetrics.iconMd,
+      ),
+      onSelected: (value) async {
+        try {
+          await controller.setPermissionMode(value);
+        } catch (error) {
+          if (mounted) {
+            _showNotice(userErrorMessage(error, fallback: '操作权限未保存，请重试'));
+          }
+        }
+      },
+      items: [
+        for (final option in AssistantPermissionMode.values)
+          ChatComposerMenuItem(
+            key: ValueKey('assistant-permission-${option.name}'),
+            value: option,
+            label: option.label,
+            subtitle: option.description,
+            selected: option == mode,
+          ),
+      ],
+    );
+  }
+
+  Widget _attachmentMenu(
+    AssistantController controller, {
+    required bool usageInMenu,
+  }) => ChatComposerMenu<String>(
+    key: const Key('assistant-add-attachment'),
+    tooltip: '附件与快捷指令',
+    enabled:
+        !controller.isBusy &&
+        !controller.compacting &&
+        !_picking &&
+        !(_voice?.busy ?? false) &&
+        !(_voice?.listening ?? false),
+    onSelected: _composerAction,
+    icon: _picking
+        ? const SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.add_rounded, size: AppMetrics.iconMd),
+    items: [
+      if (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
+        _composerMenuItem(
+          'camera',
+          Icons.photo_camera_outlined,
+          '拍照',
+          enabled: _attachments.length < AssistantAttachment.maxCount,
         ),
-        enabled:
-            !controller.isBusy &&
-            !controller.compacting &&
-            !_picking &&
-            !(_voice?.busy ?? false) &&
-            !(_voice?.listening ?? false),
-        onSelected: _composerAction,
-        icon: _picking
-            ? const SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.add_rounded, size: AppMetrics.iconMd),
-        itemBuilder: (_) => [
-          if (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
-            _composerMenuItem(
-              'camera',
-              Icons.photo_camera_outlined,
-              '拍照',
-              enabled: _attachments.length < AssistantAttachment.maxCount,
-            ),
-          _composerMenuItem(
-            'image',
-            Icons.image_outlined,
-            '添加图片',
-            enabled: _attachments.length < AssistantAttachment.maxCount,
-          ),
-          _composerMenuItem(
-            'file',
-            Icons.attach_file,
-            '添加文件',
-            enabled: _attachments.length < AssistantAttachment.maxCount,
-          ),
-        ],
-      );
+      _composerMenuItem(
+        'image',
+        Icons.image_outlined,
+        '添加图片',
+        enabled: _attachments.length < AssistantAttachment.maxCount,
+      ),
+      if (widget.controller.library != null)
+        _composerMenuItem(
+          'library',
+          Icons.library_books_outlined,
+          '个人资料库',
+          enabled: _attachments.length < AssistantAttachment.maxCount,
+        ),
+      _composerMenuItem(
+        'file',
+        Icons.attach_file,
+        '添加文件',
+        subtitle: '任意格式，大文件自动存入资料库',
+        enabled: _attachments.length < AssistantAttachment.maxCount,
+      ),
+      if (isDesktopKeyboardPlatform)
+        _composerMenuItem(
+          'shortcuts',
+          Icons.keyboard_outlined,
+          '快捷键说明',
+        ),
+      if (usageInMenu)
+        _composerMenuItem('usage', Icons.data_usage_outlined, '用量'),
+    ],
+  );
 
   Widget _voiceButton(AssistantController controller) => IconButton(
     key: const Key('assistant-composer-voice'),
@@ -312,33 +359,329 @@ extension _AssistantComposer on _AssistantPageState {
     }
   }
 
-  PopupMenuItem<String> _composerMenuItem(
+  ChatComposerMenuItem<String> _composerMenuItem(
     String value,
     IconData icon,
     String label, {
+    String? subtitle,
     bool enabled = true,
-  }) => PopupMenuItem(
+  }) => ChatComposerMenuItem(
     value: value,
+    icon: icon,
+    label: label,
+    subtitle: subtitle,
     enabled: enabled,
-    height: AppMetrics.touchTargetMin,
-    child: Row(
-      children: [
-        Icon(icon, size: AppMetrics.iconMd),
-        const SizedBox(width: AppMetrics.spaceMd),
-        Expanded(
-          child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
-        ),
-      ],
-    ),
   );
+
+  Map<ShortcutActivator, VoidCallback> _pageShortcuts(
+    AssistantController controller,
+  ) => {
+    const SingleActivator(LogicalKeyboardKey.keyU, control: true): () {
+      if (_developmentModeSelected) {
+        if (_development.connected && !_picking) {
+          unawaited(_pickDevelopmentWorkspaceFiles());
+        }
+      } else if (!controller.isBusy && !_picking) {
+        unawaited(_composerAction('file'));
+      }
+    },
+    const SingleActivator(LogicalKeyboardKey.keyL, control: true): () {
+      if (!_developmentModeSelected &&
+          controller.library != null &&
+          !controller.isBusy &&
+          !_picking) {
+        unawaited(_composerAction('library'));
+      }
+    },
+    const SingleActivator(LogicalKeyboardKey.keyN, control: true): () {
+      if (_developmentModeSelected) {
+        if (_development.canChangeModel &&
+            !_development.isRunning &&
+            !_development.sending) {
+          unawaited(_newDevelopmentSession());
+        }
+      } else if (!controller.isBusy) {
+        unawaited(_newSession());
+      }
+    },
+    const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
+      _refresh(() => _sidebarCollapsed = !_sidebarCollapsed);
+    },
+    const SingleActivator(LogicalKeyboardKey.slash, control: true): () {
+      unawaited(showAssistantShortcutsDialog(context));
+    },
+  };
+
+  KeyEventResult _handlePlanningKeyEvent(FocusNode node, KeyEvent event) {
+    final controller = widget.controller;
+    final canSubmit =
+        (_input.text.trim().isNotEmpty || _attachments.isNotEmpty) &&
+        !controller.isBusy &&
+        !controller.needsOutcomeResolution &&
+        !controller.compacting &&
+        !controller.initializing &&
+        !_picking &&
+        !(_voice?.busy ?? false) &&
+        !(_voice?.listening ?? false) &&
+        _input.value.composing.isCollapsed;
+    return handleComposerHardwareKey(
+      event: event,
+      controller: _input,
+      onTextChanged: (text) {
+        _voiceInputError = null;
+        controller.saveDraft(_draftSession, text);
+      },
+      onSubmit: canSubmit ? () => unawaited(_send()) : null,
+      onEscape: () {
+        if (_recordingVoice) {
+          unawaited(_cancelVoiceInput());
+          return true;
+        }
+        if (controller.isRunning) {
+          controller.stop();
+          return true;
+        }
+        if (_inputFocus.hasFocus) {
+          _inputFocus.unfocus();
+          return true;
+        }
+        return false;
+      },
+      onRecallPrevious: () => _recallLastUserMessage(controller),
+      onSmartPaste: DesktopInputChannel.instance.supported
+          ? ({required pasteAsText}) =>
+                unawaited(_handlePlanningSmartPaste(pasteAsText: pasteAsText))
+          : null,
+    );
+  }
+
+  void _recallLastUserMessage(AssistantController controller) {
+    final lastUser = controller.transcript
+        .whereType<UserMessage>()
+        .lastOrNull;
+    if (lastUser == null) return;
+    final parts = [
+      for (final block in lastUser.content)
+        if (block is TextBlock && AssistantAttachment.textFile(block) == null)
+          block.text.trim(),
+    ].where((s) => s.isNotEmpty);
+    final text = parts.join('\n');
+    if (text.isEmpty) return;
+    _input.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    controller.saveDraft(_draftSession, text);
+  }
+
+  Future<void> _handlePlanningSmartPaste({required bool pasteAsText}) async {
+    final clip = await DesktopInputChannel.instance.readClipboard();
+    if (!mounted) return;
+    switch (clip) {
+      case DesktopClipboardFiles(:final paths):
+        await _ingestFilePaths(paths, pasteTextIntoInput: pasteAsText);
+      case DesktopClipboardImage(:final name, :final bytes):
+        if (!widget.controller.supportsImages) {
+          final result = await AssistantFileIngestion.ingestSourcesForPlanning(
+            sources: [
+              (
+                name: name,
+                length: bytes.length,
+                openRead: () => Stream.value(bytes),
+              ),
+            ],
+            library: widget.controller.library,
+            supportsImages: false,
+            remainingSlots: AssistantAttachment.maxCount - _attachments.length,
+            existingTotalBytes: _existingAttachmentsBytes,
+            onOversizedImage: _compressImage,
+          );
+          _applyPlanningIngestionResult(
+            result,
+            targetKey: widget.controller.draftKey,
+          );
+          return;
+        }
+        if (_attachments.length >= AssistantAttachment.maxCount) {
+          _showNotice('一次最多添加 ${AssistantAttachment.maxCount} 个附件');
+          return;
+        }
+        try {
+          final file = bytes.length > AssistantAttachment.maxImageBytes
+              ? await _compressImage(name, bytes)
+              : AssistantAttachment.fromBytes(name, bytes);
+          if (file != null && mounted) {
+            widget.controller.addAttachments([file], target: _draftSession);
+            _showNotice('已粘贴剪贴板图片');
+          }
+        } catch (error) {
+          if (mounted) {
+            _showNotice(userErrorMessage(error, fallback: '剪贴板图片未能加入'));
+          }
+        }
+      case null:
+        final data = await Clipboard.getData(Clipboard.kTextPlain);
+        final text = data?.text;
+        if (mounted && text != null && text.isNotEmpty) {
+          insertTextAtCursor(
+            _input,
+            text,
+            onChanged: (next) {
+              _voiceInputError = null;
+              widget.controller.saveDraft(_draftSession, next);
+            },
+          );
+        }
+    }
+  }
+
   Future<void> _composerAction(String action) async {
     switch (action) {
       case 'camera':
         await _pickAttachment(true, capture: true);
       case 'image':
         await _pickAttachment(true);
+      case 'library':
+        final controller = widget.controller;
+        final target = controller.draftKey;
+        _refresh(() => _picking = true);
+        try {
+          final info = await Navigator.of(context).push<Map<String, Object?>>(
+            MaterialPageRoute(
+              builder: (_) => PlanningLibraryPage(library: controller.library!),
+            ),
+          );
+          if (info == null) return;
+          controller.addAttachments([libraryReference(info)], target: target);
+          if (mounted) _showNotice('已添加资料引用');
+        } catch (e) {
+          if (mounted) {
+            _showNotice(userErrorMessage(e, fallback: '资料导入失败，请检查文件'));
+          }
+        } finally {
+          if (mounted) _refresh(() => _picking = false);
+        }
       case 'file':
-        await _pickAttachment(false);
+        await _pickAnyFiles();
+      case 'shortcuts':
+        await showAssistantShortcutsDialog(context);
+      case 'usage':
+        await showAssistantUsage(context, widget.controller);
+    }
+  }
+
+  int get _existingAttachmentsBytes =>
+      _attachments.fold<int>(0, (sum, file) => sum + file.bytes.length);
+
+  void _applyPlanningIngestionResult(
+    PlanningFileIngestionResult result, {
+    required String targetKey,
+  }) {
+    final controller = widget.controller;
+    if (result.extractedTexts.isNotEmpty && mounted) {
+      final joined = result.extractedTexts.join('\n\n');
+      final prefix =
+          _input.text.isNotEmpty && !_input.text.endsWith('\n') ? '\n' : '';
+      insertTextAtCursor(
+        _input,
+        '$prefix$joined',
+        onChanged: (next) {
+          _voiceInputError = null;
+          controller.saveDraft(targetKey, next);
+        },
+      );
+      _inputFocus.requestFocus();
+    }
+    if (result.attachments.isNotEmpty) {
+      controller.addAttachments(result.attachments, target: targetKey);
+    }
+    if (!mounted) return;
+    final notes = <String>[
+      if (result.extractedTexts.isNotEmpty)
+        '已提取 ${result.extractedTexts.length} 个文件的文字到输入框',
+      if (result.storedLibraryNames.isNotEmpty)
+        result.storedLibraryNames.length == 1
+            ? '已存入个人资料库并引用：${result.storedLibraryNames.first}'
+            : '已存入个人资料库并引用 ${result.storedLibraryNames.length} 个文件',
+      if (result.skippedCount > 0)
+        '超出单条消息上限，已跳过 ${result.skippedCount} 个文件',
+      if (result.skippedNonFileCount > 0)
+        '暂不支持拖入文件夹，已跳过 ${result.skippedNonFileCount} 项',
+      if (result.extractedTexts.isEmpty &&
+          result.storedLibraryNames.isEmpty &&
+          result.attachments.isNotEmpty &&
+          targetKey != controller.draftKey)
+        '附件已加入原会话草稿',
+    ];
+    if (notes.isNotEmpty) {
+      _showNotice(notes.join('；'));
+    }
+  }
+
+  Future<void> _pickAnyFiles() async {
+    final controller = widget.controller;
+    final remaining = AssistantAttachment.maxCount - _attachments.length;
+    if (remaining <= 0) {
+      _showNotice('一次最多添加 ${AssistantAttachment.maxCount} 个附件');
+      return;
+    }
+    final targetKey = controller.draftKey;
+    final picker = PlatformPortsScope.of(context).attachments;
+    _refresh(() => _picking = true);
+    try {
+      final sources = await picker.pickAnyFiles(maxCount: remaining);
+      if (sources.isEmpty) return;
+      final result = await AssistantFileIngestion.ingestSourcesForPlanning(
+        sources: sources,
+        library: controller.library,
+        supportsImages: controller.supportsImages,
+        remainingSlots: remaining,
+        existingTotalBytes: _existingAttachmentsBytes,
+        onOversizedImage: _compressImage,
+        releaseSource: releasePlatformFile,
+      );
+      _applyPlanningIngestionResult(result, targetKey: targetKey);
+    } catch (error) {
+      if (mounted) {
+        _showNotice(userErrorMessage(error, fallback: '文件未能加入，请重试'));
+      }
+    } finally {
+      if (mounted) _refresh(() => _picking = false);
+    }
+  }
+
+  Future<void> _ingestFilePaths(
+    List<String> paths, {
+    bool pasteTextIntoInput = false,
+  }) async {
+    if (paths.isEmpty) return;
+    final controller = widget.controller;
+    final targetKey = controller.draftKey;
+    final remaining = AssistantAttachment.maxCount - _attachments.length;
+    if (!pasteTextIntoInput && remaining <= 0) {
+      _showNotice('一次最多添加 ${AssistantAttachment.maxCount} 个附件');
+      return;
+    }
+    _refresh(() => _picking = true);
+    try {
+      final result = await AssistantFileIngestion.ingestPathsForPlanning(
+        paths: paths,
+        library: controller.library,
+        supportsImages: controller.supportsImages,
+        remainingSlots: remaining,
+        existingTotalBytes: _existingAttachmentsBytes,
+        extractTextOnly: pasteTextIntoInput,
+        openPath: openPlatformFilePath,
+        onOversizedImage: _compressImage,
+        releaseSource: releasePlatformFile,
+      );
+      _applyPlanningIngestionResult(result, targetKey: targetKey);
+    } catch (error) {
+      if (mounted) {
+        _showNotice(userErrorMessage(error, fallback: '文件处理失败，请重试'));
+      }
+    } finally {
+      if (mounted) _refresh(() => _picking = false);
     }
   }
 
@@ -370,6 +713,7 @@ extension _AssistantComposer on _AssistantPageState {
       child: ExcludeSemantics(
         child: IconButton(
           key: const Key('assistant-context-usage'),
+          style: _toolStyle,
           tooltip: '用量',
           onPressed: () => showAssistantUsage(context, controller),
           onLongPress: () => showAssistantUsage(context, controller),
@@ -511,57 +855,112 @@ extension _AssistantComposer on _AssistantPageState {
 
   void _showNotice(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  Future<void> _previewAttachment(AssistantAttachment file) => showDialog<void>(
-    context: context,
-    animationStyle: AppMotion.overlayStyle(context),
-    builder: (context) => Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(file.name),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (file.isImage)
-                    IconButton(
-                      tooltip: '移除图片',
-                      onPressed: widget.controller.isBusy
-                          ? null
-                          : () {
-                              widget.controller.saveAttachments(
-                                _draftSession,
-                                [..._attachments]..remove(file),
-                              );
-                              Navigator.pop(context);
-                            },
-                      icon: const Icon(Icons.delete_outline_rounded),
-                    ),
-                  IconButton(
-                    tooltip: '关闭预览',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-            ),
-            Flexible(
-              child: file.isImage
-                  ? InteractiveViewer(
-                      child: Image.memory(file.bytes, fit: BoxFit.contain),
-                    )
-                  : SingleChildScrollView(
-                      padding: const EdgeInsets.all(AppMetrics.spaceXl),
-                      child: SelectableText(
-                        AssistantAttachment.textFile(file.block)!.text,
+  Future<void> _previewAttachment(AssistantAttachment file) {
+    final libraryRef = parseLibraryReference(file);
+    return showDialog<void>(
+      context: context,
+      animationStyle: AppMotion.overlayStyle(context),
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: libraryRef != null
+                    ? const Icon(Icons.library_books_outlined)
+                    : null,
+                title: Text(libraryRef?['name'] as String? ?? file.name),
+                subtitle: libraryRef != null
+                    ? Text(
+                        [
+                          planningFileKindLabel(libraryRef['kind'] as String?),
+                          if (libraryRef['bytes'] is int)
+                            formatPlanningBytes(libraryRef['bytes'] as int),
+                          if (libraryRef['pages'] is int)
+                            '共 ${libraryRef['pages']} 页',
+                        ].join(' · '),
+                      )
+                    : null,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (file.isImage || libraryRef != null)
+                      IconButton(
+                        tooltip: libraryRef != null ? '移除引用' : '移除图片',
+                        onPressed: widget.controller.isBusy
+                            ? null
+                            : () {
+                                widget.controller.saveAttachments(
+                                  _draftSession,
+                                  [..._attachments]..remove(file),
+                                );
+                                Navigator.pop(context);
+                              },
+                        icon: const Icon(Icons.delete_outline_rounded),
                       ),
+                    IconButton(
+                      tooltip: '关闭预览',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded),
                     ),
-            ),
-          ],
+                  ],
+                ),
+              ),
+              Flexible(
+                child: file.isImage
+                    ? InteractiveViewer(
+                        child: Image.memory(file.bytes, fit: BoxFit.contain),
+                      )
+                    : libraryRef != null
+                    ? Padding(
+                        padding: const EdgeInsets.all(AppMetrics.spaceXl),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('此文件已存入个人资料库工作空间，将以稳定编号引用给规划助手。'),
+                            if (libraryRef['position'] is int) ...[
+                              const SizedBox(height: AppMetrics.spaceSm),
+                              Text(
+                                libraryRef['pages'] is int
+                                    ? '当前位置：第 ${(libraryRef['position'] as int) + 1} 页'
+                                    : '当前位置：第 ${(libraryRef['position'] as int) + 1} 段',
+                              ),
+                            ],
+                            if (widget.controller.library != null) ...[
+                              const SizedBox(height: AppMetrics.spaceLg),
+                              FilledButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(context);
+                                  unawaited(
+                                    Navigator.of(this.context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => PlanningLibraryPage(
+                                          library: widget.controller.library!,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.library_books_outlined),
+                                label: const Text('打开资料库'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      )
+                    : SingleChildScrollView(
+                        padding: const EdgeInsets.all(AppMetrics.spaceXl),
+                        child: SelectableText(
+                          AssistantAttachment.textFile(file.block)!.text,
+                        ),
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

@@ -61,8 +61,23 @@ void main() {
     Map<String, Object?> input, {
     bool full = false,
   }) async {
+    final (target, payload) = switch (tool) {
+      'manageMissions' => (
+        'mission',
+        {
+          'method': 'delete',
+          'scope': 'batch',
+          'mode': input['action'],
+          ...Map<String, Object?>.from(input)..remove('action'),
+        },
+      ),
+      'completeHistory' => ('mission', {'method': 'post', 'scope': 'history', ...input}),
+      'createGoalOutline' => ('goal', {'method': 'post', 'scope': 'outline', ...input}),
+      'retryMission' => ('mission', {'method': 'post', 'scope': 'retry', ...input}),
+      _ => (tool, input),
+    };
     final model = ScriptedModel([
-      (_) => toolResponse('action', tool, input),
+      (_) => toolResponse('action', target, payload),
       (_) => textResponse('操作结果已返回。'),
     ]);
     final result = AssistantController(
@@ -501,7 +516,12 @@ void main() {
     await waiting(ai);
     expect(await goals.reader.findGoals(filter: GoalFilter.all), isEmpty);
     expect(ai.operations.single.isWrite, isTrue);
-    final edited = {...outline, 'title': '我的 Flutter 目标'};
+    final edited = {
+      'method': 'post',
+      'scope': 'outline',
+      ...outline,
+      'title': '我的 Flutter 目标',
+    };
     expect(ai.updateProposal('action', edited), isNull);
     expect(ai.confirmProposal('action'), isNull);
     await sending;

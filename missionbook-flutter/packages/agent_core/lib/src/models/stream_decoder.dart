@@ -258,6 +258,104 @@ Stream<ModelStreamEvent> decodeChatStream(
   );
 }
 
+/// OpenAI Responses API 流式解析；以 output_index/item_id 追踪增量，等待完成/未完成/失败事件。
+Stream<ModelStreamEvent> decodeResponsesStream(
+  ModelProfile profile,
+  Stream<ServerSentEvent> frames,
+) async* {
+  final toolIds = <String, ({int index, String id, String name})>{};
+  await for (final frame in frames) {
+    if (frame.data == '[DONE]') break;
+    final event = readObject(jsonDecode(frame.data));
+    final type = readString(event, 'type');
+    if (type == 'error') {
+      throw streamError(event['error'] ?? event);
+    }
+    if (type == 'response.failed') {
+      final response = event['response'];
+      final error = response is Map<String, Object?> ? response['error'] : null;
+      throw streamError(error ?? event['error'] ?? const <String, Object?>{});
+    }
+    if (type == 'response.output_text.delta') {
+      final delta = event['delta'];
+      if (delta is String && delta.isNotEmpty) {
+        final index = event['output_index'] is int
+            ? event['output_index']! as int
+            : 0;
+        yield ModelTextDelta(index, delta);
+      }
+      continue;
+    }
+    if (type == 'response.reasoning_summary_text.delta' ||
+        type == 'response.reasoning_text.delta') {
+      final delta = event['delta'];
+      if (delta is String && delta.isNotEmpty) {
+        final index = event['output_index'] is int
+            ? event['output_index']! as int
+            : 0;
+        yield ModelThinkingDelta(index, delta);
+      }
+      continue;
+    }
+    if (type == 'response.output_item.added') {
+      final rawItem = event['item'];
+      if (rawItem is Map<String, Object?> &&
+          rawItem['type'] == 'function_call') {
+        final outputIndex = event['output_index'] is int
+            ? event['output_index']! as int
+            : toolIds.length;
+        final itemId = rawItem['id'] is String ? rawItem['id']! as String : '';
+        final callId = rawItem['call_id'] is String
+            ? rawItem['call_id']! as String
+            : itemId;
+        final name = rawItem['name'] is String ? rawItem['name']! as String : '';
+        if (itemId.isNotEmpty) {
+          toolIds[itemId] = (index: outputIndex, id: callId, name: name);
+        }
+        yield ModelToolCallDelta(
+          outputIndex,
+          id: callId.isEmpty ? null : callId,
+          name: name.isEmpty ? null : name,
+        );
+      }
+      continue;
+    }
+    if (type == 'response.function_call_arguments.delta') {
+      final itemId = event['item_id'] is String
+          ? event['item_id']! as String
+          : '';
+      final tracked = toolIds[itemId];
+      final outputIndex = tracked?.index ??
+          (event['output_index'] is int ? event['output_index']! as int : 0);
+      final delta = event['delta'];
+      if (delta is String && delta.isNotEmpty) {
+        yield ModelToolCallDelta(
+          outputIndex,
+          id: tracked?.id.isEmpty == true ? null : tracked?.id,
+          name: tracked?.name.isEmpty == true ? null : tracked?.name,
+          argumentsDelta: delta,
+        );
+      }
+      continue;
+    }
+    if (type == 'response.completed' || type == 'response.incomplete') {
+      final response = readObject(event['response']);
+      if (response['usage'] != null) {
+        yield ModelUsageSnapshot(
+          decodeUsage(profile.protocol, response['usage']),
+        );
+      }
+      yield ModelCompleted(decodeModelResponse(profile, response));
+      return;
+    }
+  }
+  throw const ModelException(
+    'stream_interrupted',
+    '模型流在完成事件前断开',
+    retryable: true,
+  );
+}
+
 ModelException streamError(Object? raw) {
   final error = readObject(raw);
   final kind = error['code'] ?? error['type'];

@@ -2,6 +2,7 @@ import 'package:mission_book/domain/entities/record_entities.dart';
 import 'package:mission_book/data/repositories/drift_memory_repository.dart';
 import 'package:agent_core/agent_core.dart';
 import 'package:mission_book/application/assistant/context_tools.dart';
+import 'package:mission_book/application/assistant/assistant_planning_scope.dart';
 import 'package:mission_book/application/assistant/assistant_tools.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/application/web/web_service.dart';
@@ -653,9 +654,14 @@ void main() {
       ),
     );
     final onTimeOutput = await tools
-        .firstWhere((t) => t.definition.name == 'useRecordAsMaterial')
+        .firstWhere((t) => t.definition.name == 'record')
         .execute(
-          {'recordId': 'on-time-record', 'missionId': onTime},
+          {
+            'method': 'post',
+            'scope': 'material',
+            'recordId': 'on-time-record',
+            'missionId': onTime,
+          },
           ToolContext(
             callId: 'on-time',
             sessionId: 'session',
@@ -684,9 +690,14 @@ void main() {
       ),
     );
     final runningLateOutput = await tools
-        .firstWhere((t) => t.definition.name == 'useRecordAsMaterial')
+        .firstWhere((t) => t.definition.name == 'record')
         .execute(
-          {'recordId': 'running-late-record', 'missionId': runningLate},
+          {
+            'method': 'post',
+            'scope': 'material',
+            'recordId': 'running-late-record',
+            'missionId': runningLate,
+          },
           ToolContext(
             callId: 'running-late',
             sessionId: 'session',
@@ -726,9 +737,14 @@ void main() {
       ),
     );
     final noDeadlineOutput = await tools
-        .firstWhere((t) => t.definition.name == 'useRecordAsMaterial')
+        .firstWhere((t) => t.definition.name == 'record')
         .execute(
-          {'recordId': 'no-deadline-record', 'missionId': noDeadlineMission},
+          {
+            'method': 'post',
+            'scope': 'material',
+            'recordId': 'no-deadline-record',
+            'missionId': noDeadlineMission,
+          },
           ToolContext(
             callId: 'no-deadline',
             sessionId: 'session',
@@ -751,9 +767,14 @@ void main() {
       ),
     );
     final lateOutput = await tools
-        .firstWhere((t) => t.definition.name == 'useRecordAsMaterial')
+        .firstWhere((t) => t.definition.name == 'record')
         .execute(
-          {'recordId': 'late-record', 'missionId': late},
+          {
+            'method': 'post',
+            'scope': 'material',
+            'recordId': 'late-record',
+            'missionId': late,
+          },
           ToolContext(
             callId: 'late',
             sessionId: 'session',
@@ -798,8 +819,14 @@ void main() {
       sessionId: 'session',
       cancellation: CancellationToken(),
     );
+    final missionExtras = missionContextHandlers(
+      missions: missions,
+      memory: DriftMemoryRepository(db),
+      userStatement: () => '我上午已完成课程',
+      snapshot: (_) => {'detail': before},
+    );
     await expectLater(
-      tools.firstWhere((t) => t.definition.name == 'reportExecution').execute({
+      missionExtras['reportExecution']!({
         'missionId': id,
         'occurrenceDate': '2026-10-30',
         'basis': '我上午已完成课程',
@@ -818,9 +845,8 @@ void main() {
       resolveCall: (_) => throw StateError('未准备'),
     );
     final queryNames = host.tools.map((tool) => tool.definition.name).toList();
-    expect(queryNames.where((name) => name == 'getGoal'), hasLength(1));
-    expect(queryNames.where((name) => name == 'getMission'), hasLength(1));
-    expect(queryNames.where((name) => name == 'getSchedule'), hasLength(1));
+    expect(queryNames.where((name) => name == 'goal'), hasLength(1));
+    expect(queryNames.where((name) => name == 'mission'), hasLength(1));
     expect(queryNames, isNot(contains('getGoalDetail')));
     final readContext = ToolContext(
       callId: 'query-call',
@@ -828,17 +854,15 @@ void main() {
       cancellation: CancellationToken(),
     );
     final queried = await host.tools
-        .firstWhere((tool) => tool.definition.name == 'getMission')
-        .execute({'mission': id}, readContext);
+        .firstWhere((tool) => tool.definition.name == 'mission')
+        .execute({'method': 'get', 'mission': id}, readContext);
     expect((jsonDecode(queried.text) as Map)['id'], id);
     final goalList = await host.tools
-        .firstWhere((tool) => tool.definition.name == 'getGoal')
-        .execute({}, readContext);
+        .firstWhere((tool) => tool.definition.name == 'goal')
+        .execute({'method': 'get'}, readContext);
     expect((jsonDecode(goalList.text) as Map)['total'], isA<int>());
-    final save = host.tools.firstWhere(
-      (t) => t.definition.name == 'saveRecord',
-    );
-    const input = {'content': '需要记住的独立记录'};
+    final save = host.tools.firstWhere((t) => t.definition.name == 'record');
+    const input = {'method': 'post', 'content': '需要记住的独立记录'};
     final saveContext = ToolContext(
       callId: 'record-call',
       sessionId: 'session',
@@ -846,7 +870,7 @@ void main() {
     );
     final output = await save.execute(input, saveContext);
     final recovered = await host.recoverOutcome(
-      toolName: 'saveRecord',
+      toolName: 'record',
       idempotencyKey: saveContext.idempotencyKey,
       input: input,
     );
@@ -855,21 +879,25 @@ void main() {
 
     final recordId =
         (jsonDecode(output.text) as Map<String, dynamic>)['recordId'] as String;
-    final ownershipInput = {'recordId': recordId};
+    final ownershipInput = {
+      'method': 'update',
+      'scope': 'ownership',
+      'recordId': recordId,
+    };
     final ownershipContext = ToolContext(
       callId: 'ownership-call',
       sessionId: 'session',
       cancellation: CancellationToken(),
     );
     final ownership = host.tools.firstWhere(
-      (t) => t.definition.name == 'setRecordOwnership',
+      (t) => t.definition.name == 'record',
     );
     final ownershipOutput = await ownership.execute(
       ownershipInput,
       ownershipContext,
     );
     final ownershipRecovery = await host.recoverOutcome(
-      toolName: 'setRecordOwnership',
+      toolName: 'record',
       idempotencyKey: ownershipContext.idempotencyKey,
       input: ownershipInput,
     );
@@ -891,18 +919,23 @@ void main() {
       isNull,
     );
 
-    final materialInput = {'recordId': recordId, 'missionId': id};
+    final materialInput = {
+      'method': 'post',
+      'scope': 'material',
+      'recordId': recordId,
+      'missionId': id,
+    };
     final materialContext = ToolContext(
       callId: 'material-call',
       sessionId: 'session',
       cancellation: CancellationToken(),
     );
     final material = host.tools.firstWhere(
-      (t) => t.definition.name == 'useRecordAsMaterial',
+      (t) => t.definition.name == 'record',
     );
     expect(
       await host.recoverOutcome(
-        toolName: 'useRecordAsMaterial',
+        toolName: 'record',
         idempotencyKey: materialContext.idempotencyKey,
         input: materialInput,
       ),
@@ -914,9 +947,14 @@ void main() {
     );
     expect(
       await host.recoverOutcome(
-        toolName: 'useRecordAsMaterial',
+        toolName: 'record',
         idempotencyKey: materialContext.idempotencyKey,
-        input: {'recordId': 'different-record', 'missionId': id},
+        input: {
+          'method': 'post',
+          'scope': 'material',
+          'recordId': 'different-record',
+          'missionId': id,
+        },
       ),
       isNull,
     );
@@ -927,7 +965,7 @@ void main() {
     );
     expect(
       await host.recoverOutcome(
-        toolName: 'useRecordAsMaterial',
+        toolName: 'record',
         idempotencyKey: otherContext.idempotencyKey,
         input: materialInput,
       ),
@@ -942,7 +980,7 @@ void main() {
     expect(materialRecovery!.text, materialOutput.text);
     expect((await repo.findDetail(id))!.evidence.single.content, '需要记住的独立记录');
     final getRecord = host.tools.firstWhere(
-      (t) => t.definition.name == 'getRecord',
+      (t) => t.definition.name == 'record',
     );
     final longText = '字' * 6200;
     await records.saveRecord(
@@ -954,6 +992,7 @@ void main() {
       ),
     );
     final longOutput = await getRecord.execute({
+      'method': 'get',
       'record': 'long-tool',
       'content': true,
       'contentOffset': 6000,
@@ -977,6 +1016,7 @@ void main() {
       ),
     );
     final imageOutput = await getRecord.execute({
+      'method': 'get',
       'record': 'image-tool',
       'imageQuestion': '图中是什么',
     }, otherContext);
@@ -986,6 +1026,55 @@ void main() {
       ((imageResult['items'] as List).single as Map)['attachmentMimeType'],
       'image/jpeg',
     );
+    // limit 分页与 schema 校验测试
+    for (var n = 0; n < 3; n++) {
+      await records.saveRecord(
+        RecordDraft(
+          id: 'limit-rec-$n',
+          type: ContentType.text,
+          source: ContentSource.user,
+          content: '分页记录 $n',
+        ),
+      );
+    }
+    expect(
+      getRecord.validateInput({}),
+      '缺少必填参数 method（可选值：get、post、update、delete）',
+    );
+    expect(
+      getRecord.validateInput({'method': 'get', 'limit': 0}),
+      isNotNull,
+    );
+    expect(
+      getRecord.validateInput({'method': 'get', 'limit': 51}),
+      isNotNull,
+    );
+    expect(
+      getRecord.validateInput({'method': 'get', 'limit': 2}),
+      isNull,
+    );
+    final page1 = jsonDecode(
+      (await getRecord.execute({
+        'method': 'get',
+        'limit': 2,
+        'offset': 0,
+      }, otherContext))
+          .text,
+    ) as Map<String, dynamic>;
+    expect((page1['items'] as List).length, 2);
+    expect(page1['total'], greaterThanOrEqualTo(5));
+    expect(page1['nextOffset'], 2);
+    expect(page1['truncated'], true);
+    final page2 = jsonDecode(
+      (await getRecord.execute({
+        'method': 'get',
+        'limit': 2,
+        'offset': 2,
+      }, otherContext))
+          .text,
+    ) as Map<String, dynamic>;
+    expect((page2['items'] as List).length, 2);
+    expect(page2['nextOffset'], 4);
   });
   test('新事实使分析版本失效，旧请求迟到拒绝发布；恢复中断队列', () async {
     final id = await seed();
@@ -1123,23 +1212,12 @@ void main() {
             createdAt: now.millisecondsSinceEpoch,
           ),
         );
-    final tools = contextTools(
-      records: RecordService(records, missions),
+    final tool = missionContextHandlers(
       missions: missions,
       memory: DriftMemoryRepository(db),
-      analysis: DriftAnalysisStore(db),
-      analyze: (p, {imageKey, mime, json = false}) async => '',
-      web: WebService(
-        settings: const SecureWebSettings(),
-        quota: DriftSearchQuota(db),
-        fetchClient: () => throw StateError('不出网'),
-      ),
       userStatement: () => '',
-    );
-    final tool = tools.firstWhere(
-      (item) => item.definition.name == 'getOperation',
-    );
-    final output = await tool.execute(
+    )['getOperation']!;
+    final output = await tool(
       {'operationId': 'session-a:history', 'offset': 20},
       ToolContext(
         callId: 'read',
@@ -1150,7 +1228,7 @@ void main() {
     final result = jsonDecode(output.text) as Map;
     expect(result['issues'], hasLength(3));
     expect(result['page'], {'offset': 20, 'complete': true});
-    final plan = await tool.execute(
+    final plan = await tool(
       {'operationId': 'session-a:plan', 'offset': 20},
       ToolContext(
         callId: 'read-plan',
@@ -1163,7 +1241,7 @@ void main() {
     expect(planResult['page'], {'offset': 20, 'complete': true});
     expect(planResult.containsKey('references'), isFalse);
     await expectLater(
-      tool.execute(
+      tool(
         {'operationId': 'session-a:history'},
         ToolContext(
           callId: 'read',
@@ -1174,6 +1252,159 @@ void main() {
       throwsA(isA<ToolRejected>()),
     );
   });
+  test('目标计划按会话回执翻页，旧编号与恢复均核验归属和指纹', () async {
+    final goal = goals.prepareCreation(title: '目标计划分页');
+    await goals.create(goal);
+    final scope = AssistantPlanningScope.forGoal(
+      goalId: goal.id,
+      mode: AssistantPlanningMode.adaptive,
+      now: now,
+      timeZone: 'Asia/Shanghai',
+      days: 14,
+    );
+    final memory = DriftMemoryRepository(db);
+    final host = AssistantTools(
+      unifiedReader: DriftUnifiedReader(db),
+      missions: missions,
+      goals: goals,
+      memory: memory,
+      clock: () => now,
+      resolveCall: (_) => throw StateError('未准备'),
+      missionExtras: missionContextHandlers(
+        missions: missions,
+        memory: memory,
+        userStatement: () => '',
+      ),
+    );
+    const sessionId = 'plan-session-a';
+    Map<String, Object?> inputFor(List<Map<String, Object?>> items) => {
+      'method': 'post',
+      'scope': 'plan',
+      'title': '目标计划',
+      'basis': {
+        'goalId': goal.id,
+        'reviewMissionIds': <String>[],
+        'analysisVersions': <String, int>{},
+      },
+      'items': items,
+    };
+    Map<String, Object?> item(int i, {String? fixedStartLocal}) => {
+      'kind': 'CREATE',
+      'itemId': 'item-$i',
+      'title': '安排 $i',
+      'scheduledDate': '2026-10-31',
+      'plannedMinutes': 5,
+      'fixedStartLocal': ?fixedStartLocal,
+    };
+
+    final input = inputFor([for (var i = 0; i < 21; i++) item(i)]);
+    final prepared = await host.prepare('mission', input, planningScope: scope);
+    final applied = await host.applyPreparedPlan(
+      prepared,
+      'first-plan',
+      sessionId: sessionId,
+    );
+    expect(applied.blocked, isFalse);
+    final first = jsonDecode(applied.output.text) as Map;
+    final id = first['operationId'] as String;
+    expect(id, '$sessionId:first-plan');
+    expect(first['items'], hasLength(20));
+    expect(first['page'], {'offset': 0, 'complete': false, 'nextOffset': 20});
+
+    final tool = host.tools.firstWhere(
+      (tool) => tool.definition.name == 'mission',
+    );
+    Future<Map<String, Object?>> lookup(
+      String id, {
+      String session = sessionId,
+      int offset = 0,
+    }) async {
+      final result = await tool.execute(
+        {
+          'method': 'get',
+          'scope': 'operation',
+          'operationId': id,
+          'offset': offset,
+        },
+        ToolContext(
+          callId: 'read-plan',
+          sessionId: session,
+          cancellation: CancellationToken(),
+        ),
+      );
+      return jsonDecode(result.text) as Map<String, Object?>;
+    }
+
+    final second = await lookup(id, offset: 20);
+    expect(second['page'], {'offset': 20, 'complete': true});
+    expect((second['items'] as List).single['itemId'], 'item-20');
+    expect(await lookup(applied.plan.id, offset: 20), second);
+    final recovered = await host.recoverOutcome(
+      toolName: 'mission',
+      idempotencyKey: id,
+      input: input,
+    );
+    expect((jsonDecode(recovered!.text) as Map)['operationId'], id);
+
+    await db
+        .into(db.operationReceipts)
+        .insert(
+          OperationReceiptsCompanion.insert(
+            id: '$sessionId:wrong-fingerprint',
+            kind: 'planCall',
+            fingerprint: 'incorrect',
+            entityId: applied.plan.id,
+            resultJson: '{}',
+            createdAt: now.millisecondsSinceEpoch,
+          ),
+        );
+    expect(
+      await host.recoverOutcome(
+        toolName: 'mission',
+        idempotencyKey: '$sessionId:wrong-fingerprint',
+        input: input,
+      ),
+      isNull,
+    );
+    for (final future in [
+      () => lookup(id, session: 'plan-session-b'),
+      () => lookup(applied.plan.id, session: 'plan-session-b'),
+      () => lookup('$sessionId:wrong-fingerprint'),
+      () => lookup('a-task-id'),
+    ]) {
+      await expectLater(
+        future(),
+        throwsA(
+          isA<ToolRejected>()
+              .having((e) => e.code, 'code', 'operation_not_found')
+              .having((e) => e.message, 'message', contains('missionId')),
+        ),
+      );
+    }
+
+    final conflictingInput = inputFor([
+      item(30, fixedStartLocal: '09:00'),
+      item(31, fixedStartLocal: '09:00'),
+    ]);
+    final conflicting = await host.prepare(
+      'mission',
+      conflictingInput,
+      planningScope: scope,
+    );
+    final blocked = await host.applyPreparedPlan(
+      conflicting,
+      'blocked-plan',
+      sessionId: sessionId,
+    );
+    expect(blocked.blocked, isTrue);
+    final blockedPage = jsonDecode(blocked.output.text) as Map;
+    expect(blockedPage['operationId'], '$sessionId:blocked-plan');
+    final issues = await lookup('$sessionId:blocked-plan');
+    expect(issues['status'], 'blocked');
+    expect(issues['issues'], isNotEmpty);
+    expect(await missions.reader.findForGoal(goal.id), hasLength(21));
+  });
+
   test('统一目标查询有界、同名候选、希望程度、任务详情不返回原图', () async {
     final goal = goals.prepareCreation(title: '学习', desireLevel: 4);
     await goals.create(goal);

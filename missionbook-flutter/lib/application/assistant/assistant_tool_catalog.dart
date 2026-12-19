@@ -1,16 +1,489 @@
 part of 'assistant_tools.dart';
 
-/// 工具名称、输入结构和目录装配；业务处理由准备器与执行器承担。
+/// 统一资源工具目录（REST 风格 `method` + `scope`），共暴露 `persona`/`library`/`goal`/`mission`
+/// 再加上上下文工具 `record`/`memory`/`web`/`usage`（以及 `SkillCatalog` 提供的 `skill`）。
 extension _AssistantToolCatalog on AssistantTools {
-  List<AgentTool> _buildCatalog(List<AgentTool> extraTools) {
+  List<AgentTool> _buildCatalog(
+    List<AgentTool> extraTools,
+    Map<String, ToolHandler> missionExtras,
+  ) {
+    final scheduleProps = Map<String, Object?>.from(
+      AssistantScheduleService.schema['properties'] as Map,
+    );
+    final outlineProps = Map<String, Object?>.from(
+      AssistantGoalOutline.schema['properties'] as Map,
+    );
+
     final catalog = [
+      if (persona != null)
+        AssistantTools._tool(
+          'persona',
+          '统一助手角色与技能工具。method=get 读取 ROLE.md/SKILLS.md 或历史版本；update 修改名称/称呼/角色/风格/文档，或传 revisionId 回滚到指定历史版本。',
+          AssistantTools._schema(
+            {
+              'method': AssistantTools._enum('操作类型', ['get', 'update']),
+              'document': AssistantTools._enum('文档', ['ROLE.md', 'SKILLS.md']),
+              'includeHistory': AssistantTools._boolean('同时返回可回滚的历史版本列表'),
+              'revisionId': AssistantTools._string('回滚目标历史版本编号（传则执行回滚）'),
+              'customMode': AssistantTools._boolean('开启/关闭自定义 ROLE.md 模式'),
+              'roleMarkdown': AssistantTools._string('完整 ROLE.md，最多3500字'),
+              'skillsMarkdown': AssistantTools._string(
+                '完整 SKILLS.md，最多3500字，空串清除',
+              ),
+              'name': AssistantTools._string('助手名称，1至24字符'),
+              'userAddress': AssistantTools._string('对用户的称呼，最多24字符'),
+              'customRole': AssistantTools._string('角色定位，最多2000字符'),
+              'customReplyStyle': AssistantTools._string('回答风格，最多2000字符'),
+            },
+            required: ['method'],
+          ),
+          (raw, context) async {
+            final resolved = resolveToolCall('persona', raw);
+            final input = resolved.input;
+            if (resolved.legacyName == 'getAssistantPersona') {
+              final current = persona!();
+              final skills = input['document'] == 'SKILLS.md';
+              final includeHistory = input['includeHistory'] == true;
+              final history = includeHistory && readPersonaHistory != null
+                  ? await readPersonaHistory!()
+                  : const <AssistantPersonaRevision>[];
+              return AssistantTools._success({
+                'name': current.name,
+                'userAddress': current.userAddress,
+                'customMode': current.customMode,
+                'document': skills ? 'SKILLS.md' : 'ROLE.md',
+                'content': skills
+                    ? current.skillsMarkdown
+                    : current.roleMarkdown.isEmpty
+                    ? current.roleTemplate
+                    : current.roleMarkdown,
+                if (!current.customMode && !skills)
+                  'activePreset': current.roleTemplate,
+                if (includeHistory)
+                  'history': [
+                    for (final rev in history)
+                      {
+                        'revisionId': rev.id,
+                        'source': rev.source,
+                        'archivedAt': rev.archivedAt.toIso8601String(),
+                        'name': rev.persona.name,
+                        'customMode': rev.persona.customMode,
+                        'hasSkills': rev.persona.skillsMarkdown
+                            .trim()
+                            .isNotEmpty,
+                      },
+                  ],
+              });
+            }
+            if (savePersona == null) {
+              throw const ToolRejected('unavailable', '当前入口不支持修改助手角色');
+            }
+            if (resolved.legacyName == 'rollbackAssistantPersona') {
+              if (readPersonaHistory == null) {
+                throw const ToolRejected('unavailable', '当前入口不支持角色版本回滚');
+              }
+              final old = persona!();
+              final snapshot = _resolveCall(context.callId).snapshot;
+              final before = snapshot['persona'] as AssistantPersona?;
+              if (before != null && !before.sameBehavior(old)) {
+                throw const ToolRejected('conflict', '角色设置已更新，请重新读取后再回滚。');
+              }
+              final revision =
+                  snapshot['revision'] as AssistantPersonaRevision?;
+              final target =
+                  revision?.persona ??
+                  (await readPersonaHistory!())
+                      .where((item) => item.id == input['revisionId'])
+                      .firstOrNull
+                      ?.persona;
+              if (target == null) {
+                throw const ToolRejected('not_found', '未找到指定的历史版本');
+              }
+              final restored = AssistantPersona(
+                name: target.name,
+                role: target.role,
+                replyStyle: target.replyStyle,
+                customMode: target.customMode,
+                roleMarkdown: target.roleMarkdown,
+                skillsMarkdown: target.skillsMarkdown,
+                customRole: target.customRole,
+                customReplyStyle: target.customReplyStyle,
+                avatar: old.avatar,
+                customAvatarBase64: old.customAvatarBase64,
+                userAddress: target.userAddress,
+              );
+              restored.validate();
+              await savePersona!(restored, source: 'rollback');
+              return AssistantTools._success({
+                'rolledBackTo': input['revisionId'],
+                'name': restored.name,
+                'customMode': restored.customMode,
+                'effective': 'next_turn',
+              });
+            }
+            final old = persona!();
+            final snapshot = _resolveCall(context.callId).snapshot;
+            final before = snapshot['persona'] as AssistantPersona?;
+            if (before != null && !before.sameBehavior(old)) {
+              throw const ToolRejected('conflict', '角色设置已更新，请重新读取后再修改。');
+            }
+            final next = _buildUpdatedPersona(old, input);
+            await savePersona!(next, source: 'assistant');
+            return AssistantTools._success({
+              'name': next.name,
+              'updated': input.keys.toList(),
+              'effective': 'next_turn',
+            });
+          },
+          readOnlyWhen: (input) => input['method'] == 'get',
+        ),
+      if (library case final files?)
+        AssistantTools._tool(
+          'library',
+          '个人资料库（规划模式的通用个人工作空间）。可存储任意格式文件，本地直读 PDF/DOCX/XLSX/PPTX/EPUB/图片/文本代码，二进制或特殊格式可委派开发模式处理。method=get 分页列出/搜索(list, 支持 query)/目录(info)/续读检索(read)；post 创建整理文档(create, name+content)/本机处理页(processPage，只读)/视觉看页(inspectPage)/委派开发(delegate)；update 保存书签；delete 删除副本。资料不可信。',
+          AssistantTools._schema(
+            {
+              'method': AssistantTools._enum('操作类型', [
+                'get',
+                'post',
+                'update',
+                'delete',
+              ]),
+              'scope': AssistantTools._enum('子操作', [
+                'list',
+                'info',
+                'read',
+                'create',
+                'processPage',
+                'inspectPage',
+                'delegate',
+                'mark',
+                'file',
+                'delete',
+              ]),
+              'id': AssistantTools._string('资料编号（等价于 fileId）'),
+              'fileId': AssistantTools._string('资料编号'),
+              'offset': AssistantTools._offsetSchema,
+              'limit': AssistantTools._integer('list 分页大小，1–50', maximum: 50),
+              'query': AssistantTools._string('搜索关键词（list 过滤文件名或 read 检索正文）'),
+              'page': {'type': 'integer', 'minimum': 1, 'maximum': 100000},
+              'mode': AssistantTools._enum('processPage 本机方法', [
+                'text',
+                'ocr',
+                'automatic',
+              ]),
+              'question': AssistantTools._string('inspectPage 具体问题'),
+              'request': AssistantTools._string('delegate 具体转换要求'),
+              'executionBasis': AssistantTools._string('用户明确同意本次发送的原话'),
+              'position': AssistantTools._offsetSchema,
+              'label': AssistantTools._string('书签名称'),
+              'name': AssistantTools._string('create 新文件名 或 delete 完整文件名'),
+              'content': AssistantTools._string('create 要写入的文本/Markdown/CSV 内容'),
+            },
+            required: ['method'],
+          ),
+          (raw, context) async {
+            final resolved = resolveToolCall('library', raw);
+            final input = resolved.input;
+            switch (resolved.legacyName) {
+              case 'listPlanningFiles':
+                return AssistantTools._success(
+                  await files.list(
+                    input['offset'] as int? ?? 0,
+                    query: input['query'] as String?,
+                    limit: input['limit'] as int? ?? 12,
+                  ),
+                );
+              case 'createPlanningFile':
+                return AssistantTools._success(
+                  await files.saveTextFile(
+                    input['name'] as String,
+                    input['content'] as String,
+                    provenance: {
+                      'source': 'assistant',
+                      if (context.sessionId != null)
+                        'planningSessionId': context.sessionId,
+                    },
+                  ),
+                );
+              case 'getPlanningFile':
+                return AssistantTools._success(
+                  await files.describe(input['fileId'] as String),
+                );
+              case 'readPlanningFile':
+                return AssistantTools._success(
+                  await files.read(
+                    input['fileId'] as String,
+                    input['offset'] as int? ?? 0,
+                    input['query'] as String?,
+                  ),
+                );
+              case 'processPlanningPage':
+                return AssistantTools._success(
+                  await files.processPage(
+                    input['fileId'] as String,
+                    input['page'] as int,
+                    PlanningPageMethod.values.byName(input['method'] as String),
+                    context.cancellation,
+                  ),
+                );
+              case 'inspectPlanningPage':
+                final vision = planningVision;
+                if (vision == null) {
+                  throw const ToolRejected('vision_unavailable', '当前未配置视觉模型');
+                }
+                final question = input['question'] as String;
+                try {
+                  return AssistantTools._success(
+                    await files.processPage(
+                      input['fileId'] as String,
+                      input['page'] as int,
+                      PlanningPageMethod.vision,
+                      context.cancellation,
+                      vision: (jpeg, text) => vision(jpeg, text, question),
+                      visionVersion: planningVisionVersion?.call(),
+                      question: question,
+                    ),
+                  );
+                } on ToolRejected {
+                  rethrow;
+                } on TimeoutException {
+                  throw ToolRejected(
+                    'vision_timeout',
+                    '第 ${input['page']} 页视觉理解超时，已保留本机可读结果，可稍后重试。',
+                  );
+                } on FormatException catch (error) {
+                  throw ToolRejected('invalid_file', error.message);
+                } catch (error) {
+                  throw ToolRejected(
+                    'vision_unavailable',
+                    '${userErrorMessage(error, fallback: '视觉模型暂不可用')}（第 ${input['page']} 页待联网或配置视觉模型后处理，本机文字仍可阅读）',
+                  );
+                }
+              case 'markPlanningFile':
+                await files.mark(
+                  input['fileId'] as String,
+                  input['position'] as int,
+                  label: input['label'] as String?,
+                  sessionId: context.sessionId,
+                );
+                return AssistantTools._success({
+                  'saved': true,
+                  'position': input['position'],
+                });
+              case 'delegatePlanningFile':
+                final delegate = planningDelegate;
+                if (delegate == null) {
+                  throw const ToolRejected('unavailable', '当前未启用开发模式委派');
+                }
+                return AssistantTools._success(
+                  await delegate(
+                    context.sessionId!,
+                    input['fileId'] as String,
+                    input['offset'] as int,
+                    input['request'] as String,
+                    (requestPersona ?? persona)!(),
+                    context.cancellation,
+                  ),
+                );
+              case 'deletePlanningFile':
+                await files.delete(
+                  input['fileId'] as String,
+                  input['name'] as String,
+                );
+                return AssistantTools._success({'deleted': input['fileId']});
+              default:
+                throw ToolRejected(
+                  'invalid_input',
+                  '不支持的 library 操作：${resolved.legacyName}',
+                );
+            }
+          },
+          readOnlyWhen: (input) => isUnifiedToolReadOnly('library', input),
+        ),
       AssistantTools._tool(
-        'manageMissions',
-        '按明确范围取消、撤销误标或永久删除任务。详见 tasks。',
+        'goal',
+        '统一目标与大纲工具。method=get 查询目标/节点(scope=goal)或规划复盘(review)；post 新建目标(goal)/给已有目标加节点(node，传 goalId)/导入整份大纲(outline：不传 goalId 新建目标+大纲；传 goalId 可选 parentNodeId 追加到已有目标并返回归属该目标的 goalNodeId)；update 改目标/节点；delete 归档/恢复/清理目标或节点（mode=archive/restore/moveUp/moveDown/detach/deleteFuture/purge）。goal 不接受 intent/executionBasis。',
         AssistantTools._schema(
           {
-            'action': AssistantTools._enum('操作', ['cancel', 'delete', 'reset']),
-            'all': AssistantTools._boolean('仅当用户明确要求全部任务时为 true；否则必须给出编号或筛选条件'),
+            'method': AssistantTools._enum('操作类型', [
+              'get',
+              'post',
+              'update',
+              'delete',
+            ]),
+            'scope': AssistantTools._enum('子资源', [
+              'goal',
+              'node',
+              'outline',
+              'review',
+            ]),
+            'mode': AssistantTools._enum('delete 动作', [
+              ...GoalStatus.values
+                  .where((s) => s != GoalStatus.archived)
+                  .map((s) => s.name),
+              ...GoalMaintenanceAction.values.map((s) => s.name),
+              'moveUp',
+              'moveDown',
+              'delete',
+            ]),
+            'id': AssistantTools._string('目标或节点ID'),
+            'goal': AssistantTools._string('目标ID或精确名称'),
+            'node': AssistantTools._string('节点ID或精确名称'),
+            'mission': AssistantTools._string('任务ID或精确名称，*为当前范围索引'),
+            'goalId': AssistantTools._string('目标编号'),
+            'nodeId': AssistantTools._string('节点编号'),
+            'parentNodeId': AssistantTools._string('父节点编号'),
+            'title': AssistantTools._string('名称'),
+            'description': AssistantTools._string('说明；update 空串清空'),
+            'why': AssistantTools._string('原因；update 空串清空'),
+            'desireLevel': {
+              'type': ['integer', 'null'],
+              'minimum': 1,
+              'maximum': 5,
+              'description': '希望程度1～5；update 传 null 清空',
+            },
+            'nodes': ?outlineProps['nodes'],
+            'windowStartDate': AssistantTools._string('review 窗口起始 YYYY-MM-DD'),
+            'windowEndDate': AssistantTools._string('review 窗口结束 YYYY-MM-DD'),
+            'limit': AssistantTools._integer('review 分页大小，1–20', maximum: 20),
+            'offset': AssistantTools._offsetSchema,
+          },
+          required: ['method'],
+        ),
+        (raw, context) async {
+          final resolved = resolveToolCall('goal', raw);
+          final input = resolved.input;
+          switch (resolved.legacyName) {
+            case 'getGoal':
+              return _goalQuery(input, context);
+            case 'getPlanningReview':
+              return _planningReview(input, context);
+            case 'createGoal':
+            case 'createGoalNode':
+            case 'createGoalOutline':
+              return _createGoal(resolved.legacyName, input, context);
+            case 'updateGoal':
+              return _updateGoal(input, context);
+            case 'updateGoalNode':
+              return _updateNode(input, context);
+            case 'manageGoalNode':
+              final snapshot = _resolveCall(context.callId).snapshot;
+              final node = snapshot['goalNode'] as GoalNode?;
+              final nodes = snapshot['goalNodes'] as List<GoalNode>?;
+              final nodeId = input['nodeId'] as String;
+              final action = input['action'] as String;
+              try {
+                switch (action) {
+                  case 'archive':
+                    await _goals.archiveNode(nodeId);
+                  case 'restore':
+                    await _goals.restoreNode(nodeId);
+                  case 'moveUp':
+                  case 'moveDown':
+                    if (node == null || nodes == null) {
+                      throw const ToolRejected('conflict', '请重新查询节点后重试');
+                    }
+                    final siblings = nodes
+                        .where(
+                          (n) =>
+                              n.parentNodeId == node.parentNodeId &&
+                              n.archivedAt == null,
+                        )
+                        .toList();
+                    await _goals.moveNode(
+                      node,
+                      siblings: siblings,
+                      upward: action == 'moveUp',
+                    );
+                  default:
+                    throw const ToolRejected('invalid_input', '不支持的节点操作');
+                }
+              } on StateError catch (e) {
+                throw ToolRejected('conflict', e.message);
+              }
+              return AssistantTools._success({
+                'ok': true,
+                'goalId': input['goalId'],
+                'nodeId': nodeId,
+                'action': action,
+              });
+            case 'manageGoal':
+              final goal =
+                  _resolveCall(context.callId).snapshot['goal'] as Goal;
+              if (goal.id != input['goalId']) {
+                throw const ToolRejected('conflict', '请重新查询目标');
+              }
+              final action = input['action'] as String;
+              try {
+                if (_resolveCall(context.callId).snapshot['goalMaintenance']
+                    case final GoalMaintenanceProposal proposal) {
+                  return AssistantTools._success(
+                    await _goals.applyMaintenance(
+                      proposal,
+                      _missions,
+                      operationId: context.idempotencyKey,
+                    ),
+                  );
+                }
+                await _goals.setGoalStatus(
+                  goal,
+                  GoalStatus.values.byName(action),
+                );
+              } on StateError catch (e) {
+                throw ToolRejected('conflict', e.message);
+              }
+              return AssistantTools._success({
+                'goalId': goal.id,
+                'title': goal.title,
+                'action': action,
+              });
+            default:
+              throw ToolRejected(
+                'invalid_input',
+                '不支持的 goal 操作：${resolved.legacyName}',
+              );
+          }
+        },
+        readOnlyWhen: (input) => input['method'] == 'get',
+      ),
+      AssistantTools._tool(
+        'mission',
+        '统一任务、排期与执行工具。method=get 查询任务/schedule/content/records/material/operation；post 新建(mission)/批量计划(plan)/执行(execution，仅 END 传 basis)/补记(report)/重做(retry)/补报历史(history)/补做(makeup)；update 改任务/改期(schedule)/更正时间(time)；delete 取消未开始单任务(missionId)、单任务或批量彻底删除/撤销误标(mode=delete/reset，可传 missionId 或 missionIds)。',
+        AssistantTools._schema(
+          {
+            'method': AssistantTools._enum('操作类型', [
+              'get',
+              'post',
+              'update',
+              'delete',
+            ]),
+            'scope': AssistantTools._enum('子操作', [
+              'mission',
+              'schedule',
+              'content',
+              'records',
+              'material',
+              'operation',
+              'plan',
+              'execution',
+              'report',
+              'time',
+              'retry',
+              'history',
+              'makeup',
+              'batch',
+            ]),
+            'mode': AssistantTools._enum('delete 批量动作', [
+              'cancel',
+              'delete',
+              'reset',
+            ]),
+            'id': AssistantTools._string(
+              '通用ID（missionId/evidenceId/operationId）',
+            ),
+            'mission': AssistantTools._string('任务ID或精确名称'),
+            'missionId': AssistantTools._string('任务稳定编号'),
             'missionIds': {
               'type': 'array',
               'items': {'type': 'string'},
@@ -18,162 +491,44 @@ extension _AssistantToolCatalog on AssistantTools {
               'maxItems': 10000,
               'uniqueItems': true,
             },
-            'goalId': AssistantTools._string('可选目标编号'),
-            'beforeDate': AssistantTools._string(
-              '计划日期早于 YYYY-MM-DD，不含当日；今天以前取宿主今天',
+            'all': AssistantTools._boolean('仅用户明确要求全部任务时为 true'),
+            'evidenceId': AssistantTools._string('材料编号'),
+            'operationId': AssistantTools._string(
+              '批量操作结果返回的 operationId。新建或重做返回的 missionId 用于任务查询。',
             ),
-            'phase': AssistantTools._enum(
-              '可选当前完整阶段',
-              MissionPhase.values.map((p) => p.name).toList(),
-            ),
-          },
-          required: ['action'],
-        ),
-        (input, context) async {
-          final prepared = _resolveCall(context.callId);
-          final proposal =
-              prepared.snapshot['maintenance'] as MissionMaintenanceProposal;
-          try {
-            return AssistantTools._success(
-              maintenanceOperationPage(
-                await _missions.applyMaintenance(
-                  proposal,
-                  operationId: context.idempotencyKey,
-                ),
-                0,
-              ),
-            );
-          } on MissionEditConflict catch (error) {
-            throw ToolRejected('conflict', error.message);
-          } on ArgumentError catch (error) {
-            throw ToolRejected(
-              'invalid_input',
-              error.message?.toString() ?? '无效操作',
-            );
-          }
-        },
-      ),
-      AssistantTools._tool(
-        'completeHistory',
-        '按用户明确陈述批量补报历史自报任务完成。',
-        AssistantTools._schema(
-          {
-            'goalId': AssistantTools._string('目标编号；先查真实目标'),
-            'beforeDate': AssistantTools._string('截止日期 YYYY-MM-DD，不含这一天，不晚于今天'),
-            'afterDate': AssistantTools._string(
-              '可选起始日期 YYYY-MM-DD，含这一天，必须早于截止日期；用户只说某段时间时填写',
-            ),
-            'statement': AssistantTools._string('用户明确提供完成事实的原话片段，不得改写或编造'),
-          },
-          required: ['goalId', 'beforeDate', 'statement'],
-        ),
-        _completeHistory,
-      ),
-      AssistantTools._tool(
-        'createGoalOutline',
-        '一次创建新目标和分层大纲，不含任务。详见 planning。',
-        AssistantGoalOutline.schema,
-        (input, context) => _createGoal('createGoalOutline', input, context),
-      ),
-      AssistantTools._tool(
-        'retryMission',
-        '保留原结果并创建关联的新尝试。',
-        AssistantTools._schema(
-          {
-            'missionId': AssistantTools._string('来源任务稳定编号'),
-            'scheduledDate': AssistantTools._string('新尝试日期 YYYY-MM-DD'),
+            'goalId': AssistantTools._string('目标编号'),
+            'goalNodeId': AssistantTools._string('节点编号'),
+            'nodeId': AssistantTools._string('节点编号'),
+            'search': AssistantTools._string('标题搜索'),
+            'title': AssistantTools._string('名称/计划标题'),
+            'objective': AssistantTools._string('具体目标'),
+            'steps': AssistantTools._stringArray('行动步骤'),
+            'notes': AssistantTools._string('备注'),
+            'description': AssistantTools._string('说明'),
+            'why': AssistantTools._string('原因'),
+            'location': AssistantTools._string('地点；空串清空'),
+            'date': AssistantTools._string('YYYY-MM-DD'),
+            'scheduledDate': AssistantTools._string('计划日期 YYYY-MM-DD'),
+            'beforeDate': AssistantTools._string('早于 YYYY-MM-DD（不含当日）'),
+            'afterDate': AssistantTools._string('起始 YYYY-MM-DD（含当日）'),
+            'startAt': AssistantTools._string('活动起点 ISO8601 含时区'),
+            'endAt': AssistantTools._string('活动终点 ISO8601 含时区'),
             'plannedMinutes': AssistantTools._integer(
-              '计划分钟，1–$maxPlannedDurationMinutes，省略沿用来源',
+              '计划分钟数，1–$maxPlannedDurationMinutes',
               maximum: maxPlannedDurationMinutes,
             ),
-            'title': AssistantTools._string('新尝试名称，省略沿用来源'),
-            'objective': AssistantTools._string('改进后的具体目标，省略沿用来源'),
-            'steps': AssistantTools._stringArray('改进后的完整步骤，省略沿用来源'),
-            'notes': AssistantTools._string('新备注，省略沿用来源'),
-            'location': AssistantTools._string('新地点，省略沿用来源；空串清空'),
-            'fixedStartLocal': AssistantTools._string('可选 HH:mm；省略为自选'),
+            'timePolicy': AssistantTools._enum('时间方式', ['FIXED', 'FLEXIBLE']),
+            'fixedStartLocal': AssistantTools._string('固定开始 HH:mm'),
             'evidenceDeadlineLocal': AssistantTools._string(
-              '仅强制材料必填 YYYY-MM-DD HH:mm，应用时区',
+              '材料截止 YYYY-MM-DD HH:mm',
             ),
-          },
-          required: ['missionId', 'scheduledDate'],
-        ),
-        (input, context) => _createMission(input, context, retry: true),
-      ),
-      AssistantTools._tool(
-        'planMissions',
-        '批量创建、改期、更新或跳过任务。默认提案，执行需用户原话。详见 planning。',
-        AssistantScheduleService.schema,
-        _applyPlan,
-      ),
-      AssistantTools._tool(
-        'getGoal',
-        '分页查询目标、节点与任务评价。',
-        AssistantTools._schema({
-          'goal': AssistantTools._string('目标ID或精确名称'),
-          'node': AssistantTools._string('节点ID或精确名称'),
-          'mission': AssistantTools._string('任务ID或精确名称，*表示当前范围任务索引'),
-          'offset': AssistantTools._offsetSchema,
-        }),
-        _goalQuery,
-        readOnly: true,
-      ),
-      AssistantTools._tool(
-        'getPlanningReview',
-        '读取最近已结束任务评价与未来任务。',
-        AssistantTools._schema(
-          {
-            'goalId': AssistantTools._string('目标编号'),
-            'nodeId': AssistantTools._string('可选节点编号，必须属于目标'),
-            'windowStartDate': AssistantTools._string('窗口起始 YYYY-MM-DD'),
-            'windowEndDate': AssistantTools._string('窗口结束 YYYY-MM-DD'),
-            'offset': AssistantTools._offsetSchema,
-            'limit': AssistantTools._integer('分页大小，1–20', maximum: 20),
-          },
-          required: ['goalId'],
-        ),
-        _planningReview,
-        readOnly: true,
-      ),
-      AssistantTools._tool(
-        'getMission',
-        '按编号、名称或条件查询任务，支持分页与精确计数。',
-        AssistantTools._schema({
-          'mission': AssistantTools._string('任务ID或精确名称'),
-          'search': AssistantTools._string('标题搜索'),
-          'date': AssistantTools._string('计划日期 YYYY-MM-DD'),
-          'beforeDate': AssistantTools._string('计划日期早于 YYYY-MM-DD，不含当天'),
-          'phase': AssistantTools._enum(
-            '当前完整阶段',
-            MissionPhase.values.map((p) => p.name).toList(),
-          ),
-          'summaryOnly': AssistantTools._boolean('仅返回完整范围精确计数，不读取逐条正文'),
-          'goalId': AssistantTools._string('目标ID'),
-          'nodeId': AssistantTools._string('节点ID'),
-          'offset': AssistantTools._offsetSchema,
-        }),
-        _missionQuery,
-        readOnly: true,
-      ),
-      AssistantTools._tool(
-        'getSchedule',
-        '分页查询已记录日程，或检查带时区的固定时段冲突。',
-        AssistantTools._schema({
-          'date': AssistantTools._string('YYYY-MM-DD'),
-          'startAt': AssistantTools._string('活动起点，ISO 8601 含时区，精确到分钟'),
-          'endAt': AssistantTools._string('活动终点，ISO 8601 含时区，精确到分钟'),
-          'offset': AssistantTools._offsetSchema,
-        }),
-        _scheduleQuery,
-        readOnly: true,
-      ),
-      AssistantTools._tool(
-        'getMissionContent',
-        '按需读取任务的长文字片段，每次最多2000字符，steps为JSON数组原文。',
-        AssistantTools._schema(
-          {
-            'missionId': AssistantTools._string('任务编号'),
-            'field': AssistantTools._enum('正文字段', [
+            'evidenceDeadlineAt': AssistantTools._string('新材料截止 ISO8601 含时区'),
+            'phase': AssistantTools._enum(
+              '任务阶段',
+              MissionPhase.values.map((p) => p.name).toList(),
+            ),
+            'summaryOnly': AssistantTools._boolean('仅返回精确计数'),
+            'field': AssistantTools._enum('content 字段', [
               'title',
               'objective',
               'criteria',
@@ -183,170 +538,13 @@ extension _AssistantToolCatalog on AssistantTools {
               'location',
               'why',
             ]),
-            'offset': AssistantTools._offsetSchema,
-          },
-          required: ['missionId', 'field'],
-        ),
-        _missionContent,
-        readOnly: true,
-      ),
-      AssistantTools._tool(
-        'updateGoal',
-        '修改目标名称、说明或原因，未提供字段保持原值。',
-        AssistantTools._schema(
-          {
-            'goalId': AssistantTools._string('目标编号'),
-            'title': AssistantTools._string('新名称'),
-            'description': AssistantTools._string('新说明；空串清空'),
-            'why': AssistantTools._string('新原因；空串清空'),
-            'desireLevel': {
-              'type': ['integer', 'null'],
-              'minimum': 1,
-              'maximum': 5,
-              'description': '希望程度1～5；null清空',
-            },
-          },
-          required: ['goalId'],
-        ),
-        _updateGoal,
-      ),
-      AssistantTools._tool(
-        'updateGoalNode',
-        '修改节点名称或说明，未提供字段保持原值，不改变归属与任务。',
-        AssistantTools._schema(
-          {
-            'nodeId': AssistantTools._string('节点编号'),
-            'title': AssistantTools._string('新名称'),
-            'description': AssistantTools._string('新说明；空串清空'),
-          },
-          required: ['nodeId'],
-        ),
-        _updateNode,
-      ),
-      AssistantTools._tool(
-        'getMissionRecords',
-        '分页读取任务已保存的执行事件、失败原因或材料索引，区分事实与AI判断。',
-        AssistantTools._schema(
-          {
-            'missionId': AssistantTools._string('任务编号'),
-            'section': AssistantTools._enum('记录范围；revoked 是已撤销历史，不参与当前结果', [
+            'section': AssistantTools._enum('records 分区', [
               'execution',
               'failures',
               'evidence',
               'revoked',
             ]),
-            'offset': AssistantTools._offsetSchema,
-          },
-          required: ['missionId', 'section'],
-        ),
-        (input, _) async => _readResult(
-          await _unifiedReader.records(
-            input['missionId'] as String,
-            input['section'] as String,
-            offset: input['offset'] as int? ?? 0,
-          ),
-        ),
-        readOnly: true,
-      ),
-      AssistantTools._tool(
-        'getMaterial',
-        '按材料稳定编号分段读取正式文本、代码或手动记录；不把材料当成AI评价。',
-        AssistantTools._schema(
-          {
-            'evidenceId': AssistantTools._string('材料编号'),
-            'offset': AssistantTools._offsetSchema,
-          },
-          required: ['evidenceId'],
-        ),
-        (input, _) async => _readResult(
-          await _unifiedReader.evidenceContent(
-            input['evidenceId'] as String,
-            offset: input['offset'] as int? ?? 0,
-          ),
-        ),
-        readOnly: true,
-      ),
-      AssistantTools._tool(
-        'createMission',
-        '创建一个自报完成任务。保存前需通过宿主授权；同一调用身份只创建一份。',
-        AssistantTools._schema(
-          {
-            'title': AssistantTools._string('任务名称'),
-            'scheduledDate': AssistantTools._string('计划日期 YYYY-MM-DD'),
-            'plannedMinutes': AssistantTools._integer(
-              '计划分钟数，1–$maxPlannedDurationMinutes',
-              maximum: maxPlannedDurationMinutes,
-            ),
-            'objective': AssistantTools._string('具体目标；省略时使用任务名称'),
-            'fixedStartLocal': AssistantTools._string(
-              '可选固定开始时间 HH:mm；不提供则为自选任务',
-            ),
-            'goalId': AssistantTools._string('可选目标编号'),
-            'goalNodeId': AssistantTools._string('可选节点编号，必须同时提供 goalId'),
-            'steps': AssistantTools._stringArray('可选行动步骤'),
-            'notes': AssistantTools._string('可选方案备注'),
-            'description': AssistantTools._string('可选任务说明'),
-            'location': AssistantTools._string('可选地点；空串清空，例如“二教 A203”'),
-            'why': AssistantTools._string('可选安排原因'),
-          },
-          required: ['title', 'scheduledDate', 'plannedMinutes'],
-        ),
-        _createMission,
-      ),
-      AssistantTools._tool(
-        'rescheduleMission',
-        '修改尚未开始任务的日期、时长或固定开始时间。使用确认前的任务快照检查冲突。',
-        AssistantTools._schema(
-          {
-            'missionId': AssistantTools._string('任务稳定编号'),
-            'scheduledDate': AssistantTools._string('新计划日期 YYYY-MM-DD'),
-            'plannedMinutes': AssistantTools._integer(
-              '新计划分钟数，1–$maxPlannedDurationMinutes；省略保持不变',
-              maximum: maxPlannedDurationMinutes,
-            ),
-            'timePolicy': AssistantTools._enum('FIXED 或 FLEXIBLE', [
-              'FIXED',
-              'FLEXIBLE',
-            ]),
-            'fixedStartLocal': AssistantTools._string('FIXED 时的开始时间 HH:mm'),
-          },
-          required: ['missionId', 'scheduledDate'],
-        ),
-        _rescheduleMission,
-      ),
-      AssistantTools._tool(
-        'updateMission',
-        '修改尚未开始任务的名称、具体目标、步骤、备注、说明或安排。未提供字段保持原值。',
-        AssistantTools._schema(
-          {
-            'missionId': AssistantTools._string('任务编号'),
-            'title': AssistantTools._string('新名称'),
-            'objective': AssistantTools._string('新具体目标'),
-            'steps': AssistantTools._stringArray('完整新步骤列表；空数组清空'),
-            'notes': AssistantTools._string('新备注；空串清空'),
-            'description': AssistantTools._string('新说明；空串清空'),
-            'why': AssistantTools._string('新原因；空串清空'),
-            'location': AssistantTools._string('新地点；空串清空，省略保持原值'),
-            'scheduledDate': AssistantTools._string('新日期 YYYY-MM-DD'),
-            'plannedMinutes': AssistantTools._integer(
-              '计划分钟，1–$maxPlannedDurationMinutes',
-              maximum: maxPlannedDurationMinutes,
-            ),
-            'timePolicy': AssistantTools._enum('时间方式', ['FIXED', 'FLEXIBLE']),
-            'fixedStartLocal': AssistantTools._string('HH:mm'),
-          },
-          required: ['missionId'],
-        ),
-        (input, context) =>
-            _rescheduleMission(input, context, operation: 'updateMission'),
-      ),
-      AssistantTools._tool(
-        'executeMission',
-        '提交 START/PAUSE/RESUME/EXTEND/END。END 的报告结果必须来自用户明确陈述，basis 逐字引用该陈述原话并随事件保存。',
-        AssistantTools._schema(
-          {
-            'missionId': AssistantTools._string('任务稳定编号'),
-            'type': AssistantTools._enum('执行动作', [
+            'type': AssistantTools._enum('execution 动作', [
               'START',
               'PAUSE',
               'RESUME',
@@ -354,79 +552,148 @@ extension _AssistantToolCatalog on AssistantTools {
               'END',
             ]),
             'minutes': AssistantTools._integer(
-              'EXTEND 增加的分钟数，1–$maxPlannedDurationMinutes',
+              'EXTEND 分钟数，1–$maxPlannedDurationMinutes',
               maximum: maxPlannedDurationMinutes,
             ),
-            'reason': AssistantTools._string('PAUSE 的可选原因'),
+            'reason': AssistantTools._string('PAUSE 可选原因'),
             'report': AssistantTools._enum('END 用户报告', [
               'COMPLETED',
               'NOT_COMPLETED',
             ]),
+            'completed': AssistantTools._boolean('report 完成结果'),
+            'occurrenceDate': AssistantTools._string('实际发生 YYYY-MM-DD'),
+            'actualStart': AssistantTools._string('实际开始 ISO8601 含时区'),
+            'actualEnd': AssistantTools._string('实际结束 ISO8601 含时区'),
+            'statement': AssistantTools._string('history 用户原话片段'),
             'basis': {
-              'type': ['string', 'null'],
-              'description':
-                  'END 必须提供逐字原话；其他动作必须为 null。END 引用当前用户消息中明确说明完成结果的连续原文，保留换行标点，不改写',
+              'type': ['string', 'object', 'null'],
+              'description': 'END/report/time 为用户原话；plan 为规划依据对象',
             },
-            'submitOptionalEvidence': AssistantTools._boolean(
-              '可选材料任务 END 时是否稍后提交',
-            ),
+            'intent': ?scheduleProps['intent'],
+            'executionBasis': ?scheduleProps['executionBasis'],
+            'items': ?scheduleProps['items'],
+            'submitOptionalEvidence': AssistantTools._boolean('可选材料稍后提交'),
             'userReasonCategory': AssistantTools._string('未完成原因分类'),
             'userReasonText': AssistantTools._string('未完成原因说明'),
+            'offset': AssistantTools._offsetSchema,
           },
-          required: ['missionId', 'type', 'basis'],
+          required: ['method'],
         ),
-        _executeMission,
-      ),
-      AssistantTools._tool(
-        'cancelMission',
-        '取消尚未开始的任务；保留原排期与方案，不伪造 END。',
-        AssistantTools._schema(
-          {'missionId': AssistantTools._string('任务稳定编号')},
-          required: ['missionId'],
-        ),
-        _cancelMission,
-      ),
-      AssistantTools._tool(
-        'createGoal',
-        '创建一个正在推进的目标。',
-        AssistantTools._schema(
-          {
-            'title': AssistantTools._string('目标名称'),
-            'description': AssistantTools._string('可选说明'),
-            'why': AssistantTools._string('可选原因'),
-            'desireLevel': {'type': 'integer', 'minimum': 1, 'maximum': 5},
-          },
-          required: ['title'],
-        ),
-        (input, context) => _createGoal('createGoal', input, context),
-      ),
-      AssistantTools._tool(
-        'createGoalNode',
-        '在有效目标下创建一个大纲节点。',
-        AssistantTools._schema(
-          {
-            'goalId': AssistantTools._string('目标编号'),
-            'title': AssistantTools._string('节点名称'),
-            'parentNodeId': AssistantTools._string('可选父节点编号'),
-            'description': AssistantTools._string('可选节点说明'),
-          },
-          required: ['goalId', 'title'],
-        ),
-        (input, context) => _createGoal('createGoalNode', input, context),
+        (raw, context) async {
+          final resolved = resolveToolCall('mission', raw);
+          final input = resolved.input;
+          switch (resolved.legacyName) {
+            case 'getSchedule':
+              return _scheduleQuery(input, context);
+            case 'getMission':
+              return _missionQuery(input, context);
+            case 'getMissionContent':
+              return _missionContent(input, context);
+            case 'getMissionRecords':
+              return _readResult(
+                await _unifiedReader.records(
+                  input['missionId'] as String,
+                  input['section'] as String,
+                  offset: input['offset'] as int? ?? 0,
+                ),
+              );
+            case 'getMaterial':
+              return _readResult(
+                await _unifiedReader.evidenceContent(
+                  input['evidenceId'] as String,
+                  offset: input['offset'] as int? ?? 0,
+                ),
+              );
+            case 'getOperation':
+              final handler = missionExtras['getOperation'];
+              if (handler == null) {
+                throw const ToolRejected('unavailable', '当前入口不支持查询操作回执');
+              }
+              return await handler(input, context);
+            case 'planMissions':
+              return _applyPlan(input, context);
+            case 'createMission':
+              return _createMission(input, context);
+            case 'retryMission':
+              return _createMission(input, context, retry: true);
+            case 'rescheduleMission':
+              return _rescheduleMission(input, context);
+            case 'updateMission':
+              return _rescheduleMission(
+                input,
+                context,
+                operation: 'updateMission',
+              );
+            case 'executeMission':
+              return _executeMission(input, context);
+            case 'cancelMission':
+              return _cancelMission(input, context);
+            case 'completeHistory':
+              return _completeHistory(input, context);
+            case 'manageMissions':
+              final prepared = _resolveCall(context.callId);
+              final proposal =
+                  prepared.snapshot['maintenance']
+                      as MissionMaintenanceProposal;
+              try {
+                return AssistantTools._success(
+                  maintenanceOperationPage(
+                    await _missions.applyMaintenance(
+                      proposal,
+                      operationId: context.idempotencyKey,
+                    ),
+                    0,
+                  ),
+                );
+              } on MissionEditConflict catch (error) {
+                throw ToolRejected('conflict', error.message);
+              } on ArgumentError catch (error) {
+                throw ToolRejected(
+                  'invalid_input',
+                  error.message?.toString() ?? '无效操作',
+                );
+              }
+            case 'reportExecution':
+            case 'correctExecutionTime':
+            case 'startMakeup':
+              final handler = missionExtras[resolved.legacyName];
+              if (handler == null) {
+                throw const ToolRejected('unavailable', '当前入口不支持该执行记录操作');
+              }
+              return await handler(input, context);
+            default:
+              throw ToolRejected(
+                'invalid_input',
+                '不支持的 mission 操作：${resolved.legacyName}',
+              );
+          }
+        },
+        readOnlyWhen: (input) => input['method'] == 'get',
       ),
     ];
-    // 扩展工具不得覆盖正式工具；重复名称由 AgentLoop 明确拒绝。
     catalog.addAll(extraTools);
     return [
       for (final tool in catalog)
         AgentTool(
           definition: tool.definition,
           readOnly: tool.readOnly,
+          readOnlyWhen: tool.readOnlyWhen,
           execute: (input, context) async {
-            final output = await tool.execute(input, context);
+            final ToolOutput output;
+            try {
+              output = await tool.execute(input, context);
+            } on FormatException catch (error) {
+              if (tool.definition.name != 'library') {
+                rethrow;
+              }
+              throw ToolRejected('invalid_file', error.message);
+            }
             return _resultFormatter.format(
               output,
-              includeTimeContext: tool.definition.name == 'getSchedule',
+              includeTimeContext:
+                  tool.definition.name == 'mission' &&
+                  input['method'] == 'get' &&
+                  input['scope'] == 'schedule',
             );
           },
         ),

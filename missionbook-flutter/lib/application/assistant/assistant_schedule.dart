@@ -53,7 +53,7 @@ class AssistantScheduleService {
         'additionalProperties': false,
         'required': ['goalId', 'reviewMissionIds', 'analysisVersions'],
         'description':
-            '目标规划入口必填：先调用 getPlanningReview 读取事实后填写；普通助手不需要。goalId 为本规划目标；reviewMissionIds 为本次参考的已结束任务；analysisVersions 为 missionId 到最新评价 source_version 的映射。',
+            '目标规划入口必填：先调用 goal(method="get", scope="review") 读取事实后填写；普通助手不需要。goalId 为本规划目标；reviewMissionIds 为本次参考的已结束任务；analysisVersions 为 missionId 到最新评价 source_version 的映射。',
         'properties': {
           'goalId': {'type': 'string'},
           'reviewMissionIds': {
@@ -127,11 +127,15 @@ class AssistantScheduleService {
               'type': 'string',
               'maxLength': 200,
               'description':
-                  '仅 CREATE 可用的可选地点，例如二教 A203；省略无地点。RESCHEDULE 保留原地点，修改地点请用 updateMission。',
+                  '仅 CREATE 可用的可选地点，例如二教 A203；省略无地点。RESCHEDULE 保留原地点，修改地点请用 mission(method="update")。',
             },
             'why': {'type': 'string'},
             'goalId': {'type': 'string'},
-            'goalNodeId': {'type': 'string'},
+            'goalNodeId': {
+              'type': 'string',
+              'description':
+                  '用 goal(method="post", scope="outline") 返回的 goalNodeId 或 goal(method="get") 查到的节点真实编号，不填大纲 key、名称或路径',
+            },
           },
         },
       },
@@ -158,11 +162,12 @@ class AssistantScheduleService {
     } else if (basis != null) {
       return 'PLAN 只提出计划，不填写执行授权依据';
     }
-    // 目标规划入口必填 basis；普通助手入口保持原行为。
+    // 复盘/滚动规划入口必填 basis；首次新建目标（initial）尚无历史任务评价，允许省略。
     final planningBasis = input['basis'];
-    if (scope != null) {
+    if (scope != null &&
+        (scope.mode != AssistantPlanningMode.initial || planningBasis != null)) {
       if (planningBasis is! Map) {
-        return '目标规划需要先 fill basis：goalId、reviewMissionIds 和 analysisVersions；请先调用 getPlanningReview';
+        return '目标规划需要先填写 basis：goalId、reviewMissionIds 和 analysisVersions；请先调用 goal(method="get", scope="review")';
       }
       final goalId = planningBasis['goalId'];
       if (goalId != scope.goalId) {
@@ -171,7 +176,7 @@ class AssistantScheduleService {
       final reviewIds = planningBasis['reviewMissionIds'];
       final versions = planningBasis['analysisVersions'];
       if (reviewIds is! List || versions is! Map) {
-        return '规划依据格式无效，请重新调用 getPlanningReview';
+        return '规划依据格式无效，请重新调用 goal(method="get", scope="review")';
       }
       if (reviewIds.length > 50) return '规划最多引用 50 项任务';
       final seen = <String>{};

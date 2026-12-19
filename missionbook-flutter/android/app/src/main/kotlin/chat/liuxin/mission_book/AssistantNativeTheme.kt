@@ -4,6 +4,8 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.TypedValue
@@ -109,6 +111,50 @@ internal object AssistantNativeTheme {
         surface(context, color, radiusDp),
         null,
     )
+
+    fun iconSurface(context: Context, fill: Int, diameter: Int = 30) = InsetDrawable(
+        clickableSurface(context, fill, radiusXxl),
+        dp(context, (minTouchDp - diameter) / 2),
+    )
+
+    fun inputSurface(context: Context) = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), surface(context, surfaceMuted, 18f, primary, 1f))
+        addState(intArrayOf(), surface(context, surfaceMuted, 18f))
+    }
+
+    /** 统一卡片式输入容器：与 Flutter ChatComposerSurface 一致的浅底大圆角细描边外观。 */
+    fun composerCardSurface(context: Context) = surface(
+        context,
+        pageBackground,
+        radiusXxl,
+        hairline,
+        1f,
+    )
+
+    fun styleAction(view: TextView, action: String, enabled: Boolean = true) {
+        val positive = action == "approve" || action == "answer"
+        val negative = action == "reject" || action == "dismiss"
+        val fill = when {
+            !enabled -> disabled
+            positive -> primarySoft
+            negative -> errorSoft
+            else -> surfaceMuted
+        }
+        val foreground = when {
+            !enabled -> onDisabled
+            positive -> primary
+            negative -> error
+            else -> textPrimary
+        }
+        text(view, textMetadata, foreground, bold = positive)
+        view.gravity = android.view.Gravity.CENTER
+        view.minHeight = dp(view.context, minTouchDp)
+        view.isEnabled = enabled
+        val x = dp(view.context, spaceSm)
+        val y = dp(view.context, spaceXs)
+        view.setPadding(x, y, x, y)
+        view.background = InsetDrawable(clickableSurface(view.context, fill, radiusMd), 0, y, 0, y)
+    }
 
     /** 统一设置 TextView 的字号与颜色，避免各面板各自换算。 */
     fun text(

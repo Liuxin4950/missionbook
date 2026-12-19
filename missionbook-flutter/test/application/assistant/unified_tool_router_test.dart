@@ -1,0 +1,402 @@
+import 'dart:convert';
+
+import 'package:agent_core/agent_core.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mission_book/application/assistant/assistant_controller.dart';
+import 'package:mission_book/application/assistant/assistant_settings.dart';
+import 'package:mission_book/application/assistant/assistant_tool_factory.dart';
+import 'package:mission_book/application/assistant/assistant_tool_router.dart';
+import 'package:mission_book/application/assistant/planning_skills.dart';
+import 'package:mission_book/application/missions/mission_service.dart';
+import 'package:mission_book/application/records/record_service.dart';
+import 'package:mission_book/application/usage/app_usage_service.dart';
+import 'package:mission_book/application/web/web_service.dart';
+import 'package:mission_book/data/analysis/drift_analysis_store.dart';
+import 'package:mission_book/data/assistant/drift_unified_reader.dart';
+import 'package:mission_book/data/local/app_database.dart';
+import 'package:mission_book/data/repositories/drift_goal_repository.dart';
+import 'package:mission_book/data/repositories/drift_memory_repository.dart';
+import 'package:mission_book/data/repositories/drift_mission_repository.dart';
+import 'package:mission_book/data/repositories/drift_record_repository.dart';
+import 'package:mission_book/domain/entities/goal_entities.dart';
+import 'package:mission_book/presentation/assistant/operations/assistant_operation_card.dart';
+
+import '../../support/service_fixtures.dart';
+
+void main() {
+  test('全能力启用下工具总数收敛为 9 个且按参数动态区分读写', () async {
+    final db = AppDatabase(executor: NativeDatabase.memory());
+    addTearDown(db.close);
+    final missions = MissionService(DriftMissionRepository(db));
+    final goals = goalServiceForTest(DriftGoalRepository(db));
+    final records = RecordService(DriftRecordRepository(db), missions);
+    final memory = DriftMemoryRepository(db);
+    final analysis = DriftAnalysisStore(db);
+    final web = _FakeWebService();
+    final usage = _FakeUsageService();
+    addTearDown(missions.dispose);
+    addTearDown(goals.dispose);
+
+    final factory = AssistantToolFactory(
+      unifiedReader: DriftUnifiedReader(db),
+      missions: missions,
+      goals: goals,
+      records: records,
+      memory: memory,
+      analysis: analysis,
+      web: web,
+      usage: usage,
+    );
+    final bound = factory.bind(
+      library: _FakeLibrary(),
+      planningVision: (_, _, _) async => 'ok',
+      planningDelegate: (_, _, _, _, _, _) async => {'ok': true},
+      persona: () => const AssistantPersona(),
+      readPersonaHistory: () async => const [],
+      savePersona: (_, {source = 'settings'}) async {},
+      resolveCall: (_) => throw StateError('unused'),
+      userStatement: () => '',
+      userMessageId: () => null,
+      analyze: (_, {imageKey, mime, json = false}) async => '',
+    );
+    final skills = planningSkills(hasContextTools: true, personal: () => '# 技能');
+    final allTools = [...bound.tools, ...skills.tools];
+    final names = allTools.map((t) => t.definition.name).toSet();
+
+    expect(allTools, hasLength(9));
+    expect(names, equals(unifiedToolNames));
+
+    final schemaBytes = utf8.encode(
+      jsonEncode([
+        for (final t in allTools)
+          {
+            'name': t.definition.name,
+            'description': t.definition.description,
+            'inputSchema': t.definition.inputSchema,
+          },
+      ]),
+    ).length;
+    expect(schemaBytes, lessThan(25000));
+
+    // 动态只读与写入判定
+    expect(bound.isWriteTool('goal', {'method': 'get'}), isFalse);
+    expect(bound.isWriteTool('goal', {'method': 'post', 'title': 'x'}), isTrue);
+    expect(bound.isWriteTool('goal', {'method': 'delete', 'goalId': 'g1'}), isTrue);
+    expect(bound.isWriteTool('mission', {'method': 'get', 'scope': 'schedule'}), isFalse);
+    expect(bound.isWriteTool('mission', {'method': 'post', 'scope': 'plan', 'items': []}), isTrue);
+    expect(bound.isWriteTool('record', {'method': 'get'}), isFalse);
+    expect(bound.isWriteTool('record', {'method': 'delete', 'recordId': 'r1'}), isTrue);
+    expect(bound.isWriteTool('memory', {'method': 'get'}), isFalse);
+    expect(bound.isWriteTool('memory', {'method': 'post', 'layer': 'semantic', 'content': 'a', 'basis': 'a'}), isTrue);
+    expect(bound.isWriteTool('library', {'method': 'get', 'scope': 'list'}), isFalse);
+    expect(bound.isWriteTool('library', {'method': 'post', 'scope': 'processPage', 'fileId': 'f1', 'page': 1}), isFalse);
+    expect(bound.isWriteTool('library', {'method': 'post', 'scope': 'inspectPage', 'fileId': 'f1', 'page': 1, 'question': 'q', 'executionBasis': 'b'}), isTrue);
+    expect(bound.isWriteTool('library', {'method': 'post', 'scope': 'delegate', 'fileId': 'f1', 'offset': 0, 'request': 'r', 'executionBasis': 'b'}), isTrue);
+    expect(bound.isWriteTool('library', {'method': 'delete', 'fileId': 'f1', 'name': 'a.pdf'}), isTrue);
+    expect(bound.isWriteTool('persona', {'method': 'get'}), isFalse);
+    expect(bound.isWriteTool('persona', {'method': 'update', 'name': '新名'}), isTrue);
+    expect(bound.isWriteTool('web', {'method': 'get', 'query': 'q'}), isFalse);
+    expect(bound.isWriteTool('usage', {'method': 'get'}), isFalse);
+  });
+
+  test('统一资源工具在三档权限下保持与规范动作一致的授权边界', () {
+    AssistantPermissionDecision decide(
+      String tool,
+      Map<String, Object?> input, {
+      required AssistantPermissionMode mode,
+      required bool isWrite,
+      String userText = '',
+    }) => decideAssistantToolPermission(
+      toolName: tool,
+      isWrite: isWrite,
+      input: input,
+      permissionMode: mode,
+      planningStrategy: AssistantPlanningStrategy.collaborate,
+      planningAuthorization: null,
+      entryPoint: AssistantToolEntryPoint.chat,
+      userMessageText: userText,
+    );
+
+    // standard 询问档：读也确认
+    expect(
+      decide('goal', {'method': 'get'}, mode: AssistantPermissionMode.standard, isWrite: false).outcome,
+      AssistantPermissionOutcome.confirm,
+    );
+    // relaxed 自动档：读放行、写确认
+    expect(
+      decide('goal', {'method': 'get'}, mode: AssistantPermissionMode.relaxed, isWrite: false).outcome,
+      AssistantPermissionOutcome.allow,
+    );
+    expect(
+      decide('goal', {'method': 'post', 'title': 'A'}, mode: AssistantPermissionMode.relaxed, isWrite: true).outcome,
+      AssistantPermissionOutcome.confirm,
+    );
+    // full 完全档：常规写直接放行
+    expect(
+      decide('record', {'method': 'delete', 'recordId': 'r1'}, mode: AssistantPermissionMode.full, isWrite: true).outcome,
+      AssistantPermissionOutcome.allow,
+    );
+    // library(post, create) 为写操作，遵循三档权限；library(get, list, query) 为只读
+    final listCall = resolveToolCall('library', {
+      'method': 'get',
+      'scope': 'list',
+      'query': '数学',
+    });
+    expect(listCall.legacyName, 'listPlanningFiles');
+    expect(listCall.readOnly, isTrue);
+    expect(listCall.input['query'], '数学');
+    final createCall = resolveToolCall('library', {
+      'method': 'post',
+      'scope': 'create',
+      'name': 'note.md',
+      'content': '# 整理',
+    });
+    expect(createCall.legacyName, 'createPlanningFile');
+    expect(createCall.readOnly, isFalse);
+    expect(
+      decide(
+        'library',
+        {'method': 'post', 'scope': 'create', 'name': 'note.md', 'content': 'a'},
+        mode: AssistantPermissionMode.relaxed,
+        isWrite: true,
+      ).outcome,
+      AssistantPermissionOutcome.confirm,
+    );
+    expect(
+      decide(
+        'library',
+        {'method': 'post', 'scope': 'create', 'name': 'note.md', 'content': 'a'},
+        mode: AssistantPermissionMode.full,
+        isWrite: true,
+      ).outcome,
+      AssistantPermissionOutcome.allow,
+    );
+    // 计划提案：PLAN 始终需确认，EXECUTE 校验原话
+    expect(
+      decide(
+        'mission',
+        {'method': 'post', 'scope': 'plan', 'intent': 'PLAN', 'items': []},
+        mode: AssistantPermissionMode.full,
+        isWrite: true,
+      ).outcome,
+      AssistantPermissionOutcome.confirm,
+    );
+    expect(
+      decide(
+        'mission',
+        {'method': 'post', 'scope': 'plan', 'intent': 'EXECUTE', 'executionBasis': '帮我直接保存', 'items': []},
+        mode: AssistantPermissionMode.full,
+        isWrite: true,
+        userText: '请你帮我直接保存这份安排',
+      ).outcome,
+      AssistantPermissionOutcome.allow,
+    );
+    // 外发资料页：无逐字同意原话直接拒绝
+    expect(
+      decide(
+        'library',
+        {'method': 'post', 'scope': 'inspectPage', 'fileId': 'f1', 'page': 1, 'question': '看图', 'executionBasis': '不存在'},
+        mode: AssistantPermissionMode.full,
+        isWrite: true,
+        userText: '看看本机文字',
+      ).outcome,
+      AssistantPermissionOutcome.reject,
+    );
+  });
+
+  test('统一工具与历史旧工具名在 UI 标签、可编辑字段和路由中均兼容', () {
+    expect(assistantToolLabel('goal', {'method': 'post', 'scope': 'outline', 'title': 'T', 'nodes': []}), '创建目标与分层大纲');
+    expect(assistantToolLabel('createGoalOutline'), '创建目标与分层大纲');
+    expect(assistantToolLabel('mission', {'method': 'post', 'scope': 'plan', 'items': []}), '批量安排任务');
+    expect(assistantToolLabel('planMissions'), '批量安排任务');
+    expect(assistantToolLabel('library', {'method': 'post', 'scope': 'processPage', 'fileId': 'f1', 'page': 1}), '解析或识别资料页面');
+    expect(assistantToolLabel('persona', {'method': 'update', 'revisionId': 'r1'}), '回滚助手设定');
+
+    final unifiedRecord = AssistantOperation(
+      callId: 'c1',
+      toolName: 'record',
+      input: {'method': 'update', 'recordId': 'r1', 'content': '正文'},
+      isWrite: true,
+    );
+    final legacyRecord = AssistantOperation(
+      callId: 'c2',
+      toolName: 'updateRecord',
+      input: {'recordId': 'r1', 'content': '正文'},
+      isWrite: true,
+    );
+    expect(assistantEditableKeys(unifiedRecord), {'content'});
+    expect(assistantEditableKeys(legacyRecord), {'content'});
+
+    // 历史旧名直接透传
+    final passthrough = resolveToolCall('planMissions', {'items': []});
+    expect(passthrough.legacyName, 'planMissions');
+    expect(passthrough.readOnly, isFalse);
+
+    // 缺失必填参数明确抛出 invalid_input
+    expect(
+      () => resolveToolCall('goal', {'method': 'update'}),
+      throwsA(isA<Object>()),
+    );
+  });
+
+  test('修复 library limit/delete scope、goal outline goalId 校验与 mission 单任务 mode', () {
+    final listWithLimit = resolveToolCall('library', {
+      'method': 'get',
+      'scope': 'list',
+      'limit': 10,
+    });
+    expect(listWithLimit.legacyName, 'listPlanningFiles');
+    expect(listWithLimit.input['limit'], 10);
+
+    final deleteWithScope = resolveToolCall('library', {
+      'method': 'delete',
+      'scope': 'delete',
+      'fileId': 'f1',
+      'name': 'note.md',
+    });
+    expect(deleteWithScope.legacyName, 'deletePlanningFile');
+    expect(deleteWithScope.readOnly, isFalse);
+
+    final deleteWithFileScope = resolveToolCall('library', {
+      'method': 'delete',
+      'scope': 'file',
+      'fileId': 'f1',
+      'name': 'note.md',
+    });
+    expect(deleteWithFileScope.legacyName, 'deletePlanningFile');
+
+    expect(
+      () => resolveToolCall('library', {
+        'method': 'delete',
+        'scope': 'unknown',
+        'fileId': 'f1',
+        'name': 'note.md',
+      }),
+      throwsA(isA<ToolRejected>().having((e) => e.code, 'code', 'invalid_input')),
+    );
+
+    final outlineAppend = resolveToolCall('goal', {
+      'method': 'post',
+      'scope': 'outline',
+      'goalId': 'g1',
+      'parentNodeId': 'p1',
+      'nodes': [
+        {'key': 'n1', 'title': '节点一'},
+      ],
+    });
+    expect(outlineAppend.legacyName, 'createGoalOutline');
+    expect(outlineAppend.input['goalId'], 'g1');
+    expect(outlineAppend.input['parentNodeId'], 'p1');
+    expect(outlineAppend.input.containsKey('title'), isFalse);
+
+    final singleDelete = resolveToolCall('mission', {
+      'method': 'delete',
+      'missionId': 'm1',
+      'mode': 'delete',
+    });
+    expect(singleDelete.legacyName, 'manageMissions');
+    expect(singleDelete.input['action'], 'delete');
+    expect(singleDelete.input['missionIds'], ['m1']);
+
+    final singleReset = resolveToolCall('mission', {
+      'method': 'delete',
+      'missionId': 'm2',
+      'mode': 'reset',
+    });
+    expect(singleReset.legacyName, 'manageMissions');
+    expect(singleReset.input['action'], 'reset');
+    expect(singleReset.input['missionIds'], ['m2']);
+  });
+
+  test('goal(post, scope=outline) 传 goalId 端到端追加到已有目标且幂等', () async {
+    final db = AppDatabase(executor: NativeDatabase.memory());
+    addTearDown(db.close);
+    final missions = MissionService(DriftMissionRepository(db));
+    final goalRepo = DriftGoalRepository(db);
+    final goals = goalServiceForTest(goalRepo);
+    final records = RecordService(DriftRecordRepository(db), missions);
+    final memory = DriftMemoryRepository(db);
+    final analysis = DriftAnalysisStore(db);
+    addTearDown(missions.dispose);
+    addTearDown(goals.dispose);
+
+    final created = goals.prepareCreation(title: '已有目标');
+    await goals.create(created);
+    final firstNode = goals.prepareNodeCreation(
+      goalId: created.id,
+      title: '既有阶段',
+    );
+    await goals.createNode(firstNode);
+
+    final factory = AssistantToolFactory(
+      unifiedReader: DriftUnifiedReader(db),
+      missions: missions,
+      goals: goals,
+      records: records,
+      memory: memory,
+      analysis: analysis,
+      web: _FakeWebService(),
+      usage: _FakeUsageService(),
+    );
+    final bound = factory.bind(
+      library: _FakeLibrary(),
+      persona: () => const AssistantPersona(),
+      readPersonaHistory: () async => const [],
+      savePersona: (_, {source = 'settings'}) async {},
+      resolveCall: (_) => throw StateError('fallback to raw'),
+      userStatement: () => '帮我把大纲追加到已有目标',
+      userMessageId: () => 'u1',
+      analyze: (_, {imageKey, mime, json = false}) async => '',
+    );
+    final goalTool = bound.tools.singleWhere((t) => t.definition.name == 'goal');
+    final payload = <String, Object?>{
+      'method': 'post',
+      'scope': 'outline',
+      'goalId': created.id,
+      'parentNodeId': firstNode.id,
+      'nodes': [
+        {'key': 'k1', 'title': '子模块 A'},
+        {'key': 'k2', 'parentKey': 'k1', 'title': '子任务 B'},
+      ],
+    };
+    final ctx = ToolContext(
+      callId: 'outline-append-1',
+      sessionId: 's1',
+      cancellation: CancellationToken(),
+    );
+    final output = await goalTool.execute(payload, ctx);
+    final decoded = jsonDecode(output.text) as Map<String, Object?>;
+    expect(decoded['ok'], isTrue);
+    expect(decoded['goalId'], created.id);
+    expect(decoded['appended'], isTrue);
+    expect(decoded['nodeCount'], 2);
+
+    // 幂等重放不重复创建目标或节点
+    await goalTool.execute(payload, ctx);
+
+    final allGoals = await goalRepo.findGoals(filter: GoalFilter.all);
+    expect(allGoals, hasLength(1));
+    final allNodes = await goalRepo.findNodes(created.id);
+    expect(allNodes, hasLength(3));
+    final childA = allNodes.singleWhere((n) => n.title == '子模块 A');
+    final childB = allNodes.singleWhere((n) => n.title == '子任务 B');
+    expect(childA.parentNodeId, firstNode.id);
+    expect(childB.parentNodeId, childA.id);
+  });
+}
+
+class _FakeWebService implements WebService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeUsageService implements AppUsageService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeLibrary implements PlanningLibrary {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

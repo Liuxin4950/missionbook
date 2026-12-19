@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:agent_core/agent_core.dart' as core;
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mission_book/application/assistant/assistant_provider_catalog.dart'
+    as catalog;
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/application/assistant/development_runtime.dart';
+import 'package:mission_book/application/assistant/development_session_features.dart';
 import 'package:mission_book/presentation/assistant/chat/development_web_surface.dart';
 import 'package:mission_book/presentation/assistant/settings/development_mode_settings_page.dart';
 
@@ -209,6 +214,69 @@ void main() {
     expect(store.value.viewMode, DevelopmentViewMode.web);
     // 被覆盖的中间快照会被跳过，只写最终那次状态
     expect(store.saves, 1);
+  });
+
+  test('纯文本模型在开发模式发送前拦截图片，且远端拒绝图片错误可读', () async {
+    final store = _InMemorySettingsStore();
+    final runtime = _FakeRuntime();
+    final carrier = FakeDshCarrier();
+    final controller = DevelopmentModeController(
+      runtime: runtime,
+      settingsStore: store,
+      supported: true,
+      resolveCredential: (_) async => 'test-key',
+      connectClient: (_) => DshClient.connectCarrier(carrier),
+    );
+    addTearDown(controller.dispose);
+
+    final textOnlyCatalog = catalog.ProviderCatalog(
+      providers: [
+        catalog.ProviderConfig(
+          providerId: 'local-text',
+          displayName: 'Local Text',
+          baseAddress: 'http://localhost:11434/v1',
+          protocol: core.ModelProtocol.chatCompletions,
+          credentialRef: catalog.ProviderCatalog.credentialRefFor('local-text'),
+          requiresCredential: false,
+        ),
+      ],
+      models: [
+        catalog.ProviderModel(
+          profileId: 'local-text-m',
+          providerId: 'local-text',
+          modelId: 'qwen3',
+          supportsImages: false,
+        ),
+      ],
+      selection: const catalog.ModelSelection(defaultProfileId: 'local-text-m'),
+    );
+
+    await controller.activate(config: textOnlyCatalog);
+    expect(controller.supportsImages, isFalse);
+
+    await expectLater(
+      controller.send(
+        '看这张图',
+        attachments: [
+          DevelopmentPendingAttachment(
+            name: 'test.png',
+            bytes: Uint8List.fromList([1, 2, 3]),
+            isImage: true,
+          ),
+        ],
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(carrier.calls.map((c) => c.endpoint), isNot(contains('session/prompt')));
+
+    final message = controller.describeError(
+      DshRemoteException(
+        'session/attachment-invalid',
+        'Model "qwen3" does not support image input.',
+        const {'reason': 'MODEL_DOES_NOT_SUPPORT_IMAGES'},
+      ),
+    );
+    expect(message, contains('图片'));
   });
 }
 

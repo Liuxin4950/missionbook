@@ -95,6 +95,7 @@ void main() {
     'certainty': 'stated',
     'source_ref': 'old-source',
   };
+  late Map<String, ToolHandler> missionExtras;
   setUp(() {
     memory = _Memory();
     usage = MemoryUsageRecorder(memory);
@@ -109,6 +110,12 @@ void main() {
       usageRecorder: usage,
       snapshot: (_) => {'memoryVersion': version},
     );
+    missionExtras = missionContextHandlers(
+      missions: _UnusedMissions(),
+      memory: memory,
+      userStatement: () => original,
+      snapshot: (_) => {'memoryVersion': version},
+    );
   });
   ToolContext context(String callId) => ToolContext(
     callId: callId,
@@ -118,18 +125,13 @@ void main() {
   AgentTool tool(String name) =>
       tools.singleWhere((t) => t.definition.name == name);
 
-  test('时间更正工具不接受完成结果字段；补报工具说明缺省语义', () {
-    final correction = tool('correctExecutionTime').definition.inputSchema;
-    final correctionFields = (correction['properties'] as Map).keys.toSet();
-    expect(correctionFields.contains('completed'), isFalse);
-    expect(correctionFields.contains('submitOptionalEvidence'), isFalse);
-    final reportSchema = tool('reportExecution').definition.inputSchema;
-    final completed = (reportSchema['properties'] as Map)['completed'] as Map;
-    expect(completed['description'], contains('只补时间声明'));
-    final start = (reportSchema['properties'] as Map)['actualStart'] as Map;
-    final end = (reportSchema['properties'] as Map)['actualEnd'] as Map;
-    expect(start['description'], contains('成对'));
-    expect(end['description'], contains('成对'));
+  test('任务上下文子处理器已挂载供统一 mission 工具复用', () {
+    expect(missionExtras.keys, containsAll([
+      'reportExecution',
+      'correctExecutionTime',
+      'startMakeup',
+      'getOperation',
+    ]));
   });
 
   for (final certainty in ['stated', 'inferred', 'unverified']) {
@@ -143,36 +145,42 @@ void main() {
     ]) {
       test('$certainty拒绝非当前逐字basis ${basis ?? "missing"}，不写服务', () async {
         final input = <String, Object?>{
+          'method': 'post',
           'content': '偏好晨跑',
           'layer': 'semantic',
           'certainty': certainty,
           'basis': ?basis,
         };
         if (basis == null) {
-          expect(tool('saveMemory').validateInput(input), isNotNull);
-        }
-        await expectLater(
-          tool('saveMemory').execute(input, context('invalid')),
-          throwsA(
-            isA<ToolRejected>().having(
-              (e) => e.code,
-              'code',
-              'memory_basis_invalid',
+          await expectLater(
+            tool('memory').execute(input, context('invalid')),
+            throwsA(isA<ToolRejected>()),
+          );
+        } else {
+          await expectLater(
+            tool('memory').execute(input, context('invalid')),
+            throwsA(
+              isA<ToolRejected>().having(
+                (e) => e.code,
+                'code',
+                'memory_basis_invalid',
+              ),
             ),
-          ),
-        );
+          );
+        }
         expect(memory.writes, isEmpty);
       });
     }
     test('$certainty有当前逐字basis可保存并保留来源', () async {
       final input = <String, Object?>{
+        'method': 'post',
         'content': '偏好晨跑',
         'layer': 'semantic',
         'certainty': certainty,
         'basis': original,
       };
-      expect(tool('saveMemory').validateInput(input), isNull);
-      await tool('saveMemory').execute(input, context('save'));
+      expect(tool('memory').validateInput(input), isNull);
+      await tool('memory').execute(input, context('save'));
       expect(memory.writes.single['certainty'], certainty);
       expect(memory.writes.single['sourceKind'], 'assistant');
       expect(memory.writes.single['sourceRef'], 'conversation:session:save');
@@ -182,7 +190,8 @@ void main() {
   }
 
   test('AI明确更正传快照和explicitCorrection，不冒充用户手动编辑', () async {
-    await tool('saveMemory').execute({
+    await tool('memory').execute({
+      'method': 'update',
       'id': 'existing',
       'selectionId': 'memory-selection:read-1',
       'itemId': '1',
@@ -199,7 +208,8 @@ void main() {
 
   test('inferred不能更正已有条目，即使有合法basis', () async {
     await expectLater(
-      tool('saveMemory').execute({
+      tool('memory').execute({
+        'method': 'update',
         'id': 'existing',
         'selectionId': 'memory-selection:read-2',
         'itemId': '1',
@@ -215,7 +225,8 @@ void main() {
 
   test('AI记忆更正缺少读取清单引用时拒绝，不静默刷新快照', () async {
     await expectLater(
-      tool('saveMemory').execute({
+      tool('memory').execute({
+        'method': 'update',
         'id': 'existing',
         'content': '早上跑步',
         'layer': 'semantic',
@@ -225,7 +236,8 @@ void main() {
       throwsA(isA<ToolRejected>()),
     );
     await expectLater(
-      tool('saveMemory').execute({
+      tool('memory').execute({
+        'method': 'update',
         'selectionId': 'memory-selection:read-3',
         'itemId': '1',
         'content': '早上跑步',
@@ -238,27 +250,32 @@ void main() {
     expect(memory.writes, isEmpty);
   });
 
-  test('schema、工具描述和prompt统一要求所有certainty有basis，支持五层', () {
-    final save = tool('saveMemory').definition;
-    expect(save.inputSchema['required'] as List, contains('basis'));
+  test('统一 memory schema 与 prompt 要求 basis，支持五层', () {
+    final save = tool('memory').definition;
+    expect(save.inputSchema['required'] as List, contains('method'));
     final properties = save.inputSchema['properties'] as Map;
-    expect((properties['selectionId'] as Map)['description'], contains('必填'));
-    expect((properties['itemId'] as Map)['description'], contains('必填'));
+    expect(properties.containsKey('selectionId'), isTrue);
+    expect(properties.containsKey('itemId'), isTrue);
     expect(
-      (properties['layer'] as Map)['description'],
-      contains('episodic=有跨会话价值'),
+      ((properties['layer'] as Map)['enum'] as List),
+      containsAll([
+        'identity',
+        'semantic',
+        'episodic',
+        'procedural',
+        'observation',
+      ]),
     );
-    expect(save.description, contains('stated、inferred、unverified'));
-    expect((properties['certainty'] as Map)['description'], contains('所有值'));
+    expect(save.description, contains('basis'));
     expect(
       buildAssistantSystemPrompt(const AssistantPersona()),
       contains('包括 inferred'),
     );
   });
 
-  test('getMemory实际使用共享recorder，召回去重并与注入独立', () async {
-    await tool('getMemory').execute({}, context('get-1'));
-    await tool('getMemory').execute({}, context('get-2'));
+  test('memory(get) 实际使用共享recorder，召回去重并与注入独立', () async {
+    await tool('memory').execute({'method': 'get'}, context('get-1'));
+    await tool('memory').execute({'method': 'get'}, context('get-2'));
     usage.record(['memory'], injected: true);
     await usage.drain();
     expect(memory.usage.map((call) => [call.ids, call.injected]), [

@@ -1,7 +1,7 @@
 part of 'windows_assistant_overlay.dart';
 
 class _WindowsOverlayChat extends StatelessWidget {
-  static const _toolbarVisualSize = 40.0;
+  static const _toolbarVisualSize = 36.0;
 
   const _WindowsOverlayChat({required this.host});
 
@@ -20,7 +20,7 @@ class _WindowsOverlayChat extends StatelessWidget {
     return Material(
       color: context.appColors.card,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
         side: BorderSide(color: context.appColors.hairline),
       ),
       clipBehavior: Clip.antiAlias,
@@ -62,9 +62,8 @@ class _WindowsOverlayChat extends StatelessWidget {
                       Icons.screenshot_monitor_outlined,
                       host._working || showVoice ? null : host._capture,
                     ),
-                    PopupMenuButton<String>(
+                    ChatComposerMenu<String>(
                       tooltip: '会话选项',
-                      popUpAnimationStyle: AppMotion.overlayStyle(context),
                       icon: const Icon(
                         Icons.more_horiz_rounded,
                         size: AppMetrics.iconSm,
@@ -77,15 +76,15 @@ class _WindowsOverlayChat extends StatelessWidget {
                           await host._action('newSession');
                         }
                       },
-                      itemBuilder: (_) => [
-                        PopupMenuItem<String>(
+                      items: [
+                        ChatComposerMenuItem<String>(
                           value: 'new',
                           enabled: ready && !host._busy && !showVoice,
-                          child: const Text('新会话'),
+                          label: '新会话',
                         ),
-                        const PopupMenuItem<String>(
+                        const ChatComposerMenuItem<String>(
                           value: 'main',
-                          child: Text('打开完整会话'),
+                          label: '打开完整会话',
                         ),
                       ],
                     ),
@@ -99,15 +98,21 @@ class _WindowsOverlayChat extends StatelessWidget {
               ),
               const Divider(height: 1),
               _statusBar(context),
-              _pendingStrip(context),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: bounds.maxHeight * .32),
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: _pendingStrip(context),
+                ),
+              ),
               if (host._preview case final preview?)
                 Expanded(child: _preview(preview))
               else ...[
                 Expanded(child: _conversation(context)),
-                if (host._images.isNotEmpty) _imageStrip(),
-                if (showVoice)
-                  _voice(voice)
-                else
+                if (showVoice) ...[
+                  if (host._images.isNotEmpty) _imageStrip(),
+                  _voice(voice),
+                ] else
                   _composer(context, ready: ready, short: short),
               ],
             ],
@@ -210,6 +215,7 @@ class _WindowsOverlayChat extends StatelessWidget {
           for (final request in unrepresented) ...[
             PendingRequestActionCard(
               summary: request,
+              busy: host._working,
               compact: true,
               onOpen: host._working
                   ? () {}
@@ -407,9 +413,14 @@ class _WindowsOverlayChat extends StatelessWidget {
             if (detail.isNotEmpty) Text(detail, style: AppTypography.metadata),
             Wrap(
               alignment: WrapAlignment.end,
+              spacing: AppMetrics.spaceXs,
               children: [
                 if (status == 'waitingConfirmation') ...[
                   TextButton(
+                    style: requestActionStyle(
+                      host.context,
+                      PendingRequestAction.reject,
+                    ),
                     onPressed: host._working
                         ? null
                         : () => host._action('reject', {'operation': id}),
@@ -417,6 +428,10 @@ class _WindowsOverlayChat extends StatelessWidget {
                   ),
                   if (item['confirmable'] == true)
                     TextButton(
+                      style: requestActionStyle(
+                        host.context,
+                        PendingRequestAction.approve,
+                      ),
                       onPressed: host._working
                           ? null
                           : () => host._action('confirm', {
@@ -427,6 +442,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                     )
                   else if (item['reviewRequired'] != true)
                     TextButton(
+                      style: requestActionStyle(host.context),
                       onPressed: host._working
                           ? null
                           : () => host._openPendingRequest(reviewRequestId),
@@ -434,6 +450,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                     ),
                   if (item['reviewRequired'] == true)
                     TextButton(
+                      style: requestActionStyle(host.context),
                       onPressed: host._working
                           ? null
                           : () => host._openPendingRequest(reviewRequestId),
@@ -442,6 +459,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                 ],
                 if (status == 'unknown')
                   TextButton(
+                    style: requestActionStyle(host.context),
                     onPressed: host._working
                         ? null
                         : () => host._action('checkOutcome', {'operation': id}),
@@ -449,6 +467,7 @@ class _WindowsOverlayChat extends StatelessWidget {
                   ),
                 if (mission.isNotEmpty)
                   TextButton(
+                    style: requestActionStyle(host.context),
                     onPressed: () => host._openMain(missionId: mission),
                     child: const Text('查看日程'),
                   ),
@@ -694,76 +713,87 @@ class _WindowsOverlayChat extends StatelessWidget {
         if (host._input.value.composing.isCollapsed) unawaited(send());
       }
 
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(
+      return ChatComposerSurface(
+        outerKey: const Key('windows-overlay-composer'),
+        outerPadding: const EdgeInsets.fromLTRB(
           AppMetrics.spaceSm,
           AppMetrics.spaceXs,
           AppMetrics.spaceSm,
           AppMetrics.spaceSm,
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+        contentPadding: EdgeInsets.fromLTRB(
+          AppMetrics.spaceMd,
+          short ? AppMetrics.spaceXs : AppMetrics.spaceSm,
+          AppMetrics.spaceMd,
+          AppMetrics.spaceXs,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _icon(
-              '语音输入',
-              Icons.mic_none_rounded,
-              ready && !host._busy && !host._working ? host._startVoice : null,
-            ),
-            Expanded(
-              child: CallbackShortcuts(
-                bindings: canSubmit
-                    ? {
-                        const SingleActivator(LogicalKeyboardKey.enter): submit,
-                        const SingleActivator(
-                          LogicalKeyboardKey.enter,
-                          control: true,
-                        ): submit,
-                      }
-                    : const {},
-                child: TextField(
-                  controller: host._input,
-                  focusNode: host._inputFocus,
-                  maxLines: short ? 1 : 3,
-                  minLines: 1,
-                  textInputAction: TextInputAction.newline,
-                  readOnly: !ready || host._working,
-                  inputFormatters: [LengthLimitingTextInputFormatter(16000)],
-                  style: AppTypography.itemTitle.copyWith(
-                    color: context.appColors.textPrimary,
-                  ),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: '问书祺…',
-                    hintStyle: AppTypography.metadata.copyWith(
-                      color: context.appColors.textSecondary,
-                    ),
-                    fillColor: context.appColors.surfaceMuted,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: AppMetrics.spaceMd,
-                      vertical: AppMetrics.spaceSm,
-                    ),
-                    constraints: const BoxConstraints(
-                      minHeight: _toolbarVisualSize,
-                    ),
-                  ),
-                  onChanged: host._edited,
+            if (host._images.isNotEmpty) _imageStrip(),
+            CallbackShortcuts(
+              bindings: canSubmit
+                  ? {
+                      const SingleActivator(LogicalKeyboardKey.enter): submit,
+                      const SingleActivator(
+                        LogicalKeyboardKey.enter,
+                        control: true,
+                      ): submit,
+                    }
+                  : const {},
+              child: TextField(
+                controller: host._input,
+                focusNode: host._inputFocus,
+                maxLines: short ? 1 : 3,
+                minLines: 1,
+                textInputAction: TextInputAction.newline,
+                readOnly: !ready || host._working,
+                inputFormatters: [LengthLimitingTextInputFormatter(16000)],
+                style: AppTypography.itemTitle.copyWith(
+                  color: context.appColors.textPrimary,
                 ),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: '问${_assistantName(host)}…',
+                  hintStyle: AppTypography.metadata.copyWith(
+                    color: context.appColors.textSecondary,
+                  ),
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: AppMetrics.spaceXs,
+                    vertical: short ? AppMetrics.spaceXs : AppMetrics.spaceSm,
+                  ),
+                ),
+                onChanged: host._edited,
               ),
             ),
-            const SizedBox(width: AppMetrics.spaceXs),
-            _circleAction(
-              label: host._running ? '停止生成' : '发送（Enter）',
-              icon: host._running
-                  ? Icons.stop_rounded
-                  : Icons.arrow_upward_rounded,
-              filled: true,
-              action: host._working
-                  ? null
-                  : host._running
-                  ? () => host._action('stop')
-                  : canSubmit
-                  ? send
-                  : null,
+            Row(
+              children: [
+                _icon(
+                  '语音输入',
+                  Icons.mic_none_rounded,
+                  ready && !host._busy && !host._working
+                      ? host._startVoice
+                      : null,
+                ),
+                const Spacer(),
+                ChatSendButton(
+                  buttonKey: const Key('windows-overlay-send'),
+                  surfaceKey: const Key('windows-overlay-send-surface'),
+                  running: host._running,
+                  onPressed: host._working
+                      ? null
+                      : host._running
+                      ? () => host._action('stop')
+                      : canSubmit
+                      ? send
+                      : null,
+                ),
+              ],
             ),
           ],
         ),
@@ -778,45 +808,43 @@ class _WindowsOverlayChat extends StatelessWidget {
     bool filled = false,
   }) {
     final colors = host.context.appColors;
-    return SizedBox.square(
-      dimension: AppMetrics.touchTargetMin,
-      child: Tooltip(
-        message: label,
-        child: Semantics(
-          label: label,
-          button: true,
-          enabled: action != null,
-          child: Material(
-            color: Colors.transparent,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: action,
-              child: Center(
-                child: Container(
+    final background = !filled
+        ? colors.surfaceMuted
+        : action == null
+        ? colors.disabled
+        : colors.primary;
+    return IconButton(
+      tooltip: label,
+      onPressed: action,
+      style:
+          chatComposerToolStyle(
+            host.context,
+            send: true,
+            feedback: filled ? colors.onPrimary : null,
+          ).copyWith(
+            backgroundBuilder: (context, states, child) => Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
                   width: _toolbarVisualSize,
                   height: _toolbarVisualSize,
                   decoration: BoxDecoration(
-                    color: filled
-                        ? (action == null ? colors.disabled : colors.primary)
-                        : colors.surfaceMuted,
+                    color: background,
                     shape: BoxShape.circle,
                   ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    icon,
-                    size: AppMetrics.iconSm,
-                    color: filled
-                        ? (action == null
-                              ? colors.onDisabled
-                              : colors.onPrimary)
-                        : colors.textPrimary,
-                  ),
                 ),
-              ),
+                ?child,
+              ],
             ),
           ),
-        ),
+      icon: Icon(
+        icon,
+        size: AppMetrics.iconMd,
+        color: !filled
+            ? colors.textPrimary
+            : action == null
+            ? colors.onDisabled
+            : colors.onPrimary,
       ),
     );
   }
@@ -824,12 +852,7 @@ class _WindowsOverlayChat extends StatelessWidget {
   Widget _icon(String label, IconData icon, VoidCallback? action) => IconButton(
     tooltip: label,
     onPressed: action,
-    iconSize: AppMetrics.iconSm,
-    constraints: const BoxConstraints.tightFor(
-      width: AppMetrics.touchTargetMin,
-      height: AppMetrics.touchTargetMin,
-    ),
-    padding: EdgeInsets.zero,
+    style: chatComposerToolStyle(host.context),
     icon: Icon(icon),
   );
 }
@@ -881,6 +904,8 @@ List<Map<Object?, Object?>> windowsOverlayPendingPreviewList(
     if (item is Map) Map<Object?, Object?>.of(item),
 ].take(limit).toList();
 
-/// 待处理总数取原始列表长度，与展示条目的截断无关。
+/// 读取待处理总数取原始列表长度，与展示条目的截断无关。
 int windowsOverlayPendingTotal(Object? value) =>
     value is List ? value.length : 0;
+
+String _assistantName(_WindowsOverlayState host) => host._personaName();

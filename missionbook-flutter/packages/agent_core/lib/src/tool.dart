@@ -144,12 +144,18 @@ final class AgentTool {
     required this.definition,
     required this.execute,
     this.readOnly = false,
+    this.readOnlyWhen,
   }) : _schema = JsonSchema.create(definition.inputSchema);
 
   final ToolDefinition definition;
   final ToolHandler execute; // 接入 App 时在这里调用已有 Service。
   final bool readOnly; // 只读工具的执行异常可安全回传；写工具的未知结果仍要核对。
+  final bool Function(Map<String, Object?> input)? readOnlyWhen;
   final JsonSchema _schema;
+
+  /// 按本次调用参数动态判断只读性，未提供 `readOnlyWhen` 时回退静态 `readOnly`。
+  bool isReadOnly(Map<String, Object?> input) =>
+      readOnlyWhen?.call(input) ?? readOnly;
 
   String? validateInput(Map<String, Object?> input) {
     final result = _schema.validate(input);
@@ -175,21 +181,26 @@ final class ToolDecision {
     : allowed = true,
       reason = '',
       code = null,
-      input = null;
+      input = null,
+      confirmedByUser = false;
 
   /// 宿主批准的最终参数；执行前重新校验并先持久化，不改写模型原消息。
-  ToolDecision.allowWithInput(Map<String, Object?> value)
-    : allowed = true,
-      reason = '',
-      code = null,
-      input = freezeJsonObject(value);
+  ToolDecision.allowWithInput(
+    Map<String, Object?> value, {
+    this.confirmedByUser = false,
+  }) : allowed = true,
+       reason = '',
+       code = null,
+       input = freezeJsonObject(value);
 
   /// [code] 保留拒绝原因的分类；省略时按权限不足处理。
   const ToolDecision.deny(this.reason, {this.code})
     : allowed = false,
-      input = null;
+      input = null,
+      confirmedByUser = false;
 
   final bool allowed;
+  final bool confirmedByUser;
   final String reason;
   final String? code;
   final Map<String, Object?>? input;
@@ -252,7 +263,17 @@ String _describeValidationError(
     r'^required prop missing: (\w+) from ',
   ).firstMatch(message);
   if (missing != null) {
-    return '缺少必填参数 ${_memberName(input, path, missing[1]!)}';
+    final fieldName = missing[1]!;
+    final member = _memberName(input, path, fieldName);
+    final parts = path.split('/').where((part) => part.isNotEmpty).toList();
+    final fieldPath = path.isEmpty
+        ? '/$fieldName'
+        : (parts.last == fieldName ? path : '$path/$fieldName');
+    final allowed = _subSchema(schema, fieldPath)?['enum'];
+    if (allowed is List<Object?> && allowed.isNotEmpty) {
+      return '缺少必填参数 $member（可选值：${allowed.join('、')}）';
+    }
+    return '缺少必填参数 $member';
   }
   final additional = RegExp(
     r'^unallowed additional property (\w+)$',

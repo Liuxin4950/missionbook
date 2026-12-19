@@ -8,6 +8,7 @@ import '../../domain/entities/proactive_inbox.dart';
 import '../../domain/rules/interaction_rules.dart';
 import 'assistant_controller.dart';
 import 'assistant_schedule.dart';
+import 'assistant_tool_router.dart';
 import 'pending_request_service.dart';
 
 /// 把会话里未回答的类型化提问投影为待处理请求。
@@ -173,7 +174,13 @@ final class AssistantOperationPendingAdapter implements PendingRequestAdapter {
         if (operation.status != AssistantOperationStatus.waitingConfirmation) {
           continue;
         }
-        final isPlan = operation.toolName == 'planMissions';
+        final isPlan =
+            (tryResolveToolCall(
+                  operation.toolName,
+                  operation.input,
+                )?.legacyName ??
+                operation.toolName) ==
+            'planMissions';
         final itemCount = isPlan
             ? AssistantScheduleService.rows(operation.input).length
             : 0;

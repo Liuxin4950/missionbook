@@ -1,0 +1,1109 @@
+import 'package:agent_core/agent_core.dart';
+
+/// 统一资源工具名（9 个工具覆盖全部既有能力，含 `AgentCore` 注册的 `skill`）。
+const unifiedToolNames = <String>{
+  'goal',
+  'mission',
+  'record',
+  'memory',
+  'library',
+  'persona',
+  'web',
+  'usage',
+  'skill',
+};
+
+/// 含写操作或混合读写能力的统一资源工具名。
+const unifiedWriteResources = <String>{
+  'goal',
+  'mission',
+  'record',
+  'memory',
+  'library',
+  'persona',
+};
+
+/// 历史会话中可能已落盘的旧写工具名，仅用于回放展示、权限兼容与结果核对。
+const legacyWriteTools = <String>{
+  'manageGoal',
+  'manageGoalNode',
+  'updateRecord',
+  'deleteRecord',
+  'updateAssistantPersona',
+  'rollbackAssistantPersona',
+  'createPlanningFile',
+  'deletePlanningFile',
+  'markPlanningFile',
+  'inspectPlanningPage',
+  'delegatePlanningFile',
+  'manageMissions',
+  'completeHistory',
+  'createGoalOutline',
+  'retryMission',
+  'planMissions',
+  'updateGoal',
+  'updateGoalNode',
+  'createMission',
+  'rescheduleMission',
+  'updateMission',
+  'executeMission',
+  'reportExecution',
+  'correctExecutionTime',
+  'cancelMission',
+  'createGoal',
+  'createGoalNode',
+  'saveRecord',
+  'setRecordOwnership',
+  'useRecordAsMaterial',
+  'startMakeup',
+  'saveMemory',
+  'manageMemory',
+  'retryAnalysis',
+};
+
+/// 历史只读工具名集合，供兼容查询与 `isWriteTool` 判断。
+const legacyReadTools = <String>{
+  'getAssistantPersona',
+  'listPlanningFiles',
+  'getPlanningFile',
+  'readPlanningFile',
+  'processPlanningPage',
+  'getGoal',
+  'getPlanningReview',
+  'getMission',
+  'getSchedule',
+  'getMissionContent',
+  'getMissionRecords',
+  'getMaterial',
+  'getRecord',
+  'getMemory',
+  'getOperation',
+  'searchWeb',
+  'fetchWeb',
+  'usage_query',
+  'listSkills',
+  'loadSkill',
+};
+
+/// 解析后的内部标准调用，复用既有准备器、执行器与 UI 卡片分发逻辑。
+final class ResolvedToolCall {
+  const ResolvedToolCall({
+    required this.legacyName,
+    required this.input,
+    required this.readOnly,
+  });
+
+  final String legacyName;
+  final Map<String, Object?> input;
+  final bool readOnly;
+}
+
+/// 统一资源工具按参数动态判定只读性；未知参数保守视为写入。
+bool isUnifiedToolReadOnly(String toolName, Map<String, Object?> input) {
+  final resolved = tryResolveToolCall(toolName, input);
+  if (resolved != null) return resolved.readOnly;
+  if (legacyReadTools.contains(toolName)) return true;
+  if (unifiedWriteResources.contains(toolName)) return false;
+  return false;
+}
+
+/// 非抛出版本，供 UI 展示、权限预检与历史日志兼容使用。
+ResolvedToolCall? tryResolveToolCall(
+  String toolName,
+  Map<String, Object?> rawInput,
+) {
+  try {
+    return resolveToolCall(toolName, rawInput);
+  } on ToolRejected {
+    return null;
+  }
+}
+
+/// 将统一资源工具 `(toolName, method, scope, mode)` 映射到内部规范动作与参数。
+/// 非统一名称（历史会话旧工具名）原样透传以保证向后兼容。
+ResolvedToolCall resolveToolCall(
+  String toolName,
+  Map<String, Object?> rawInput,
+) {
+  switch (toolName) {
+    case 'goal':
+      return _resolveGoal(rawInput);
+    case 'mission':
+      return _resolveMission(rawInput);
+    case 'record':
+      return _resolveRecord(rawInput);
+    case 'memory':
+      return _resolveMemory(rawInput);
+    case 'library':
+      return _resolveLibrary(rawInput);
+    case 'persona':
+      return _resolvePersona(rawInput);
+    case 'web':
+      return _resolveWeb(rawInput);
+    case 'usage':
+      return _resolveUsage(rawInput);
+    case 'skill':
+      final name = rawInput['name'];
+      if (name != null) {
+        return ResolvedToolCall(
+          legacyName: 'loadSkill',
+          input: _pick(rawInput, {'name': name}),
+          readOnly: true,
+        );
+      }
+      return const ResolvedToolCall(
+        legacyName: 'listSkills',
+        input: {},
+        readOnly: true,
+      );
+    default:
+      return ResolvedToolCall(
+        legacyName: toolName,
+        input: Map<String, Object?>.of(rawInput),
+        readOnly: legacyReadTools.contains(toolName),
+      );
+  }
+}
+
+Map<String, Object?> _pick(
+  Map<String, Object?> raw,
+  Map<String, Object?> overrides, {
+  List<String> keys = const [],
+}) {
+  final out = <String, Object?>{};
+  for (final key in keys) {
+    if (raw.containsKey(key) && raw[key] != null) {
+      out[key] = raw[key];
+    }
+  }
+  for (final entry in overrides.entries) {
+    if (entry.value != null) {
+      out[entry.key] = entry.value;
+    }
+  }
+  return out;
+}
+
+void _require(
+  Map<String, Object?> map,
+  List<String> fields,
+  String contextLabel,
+) {
+  final missing = <String>[
+    for (final f in fields)
+      if (!map.containsKey(f) ||
+          map[f] == null ||
+          (map[f] is String && (map[f] as String).trim().isEmpty))
+        f,
+  ];
+  if (missing.isNotEmpty) {
+    throw ToolRejected(
+      'invalid_input',
+      '$contextLabel 缺少必填参数：${missing.join('、')}',
+    );
+  }
+}
+
+String _methodOf(
+  Map<String, Object?> raw, {
+  required Set<String> allowed,
+  required String toolName,
+}) {
+  final method = raw['method'];
+  if (method is! String || !allowed.contains(method)) {
+    throw ToolRejected(
+      'invalid_input',
+      '$toolName 的 method 必须是 ${allowed.join(' / ')}',
+    );
+  }
+  return method;
+}
+
+ResolvedToolCall _resolveGoal(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'post', 'update', 'delete'},
+    toolName: 'goal',
+  );
+  final scope = raw['scope'] as String?;
+  switch (method) {
+    case 'get':
+      if (scope == 'review') {
+        final input = _pick(
+          raw,
+          {'goalId': raw['goalId'] ?? raw['id']},
+          keys: [
+            'nodeId',
+            'windowStartDate',
+            'windowEndDate',
+            'offset',
+            'limit',
+          ],
+        );
+        _require(input, ['goalId'], 'goal(get, review)');
+        return ResolvedToolCall(
+          legacyName: 'getPlanningReview',
+          input: input,
+          readOnly: true,
+        );
+      }
+      if (scope != null && scope != 'goal' && scope != 'node') {
+        throw ToolRejected(
+          'invalid_input',
+          'goal(get) 不支持 scope=$scope，可用 goal / node / review',
+        );
+      }
+      return ResolvedToolCall(
+        legacyName: 'getGoal',
+        input: _pick(
+          raw,
+          {
+            'goal': raw['goal'] ?? raw['goalId'] ?? raw['id'],
+            'node': raw['node'] ?? raw['nodeId'],
+            'mission': raw['mission'] ?? raw['missionId'],
+          },
+          keys: ['offset'],
+        ),
+        readOnly: true,
+      );
+    case 'post':
+      if (scope == 'outline') {
+        final goalId = raw['goalId'] ?? raw['id'];
+        final input = _pick(
+          raw,
+          {'goalId': goalId},
+          keys: [
+            'title',
+            'description',
+            'why',
+            'desireLevel',
+            'nodes',
+            'parentNodeId',
+          ],
+        );
+        _require(
+          input,
+          goalId != null ? ['goalId', 'nodes'] : ['title', 'nodes'],
+          'goal(post, outline)',
+        );
+        return ResolvedToolCall(
+          legacyName: 'createGoalOutline',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope == 'node') {
+        final input = _pick(
+          raw,
+          {'goalId': raw['goalId'] ?? raw['id']},
+          keys: ['title', 'parentNodeId', 'description'],
+        );
+        _require(input, ['goalId', 'title'], 'goal(post, node)');
+        return ResolvedToolCall(
+          legacyName: 'createGoalNode',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope != null && scope != 'goal') {
+        throw ToolRejected(
+          'invalid_input',
+          'goal(post) 不支持 scope=$scope，可用 goal / node / outline',
+        );
+      }
+      final input = _pick(
+        raw,
+        {},
+        keys: ['title', 'description', 'why', 'desireLevel'],
+      );
+      _require(input, ['title'], 'goal(post)');
+      return ResolvedToolCall(
+        legacyName: 'createGoal',
+        input: input,
+        readOnly: false,
+      );
+    case 'update':
+      if (scope == 'node') {
+        final input = _pick(
+          raw,
+          {'nodeId': raw['nodeId'] ?? raw['id']},
+          keys: ['title', 'description'],
+        );
+        _require(input, ['nodeId'], 'goal(update, node)');
+        return ResolvedToolCall(
+          legacyName: 'updateGoalNode',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope != null && scope != 'goal') {
+        throw ToolRejected(
+          'invalid_input',
+          'goal(update) 不支持 scope=$scope，可用 goal / node',
+        );
+      }
+      final input = _pick(
+        raw,
+        {'goalId': raw['goalId'] ?? raw['id']},
+        keys: ['title', 'description', 'why'],
+      );
+      if (raw.containsKey('desireLevel')) {
+        input['desireLevel'] = raw['desireLevel'];
+      }
+      _require(input, ['goalId'], 'goal(update)');
+      return ResolvedToolCall(
+        legacyName: 'updateGoal',
+        input: input,
+        readOnly: false,
+      );
+    case 'delete':
+      if (scope == 'node') {
+        final input = _pick(raw, {
+          'goalId': raw['goalId'],
+          'nodeId': raw['nodeId'] ?? raw['id'],
+          'action': raw['mode'] ?? raw['action'] ?? 'archive',
+        });
+        _require(input, ['goalId', 'nodeId', 'action'], 'goal(delete, node)');
+        return ResolvedToolCall(
+          legacyName: 'manageGoalNode',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope != null && scope != 'goal') {
+        throw ToolRejected(
+          'invalid_input',
+          'goal(delete) 不支持 scope=$scope，可用 goal / node',
+        );
+      }
+      final input = _pick(raw, {
+        'goalId': raw['goalId'] ?? raw['id'],
+        'action': raw['mode'] ?? raw['action'] ?? 'detach',
+      });
+      _require(input, ['goalId', 'action'], 'goal(delete)');
+      return ResolvedToolCall(
+        legacyName: 'manageGoal',
+        input: input,
+        readOnly: false,
+      );
+    default:
+      throw ToolRejected('invalid_input', '不支持的 goal method: $method');
+  }
+}
+
+ResolvedToolCall _resolveMission(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'post', 'update', 'delete'},
+    toolName: 'mission',
+  );
+  final scope = raw['scope'] as String?;
+  switch (method) {
+    case 'get':
+      if (scope == 'schedule') {
+        return ResolvedToolCall(
+          legacyName: 'getSchedule',
+          input: _pick(raw, {}, keys: ['date', 'startAt', 'endAt', 'offset']),
+          readOnly: true,
+        );
+      }
+      if (scope == 'content') {
+        final input = _pick(
+          raw,
+          {'missionId': raw['missionId'] ?? raw['id']},
+          keys: ['field', 'offset'],
+        );
+        _require(input, ['missionId', 'field'], 'mission(get, content)');
+        return ResolvedToolCall(
+          legacyName: 'getMissionContent',
+          input: input,
+          readOnly: true,
+        );
+      }
+      if (scope == 'records') {
+        final input = _pick(
+          raw,
+          {'missionId': raw['missionId'] ?? raw['id']},
+          keys: ['section', 'offset'],
+        );
+        _require(input, ['missionId', 'section'], 'mission(get, records)');
+        return ResolvedToolCall(
+          legacyName: 'getMissionRecords',
+          input: input,
+          readOnly: true,
+        );
+      }
+      if (scope == 'material') {
+        final input = _pick(
+          raw,
+          {'evidenceId': raw['evidenceId'] ?? raw['id']},
+          keys: ['offset'],
+        );
+        _require(input, ['evidenceId'], 'mission(get, material)');
+        return ResolvedToolCall(
+          legacyName: 'getMaterial',
+          input: input,
+          readOnly: true,
+        );
+      }
+      if (scope == 'operation') {
+        final input = _pick(
+          raw,
+          {'operationId': raw['operationId'] ?? raw['id']},
+          keys: ['offset'],
+        );
+        _require(input, [
+          'operationId',
+        ], '查询操作回执（使用批量操作返回的 operationId，查询任务请传 missionId）');
+        return ResolvedToolCall(
+          legacyName: 'getOperation',
+          input: input,
+          readOnly: true,
+        );
+      }
+      if (scope != null && scope != 'mission') {
+        throw ToolRejected('invalid_input', 'mission(get) 不支持 scope=$scope');
+      }
+      return ResolvedToolCall(
+        legacyName: 'getMission',
+        input: _pick(
+          raw,
+          {'mission': raw['mission'] ?? raw['missionId'] ?? raw['id']},
+          keys: [
+            'search',
+            'date',
+            'beforeDate',
+            'phase',
+            'summaryOnly',
+            'goalId',
+            'nodeId',
+            'offset',
+          ],
+        ),
+        readOnly: true,
+      );
+    case 'post':
+      switch (scope) {
+        case 'plan':
+          final input = _pick(
+            raw,
+            {},
+            keys: ['title', 'intent', 'executionBasis', 'basis', 'items'],
+          );
+          _require(input, ['items'], 'mission(post, plan)');
+          return ResolvedToolCall(
+            legacyName: 'planMissions',
+            input: input,
+            readOnly: false,
+          );
+        case 'execution':
+          final input = _pick(
+            raw,
+            {'missionId': raw['missionId'] ?? raw['id']},
+            keys: [
+              'type',
+              'minutes',
+              'reason',
+              'report',
+              'submitOptionalEvidence',
+              'userReasonCategory',
+              'userReasonText',
+            ],
+          );
+          input['basis'] = raw['basis'];
+          _require(input, ['missionId', 'type'], 'mission(post, execution)');
+          return ResolvedToolCall(
+            legacyName: 'executeMission',
+            input: input,
+            readOnly: false,
+          );
+        case 'report':
+          final input = _pick(
+            raw,
+            {'missionId': raw['missionId'] ?? raw['id']},
+            keys: [
+              'occurrenceDate',
+              'actualStart',
+              'actualEnd',
+              'basis',
+              'completed',
+              'submitOptionalEvidence',
+            ],
+          );
+          _require(input, [
+            'missionId',
+            'occurrenceDate',
+            'basis',
+          ], 'mission(post, report)');
+          return ResolvedToolCall(
+            legacyName: 'reportExecution',
+            input: input,
+            readOnly: false,
+          );
+        case 'retry':
+          final input = _pick(
+            raw,
+            {'missionId': raw['missionId'] ?? raw['id']},
+            keys: [
+              'scheduledDate',
+              'plannedMinutes',
+              'title',
+              'objective',
+              'steps',
+              'notes',
+              'location',
+              'fixedStartLocal',
+              'evidenceDeadlineLocal',
+            ],
+          );
+          _require(input, [
+            'missionId',
+            'scheduledDate',
+          ], 'mission(post, retry)');
+          return ResolvedToolCall(
+            legacyName: 'retryMission',
+            input: input,
+            readOnly: false,
+          );
+        case 'history':
+          final input = _pick(
+            raw,
+            {},
+            keys: ['goalId', 'beforeDate', 'afterDate', 'statement'],
+          );
+          _require(input, [
+            'goalId',
+            'beforeDate',
+            'statement',
+          ], 'mission(post, history)');
+          return ResolvedToolCall(
+            legacyName: 'completeHistory',
+            input: input,
+            readOnly: false,
+          );
+        case 'makeup':
+          final input = _pick(
+            raw,
+            {'missionId': raw['missionId'] ?? raw['id']},
+            keys: ['evidenceDeadlineAt'],
+          );
+          _require(input, ['missionId'], 'mission(post, makeup)');
+          return ResolvedToolCall(
+            legacyName: 'startMakeup',
+            input: input,
+            readOnly: false,
+          );
+        case null:
+        case 'mission':
+          final input = _pick(
+            raw,
+            {},
+            keys: [
+              'title',
+              'scheduledDate',
+              'plannedMinutes',
+              'objective',
+              'fixedStartLocal',
+              'goalId',
+              'goalNodeId',
+              'steps',
+              'notes',
+              'description',
+              'location',
+              'why',
+            ],
+          );
+          _require(input, [
+            'title',
+            'scheduledDate',
+            'plannedMinutes',
+          ], 'mission(post)');
+          return ResolvedToolCall(
+            legacyName: 'createMission',
+            input: input,
+            readOnly: false,
+          );
+        default:
+          throw ToolRejected('invalid_input', 'mission(post) 不支持 scope=$scope');
+      }
+    case 'update':
+      if (scope == 'time') {
+        final input = _pick(
+          raw,
+          {'missionId': raw['missionId'] ?? raw['id']},
+          keys: ['occurrenceDate', 'actualStart', 'actualEnd', 'basis'],
+        );
+        _require(input, [
+          'missionId',
+          'occurrenceDate',
+          'basis',
+        ], 'mission(update, time)');
+        return ResolvedToolCall(
+          legacyName: 'correctExecutionTime',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope == 'schedule') {
+        final input = _pick(
+          raw,
+          {'missionId': raw['missionId'] ?? raw['id']},
+          keys: [
+            'scheduledDate',
+            'plannedMinutes',
+            'timePolicy',
+            'fixedStartLocal',
+          ],
+        );
+        _require(input, [
+          'missionId',
+          'scheduledDate',
+        ], 'mission(update, schedule)');
+        return ResolvedToolCall(
+          legacyName: 'rescheduleMission',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope != null && scope != 'mission') {
+        throw ToolRejected('invalid_input', 'mission(update) 不支持 scope=$scope');
+      }
+      final input = _pick(
+        raw,
+        {'missionId': raw['missionId'] ?? raw['id']},
+        keys: [
+          'title',
+          'objective',
+          'steps',
+          'notes',
+          'description',
+          'why',
+          'location',
+          'scheduledDate',
+          'plannedMinutes',
+          'timePolicy',
+          'fixedStartLocal',
+        ],
+      );
+      _require(input, ['missionId'], 'mission(update)');
+      return ResolvedToolCall(
+        legacyName: 'updateMission',
+        input: input,
+        readOnly: false,
+      );
+    case 'delete':
+      final isBatch =
+          scope == 'batch' ||
+          raw['all'] == true ||
+          raw['missionIds'] != null ||
+          raw['beforeDate'] != null ||
+          raw['goalId'] != null ||
+          raw['phase'] != null ||
+          raw['mode'] != null;
+      if (isBatch) {
+        final singleId = raw['missionId'] ?? raw['id'];
+        final hasSingleId = singleId is String && singleId.trim().isNotEmpty;
+        final input = _pick(
+          raw,
+          {
+            'action': raw['mode'] ?? raw['action'] ?? 'cancel',
+            if (raw['missionIds'] == null && hasSingleId)
+              'missionIds': [singleId],
+          },
+          keys: ['all', 'missionIds', 'goalId', 'beforeDate', 'phase'],
+        );
+        _require(input, ['action'], 'mission(delete, batch)');
+        return ResolvedToolCall(
+          legacyName: 'manageMissions',
+          input: input,
+          readOnly: false,
+        );
+      }
+      final input = _pick(raw, {'missionId': raw['missionId'] ?? raw['id']});
+      _require(input, ['missionId'], 'mission(delete)');
+      return ResolvedToolCall(
+        legacyName: 'cancelMission',
+        input: input,
+        readOnly: false,
+      );
+    default:
+      throw ToolRejected('invalid_input', '不支持的 mission method: $method');
+  }
+}
+
+ResolvedToolCall _resolveRecord(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'post', 'update', 'delete'},
+    toolName: 'record',
+  );
+  final scope = raw['scope'] as String?;
+  switch (method) {
+    case 'get':
+      return ResolvedToolCall(
+        legacyName: 'getRecord',
+        input: _pick(
+          raw,
+          {'record': raw['record'] ?? raw['recordId'] ?? raw['id']},
+          keys: [
+            'goalId',
+            'nodeId',
+            'missionId',
+            'date',
+            'content',
+            'contentOffset',
+            'offset',
+            'limit',
+            'imageQuestion',
+          ],
+        ),
+        readOnly: true,
+      );
+    case 'post':
+      if (scope == 'material') {
+        final input = _pick(
+          raw,
+          {'recordId': raw['recordId'] ?? raw['id']},
+          keys: ['missionId'],
+        );
+        _require(input, ['recordId', 'missionId'], 'record(post, material)');
+        return ResolvedToolCall(
+          legacyName: 'useRecordAsMaterial',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope == 'analysis') {
+        final input = _pick(
+          raw,
+          {'scope': raw['targetType'], 'id': raw['targetId'] ?? raw['id']},
+          keys: ['closing', 'basis'],
+        );
+        _require(input, ['scope', 'id'], 'record(post, analysis)');
+        return ResolvedToolCall(
+          legacyName: 'retryAnalysis',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope != null && scope != 'record') {
+        throw ToolRejected('invalid_input', 'record(post) 不支持 scope=$scope');
+      }
+      final input = _pick(
+        raw,
+        {},
+        keys: ['content', 'type', 'goalId', 'nodeId', 'missionId'],
+      );
+      _require(input, ['content'], 'record(post)');
+      return ResolvedToolCall(
+        legacyName: 'saveRecord',
+        input: input,
+        readOnly: false,
+      );
+    case 'update':
+      if (scope == 'ownership') {
+        final input = _pick(
+          raw,
+          {'recordId': raw['recordId'] ?? raw['id']},
+          keys: ['goalId', 'nodeId'],
+        );
+        _require(input, ['recordId'], 'record(update, ownership)');
+        return ResolvedToolCall(
+          legacyName: 'setRecordOwnership',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope != null && scope != 'record') {
+        throw ToolRejected('invalid_input', 'record(update) 不支持 scope=$scope');
+      }
+      final input = _pick(
+        raw,
+        {'recordId': raw['recordId'] ?? raw['id']},
+        keys: ['content'],
+      );
+      _require(input, ['recordId', 'content'], 'record(update)');
+      return ResolvedToolCall(
+        legacyName: 'updateRecord',
+        input: input,
+        readOnly: false,
+      );
+    case 'delete':
+      final input = _pick(raw, {'recordId': raw['recordId'] ?? raw['id']});
+      _require(input, ['recordId'], 'record(delete)');
+      return ResolvedToolCall(
+        legacyName: 'deleteRecord',
+        input: input,
+        readOnly: false,
+      );
+    default:
+      throw ToolRejected('invalid_input', '不支持的 record method: $method');
+  }
+}
+
+ResolvedToolCall _resolveMemory(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'post', 'update', 'delete'},
+    toolName: 'memory',
+  );
+  switch (method) {
+    case 'get':
+      return ResolvedToolCall(
+        legacyName: 'getMemory',
+        input: _pick(
+          raw,
+          {},
+          keys: ['goalId', 'layer', 'search', 'offset', 'limit', 'fullContent'],
+        ),
+        readOnly: true,
+      );
+    case 'post':
+    case 'update':
+      final input = _pick(
+        raw,
+        {},
+        keys: [
+          'id',
+          'selectionId',
+          'itemId',
+          'content',
+          'layer',
+          'certainty',
+          'topic',
+          'aliases',
+          'importance',
+          'goalId',
+          'basis',
+          'expiresAt',
+        ],
+      );
+      _require(input, ['content', 'layer'], 'memory($method)');
+      return ResolvedToolCall(
+        legacyName: 'saveMemory',
+        input: input,
+        readOnly: false,
+      );
+    case 'delete':
+      final input = _pick(
+        raw,
+        {'action': raw['mode'] ?? raw['action'] ?? 'forget'},
+        keys: ['selectionId', 'items'],
+      );
+      _require(input, ['action', 'selectionId', 'items'], 'memory(delete)');
+      return ResolvedToolCall(
+        legacyName: 'manageMemory',
+        input: input,
+        readOnly: false,
+      );
+    default:
+      throw ToolRejected('invalid_input', '不支持的 memory method: $method');
+  }
+}
+
+ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'post', 'update', 'delete'},
+    toolName: 'library',
+  );
+  final scope = raw['scope'] as String?;
+  final fileId = raw['fileId'] ?? raw['id'];
+  switch (method) {
+    case 'get':
+      if (scope == 'read') {
+        final input = _pick(raw, {'fileId': fileId}, keys: ['offset', 'query']);
+        _require(input, ['fileId'], 'library(get, read)');
+        return ResolvedToolCall(
+          legacyName: 'readPlanningFile',
+          input: input,
+          readOnly: true,
+        );
+      }
+      if (scope == 'info' || (scope == null && fileId != null)) {
+        final input = _pick(raw, {'fileId': fileId});
+        _require(input, ['fileId'], 'library(get, info)');
+        return ResolvedToolCall(
+          legacyName: 'getPlanningFile',
+          input: input,
+          readOnly: true,
+        );
+      }
+      if (scope != null && scope != 'list') {
+        throw ToolRejected('invalid_input', 'library(get) 不支持 scope=$scope');
+      }
+      return ResolvedToolCall(
+        legacyName: 'listPlanningFiles',
+        input: _pick(raw, {}, keys: ['offset', 'query', 'limit']),
+        readOnly: true,
+      );
+    case 'post':
+      if (scope == 'create') {
+        final input = _pick(raw, {}, keys: ['name', 'content']);
+        _require(input, ['name', 'content'], 'library(post, create)');
+        return ResolvedToolCall(
+          legacyName: 'createPlanningFile',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope == 'inspectPage') {
+        final input = _pick(
+          raw,
+          {'fileId': fileId},
+          keys: ['page', 'question', 'executionBasis'],
+        );
+        _require(input, [
+          'fileId',
+          'page',
+          'question',
+          'executionBasis',
+        ], 'library(post, inspectPage)');
+        return ResolvedToolCall(
+          legacyName: 'inspectPlanningPage',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope == 'delegate') {
+        final input = _pick(
+          raw,
+          {'fileId': fileId},
+          keys: ['offset', 'request', 'executionBasis'],
+        );
+        _require(input, [
+          'fileId',
+          'offset',
+          'request',
+          'executionBasis',
+        ], 'library(post, delegate)');
+        return ResolvedToolCall(
+          legacyName: 'delegatePlanningFile',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope != null && scope != 'processPage') {
+        throw ToolRejected('invalid_input', 'library(post) 不支持 scope=$scope');
+      }
+      final input = _pick(
+        raw,
+        {
+          'fileId': fileId,
+          'method': raw['mode'] ?? raw['ocrMethod'] ?? 'automatic',
+        },
+        keys: ['page'],
+      );
+      _require(input, [
+        'fileId',
+        'page',
+        'method',
+      ], 'library(post, processPage)');
+      return ResolvedToolCall(
+        legacyName: 'processPlanningPage',
+        input: input,
+        readOnly: true,
+      );
+    case 'update':
+      final input = _pick(raw, {'fileId': fileId}, keys: ['position', 'label']);
+      _require(input, ['fileId', 'position'], 'library(update)');
+      return ResolvedToolCall(
+        legacyName: 'markPlanningFile',
+        input: input,
+        readOnly: false,
+      );
+    case 'delete':
+      if (scope != null && scope != 'file' && scope != 'delete') {
+        throw ToolRejected(
+          'invalid_input',
+          'library(delete) 不支持 scope=$scope，可用 file / delete 或省略',
+        );
+      }
+      final input = _pick(raw, {'fileId': fileId}, keys: ['name']);
+      _require(input, ['fileId', 'name'], 'library(delete)');
+      return ResolvedToolCall(
+        legacyName: 'deletePlanningFile',
+        input: input,
+        readOnly: false,
+      );
+    default:
+      throw ToolRejected('invalid_input', '不支持的 library method: $method');
+  }
+}
+
+ResolvedToolCall _resolvePersona(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'update'},
+    toolName: 'persona',
+  );
+  if (method == 'get') {
+    return ResolvedToolCall(
+      legacyName: 'getAssistantPersona',
+      input: _pick(raw, {}, keys: ['document', 'includeHistory']),
+      readOnly: true,
+    );
+  }
+  if (raw['revisionId'] != null) {
+    final input = _pick(raw, {}, keys: ['revisionId']);
+    _require(input, ['revisionId'], 'persona(update, rollback)');
+    return ResolvedToolCall(
+      legacyName: 'rollbackAssistantPersona',
+      input: input,
+      readOnly: false,
+    );
+  }
+  return ResolvedToolCall(
+    legacyName: 'updateAssistantPersona',
+    input: _pick(
+      raw,
+      {},
+      keys: [
+        'customMode',
+        'roleMarkdown',
+        'skillsMarkdown',
+        'name',
+        'userAddress',
+        'customRole',
+        'customReplyStyle',
+      ],
+    ),
+    readOnly: false,
+  );
+}
+
+ResolvedToolCall _resolveWeb(Map<String, Object?> raw) {
+  final scope = raw['scope'] as String?;
+  if (scope == 'fetch' || (scope == null && raw['url'] != null)) {
+    final input = _pick(raw, {}, keys: ['url', 'offset']);
+    _require(input, ['url'], 'web(fetch)');
+    return ResolvedToolCall(
+      legacyName: 'fetchWeb',
+      input: input,
+      readOnly: true,
+    );
+  }
+  final input = _pick(
+    raw,
+    {},
+    keys: ['query', 'domains', 'startDate', 'endDate'],
+  );
+  _require(input, ['query'], 'web(search)');
+  return ResolvedToolCall(
+    legacyName: 'searchWeb',
+    input: input,
+    readOnly: true,
+  );
+}
+
+ResolvedToolCall _resolveUsage(Map<String, Object?> raw) {
+  return ResolvedToolCall(
+    legacyName: 'usage_query',
+    input: _pick(
+      raw,
+      {},
+      keys: ['range', 'start', 'end', 'group_by', 'package', 'limit'],
+    ),
+    readOnly: true,
+  );
+}

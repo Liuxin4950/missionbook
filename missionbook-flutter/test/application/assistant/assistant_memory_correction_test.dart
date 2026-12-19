@@ -106,6 +106,7 @@ void main() {
     String id = 'mem-1',
   }) async {
     final input = <String, Object?>{
+      'method': 'update',
       'id': id,
       'selectionId': selectionId,
       'itemId': itemId,
@@ -116,12 +117,12 @@ void main() {
       'basis': statement,
     };
     prepared[callId] = await tools.prepare(
-      'saveMemory',
+      'memory',
       input,
       sessionId: 'session',
     );
     final output = await tools.tools
-        .singleWhere((t) => t.definition.name == 'saveMemory')
+        .singleWhere((t) => t.definition.name == 'memory')
         .execute(
           input,
           ToolContext(
@@ -137,6 +138,7 @@ void main() {
     await seed();
     final itemId = await selection('memory-selection:sel-1');
     final input = <String, Object?>{
+      'method': 'update',
       'id': 'mem-1',
       'selectionId': 'memory-selection:sel-1',
       'itemId': itemId,
@@ -146,14 +148,14 @@ void main() {
       'basis': statement,
     };
     final proposal = await tools.prepare(
-      'saveMemory',
+      'memory',
       input,
       sessionId: 'session',
     );
     expect((proposal.snapshot['memoryVersion'] as Map)['content'], '我习惯晚上跑步');
     prepared['corr-1'] = proposal;
     final output = await tools.tools
-        .singleWhere((t) => t.definition.name == 'saveMemory')
+        .singleWhere((t) => t.definition.name == 'memory')
         .execute(
           input,
           ToolContext(
@@ -199,7 +201,8 @@ void main() {
   test('更正缺少读取清单或清单引用缺少id时拒绝', () async {
     await seed();
     await expectLater(
-      tools.prepare('saveMemory', {
+      tools.prepare('memory', {
+        'method': 'update',
         'id': 'mem-1',
         'content': '我习惯早上跑步',
         'layer': 'semantic',
@@ -211,7 +214,8 @@ void main() {
       ),
     );
     await expectLater(
-      tools.prepare('saveMemory', {
+      tools.prepare('memory', {
+        'method': 'update',
         'selectionId': 'memory-selection:sel-no-id',
         'itemId': '1',
         'content': '我习惯早上跑步',
@@ -229,7 +233,8 @@ void main() {
     await seed();
     final itemId = await selection('memory-selection:sel-3');
     await expectLater(
-      tools.prepare('saveMemory', {
+      tools.prepare('memory', {
+        'method': 'update',
         'id': 'mem-1',
         'selectionId': 'memory-selection:missing',
         'itemId': itemId,
@@ -243,7 +248,8 @@ void main() {
       ),
     );
     await expectLater(
-      tools.prepare('saveMemory', {
+      tools.prepare('memory', {
+        'method': 'update',
         'id': 'mem-1',
         'selectionId': 'memory-selection:sel-3',
         'itemId': itemId,
@@ -267,7 +273,8 @@ void main() {
                 .single['itemId']
             as String;
     await expectLater(
-      tools.prepare('saveMemory', {
+      tools.prepare('memory', {
+        'method': 'update',
         'id': 'mem-1',
         'selectionId': 'memory-selection:sel-4',
         'itemId': otherItemId,

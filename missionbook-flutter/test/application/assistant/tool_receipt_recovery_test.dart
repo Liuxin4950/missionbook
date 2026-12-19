@@ -146,8 +146,30 @@ void main() {
 
   Future<ToolOutput> execute(String toolName, {String callId = 'call'}) async {
     final call = prepared[callId]!;
+    final targetTool = const {
+      'manageGoal',
+      'manageGoalNode',
+      'updateGoal',
+      'updateGoalNode',
+      'createGoal',
+      'createGoalNode',
+      'createGoalOutline',
+    }.contains(toolName)
+        ? 'goal'
+        : const {
+            'saveRecord',
+            'setRecordOwnership',
+            'useRecordAsMaterial',
+            'updateRecord',
+            'deleteRecord',
+            'retryAnalysis',
+          }.contains(toolName)
+        ? 'record'
+        : const {'saveMemory', 'manageMemory'}.contains(toolName)
+        ? 'memory'
+        : 'mission';
     return await tools.tools
-        .singleWhere((tool) => tool.definition.name == toolName)
+        .singleWhere((tool) => tool.definition.name == targetTool)
         .execute(
           call.input,
           ToolContext(
@@ -163,7 +185,45 @@ void main() {
     Map<String, Object?> input, {
     String callId = 'call',
   }) async {
-    prepared[callId] = await tools.prepare(toolName, input);
+    final unified = switch (toolName) {
+      'manageGoal' => {
+        'method': 'delete',
+        'goalId': input['goalId'],
+        'mode': input['action'],
+      },
+      'updateGoal' => {'method': 'update', ...input},
+      'updateGoalNode' => {'method': 'update', 'scope': 'node', ...input},
+      'createGoal' => {'method': 'post', ...input},
+      'createGoalNode' => {'method': 'post', 'scope': 'node', ...input},
+      'createGoalOutline' => {'method': 'post', 'scope': 'outline', ...input},
+      'createMission' => {'method': 'post', ...input},
+      'retryMission' => {'method': 'post', 'scope': 'retry', ...input},
+      'updateMission' => {'method': 'update', ...input},
+      'rescheduleMission' => {'method': 'update', 'scope': 'schedule', ...input},
+      'cancelMission' => {'method': 'delete', ...input},
+      'executeMission' => {'method': 'post', 'scope': 'execution', ...input},
+      'manageMissions' => {
+        'method': 'delete',
+        'scope': 'batch',
+        'mode': input['action'],
+        ...Map<String, Object?>.from(input)..remove('action'),
+      },
+      'completeHistory' => {'method': 'post', 'scope': 'history', ...input},
+      'planMissions' => {'method': 'post', 'scope': 'plan', ...input},
+      _ => input,
+    };
+    final targetTool = const {
+      'manageGoal',
+      'manageGoalNode',
+      'updateGoal',
+      'updateGoalNode',
+      'createGoal',
+      'createGoalNode',
+      'createGoalOutline',
+    }.contains(toolName)
+        ? 'goal'
+        : 'mission';
+    prepared[callId] = await tools.prepare(targetTool, unified);
     return execute(toolName, callId: callId);
   }
 
@@ -178,9 +238,29 @@ void main() {
     return creation.mission.id;
   }
 
+  test('目标放弃、恢复、永久删除及快照失效', () async {
+    await run('manageGoal', {'goalId': goalId, 'action': 'dropped'});
+    expect((await goals.reader.findById(goalId))!.status, GoalStatus.dropped);
+    prepared['old'] = await tools.prepare('goal', {
+      'method': 'delete',
+      'goalId': goalId,
+      'mode': 'delete',
+    });
+    await run('manageGoal', {'goalId': goalId, 'action': 'active'});
+    await expectLater(
+      execute('manageGoal', callId: 'old'),
+      throwsA(isA<ToolRejected>()),
+    );
+    await run('manageGoal', {'goalId': goalId, 'action': 'delete'});
+    expect(await goals.reader.findById(goalId), isNull);
+  });
+
   test('相同身份相同请求重复执行幂等成功且不重复写', () async {
     final input = <String, Object?>{'missionId': missionId, 'title': '重复执行标题'};
-    prepared['idem'] = await tools.prepare('updateMission', input);
+    prepared['idem'] = await tools.prepare('mission', {
+      'method': 'update',
+      ...input,
+    });
     final first = await execute('updateMission', callId: 'idem');
     final afterFirst = (await missions.findDetail(missionId: missionId))!;
     final second = await execute('updateMission', callId: 'idem');
@@ -357,7 +437,8 @@ void main() {
   });
 
   test('写前重读失败保持未知，不留回执，可按原请求重试', () async {
-    prepared['before'] = await tools.prepare('updateMission', {
+    prepared['before'] = await tools.prepare('mission', {
+      'method': 'update',
       'missionId': missionId,
       'title': '写前读取失败',
     });
@@ -378,7 +459,8 @@ void main() {
   });
 
   test('恢复过程再次中断时不误报且下次可以恢复', () async {
-    prepared['recovery-interrupted'] = await tools.prepare('updateMission', {
+    prepared['recovery-interrupted'] = await tools.prepare('mission', {
+      'method': 'update',
       'missionId': missionId,
       'title': '恢复中断标题',
     });

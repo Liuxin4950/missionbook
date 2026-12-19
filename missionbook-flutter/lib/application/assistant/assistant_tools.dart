@@ -5,6 +5,7 @@ import '../../domain/entities/mission_entities.dart';
 import '../../domain/repositories/repositories.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:agent_core/agent_core.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -16,11 +17,16 @@ import '../../domain/entities/record_entities.dart';
 import '../../domain/rules/mission_misc_rules.dart';
 import '../goals/goal_service.dart';
 import 'assistant_ports.dart';
+import 'planning_library.dart';
+import 'assistant_settings.dart';
 import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
 import 'assistant_goal_outline.dart';
 import 'assistant_tool_result.dart';
+import 'assistant_tool_router.dart';
 import '../missions/mission_service.dart';
+
+export 'assistant_tool_router.dart';
 
 part 'assistant_tool_catalog.dart';
 part 'assistant_tool_preparation.dart';
@@ -63,12 +69,21 @@ class AssistantTools {
     required GoalService goals,
     required AssistantCallResolver resolveCall,
     List<AgentTool> extraTools = const [],
+    Map<String, ToolHandler> missionExtras = const {},
     MemoryRepository? memory,
     String Function()? userStatement,
     DateTime Function()? clock,
     String timeZone = defaultScheduleTimeZone,
     AssistantPlanningScope? planningScope,
     AssistantPlanningScope? Function()? resolvePlanningScope,
+    this.library,
+    this.planningVision,
+    this.planningVisionVersion,
+    this.planningDelegate,
+    this.persona,
+    this.requestPersona,
+    this.readPersonaHistory,
+    this.savePersona,
     this.onGoalOutlineCreated,
   }) : _memory = memory,
        _userStatement = userStatement ?? (() => ''),
@@ -89,12 +104,21 @@ class AssistantTools {
       clock: _clock,
       timeZone: timeZone,
     );
-    tools = List.unmodifiable(_buildCatalog(extraTools));
+    tools = List.unmodifiable(_buildCatalog(extraTools, missionExtras));
     _toolsByName = {for (final tool in tools) tool.definition.name: tool};
     if (_toolsByName.length != tools.length) {
       throw StateError('助手工具名称重复');
     }
   }
+  final PlanningLibrary? library;
+  final Future<String> Function(Uint8List jpeg, String text, String question)?
+  planningVision;
+  final String Function()? planningVisionVersion;
+  final PlanningDelegate? planningDelegate;
+  final AssistantPersona Function()? persona;
+  final AssistantPersona Function()? requestPersona;
+  final Future<List<AssistantPersonaRevision>> Function()? readPersonaHistory;
+  final Future<void> Function(AssistantPersona, {String source})? savePersona;
   final UnifiedReader _unifiedReader;
   final MemoryRepository? _memory;
   // 本轮最后一条真实用户消息；END 依据逐字校验用，与 contextTools 同一来源。
@@ -118,8 +142,69 @@ class AssistantTools {
   late final AssistantScheduleService _plans;
   late final AssistantToolResultFormatter _resultFormatter;
 
-  /// 读写属性来自实际注册的工具，不维护另一份名称清单。
-  bool isWriteTool(String name) => !(_toolsByName[name]?.readOnly ?? false);
+  /// 读写属性来自实际注册的工具与参数，兼容历史旧工具名。
+  bool isWriteTool(String name, [Map<String, Object?> input = const {}]) {
+    final tool = _toolsByName[name];
+    if (tool != null) return !tool.isReadOnly(input);
+    return !isUnifiedToolReadOnly(name, input);
+  }
+
+  AssistantPersona _buildUpdatedPersona(
+    AssistantPersona old,
+    Map<String, Object?> input,
+  ) {
+    if (input.isEmpty) {
+      throw const ToolRejected('invalid_input', '至少提供一个要修改的字段');
+    }
+    String? instruction(String field, String? previous) {
+      final value = (input[field] as String?)?.trim();
+      return value == null
+          ? previous
+          : value.isEmpty
+          ? null
+          : value;
+    }
+
+    final custom = input['customMode'] as bool? ?? old.customMode;
+    if (custom &&
+        (input.containsKey('customRole') ||
+            input.containsKey('customReplyStyle'))) {
+      throw const ToolRejected(
+        'invalid_input',
+        '自定义模式请修改 roleMarkdown，预设定位和风格不会生效',
+      );
+    }
+    if (!custom && input.containsKey('roleMarkdown')) {
+      throw const ToolRejected(
+        'invalid_input',
+        '修改 ROLE.md 请同时提交 customMode=true',
+      );
+    }
+    final next = AssistantPersona(
+      customMode: custom,
+      roleMarkdown:
+          (input['roleMarkdown'] as String?)?.trim() ??
+          (custom && old.roleMarkdown.isEmpty
+              ? old.roleTemplate
+              : old.roleMarkdown),
+      skillsMarkdown:
+          (input['skillsMarkdown'] as String?)?.trim() ?? old.skillsMarkdown,
+      name: (input['name'] as String?)?.trim() ?? old.name,
+      userAddress: (input['userAddress'] as String?)?.trim() ?? old.userAddress,
+      customRole: instruction('customRole', old.customRole),
+      customReplyStyle: instruction('customReplyStyle', old.customReplyStyle),
+      role: old.role,
+      replyStyle: old.replyStyle,
+      avatar: old.avatar,
+      customAvatarBase64: old.customAvatarBase64,
+    );
+    try {
+      next.validate();
+    } on ArgumentError catch (e) {
+      throw ToolRejected('invalid_input', e.message.toString());
+    }
+    return next;
+  }
 
   AssistantPlanningScope? get planningScope => _planningScope;
 
@@ -179,6 +264,7 @@ class AssistantTools {
     prepared,
     '${sessionId ?? 'standalone'}:$callId',
     operationId: operationId,
+    associateSession: sessionId != null,
   );
 
   String _today() {
@@ -209,6 +295,7 @@ class AssistantTools {
     Map<String, Object?> schema,
     FutureOr<ToolOutput> Function(Map<String, Object?>, ToolContext) handler, {
     bool readOnly = false,
+    bool Function(Map<String, Object?> input)? readOnlyWhen,
   }) => AgentTool(
     definition: ToolDefinition(
       name: name,
@@ -217,6 +304,7 @@ class AssistantTools {
     ),
     execute: handler,
     readOnly: readOnly,
+    readOnlyWhen: readOnlyWhen,
   );
 
   static Map<String, Object?> _schema(

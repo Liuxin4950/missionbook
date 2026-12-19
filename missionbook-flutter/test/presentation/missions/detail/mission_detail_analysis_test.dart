@@ -273,7 +273,7 @@ void main() {
       );
       expect(panel, findsOneWidget);
       expect(tester.widget<AnalysisPanel>(panel).id, missionId);
-      expect(find.text('待分析'), findsOneWidget);
+      expect(find.text('自动总结 · 已排队'), findsOneWidget);
 
       try {
         await analysis.drain();

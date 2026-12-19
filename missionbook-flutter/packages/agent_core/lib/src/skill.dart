@@ -7,10 +7,12 @@ final class AgentSkill {
     required this.name,
     required this.description,
     required this.load,
+    this.isAvailable,
   });
   final String name;
   final String description;
   final Future<String> Function() load;
+  final bool Function()? isAvailable;
 }
 
 /// Exposes discovery and reading through the normal loop (including history,
@@ -31,7 +33,9 @@ final class SkillCatalog {
   Iterable<AgentSkill> get skills => _byName.values;
   AgentSkill? operator [](String name) => _byName[name];
   List<Map<String, String>> get index => [
-    for (final s in skills) {'name': s.name, 'description': s.description},
+    for (final s in skills)
+      if (s.isAvailable?.call() ?? true)
+        {'name': s.name, 'description': s.description},
   ];
   Future<String> read(String name) async {
     final skill = _byName[name];
@@ -44,38 +48,32 @@ final class SkillCatalog {
   }
 
   late final List<AgentTool> tools = List.unmodifiable([
-    if (_byName.isNotEmpty) ...[
+    if (_byName.isNotEmpty)
       AgentTool(
         readOnly: true,
         definition: ToolDefinition(
-          name: 'listSkills',
-          description: '查看当前可用技能及用途。',
-          inputSchema: const {
-            'type': 'object',
-            'properties': <String, Object?>{},
-            'additionalProperties': false,
-          },
-        ),
-        execute: (_, _) async => ToolOutput.success(jsonEncode(index)),
-      ),
-      AgentTool(
-        readOnly: true,
-        definition: ToolDefinition(
-          name: 'loadSkill',
+          name: 'skill',
           description:
-              '按需加载操作指南。\n${skills.map((s) => "${s.name} — ${s.description}").join("\n")}',
+              '查询或按需加载操作指南（不传 name 返回可用目录，传 name 读取内容）。\n${skills.map((s) => "${s.name} — ${s.description}").join("\n")}',
           inputSchema: {
             'type': 'object',
             'properties': {
+              'method': {
+                'type': 'string',
+                'enum': ['get'],
+              },
               'name': {'type': 'string', 'enum': _byName.keys.toList()},
             },
-            'required': ['name'],
             'additionalProperties': false,
           },
         ),
-        execute: (input, _) async =>
-            ToolOutput.success(await read(input['name'] as String)),
+        execute: (input, _) async {
+          final name = input['name'] as String?;
+          if (name == null || name.isEmpty) {
+            return ToolOutput.success(jsonEncode(index));
+          }
+          return ToolOutput.success(await read(name));
+        },
       ),
-    ],
   ]);
 }

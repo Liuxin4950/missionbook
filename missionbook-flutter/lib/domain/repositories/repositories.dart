@@ -47,6 +47,17 @@ abstract interface class GoalRepository implements GoalReader {
     bool updateDesire = false,
     String? operationId,
   });
+  Future<void> deleteGoal(Goal expected);
+  Future<GoalMaintenanceProposal> prepareGoalMaintenance(
+    String goalId,
+    GoalMaintenanceAction action,
+    DateTime now,
+  );
+  Future<MaintenanceCommit> applyGoalMaintenance(
+    GoalMaintenanceProposal proposal,
+    String operationId,
+    DateTime now,
+  );
   Future<void> setGoalStatus(Goal expected, GoalStatus status);
   Future<void> importOutline(GoalOutlineCreation request); // 目标与完整节点树一次提交。
 
@@ -126,7 +137,12 @@ const memoryVersionFields = [
 ];
 
 /// 应用内直接确认的一次清理，绑定本次操作及完整选择。不会生成虚假的规划聊天消息。
-typedef MemoryReview = ({String sessionId, String operationId, String selectionId, List<String> itemIds});
+typedef MemoryReview = ({
+  String sessionId,
+  String operationId,
+  String selectionId,
+  List<String> itemIds,
+});
 
 /// 记忆维护独立于生活记录，页面与 AI 共用此事务入口。
 abstract interface class MemoryRepository {
@@ -224,6 +240,9 @@ abstract interface class MissionReader {
     List<String> goalIds,
   );
   Future<OperationReceiptInfo?> findOperationReceipt(String operationId);
+
+  /// 已知稳定计划编号时，仅在指定会话下查找它的调用回执。
+  Future<String?> findPlanCallId(String sessionId, OperationReceiptInfo plan);
 
   Future<List<MissionGoalChoices>> findGoalChoices();
 
@@ -401,6 +420,7 @@ abstract interface class RecordReader {
     String? missionId,
     String? date,
     int offset = 0,
+    int limit = 20,
     bool content = false,
     int contentOffset = 0,
   });

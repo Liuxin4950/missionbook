@@ -29,7 +29,7 @@ import android.widget.TextView
 /** 只呈现 Dart 工作区快照；草稿、回合和确认仍由应用持有。 */
 internal class AssistantOverlayPanel(
     context: Context,
-    onCapture: () -> Unit,
+    private val onCapture: () -> Unit,
     onVoice: () -> Unit,
     private val onOpen: () -> Unit,
     private val onMission: (String) -> Unit,
@@ -39,7 +39,7 @@ internal class AssistantOverlayPanel(
     private val enableIme: () -> Unit,
     private val onOpenPendingRequest: (String) -> Unit,
     private val onActPendingRequest: (String, String, String, String?, String?, String?) -> Unit,
-    private val onDismissPending: () -> Unit,
+    private val onDismissPanel: () -> Unit,
     private val pendingOnly: Boolean = false,
 ) : LinearLayout(context) {
     private val heading = textView("书祺", AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
@@ -84,29 +84,39 @@ internal class AssistantOverlayPanel(
     }
     private val input = EditText(context).apply {
         hint = "问书祺…"
-        textSize = AssistantNativeTheme.textMetadata
-        minHeight = dp(AssistantNativeTheme.minTouchDp)
+        textSize = AssistantNativeTheme.textBody
+        minHeight = dp(36)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         maxLines = 3
         filters = arrayOf(InputFilter.LengthFilter(16000))
-        setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs),
-            dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs))
+        setPadding(dp(AssistantNativeTheme.spaceXs), dp(AssistantNativeTheme.spaceSm),
+            dp(AssistantNativeTheme.spaceXs), dp(AssistantNativeTheme.spaceXs))
         setTextColor(AssistantNativeTheme.textPrimary)
         setHintTextColor(AssistantNativeTheme.textSecondary)
-        background = shape(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
+        background = null
     }
-    private val sendButton = icon(R.drawable.assistant_arrow_up, "发送", AssistantNativeTheme.primarySoft, AssistantNativeTheme.primary) {
+    private val sendButton = icon(R.drawable.assistant_arrow_up, "发送", AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.textSecondary) {
         if (running) requestStop() else requestSend()
     }
-    private val composer = LinearLayout(context).apply {
+    private val composerToolbar = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        addView(input, LayoutParams(0, -2, 1f))
-        addView(sendButton, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)).apply {
-            marginStart = dp(AssistantNativeTheme.spaceSm)
-        })
-        setPadding(0, dp(AssistantNativeTheme.spaceXs), 0, 0)
+        addView(icon(R.drawable.assistant_mic, "语音输入", action = onVoice))
+        addView(View(context), LayoutParams(0, 1, 1f))
+        addView(sendButton, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)))
+    }
+    private val composer = LinearLayout(context).apply {
+        orientation = VERTICAL
+        background = AssistantNativeTheme.composerCardSurface(context)
+        setPadding(
+            dp(AssistantNativeTheme.spaceMd),
+            dp(AssistantNativeTheme.spaceXs),
+            dp(AssistantNativeTheme.spaceMd),
+            dp(AssistantNativeTheme.spaceXs),
+        )
+        addView(input, LayoutParams(-1, -2))
+        addView(composerToolbar, LayoutParams(-1, -2))
         visibility = GONE
     }
     private var key: String? = null
@@ -136,23 +146,8 @@ internal class AssistantOverlayPanel(
     private var draftMismatch: (() -> Unit)? = null
     private var pendingVoiceDraft: String? = null
     val showingPendingOnly: Boolean get() = pendingOnly
-    private val back = icon(R.drawable.assistant_back, "返回工具") { showTools() }.apply { visibility = GONE }
-    private val clearSessionButton = textView("清空", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
-        gravity = Gravity.CENTER
-        minHeight = dp(36)
-        isClickable = true
-        isFocusable = true
-        contentDescription = "清空对话并开启新会话"
-        background = touchSurface(AssistantNativeTheme.cardSurface, AssistantNativeTheme.radiusMd)
-        setOnClickListener {
-            if (!running && !busy) {
-                previewId = null
-                stickToBottom = true
-                command("newSession")
-            }
-        }
-        visibility = GONE
-    }
+    private val capture = icon(R.drawable.assistant_capture, "截图", action = onCapture).apply { visibility = GONE }
+    private val collapse = icon(R.drawable.assistant_close, "收起聊天", action = onDismissPanel).apply { visibility = GONE }
     private val deferPendingButton = textView("稍后", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
         gravity = Gravity.CENTER
         minHeight = dp(AssistantNativeTheme.minTouchDp)
@@ -160,7 +155,7 @@ internal class AssistantOverlayPanel(
         isFocusable = true
         contentDescription = "稍后处理待处理请求"
         background = touchSurface(AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd)
-        setOnClickListener { onDismissPending() }
+        setOnClickListener { onDismissPanel() }
         visibility = GONE
     }
 
@@ -180,15 +175,16 @@ internal class AssistantOverlayPanel(
         elevation = dp(4).toFloat()
         val titleRow = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(back)
             addView(heading, LayoutParams(0, -2, 1f))
             addView(deferPendingButton, LayoutParams(-2, -2))
-            addView(clearSessionButton, LayoutParams(-2, -2))
+            addView(capture)
             addView(icon(R.drawable.assistant_more, "更多操作") {
                 if (moreArea.visibility == VISIBLE) moreArea.visibility = GONE else showMore()
             })
+            addView(collapse)
         }
         addView(titleRow, LayoutParams(-1, -2))
+        addView(View(context).apply { setBackgroundColor(AssistantNativeTheme.hairline) }, LayoutParams(-1, dp(1)))
         tools.addView(tool(R.drawable.assistant_capture, "截图", onCapture))
         tools.addView(tool(R.drawable.assistant_mic, "语音", onVoice))
         tools.addView(tool(R.drawable.assistant_chat, "文字") { openComposer(true) })
@@ -201,7 +197,9 @@ internal class AssistantOverlayPanel(
         // 长对话滚到末尾后仍然可以预览、移除或发送。
         addView(attachmentArea, LayoutParams(-1, -2))
         addView(scroll, LayoutParams(-1, -2, 1f))
-        addView(composer, LayoutParams(-1, -2))
+        addView(composer, LayoutParams(-1, -2).apply {
+            topMargin = dp(AssistantNativeTheme.spaceXs)
+        })
         timeline.visibility = GONE
         sendButton.isEnabled = false
         input.setOnTouchListener { _, event ->
@@ -225,7 +223,6 @@ internal class AssistantOverlayPanel(
             // 待处理气泡沿用同一聊天面板卡片和字体，仅保留请求内容与动作。
             tools.visibility = GONE
             moreArea.visibility = GONE
-            back.visibility = GONE
             deferPendingButton.visibility = VISIBLE
             timeline.visibility = GONE
             composer.visibility = GONE
@@ -294,6 +291,17 @@ internal class AssistantOverlayPanel(
         val starting = status["starting"] == true
         val error = status["error"] as? String
 
+        if (inConversation) {
+            if (!running && !busy && !sending) {
+                option("新会话", R.drawable.assistant_chat) {
+                    moreArea.visibility = GONE
+                    previewId = null
+                    stickToBottom = true
+                    command("newSession")
+                }
+            }
+            option("返回工具", R.drawable.assistant_back) { showTools() }
+        }
         option("打开完整会话", R.drawable.assistant_chat) { onOpen() }
 
         val summary = when {
@@ -390,7 +398,9 @@ internal class AssistantOverlayPanel(
             if (wanted == key) openComposer(false)
             else showError("语音结果已保存在原草稿，当前会话已切换")
         }
-        heading.text = if (pendingOnly) "待处理请求" else state["name"] as? String ?: "书祺"
+        val personaName = (state["name"] as? String)?.takeIf { it.isNotBlank() } ?: "书祺"
+        heading.text = if (pendingOnly) "待处理请求" else personaName
+        input.hint = "问${personaName}…"
         busy = state["busy"] == true
         val error = state["error"] as? String
         applyHint(error)
@@ -486,9 +496,10 @@ internal class AssistantOverlayPanel(
                     AssistantNativeTheme.textCaption,
                     AssistantNativeTheme.primary,
                 ).apply {
-                    background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusSm)
+                    background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusXxl)
                     maxLines = 1
-                }, LayoutParams(0, -2, 1f))
+                }, LayoutParams(-2, -2))
+                addView(View(context), LayoutParams(0, 1, 1f))
                 addView(textView(
                     AssistantOverlayPendingRules.statusLabel(status),
                     AssistantNativeTheme.textCaption,
@@ -506,6 +517,10 @@ internal class AssistantOverlayPanel(
             if (supplement != null) {
                 val editor = EditText(context).apply {
                     hint = "补充情况…"
+                    background = AssistantNativeTheme.inputSurface(context)
+                    textSize = AssistantNativeTheme.textMetadata
+                    minHeight = dp(36)
+                    setPadding(dp(12), dp(4), dp(12), dp(4))
                     setTextColor(AssistantNativeTheme.textPrimary)
                     setHintTextColor(AssistantNativeTheme.textSecondary)
                     maxLines = 3
@@ -559,31 +574,9 @@ internal class AssistantOverlayPanel(
     private fun pendingActionButton(label: String, action: String, enabled: Boolean, onClick: () -> Unit) =
         TextView(context).apply {
             text = label
-            gravity = Gravity.CENTER
-            minHeight = dp(AssistantNativeTheme.minTouchDp)
-            setPadding(dp(AssistantNativeTheme.spaceXs), 0, dp(AssistantNativeTheme.spaceXs), 0)
-            val primary = action == "approve" || action == "answer"
-            val fill = when {
-                primary -> AssistantNativeTheme.primarySoft
-                action == "reject" || action == "dismiss" -> AssistantNativeTheme.errorSoft
-                else -> AssistantNativeTheme.surfaceMuted
-            }
-            AssistantNativeTheme.text(
-                this,
-                AssistantNativeTheme.textCaption,
-                when {
-                    primary -> AssistantNativeTheme.primary
-                    action == "reject" || action == "dismiss" -> AssistantNativeTheme.error
-                    else -> AssistantNativeTheme.textPrimary
-                },
-                bold = primary,
-                maxLines = 2,
-            )
-            isEnabled = enabled
-            isClickable = enabled
+            AssistantNativeTheme.styleAction(this, action, enabled)
             isFocusable = enabled
             contentDescription = label
-            background = touchSurface(fill, AssistantNativeTheme.radiusSm)
             setOnClickListener { if (enabled) onClick() }
         }
 
@@ -683,19 +676,18 @@ internal class AssistantOverlayPanel(
         val enabled = key != null && if (running) !stopping else
             !busy && !sending && !sendPending && (input.text.isNotBlank() || attachmentIds.isNotEmpty())
         sendButton.isEnabled = enabled
-        // 禁用状态用语义色而不是只降透明度，按压/焦点由统一水波纹提供。
-        sendButton.background = AssistantNativeTheme.clickableSurface(
-            context,
-            if (enabled) AssistantNativeTheme.primarySoft else AssistantNativeTheme.disabled,
-            AssistantNativeTheme.radiusXxl,
-        )
-        sendButton.imageTintList = ColorStateList.valueOf(
-            if (enabled) AssistantNativeTheme.primary else AssistantNativeTheme.onDisabled,
-        )
-        sendButton.alpha = 1f
-        clearSessionButton.visibility = if (inConversation && (history.isNotEmpty() || attachmentIds.isNotEmpty() || input.text.isNotBlank())) VISIBLE else GONE
-        clearSessionButton.isEnabled = !running && !busy && !sending
-        clearSessionButton.setTextColor(if (clearSessionButton.isEnabled) AssistantNativeTheme.textSecondary else AssistantNativeTheme.onDisabled)
+        // 禁用状态与 ChatSendButton 对齐：浅灰底 + 次要文字色，按压/焦点由统一水波纹提供。
+        val fill = when {
+            running -> AssistantNativeTheme.primarySoft
+            enabled -> AssistantNativeTheme.primary
+            else -> AssistantNativeTheme.surfaceMuted
+        }
+        sendButton.background = AssistantNativeTheme.iconSurface(context, fill, 36)
+        sendButton.imageTintList = ColorStateList.valueOf(when {
+            running -> AssistantNativeTheme.primary
+            enabled -> AssistantNativeTheme.onPrimary
+            else -> AssistantNativeTheme.textSecondary
+        })
     }
 
     fun openConversation() = openComposer(false)
@@ -705,8 +697,8 @@ internal class AssistantOverlayPanel(
         inConversation = true
         renderPending()
         stickToBottom = true
-        // 提醒面进入会话后不再提供“返回工具”，避免把主动提醒面变成矩形工具首页。
-        back.visibility = VISIBLE
+        capture.visibility = VISIBLE
+        collapse.visibility = VISIBLE
         tools.visibility = GONE; moreArea.visibility = GONE
         previewId = null
         redrawConversation()
@@ -723,7 +715,8 @@ internal class AssistantOverlayPanel(
         hideKeyboard(); requestFocus(); editing = false
         inConversation = false; previewId = null; stickToBottom = true
         renderPending()
-        back.visibility = GONE; clearSessionButton.visibility = GONE; composer.visibility = GONE; moreArea.visibility = GONE
+        capture.visibility = GONE; collapse.visibility = GONE
+        composer.visibility = GONE; moreArea.visibility = GONE
         tools.visibility = VISIBLE; timeline.visibility = GONE; timeline.removeAllViews()
         if (busy && hint.currentTextColor != AssistantNativeTheme.error) hint.visibility = GONE
         scroll.scrollTo(0, 0)
@@ -1004,14 +997,13 @@ internal class AssistantOverlayPanel(
         setOnClickListener { action() }
     }
 
-    private fun icon(resource: Int, label: String, fill: Int = AssistantNativeTheme.cardSurface, tint: Int = AssistantNativeTheme.primary, action: () -> Unit) = ImageButton(context).apply {
+    private fun icon(resource: Int, label: String, fill: Int = AssistantNativeTheme.cardSurface, tint: Int = AssistantNativeTheme.textSecondary, action: () -> Unit) = ImageButton(context).apply {
         layoutParams = LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp))
-        setPadding(dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceMd),
-            dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceMd))
+        setPadding(dp(14), dp(14), dp(14), dp(14))
         setImageResource(resource); imageTintList = ColorStateList.valueOf(tint)
         contentDescription = label
         if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = label
-        background = touchSurface(fill, AssistantNativeTheme.radiusXxl)
+        background = AssistantNativeTheme.iconSurface(context, fill)
         setOnClickListener { action() }
     }
 

@@ -62,6 +62,9 @@ class AssistantPersona {
     this.name = '书祺',
     this.role = AssistantRole.assistant,
     this.replyStyle = AssistantReplyStyle.concise,
+    this.customMode = false,
+    this.roleMarkdown = '',
+    this.skillsMarkdown = '',
     this.customRole,
     this.customReplyStyle,
     this.avatar = AssistantAvatar.spark,
@@ -72,6 +75,22 @@ class AssistantPersona {
   final AssistantRole role;
   final AssistantReplyStyle replyStyle;
   // 未设置自定义正文时沿用预设，旧配置可以直接读取。
+  final bool customMode;
+  final String roleMarkdown;
+  final String skillsMarkdown;
+  static const maxDocumentLength = 3500;
+
+  String get roleTemplate =>
+      '''
+# 身份与职责
+你是 MissionBook 中陪伴用户的个人助手，了解用户的目标与日常执行，也可协助其他问题。
+$roleInstruction
+
+# 沟通方式
+默认使用简体中文，直接给出结果或下一步。
+$replyStyleInstruction''';
+
+  String get activeRole => customMode ? roleMarkdown.trim() : roleTemplate;
   final String? customRole;
   final String? customReplyStyle;
   static const maxInstructionLength = 2000;
@@ -90,7 +109,43 @@ class AssistantPersona {
   // 用户希望助手怎样称呼自己；留空沿用自然称呼，不另存一份记忆事实。
   final String userAddress;
 
+  bool sameContent(AssistantPersona other) =>
+      name.trim() == other.name.trim() &&
+      role == other.role &&
+      replyStyle == other.replyStyle &&
+      customMode == other.customMode &&
+      roleMarkdown == other.roleMarkdown &&
+      skillsMarkdown == other.skillsMarkdown &&
+      customRole?.trim() == other.customRole?.trim() &&
+      customReplyStyle?.trim() == other.customReplyStyle?.trim() &&
+      avatar == other.avatar &&
+      customAvatarBase64 == other.customAvatarBase64 &&
+      userAddress.trim() == other.userAddress.trim();
+
+  bool sameBehavior(AssistantPersona other) =>
+      name.trim() == other.name.trim() &&
+      role == other.role &&
+      replyStyle == other.replyStyle &&
+      customMode == other.customMode &&
+      roleMarkdown == other.roleMarkdown &&
+      skillsMarkdown == other.skillsMarkdown &&
+      customRole?.trim() == other.customRole?.trim() &&
+      customReplyStyle?.trim() == other.customReplyStyle?.trim() &&
+      userAddress.trim() == other.userAddress.trim();
+
   void validate() {
+    if (customMode && roleMarkdown.trim().isEmpty) {
+      throw ArgumentError('自定义模式需要填写 ROLE.md');
+    }
+    for (final entry in {
+      'ROLE.md': roleMarkdown,
+      'SKILLS.md': skillsMarkdown,
+    }.entries) {
+      if (entry.value.runes.length > maxDocumentLength ||
+          RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(entry.value)) {
+        throw ArgumentError('${entry.key} 最多 $maxDocumentLength 字，不能包含控制字符');
+      }
+    }
     if (customRole != null) validateInstruction(customRole!, '角色定位');
     if (customReplyStyle != null) {
       validateInstruction(customReplyStyle!, '回答风格');
@@ -113,6 +168,9 @@ class AssistantPersona {
     'name': name.trim(),
     'role': role.name,
     'replyStyle': replyStyle.name,
+    if (customMode) 'customMode': true,
+    if (roleMarkdown.isNotEmpty) 'roleMarkdown': roleMarkdown,
+    if (skillsMarkdown.isNotEmpty) 'skillsMarkdown': skillsMarkdown,
     if (customRole != null) 'customRole': customRole!.trim(),
     if (customReplyStyle != null) 'customReplyStyle': customReplyStyle!.trim(),
     'avatar': avatar.name,
@@ -122,6 +180,13 @@ class AssistantPersona {
 
   factory AssistantPersona.fromJson(Map<String, Object?> value) {
     final persona = AssistantPersona(
+      customMode: value['customMode'] == true,
+      roleMarkdown: value['roleMarkdown'] is String
+          ? value['roleMarkdown'] as String
+          : '',
+      skillsMarkdown: value['skillsMarkdown'] is String
+          ? value['skillsMarkdown'] as String
+          : '',
       customRole: _readInstruction(value['customRole']),
       customReplyStyle: _readInstruction(value['customReplyStyle']),
       customAvatarBase64:
@@ -322,7 +387,8 @@ class AssistantPlanningAuthorization {
     if (id.trim().isEmpty || id != id.trim()) {
       throw ArgumentError('授权编号无效');
     }
-    if (goalId != null && (goalId!.trim().isEmpty || goalId != goalId!.trim())) {
+    if (goalId != null &&
+        (goalId!.trim().isEmpty || goalId != goalId!.trim())) {
       throw ArgumentError('授权目标编号无效');
     }
     final cap = dailyNewLoadLimitMinutes;
@@ -462,13 +528,14 @@ class AssistantSettings {
   final AssistantPlanningAuthorization? planningAuthorization;
 
   AssistantSettings copyWith({
+    AssistantPermissionMode? permissionMode,
     AssistantPlanningStrategy? planningStrategy,
     AssistantPlanningAuthorization? planningAuthorization,
     bool clearPlanningAuthorization = false,
   }) => AssistantSettings(
     catalog: catalog,
     configuredCredentials: configuredCredentials,
-    permissionMode: permissionMode,
+    permissionMode: permissionMode ?? this.permissionMode,
     speech: speech,
     hasTranscriptionCredential: hasTranscriptionCredential,
     persona: persona,
@@ -493,6 +560,17 @@ class AssistantSettings {
   }
 }
 
+typedef AssistantPersonaRevision = ({
+  String id,
+  String source,
+  DateTime archivedAt,
+  AssistantPersona persona,
+});
+
+abstract interface class AssistantPersonaHistoryStore {
+  Future<List<AssistantPersonaRevision>> readPersonaHistory();
+}
+
 abstract interface class AssistantSettingsStore {
   Future<AssistantSettings> load();
   Future<String?> resolveCredential(String credentialKey);
@@ -507,7 +585,7 @@ abstract interface class AssistantSettingsStore {
   Future<void> savePermissionMode(AssistantPermissionMode mode);
   Future<void> saveRecentConversationSummaries(bool enabled);
   Future<void> saveSpeechSettings(AssistantSpeechSettings settings);
-  Future<void> savePersona(AssistantPersona persona);
+  Future<void> savePersona(AssistantPersona persona, {String source = 'user'});
   Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy);
   Future<void> savePlanningAuthorization(
     AssistantPlanningAuthorization? authorization,

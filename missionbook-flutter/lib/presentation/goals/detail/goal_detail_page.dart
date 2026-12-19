@@ -136,6 +136,56 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
     }
   }
 
+  Future<void> _maintain(Goal goal, GoalMaintenanceAction action) async {
+    final missions = widget.missionService;
+    if (missions == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final draft = await widget.service.prepareMaintenance(
+        goal.id,
+        action,
+        missions.currentTime,
+      );
+      if (!mounted) return;
+      final confirmed = await AppConfirmDialog.show(
+        context: context,
+        title: goalMaintenanceLabel(action),
+        message: goalMaintenanceDescription(draft),
+        cancelText: '取消',
+        confirmText: '确认',
+      );
+      if (!mounted || !confirmed || draft.goal.id != widget.goalId) return;
+      final result = await widget.service.applyMaintenance(draft, missions);
+      if (mounted) {
+        final pending = <String>[
+          if (result['attachmentCleanupPending'] == true) '附件清理待重试',
+          if (result['notificationCleanupPending'] == true) '提醒撤销待重试',
+        ];
+        final notice = pending.isEmpty
+            ? '已${goalMaintenanceLabel(action)}'
+            : '已${goalMaintenanceLabel(action)}（${pending.join('、')}）';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(notice)));
+        if (action == GoalMaintenanceAction.detach ||
+            action == GoalMaintenanceAction.deleteFuture ||
+            action == GoalMaintenanceAction.purge) {
+          Navigator.of(context).maybePop();
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error.toString().replaceFirst('Bad state: ', '')),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) =>
       AssistantSurface(goalId: widget.goalId, child: _buildPage(context));
@@ -234,6 +284,19 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                                 _changeStatus(goal, GoalStatus.achieved);
                               case _GoalDetailAction.dropped:
                                 _changeStatus(goal, GoalStatus.dropped);
+                              case _GoalDetailAction.archive:
+                                _maintain(goal, GoalMaintenanceAction.archive);
+                              case _GoalDetailAction.restore:
+                                _maintain(goal, GoalMaintenanceAction.restore);
+                              case _GoalDetailAction.detach:
+                                _maintain(goal, GoalMaintenanceAction.detach);
+                              case _GoalDetailAction.deleteFuture:
+                                _maintain(
+                                  goal,
+                                  GoalMaintenanceAction.deleteFuture,
+                                );
+                              case _GoalDetailAction.purge:
+                                _maintain(goal, GoalMaintenanceAction.purge);
                             }
                           },
                           itemBuilder: (_) => [
@@ -242,12 +305,14 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                               value: _GoalDetailAction.edit,
                               child: Text('编辑目标'),
                             ),
-                            if (goal.status != GoalStatus.active)
+                            if (goal.status != GoalStatus.active &&
+                                goal.status != GoalStatus.archived)
                               const PopupMenuItem(
                                 value: _GoalDetailAction.active,
                                 child: Text('恢复推进'),
                               ),
-                            if (goal.status != GoalStatus.dropped) ...[
+                            if (goal.status != GoalStatus.dropped &&
+                                goal.status != GoalStatus.archived) ...[
                               if (goal.status != GoalStatus.paused)
                                 const PopupMenuItem(
                                   value: _GoalDetailAction.paused,
@@ -261,6 +326,30 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                               const PopupMenuItem(
                                 value: _GoalDetailAction.dropped,
                                 child: Text('放弃目标'),
+                              ),
+                            ],
+                            if (widget.missionService != null) ...[
+                              if (goal.status == GoalStatus.archived)
+                                const PopupMenuItem(
+                                  value: _GoalDetailAction.restore,
+                                  child: Text('恢复归档'),
+                                )
+                              else
+                                const PopupMenuItem(
+                                  value: _GoalDetailAction.archive,
+                                  child: Text('归档目标'),
+                                ),
+                              const PopupMenuItem(
+                                value: _GoalDetailAction.detach,
+                                child: Text('删除目标并解除关联'),
+                              ),
+                              const PopupMenuItem(
+                                value: _GoalDetailAction.deleteFuture,
+                                child: Text('删除目标及未来任务'),
+                              ),
+                              const PopupMenuItem(
+                                value: _GoalDetailAction.purge,
+                                child: Text('彻底清除目标数据'),
                               ),
                             ],
                           ],
@@ -376,4 +465,15 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
   String _date(DateTime value) => '${value.year}年${value.month}月${value.day}日';
 }
 
-enum _GoalDetailAction { edit, active, paused, achieved, dropped }
+enum _GoalDetailAction {
+  edit,
+  active,
+  paused,
+  achieved,
+  dropped,
+  archive,
+  restore,
+  detach,
+  deleteFuture,
+  purge,
+}

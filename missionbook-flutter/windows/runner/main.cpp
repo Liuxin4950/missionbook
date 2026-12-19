@@ -1,5 +1,6 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <ole2.h>
 #include <windows.h>
 #include <algorithm>
 #include <filesystem>
@@ -48,9 +49,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_FAILURE;
   }
 
-  // Initialize COM, so that it is available for use in the library and/or
-  // plugins.
-  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  // Initialize OLE (includes STA COM) so drag-and-drop and plugins work.
+  ::OleInitialize(nullptr);
 
   flutter::DartProject project((install_directory / L"data").wstring());
 
@@ -91,7 +91,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  ::CoUninitialize();
+  ::OleUninitialize();
   CloseHandle(single_instance);
   return EXIT_SUCCESS;
 }

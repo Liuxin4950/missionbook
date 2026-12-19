@@ -106,4 +106,41 @@ void main() {
     registry.close();
     expect(() => registry.model(messages), throwsStateError);
   });
+
+  test('Responses 协议支持请求编码、非流式解码与配置序列化', () {
+    final profile = ModelProfile(
+      id: 'openai-responses',
+      provider: 'custom',
+      model: 'gpt-5',
+      endpoint: Uri.parse('https://api.openai.com/v1/responses'),
+      protocol: ModelProtocol.responses,
+      credentialKey: 'OPENAI_API_KEY',
+      contextWindowTokens: 128000,
+      maxOutputTokens: 8192,
+      supportsImages: true,
+      reasoningEffort: ReasoningEffort.medium,
+      reasoningEfforts: const {
+        ReasoningEffort.off: null,
+        ReasoningEffort.medium: 'medium',
+        ReasoningEffort.high: 'high',
+      },
+      temperature: 0.4,
+    );
+    expect(
+      ModelProfile.fromJson(profile.toJson()).protocol,
+      ModelProtocol.responses,
+    );
+    expect(
+      () => ModelProfile(
+        id: 'bad-responses',
+        provider: 'custom',
+        model: 'gpt-5',
+        endpoint: Uri.parse('https://api.openai.com/v1/responses'),
+        protocol: ModelProtocol.responses,
+        credentialKey: 'OPENAI_API_KEY',
+        outputLimitField: OutputLimitField.maxCompletionTokens,
+      ),
+      throwsArgumentError,
+    );
+  });
 }

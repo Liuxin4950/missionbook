@@ -71,6 +71,9 @@ void main() {
         ),
       ),
     );
+    expect(find.text('查看跳过原因'), findsNothing);
+    await tester.tap(find.text('批量补记历史完成'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('查看跳过原因'));
     await tester.pumpAndSettle();
     final lastTitle = excluded.last.mission.title;

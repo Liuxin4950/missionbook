@@ -100,10 +100,10 @@ internal class AssistantOverlayQuickMenu(
         postDelayed({ finish() }, itemDuration + count * 18L + 60L)
     }
 
-    private fun showPrimary() {
+    private fun showPrimary(animate: Boolean = true) {
         showingMore = false
         removeAllViews()
-        actionsForPrimary().forEach { action -> addItem(titleFor(action), iconFor(action), handlerFor(action)) }
+        actionsForPrimary().forEach { action -> addItem(titleFor(action), iconFor(action), handlerFor(action), animate) }
     }
 
     /** 有未处理请求时，主层额外给出一个入口，点击直接展开摘要面板。 */
@@ -120,7 +120,7 @@ internal class AssistantOverlayQuickMenu(
     }
 
     fun refresh() {
-        if (showingMore) showMoreActions(animate = false) else showPrimary()
+        if (showingMore) showMoreActions(animate = false) else showPrimary(animate = false)
     }
 
     private fun titleFor(action: QuickMenuAction): String = when (action) {
@@ -179,7 +179,8 @@ internal class AssistantOverlayQuickMenu(
             if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = description
             background = RippleDrawable(
                 ColorStateList.valueOf(AssistantNativeTheme.ripple),
-                oval(AssistantNativeTheme.pageBackground),
+                oval(if (icon == R.drawable.assistant_compass && usageTitle() == "监督中")
+                    AssistantNativeTheme.primarySoft else AssistantNativeTheme.cardSurface),
                 oval(AssistantNativeTheme.cardSurface),
             )
             elevation = dp(5).toFloat()
@@ -189,7 +190,7 @@ internal class AssistantOverlayQuickMenu(
             setImageResource(icon)
             imageTintList = contentColors
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LayoutParams(dp(21), dp(21)))
+        }, LayoutParams(dp(20), dp(20)))
         item.addView(TextView(context).apply {
             text = title
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textCaption)
@@ -215,7 +216,7 @@ internal class AssistantOverlayQuickMenu(
         })
         if (animate && duration > 0L) {
             item.postOnAnimation {
-                if (!item.isAttachedToWindow || item.parent !== this) return@postOnAnimation
+                if (dismissing || !item.isAttachedToWindow || item.parent !== this) return@postOnAnimation
                 item.animate().alpha(1f).scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
                     .setStartDelay(index * 22L).setDuration(duration + 40L)
                     .setInterpolator(PathInterpolator(.22f, .75f, .25f, 1f)).start()

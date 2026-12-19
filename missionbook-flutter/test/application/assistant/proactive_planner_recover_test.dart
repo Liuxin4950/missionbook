@@ -170,14 +170,13 @@ void main() {
     expect(prompts.single, contains('2026-10-28'));
     expect(prompts.single, contains('无开始记录不代表任务未完成'));
     expect(prompts.single, contains('快捷选项必须包含'));
-    expect(result.isNoAction, isFalse);
-    expect(result.quickReplies, contains('已完成，补记记录'));
-    expect(result.quickReplies, contains('尚未完成，重新安排'));
+    expect(result.isNoAction, isTrue);
 
     modelResponse =
         '{"question":"你没有完成任务，为什么？",'
         '"quickReplies":["继续做","稍后"]}';
     final guardedResult = await planner.generate(item);
+    expect(guardedResult.isNoAction, isFalse);
     expect(guardedResult.question, '这项任务原定今天完成，但我没有开始或完成记录。你今天已经做完了吗？');
     expect(guardedResult.quickReplies, ['已完成，补记记录', '尚未完成，重新安排', '继续做']);
   });

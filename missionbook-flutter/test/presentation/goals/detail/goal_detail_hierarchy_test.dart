@@ -32,6 +32,7 @@ class _Records extends DriftRecordRepository {
     String? missionId,
     String? date,
     int offset = 0,
+    int limit = 20,
     bool content = false,
     int contentOffset = 0,
   }) {
@@ -43,6 +44,7 @@ class _Records extends DriftRecordRepository {
       missionId: missionId,
       date: date,
       offset: offset,
+      limit: limit,
       content: content,
       contentOffset: contentOffset,
     );

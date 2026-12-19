@@ -29,6 +29,7 @@ final class SessionState {
   bool jsonOutput = false;
   String? openTurnId;
   AgentStopReason? lastStopReason;
+  String? lastFailureCode;
   int _nextSequence = 0;
   SessionUsage _sessionUsage = const SessionUsage();
   SessionUsage get sessionUsage => _sessionUsage;
@@ -55,6 +56,7 @@ final class SessionState {
   bool _legacyCompaction = false;
   CowSet<String> _legacyContextIds = CowSet();
   Map<String, ToolOutput> get resolvedOutcomes => Map.unmodifiable(_resolved);
+  ToolOutput? resolvedOutcome(String callId) => _resolved[callId];
   bool hasRequestSpec(String id) => _requestSpecs.contains(id);
   List<AgentMessage> get transcript => _transcript.snapshot();
   int get transcriptLength => _transcript.length;
@@ -112,6 +114,7 @@ final class SessionState {
         summaryProfileId = original.summaryProfileId;
         openTurnId = original.openTurnId;
         lastStopReason = original.lastStopReason;
+        lastFailureCode = original.lastFailureCode;
         _transcript.addAll(original._transcript);
         _interruptedAttempts.addAll(original._interruptedAttempts);
         _context.addAll(original._context);
@@ -185,6 +188,7 @@ final class SessionState {
           (reason) => reason.name == readString(data, 'reason'),
           orElse: () => throw const FormatException('未知的轮次结束原因'),
         );
+        lastFailureCode = data['failureCode'] as String?;
         openTurnId = null;
       case 'context_compacted':
         if (_pending.isNotEmpty) throw const FormatException('不能压缩未结算的工具');
@@ -255,8 +259,17 @@ final class SessionState {
         if (names is! List<Object?> || names.any((name) => name is! String)) {
           throw const FormatException('无效工具名称');
         }
-        _refreshToolNames.addAll(names.cast<String>());
-        final replacements = staleToolProjections(_refreshToolNames);
+        final nameSet = names.cast<String>().toSet();
+        final persist = data['persist'] is bool ? data['persist'] as bool : true;
+        final replace = data['replace'] is bool ? data['replace'] as bool : false;
+        if (replace) {
+          _refreshToolNames.clear();
+        }
+        if (persist) {
+          _refreshToolNames.addAll(nameSet);
+        }
+        final targetNames = persist ? _refreshToolNames : nameSet;
+        final replacements = staleToolProjections(targetNames);
         _applyProjections(replacements);
       case 'context_message_replaced':
         if (openTurnId != null || _pending.isNotEmpty) {
@@ -504,17 +517,56 @@ final class SessionState {
     return state;
   }
 
+  static const _nonFactErrorCodes = <String>{
+    'invalid_arguments',
+    'invalid_input',
+    'unknown_tool',
+    'permission_denied',
+    'not_executed',
+    'cancelled',
+  };
+
+  static bool _isNonFactToolError(ToolResultMessage message) =>
+      message.isError && _nonFactErrorCodes.contains(message.errorCode);
+
+  static bool _matchesInvalidationRule(
+    String toolName,
+    Map<String, Object?>? input,
+    Set<String> rules,
+  ) {
+    if (rules.contains(toolName)) return true;
+    final scope = input?['scope'];
+    return scope is String && rules.contains('$toolName:$scope');
+  }
+
   /// 仅变更模型投影；原日志、结果编号和工具配对始终保留。
   Map<String, AgentMessage> staleToolProjections(Set<String> names) {
     final replacements = <String, AgentMessage>{};
+    final callsById = <String, ToolCallBlock>{
+      ..._executedCalls,
+      for (final message in _transcript.whereType<AssistantMessage>())
+        for (final call in message.toolCalls) call.id: call,
+    };
     final staleCalls = {
       for (final message in _transcript.whereType<ToolResultMessage>())
-        if (names.contains(message.toolName)) message.toolCallId,
+        if (!_isNonFactToolError(message) &&
+            _matchesInvalidationRule(
+              message.toolName,
+              callsById[message.toolCallId]?.input,
+              names,
+            ))
+          message.toolCallId,
     };
     var dependsOnResult = false;
     for (final message in _transcript) {
       if (message is UserMessage) dependsOnResult = false;
-      if (message is ToolResultMessage && names.contains(message.toolName)) {
+      if (message is ToolResultMessage &&
+          !_isNonFactToolError(message) &&
+          _matchesInvalidationRule(
+            message.toolName,
+            callsById[message.toolCallId]?.input,
+            names,
+          )) {
         dependsOnResult = true;
         if (!_projectionOverrides.containsKey(message.id)) {
           replacements[message.id] = ToolResultMessage(
@@ -535,17 +587,18 @@ final class SessionState {
           message,
           staleCalls: staleCalls,
         );
-      } else if (message is ContextMessage &&
-          names.contains(
-            _executedCalls[_resolvedNoticeCalls[message.id]]?.name,
-          )) {
-        dependsOnResult = true;
-        if (!_projectionOverrides.containsKey(message.id)) {
-          replacements[message.id] = ContextMessage(
-            id: message.id,
-            source: message.source,
-            text: '[旧工具核对结果已失效，需要当前事实时请重新查询。]',
-          );
+      } else if (message is ContextMessage) {
+        final executed = _executedCalls[_resolvedNoticeCalls[message.id]];
+        if (executed != null &&
+            _matchesInvalidationRule(executed.name, executed.input, names)) {
+          dependsOnResult = true;
+          if (!_projectionOverrides.containsKey(message.id)) {
+            replacements[message.id] = ContextMessage(
+              id: message.id,
+              source: message.source,
+              text: '[旧工具核对结果已失效，需要当前事实时请重新查询。]',
+            );
+          }
         }
       }
     }
@@ -661,6 +714,7 @@ final class SessionState {
     ..jsonOutput = jsonOutput
     ..openTurnId = openTurnId
     ..lastStopReason = lastStopReason
+    ..lastFailureCode = lastFailureCode
     .._nextSequence = _nextSequence
     .._sessionUsage = _sessionUsage
     .._transcript = _transcript.fork()

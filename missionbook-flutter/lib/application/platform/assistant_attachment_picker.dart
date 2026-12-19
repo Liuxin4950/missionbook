@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../assistant/assistant_media.dart';
+import 'file_source.dart';
 
 /// 助手附件选择的抽象端口；原生、Web 的具体实现在 data 层按条件导入。
 ///
@@ -18,6 +19,11 @@ abstract interface class AssistantAttachmentPicker {
     String confirmButtonText = '添加到对话',
     Future<AssistantAttachment?> Function(String name, Uint8List bytes)?
     onOversizedImage,
+  });
+
+  Future<List<PickedFileSource>> pickAnyFiles({
+    int maxCount = AssistantAttachment.maxCount,
+    String confirmButtonText = '添加到对话',
   });
 
   Future<List<({String name, Uint8List bytes})>> pickDevelopmentFiles({

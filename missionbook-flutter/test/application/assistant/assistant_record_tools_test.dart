@@ -99,7 +99,7 @@ void main() {
   for (final expiry in ['下周日', 'invalidZ', '2030-01-01T12:00:00']) {
     test('记忆期限 $expiry 在写入前拒绝，主会话能继续', () async {
       final model = ScriptedModel([
-        (_) => toolResponse('invalid-memory', 'saveMemory', {
+        (_) => toolResponse('invalid-memory', 'memory', { 'method': 'post',
           'content': '晚上不安排学习',
           'layer': 'semantic',
           'basis': '晚上不安排学习',
@@ -126,10 +126,10 @@ void main() {
       }
       final before = await db.select(db.operationReceipts).get();
       final model = ScriptedModel([
-        (_) => toolResponse('missing-record', 'setRecordOwnership', {
+        (_) => toolResponse('missing-record', 'record', { 'method': 'update', 'scope': 'ownership',
           'recordId': 'record',
         }),
-        (_) => toolResponse('read-records', 'getRecord', {}),
+        (_) => toolResponse('read-records', 'record', { 'method': 'get',}),
         (_) => textResponse('记录不存在，本次未修改，查询已完成。'),
       ]);
       final ai = await controller(model);
@@ -154,7 +154,7 @@ void main() {
     final goal = goals.prepareCreation(title: '隔离测试目标');
     await goals.create(goal);
     final model = ScriptedModel([
-      (_) => toolResponse('committed-record', 'setRecordOwnership', {
+      (_) => toolResponse('committed-record', 'record', { 'method': 'update', 'scope': 'ownership',
         'recordId': 'record',
         'goalId': goal.id,
       }),

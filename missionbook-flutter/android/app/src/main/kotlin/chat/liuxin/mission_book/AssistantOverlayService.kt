@@ -745,7 +745,7 @@ class AssistantOverlayService : Service() {
                     }
                 }
             },
-            onDismissPending = { removeMenu(animate = true) },
+            onDismissPanel = { removeMenu(animate = true) },
             pendingOnly = pendingOnly,
         )
         panelRef = panel
@@ -777,12 +777,7 @@ class AssistantOverlayService : Service() {
             }
             panel.viewTreeObserver.addOnGlobalLayoutListener { reposition() }
             panel.setOnApplyWindowInsetsListener { view, insets -> reposition(); view.onApplyWindowInsets(insets) }
-            val duration = menuMotionDuration()
-            if (duration > 0L) {
-                panel.alpha = 0f
-                panel.animate().alpha(1f).setDuration(duration)
-                    .setInterpolator(PathInterpolator(.22f, .8f, .24f, 1f)).start()
-            }
+            animatePanelIn(panel)
             pendingPanelAction = afterLoad
             loadPanel(panel)
         } catch (error: Exception) {
@@ -1744,7 +1739,8 @@ class AssistantOverlayService : Service() {
             },
             onDismiss = {
                 notifyPresentedClosed(request)
-                clearPresentedRequest()
+                presentedRequest = null
+                removeRequestBubble(animate = true)
             },
             onAct = { action, actionId, optionId, text ->
                 val args = mutableMapOf<String, Any?>(
@@ -1788,6 +1784,7 @@ class AssistantOverlayService : Service() {
         if (!placeRequestBubble(view, params, ball)) return "unavailable"
         try {
             windowManager?.addView(view, params)
+            animatePanelIn(view)
             requestBubble = view
             requestBubbleParams = params
             presentedRequest = request
@@ -1828,9 +1825,10 @@ class AssistantOverlayService : Service() {
         )
     }
 
-    private fun removeRequestBubble() {
+    private fun removeRequestBubble(animate: Boolean = false) {
         requestBubble?.let { view ->
-            runCatching { windowManager?.removeView(view) }
+            if (animate && menuMotionDuration() > 0L) animatePanelOut(view, menuMotionDuration())
+            else detachView(view)
         }
         requestBubble = null
         requestBubbleParams = null
@@ -1978,6 +1976,26 @@ class AssistantOverlayService : Service() {
         return true
     }
 
+    private fun animatePanelIn(view: View) {
+        val duration = menuMotionDuration()
+        if (duration == 0L) return
+        view.alpha = 0f
+        view.scaleX = .96f
+        view.scaleY = .96f
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(duration)
+            .setInterpolator(PathInterpolator(.22f, .8f, .24f, 1f)).start()
+    }
+
+    private fun animatePanelOut(view: View, duration: Long) {
+        flushClosingMenu()
+        closingMenu = view
+        view.animate().cancel()
+        view.animate().alpha(0f).scaleX(.96f).scaleY(.96f)
+            .setDuration((duration * 0.8f).toLong().coerceAtLeast(100L))
+            .setInterpolator(PathInterpolator(.4f, 0f, .78f, .25f))
+            .withEndAction { detachView(view) }.start()
+    }
+
     private fun flushClosingMenu() {
         closingMenu?.let { view ->
             view.animate().cancel()
@@ -2008,16 +2026,7 @@ class AssistantOverlayService : Service() {
             return
         }
         if (duration > 0L && view is AssistantOverlayPanel) {
-            flushClosingMenu()
-            closingMenu = view
-            view.animate()
-                .alpha(0f)
-                .scaleX(.96f)
-                .scaleY(.96f)
-                .setDuration((duration * 0.8f).toLong().coerceAtLeast(100L))
-                .setInterpolator(PathInterpolator(.4f, 0f, .78f, .25f))
-                .withEndAction { detachView(view) }
-                .start()
+            animatePanelOut(view, duration)
             return
         }
         detachView(view)

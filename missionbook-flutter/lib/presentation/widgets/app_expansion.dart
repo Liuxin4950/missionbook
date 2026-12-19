@@ -51,7 +51,7 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (widget.key is PageStorageKey) {
+    if (!widget.initiallyExpanded && widget.key is PageStorageKey) {
       _expanded =
           PageStorage.maybeOf(
                 context,

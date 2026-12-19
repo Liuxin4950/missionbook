@@ -456,4 +456,58 @@ void main() {
       throwsArgumentError,
     );
   });
+
+  test('Responses 协议与 inputModalities 往返序列化并兼容旧 supportsImages', () {
+    final catalog = ProviderCatalog(
+      providers: [
+        _provider('resp', protocol: ModelProtocol.responses),
+      ],
+      models: [
+        ProviderModel(
+          profileId: 'resp-text',
+          providerId: 'resp',
+          modelId: 'gpt-5-mini',
+          supportsImages: false,
+          outputLimitField: OutputLimitField.maxCompletionTokens,
+        ),
+        ProviderModel(
+          profileId: 'resp-vision',
+          providerId: 'resp',
+          modelId: 'gpt-5',
+          supportsImages: true,
+        ),
+      ],
+      selection: const ModelSelection(defaultProfileId: 'resp-vision'),
+    );
+    final json = catalog.toJson();
+    final modelsJson = json['models'] as List;
+    expect((modelsJson[0] as Map)['inputModalities'], ['text']);
+    expect((modelsJson[1] as Map)['inputModalities'], ['text', 'image']);
+
+    // inputModalities 优先于旧 supportsImages 字段。
+    final overridden = ProviderModel.fromJson({
+      'profileId': 'm',
+      'providerId': 'resp',
+      'modelId': 'gpt-5',
+      'supportsImages': true,
+      'inputModalities': ['text'],
+    });
+    expect(overridden.supportsImages, isFalse);
+    expect(overridden.inputModalities, ['text']);
+
+    final legacy = ProviderModel.fromJson({
+      'profileId': 'm2',
+      'providerId': 'resp',
+      'modelId': 'gpt-5',
+      'supportsImages': false,
+    });
+    expect(legacy.supportsImages, isFalse);
+    expect(legacy.inputModalities, ['text']);
+
+    final compiled = _profiles(ProviderCatalog.fromJson(json));
+    final respText = compiled.singleWhere((p) => p.id == 'resp-text');
+    expect(respText.protocol, ModelProtocol.responses);
+    expect(respText.endpoint.path, '/v1/responses');
+    expect(respText.outputLimitField, OutputLimitField.maxTokens);
+  });
 }

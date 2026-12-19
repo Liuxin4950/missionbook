@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data' show Int32List;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,8 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/pending_request.dart';
 import '../../theme/app_settings_scopes.dart';
+import '../chat/chat_composer_controls.dart';
+import '../chat/chat_composer_tools.dart';
 import '../shared/assistant_display_widgets.dart';
 import '../shared/assistant_markdown.dart';
 import '../shared/pending_request_center.dart';
@@ -64,7 +67,8 @@ class _WindowsOverlay extends StatefulWidget {
   State<_WindowsOverlay> createState() => _WindowsOverlayState();
 }
 
-class _WindowsOverlayState extends State<_WindowsOverlay> {
+class _WindowsOverlayState extends State<_WindowsOverlay>
+    with SingleTickerProviderStateMixin {
   static const _edgeHandleHeight = 42.0;
 
   final _input = TextEditingController();
@@ -84,8 +88,52 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   String? _error;
   bool _working = false;
   bool _dragged = false;
-  bool _closingTools = false;
-  Timer? _closeToolsTimer;
+  late final _motionController = AnimationController(
+    vsync: this,
+    value: 1,
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  bool _closing = false;
+  static const _toolOrder = [
+    'text',
+    'voice',
+    'capture',
+    'more',
+    'main',
+    'usage',
+    'close',
+    'back',
+  ];
+  static const _panels = {'chat', 'pending', 'notice'};
+  String _surface(_Fields layout) {
+    for (final part in _items(layout['parts'])) {
+      final id = _text(part, 'id');
+      if (_toolOrder.contains(id) || _panels.contains(id)) return id;
+    }
+    return '';
+  }
+
+  bool get _reduced =>
+      _motion == 'reduced' ||
+      (_motion == 'system' && MediaQuery.disableAnimationsOf(context));
+
+  Future<void> _startMotion(String id, {required bool closing}) {
+    _closing = closing;
+    if (id.isEmpty || _reduced) {
+      _motionController.stop();
+      _motionController.value = 1;
+      return Future.value();
+    }
+    final panel = _panels.contains(id);
+    _motionController.duration = Duration(
+      milliseconds: panel
+          ? (closing ? 144 : 180)
+          : (closing ? 153 + 3 * 18 : 220 + 3 * 22),
+    );
+    final animation = _motionController.forward(from: 0);
+    return closing ? animation.orCancel : animation;
+  }
+
   bool _focusAfterLayout = false;
   bool _draftConflict = false;
   String? _lastWorkspaceMethod;
@@ -125,7 +173,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   @override
   void dispose() {
     _channel.setMethodCallHandler(null);
-    _closeToolsTimer?.cancel();
+    _motionController.dispose();
     _draftTimer?.cancel();
     _input.dispose();
     _inputFocus.dispose();
@@ -138,9 +186,12 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     final data = _fields(call.arguments);
     switch (call.method) {
       case 'layout':
+        final surface = _surface(data);
+        if (surface != _surface(_layout)) {
+          unawaited(_startMotion(surface, closing: false));
+        }
         setState(() {
           _layout = data;
-          _closingTools = false;
           if (!_hasChat) _preview = null;
         });
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -343,6 +394,15 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       });
 
   Future<void> _mode(String mode, {bool focus = false}) async {
+    if (mode == 'closed' && !_reduced && _surface(_layout).isNotEmpty) {
+      if (_closing) return;
+      try {
+        await _startMotion(_surface(_layout), closing: true);
+      } on TickerCanceled {
+        return;
+      }
+      if (!mounted || !_closing) return;
+    }
     _focusAfterLayout = focus;
     if (mode != 'chat') _startVoiceWhenReady = false;
     if (mode != 'chat') {
@@ -524,17 +584,15 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       '文字',
       Icons.chat_bubble_outline_rounded,
       () => _mode('chat', focus: true),
-      0,
     ),
-    'voice' => _tool('语音', Icons.mic_none_rounded, _openVoice, 1),
-    'capture' => _tool('截图', Icons.screenshot_monitor_outlined, _capture, 2),
-    'more' => _tool('更多', Icons.more_horiz_rounded, () => _mode('more'), 3),
-    'main' => _tool('会话', Icons.open_in_new_rounded, () => _openMain(), 0),
+    'voice' => _tool('语音', Icons.mic_none_rounded, _openVoice),
+    'capture' => _tool('截图', Icons.screenshot_monitor_outlined, _capture),
+    'more' => _tool('更多', Icons.more_horiz_rounded, () => _mode('more')),
+    'main' => _tool('会话', Icons.open_in_new_rounded, () => _openMain()),
     'usage' => _tool(
       '感知',
       Icons.explore_outlined,
       () => _call('usage'),
-      1,
       selected: _layout['usage'] == true,
       tooltip: _layout['usage'] == true ? '关闭应用感知' : '开启应用感知',
     ),
@@ -542,12 +600,16 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
       '关闭',
       Icons.close_rounded,
       () => _call('closeOverlay'),
-      2,
       tooltip: '关闭悬浮球',
     ),
-    'back' => _tool('返回', Icons.arrow_back_rounded, () => _mode('tools'), 3),
+    'back' => _tool('返回', Icons.arrow_back_rounded, () => _mode('tools')),
     _ => const SizedBox.shrink(),
   };
+
+  String _personaName() {
+    final name = _text(_persona, 'name').trim();
+    return name.isEmpty ? '书祺' : name;
+  }
 
   Widget _avatar(double size) {
     final avatar = _text(_persona, 'avatar');
@@ -582,7 +644,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         clipBehavior: Clip.antiAlias,
         color: context.appColors.primary,
         child: Semantics(
-          label: '书祺助手，拖动到侧边收起',
+          label: '${_personaName()}助手，拖动到侧边收起',
           button: true,
           child: InkWell(
             customBorder: const CircleBorder(),
@@ -592,23 +654,13 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                 (part) => part['id'] == 'text' || part['id'] == 'main',
               );
               final hasChat = parts.any((part) => part['id'] == 'chat');
-              if (hasTools && !hasChat) {
-                final duration = AppMotion.resolve(context, AppMotion.quick);
-                if (duration == Duration.zero) {
-                  _mode('closed');
-                  return;
-                }
-                if (_closingTools) return;
-                setState(() => _closingTools = true);
-                _closeToolsTimer?.cancel();
-                _closeToolsTimer = Timer(duration, () {
-                  if (!mounted) return;
-                  setState(() => _closingTools = false);
-                  _mode('closed');
-                });
-              } else {
-                _mode(hasChat ? 'closed' : 'tools');
-              }
+              unawaited(
+                _mode(
+                  hasChat || hasTools || _surface(_layout) == 'pending'
+                      ? 'closed'
+                      : 'tools',
+                ),
+              );
             },
             child: LayoutBuilder(
               builder: (_, box) => _avatar(box.biggest.shortestSide),
@@ -760,7 +812,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     return AppSectionCard(
       padding: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
         side: BorderSide(color: context.appColors.hairline),
       ),
       child: Column(
@@ -789,6 +841,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                   ),
                 ),
                 TextButton(
+                  style: chatComposerToolStyle(context, labeled: true),
                   onPressed: _working ? null : () => _mode('closed'),
                   child: const Text('稍后'),
                 ),
@@ -796,6 +849,17 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
             ),
           ),
           const Divider(height: 1),
+          if (_working) const LinearProgressIndicator(minHeight: 2),
+          if (_error case final message?)
+            Padding(
+              padding: const EdgeInsets.all(AppMetrics.spaceSm),
+              child: Text(
+                message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: context.appColors.error),
+              ),
+            ),
           Expanded(
             child: requests.isEmpty
                 ? Center(
@@ -815,6 +879,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                       final request = requests[index];
                       return PendingRequestActionCard(
                         summary: request,
+                        busy: _working,
                         compact: true,
                         onOpen: () =>
                             unawaited(_openPendingRequest(request.id)),
@@ -832,7 +897,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Widget _handle() => MouseRegion(
     cursor: SystemMouseCursors.click,
     child: Semantics(
-      label: '展开书祺悬浮球',
+      label: '展开${_personaName()}悬浮球',
       button: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -860,13 +925,11 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Widget _tool(
     String label,
     IconData icon,
-    VoidCallback open,
-    int index, {
+    VoidCallback open, {
     bool selected = false,
     String? tooltip,
   }) => Builder(
     builder: (context) {
-      final duration = AppMotion.resolve(context, AppMotion.quick);
       return Material(
         color: selected
             ? context.appColors.primarySoft
@@ -882,40 +945,27 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: open,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(
-                begin: duration == Duration.zero ? 1.0 : 0.0,
-                end: _closingTools ? 0.0 : 1.0,
-              ),
-              duration: duration == Duration.zero
-                  ? duration
-                  : duration + Duration(milliseconds: 24 * index),
-              curve: AppMotion.curve,
-              builder: (_, value, child) => Transform.scale(
-                scale: .62 + value * .38,
-                child: Opacity(opacity: value, child: child),
-              ),
-              child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppMetrics.spaceXs),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          icon,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.all(AppMetrics.spaceXs),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        icon,
+                        color: context.appColors.primary,
+                        size: AppMetrics.iconMd,
+                      ),
+                      Text(
+                        label,
+                        style: AppTypography.calendarLabel.copyWith(
+                          fontWeight: FontWeight.w600,
                           color: context.appColors.primary,
-                          size: AppMetrics.iconMd,
                         ),
-                        Text(
-                          label,
-                          style: AppTypography.calendarLabel.copyWith(
-                            color: context.appColors.primary,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -929,6 +979,10 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
   Widget _noticeCard() {
     if (_text(_notice, 'inboxId').isNotEmpty) return _proactiveNoticeCard();
     return Material(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+        side: BorderSide(color: context.appColors.hairline),
+      ),
       color: context.appColors.card,
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -948,30 +1002,36 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                 ),
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              spacing: AppMetrics.spaceXs,
+              alignment: WrapAlignment.end,
               children: [
                 TextButton(
+                  style: requestActionStyle(context),
                   onPressed: _working
                       ? null
                       : () => _action('dismissNotice', {'later': true}),
                   child: const Text('5 分钟后再提醒'),
                 ),
                 TextButton(
+                  style: requestActionStyle(context),
                   onPressed: _working ? null : _openNotice,
                   child: const Text('回复'),
                 ),
               ],
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              spacing: AppMetrics.spaceXs,
+              alignment: WrapAlignment.end,
               children: [
                 if (_text(_notice, 'missionId').isNotEmpty)
                   TextButton(
+                    style: requestActionStyle(context),
                     onPressed: _working ? null : _returnToTask,
                     child: const Text('回到任务'),
                   ),
                 TextButton(
+                  style: requestActionStyle(context),
                   onPressed: _working ? null : _helpStuck,
                   child: const Text('我卡住了'),
                 ),
@@ -999,9 +1059,9 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
               label: (value['label'] as String).trim(),
             ),
     ];
-    final quickOptions = options
-        .where((option) => option.id != 'apply' && option.id != 'undo')
-        .take(3);
+    final quickOptions = options.where(
+      (option) => option.id != 'apply' && option.id != 'undo',
+    );
     final applyOption = options
         .where((option) => option.id == 'apply')
         .firstOrNull;
@@ -1009,6 +1069,10 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
         .where((option) => option.id == 'undo')
         .firstOrNull;
     return Material(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+        side: BorderSide(color: context.appColors.hairline),
+      ),
       color: context.appColors.card,
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -1045,11 +1109,15 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                         runSpacing: AppMetrics.spaceXs,
                         children: [
                           for (final option in quickOptions)
-                            ActionChip(
-                              label: Text(option.label),
+                            TextButton(
+                              style: requestActionStyle(
+                                context,
+                                PendingRequestAction.answer,
+                              ),
                               onPressed: _working
                                   ? null
                                   : () => _answerProactive(option.id),
+                              child: Text(option.label),
                             ),
                         ],
                       ),
@@ -1058,11 +1126,16 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                 ),
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              spacing: AppMetrics.spaceXs,
+              alignment: WrapAlignment.end,
               children: [
                 if (applyOption != null)
-                  FilledButton.tonal(
+                  TextButton(
+                    style: requestActionStyle(
+                      context,
+                      PendingRequestAction.approve,
+                    ),
                     onPressed: _working
                         ? null
                         : () => _answerProactive(applyOption.id),
@@ -1070,12 +1143,14 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                   ),
                 if (undoOption != null)
                   TextButton(
+                    style: requestActionStyle(context),
                     onPressed: _working
                         ? null
                         : () => _answerProactive(undoOption.id),
                     child: Text(undoOption.label),
                   ),
                 TextButton(
+                  style: requestActionStyle(context),
                   onPressed: _working ? null : _openProactive,
                   child: Text(canApply ? '微调' : '查看'),
                 ),
@@ -1087,12 +1162,93 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
     );
   }
 
+  Widget _motionFrame(
+    List<_Fields> parts,
+    List<Widget> content,
+    double sx,
+    double sy,
+  ) {
+    Rect bounds(_Fields p) => Rect.fromLTWH(
+      _number(p, 'x').toDouble(),
+      _number(p, 'y').toDouble(),
+      _number(p, 'w').toDouble(),
+      _number(p, 'h').toDouble(),
+    );
+    final ball = parts.where((p) => p['id'] == 'ball').firstOrNull;
+    final anchor = ball == null ? null : bounds(ball).center;
+    final revision = _layout['revision'];
+    final frame = Int32List(1 + parts.length * 4);
+    frame[0] = revision is int ? revision : 0;
+    final children = <Widget>[];
+    for (var i = 0; i < parts.length; i++) {
+      final part = parts[i];
+      final id = _text(part, 'id');
+      final target = bounds(part);
+      final index = _toolOrder.indexOf(id);
+      final panel = _panels.contains(id);
+      var opacity = 1.0;
+      var scale = 1.0;
+      var center = target.center;
+      if ((index >= 0 || panel) && !_reduced) {
+        var t = _motionController.value;
+        if (!panel) {
+          final delay = _closing ? (3 - index % 4) * 18 : index % 4 * 22;
+          final elapsed = t * (_closing ? 207 : 286);
+          t = ((elapsed - delay) / (_closing ? 153 : 220)).clamp(0.0, 1.0);
+        }
+        opacity = _closing
+            ? 1 - const Cubic(.4, 0, .78, .25).transform(t)
+            : (panel ? AppMotion.curve : const Cubic(.22, .75, .25, 1))
+                  .transform(t);
+        scale = panel ? .96 + .04 * opacity : .55 + .45 * opacity;
+        if (!panel && anchor != null) {
+          center = Offset.lerp(anchor, target.center, opacity)!;
+        }
+      }
+      final rect = opacity == 0
+          ? Rect.zero
+          : Rect.fromCenter(
+              center: center,
+              width: target.width * scale,
+              height: target.height * scale,
+            );
+      frame.setAll(1 + i * 4, [
+        rect.left.round(),
+        rect.top.round(),
+        rect.right.round(),
+        rect.bottom.round(),
+      ]);
+      children.add(
+        Positioned(
+          key: ValueKey(id),
+          left: (center.dx - target.width / 2) * sx,
+          top: (center.dy - target.height / 2) * sy,
+          width: target.width * sx,
+          height: target.height * sy,
+          child: IgnorePointer(
+            ignoring: (panel || index >= 0) && (_closing || opacity < .5),
+            child: Transform.scale(
+              scale: scale,
+              child: Opacity(opacity: opacity, child: content[i]),
+            ),
+          ),
+        ),
+      );
+    }
+    if (revision is int && _surface(_layout).isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _layout['revision'] == revision) {
+          unawaited(_call('motionRegion', frame));
+        }
+      });
+    }
+    return Stack(children: children);
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final reduced =
-        _motion == 'reduced' ||
-        (_motion == 'system' && media.disableAnimations);
+    final reduced = _reduced;
     if (_hasChat &&
         _startVoiceWhenReady &&
         _key.isNotEmpty &&
@@ -1130,18 +1286,14 @@ class _WindowsOverlayState extends State<_WindowsOverlay> {
                 }
                 final xScale = box.maxWidth / nativeWidth;
                 final yScale = box.maxHeight / nativeHeight;
-                return Stack(
-                  children: [
-                    for (final part in _items(_layout['parts']))
-                      Positioned(
-                        key: ValueKey(_text(part, 'id')),
-                        left: _number(part, 'x') * xScale,
-                        top: _number(part, 'y') * yScale,
-                        width: _number(part, 'w') * xScale,
-                        height: _number(part, 'h') * yScale,
-                        child: _part(_text(part, 'id')),
-                      ),
-                  ],
+                final parts = _items(_layout['parts']);
+                final content = [
+                  for (final part in parts) _part(_text(part, 'id')),
+                ];
+                return AnimatedBuilder(
+                  animation: _motionController,
+                  builder: (_, _) =>
+                      _motionFrame(parts, content, xScale, yScale),
                 );
               },
             ),

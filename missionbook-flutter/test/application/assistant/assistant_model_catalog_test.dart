@@ -172,6 +172,20 @@ void main() {
     );
     expect(
       AssistantModelCatalog.requestEndpoint(
+        'https://example.invalid',
+        ModelProtocol.responses,
+      ).path,
+      '/v1/responses',
+    );
+    expect(
+      AssistantModelCatalog.requestEndpoint(
+        'https://example.invalid/proxy/v1/responses',
+        ModelProtocol.responses,
+      ).path,
+      '/proxy/v1/responses',
+    );
+    expect(
+      AssistantModelCatalog.requestEndpoint(
         'https://example.invalid/proxy/v1',
         ModelProtocol.messages,
       ).path,
@@ -184,6 +198,82 @@ void main() {
       ).path,
       '/chat/completions',
     );
+  });
+
+  test('fetchDetails 解析 data 数组与 models 映射中的容量和 inputModalities', () async {
+    final dataCatalog = AssistantModelCatalog(
+      clientFactory: () => MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 'vision-pro',
+                'display_name': 'Vision Pro',
+                'context_length': 200000,
+                'top_provider': {'max_completion_tokens': 16384},
+                'architecture': {
+                  'input_modalities': ['text', 'image'],
+                },
+              },
+              {
+                'id': 'text-only',
+                'name': 'text-only',
+                'limit': {'context': 64000, 'output': 4096},
+                'input_modalities': ['text'],
+              },
+            ],
+          }),
+          200,
+        ),
+      ),
+    );
+    final dataModels = await dataCatalog.fetchDetails(
+      address: 'https://example.invalid/v1',
+      protocol: ModelProtocol.chatCompletions,
+      credential: '',
+    );
+    expect(dataModels.map((m) => m.id), ['text-only', 'vision-pro']);
+    expect(dataModels[0].name, isNull);
+    expect(dataModels[0].contextWindow, 64000);
+    expect(dataModels[0].maxTokens, 4096);
+    expect(dataModels[0].inputModalities, ['text']);
+    expect(dataModels[0].supportsImages, isFalse);
+    expect(dataModels[1].name, 'Vision Pro');
+    expect(dataModels[1].contextWindow, 200000);
+    expect(dataModels[1].maxTokens, 16384);
+    expect(dataModels[1].inputModalities, ['text', 'image']);
+    expect(dataModels[1].supportsImages, isTrue);
+
+    final mapCatalog = AssistantModelCatalog(
+      clientFactory: () => MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'models': {
+              'gw-alias': {
+                'id': 'canonical-id',
+                'displayName': 'Gateway Alias',
+                'contextWindow': 128000,
+                'maxOutputTokens': 8192,
+                'modalities': {
+                  'input': ['text', 'image'],
+                },
+              },
+            },
+          }),
+          200,
+        ),
+      ),
+    );
+    final mapModels = await mapCatalog.fetchDetails(
+      address: 'https://example.invalid/v1',
+      protocol: ModelProtocol.responses,
+      credential: '',
+    );
+    expect(mapModels.single.id, 'gw-alias');
+    expect(mapModels.single.name, 'Gateway Alias');
+    expect(mapModels.single.contextWindow, 128000);
+    expect(mapModels.single.maxTokens, 8192);
+    expect(mapModels.single.inputModalities, ['text', 'image']);
   });
 
   test('拒绝无效地址且不发出请求', () async {

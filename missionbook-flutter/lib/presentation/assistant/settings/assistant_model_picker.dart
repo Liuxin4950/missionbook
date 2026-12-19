@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../../../application/assistant/assistant_model_catalog.dart';
 import '../../../application/assistant/assistant_provider_catalog.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_inputs.dart';
+import 'assistant_model_presentation.dart';
 
 /// 按服务分组选择模型，返回 profileId，取消返回 null。
 class AssistantModelChoicePicker extends StatefulWidget {
@@ -77,7 +79,9 @@ class _AssistantModelChoicePickerState
               child: Semantics(
                 header: true,
                 child: Text(
-                  groupList[i].first.provider.displayName,
+                  '${groupList[i].first.provider.displayName} · ${assistantProtocolShortLabel(groupList[i].first.provider.protocol)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: context.appColors.textSecondary,
                   ),
@@ -91,9 +95,18 @@ class _AssistantModelChoicePickerState
               final choice = groupList[i][index];
               return _ModelChoiceRow(
                 title: choice.model.label,
-                subtitle: choice.model.label == choice.model.modelId
-                    ? null
-                    : choice.model.modelId,
+                subtitle: [
+                  if (choice.model.label != choice.model.modelId)
+                    choice.model.modelId,
+                  assistantFormatTokens(choice.model.contextWindowTokens),
+                ].join(' · '),
+                trailing: choice.model.supportsImages
+                    ? Icon(
+                        Icons.image_outlined,
+                        size: AppMetrics.iconXs,
+                        color: context.appColors.primary,
+                      )
+                    : null,
                 selected: choice.model.profileId == widget.selectedProfileId,
                 onTap: () => Navigator.of(context).pop(choice.model.profileId),
               );
@@ -111,9 +124,11 @@ class AssistantModelPicker extends StatefulWidget {
     super.key,
     required this.models,
     required this.selected,
+    this.discovered,
   });
   final List<String> models;
   final String selected;
+  final List<DiscoveredProviderModel>? discovered;
 
   @override
   State<AssistantModelPicker> createState() => _AssistantModelPickerState();
@@ -124,9 +139,16 @@ class _AssistantModelPickerState extends State<AssistantModelPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final models = widget.models
-        .where((model) => model.toLowerCase().contains(_query.toLowerCase()))
-        .toList();
+    final byId = {
+      for (final item in widget.discovered ?? const <DiscoveredProviderModel>[])
+        item.id: item,
+    };
+    final query = _query.toLowerCase();
+    final models = widget.models.where((model) {
+      if (model.toLowerCase().contains(query)) return true;
+      final name = byId[model]?.name?.toLowerCase();
+      return name != null && name.contains(query);
+    }).toList();
     return _ModelPickerDialog(
       title: '添加模型',
       searchLabel: '搜索模型',
@@ -138,8 +160,24 @@ class _AssistantModelPickerState extends State<AssistantModelPicker> {
           itemCount: models.length,
           itemBuilder: (context, index) {
             final model = models[index];
+            final detail = byId[model];
+            final meta = [
+              if (detail?.name != null) detail!.name!,
+              if (detail?.contextWindow != null)
+                assistantFormatTokens(detail!.contextWindow!),
+              if (detail?.maxTokens != null)
+                '输出 ${assistantFormatTokens(detail!.maxTokens!)}',
+            ];
             return _ModelChoiceRow(
               title: model,
+              subtitle: meta.isEmpty ? null : meta.join(' · '),
+              trailing: detail?.supportsImages == true
+                  ? Icon(
+                      Icons.image_outlined,
+                      size: AppMetrics.iconXs,
+                      color: context.appColors.primary,
+                    )
+                  : null,
               selected: model == widget.selected,
               onTap: () => Navigator.of(context).pop(model),
             );
@@ -230,10 +268,12 @@ class _ModelChoiceRow extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.subtitle,
+    this.trailing,
   });
 
   final String title;
   final String? subtitle;
+  final Widget? trailing;
   final bool selected;
   final VoidCallback onTap;
 
@@ -269,6 +309,10 @@ class _ModelChoiceRow extends StatelessWidget {
               ],
             ),
           ),
+          if (trailing != null) ...[
+            const SizedBox(width: AppMetrics.spaceSm),
+            trailing!,
+          ],
           if (selected) ...[
             const SizedBox(width: AppMetrics.spaceSm),
             Icon(

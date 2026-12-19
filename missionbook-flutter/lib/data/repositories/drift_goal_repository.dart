@@ -1,17 +1,37 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/entities/goal_entities.dart';
 import '../../domain/entities/mission_entities.dart';
 import '../../domain/repositories/repositories.dart';
 import '../local/app_database.dart';
 import 'drift_mappers.dart';
+import 'drift_mission_repository.dart';
+
+part 'goal_maintenance.dart';
 
 /// 将业务对象与数据库行相互转换，执行目标的真实读写。
 class DriftGoalRepository implements GoalRepository {
   DriftGoalRepository(this.database); // App 传入与任务仓储共用的数据库连接。
   final AppDatabase database;
+
+  @override
+  Future<GoalMaintenanceProposal> prepareGoalMaintenance(
+    String goalId,
+    GoalMaintenanceAction action,
+    DateTime now,
+  ) => database.transaction(
+    () async => (await _maintenance(goalId, action, now)).proposal,
+  );
+
+  @override
+  Future<MaintenanceCommit> applyGoalMaintenance(
+    GoalMaintenanceProposal proposal,
+    String operationId,
+    DateTime now,
+  ) => _applyGoalMaintenance(proposal, operationId, now);
 
   @override
   Future<void> create(Goal goal) async {
@@ -30,7 +50,7 @@ class DriftGoalRepository implements GoalRepository {
   @override
   Future<List<Goal>> findGoals({GoalFilter filter = GoalFilter.current}) async {
     final query = database.select(database.goals);
-    if (filter != GoalFilter.all) {
+    if (filter == GoalFilter.current || filter == GoalFilter.dropped) {
       query.where((row) {
         final dropped = row.status.equals('DROPPED');
         return filter == GoalFilter.dropped ? dropped : dropped.not();
@@ -42,6 +62,7 @@ class DriftGoalRepository implements GoalRepository {
       (row) => OrderingTerm.desc(switch (filter) {
         GoalFilter.current => row.createdAt,
         GoalFilter.dropped => row.updatedAt,
+        GoalFilter.archived => row.updatedAt,
         GoalFilter.all => row.status.caseMatch(
           when: {const Constant('DROPPED'): row.updatedAt},
           orElse: row.createdAt,
@@ -49,7 +70,13 @@ class DriftGoalRepository implements GoalRepository {
       }),
       (row) => OrderingTerm.asc(row.id),
     ]);
-    return (await query.get()).map(_fromRow).toList();
+    final archived = await _archivedGoals();
+    return [
+      for (final row in await query.get())
+        if (filter == GoalFilter.all ||
+            (filter == GoalFilter.archived) == archived.contains(row.id))
+          _fromRow(row, archived: archived.contains(row.id)),
+    ];
   }
 
   @override
@@ -199,11 +226,63 @@ class DriftGoalRepository implements GoalRepository {
   }
 
   @override
+  Future<void> deleteGoal(Goal expected) => database.transaction(() async {
+    await _lockGoals();
+    final preview = await _maintenance(
+      expected.id,
+      GoalMaintenanceAction.detach,
+      DateTime.now(),
+    );
+    if (!preview.proposal.goal.sameVersion(expected)) {
+      throw StateError('目标已变化，请重新查询');
+    }
+    await _removeGoal(expected.id);
+  });
+
+  Future<void> _removeGoal(String id) async {
+    for (final sql in [
+      'UPDATE missions SET goal_id=NULL, goal_node_id=NULL WHERE goal_id=?',
+      'UPDATE records SET goal_id=NULL, goal_node_id=NULL WHERE goal_id=?',
+      'UPDATE memory_items SET goal_id=NULL WHERE goal_id=?',
+      'UPDATE memory_topics SET goal_id=NULL WHERE goal_id=?',
+      'UPDATE assistant_sessions SET goal_id=NULL, node_id=NULL WHERE goal_id=?',
+      'DELETE FROM import_receipts WHERE goal_id=?',
+      'DELETE FROM proactive_inbox WHERE goal_id=?',
+    ]) {
+      await database.customStatement(sql, [id]);
+    }
+    await _clearArchive(id);
+    final targets = [id, ...(await findNodes(id)).map((n) => n.id)];
+    for (final target in targets) {
+      await (database.delete(database.analysisJobs)..where(
+            (r) =>
+                r.targetId.equals(target) &
+                r.scope.equals(target == id ? 'goal' : 'node'),
+          ))
+          .go();
+      await (database.delete(database.analysisVersions)..where(
+            (r) =>
+                r.targetId.equals(target) &
+                r.scope.equals(target == id ? 'goal' : 'node'),
+          ))
+          .go();
+    }
+    await (database.delete(
+      database.goalNodes,
+    )..where((r) => r.goalId.equals(id))).go();
+    await (database.delete(database.goals)..where((r) => r.id.equals(id))).go();
+  }
+
+  @override
   Future<void> setGoalStatus(Goal expected, GoalStatus status) async {
     await database.transaction(() async {
       await _lockGoals();
       final current = await findById(expected.id);
       if (current == null) throw StateError('目标不存在，请返回列表刷新');
+      if (current.status == GoalStatus.archived ||
+          status == GoalStatus.archived) {
+        throw StateError('请使用归档或恢复操作');
+      }
       if (current.status == status &&
           current.title == expected.title &&
           current.description == expected.description &&
@@ -229,18 +308,25 @@ class DriftGoalRepository implements GoalRepository {
   Future<bool> matchesOutline(GoalOutlineCreation request) =>
       database.transaction(() async {
         final saved = await findById(request.goal.id);
-        return saved != null &&
-            saved.matchesRequest(request.goal) &&
+        if (saved == null) return false;
+        if (request.existingGoal) {
+          return request.matchesNodes(await findNodes(saved.id), saved.createdAt);
+        }
+        return saved.matchesRequest(request.goal) &&
             request.matchesNodes(await findNodes(saved.id), saved.createdAt);
       });
 
   @override
   Future<void> importOutline(GoalOutlineCreation request) async {
     final goal = request.goal;
-    goal.validateForCreation();
     if (request.nodes.length > GoalImportLimits.nodes) {
       throw ArgumentError('目标大纲最多包含 ${GoalImportLimits.nodes} 个节点');
     }
+    if (request.existingGoal) {
+      await _importOutlineAppend(request);
+      return;
+    }
+    goal.validateForCreation();
     final ids = <String>{goal.id}; // 导入请求内目标与节点都使用不重复的全局编号。
     final depths = <String, int>{};
     final nextOrder = <String?, int>{};
@@ -284,6 +370,73 @@ class DriftGoalRepository implements GoalRepository {
     });
   }
 
+  Future<void> _importOutlineAppend(GoalOutlineCreation request) async {
+    final goal = request.goal;
+    final incomingIds = <String>{};
+    for (final node in request.nodes) {
+      node.validate();
+      if (node.goalId != goal.id ||
+          !incomingIds.add(node.id) ||
+          node.archivedAt != null) {
+        throw ArgumentError('追加节点的归属或状态不合法');
+      }
+    }
+    await database.transaction(() async {
+      await _lockNodes();
+      await _requireGoal(goal.id);
+      final existingNodes = await _readNodes(goal.id);
+      if (request.matchesNodes(existingNodes, goal.createdAt)) {
+        return; // 幂等重放：节点已全部落库。
+      }
+      final existingById = {for (final node in existingNodes) node.id: node};
+      for (final node in request.nodes) {
+        if (existingById.containsKey(node.id)) {
+          throw StateError('这次大纲追加编号已有不同内容，请先核对目标节点');
+        }
+      }
+      final depths = <String, int>{};
+      int depthOfExisting(String id) {
+        final cached = depths[id];
+        if (cached != null) return cached;
+        final node = existingById[id];
+        if (node == null) throw ArgumentError('父节点不存在');
+        final depth = node.parentNodeId == null
+            ? 1
+            : depthOfExisting(node.parentNodeId!) + 1;
+        depths[id] = depth;
+        return depth;
+      }
+
+      final nextOrder = <String?, int>{};
+      for (final node in existingNodes) {
+        nextOrder[node.parentNodeId] = (nextOrder[node.parentNodeId] ?? 0) + 1;
+      }
+      final rows = <GoalNodesCompanion>[];
+      for (final node in request.nodes) {
+        final parentId = node.parentNodeId;
+        final int depth;
+        if (parentId == null) {
+          depth = 1;
+        } else if (depths.containsKey(parentId)) {
+          depth = depths[parentId]! + 1;
+        } else {
+          _requireActiveParent(parentId, existingNodes);
+          depth = depthOfExisting(parentId) + 1;
+        }
+        if (depth > maxGoalNodeDepth) {
+          throw ArgumentError('目标大纲不能超过 $maxGoalNodeDepth 层');
+        }
+        depths[node.id] = depth;
+        final order = nextOrder[parentId] ?? 0;
+        nextOrder[parentId] = order + 1;
+        rows.add(newNodeRow(node, order));
+      }
+      await database.batch(
+        (batch) => batch.insertAll(database.goalNodes, rows),
+      );
+    });
+  }
+
   Future<void> _lockGoals() =>
       database.customStatement('UPDATE goals SET id = id WHERE 0');
 
@@ -298,6 +451,7 @@ class DriftGoalRepository implements GoalRepository {
     GoalStatus.paused => 'PAUSED',
     GoalStatus.achieved => 'ACHIEVED',
     GoalStatus.dropped => 'DROPPED',
+    GoalStatus.archived => throw ArgumentError('请使用归档操作'),
   };
 
   @override
@@ -305,7 +459,7 @@ class DriftGoalRepository implements GoalRepository {
     final row = await (database.select(
       database.goals,
     )..where((row) => row.id.equals(id))).getSingleOrNull();
-    return row == null ? null : _fromRow(row);
+    return row == null ? null : _fromRow(row, archived: await _isArchived(id));
   }
 
   @override
@@ -514,11 +668,16 @@ class DriftGoalRepository implements GoalRepository {
             OrderingTerm.asc(nodes.id),
           ]);
     final choices = <String, MissionGoalChoices>{};
+    final archived = await _archivedGoals();
     for (final row in await query.get()) {
       final goal = row.readTable(goals);
+      if (ids == null && archived.contains(goal.id)) continue;
       final choice = choices.putIfAbsent(
         goal.id,
-        () => MissionGoalChoices(goal: _fromRow(goal), nodes: []),
+        () => MissionGoalChoices(
+          goal: _fromRow(goal, archived: archived.contains(goal.id)),
+          nodes: [],
+        ),
       );
       final node = row.readTableOrNull(nodes);
       if (node != null) choice.nodes.add(_nodeFromRow(node));
@@ -602,19 +761,21 @@ class DriftGoalRepository implements GoalRepository {
       DateTime.fromMillisecondsSinceEpoch(milliseconds, isUtc: true);
 
   /// 数据库行进入业务层前，还原枚举与 UTC 时间；页面无需自行转换。
-  Goal _fromRow(GoalRow row) => Goal(
+  Goal _fromRow(GoalRow row, {bool archived = false}) => Goal(
     id: row.id,
     title: row.title,
     description: row.description,
     why: row.why,
     desireLevel: row.desireLevel,
-    status: switch (row.status) {
-      'ACTIVE' => GoalStatus.active,
-      'PAUSED' => GoalStatus.paused,
-      'ACHIEVED' => GoalStatus.achieved,
-      'DROPPED' => GoalStatus.dropped,
-      _ => throw FormatException('无法识别目标状态：${row.status}'),
-    },
+    status: archived
+        ? GoalStatus.archived
+        : switch (row.status) {
+            'ACTIVE' => GoalStatus.active,
+            'PAUSED' => GoalStatus.paused,
+            'ACHIEVED' => GoalStatus.achieved,
+            'DROPPED' => GoalStatus.dropped,
+            _ => throw FormatException('无法识别目标状态：${row.status}'),
+          },
     createdAt: DateTime.fromMillisecondsSinceEpoch(row.createdAt, isUtc: true),
     updatedAt: DateTime.fromMillisecondsSinceEpoch(row.updatedAt, isUtc: true),
   );

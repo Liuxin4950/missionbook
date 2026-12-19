@@ -149,6 +149,32 @@ Map<String, Object?> encodeModelRequest(
             .toList(),
     };
   }
+  if (profile.protocol == ModelProtocol.responses) {
+    return {
+      'model': profile.model,
+      'max_output_tokens': outputLimit,
+      'stream': stream,
+      if (request.systemPrompt.isNotEmpty) 'instructions': request.systemPrompt,
+      'input': _responsesInput(request.messages),
+      if (spelling != null)
+        'reasoning': {'effort': spelling, 'summary': 'auto'},
+      if (request.jsonOutput)
+        'text': {
+          'format': {'type': 'json_object'},
+        },
+      if (profile.temperature != null) 'temperature': profile.temperature,
+      if (request.tools.isNotEmpty)
+        'tools': [
+          for (final tool in request.tools)
+            {
+              'type': 'function',
+              'name': tool.name,
+              'description': tool.description,
+              'parameters': tool.inputSchema,
+            },
+        ],
+    };
+  }
   final chatMessages = <Map<String, Object?>>[];
   for (final message in request.messages) {
     final encoded = _chatMessage(message, profile, request.tools.isNotEmpty);
@@ -342,6 +368,75 @@ Map<String, Object?> _chatMessage(
   }
 }
 
+List<Map<String, Object?>> _responsesInput(List<AgentMessage> messages) {
+  final items = <Map<String, Object?>>[];
+  for (final message in messages) {
+    switch (message) {
+      case ToolResultMessage():
+        items.add({
+          'type': 'function_call_output',
+          'call_id': message.toolCallId,
+          'output': message.text,
+        });
+      case ContextMessage() || ContextSummaryMessage():
+        items.add({
+          'role': 'user',
+          'content': [
+            {'type': 'input_text', 'text': contextMessageText(message)},
+          ],
+        });
+      case UserMessage():
+        items.add({
+          'role': 'user',
+          'content': [
+            for (final block in message.content)
+              switch (block) {
+                TextBlock() => <String, Object?>{
+                  'type': 'input_text',
+                  'text': block.text,
+                },
+                ImageBlock() =>
+                  block.fileId != null
+                      ? <String, Object?>{
+                          'type': 'input_image',
+                          'file_id': block.fileId,
+                        }
+                      : <String, Object?>{
+                          'type': 'input_image',
+                          'image_url': block.url,
+                          'detail': block.detail.name,
+                        },
+                _ => throw const FormatException('用户消息出现无效内容'),
+              },
+          ],
+        });
+      case AssistantMessage():
+        final textBlocks = message.content
+            .whereType<TextBlock>()
+            .where((block) => block.text.isNotEmpty)
+            .toList();
+        if (textBlocks.isNotEmpty) {
+          items.add({
+            'role': 'assistant',
+            'content': [
+              for (final block in textBlocks)
+                {'type': 'output_text', 'text': block.text},
+            ],
+          });
+        }
+        for (final call in message.toolCalls) {
+          items.add({
+            'type': 'function_call',
+            'call_id': call.id,
+            'name': call.name,
+            'arguments': jsonEncode(call.input),
+          });
+        }
+    }
+  }
+  return items;
+}
+
 String contextMessageText(AgentMessage message) {
   if (message is ContextMessage) {
     return '[背景资料；来源：${message.source}]\n${message.text}';
@@ -391,6 +486,96 @@ ModelResponse decodeModelResponse(
         default:
           throw const FormatException('未知模型内容块');
       }
+    }
+  } else if (profile.protocol == ModelProtocol.responses) {
+    model = body['model'] is String ? body['model']! as String : profile.model;
+    final output = body['output'];
+    if (output is! List<Object?>) throw const FormatException('缺少 output');
+    final status = body['status'];
+    final incompleteDetails = body['incomplete_details'];
+    final incompleteReason = incompleteDetails is Map<String, Object?>
+        ? incompleteDetails['reason']
+        : null;
+    var refused = false;
+    var hasToolCall = false;
+    for (final rawItem in output) {
+      final item = readObject(rawItem);
+      switch (item['type']) {
+        case 'message':
+          final content = item['content'];
+          if (content is! List<Object?>) continue;
+          for (final rawPart in content) {
+            final part = readObject(rawPart);
+            switch (part['type']) {
+              case 'output_text':
+                blocks.add(TextBlock(text: readString(part, 'text')));
+              case 'refusal':
+                refused = true;
+                final refusal = part['refusal'];
+                if (refusal is String && refusal.isNotEmpty) {
+                  blocks.add(TextBlock(text: refusal));
+                }
+            }
+          }
+        case 'reasoning':
+          final summary = item['summary'];
+          if (summary is List<Object?>) {
+            for (final rawPart in summary) {
+              final part = readObject(rawPart);
+              if (part['type'] == 'summary_text') {
+                final text = part['text'];
+                if (text is String && text.isNotEmpty) {
+                  blocks.add(ThinkingBlock(text: text));
+                }
+              }
+            }
+          } else {
+            final content = item['content'];
+            if (content is List<Object?>) {
+              for (final rawPart in content) {
+                final part = readObject(rawPart);
+                if (part['type'] == 'reasoning_text') {
+                  final text = part['text'];
+                  if (text is String && text.isNotEmpty) {
+                    blocks.add(ThinkingBlock(text: text));
+                  }
+                }
+              }
+            }
+          }
+        case 'function_call':
+          final callId = item['call_id'] ?? item['id'];
+          if (callId is! String || callId.isEmpty) {
+            throw const FormatException('缺少 function_call 的 call_id');
+          }
+          final name = readString(item, 'name');
+          final rawArgs = readString(item, 'arguments');
+          try {
+            blocks.add(
+              ToolCallBlock(
+                id: callId,
+                name: name,
+                input: readObject(jsonDecode(rawArgs)),
+              ),
+            );
+            hasToolCall = true;
+          } on FormatException {
+            if (status != 'incomplete' ||
+                incompleteReason != 'max_output_tokens') {
+              rethrow;
+            }
+          }
+      }
+    }
+    if (hasToolCall) {
+      reason = ModelStopReason.toolUse;
+    } else if (refused || incompleteReason == 'content_filter') {
+      reason = ModelStopReason.refused;
+    } else if (status == 'incomplete' &&
+        incompleteReason == 'max_output_tokens') {
+      reason = ModelStopReason.maxTokens;
+    } else {
+      reason = ModelStopReason.completed;
     }
   } else {
     model = readString(body, 'model');
@@ -485,6 +670,36 @@ TokenUsage decodeUsage(ModelProtocol protocol, Object? value) {
     return optionalCount(raw, '推理') ?? 0;
   }
 
+  if (protocol == ModelProtocol.responses) {
+    final input = count('input_tokens');
+    final inputDetails = json['input_tokens_details'];
+    final cachedRaw = optionalCount(
+      inputDetails is Map<String, Object?>
+          ? inputDetails['cached_tokens']
+          : null,
+      '缓存命中',
+    );
+    final cached = cachedRaw ?? 0;
+    if (cached > input) throw const FormatException('缓存 token 超过输入');
+    final output = count('output_tokens');
+    final outputDetails = json['output_tokens_details'];
+    final reasoningRaw = optionalCount(
+      outputDetails is Map<String, Object?>
+          ? outputDetails['reasoning_tokens']
+          : null,
+      '推理',
+    );
+    final reasoning = reasoningRaw ?? 0;
+    if (reasoning > output) throw const FormatException('推理 token 超过输出');
+    return TokenUsage(
+      inputTokens: input,
+      outputTokens: output,
+      cachedInputTokens: cached,
+      reasoningTokens: reasoning,
+      cacheReported: cachedRaw != null,
+      reasoningReported: reasoningRaw != null,
+    );
+  }
   if (protocol == ModelProtocol.messages) {
     final input = count('input_tokens');
     final cacheReadRaw = optionalCount(json['cache_read_input_tokens'], '缓存读取');

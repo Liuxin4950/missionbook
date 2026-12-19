@@ -170,6 +170,36 @@ void main() {
     );
     expect((await missions.findDetail(missionId: id))!.events, isEmpty);
   });
+  test('弹性任务暂停后结束，旧版本遗漏的同步记录也能清除', () async {
+    final id = await create();
+    await reschedule(id, flexible: true);
+    for (final type in [
+      ExecutionEventType.start,
+      ExecutionEventType.pause,
+      ExecutionEventType.end,
+    ]) {
+      final detail = (await missions.findDetail(missionId: id))!;
+      await missions.execute(
+        missions.prepareExecution(
+          detail: detail,
+          type: type,
+          report: type == ExecutionEventType.end
+              ? UserReportedResult.completed
+              : null,
+        ),
+      );
+      await service.refresh();
+      if (type == ExecutionEventType.pause) {
+        expect(
+          dispatcher.visible.values.single.kind,
+          ReminderKind.executionPaused,
+        );
+        await store.rememberSynchronizedMissions({});
+      }
+    }
+    expect(dispatcher.visible, isEmpty);
+  });
+
   test('执行摘要复用真实时间规则：暂停冻结、延长不恢复、继续累计、END撤销', () async {
     final id = await create(duration: 120);
     await service.refresh();
@@ -250,4 +280,140 @@ void main() {
       );
     },
   );
+
+  test(
+    '弹性任务开始、暂停、结束后重启不残留通知，且不影响另一运行中任务',
+    () async {
+      final flex = missions.prepareCreation(
+        title: '弹性任务',
+        scheduledDate: '2026-10-25',
+        timeZone: 'Asia/Shanghai',
+        timePolicy: TimePolicy.flexible,
+        plannedDurationMinutes: 30,
+      );
+      final other = missions.prepareCreation(
+        title: '并行任务',
+        scheduledDate: '2026-10-25',
+        timeZone: 'Asia/Shanghai',
+        timePolicy: TimePolicy.flexible,
+        plannedDurationMinutes: 45,
+      );
+      await missions.createPrepared(flex);
+      await missions.createPrepared(other);
+      final flexId = flex.mission.id;
+      final otherId = other.mission.id;
+
+      await missions.execute(
+        missions.prepareExecution(
+          detail: (await missions.findDetail(missionId: flexId))!,
+          type: ExecutionEventType.start,
+        ),
+      );
+      // 同一时间只允许一个运行中任务：先暂停弹性任务再开始并行任务，测试结束弹性任务不影响并行任务。
+      await service.refresh();
+      expect(dispatcher.visible, hasLength(1));
+
+      await missions.execute(
+        missions.prepareExecution(
+          detail: (await missions.findDetail(missionId: flexId))!,
+          type: ExecutionEventType.pause,
+        ),
+      );
+      await missions.execute(
+        missions.prepareExecution(
+          detail: (await missions.findDetail(missionId: otherId))!,
+          type: ExecutionEventType.start,
+        ),
+      );
+      await service.refresh();
+      expect(dispatcher.visible, hasLength(2));
+      final otherBefore = dispatcher.visible.values.singleWhere(
+        (r) => r.missionId == otherId,
+      );
+
+      await missions.execute(
+        missions.prepareExecution(
+          detail: (await missions.findDetail(missionId: flexId))!,
+          type: ExecutionEventType.end,
+          report: UserReportedResult.completed,
+        ),
+      );
+      await service.refresh();
+      final otherAfter = dispatcher.visible.values.single;
+      expect(otherAfter.missionId, otherId);
+      expect(otherAfter.expectedSequence, otherBefore.expectedSequence);
+
+      // 模拟冷启动：重新加载 ReminderStore 与新服务实例。
+      final restarted = AppNotificationService(
+        missions: missions,
+        store: store,
+        dispatcher: dispatcher,
+        now: () => now,
+      );
+      await restarted.start();
+      expect(dispatcher.visible.values.map((r) => r.missionId), [otherId]);
+      expect(
+        store.notificationIds.keys.where((k) => k.contains(flexId)),
+        isEmpty,
+      );
+      await restarted.dispose();
+    },
+  );
+
+  test('任务 reset 撤销执行通知，FIXED 转 FLEXIBLE 清理预分配执行通知编号', () async {
+    final fixedId = await create();
+    await service.refresh();
+    expect(
+      store.notificationIds.containsKey('mission-$fixedId-execution'),
+      isTrue,
+    );
+    // 固定转弹性（未开始）：必须遗忘预分配执行编号。
+    final detail = (await missions.findDetail(missionId: fixedId))!;
+    await missions.edit(
+      original: detail,
+      input: MissionEditInput(
+        title: detail.mission.title,
+        objective: detail.executionPlan.objective,
+        scheduledDate: detail.schedule.scheduledDate,
+        plannedDurationMinutes: detail.schedule.plannedDurationMinutes,
+        timePolicy: TimePolicy.flexible,
+        fixedStartAt: null,
+        operationId: 'fixed-to-flex-1',
+      ),
+    );
+    await service.refresh();
+    expect(
+      store.notificationIds.containsKey('mission-$fixedId-execution'),
+      isFalse,
+    );
+
+    // 开始 -> 结束 -> reset：确认通知清理且 reset 不会重新产生通知。
+    await missions.execute(
+      missions.prepareExecution(
+        detail: (await missions.findDetail(missionId: fixedId))!,
+        type: ExecutionEventType.start,
+      ),
+    );
+    await service.refresh();
+    expect(dispatcher.visible, hasLength(1));
+
+    await missions.execute(
+      missions.prepareExecution(
+        detail: (await missions.findDetail(missionId: fixedId))!,
+        type: ExecutionEventType.end,
+        report: UserReportedResult.completed,
+      ),
+    );
+    final proposal = await missions.reader.prepareMaintenance(
+      action: MissionMaintenanceAction.reset,
+      ids: [fixedId],
+    );
+    await missions.applyMaintenance(proposal);
+    await service.refresh();
+    expect(dispatcher.visible, isEmpty);
+    expect(
+      store.notificationIds.containsKey('mission-$fixedId-execution'),
+      isFalse,
+    );
+  });
 }

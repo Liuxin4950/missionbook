@@ -5,6 +5,10 @@ import 'package:web/web.dart' as web;
 
 import 'file_picker.dart';
 
+Future<void> releasePlatformFile(PickedFileSource source) async {}
+
+Future<PickedFileSource?> openPlatformFilePath(String path) async => null;
+
 Future<List<PickedFileSource>> pickPlatformFiles({
   required String label,
   required List<String> extensions,

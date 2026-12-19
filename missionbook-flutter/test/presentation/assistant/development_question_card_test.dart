@@ -1,5 +1,6 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/development_question_card.dart';
@@ -133,5 +134,45 @@ void main() {
     await tester.tap(find.byKey(const Key('development-question-reject-q-evt-2')));
     await tester.pump();
     expect(rejected, 1);
+  });
+
+  testWidgets('支持方向键移动、1-9 快选与 Ctrl+Enter 提交', (tester) async {
+    List<QuestionAnswer>? submitted;
+    await tester.pumpWidget(
+      wrap(
+        DevelopmentQuestionCard(
+          request: _sampleRequest(multiSelect: false),
+          answering: false,
+          onSubmit: (answers) => submitted = answers,
+          onReject: () {},
+        ),
+      ),
+    );
+
+    final focus = Focus.of(
+      tester.element(find.byKey(const Key('development-question-card-q-evt-1'))),
+    );
+    focus.requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(submitted?.single.selected, ['Staging']);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(submitted?.single.selected, ['Production']);
   });
 }

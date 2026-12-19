@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:agent_core/agent_core.dart';
+import 'package:agent_core/src/models/wire_codec.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
@@ -84,6 +85,174 @@ void main() {
     );
     expect(response.usage.inputTokens, 20);
     model.close();
+  });
+
+  test('Responses 请求编码与 SSE 流式解码覆盖文字、思考、工具与用量', () async {
+    final profile = ModelProfile(
+      id: 'resp',
+      provider: 'custom',
+      model: 'gpt-5',
+      endpoint: Uri.parse('https://example.invalid/v1/responses'),
+      protocol: ModelProtocol.responses,
+      credentialKey: 'TEST_KEY',
+      contextWindowTokens: 128000,
+      maxOutputTokens: 4096,
+      reasoningEffort: ReasoningEffort.medium,
+      reasoningEfforts: const {
+        ReasoningEffort.off: null,
+        ReasoningEffort.medium: 'medium',
+      },
+    );
+    final encoded = encodeModelRequest(
+      profile,
+      ModelRequest(
+        systemPrompt: 'sys',
+        messages: [
+          UserMessage.withContent(
+            content: [
+              TextBlock(text: '看图'),
+              ImageBlock(url: 'data:image/png;base64,AAAA'),
+            ],
+          ),
+          AssistantMessage(
+            content: [
+              TextBlock(text: '好的'),
+              ToolCallBlock(id: 'c1', name: 'read', input: const {'n': 1}),
+            ],
+            provider: 'custom',
+            model: 'gpt-5',
+          ),
+          ToolResultMessage(
+            toolCallId: 'c1',
+            toolName: 'read',
+            text: 'ok',
+            isError: false,
+          ),
+        ],
+        tools: const [],
+        jsonOutput: true,
+      ),
+      stream: true,
+    );
+    expect(encoded['instructions'], 'sys');
+    expect(encoded['max_output_tokens'], 4096);
+    expect(encoded['reasoning'], {'effort': 'medium', 'summary': 'auto'});
+    expect(encoded['text'], {
+      'format': {'type': 'json_object'},
+    });
+    expect(encoded['input'], isA<List<Object?>>());
+
+    final sse = [
+      'data: ${jsonEncode({'type': 'response.reasoning_summary_text.delta', 'output_index': 0, 'delta': '思考中'})}\n\n',
+      'data: ${jsonEncode({'type': 'response.output_text.delta', 'output_index': 1, 'delta': '你好'})}\n\n',
+      'data: ${jsonEncode({'type': 'response.output_item.added', 'output_index': 2, 'item': {'type': 'function_call', 'id': 'fc_1', 'call_id': 'call_1', 'name': 'read'}})}\n\n',
+      'data: ${jsonEncode({'type': 'response.function_call_arguments.delta', 'output_index': 2, 'item_id': 'fc_1', 'delta': '{"n":1}'})}\n\n',
+      'data: ${jsonEncode({
+        'type': 'response.completed',
+        'response': {
+          'model': 'gpt-5',
+          'status': 'completed',
+          'output': [
+            {
+              'type': 'reasoning',
+              'summary': [
+                {'type': 'summary_text', 'text': '思考中'},
+              ],
+            },
+            {
+              'type': 'message',
+              'content': [
+                {'type': 'output_text', 'text': '你好'},
+              ],
+            },
+            {
+              'type': 'function_call',
+              'call_id': 'call_1',
+              'name': 'read',
+              'arguments': '{"n":1}',
+            },
+          ],
+          'usage': {
+            'input_tokens': 30,
+            'output_tokens': 12,
+            'input_tokens_details': {'cached_tokens': 5},
+            'output_tokens_details': {'reasoning_tokens': 4},
+          },
+        },
+      })}\n\n',
+    ].join();
+
+    final model = _httpModel(
+      sse,
+      protocol: ModelProtocol.responses,
+      bytewise: true,
+    );
+    final events = await model.stream(_request(), CancellationToken()).toList();
+    expect(
+      events.whereType<ModelThinkingDelta>().map((d) => d.text).join(),
+      '思考中',
+    );
+    expect(
+      events.whereType<ModelTextDelta>().map((d) => d.text).join(),
+      '你好',
+    );
+    final response = (events.last as ModelCompleted).response;
+    expect(response.message.text, '你好');
+    expect(response.message.toolCalls.single.id, 'call_1');
+    expect(response.message.toolCalls.single.input, {'n': 1});
+    expect(response.usage.inputTokens, 30);
+    expect(response.usage.cachedInputTokens, 5);
+    expect(response.usage.reasoningTokens, 4);
+    expect(response.stopReason, ModelStopReason.toolUse);
+    model.close();
+  });
+
+  test('Responses 失败与截断响应按协议错误/原因返回', () async {
+    final incompleteSse =
+        'data: ${jsonEncode({
+          'type': 'response.incomplete',
+          'response': {
+            'model': 'gpt-5',
+            'status': 'incomplete',
+            'incomplete_details': {'reason': 'max_output_tokens'},
+            'output': [
+              {
+                'type': 'message',
+                'content': [
+                  {'type': 'output_text', 'text': '半句'},
+                ],
+              },
+              {
+                'type': 'function_call',
+                'call_id': 'c1',
+                'name': 'read',
+                'arguments': '{"n":',
+              },
+            ],
+          },
+        })}\n\n';
+    final model = _httpModel(incompleteSse, protocol: ModelProtocol.responses);
+    final events = await model.stream(_request(), CancellationToken()).toList();
+    final response = (events.last as ModelCompleted).response;
+    expect(response.stopReason, ModelStopReason.maxTokens);
+    expect(response.message.toolCalls, isEmpty);
+    model.close();
+
+    final failedSse =
+        'data: ${jsonEncode({
+          'type': 'response.failed',
+          'response': {
+            'error': {'code': 'context_length_exceeded', 'message': 'too long'},
+          },
+        })}\n\n';
+    final failedModel = _httpModel(failedSse, protocol: ModelProtocol.responses);
+    await expectLater(
+      failedModel.stream(_request(), CancellationToken()).toList(),
+      throwsA(
+        isA<ModelException>().having((e) => e.code, 'code', 'context_overflow'),
+      ),
+    );
+    failedModel.close();
   });
 
   final badStreams = <String, String>{

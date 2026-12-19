@@ -33,6 +33,58 @@ class AssistantAttachment {
     'java',
     'kt',
   ];
+  static const _nonTextContainerExtensions = {
+    'pdf',
+    'doc',
+    'docx',
+    'xls',
+    'xlsx',
+    'ppt',
+    'pptx',
+    'epub',
+    'zip',
+    'rar',
+    '7z',
+    'tar',
+    'gz',
+    'bz2',
+    'xz',
+    'exe',
+    'dll',
+    'so',
+    'dylib',
+    'bin',
+    'mp3',
+    'mp4',
+    'mov',
+    'avi',
+    'mkv',
+    'wav',
+    'flac',
+    'm4a',
+    'ogg',
+    'db',
+    'sqlite',
+    'sqlite3',
+    'apk',
+    'ipa',
+    'iso',
+    'dmg',
+    'class',
+    'jar',
+    'wasm',
+    'ttf',
+    'otf',
+    'woff',
+    'woff2',
+    'ico',
+    'bmp',
+    'psd',
+    'obj',
+    'lib',
+    'a',
+    'pdb',
+  };
   static const textPrefix = '[MissionBook 文本附件]\n';
 
   final String name;
@@ -40,9 +92,41 @@ class AssistantAttachment {
   final ContentBlock block;
   bool get isImage => block is ImageBlock;
 
+  static String _extensionOf(String name) {
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot == name.length - 1) return '';
+    return name.substring(dot + 1).toLowerCase();
+  }
+
+  static bool isImageName(String name) =>
+      imageExtensions.contains(_extensionOf(name));
+
+  static bool isKnownBinaryName(String name) =>
+      _nonTextContainerExtensions.contains(_extensionOf(name));
+
+  /// 基于字节内容嗅探是否为可内联的合法 UTF-8 纯文本，不限制扩展名。
+  static String? tryDecodeUtf8Text(Uint8List bytes) {
+    if (bytes.isEmpty || bytes.length > maxTextBytes) return null;
+    var controlCount = 0;
+    for (final byte in bytes) {
+      if (byte == 0) return null;
+      if (byte < 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D) {
+        controlCount++;
+      }
+    }
+    if (controlCount * 100 > bytes.length) return null;
+    final String text;
+    try {
+      text = utf8.decode(bytes, allowMalformed: false);
+    } on FormatException {
+      return null;
+    }
+    if (text.length > maxTextCharacters) return null;
+    return text;
+  }
+
   factory AssistantAttachment.fromBytes(String name, Uint8List bytes) {
-    final extension = name.split('.').last.toLowerCase();
-    if (imageExtensions.contains(extension)) {
+    if (isImageName(name)) {
       if (bytes.length > maxImageBytes) {
         throw const FormatException('单张图片不能超过 4 MiB');
       }
@@ -52,17 +136,14 @@ class AssistantAttachment {
         ImageInput.fromBytes(bytes, name: name).inline(),
       );
     }
-    if (!textExtensions.contains(extension)) {
+    if (isKnownBinaryName(name)) {
+      throw const FormatException('该文件需存入个人资料库引用');
+    }
+    final text = tryDecodeUtf8Text(bytes);
+    if (text == null) {
       throw const FormatException(
-        '请选择图片或 UTF-8 文本文件（TXT、Markdown、CSV、JSON 等）；PDF 和 Word 请先导出为图片或文本。',
+        '该文件不是有效的 UTF-8 文本或超出大小限制（256 KiB / 32000 字符），请存入个人资料库引用。',
       );
-    }
-    if (bytes.isEmpty || bytes.length > maxTextBytes) {
-      throw const FormatException('文本文件需大于 0 且不超过 256 KiB');
-    }
-    final text = utf8.decode(bytes); // 严格校验编码，不能把二进制文件当文字发送。
-    if (text.contains('\u0000') || text.length > maxTextCharacters) {
-      throw const FormatException('文本文件应使用 UTF-8 编码，正文不超过 32000 字符');
     }
     return AssistantAttachment._(
       name,

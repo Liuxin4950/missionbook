@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:agent_core/agent_core.dart';
 import 'package:dsh_client/dsh_client.dart' show SessionSummary;
 import 'package:flutter/material.dart';
+import 'planning_library_page.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 import '../../../application/assistant/assistant_controller.dart';
@@ -13,7 +14,10 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_runtime.dart';
 import '../../../application/assistant/development_session_features.dart';
+import '../../../application/assistant/assistant_file_ingestion.dart';
 import '../../../application/assistant/assistant_media.dart';
+import '../../../data/platform/desktop_input_channel.dart';
+import '../../../data/platform/file_picker.dart';
 import '../../attachments/photo_capture_panel.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../application/assistant/assistant_speech.dart';
@@ -27,6 +31,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_common_widgets.dart';
+import 'chat_composer_controls.dart';
 import 'chat_composer_tools.dart';
 import 'assistant_chat_helpers.dart';
 import '../../widgets/app_expansion.dart';
@@ -90,6 +95,7 @@ class _AssistantPageState extends State<AssistantPage> {
   late final _scroll = AssistantOutputScroll(_refresh);
   String? _draftSession;
   bool _developmentModeSelected = false;
+  bool _librarySpaceSelected = false;
   bool _sidebarCollapsed = false;
   late final DevelopmentModeController _development = widget.development;
   late final _developmentScroll = AssistantOutputScroll(
@@ -237,6 +243,7 @@ class _AssistantPageState extends State<AssistantPage> {
     }
     widget.controller.draftChanges.addListener(_syncDraft);
     _attachments = widget.controller.attachmentsFor(_draftSession);
+    _inputFocus.onKeyEvent = _handlePlanningKeyEvent;
     unawaited(widget.controller.initialize());
   }
 
@@ -355,10 +362,12 @@ class _AssistantPageState extends State<AssistantPage> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    return Scaffold(
-      key: _scaffoldKey,
-      drawerEnableOpenDragGesture: false,
-      drawer: _buildSidebarDrawer(controller),
+    return CallbackShortcuts(
+      bindings: _pageShortcuts(controller),
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawerEnableOpenDragGesture: false,
+        drawer: _buildSidebarDrawer(controller),
       body: SafeArea(
         top: false,
         child: Center(
@@ -412,10 +421,18 @@ class _AssistantPageState extends State<AssistantPage> {
                                 child: LayoutBuilder(
                                   builder: (context, headerBox) =>
                                       AppPageHeader(
-                                        title: _developmentModeSelected
+                                        title: _librarySpaceSelected
+                                            ? '资料空间'
+                                            : _developmentModeSelected
                                             ? '开发'
                                             : controller.persona.name,
-                                        subtitle: _pageSubtitle(controller),
+                                        subtitle: _librarySpaceSelected
+                                            ? const Text(
+                                                '支持存储任意格式文件与文档',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              )
+                                            : _pageSubtitle(controller),
                                         action: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
@@ -487,12 +504,15 @@ class _AssistantPageState extends State<AssistantPage> {
           ),
         ),
       ),
+      ),
     );
   }
 
   Widget _buildTopBar({required bool wide, required bool compactActions}) {
     return AppTopBar(
-      title: _developmentModeSelected
+      title: _librarySpaceSelected
+          ? '资料空间'
+          : _developmentModeSelected
           ? (_development.currentSessionTitle ?? '开发')
           : widget.controller.currentSessionId == null
           ? widget.controller.persona.name
@@ -619,12 +639,27 @@ class _AssistantPageState extends State<AssistantPage> {
         _buildComposer(controller),
       ],
     );
-    return Center(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: AppLayout.assistantReadingMaxWidth + 2 * padding,
+    return DesktopDropOverlay(
+      onDropFiles: (paths, {required pasteAsText}) =>
+          unawaited(_ingestFilePaths(paths, pasteTextIntoInput: pasteAsText)),
+      onDropText: (text) {
+        insertTextAtCursor(
+          _input,
+          text,
+          onChanged: (next) {
+            _voiceInputError = null;
+            controller.saveDraft(_draftSession, next);
+          },
+        );
+        _inputFocus.requestFocus();
+      },
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: AppLayout.assistantReadingMaxWidth + 2 * padding,
+          ),
+          child: conversation,
         ),
-        child: conversation,
       ),
     );
   }
@@ -734,6 +769,10 @@ class _AssistantPageState extends State<AssistantPage> {
         ),
         const SizedBox(height: AppMetrics.spaceXs),
         SizedBox(height: AppMetrics.touchTargetMin, child: _buildModePill()),
+        if (controller.library != null) ...[
+          const SizedBox(height: AppMetrics.spaceSm),
+          _buildLibrarySpaceNavItem(closeDrawer: inDrawer),
+        ],
         const SizedBox(height: AppMetrics.spaceMd),
         if (_developmentModeSelected)
           Expanded(
@@ -949,8 +988,74 @@ class _AssistantPageState extends State<AssistantPage> {
     ),
   );
 
+  Widget _buildLibrarySpaceNavItem({required bool closeDrawer}) {
+    final appColors = context.appColors;
+    final selected = _librarySpaceSelected;
+    return Material(
+      color: selected ? appColors.primarySoft : Colors.transparent,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const Key('assistant-sidebar-library'),
+        onTap: () {
+          if (closeDrawer) _closeSidebarDrawer();
+          _inputFocus.unfocus();
+          setState(() => _librarySpaceSelected = true);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.spaceSm,
+            vertical: AppMetrics.spaceSm,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.folder_copy_outlined,
+                size: AppMetrics.iconSm,
+                color: selected ? appColors.primary : appColors.textSecondary,
+              ),
+              const SizedBox(width: AppMetrics.spaceSm),
+              Expanded(
+                child: Text(
+                  '资料空间',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: selected
+                        ? appColors.primary
+                        : appColors.textPrimary,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _referenceLibraryFileFromSpace(Map<String, Object?> file) {
+    final controller = widget.controller;
+    if (_developmentModeSelected) {
+      _selectMode(false);
+    }
+    setState(() => _librarySpaceSelected = false);
+    controller.addAttachments([
+      libraryReference(file),
+    ], target: controller.draftKey);
+    _inputFocus.requestFocus();
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('已引用到对话：${file['name']}')));
+  }
+
   void _selectMode(bool selected) {
-    if (selected == _developmentModeSelected) {
+    if (selected == _developmentModeSelected && !_librarySpaceSelected) {
+      return;
+    }
+    if (selected == _developmentModeSelected && _librarySpaceSelected) {
+      setState(() => _librarySpaceSelected = false);
       return;
     }
     if (_recordingVoice) {
@@ -964,6 +1069,7 @@ class _AssistantPageState extends State<AssistantPage> {
     _inputFocus.unfocus();
     setState(() {
       _developmentModeSelected = selected;
+      _librarySpaceSelected = false;
       _sidebarSearch.clear();
       if (selected) {
         _developmentDraftSession = _development.currentSessionId;
@@ -1100,6 +1206,9 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   Future<void> _selectConversation(String id) async {
+    if (_librarySpaceSelected) {
+      setState(() => _librarySpaceSelected = false);
+    }
     try {
       await widget.controller.openConversation(id);
     } catch (_) {
@@ -1173,8 +1282,37 @@ class _AssistantPageState extends State<AssistantPage> {
                     ? Icons.code_rounded
                     : Icons.route_outlined,
                 size: AppMetrics.iconMd,
-                color: appColors.primary,
+                color: _librarySpaceSelected
+                    ? appColors.textSecondary
+                    : appColors.primary,
               ),
+              if (widget.controller.library != null) ...[
+                const SizedBox(height: AppMetrics.spaceXs),
+                IconButton(
+                  key: const Key('assistant-sidebar-collapsed-library'),
+                  tooltip: '资料空间',
+                  onPressed: () {
+                    _inputFocus.unfocus();
+                    setState(
+                      () => _librarySpaceSelected = !_librarySpaceSelected,
+                    );
+                  },
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size.square(36),
+                    padding: EdgeInsets.zero,
+                    backgroundColor: _librarySpaceSelected
+                        ? appColors.primarySoft
+                        : null,
+                    foregroundColor: _librarySpaceSelected
+                        ? appColors.primary
+                        : appColors.textSecondary,
+                  ),
+                  icon: const Icon(
+                    Icons.folder_copy_outlined,
+                    size: AppMetrics.iconMd,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -1559,6 +1697,9 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   Future<void> _newSession({String? folderName}) async {
+    if (_librarySpaceSelected) {
+      setState(() => _librarySpaceSelected = false);
+    }
     try {
       await widget.controller.startNewSession(
         clearReference: folderName != null,

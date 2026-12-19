@@ -5,6 +5,7 @@ import '../../domain/entities/goal_entities.dart';
 import '../../domain/repositories/repositories.dart';
 import 'goal_file_picker.dart';
 import 'goal_package_import_service.dart';
+import '../missions/mission_service.dart';
 
 /// 组织目标的创建和查询；页面不直接调用数据库仓储。
 class GoalService {
@@ -87,6 +88,46 @@ class GoalService {
     _notify();
   }
 
+  Future<void> deleteGoal(Goal expected) async {
+    await _repository.deleteGoal(expected);
+    _notify();
+  }
+
+  Future<GoalMaintenanceProposal> prepareMaintenance(
+    String id,
+    GoalMaintenanceAction action,
+    DateTime now,
+  ) => _repository.prepareGoalMaintenance(id, action, now);
+
+  Future<Map<String, Object?>> applyMaintenance(
+    GoalMaintenanceProposal proposal,
+    MissionService missions, {
+    String? operationId,
+    Future<void> Function()? syncNotifications,
+  }) => missions.attachments.synchronized(() async {
+    final result = await _repository.applyGoalMaintenance(
+      proposal,
+      operationId ?? _uuid.v4(),
+      missions.currentTime,
+    );
+    _notify();
+    missions.refreshAfterExternalCommit();
+    var output = Map<String, Object?>.from(result.result);
+    if (syncNotifications != null) {
+      try {
+        await syncNotifications();
+      } catch (_) {
+        output['notificationCleanupPending'] = true;
+      }
+    }
+    try {
+      await missions.attachments.removeDeletedReferences(result.attachmentKeys);
+    } catch (_) {
+      output['attachmentCleanupPending'] = true;
+    }
+    return output;
+  });
+
   /// 状态由用户明确选择；节点完成数量不触发这项操作。
   Future<void> setGoalStatus(Goal expected, GoalStatus status) async {
     await _repository.setGoalStatus(expected, status);
@@ -105,7 +146,12 @@ class GoalService {
       requestId: requestId,
     );
     final nodes = <GoalNode>[];
-    void append(List<GoalImportNode> siblings, String? parentId) {
+    final outlineKeys = <String, ({String key, String? parentKey})>{};
+    void append(
+      List<GoalImportNode> siblings,
+      String? parentId,
+      String? parentKey,
+    ) {
       for (final (index, item) in siblings.indexed) {
         final id = requestId == null
             ? _uuid.v4()
@@ -122,12 +168,98 @@ class GoalService {
         );
         node.validate();
         nodes.add(node);
-        append(item.children, id);
+        outlineKeys[id] = (key: item.key, parentKey: parentKey);
+        append(item.children, id, item.key);
       }
     }
 
-    append(outline.nodes, null);
-    return GoalOutlineCreation(goal: goal, nodes: List.unmodifiable(nodes));
+    append(outline.nodes, null, null);
+    return GoalOutlineCreation(
+      goal: goal,
+      nodes: List.unmodifiable(nodes),
+      outlineKeysByNodeId: Map.unmodifiable(outlineKeys),
+    );
+  }
+
+  /// 把已校验的大纲节点树追加到已有目标下（可选 parentNodeId）；尚未写入数据库。
+  Future<GoalOutlineCreation> prepareOutlineAppend({
+    required String goalId,
+    required GoalOutlineImport outline,
+    String? parentNodeId,
+    String? requestId,
+  }) async {
+    final goal = await _repository.findById(goalId);
+    if (goal == null || goal.status == GoalStatus.archived) {
+      throw StateError('目标不存在或已归档，无法导入大纲');
+    }
+    final existingNodes = await _repository.findNodes(goalId);
+    final byId = {for (final node in existingNodes) node.id: node};
+    int baseDepth = 0;
+    if (parentNodeId != null) {
+      var cursor = parentNodeId;
+      while (true) {
+        final node = byId[cursor];
+        if (node == null || node.archivedAt != null) {
+          throw ArgumentError('指定的父节点不存在或已归档');
+        }
+        baseDepth++;
+        if (baseDepth >= maxGoalNodeDepth) {
+          throw ArgumentError('目标大纲最多 $maxGoalNodeDepth 层，无法在该节点下继续添加');
+        }
+        final next = node.parentNodeId;
+        if (next == null) break;
+        cursor = next;
+      }
+    }
+    final siblingCounts = <String?, int>{};
+    for (final node in existingNodes) {
+      siblingCounts[node.parentNodeId] =
+          (siblingCounts[node.parentNodeId] ?? 0) + 1;
+    }
+    final now = DateTime.fromMillisecondsSinceEpoch(
+      DateTime.now().millisecondsSinceEpoch,
+      isUtc: true,
+    );
+    final nodes = <GoalNode>[];
+    final outlineKeys = <String, ({String key, String? parentKey})>{};
+    void append(
+      List<GoalImportNode> siblings,
+      String? parentId,
+      String? parentKey,
+      int depth,
+    ) {
+      if (depth > maxGoalNodeDepth) {
+        throw ArgumentError('目标大纲不能超过 $maxGoalNodeDepth 层');
+      }
+      final startIndex = siblingCounts[parentId] ?? 0;
+      for (final (index, item) in siblings.indexed) {
+        final id = requestId == null
+            ? _uuid.v4()
+            : _uuid.v5(Namespace.url.value, '$requestId:outline:${item.key}');
+        final node = GoalNode(
+          id: id,
+          goalId: goal.id,
+          parentNodeId: parentId,
+          title: item.title,
+          description: item.description,
+          orderIndex: startIndex + index,
+          createdAt: now,
+          updatedAt: now,
+        );
+        node.validate();
+        nodes.add(node);
+        outlineKeys[id] = (key: item.key, parentKey: parentKey);
+        append(item.children, id, item.key, depth + 1);
+      }
+    }
+
+    append(outline.nodes, parentNodeId, null, baseDepth + 1);
+    return GoalOutlineCreation(
+      goal: goal,
+      nodes: List.unmodifiable(nodes),
+      outlineKeysByNodeId: Map.unmodifiable(outlineKeys),
+      existingGoal: true,
+    );
   }
 
   /// 一次导入只有一个提交边界；成功后通知列表重读。

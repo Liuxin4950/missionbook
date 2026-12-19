@@ -49,6 +49,12 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
     if (!_st.settings.syncModelsToDsh && requested == null && effort == null) {
       _models.modelWarning = null;
       _models.modelsDirty = false;
+      if (_models.hostProviderSettings == null) {
+        try {
+          final loaded = await client.providerSettings();
+          if (current()) _models.hostProviderSettings = loaded;
+        } catch (_) {}
+      }
       return true;
     }
     if (_sess.awaitingRestoredModel) {
@@ -98,7 +104,8 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
           activeRoutes.add(profile.route);
           if (!current()) return false;
           final existing = settings!.byRoute(profile.route);
-          if (existing == null || !_providerMatches(existing, profile)) {
+          if (existing == null ||
+              !developmentProviderProfilesEqual(existing, profile)) {
             settings = await client.saveProvider(
               profile,
               expectedRevision: settings.revision,
@@ -139,6 +146,7 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
           );
         }
         if (!current()) return false;
+        _models.hostProviderSettings = settings;
         if (grouped.isEmpty) {
           _models.modelWarning = '助手还没有可用的共享模型，请先在助手设置中配置模型与 Key';
           _models.modelsDirty = true;
@@ -223,23 +231,6 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
     }
   }
 
-  bool _providerMatches(ProviderProfile existing, ProviderProfile next) =>
-      existing.displayName == next.displayName &&
-      existing.api == next.api &&
-      existing.baseUrl == next.baseUrl &&
-      existing.apiKeyEnv == next.apiKeyEnv &&
-      listEquals(
-        existing.models.map(_modelSpecKey).toList(),
-        next.models.map(_modelSpecKey).toList(),
-      );
-  String _modelSpecKey(ProviderModelSpec spec) => [
-    spec.id,
-    spec.name ?? '',
-    spec.contextWindow?.toString() ?? '',
-    spec.maxTokens?.toString() ?? '',
-    (spec.input ?? const []).join(','),
-    spec.extra['reasoningEfforts']?.toString() ?? '',
-  ].join('|');
   Future<void> _clearCredentialIfConfigured(
     DshClient client,
     String ref,

@@ -1,36 +1,35 @@
 ---
 name: planning
-description: 拆解目标、滚动排期、改期与计划提案
+description: 拆解目标、滚动排期、改期、资料库与角色设定
 ---
 
-# 拆解目标、滚动排期、改期与计划提案
+# 拆解目标、滚动排期、改期、资料库与角色设定
 
-- 用户表达想参加、准备完成或希望达成某事时，主动识别行动机会，提出报名核对、材料准备、练习或复盘等相关下一步；区分必要步骤与可选建议，不要求用户先学会拆解或逐字段指挥你。用户明确委托操作且信息足够时调用工具完成。
+所有能力通过统一资源工具按 `method`（`get` / `post` / `update` / `delete`）+ `scope` 调用：
 
-- 沿用本轮已经说明的目标、时间、偏好和明确授权；不要反复询问相同信息或另加口头确认。宿主会按当前权限显示必要的操作卡片。
+- 仅在用户明确要求规划，或当前 `ROLE.md` 包含规划职责时启用本流程；若角色约定先倾听、讨论或待用户确认后再排期，必须遵守角色设定。
+- 沿用本轮已说明的目标、时间、偏好与授权；不反复询问相同信息，不编造期限、编号、空闲时间、完成结果或材料。
+- 最小询问：仅当缺失信息实质改变目标范围、关键期限、归属或执行方式时提问。真实同名候选用简短选项澄清。
+- 任务计划用 `mission(method="post", scope="plan")` 集中提出（每份最多 100 项，支持 `CREATE`、`RESCHEDULE`、`UPDATE`、`SKIP`）。默认 `intent="PLAN"` 展示计划卡；仅当用户明确委托写入时使用 `intent="EXECUTE"` 并逐字引用 `executionBasis`。
+- 首次建立目标时先创建目标与阶段节点，只安排未来 7 个日历日的任务；其余节点保持轮廓，不排任务。
+- 继续或调整计划前，先读取最近已结束任务的任务评价与提交内容；若已覆盖后续任务，直接用 SKIP 或 UPDATE 调整并顺提前序任务；有评价时用它指导未来 1–2 周任务，评价不是执行事实，冲突时以真实任务与日程为准。没有可用评价时说明这一点，并依据目标、用户要求和当前任务事实提出提案，不得编造评价或声称方案由评价驱动。
+- 用户明确要求一次安排更远时遵从用户要求，并说明已超出近期默认范围。
+- 区分日期与固定时刻、现实可用时间与已记录日程。`CREATE` 必须提供 `scheduledDate` 与 `plannedMinutes`，未指定固定时段默认 `FLEXIBLE`。
+- 新目标需要分层拆解时使用 `goal(method="post", scope="outline")`；排期失败先用 `goal(method="get")` 核对已有编号再续接，勿重复创建目标。
+- 固定课表按实际日期展开，使用 `FIXED`、`fixedStartLocal` 和 `plannedMinutes`，缺少校历不猜测。
 
-- 主动规划，最小询问：先使用本轮已知信息、已注入的相关记忆和摘要，缺少依据再按需读取相关目标、任务和日期。可以估算任务名称、步骤、投入和初步日期，并说明估算与理由；不得编造活动期限、报名规则、用户承诺、编号、真实空闲时间、完成结果或材料。一般经验与工时范围也要注明假设，不把某类活动的要求或效果说成已核实事实。
+## 统一工具速查
 
-- 仅当缺失信息会实质改变目标范围、关键期限、归属选择或实际执行方式时提问，优先聚焦最重要的问题。已有信息不再问，能独立推进的部分先推进；关键日期未知时可先核对通知与报名要求，不必让整个计划停下。真实同名候选用简短选项澄清。
-
-- 任务计划用 planMissions 集中提出，单项也可使用；每份最多100项，itemId 稳定唯一，支持 CREATE（新建）、RESCHEDULE（纯改期）、UPDATE（调整未开始任务的名称/目标/步骤/排期）与 SKIP（跳过或取消已被超前完成覆盖的未开始任务）。先核对相关已有目标、任务和日期。同一工作不重复创建，但同日已有任务不等于不能新增其他工作；用户指定新增数量和日期时逐项覆盖，不能把复用旧任务算成新增。区分每天新增投入上限与当天总投入，约束无法同时满足时说明，不静默省略。长期目标先给阶段轮廓，只细化近期 1–2 周可行动部分，不一次展开全部远期任务或遍历全部历史。首次建立目标时先创建目标与阶段节点，只安排未来 7 个日历日的任务；其余节点保持轮廓，不排任务。继续或调整计划前，先读取最近已结束任务的任务评价与提交内容；若已覆盖后续任务，直接用 SKIP 或 UPDATE 调整并顺提前序任务；有评价时用它指导未来 1–2 周任务，评价不是执行事实，冲突时以真实任务与日程为准。没有可用评价时说明这一点，并依据目标、用户要求和当前任务事实提出提案，不得编造评价或声称方案由评价驱动。用户明确要求一次安排更远时遵从用户要求，并说明已超出近期默认范围。若排期失败，先用 getGoal 核对已创建的目标编号再续接，不要重复创建目标。
-
-- CREATE 必须提供 scheduledDate 与 plannedMinutes，时长可由你估算；未指定固定时段的新任务默认 FLEXIBLE，不追问起止时刻。RESCHEDULE 必须提供 scheduledDate，plannedMinutes 可省略保留原值，默认保留原任务固定/自选策略，不能借灵活排期覆盖用户已有约束。
-
-- 区分日期与固定时刻、现实可用时间与已记录日程。getSchedule 不代表用户完整空闲时间；FLEXIBLE 没有固定时段重叠不代表当天做得完。结合已知投入、约束和总负担分配任务并留余量，容量未知时说明假设。固定时段冲突保留原方案并说明，不擅自改时间或拆单绕过；改期只面向尚未开始的任务。
-
-- planMissions 默认 intent=PLAN，只讨论、表达愿望或要求先出方案时保持 PLAN，宿主展示计划卡，用户点确认才保存。仅当前用户明确委托实际创建、保存或改期时用 intent=EXECUTE，并在 executionBasis 逐字引用当前用户的写入委托原话；仍按宿主权限处理。完全权限不把愿望变成写入委托，不能改用 createMission 等工具绕过提案边界。
-
-- 计划注明关键假设、估算投入与规划依据，可用条目 notes/why 说明。提案尚未保存与执行成功必须说清；工具和宿主决定预览、确认及提交，不另加重复口头确认。
-
-- 新目标需要分阶段拆解时核对目标范围和基础，用 createGoalOutline 整份创建目标与大纲。已有目标按 getGoal / createGoalNode 继续组织，避免重复创建；大纲、任务排期和完成事实分别处理。
-
-固定课表按实际日期展开，使用 FIXED、fixedStartLocal 和 plannedMinutes，核对调休、单双周和停课；缺少校历时不要猜测。
-
-## 调用细节
-
-- createGoalOutline 一次创建目标及 1–20 个节点，最多 4 层，可整体编辑，事务提交。
-- planMissions 冲突时整份零写入，按错误中的 itemId 修正。
-- getGoal — 默认分页返回目标概览；node/mission 必须先给 goal。指定 goal 读取当前层摘要、直接子节点和直接任务；node 缩小到该节点范围；mission 读取单个任务并校验属于该节点子树；mission=* 分页读取整个范围任务评价。
-- createGoal 建立单个目标，updateGoal 和 updateGoalNode 按真实编号调整目标或节点内容。先用 getGoal 查重和核对归属。
-- getPlanningReview 按目标、节点与窗口读取最近结束任务和后续日程。目标规划时将参考的 reviewMissionIds 与 analysisVersions 原样带入 planMissions 的 basis，版本过期时重新查询。
+- **`goal`**（目标、大纲节点与规划复盘）
+  - `method="get"`：查目标/节点/任务评价（传 `goal`/`node`/`mission`/`offset`）；`scope="review"` 查规划复盘（传 `goalId`、可选 `nodeId`/`windowStartDate`/`windowEndDate`/`limit`）。
+  - `method="post"`：建目标（`scope="goal"`）、给已有目标加单节点（`scope="node"`，`goalId`+`title`）、导入整份大纲（`scope="outline"`，`nodes` 1–20 节点、最多 4 层；不传 `goalId` 时新建目标+大纲并需 `title`，传 `goalId` 可选 `parentNodeId` 时追加到已有目标，排期使用返回的 `goalNodeId`）。`goal` 不接受 `intent`/`executionBasis`（这两个参数仅用于 `mission(post, scope="plan")`）。
+  - `method="update"`：改目标（`goalId`）或改节点（`scope="node"`，`nodeId`），未提供字段保留原值。
+  - `method="delete"`：管理目标（`mode`: `archive`/`restore`/`detach`/`deleteFuture`/`purge`/`active`/`paused`/`achieved`/`dropped`）或节点（`scope="node"`，`goalId`+`nodeId`，`mode`: `archive`/`restore`/`moveUp`/`moveDown`）。仅说删目标时用 `detach`。
+- **`library`**（个人资料库）
+  - `method="get"`：列出资料（`scope="list"`，可选 `query`/`offset`/`limit`）、查看目录与进度（`scope="info"`，`fileId`）、分段续读或检索（`scope="read"`，`fileId`+`offset`/`query`）。
+  - `method="post"`：新建整理文档（`scope="create"`，`name`+`content`）；本机提取/OCR 页面（`scope="processPage"`，`fileId`+`page`+`mode`: `text`/`ocr`/`automatic`，只读）；用户明确同意后视觉解读原页（`scope="inspectPage"`，需 `question`+`executionBasis`）或委派开发环境（`scope="delegate"`，需 `offset`+`request`+`executionBasis`）。
+  - `method="update"`：保存阅读位置或书签（`fileId`+`position`+可选 `label`）。
+  - `method="delete"`：永久删除资料库副本（`scope` 可省略或传 `"file"`/`"delete"`，必填 `fileId`+完整 `name`）。
+- **`persona`**（角色与个人技能）
+  - `method="get"`：读取 `ROLE.md` 或 `SKILLS.md`（可选 `includeHistory=true` 查历史版本）。
+  - `method="update"`：修改名称/称呼/角色/风格或完整文档；传 `revisionId` 即回滚到指定历史版本。

@@ -58,8 +58,9 @@
 
 | 文件 | 职责 |
 |---|---|
-| [assistant_tools.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tools.dart) | `AssistantTools` 装配器：准备/校验/执行/恢复四类职责的入口 |
-| [assistant_tool_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_catalog.dart) | 正式工具的名称、Schema 与处理函数注册 |
+| [assistant_tools.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tools.dart) | `AssistantTools` 装配器：准备/校验/执行/恢复四类职责与动态 `isWriteTool(name, input)` 入口 |
+| [assistant_tool_router.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_router.dart) | 统一资源工具路由：将 9 个 REST 风格资源工具（`goal`/`mission`/`record`/`memory`/`library`/`persona`/`web`/`usage`/`skill`）的 `method`+`scope` 映射到内部规范动作并兼容历史旧名 |
+| [assistant_tool_catalog.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_catalog.dart) | 统一资源工具的名称、Schema、`readOnlyWhen` 与处理函数注册 |
 | [assistant_tool_preparation.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_preparation.dart) | 参数校验、原任务快照、计划预览与 END basis 早期检查 |
 | [assistant_tool_execution.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_execution.dart) | 业务写入调用、幂等回执读取与 `recoverOutcome` |
 | [assistant_tool_queries.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_queries.dart) | 只读查询工具实现与结果摘要 |
@@ -110,7 +111,7 @@
 | [chat/](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_page.dart) | 主聊天页、输入区、上下文面板、消息气泡、开发模式视图与工具摘要 |
 | [entry/](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) | 助手入口与统一右栏路由 `AssistantScope` |
 | [operations/](../../../missionbook-flutter/lib/presentation/assistant/operations/assistant_operation_card.dart) | 工具操作卡、计划卡、大纲编辑器、提案编辑与结果展示 |
-| [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑、规划策略与限时授权、语音、主动提醒、开发模式设置 |
+| [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑（统一展示与能力控件 [assistant_model_presentation.dart](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_model_presentation.dart)）、规划策略与限时授权、语音、主动提醒、开发模式设置 |
 | [shared/](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_turn_content.dart) | Markdown/代码块/图表/流程图/公式/思考与结构化交互卡片 |
 | [assistant_interaction_card.dart](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_interaction_card.dart) | 普通与主动问题共用的选项、日期时间、时长与自由输入控件 |
 | [shared/pending_request_center.dart](../../../missionbook-flutter/lib/presentation/assistant/shared/pending_request_center.dart) | 待处理请求角标 `PendingRequestBadge`、摘要条 `PendingRequestStrip`、列表 `PendingRequestSheet` 与动作分发 |
@@ -136,6 +137,12 @@
 助手设置、语音与模型管理共用加载器。设置读取成功才创建表单，服务模型在编辑期间按 profileId 保存初始和当前索引，提交时计算删除集合。
 
 结构化问题附在完整助手消息正文下。普通回答写入同一会话消息，问题身份、版本和选项含义随日志恢复；主动待办则以队列记录为准。普通问题只向模型表达选择，确认排期通过既有提案/事务入口，不能用回答文字提升工具权限。
+
+- **统一人格与技能（`ROLE.md` / `SKILLS.md`）**：主会话、悬浮入口、自动总结（`AnalysisService`）、执行监督（`AssistantSupervision`）、主动规划（`ProactivePlanner` / `ProactiveOrchestrator`）和开发模式委托（`PlanningDevelopment`）共用 `assistantRoleContext(persona)`；自定义模式由 `ROLE.md` 完整定义身份、职责与表达，删去职责后不再由隐藏提示词或写死兜底恢复。`SKILLS.md` 独立非空生效（通过 `AgentSkill.isAvailable` 动态可见）。变更保留最多 30 条带来源（`user`/`assistant`/`rollback`）的历史版本，支持行级差异预览与回滚；修改或回滚后自动清理过期 `getAssistantPersona` / `loadSkill` 工具投影，且在宿主轮次未关闭时延迟 `setSystemPrompt`。
+- **个人资料库与通用工作空间（`planning_library.dart` / `planning_library_native.dart` / `planning_library_page.dart`）**：流式导入任意格式文件（最高 4 GiB，仅拒非法路径字符）、稳定 UUID + SHA-256 版本号；按类型自动分类（`pdf` / `image` / `office_docx` / `office_xlsx` / `office_pptx` / `ebook_epub` / `text` 含 UTF-8 探测 / `binary`）。支持 PDF 文字层提取、本地 OCR（Android ML Kit / Windows WinRT 离线 OCR + Tesseract 备选）、XLSX/PPTX/EPUB 原生提取、多模态视觉解读（`inspectPlanningPage`）与开发模式委托（`PlanningDevelopment`，对 `binary`/空正文文件自动 `host.uploadFile` 上传原件并回传产物）；`library` 工具新增 `post/create`（`createPlanningFile`）与 `get/list(query)`，UI 支持多选导入、搜索、快捷引用及 Windows 拖放批量导入。页缓存按文档版本与解析版本隔离（`dv_<ver>_v2`），区分 `readPages`、`processedPages` 与 `failedPages`，`processBook` 复用单个 `PdfDocument` 句柄并支持续传/重试失败页。
+- **统一上传、拖放与硬件键盘交互（`assistant_composer.dart` / `chat_composer_tools.dart` / `development_mode_view.dart` / `development_question_card.dart`）**：输入区 `+` 菜单与拖放共用智能分流（支持的图片与小 UTF-8 文本直附，其余大文件/PDF/Office/任意格式自动存入资料库并附 `parseLibraryReference` 引用芯片）。`handleComposerHardwareKey` 挂在 `FocusNode.onKeyEvent` 上，统一兼容 Windows 桌面端与 Android/iOS 平板外接物理键盘：`Enter`/`Ctrl+Enter` 发送或确认高亮浮层项、`Shift/Alt+Enter` 换行、`↑↓` 导航 `/` 指令、`@` 引用、`+` 面板与问题卡片选项（含自动滚动与视觉顺序一致）、`→` 进入 `@` 目录、`Tab` 接受、`Esc` 关闭浮层/取消语音/停止生成、问题卡片 `1–9` 快选与 `Ctrl+Enter` 提交、空框 `↑`/`Alt+↑` 召回上条消息、`Ctrl+V`/`Ctrl+Shift+V` 智能剪贴板粘贴（Windows）、页面级 `Ctrl+U`/`Ctrl+L`/`Ctrl+N`/`Ctrl+B`/`Ctrl+/`。
+- **四级目标清理与工具权限**：`manageGoal` 支持 `archive`、`restore`、`detach`、`deleteFuture`、`purge`（`app_settings` `goal.archive.<id>`，对 AI 查询返回 `ARCHIVED`），区分执行中/暂停/逾期/今日/未来任务与跨目标共用材料保护。补齐 `manageGoalNode`、`updateRecord`、`deleteRecord`、`rollbackAssistantPersona`。全部注册写工具均纳入 `_knownWriteTools` 并统一遵循询问（`standard`）、自动（`relaxed`）、完全（`full`）三档权限；`createGoalOutline` 返回 `goalNodeId` 与临时 `key`/`parentKey` 映射，`agent_loop` 递归还原顶层与嵌套 JSON 字符串数组，失败计划卡不再展示“0 项任务”。
+- **自动总结全层级状态**：`AnalysisPanel` 在 `mission`、`node`、`goal` 统一展示未触发/关闭/排队/不定进度生成中/完成时间/失败重试/缺模型（`blocked`）、过期结果横幅、Markdown 渲染及长文折叠展开；保存模型/凭据经 `onAnalysisResumed` 立即唤醒 `AnalysisService.resumeBlocked()`。
 
 [会话用量面板](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_context_sheet.dart) 共用弹层、占用环和累计用量。普通助手显示输入估算、输出预留和缺报提示，开发模式显示 DSH 上报的占用与轮次。压缩命令分别遵循各自的运行状态。
 

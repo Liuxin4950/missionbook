@@ -164,7 +164,7 @@ void main() {
   }
 
   test('完整授权自动覆盖规划业务的 Schema、读写属性和所有技能，重启默认仅日程', () async {
-    expect((await call('getMemory', {}))['code'], 'unknown_tool');
+    expect((await call('memory', {'method': 'get'}))['code'], 'unknown_tool');
     await openFull();
     final planning = factory.bind(
       resolveCall: (_) => throw StateError('未执行'),
@@ -173,7 +173,7 @@ void main() {
       analyze: analyze,
     );
     final tools = (await rpc('tools/list', {}))['tools'] as List;
-    expect(tools, hasLength(planning.tools.length + 4));
+    expect(tools, hasLength(planning.tools.length + 3));
     final docs = await Future.wait(bridge.skills.skills.map((s) => s.load()));
     expect(docs, hasLength(5));
     for (final t in planning.tools) {
@@ -184,23 +184,36 @@ void main() {
       expect(docs.join(), contains(name), reason: name);
     }
     expect(
-      (await call('getSchedule', {'date': date}))['timeContext'],
+      (await call('mission', {
+        'method': 'get',
+        'scope': 'schedule',
+        'date': date,
+      }))['timeContext'],
       isNotNull,
     );
     await bridge.close();
     await bridge.open();
-    expect((await bridge.invoke('getMemory', {})).errorCode, 'unknown_tool');
+    expect(
+      (await bridge.invoke('memory', {'method': 'get'})).errorCode,
+      'unknown_tool',
+    );
   });
 
   test('实际业务提案固定输入、并发互斥、目标计划和危险操作二次确认', () async {
     await openFull();
-    final goal = await approve('createGoal', {'title': '学习'});
+    final goal = await approve('goal', {'method': 'post', 'title': '学习'});
     final goalId = goal['goalId'];
     expect(
-      (await call('getPlanningReview', {'goalId': goalId}))['goal'],
+      (await call('goal', {
+        'method': 'get',
+        'scope': 'review',
+        'goalId': goalId,
+      }))['goal'],
       isNotNull,
     );
-    final plan = await approve('planMissions', {
+    final plan = await approve('mission', {
+      'method': 'post',
+      'scope': 'plan',
       'title': '周一',
       'basis': {
         'goalId': goalId,
@@ -218,13 +231,21 @@ void main() {
       ],
     });
     expect((plan['counts'] as Map)['changed'], 1);
-    final args = {'title': '读书', 'scheduledDate': date, 'plannedMinutes': 20};
-    final request = bridge.invoke('createMission', args);
+    final args = <String, Object?>{
+      'method': 'post',
+      'title': '读书',
+      'scheduledDate': date,
+      'plannedMinutes': 20,
+    };
+    final request = bridge.invoke('mission', args);
     args['title'] = '变化';
     expect((await request).isError, false);
     final pending = bridge.pending!;
     expect(pending.business!.input['title'], '读书');
-    expect((await call('saveRecord', {'content': '笔记'}))['code'], 'busy');
+    expect(
+      (await call('record', {'method': 'post', 'content': '笔记'}))['code'],
+      'busy',
+    );
     expect(
       await Future.wait([
         bridge.review(pending, approve: true),
@@ -233,7 +254,12 @@ void main() {
       ['saved', 'expired'],
     );
     expect(await missions.findScheduledOn(scheduledDate: date), hasLength(2));
-    await call('manageMissions', {'all': true, 'action': 'delete'});
+    await call('mission', {
+      'method': 'delete',
+      'scope': 'batch',
+      'all': true,
+      'mode': 'delete',
+    });
     final deletion = bridge.pending!;
     expect(deletion.business!.targets, hasLength(2));
     expect(
@@ -248,18 +274,24 @@ void main() {
       'blocked',
     );
     expect(await missions.findScheduledOn(scheduledDate: date), hasLength(3));
-    await approve('manageMissions', {
+    await approve('mission', {
+      'method': 'delete',
+      'scope': 'batch',
       'all': true,
-      'action': 'delete',
+      'mode': 'delete',
     }, deletion: true);
     expect(await missions.findScheduledOn(scheduledDate: date), isEmpty);
   });
 
   test('记录、记忆原话确认、清单隔离及清理回执', () async {
     await openFull();
-    final record = await approve('saveRecord', {'content': '实验笔记'});
+    final record = await approve('record', {
+      'method': 'post',
+      'content': '实验笔记',
+    });
     expect(
-      (await call('getRecord', {
+      (await call('record', {
+        'method': 'get',
         'record': record['recordId'],
         'content': true,
       }))['items'].toString(),
@@ -267,7 +299,8 @@ void main() {
     );
     const quote = '我喜欢早上读书';
     final memoryContent = '$quote ${List.filled(50, '扩展偏好').join('、')}';
-    await call('saveMemory', {
+    await call('memory', {
+      'method': 'post',
       'layer': 'semantic',
       'content': memoryContent,
       'topic': '阅读偏好',
@@ -282,7 +315,7 @@ void main() {
       await bridge.review(proposal, approve: true, confirmedQuote: '其他'),
       'confirmation_required',
     );
-    expect((await call('getMemory', {}))['items'], isEmpty);
+    expect((await call('memory', {'method': 'get'}))['items'], isEmpty);
     expect(
       await bridge.review(proposal, approve: true, confirmedQuote: quote),
       'saved',
@@ -292,9 +325,10 @@ void main() {
         .getSingle();
     expect(source.read<String>('source_ref'), startsWith('development:dsh-'));
     Future<JsonMap> selection() async {
-      final page = await call('getMemory', {});
+      final page = await call('memory', {'method': 'get'});
       return {
-        'action': 'forget',
+        'method': 'delete',
+        'mode': 'forget',
         'selectionId': page['selectionId'],
         'items': [
           {'itemId': (page['items'] as List).single['itemId']},
@@ -304,8 +338,8 @@ void main() {
 
     final old = await selection();
     await openFull();
-    expect((await call('manageMemory', old))['code'], 'invalid_selection');
-    final selected = await call('manageMemory', await selection());
+    expect((await call('memory', old))['code'], 'invalid_selection');
+    final selected = await call('memory', await selection());
     expect(selected['status'], 'pending');
     final memoryProposal = bridge.pending!.business!;
     expect(memoryProposal.memoryItems.single['content'], memoryContent);
@@ -325,12 +359,14 @@ void main() {
             as JsonMap;
     expect(receipt['status'], 'success');
     expect(
-      (await call('getOperation', {
+      (await call('mission', {
+        'method': 'get',
+        'scope': 'operation',
         'operationId': receipt['operationId'],
       }))['status'],
       'success',
     );
-    expect((await call('getMemory', {}))['items'], isEmpty);
+    expect((await call('memory', {'method': 'get'}))['items'], isEmpty);
   });
 
   test('执行结束必须由用户核实原话，提交后保留事实', () async {
@@ -340,7 +376,8 @@ void main() {
         .add(const Duration(hours: 8))
         .toIso8601String()
         .substring(0, 10);
-    await approve('createMission', {
+    await approve('mission', {
+      'method': 'post',
       'title': '练习',
       'scheduledDate': today,
       'plannedMinutes': 20,
@@ -348,13 +385,17 @@ void main() {
     final id = (await missions.findScheduledOn(
       scheduledDate: today,
     )).single.mission.id;
-    await approve('executeMission', {
+    await approve('mission', {
+      'method': 'post',
+      'scope': 'execution',
       'missionId': id,
       'type': 'START',
       'basis': null,
     });
     const quote = '练习完成了';
-    await approve('executeMission', {
+    await approve('mission', {
+      'method': 'post',
+      'scope': 'execution',
       'missionId': id,
       'type': 'END',
       'report': 'COMPLETED',
@@ -413,7 +454,7 @@ void main() {
           AgentStopReason.completed,
           reason: '${result.failure?.code} $calls',
         );
-        expect(calls, containsAllInOrder(['loadSkill', 'previewFixed']));
+        expect(calls, containsAllInOrder(['skill', 'previewFixed']));
         final proposal = bridge.pending!;
         expect(await missions.findScheduledOn(scheduledDate: date), isEmpty);
         expect(await bridge.review(proposal, approve: true), 'saved');
@@ -454,19 +495,21 @@ void main() {
     expect(
       tools.map((e) => e['name']),
       unorderedEquals([
-        'listSkills',
-        'loadSkill',
-        'getSchedule',
+        'skill',
+        'mission',
         'previewFixed',
         'proposalStatus',
       ]),
     );
     final guide = await rpc('tools/call', {
-      'name': 'loadSkill',
+      'name': 'skill',
       'arguments': {'name': 'missionbook-timetable'},
     });
     expect(guide['content'].toString(), contains('单双周'));
-    expect((await call('loadSkill', {'name': '../private'}))['ok'], false);
+    expect(
+      (await call('skill', {'method': 'get', 'name': '../private'}))['ok'],
+      false,
+    );
     const batch = {
       'items': [math, lab],
     };
@@ -475,7 +518,14 @@ void main() {
     final pending = bridge.pending!;
     final id = {'proposalId': proposed['proposalId']};
     expect((await call('commit', id))['ok'], false);
-    expect((await call('getSchedule', {'date': date}))['items'], isEmpty);
+    expect(
+      (await call('mission', {
+        'method': 'get',
+        'scope': 'schedule',
+        'date': date,
+      }))['items'],
+      isEmpty,
+    );
     expect(await bridge.review(pending, approve: true), 'saved');
     expect(await bridge.review(pending, approve: true), 'expired');
     expect((await call('proposalStatus', id))['status'], 'saved');
@@ -488,7 +538,11 @@ void main() {
     expect(course.schedule.plannedDurationMinutes, 100);
     expect(course.mission.location, '201');
     expect(
-      (await call('getSchedule', {'date': date}))['items'].toString(),
+      (await call('mission', {
+        'method': 'get',
+        'scope': 'schedule',
+        'date': date,
+      }))['items'].toString(),
       contains('08:00'),
     );
   });

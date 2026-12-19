@@ -24,6 +24,12 @@ class WindowsUsageMonitor {
   // 只读状态，不启动/停止采样。
   flutter::EncodableMap Status();
 
+  // 当前是否处于已开启且未暂停状态（单一事实来源）。
+  bool active();
+
+  // 切换总开关；开启时同步解除暂停并唤醒采样线程。
+  bool SetEnabled(bool enabled);
+
   // 写偏好并唤醒采样线程；无参数的键保持不变（幂等）。
   void Configure(const flutter::EncodableMap* arguments);
 

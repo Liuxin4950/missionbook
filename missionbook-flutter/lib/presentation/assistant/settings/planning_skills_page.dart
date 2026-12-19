@@ -37,14 +37,35 @@ class _SkillBody extends StatefulWidget {
 }
 
 class _SkillBodyState extends State<_SkillBody> {
-  late final _document = widget.skill.load();
+  Future<String>? _document;
+
+  @override
+  void initState() {
+    super.initState();
+    _document = widget.skill.load();
+  }
+
+  @override
+  void didUpdateWidget(_SkillBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.skill, widget.skill) ||
+        oldWidget.skill.name != widget.skill.name) {
+      _document = widget.skill.load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.all(16),
     child: FutureBuilder<String>(
       future: _document,
       builder: (_, snapshot) {
-        if (snapshot.hasError) return const Text('指南读取失败，请重新展开');
+        if (snapshot.hasError) {
+          return TextButton(
+            onPressed: () => setState(() => _document = widget.skill.load()),
+            child: const Text('指南读取失败，点击重试'),
+          );
+        }
         if (!snapshot.hasData) return const LinearProgressIndicator();
         return MarkdownBody(
           data: snapshot.data!.replaceFirst(

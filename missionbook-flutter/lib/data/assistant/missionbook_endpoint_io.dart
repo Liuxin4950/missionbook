@@ -148,7 +148,7 @@ class LocalMcpEndpoint implements BridgeEndpoint {
           'capabilities': {'tools': <String, Object?>{}},
           'serverInfo': {'name': 'missionbook', 'version': '1.0.0'},
           'instructions':
-              '按需 listSkills 和 loadSkill。课表使用 missionbook-timetable。写操作只送审，用户在应用内确认后用 proposalStatus 查询。',
+              '按需调用 skill(method="get") 查看目录，传 name 读取指南。课表使用 missionbook-timetable。写操作只送审，用户在应用内确认后用 proposalStatus 查询。',
         };
       case 'ping':
         result = {};
@@ -166,6 +166,8 @@ class LocalMcpEndpoint implements BridgeEndpoint {
                   'destructiveHint':
                       !tool.readOnly && tool.definition.name != 'previewFixed',
                   'openWorldHint': const {
+                    'web',
+                    'record',
                     'searchWeb',
                     'fetchWeb',
                     'getRecord',

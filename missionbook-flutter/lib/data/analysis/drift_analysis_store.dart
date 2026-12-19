@@ -127,13 +127,19 @@ class DriftAnalysisStore implements AnalysisStore {
         {
           'id': d.mission.id,
           'title': d.mission.title,
+          if (d.ownershipInfo case final owner?) ...{
+            'goalTitle': owner.goal.title,
+            'nodePath': owner.label,
+          },
           'policy': d.mission.verificationPolicy.name,
           'objective': d.executionPlan.objective,
           'steps': d.executionPlan.steps,
           'criteria': d.executionPlan.verificationCriteria,
           'deadline': d.schedule.evidenceDeadlineAt?.toIso8601String(),
           'phase': d.phase.name,
-          'events': events.take(100).toList(),
+          'events': events.length <= 100
+              ? events
+              : [...events.take(99), events.last],
           'eventCount': events.length,
           'eventsTruncated': events.length > 100,
           'failures': d.failures
@@ -176,9 +182,7 @@ class DriftAnalysisStore implements AnalysisStore {
     )).firstOrNull;
     if (facts == null) {
       await _discardMissingTarget(w);
-      throw AnalysisUnavailable(
-        node ? '节点已删除，已跳过本次分析' : '目标已删除，已跳过本次分析',
-      );
+      throw AnalysisUnavailable(node ? '节点已删除，已跳过本次分析' : '目标已删除，已跳过本次分析');
     }
     final scope = node
         ? 'm.goal_node_id=?'
@@ -219,12 +223,7 @@ class DriftAnalysisStore implements AnalysisStore {
   Future<void> _discardMissingTarget(AnalysisWork w) async {
     await db.customStatement(
       'DELETE FROM analysis_jobs WHERE scope=? AND target_id=? AND source_version=? AND status=?',
-      [
-        w.scope.name,
-        w.id,
-        w.version,
-        w.manual ? 'manual_running' : 'running',
-      ],
+      [w.scope.name, w.id, w.version, w.manual ? 'manual_running' : 'running'],
     );
   }
 

@@ -42,7 +42,9 @@ void main() {
     final missions = MissionService(DriftMissionRepository(database));
     final goals = goalServiceForTest(DriftGoalRepository(database));
     final model = ScriptedModel([
-      (_) => toolResponse('plan-ui', 'planMissions', {
+      (_) => toolResponse('plan-ui', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
         'title': '今天的学习安排',
         'items': [
           {
@@ -174,27 +176,43 @@ void main() {
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
-      if (_captureDir.isNotEmpty) {
-        await tester.pump(const Duration(milliseconds: 200));
-        final boundary =
-            screen.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final image = await boundary.toImage(pixelRatio: 1);
+    }
+
+    Future<void> capture(String name) async {
+      if (_captureDir.isEmpty) return;
+      final boundary =
+          screen.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 1);
+        try {
           final bytes = (await image.toByteData(
             format: ui.ImageByteFormat.png,
           ))!;
           await Directory(_captureDir).create(recursive: true);
           await File(
-            '$_captureDir/plan-${width.toInt()}-${scale.toStringAsFixed(1)}.png',
+            '$_captureDir/$name.png',
           ).writeAsBytes(bytes.buffer.asUint8List());
+        } finally {
           image.dispose();
-        });
-      }
+        }
+      });
     }
 
-    await mount(320, 1.6);
-    await mount(390, 1);
-    await mount(1106, 1);
+    final row = find.text('批量安排任务 · 今天的学习安排');
+    for (final (width, scale) in [(320.0, 1.6), (390.0, 1.0), (1106.0, 1.0)]) {
+      await mount(width, scale);
+      expect(row, findsOneWidget);
+      expect(find.byKey(const ValueKey('confirm-plan-plan-ui')), findsNothing);
+      await capture('plan-${width.toInt()}-collapsed');
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await capture('plan-${width.toInt()}-expanded');
+      if (width < 1106) {
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+      }
+    }
     final confirm = tester.widget<FilledButton>(
       find.byKey(const ValueKey('confirm-plan-plan-ui')),
     );

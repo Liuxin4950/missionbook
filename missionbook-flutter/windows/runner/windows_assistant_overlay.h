@@ -8,12 +8,15 @@
 
 #include <memory>
 
+class WindowsUsageMonitor;
+
 // The desktop window owns presentation and OS input only. Assistant requests
 // are forwarded to the primary engine and its single workspace.
 class WindowsAssistantOverlay {
  public:
   WindowsAssistantOverlay(HWND main_window, flutter::BinaryMessenger* messenger,
-                          const flutter::DartProject& project);
+                          const flutter::DartProject& project,
+                          WindowsUsageMonitor* usage_monitor);
   ~WindowsAssistantOverlay();
 
   bool enabled() const;

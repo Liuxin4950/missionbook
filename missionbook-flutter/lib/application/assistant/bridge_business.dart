@@ -40,22 +40,27 @@ class BridgeBusiness {
     ToolContext context,
   ) async {
     final name = tool.definition.name;
+    final resolved = resolveToolCall(name, args);
+    final canonicalName = resolved.legacyName;
+    final canonicalArgs = resolved.input;
     final quote =
-        switch (name) {
-              'completeHistory' => args['statement'],
-              'planMissions' => args['executionBasis'],
+        switch (canonicalName) {
+              'completeHistory' => canonicalArgs['statement'],
+              'planMissions' => canonicalArgs['executionBasis'],
               'executeMission' ||
               'reportExecution' ||
               'correctExecutionTime' ||
               'saveMemory' ||
-              'retryAnalysis' => args['basis'],
+              'retryAnalysis' => canonicalArgs['basis'],
               _ => null,
             }
             as String?;
     if ((quote != null && quote.trim().isEmpty) ||
         (quote == null &&
-            (name == 'executeMission' && args['type'] == 'END' ||
-                name == 'retryAnalysis' && args['closing'] == true))) {
+            (canonicalName == 'executeMission' &&
+                    canonicalArgs['type'] == 'END' ||
+                canonicalName == 'retryAnalysis' &&
+                    canonicalArgs['closing'] == true))) {
       throw const ToolRejected('user_basis_required', '请提供本次操作的用户原话');
     }
     final prepared = await catalog.prepare(
@@ -63,8 +68,9 @@ class BridgeBusiness {
       args,
       sessionId: sessionId,
       awaitingUserStatement: true,
-      planningScope: name == 'planMissions' && args['basis'] != null
-          ? _goalScope(args)
+      planningScope: canonicalName == 'planMissions' &&
+              canonicalArgs['basis'] != null
+          ? _goalScope(canonicalArgs)
           : null,
     );
     final conflicts =
@@ -76,19 +82,28 @@ class BridgeBusiness {
       );
     }
     final proposal = BusinessProposal._(tool, context, prepared, quote);
-    if (name != 'executeMission' || args['type'] != 'END') _validate(proposal);
+    if (canonicalName != 'executeMission' || canonicalArgs['type'] != 'END') {
+      _validate(proposal);
+    }
     return proposal;
   }
 
   // 普通日程没有目标窗口。显式携带规划依据时按实际提案日期固定目标和版本。
   AssistantPlanningScope _goalScope(JsonMap args) {
-    final dates =
-        (args['items'] as List)
-            .map((i) => i['scheduledDate'])
-            .whereType<String>()
-            .toList()
-          ..sort();
-    final goalId = (args['basis'] as Map)['goalId'] as String;
+    final rawItems = args['items'];
+    if (rawItems is! List) {
+      throw const ToolRejected('invalid_input', 'items 必须是任务数组');
+    }
+    final rawBasis = args['basis'];
+    final goalId = rawBasis is Map ? rawBasis['goalId'] : null;
+    if (goalId is! String || goalId.trim().isEmpty) {
+      throw const ToolRejected('invalid_input', 'basis.goalId 必须是非空目标编号');
+    }
+    final dates = [
+      for (final item in rawItems)
+        if (item is Map && item['scheduledDate'] is String)
+          item['scheduledDate'] as String,
+    ]..sort();
     if (dates.isEmpty) {
       return AssistantPlanningScope.forGoal(
         goalId: goalId,
@@ -137,16 +152,17 @@ class BridgeBusiness {
     _statement = confirmedQuote ?? '';
     try {
       _validate(proposal);
-      if (proposal.name == 'manageMemory') {
+      if (proposal.canonicalName == 'manageMemory') {
+        final canonicalInput = proposal.canonicalInput;
         _review = (
           sessionId: sessionId,
           operationId: const Uuid().v5(
             Namespace.url.value,
             context.idempotencyKey,
           ),
-          selectionId: proposal.input['selectionId'] as String,
+          selectionId: canonicalInput['selectionId'] as String,
           itemIds: [
-            for (final item in proposal.input['items'] as List)
+            for (final item in canonicalInput['items'] as List)
               item['itemId'] as String,
           ],
         );
@@ -203,9 +219,19 @@ class BusinessProposal {
   final String? quote;
   String get id => _context.callId;
   String get name => _tool.definition.name;
-  bool get irreversible =>
-      name == 'manageMemory' ||
-      name == 'manageMissions' && input['action'] == 'delete';
+  ResolvedToolCall? get _resolved => tryResolveToolCall(name, input);
+  String get canonicalName => _resolved?.legacyName ?? name;
+  Map<String, Object?> get canonicalInput => _resolved?.input ?? input;
+  bool get irreversible {
+    final cn = canonicalName;
+    final ci = canonicalInput;
+    return cn == 'manageMemory' ||
+        cn == 'manageMissions' && ci['action'] == 'delete' ||
+        cn == 'manageGoal' &&
+            const {'delete', 'detach', 'deleteFuture', 'purge'}.contains(
+              ci['action'],
+            );
+  }
   String? get target =>
       _prepared.snapshot['targetTitle'] as String? ??
       (_prepared.snapshot['detail'] as MissionDetail?)?.mission.title;

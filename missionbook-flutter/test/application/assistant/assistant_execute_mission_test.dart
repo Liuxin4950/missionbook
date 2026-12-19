@@ -72,6 +72,8 @@ void main() {
     String? basis,
   }) async {
     final input = <String, Object?>{
+      'method': 'post',
+      'scope': 'execution',
       'missionId': id,
       'type': type,
       'report': ?report,
@@ -80,7 +82,7 @@ void main() {
     };
     prepared.putIfAbsent(callId, () => throw StateError('not prepared'));
     return tools.tools
-        .singleWhere((t) => t.definition.name == 'executeMission')
+        .singleWhere((t) => t.definition.name == 'mission')
         .execute(
           input,
           ToolContext(
@@ -98,7 +100,9 @@ void main() {
     int? minutes,
     String? basis,
   }) async {
-    prepared[callId] = await tools.prepare('executeMission', {
+    prepared[callId] = await tools.prepare('mission', {
+      'method': 'post',
+      'scope': 'execution',
       'missionId': id,
       'type': type,
       'report': ?report,
@@ -107,14 +111,16 @@ void main() {
     });
   }
 
-  test('执行工具 Schema 固定要求 basis；非 END 显式传 null', () {
+  test('执行工具通过统一 mission 校验 basis；非 END 显式传 null', () {
     final schema = tools.tools
-        .singleWhere((tool) => tool.definition.name == 'executeMission')
+        .singleWhere((tool) => tool.definition.name == 'mission')
         .definition
         .inputSchema;
-    expect(schema['required'] as List, contains('basis'));
+    expect(schema['required'] as List, contains('method'));
     expect(
-      tools.validate('executeMission', {
+      tools.validate('mission', {
+        'method': 'post',
+        'scope': 'execution',
         'missionId': id,
         'type': 'START',
         'basis': null,

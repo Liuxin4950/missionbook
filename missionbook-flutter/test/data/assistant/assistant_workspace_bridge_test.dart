@@ -218,7 +218,9 @@ void main() {
 
   test('规划提案等待确认时 phase 为 waitingConfirmation 且操作暴露审查动作', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('batch', 'planMissions', {
+      (_) => toolResponse('batch', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
         'title': '今天的学习安排',
         'items': [
           {

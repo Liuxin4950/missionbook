@@ -64,6 +64,8 @@ class AppNotificationService {
   bool _disposed = false;
   Future<void>? _closing;
   Future<void> _actions = Future<void>.value();
+  // 记录已派发的执行通知签名，避免其他任务变更或刷新时重复覆盖运行中的通知与小米焦点岛。
+  final Map<String, String> _lastExecutionSignatures = {};
   final _settingsChanges = StreamController<void>.broadcast();
   Stream<void> get settingsChanges => _settingsChanges.stream;
   int get reminderLeadMinutes => _store.reminderLeadMinutes;
@@ -119,6 +121,7 @@ class AppNotificationService {
   /// 挂接变更流并做一次启动对账；App 启动/回前台都调用它。
   Future<void> start() async {
     if (_disposed) return;
+    _lastExecutionSignatures.clear();
     await _store.load();
     if (_disposed) return;
     _settingsChanges.add(null);
@@ -149,7 +152,15 @@ class AppNotificationService {
       );
       // 候选查询有条数上限，落榜不等于任务消失：按编号重读真实事实，
       // 只有确实已删除的才清理，其余继续同步，避免远期固定任务被撤销提醒。
-      final dropped = _store.synchronizedMissions.difference(current);
+      // 旧版没有跟踪弹性任务，仍可从持久化的执行通知编号恢复。
+      final dropped = {
+        ..._store.synchronizedMissions,
+        for (final key in _store.notificationIds.keys)
+          if (key.startsWith('mission-') &&
+              key.endsWith('-execution') &&
+              key.length > 18)
+            key.substring('mission-'.length, key.length - '-execution'.length),
+      }.difference(current);
       final revived = dropped.isEmpty
           ? const <MissionDetail>[]
           : await _missions.reader.findDetailsByIds(dropped.toList());
@@ -158,6 +169,7 @@ class AppNotificationService {
         await _cancelStartReminders(id);
         final execution = _store.notificationIds[_executionKey(id)];
         if (execution != null) await _dispatcher.cancel(execution);
+        _lastExecutionSignatures.remove(id);
         await _store.discard(id);
         await _store.forgetNotificationIds(
           _store.notificationIds.keys.where(
@@ -183,7 +195,7 @@ class AppNotificationService {
     final ended = started && detail.events.last.type == ExecutionEventType.end;
     return !ended &&
         detail.phase != MissionPhase.cancelled &&
-        detail.schedule.fixedStartAt != null;
+        (started || detail.schedule.fixedStartAt != null);
   }
 
   void reportFailure(String message) {
@@ -252,24 +264,38 @@ class AppNotificationService {
       // 已结束/已取消：开始提醒与执行通知一并清理（§7.2：END 后清理执行通知）。
       final executionId = _store.notificationIds[_executionKey(missionId)];
       if (executionId != null) await _dispatcher.cancel(executionId);
+      _lastExecutionSignatures.remove(missionId);
       await _store.discard(missionId);
       await _store.forgetNotificationIds([_executionKey(missionId)]);
       return;
     }
     if (started) {
-      // 执行通知：每次执行事件提交（含 EXTEND）后刷新内容与 payload（§7.2），
-      // 合法的新按钮携带最新 sequence；开始提醒就此清理（§7.1）。
+      // 执行通知：仅在执行状态/内容确实变化时重发，避免其他任务刷新时打断小米焦点通知。
       await _store.discard(missionId);
-      await _dispatcher.show(await _executionNotification(detail));
+      final request = await _executionNotification(detail);
+      final signature = _executionSignature(request);
+      if (_lastExecutionSignatures[missionId] != signature) {
+        await _dispatcher.show(request);
+        _lastExecutionSignatures[missionId] = signature;
+      }
       return;
+    }
+    // 未开始（含 reset 回未开始）：撤销任何残留的执行通知。
+    final staleExecutionId = _store.notificationIds[_executionKey(missionId)];
+    if (staleExecutionId != null) {
+      if (scheduled == null || _lastExecutionSignatures.containsKey(missionId)) {
+        await _dispatcher.cancel(staleExecutionId);
+      }
+      _lastExecutionSignatures.remove(missionId);
     }
     if (scheduled != null && !cancelled) {
       await _store.notificationIdOf(_executionKey(missionId));
       await _store.notificationIdOf(waitingKey);
     }
-    // FLEXIBLE 不安排开始提醒（§7.1）。
+    // FLEXIBLE 不安排开始提醒（§7.1），同时清理固定转弹性遗留的执行通知编号，防止永久重查。
     if (scheduled == null) {
       await _store.discard(missionId);
+      await _store.forgetNotificationIds([_executionKey(missionId)]);
       return;
     }
     // 版本变化时旧延后与送达状态一并作废，杜绝旧延后用在新版本上。
@@ -347,6 +373,13 @@ class AppNotificationService {
       message = userErrorMessage(error, fallback: '通知操作未完成，请刷新后重试');
     }
     // 旧按钮提示刷新、停止后打开 END 确认：都由 UI 接手，服务不直接导航。
+    if (result == NotificationActionResult.stale) {
+      unawaited(
+        refresh().catchError((Object error) {
+          reportFailure(userErrorMessage(error, fallback: '提醒更新失败，请稍后重试'));
+        }),
+      );
+    }
     if (result == NotificationActionResult.stale ||
         result == NotificationActionResult.openEndConfirm ||
         result == NotificationActionResult.openMission ||
@@ -374,7 +407,12 @@ class AppNotificationService {
     final detail = await _missions.findDetailAndReconcile(
       missionId: request.missionId,
     );
-    if (detail == null) return NotificationActionResult.stale;
+    if (detail == null) {
+      // 任务已不存在时立即撤销前台点击到的残留通知。
+      await _dispatcher.cancel(request.notificationId);
+      _lastExecutionSignatures.remove(request.missionId);
+      return NotificationActionResult.stale;
+    }
     final action = actionId;
     if (action.isEmpty) return NotificationActionResult.openMission;
     final type = switch (action) {
@@ -472,6 +510,18 @@ class AppNotificationService {
     );
   }
 
+  String _executionSignature(ReminderRequest request) {
+    final anchor = request.kind == ReminderKind.executionRunning &&
+            request.projectedAt != null &&
+            request.focusMilliseconds != null &&
+            !request.clockBehind
+        ? request.projectedAt!.millisecondsSinceEpoch - request.focusMilliseconds!
+        : request.focusMilliseconds;
+    return '${request.notificationId}|${request.scheduleRevisionId}|'
+        '${request.expectedSequence}|${request.kind.name}|${request.title}|'
+        '${request.body}|${request.budgetMinutes}|${request.clockBehind}|$anchor';
+  }
+
   String _key(String missionId, String scheduleRevisionId) =>
       'mission-$missionId-startReminder-$scheduleRevisionId';
 
@@ -494,6 +544,7 @@ class AppNotificationService {
       },
     );
     _changes = null;
+    _lastExecutionSignatures.clear();
     _pendingUiActions.clear();
   }
 }

@@ -431,7 +431,7 @@ void main() {
     final goal = goals.prepareCreation(title: '目标');
     await goals.create(goal);
     final model = ScriptedModel([
-      (_) => toolResponse('plan', 'planMissions', {
+      (_) => toolResponse('plan', 'mission', { 'method': 'post', 'scope': 'plan',
         'title': '下一周安排',
         'items': [createItem('i1', '2026-10-31', goalId: goal.id)],
         'basis': basis(goal.id),
@@ -489,7 +489,7 @@ void main() {
     await writeAnalysis(finished.mission.id, version: 1);
 
     final model = ScriptedModel([
-      (_) => toolResponse('plan', 'planMissions', {
+      (_) => toolResponse('plan', 'mission', { 'method': 'post', 'scope': 'plan',
         'title': '依据评价的安排',
         'items': [createItem('i1', '2026-10-31', goalId: goal.id)],
         'basis': {
@@ -522,7 +522,7 @@ void main() {
 
   test('getPlanningReview 目标不存在按 not_found 拒绝而非返回空事实', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('review', 'getPlanningReview', {
+      (_) => toolResponse('review', 'goal', { 'method': 'get', 'scope': 'review',
         'goalId': 'missing-goal',
       }),
       (_) => textResponse('目标不存在。'),

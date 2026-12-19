@@ -49,9 +49,24 @@ class MissionBookBridge extends ChangeNotifier {
       ...skills.tools,
       if (business == null)
         _operation(
-          'getSchedule',
-          '查看指定日的任务名称、时刻和分钟数（上海时间）。',
-          _field('date', 'YYYY-MM-DD'),
+          'mission',
+          '查看指定日的任务名称、时刻和分钟数（上海时间）。仅支持 method=get, scope=schedule。',
+          {
+            'type': 'object',
+            'additionalProperties': false,
+            'required': ['method', 'date'],
+            'properties': {
+              'method': {
+                'type': 'string',
+                'enum': ['get'],
+              },
+              'scope': {
+                'type': 'string',
+                'enum': ['schedule'],
+              },
+              'date': {'type': 'string', 'description': 'YYYY-MM-DD'},
+            },
+          },
           (args) => _service.day(args['date'] as String),
         )
       else
@@ -61,14 +76,24 @@ class MissionBookBridge extends ChangeNotifier {
           else
             _operation(
               tool.definition.name,
-              '${tool.definition.description} 仅送审，凭 proposalId 查询 proposalStatus。',
+              '${tool.definition.description} 仅只读查询直接返回；写入请求送审，凭 proposalId 查询 proposalStatus。',
               tool.definition.inputSchema,
-              (args) => _submitOperation(business, tool, args),
+              (args) async {
+                if (tool.isReadOnly(args)) {
+                  final out = await tool.execute(
+                    args,
+                    business.context(_token),
+                  );
+                  return jsonDecode(out.text) as JsonMap;
+                }
+                return _submitOperation(business, tool, args);
+              },
               write: true,
+              readOnlyWhen: tool.readOnlyWhen,
             ),
       _operation(
         'previewFixed',
-        '预览固定任务并送入 MissionBook 等待用户确认。课表导入先 loadSkill 读取 missionbook-timetable。',
+        '预览固定任务并送入 MissionBook 等待用户确认。课表导入先 skill(method="get", name="missionbook-timetable") 读取指南。',
         FixedScheduleImport.schema,
         _preview,
         write: true,
@@ -105,6 +130,7 @@ class MissionBookBridge extends ChangeNotifier {
     JsonMap schema,
     Future<JsonMap> Function(JsonMap) handle, {
     bool write = false,
+    bool Function(Map<String, Object?> input)? readOnlyWhen,
   }) => AgentTool(
     definition: ToolDefinition(
       name: name,
@@ -112,6 +138,7 @@ class MissionBookBridge extends ChangeNotifier {
       inputSchema: schema,
     ),
     readOnly: !write,
+    readOnlyWhen: readOnlyWhen,
     execute: (input, _) async =>
         ToolOutput.success(jsonEncode(await handle(input))),
   );
@@ -183,7 +210,7 @@ class MissionBookBridge extends ChangeNotifier {
           _business?.context(_token) ??
           ToolContext(callId: name, cancellation: _token);
       final ToolOutput output;
-      if (tool.readOnly) {
+      if (tool.isReadOnly(args)) {
         output = await tool.execute(args, context);
       } else {
         if (_uncertainProposal != null) {

@@ -44,7 +44,7 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
       : '请帮我编写可直接粘贴到 MissionBook 的回答风格。\n'
             '我希望回复语气【填写偏好，例如：直接严格 / 克制温和】，篇幅【填写偏好，例如：简短精炼 / 条理清晰】，常用【填写：短清单 / 对话反馈】结构。\n'
             '我不喜欢【填写需要避免的表达，例如：空洞鼓励 / 长篇说教】。\n'
-            '用三至五句话说明语气、篇幅与结构要求，风格不得削弱主动监督与规划职责。只输出风格正文。';
+            '用三至五句话说明语气、篇幅与结构要求，风格与我的角色定义保持一致。只输出风格正文。';
   List<({String label, String text})> get _presets => _isRole
       ? [
           for (final value in AssistantRole.values)

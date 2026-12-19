@@ -153,13 +153,20 @@ void main() {
       ProactiveInboxStatus.consumed,
     );
     final operation = assistant.operations.single;
-    expect(operation.toolName, 'planMissions');
+    expect(operation.toolName, 'mission');
+    expect(operation.input['method'], 'post');
+    expect(operation.input['scope'], 'plan');
     expect(operation.status, AssistantOperationStatus.waitingConfirmation);
     expect(operation.planPreviewReady, isTrue);
     expect(
       assistant.transcript.whereType<AssistantMessage>().any(
         (message) =>
-            message.toolCalls.any((call) => call.name == 'planMissions'),
+            message.toolCalls.any(
+              (call) =>
+                  call.name == 'mission' &&
+                  call.input['method'] == 'post' &&
+                  call.input['scope'] == 'plan',
+            ),
       ),
       isTrue,
     );

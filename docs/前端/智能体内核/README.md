@@ -47,7 +47,7 @@
 | [models/model_registry.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/model_registry.dart) | 按配置快照复用 `HttpAgentModel` 连接池，支持覆盖注入 |
 | [models/http_agent_model.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/http_agent_model.dart) | HTTP 请求执行：凭据解析、超时/中止、HTTP 错误归类 |
 | [models/request_runner.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/request_runner.dart) | 一次逻辑请求的有限重试与增量/结束事件派发 |
-| [models/sse_reader.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/sse_reader.dart) / [stream_decoder.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/stream_decoder.dart) | SSE 帧解析；Messages / Chat Completions 两套流式协议组装 |
+| [models/sse_reader.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/sse_reader.dart) / [stream_decoder.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/stream_decoder.dart) | SSE 帧解析；Messages / Chat Completions / Responses 三套流式协议组装 |
 | [models/wire_codec.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/wire_codec.dart) / [deepseek_files.dart](../../../missionbook-flutter/packages/agent_core/lib/src/models/deepseek_files.dart) | 协议字段编解码与用量归一化；DeepSeek 图片文件上传/引用 |
 
 ### agent_core — 上下文与 IO

@@ -212,6 +212,7 @@ class DriftRecordRepository extends DriftRepositorySupport
     String? missionId,
     String? date,
     int offset = 0,
+    int limit = 20,
     bool content = false,
     int contentOffset = 0,
   }) async {
@@ -222,6 +223,7 @@ class DriftRecordRepository extends DriftRepositorySupport
       missionId: missionId,
       date: date,
       offset: offset,
+      limit: limit,
       content: content,
       contentOffset: contentOffset,
     );
@@ -274,10 +276,12 @@ class DriftRecordRepository extends DriftRepositorySupport
     String? missionId,
     String? date,
     int offset = 0,
+    int limit = 20,
     bool content = false,
     int contentOffset = 0,
   }) async {
     if (offset < 0 || contentOffset < 0) throw ArgumentError('分页位置无效');
+    if (limit < 1 || limit > 50) throw ArgumentError('每页条数必须在 1 到 50 之间');
     final clauses = <String>[];
     final args = <Object>[];
     void filter(String sql, Object? v) {
@@ -311,8 +315,8 @@ class DriftRecordRepository extends DriftRepositorySupport
             )).single['n']
             as int;
     final items = await rows(
-      'SELECT r.*, (SELECT title FROM goals WHERE id=r.goal_id) goal_title, (SELECT title FROM goal_nodes WHERE id=r.goal_node_id) node_title, (SELECT m.title FROM missions m JOIN evidence_records e ON e.mission_id=m.id WHERE e.record_id=r.id LIMIT 1) mission_title, (SELECT mission_id FROM evidence_records e WHERE e.record_id=r.id LIMIT 1) mission_id FROM records r $where ORDER BY r.occurred_at DESC,r.id LIMIT 20 OFFSET ?',
-      [...args, offset],
+      'SELECT r.*, (SELECT title FROM goals WHERE id=r.goal_id) goal_title, (SELECT title FROM goal_nodes WHERE id=r.goal_node_id) node_title, (SELECT m.title FROM missions m JOIN evidence_records e ON e.mission_id=m.id WHERE e.record_id=r.id LIMIT 1) mission_title, (SELECT mission_id FROM evidence_records e WHERE e.record_id=r.id LIMIT 1) mission_id FROM records r $where ORDER BY r.occurred_at DESC,r.id LIMIT ? OFFSET ?',
+      [...args, limit, offset],
     );
     for (final item in items) {
       final text = item['content'] as String?;

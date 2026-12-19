@@ -261,11 +261,13 @@ final class AgentSession {
   String get modelProfileId => _state.modelProfileId;
   String get summaryProfileId => _state.summaryProfileId;
   bool get isRunning => _busy;
+  bool get hasOpenTurn => _state.openTurnId != null;
   bool get modelRequestRunning => _modelRequestRunning;
 
   /// 存储写入失败后必须重新读取持久日志，不能继续使用内存快照。
   bool get needsReopen => _unhealthy || _closed;
   AgentStopReason? get lastStopReason => _state.lastStopReason;
+  String? get lastFailureCode => _state.lastFailureCode;
   bool get needsOutcomeResolution => _state.needsOutcomeResolution;
   Map<String, ToolCallBlock> get executedCalls => _state.executedCalls;
 
@@ -303,21 +305,27 @@ final class AgentSession {
   Future<AgentRunResult> sendMessage(
     UserMessage message, {
     bool includeTools = true,
-  }) => _run(message, includeTools: includeTools);
+    ToolProgressPolicy? toolProgressPolicy,
+  }) => _run(
+    message,
+    includeTools: includeTools,
+    toolProgressPolicy: toolProgressPolicy,
+  );
 
-  Future<AgentRunResult> resume() {
+  Future<AgentRunResult> resume({ToolProgressPolicy? toolProgressPolicy}) {
     _checkIdle();
     if (_state.transcript.isEmpty ||
         _state.lastStopReason == AgentStopReason.completed ||
         _state.lastStopReason == AgentStopReason.refused) {
       throw StateError('当前没有待继续的中断轮次，请发送新的输入');
     }
-    return _run(null);
+    return _run(null, toolProgressPolicy: toolProgressPolicy);
   }
 
   Future<AgentRunResult> _run(
     UserMessage? input, {
     bool includeTools = true,
+    ToolProgressPolicy? toolProgressPolicy,
   }) async {
     _checkIdle();
     if (input != null &&
@@ -369,7 +377,10 @@ final class AgentSession {
         systemPrompt: systemPrompt,
         tools: turnTools,
         authorize: _runtime.authorize,
-        maxSteps: _runtime.configuration.maxSteps,
+        maxSteps: toolProgressPolicy == null
+            ? _runtime.configuration.maxSteps
+            : null,
+        toolProgressPolicy: toolProgressPolicy,
         compactor: _compactor(),
         retry: profile.retry,
         sessionId: id,
@@ -384,6 +395,8 @@ final class AgentSession {
         userMessage: input,
         history: transcript,
         contextHistory: contextMessages,
+        executedCall: _state.executedCall,
+        resolvedOutcome: _state.resolvedOutcome,
         cancellation: token,
         onEvent: _observe,
       );
@@ -442,14 +455,28 @@ final class AgentSession {
 
   /// 持久注册每轮/手动压缩前需刷新投影的查询工具，并立即失效旧结果。
   /// 保留 transcript、工具调用配对和用户原话；关联模型回答与摘要退出投影。
-  Future<void> invalidateToolResults({required Set<String> toolNames}) async {
+  Future<void> invalidateToolResults({
+    required Set<String> toolNames,
+    bool persist = true,
+    bool replace = false,
+  }) async {
     if (toolNames.any((name) => name.trim().isEmpty)) {
       throw ArgumentError('工具名称不能为空');
     }
     await _mutate(() async {
-      if (toolNames.isEmpty) return;
-      if (toolNames.every(_state.refreshToolNames.contains) &&
-          _state.staleToolProjections(toolNames).isEmpty &&
+      if (toolNames.isEmpty && !replace) return;
+      final current = _state.refreshToolNames;
+      final sameRules = !persist
+          ? true
+          : replace
+          ? current.length == toolNames.length &&
+                current.containsAll(toolNames)
+          : toolNames.every(current.contains);
+      final targetRules = persist
+          ? (replace ? toolNames : {...current, ...toolNames})
+          : toolNames;
+      if (sameRules &&
+          _state.staleToolProjections(targetRules).isEmpty &&
           !_state.contextMessages.whereType<ContextSummaryMessage>().any(
             (summary) => !summary.isSafe,
           )) {
@@ -457,6 +484,8 @@ final class AgentSession {
       }
       await _record('tool_results_invalidated', {
         'toolNames': toolNames.toList(),
+        if (!persist) 'persist': false,
+        if (replace) 'replace': true,
       });
     });
   }
@@ -677,8 +706,8 @@ final class AgentSession {
         'maxOutputTokens': output,
       });
       if ((jsonOutput ?? _state.jsonOutput) &&
-          modelProfile.protocol != ModelProtocol.chatCompletions) {
-        throw ArgumentError('JSON 对象模式需要切换到 Chat Completions 配置');
+          modelProfile.protocol == ModelProtocol.messages) {
+        throw ArgumentError('JSON 对象模式需要切换到 Chat Completions 或 Responses 配置');
       }
       await _record('generation_changed', {
         'maxOutputTokens': output,

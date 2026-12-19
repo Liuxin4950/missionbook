@@ -1,3 +1,4 @@
+import '../../widgets/app_sheets.dart';
 import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -100,12 +101,21 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   );
   late AssistantRole _role = _controller.persona.role;
   late AssistantReplyStyle _replyStyle = _controller.persona.replyStyle;
+  late bool _customMode = _controller.persona.customMode;
+  late final _roleDocument = TextEditingController(
+    text: _controller.persona.roleMarkdown,
+  );
+  late final _skillsDocument = TextEditingController(
+    text: _controller.persona.skillsMarkdown,
+  );
   late String? _customRole = _controller.persona.customRole;
   late String? _customReplyStyle = _controller.persona.customReplyStyle;
   late AssistantAvatar _avatar = _controller.persona.avatar;
   late String? _customAvatarBase64 = _controller.persona.customAvatarBase64;
   bool _pickingAvatar = false;
   late AssistantPermissionMode _permission = _controller.permissionMode;
+  late AssistantPersona _syncedPersona = _controller.persona;
+  late AssistantPermissionMode _syncedPermission = _controller.permissionMode;
   bool _saving = false;
   String? _error;
   String? _result;
@@ -165,10 +175,15 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     if (_overlaySupported) {
       unawaited(_loadOverlay());
     }
-    for (final field in [_personaName, _userAddress]) {
+    for (final field in [
+      _personaName,
+      _userAddress,
+      _roleDocument,
+      _skillsDocument,
+    ]) {
       field.addListener(_fieldChanged);
     }
-    _controller.addListener(_fieldChanged);
+    _controller.addListener(_onControllerChanged);
     if (widget.page.initialSection == AssistantSettingsSection.speech) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final target = _speechEntry.currentContext;
@@ -269,6 +284,40 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     );
   }
 
+  void _onControllerChanged() {
+    if (!mounted) return;
+    final latestPersona = _controller.persona;
+    final latestPermission = _controller.permissionMode;
+    final personaDirty = !mapEquals(
+      _readPersona().toJson(),
+      _syncedPersona.toJson(),
+    );
+    final permissionDirty = _permission != _syncedPermission;
+    if (!personaDirty && !_syncedPersona.sameContent(latestPersona)) {
+      _applyPersonaToForm(latestPersona);
+    }
+    if (!permissionDirty && _syncedPermission != latestPermission) {
+      _permission = latestPermission;
+      _syncedPermission = latestPermission;
+    }
+    setState(() {});
+  }
+
+  void _applyPersonaToForm(AssistantPersona persona) {
+    _syncedPersona = persona;
+    _personaName.text = persona.name;
+    _userAddress.text = persona.userAddress;
+    _role = persona.role;
+    _replyStyle = persona.replyStyle;
+    _customMode = persona.customMode;
+    _roleDocument.text = persona.roleMarkdown;
+    _skillsDocument.text = persona.skillsMarkdown;
+    _customRole = persona.customRole;
+    _customReplyStyle = persona.customReplyStyle;
+    _avatar = persona.avatar;
+    _customAvatarBase64 = persona.customAvatarBase64;
+  }
+
   void _fieldChanged() {
     if (mounted) setState(() {});
   }
@@ -278,6 +327,9 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     userAddress: _userAddress.text.trim(),
     role: _role,
     replyStyle: _replyStyle,
+    customMode: _customMode,
+    roleMarkdown: _roleDocument.text.trim(),
+    skillsMarkdown: _skillsDocument.text.trim(),
     customRole: _customRole,
     customReplyStyle: _customReplyStyle,
     avatar: _avatar,
@@ -295,7 +347,9 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _controller.removeListener(_fieldChanged);
+    _controller.removeListener(_onControllerChanged);
+    _roleDocument.dispose();
+    _skillsDocument.dispose();
     _personaName.dispose();
     _userAddress.dispose();
     super.dispose();
@@ -598,7 +652,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       ),
       title: Text('角色与风格', style: Theme.of(context).textTheme.titleMedium),
       subtitle: Text(
-        '${draft.name.isEmpty ? '书祺' : draft.name} · ${draft.roleLabel} · ${draft.replyStyleLabel}',
+        '${draft.name.isEmpty ? '书祺' : draft.name} · ${draft.customMode ? '自定义模式' : '${draft.roleLabel} · ${draft.replyStyleLabel}'}',
         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
           color: context.appColors.textSecondary,
         ),
@@ -639,25 +693,151 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
           ],
         ),
         const SizedBox(height: AppMetrics.spaceLg),
-        AppSettingsRow(
-          key: const Key('assistant-persona-role'),
-          icon: Icons.badge_outlined,
-          title: '角色定位',
-          subtitle: draft.roleLabel,
-          onTap: _saving || _controller.isBusy
+        SwitchListTile.adaptive(
+          key: const Key('assistant-custom-mode'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('自定义模式'),
+          subtitle: Text(
+            _customMode
+                ? 'ROLE.md 完整替代预设职责和风格。关闭后保留两份文档。'
+                : '使用下方定位和风格。开启后可以改写全部角色提示词。',
+          ),
+          value: _customMode,
+          onChanged: _saving || _controller.isBusy
               ? null
-              : () => _editPersonaText(AssistantPersonaTextKind.role),
+              : (enabled) {
+                  if (enabled && _roleDocument.text.trim().isEmpty) {
+                    _roleDocument.text = draft.roleTemplate;
+                  }
+                  setState(() => _customMode = enabled);
+                },
         ),
-        const Divider(height: 1),
+        if (_customMode) ...[
+          const SizedBox(height: AppMetrics.spaceMd),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const Key('assistant-load-preset-template'),
+              onPressed: _saving || _controller.isBusy
+                  ? null
+                  : () async {
+                      final ok =
+                          _roleDocument.text.trim().isEmpty ||
+                          await AppConfirmDialog.show(
+                            context: context,
+                            title: '从预设载入模板？',
+                            message:
+                                '这会用当前预设角色提示词覆盖编辑框中的 ROLE.md 草稿，保存前不会影响已生效设定。',
+                            confirmText: '载入模板',
+                          );
+                      if (ok && mounted) {
+                        setState(() => _roleDocument.text = draft.roleTemplate);
+                      }
+                    },
+              icon: const Icon(
+                Icons.description_outlined,
+                size: AppMetrics.iconSm,
+              ),
+              label: const Text('从预设载入模板'),
+            ),
+          ),
+          TextField(
+            key: const Key('assistant-role-markdown'),
+            controller: _roleDocument,
+            enabled: !_saving && !_controller.isBusy,
+            minLines: 6,
+            maxLines: 16,
+            maxLength: AssistantPersona.maxDocumentLength,
+            decoration: const InputDecoration(
+              labelText: 'ROLE.md · 身份、职责与表达',
+              alignLabelWithHint: true,
+            ),
+          ),
+        ] else ...[
+          AppSettingsRow(
+            key: const Key('assistant-persona-role'),
+            icon: Icons.badge_outlined,
+            title: '角色定位',
+            subtitle: draft.roleLabel,
+            onTap: _saving || _controller.isBusy
+                ? null
+                : () => _editPersonaText(AssistantPersonaTextKind.role),
+          ),
+          const Divider(height: 1),
+          AppSettingsRow(
+            key: const Key('assistant-reply-style'),
+            icon: Icons.chat_bubble_outline_rounded,
+            title: '回答风格',
+            subtitle: draft.replyStyleLabel,
+            onTap: _saving || _controller.isBusy
+                ? null
+                : () => _editPersonaText(AssistantPersonaTextKind.replyStyle),
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('查看预设角色提示词'),
+            children: [SelectableText(draft.roleTemplate)],
+          ),
+        ],
+        if (_customMode) ...[
+          const SizedBox(height: AppMetrics.spaceMd),
+          TextField(
+            key: const Key('assistant-skills-markdown'),
+            controller: _skillsDocument,
+            enabled: !_saving && !_controller.isBusy,
+            minLines: 4,
+            maxLines: 14,
+            maxLength: AssistantPersona.maxDocumentLength,
+            decoration: const InputDecoration(
+              labelText: 'SKILLS.md · 个人技能',
+              alignLabelWithHint: true,
+              hintText: '# 教材学习计划\n先看目录，再按章节安排练习和复习。',
+            ),
+          ),
+          Text(
+            _controller.permissionMode == AssistantPermissionMode.full
+                ? '可以直接让助手修改这两份文档。完全授权模式下修改会直接保存并在下一轮生效，个人技能由助手按需读取。技能可以说明如何使用已有工具，不能新增系统权限。'
+                : '可以直接让助手修改这两份文档。确认后，角色在下一轮生效，个人技能由助手按需读取。技能可以说明如何使用已有工具，不能新增系统权限。',
+          ),
+        ] else
+          ExpansionTile(
+            key: const Key('assistant-skills-tile'),
+            tilePadding: EdgeInsets.zero,
+            title: const Text('SKILLS.md · 个人技能'),
+            subtitle: Text(
+              _skillsDocument.text.trim().isEmpty
+                  ? '可选，自定义工作方法与流程'
+                  : '已配置 · 助手按需读取',
+            ),
+            childrenPadding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
+            children: [
+              TextField(
+                key: const Key('assistant-skills-markdown'),
+                controller: _skillsDocument,
+                enabled: !_saving && !_controller.isBusy,
+                minLines: 4,
+                maxLines: 14,
+                maxLength: AssistantPersona.maxDocumentLength,
+                decoration: const InputDecoration(
+                  labelText: 'SKILLS.md · 个人技能',
+                  alignLabelWithHint: true,
+                  hintText: '# 教材学习计划\n先看目录，再按章节安排练习和复习。',
+                ),
+              ),
+              Text(
+                _controller.permissionMode == AssistantPermissionMode.full
+                    ? '可以直接让助手修改这两份文档。完全授权模式下修改会直接保存并在下一轮生效，个人技能由助手按需读取。技能可以说明如何使用已有工具，不能新增系统权限。'
+                    : '可以直接让助手修改这两份文档。确认后，角色在下一轮生效，个人技能由助手按需读取。技能可以说明如何使用已有工具，不能新增系统权限。',
+              ),
+            ],
+          ),
         AppSettingsRow(
-          key: const Key('assistant-reply-style'),
-          icon: Icons.chat_bubble_outline_rounded,
-          title: '回答风格',
-          subtitle: draft.replyStyleLabel,
-          onTap: _saving || _controller.isBusy
-              ? null
-              : () => _editPersonaText(AssistantPersonaTextKind.replyStyle),
+          icon: Icons.history,
+          title: '角色版本历史',
+          subtitle: '查看变更和恢复旧版本',
+          onTap: _saving || _controller.isBusy ? null : _showRoleHistory,
         ),
+        const Text('角色用于规划聊天、悬浮入口、总结、执行监督和主动提醒。'),
         const SizedBox(height: AppMetrics.spaceLg),
         Text('角色头像', style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: AppMetrics.spaceSm),
@@ -753,6 +933,126 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     );
   }
 
+  Future<void> _showRoleHistory() async {
+    try {
+      final history = await _controller.readPersonaHistory();
+      if (!mounted) return;
+      final current = _controller.persona;
+      final picked = await showDialog<AssistantPersona>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('角色版本历史（${history.length}）'),
+          content: SizedBox(
+            width: 560,
+            child: history.isEmpty
+                ? const Text('尚无历史版本')
+                : ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final revision in history)
+                        ExpansionTile(
+                          title: Text(
+                            '${revision.persona.name} · '
+                            '${switch (revision.source) {
+                              'assistant' => '助手修改',
+                              'rollback' => '回滚前备份',
+                              _ => '手动保存',
+                            }} · '
+                            '${MaterialLocalizations.of(context).formatShortDate(revision.archivedAt)} '
+                            '${TimeOfDay.fromDateTime(revision.archivedAt).format(context)}',
+                          ),
+                          children: [
+                            ..._personaChanges(
+                              context,
+                              revision.persona,
+                              current,
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(context, revision.persona),
+                              child: const Text('恢复此版本'),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+      if (picked == null || !mounted || _controller.isBusy) return;
+      final dirty = !mapEquals(_readPersona().toJson(), current.toJson());
+      if (dirty) {
+        final overwrite = await AppConfirmDialog.show(
+          context: context,
+          title: '覆盖未保存的编辑？',
+          message: '当前页面有未保存的角色修改，恢复历史版本将直接替换并保存。',
+          confirmText: '确认恢复',
+        );
+        if (!overwrite || !mounted) return;
+      }
+      final restored = AssistantPersona.fromJson({
+        ...picked.toJson(),
+        'avatar': current.avatar.name,
+        'customAvatarBase64': current.customAvatarBase64,
+      });
+      setState(() => _saving = true);
+      try {
+        await _controller.savePersona(restored, source: 'rollback');
+        if (!mounted) return;
+        setState(() {
+          _applyPersonaToForm(restored);
+          _result = '已恢复角色版本';
+          _error = null;
+        });
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = userErrorMessage(error, fallback: '角色历史操作未完成'));
+      }
+    }
+  }
+
+  Iterable<Widget> _personaChanges(
+    BuildContext context,
+    AssistantPersona previous,
+    AssistantPersona current,
+  ) sync* {
+    final changes = [
+      ('助手名称', previous.name, current.name),
+      ('用户称呼', previous.userAddress, current.userAddress),
+      (
+        '角色来源',
+        previous.customMode ? '自定义' : '预设',
+        current.customMode ? '自定义' : '预设',
+      ),
+      ('ROLE.md', previous.roleMarkdown, current.roleMarkdown),
+      ('SKILLS.md', previous.skillsMarkdown, current.skillsMarkdown),
+    ];
+    var count = 0;
+    for (final (name, old, now) in changes) {
+      if (old == now) continue;
+      count++;
+      yield ListTile(
+        title: Text(name),
+        subtitle: _LineDiffView(before: old, after: now),
+      );
+    }
+    if (count == 0) {
+      yield const Padding(
+        padding: EdgeInsets.all(AppMetrics.spaceMd),
+        child: Text('与当前版本内容一致'),
+      );
+    }
+  }
+
   Future<void> _pickCustomAvatar() async {
     if (_pickingAvatar || _saving || _controller.isBusy) return;
     setState(() => _pickingAvatar = true);
@@ -827,17 +1127,21 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
 
   Future<void> _save(AssistantPersona? persona) async {
     FocusScope.of(context).unfocus();
-    final permission = _permission;
+    final permission = _permission == _syncedPermission ? null : _permission;
     setState(() {
       _saving = true;
       _error = null;
       _result = null;
     });
     try {
-      if (persona != null) await _controller.savePersona(persona);
-      if (permission != _controller.permissionMode) {
+      if (persona != null) {
+        await _controller.savePersona(persona);
+        _syncedPersona = _controller.persona;
+      }
+      if (permission != null && permission != _controller.permissionMode) {
         await _controller.setPermissionMode(permission);
       }
+      _permission = _syncedPermission = _controller.permissionMode;
       if (mounted) setState(() => _result = '设置已保存');
     } catch (error) {
       if (mounted) {
@@ -846,5 +1150,66 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+}
+
+class _LineDiffView extends StatelessWidget {
+  const _LineDiffView({required this.before, required this.after});
+  final String before;
+  final String after;
+
+  @override
+  Widget build(BuildContext context) {
+    final oldLines = before.isEmpty ? const <String>[] : before.split('\n');
+    final newLines = after.isEmpty ? const <String>[] : after.split('\n');
+    final oldSet = oldLines.toSet();
+    final newSet = newLines.toSet();
+    final colors = context.appColors;
+    final rows = <Widget>[];
+    for (final line in oldLines) {
+      if (newSet.contains(line)) {
+        rows.add(Text('  $line', style: Theme.of(context).textTheme.bodySmall));
+      } else {
+        rows.add(
+          Container(
+            width: double.infinity,
+            color: colors.errorSoft,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            child: Text(
+              '- $line',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: colors.error),
+            ),
+          ),
+        );
+      }
+    }
+    for (final line in newLines) {
+      if (!oldSet.contains(line)) {
+        rows.add(
+          Container(
+            width: double.infinity,
+            color: colors.primarySoft,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            child: Text(
+              '+ $line',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: colors.primary),
+            ),
+          ),
+        );
+      }
+    }
+    if (rows.isEmpty) {
+      return const Text('空');
+    }
+    return SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows,
+      ),
+    );
   }
 }

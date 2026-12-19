@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "main.cpp"
   "utils.cpp"
   "windows_assistant_overlay.cpp"
+  "windows_desktop_input.cpp"
   "windows_screen_capture.cpp"
   "windows_system_tray.cpp"
   "windows_usage_monitor.cpp"
@@ -42,6 +43,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE "gdiplus.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "comctl32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib")
 target_compile_options(${BINARY_NAME} PRIVATE /utf-8)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

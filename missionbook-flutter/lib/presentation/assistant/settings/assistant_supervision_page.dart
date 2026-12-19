@@ -312,8 +312,8 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
                         secondary: const Icon(Icons.auto_awesome_outlined),
                         title: const Text('智能监督'),
                         subtitle: const Text(
-                          '授权当前文本分析模型结合任务与助手风格判断是否打扰；'
-                          '只发送任务标题、应用名称、使用时长和助手预设，不上传截图或使用明细',
+                          '授权当前文本分析模型结合任务与当前角色设定判断是否打扰；'
+                          '只发送任务标题、应用名称、使用时长和当前角色设定，不上传截图或使用明细',
                         ),
                         value: _value.supervisionModelEnabled,
                         onChanged: _busy

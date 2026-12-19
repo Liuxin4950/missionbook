@@ -3,12 +3,126 @@ part of 'assistant_tools.dart';
 /// 模型工具的参数准备或执行职责。
 extension _AssistantToolPreparation on AssistantTools {
   Future<PreparedToolCall> _prepare(
+    String rawToolName,
+    Map<String, Object?> rawInput, {
+    String? sessionId,
+    required bool awaitingUserStatement,
+    AssistantPlanningScope? planningScope,
+  }) async {
+    final resolved = resolveToolCall(rawToolName, rawInput);
+    final result = await _prepareResolved(
+      resolved.legacyName,
+      resolved.input,
+      sessionId: sessionId,
+      awaitingUserStatement: awaitingUserStatement,
+      planningScope: planningScope,
+      readOnly: resolved.readOnly,
+    );
+    if (!unifiedToolNames.contains(rawToolName)) return result;
+    final merged = Map<String, Object?>.of(rawInput);
+    for (final entry in result.input.entries) {
+      if (entry.key == 'action' ||
+          entry.key == 'method' ||
+          entry.key == 'scope' ||
+          entry.key == 'mode') {
+        continue;
+      }
+      if (entry.value != null) {
+        merged[entry.key] = entry.value;
+      }
+    }
+    return PreparedToolCall(
+      merged,
+      snapshot: result.snapshot,
+      scope: result.scope,
+      basis: result.basis,
+    );
+  }
+
+  Future<PreparedToolCall> _prepareResolved(
     String toolName,
     Map<String, Object?> input, {
     String? sessionId,
     required bool awaitingUserStatement,
     AssistantPlanningScope? planningScope,
+    required bool readOnly,
   }) async {
+    if (toolName == 'updateAssistantPersona') {
+      final old = persona!();
+      final next = _buildUpdatedPersona(old, input);
+      final labels = <String>[
+        if (input.containsKey('name')) '名称「${next.name}」',
+        if (input.containsKey('userAddress'))
+          next.userAddress.isEmpty ? '清除称呼' : '称呼「${next.userAddress}」',
+        if (input.containsKey('customMode'))
+          next.customMode ? '开启自定义角色' : '切回预设角色',
+        if (input.containsKey('roleMarkdown')) 'ROLE.md',
+        if (input.containsKey('skillsMarkdown'))
+          next.skillsMarkdown.trim().isEmpty ? '清除 SKILLS.md' : 'SKILLS.md',
+        if (input.containsKey('customRole')) '角色定位',
+        if (input.containsKey('customReplyStyle')) '回答风格',
+      ];
+      return PreparedToolCall(
+        input,
+        snapshot: {
+          'persona': old,
+          'nextPersona': next,
+          'targetTitle': '修改助手设定 · ${labels.join('、')}',
+        },
+      );
+    }
+    if (toolName == 'rollbackAssistantPersona') {
+      final revisionId = (input['revisionId'] as String?)?.trim() ?? '';
+      if (revisionId.isEmpty) {
+        throw const ToolRejected('invalid_input', '请先提供要回滚的版本编号 revisionId');
+      }
+      final history = await (readPersonaHistory?.call() ?? Future.value(const <AssistantPersonaRevision>[]));
+      final match = history.where((item) => item.id == revisionId).firstOrNull;
+      if (match == null) {
+        throw ToolRejected(
+          'not_found',
+          '未找到版本「$revisionId」，请先调用 persona(method="get", includeHistory=true) 查看可用版本。',
+        );
+      }
+      final old = persona!();
+      return PreparedToolCall(
+        input,
+        snapshot: {
+          'persona': old,
+          'revision': match,
+          'nextPersona': match.persona,
+          'targetTitle': '回滚助手设定至「${match.persona.name}」(${match.id})',
+        },
+      );
+    }
+    if (toolName == 'createPlanningFile') {
+      final name = input['name'] as String? ?? '';
+      return PreparedToolCall(
+        input,
+        snapshot: {'targetTitle': '在个人资料库保存「$name」'},
+      );
+    }
+    if (const {
+      'inspectPlanningPage',
+      'delegatePlanningFile',
+      'deletePlanningFile',
+    }.contains(toolName)) {
+      final Map<String, Object?> file;
+      try {
+        file = await library!.describe(input['fileId'] as String);
+      } on FormatException catch (error) {
+        throw ToolRejected('invalid_file', error.message);
+      }
+      final name = file['name'];
+      final title = switch (toolName) {
+        'inspectPlanningPage' =>
+          '将「$name」第 ${input['page']} 页及本地文字发送给视觉模型，可能产生调用费用',
+        'delegatePlanningFile' =>
+          '将「$name」位置 ${input['offset']} 的一段正文发送至当前连接的开发环境',
+        _ => '删除「$name」的资料库副本和处理结果',
+      };
+      return PreparedToolCall(input, snapshot: {'targetTitle': title});
+    }
     if (toolName == 'manageMissions') {
       if (input['missionIds'] == null &&
           input['goalId'] == null &&
@@ -51,7 +165,7 @@ extension _AssistantToolPreparation on AssistantTools {
         throw ToolRejected('conflict', error.message);
       }
     }
-    if (!isWriteTool(toolName)) {
+    if (readOnly) {
       return PreparedToolCall(input);
     }
     if ([
@@ -124,7 +238,7 @@ extension _AssistantToolPreparation on AssistantTools {
         if (sessionId == null || selectionId == null || itemId == null) {
           throw const ToolRejected(
             'stale_proposal',
-            '记忆更正必须引用当前会话 getMemory 返回的 selectionId 和 itemId；请重新查询后再更正',
+            '记忆更正必须引用当前会话 memory(method="get") 返回的 selectionId 和 itemId；请重新查询后再更正',
           );
         }
         final pinned = await _memory.selectionItemVersion(
@@ -135,7 +249,7 @@ extension _AssistantToolPreparation on AssistantTools {
         if (pinned == null) {
           throw const ToolRejected(
             'invalid_selection',
-            '清单不存在、不属于当前会话或编号无效，请重新 getMemory',
+            '清单不存在、不属于当前会话或编号无效，请重新调用 memory(method="get")',
           );
         }
         if (pinned['id'] != entryId) {
@@ -215,6 +329,18 @@ extension _AssistantToolPreparation on AssistantTools {
     if (toolName == 'planMissions') {
       try {
         final draft = await _plans.prepare(input, scope: planningScope);
+          final checkedGoals = <String, Goal>{};
+          final checkedNodes = <String, Map<String, GoalNode>>{};
+          for (final item in AssistantScheduleService.rows(draft.input)) {
+            if (item['kind'] != 'CREATE') continue;
+            await _validateGoalOwnership(
+              owner: item['goalId'] as String?,
+              nodeId: item['goalNodeId'] as String?,
+              label: '条目 ${item['itemId']}「${item['title']}」',
+              checkedGoals: checkedGoals,
+              checkedNodes: checkedNodes,
+            );
+          }
         PlanningBasis? basis;
         if (planningScope != null) {
           final raw = draft.input['basis'] as Map;
@@ -247,13 +373,75 @@ extension _AssistantToolPreparation on AssistantTools {
         );
       }
     }
-    if (toolName == 'updateGoal') {
+    if (toolName == 'createGoalOutline' && input['goalId'] is String) {
+      final goal = await _goals.reader.findById(input['goalId'] as String);
+      if (goal == null || goal.status == GoalStatus.archived) {
+        throw ToolRejected(
+          'not_found',
+          '目标 ${jsonEncode(input['goalId'])} 不存在或已归档，请重新查询',
+        );
+      }
+      final count = AssistantGoalOutline.rows(input).length;
+      return PreparedToolCall(
+        input,
+        snapshot: {
+          'goal': goal,
+          'targetTitle': '向「${goal.title}」导入大纲（$count 个节点）',
+        },
+      );
+    }
+    if (toolName == 'manageGoalNode') {
+      final goalId = input['goalId'] as String?;
+      final nodeId = input['nodeId'] as String?;
+      if (goalId == null || nodeId == null) {
+        throw const ToolRejected('invalid_input', '需要提供 goalId 和 nodeId');
+      }
+      final nodes = await _goals.reader.findNodes(goalId);
+      final target = nodes.where((n) => n.id == nodeId).firstOrNull;
+      if (target == null) {
+        throw ToolRejected('not_found', '目标 $goalId 中未找到节点 $nodeId');
+      }
+      final actionLabel = switch (input['action']) {
+        'archive' => '归档节点',
+        'restore' => '恢复节点',
+        'moveUp' => '上移节点',
+        'moveDown' => '下移节点',
+        _ => '管理节点',
+      };
+      return PreparedToolCall(
+        input,
+        snapshot: {
+          'goalNode': target,
+          'goalNodes': nodes,
+          'targetTitle': '$actionLabel「${target.title}」',
+        },
+      );
+    }
+    if (toolName == 'updateGoal' || toolName == 'manageGoal') {
       final goal = await _goals.reader.findById(input['goalId'] as String);
       if (goal == null) {
         throw ToolRejected(
           'not_found',
           '目标 ${jsonEncode(input['goalId'])} 不存在，请重新查询',
         );
+      }
+      if (toolName == 'manageGoal') {
+        final action = goalMaintenanceAction(input['action']);
+        if (action != null) {
+          final proposal = await _goals.prepareMaintenance(
+            goal.id,
+            action,
+            _clock(),
+          );
+          return PreparedToolCall(
+            input,
+            snapshot: {
+              'goal': goal,
+              'goalMaintenance': proposal,
+              'targetTitle': goalMaintenanceDescription(proposal),
+            },
+          );
+        }
       }
       return PreparedToolCall(
         input,
@@ -270,6 +458,13 @@ extension _AssistantToolPreparation on AssistantTools {
     }
     if (toolName == 'createMission') {
       final values = Map<String, Object?>.from(input);
+      await _validateGoalOwnership(
+        owner: values['goalId'] as String?,
+        nodeId: values['goalNodeId'] as String?,
+        label: '任务「${values['title'] ?? ''}」',
+        checkedGoals: {},
+        checkedNodes: {},
+      );
       final error = _singleTaskScopeError(
         toolName,
         values,
@@ -352,15 +547,23 @@ extension _AssistantToolPreparation on AssistantTools {
   }
 
   String? _validate(
-    String toolName,
-    Map<String, Object?> input, {
+    String rawToolName,
+    Map<String, Object?> rawInput, {
     AssistantPlanningScope? planningScope,
     Map<String, MissionDetail> originals = const {},
   }) {
-    final tool = _toolsByName[toolName];
-    if (tool == null) return '未知工具：$toolName';
-    final schemaError = tool.validateInput(input);
+    final tool = _toolsByName[rawToolName];
+    if (tool == null) return '未知工具：$rawToolName';
+    final schemaError = tool.validateInput(rawInput);
     if (schemaError != null) return schemaError;
+    final ResolvedToolCall resolved;
+    try {
+      resolved = resolveToolCall(rawToolName, rawInput);
+    } on ToolRejected catch (error) {
+      return error.message;
+    }
+    final toolName = resolved.legacyName;
+    final input = resolved.input;
     if (toolName == 'planMissions') {
       return AssistantScheduleService.validate(
         input,
@@ -381,7 +584,10 @@ extension _AssistantToolPreparation on AssistantTools {
       if (error != null) return error;
     }
     if (toolName == 'createGoalOutline') {
-      return AssistantGoalOutline.validate(input);
+      return AssistantGoalOutline.validate(
+        input,
+        existingGoal: input['goalId'] is String,
+      );
     }
     try {
       if (toolName == 'completeHistory') {
@@ -498,6 +704,91 @@ extension _AssistantToolPreparation on AssistantTools {
         prepared.input,
         prepared.snapshot['planOriginals'] as Map<String, MissionDetail>,
       );
+
+  Future<void> _validateGoalOwnership({
+    required String? owner,
+    required String? nodeId,
+    required String label,
+    required Map<String, Goal> checkedGoals,
+    required Map<String, Map<String, GoalNode>> checkedNodes,
+  }) async {
+    if (owner == null || owner.isEmpty) {
+      if (nodeId != null && nodeId.isNotEmpty) {
+        throw ToolRejected(
+          'invalid_goal_node',
+          '$label 指定节点时需要 goalId，请先用 goal(method="get") 核对归属。',
+        );
+      }
+      return;
+    }
+    var goal = checkedGoals[owner];
+    if (goal == null) {
+      final loaded = await _goals.reader.findById(owner);
+      if (loaded == null) {
+        throw ToolRejected(
+          'invalid_goal',
+          '$label 的目标 $owner 不存在，请用 goal(method="get") 核对可用目标。',
+        );
+      }
+      if (loaded.status != GoalStatus.active) {
+        final stateLabel = switch (loaded.status) {
+          GoalStatus.archived => '已归档',
+          GoalStatus.paused => '已搁置',
+          GoalStatus.achieved => '已达成',
+          GoalStatus.dropped => '已放弃',
+          GoalStatus.active => '进行中',
+        };
+        throw ToolRejected(
+          'invalid_goal',
+          '$label 的目标「${loaded.title}」（$owner）当前$stateLabel，请先恢复推进或改选其他进行中的目标。',
+        );
+      }
+      goal = checkedGoals[owner] = loaded;
+    }
+    if (nodeId == null || nodeId.isEmpty) return;
+    final nodes = checkedNodes[owner] ??= {
+      for (final n in await _goals.reader.findNodes(owner)) n.id: n,
+    };
+    final target = nodes[nodeId];
+    if (target == null) {
+      final available = nodes.values
+          .where((n) => n.archivedAt == null)
+          .take(20)
+          .map((n) => '${n.id}(${n.title})')
+          .join('、');
+      throw ToolRejected(
+        'invalid_goal_node',
+        '$label 的节点「$nodeId」不属于目标「${goal.title}」（$owner），请使用真实 goalNodeId 而非大纲临时 key。'
+        '${available.isEmpty ? '请用 goal(method="get") 查询。' : '可用节点：$available。'}修正该条目后保留其他条目。',
+      );
+    }
+    GoalNode? cursor = target;
+    final visited = <String>{};
+    while (cursor != null) {
+      if (!visited.add(cursor.id)) {
+        throw ToolRejected(
+          'invalid_goal_node',
+          '$label 的节点路径存在循环，请用 goal(method="get") 核对目标「${goal.title}」的大纲。',
+        );
+      }
+      if (cursor.archivedAt != null) {
+        throw ToolRejected(
+          'invalid_goal_node',
+          '$label 的节点「${cursor.title}」（${cursor.id}）已归档，请改选未归档的节点或先恢复该节点。',
+        );
+      }
+      final parentId = cursor.parentNodeId;
+      if (parentId == null) break;
+      final parent = nodes[parentId];
+      if (parent == null) {
+        throw ToolRejected(
+          'invalid_goal_node',
+          '$label 的节点「${cursor.title}」缺少父节点 $parentId，请用 goal(method="get") 核对目标「${goal.title}」的大纲。',
+        );
+      }
+      cursor = parent;
+    }
+  }
 
   T _prepareWithoutWrite<T>(T Function() prepare) {
     try {

@@ -1,5 +1,16 @@
 part of 'assistant_controller.dart';
 
+/// 剥离附件与资料库引用块，仅保留用户亲手输入的话，防止资料内容冒充用户授权。
+String userTextWithoutAttachments(UserMessage? message) =>
+    message?.content
+        .whereType<TextBlock>()
+        .where(
+          (block) => !block.text.startsWith(AssistantAttachment.textPrefix),
+        )
+        .map((block) => block.text)
+        .join('\n') ??
+    '';
+
 class _AssistantOperations {
   _AssistantOperations(this._controller);
   final AssistantController _controller;
@@ -13,7 +24,7 @@ class _AssistantOperations {
     }
     return _controller._sessions.active?.transcript
             .whereType<UserMessage>()
-            .any((message) => message.text.contains(statement)) ??
+            .any((message) => userTextWithoutAttachments(message).contains(statement)) ??
         false;
   }
 
@@ -72,41 +83,63 @@ class _AssistantOperations {
     if (pending == null || pending.decided) {
       return '这份提案已失效，请重新检查';
     }
-    if (pending.operation.toolName == 'completeHistory' &&
-        !_hasHistorySource(input)) {
+    if (unifiedToolNames.contains(pending.operation.toolName)) {
+      for (final fixed in ['method', 'scope', 'mode']) {
+        if (input[fixed] != pending.prepared.input[fixed]) {
+          return '不能在编辑提案时更改操作类型或范围，请取消后重新提出';
+        }
+      }
+    }
+    final resolvedOld = tryResolveToolCall(
+      pending.operation.toolName,
+      pending.prepared.input,
+    );
+    final resolvedNew = tryResolveToolCall(pending.operation.toolName, input);
+    final canonicalTool =
+        resolvedOld?.legacyName ?? pending.operation.toolName;
+    final canonicalOld = resolvedOld?.input ?? pending.prepared.input;
+    final canonicalNew = resolvedNew?.input ?? input;
+
+    if (canonicalTool == 'completeHistory' && !_hasHistorySource(canonicalNew)) {
       return '补记依据必须来自本会话的用户原话';
     }
-    if (pending.operation.toolName == 'manageMemory' &&
+    if (const {
+          'manageMemory',
+          'manageGoal',
+          'manageGoalNode',
+          'loadSkill',
+          'inspectPlanningPage',
+          'delegatePlanningFile',
+          'deletePlanningFile',
+        }.contains(canonicalTool) &&
         jsonEncode(input) != jsonEncode(pending.prepared.input)) {
-      return '选择范围变化后需要重新查询并提出操作';
+      return '范围或操作变化后需要重新查询并提出提案';
     }
-    if (pending.operation.toolName == 'saveMemory') {
+    if (canonicalTool == 'saveMemory') {
       for (final field in ['id', 'selectionId', 'itemId']) {
         if (input[field] != pending.prepared.input[field]) {
           return '记忆更正对象或读取版本不能在确认卡中更换，请重新查询并提出更正';
         }
       }
     }
-    if (pending.operation.toolName == 'planMissions') {
-      if (jsonEncode(input['basis']) !=
-          jsonEncode(pending.prepared.input['basis'])) {
+    if (canonicalTool == 'planMissions') {
+      if (jsonEncode(canonicalNew['basis']) !=
+          jsonEncode(canonicalOld['basis'])) {
         return '规划依据变化后需要重新读取并提出计划';
       }
       for (final field in ['intent', 'executionBasis']) {
-        if (input[field] != pending.prepared.input[field]) {
+        if (canonicalNew[field] != canonicalOld[field]) {
           return '不能在编辑计划时更换规划意图或执行依据，请重新提出计划';
         }
       }
       final oldItems = {
-        for (final item in AssistantScheduleService.rows(
-          pending.prepared.input,
-        ))
+        for (final item in AssistantScheduleService.rows(canonicalOld))
           item['itemId']: item,
       };
-      if (input['items'] is! List) {
+      if (canonicalNew['items'] is! List) {
         return '计划条目格式无效';
       }
-      for (final value in input['items'] as List) {
+      for (final value in canonicalNew['items'] as List) {
         if (value is! Map) {
           return '计划条目格式无效';
         }
@@ -125,20 +158,20 @@ class _AssistantOperations {
         }
       }
     }
-    if (pending.operation.toolName == 'createMission') {
+    if (canonicalTool == 'createMission') {
       final scope = pending.prepared.scope ?? _controller.planningScope;
       if (scope != null) {
         AssistantScheduleService.fillCreateMissionScope(input, scope);
       }
     }
-    for (final key in ['missionId', 'goalId', 'nodeId']) {
+    for (final key in ['missionId', 'goalId', 'nodeId', 'recordId', 'fileId']) {
       if (input[key] != pending.prepared.input[key]) {
         return '不能在编辑提案时更换操作对象，请取消后重新提出';
       }
     }
-    if (pending.operation.toolName == 'completeHistory' &&
-        (input['beforeDate'] != pending.prepared.input['beforeDate'] ||
-            input['afterDate'] != pending.prepared.input['afterDate'])) {
+    if (canonicalTool == 'completeHistory' &&
+        (canonicalNew['beforeDate'] != canonicalOld['beforeDate'] ||
+            canonicalNew['afterDate'] != canonicalOld['afterDate'])) {
       return '日期范围变化后需要重新预览，请取消并重新提出';
     }
     final validation = _controller._tools.validate(
@@ -152,7 +185,7 @@ class _AssistantOperations {
     }
     pending.prepared.input = Map<String, Object?>.unmodifiable(input);
     pending.operation.input = pending.prepared.input;
-    if (pending.operation.toolName == 'planMissions') {
+    if (canonicalTool == 'planMissions') {
       pending.operation
         .._preview = null
         ..planPreviewReady = false
@@ -196,25 +229,33 @@ class _AssistantOperations {
     return operation.planPreviewError;
   }
 
+  String _canonicalTool(String name, Map<String, Object?> input) =>
+      tryResolveToolCall(name, input)?.legacyName ?? name;
+
   String? confirmProposal(String callId) {
     final pending = _controller._pending[callId];
     if (pending == null || pending.decided) {
       return '这份提案已失效，请重新检查';
     }
-    if (pending.operation.toolName == 'completeHistory' &&
+    final canonical = _canonicalTool(
+      pending.operation.toolName,
+      pending.prepared.input,
+    );
+    if (canonical == 'completeHistory' &&
         !_hasHistorySource(pending.prepared.input)) {
       return '补记依据必须来自本会话的用户原话';
     }
-    if (pending.operation.toolName == 'planMissions' &&
-        !pending.operation.canConfirmPlan) {
+    if (canonical == 'planMissions' && !pending.operation.canConfirmPlan) {
       return '请先完成计划检查并调整有冲突的安排';
     }
-    final validation = _controller._tools.validate(
-      pending.operation.toolName,
-      pending.prepared.input,
-      planningScope: pending.prepared.scope ?? _controller.planningScope,
-      originals: _snapshotOriginals(pending),
-    );
+    final validation = canonical == 'loadSkill'
+        ? null
+        : _controller._tools.validate(
+            pending.operation.toolName,
+            pending.prepared.input,
+            planningScope: pending.prepared.scope ?? _controller.planningScope,
+            originals: _snapshotOriginals(pending),
+          );
     if (validation != null) {
       return validation;
     }
@@ -250,7 +291,7 @@ class _AssistantOperations {
           const []
       ..missionBefore = prepared.snapshot['detail'] as MissionDetail?
       ..status = AssistantOperationStatus.waitingConfirmation;
-    if (operation.toolName == 'planMissions') {
+    if (_canonicalTool(operation.toolName, prepared.input) == 'planMissions') {
       operation
         ..planConflicts =
             prepared.snapshot['planConflicts'] as List<ScheduleConflict>
@@ -295,7 +336,7 @@ class _AssistantOperations {
           sessionId,
           ToolResultMessage(
             toolCallId: callId,
-            toolName: 'planMissions',
+            toolName: operation.toolName,
             text: output.text,
             isError: output.isError,
             errorCode: output.errorCode,
@@ -335,27 +376,26 @@ class _AssistantOperations {
   ) async {
     final toolName = tool.name;
     // Packaged guides contain no private user data or side effects.
-    if (_controller.skills.tools.any((t) => identical(t.definition, tool))) {
+    final skillTool = _controller.skills.tools.any(
+      (t) => identical(t.definition, tool),
+    );
+    if (skillTool &&
+        !((toolName == 'skill' || toolName == 'loadSkill') &&
+            call.input['name'] == 'personal')) {
       return const ToolDecision.allow();
     }
+    final resolved = tryResolveToolCall(toolName, call.input);
     // 补记依据必须来自本会话用户原话，属于内容校验而非入口特判。
-    if (toolName == 'completeHistory' && !_hasHistorySource(call.input)) {
+    if ((resolved?.legacyName ?? toolName) == 'completeHistory' &&
+        !_hasHistorySource(resolved?.input ?? call.input)) {
       return const ToolDecision.deny('补记依据必须来自本会话的用户原话');
     }
-    final isWrite = _controller._tools.isWriteTool(toolName);
+    final isWrite =
+        !skillTool && _controller._tools.isWriteTool(toolName, call.input);
     final userMessage = _controller._sessions.active?.transcript
         .whereType<UserMessage>()
         .lastOrNull;
-    final userText =
-        userMessage?.content
-            .whereType<TextBlock>()
-            .where(
-              (block) =>
-                  !block.text.startsWith(AssistantAttachment.textPrefix),
-            )
-            .map((block) => block.text)
-            .join('\n') ??
-        '';
+    final userText = userTextWithoutAttachments(userMessage);
     final decision = decideAssistantToolPermission(
       toolName: toolName,
       isWrite: isWrite,
@@ -377,15 +417,22 @@ class _AssistantOperations {
     }
     final session = _controller._sessions.active;
     final PreparedToolCall prepared;
-    try {
-      prepared = await _controller._tools.prepare(
-        tool.name,
+    if (skillTool) {
+      prepared = PreparedToolCall(
         call.input,
-        sessionId: _controller.currentSessionId,
-        planningScope: _controller.planningScope,
+        snapshot: {'targetTitle': '读取个人技能 SKILLS.md'},
       );
-    } on ToolRejected catch (error) {
-      return ToolDecision.deny(error.message, code: error.code);
+    } else {
+      try {
+        prepared = await _controller._tools.prepare(
+          tool.name,
+          call.input,
+          sessionId: _controller.currentSessionId,
+          planningScope: _controller.planningScope,
+        );
+      } on ToolRejected catch (error) {
+        return ToolDecision.deny(error.message, code: error.code);
+      }
     }
     cancellation.throwIfCancelled();
     if (_controller._closed || session != _controller._sessions.active) {
@@ -436,7 +483,7 @@ class _AssistantOperations {
             !_controller.skills.tools.any(
               (t) => t.definition.name == call.name,
             ) &&
-            _controller._tools.isWriteTool(call.name),
+            _controller._tools.isWriteTool(call.name, call.input),
       );
 
   /// 同一会话的日志只追加。首次进入重放全部，后续只处理新增调用、结果和核对通知。

@@ -42,16 +42,22 @@ bool ReadBool(const wchar_t* name) {
                       nullptr, &value, &bytes) == ERROR_SUCCESS && value != 0;
 }
 
-void WriteBool(const wchar_t* name, bool value) {
+bool WriteBoolChecked(const wchar_t* name, bool value) {
   HKEY key = nullptr;
   if (RegCreateKeyExW(HKEY_CURRENT_USER, kPreferenceKey, 0, nullptr, 0,
                      KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
-    return;
+    return false;
   }
   const DWORD data = value ? 1 : 0;
-  RegSetValueEx(key, name, 0, REG_DWORD,
-                reinterpret_cast<const BYTE*>(&data), sizeof(data));
+  const auto status = RegSetValueEx(key, name, 0, REG_DWORD,
+                                    reinterpret_cast<const BYTE*>(&data),
+                                    sizeof(data));
   RegCloseKey(key);
+  return status == ERROR_SUCCESS;
+}
+
+void WriteBool(const wchar_t* name, bool value) {
+  WriteBoolChecked(name, value);
 }
 
 void WriteQword(const wchar_t* name, long long value) {
@@ -378,6 +384,25 @@ void WindowsUsageMonitor::Configure(const flutter::EncodableMap* arguments) {
   running_ = enabled_ && !paused_;
   wake_requested_ = true;
   wake_.notify_all();
+}
+
+bool WindowsUsageMonitor::active() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return enabled_ && !paused_;
+}
+
+bool WindowsUsageMonitor::SetEnabled(bool enabled) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!WriteBoolChecked(kEnabledValue, enabled)) return false;
+  enabled_ = enabled;
+  if (enabled) {
+    WriteBoolChecked(kPausedValue, false);
+    paused_ = false;
+  }
+  running_ = enabled_ && !paused_;
+  wake_requested_ = true;
+  wake_.notify_all();
+  return true;
 }
 
 flutter::EncodableMap WindowsUsageMonitor::Status() {

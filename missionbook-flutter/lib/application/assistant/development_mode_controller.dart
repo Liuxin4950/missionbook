@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -323,6 +324,23 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   String? get selectedProfileId => _selectedModel?.profileId;
+  bool get supportsImages {
+    if (_st.settings.syncModelsToDsh) {
+      return _selectedModel?.supportsImages ?? false;
+    }
+    final selection = _models.activeModelSelection;
+    final settings = _models.hostProviderSettings;
+    if (selection == null || settings == null) return true;
+    final profile = settings.byRoute(selection.provider);
+    if (profile == null) return true;
+    final spec = profile.models
+        .where((model) => model.id == selection.model)
+        .firstOrNull;
+    if (spec == null) return true;
+    return spec.acceptsImages(
+      routeDefault: profile.defaultInput ?? const ['text'],
+    );
+  }
   bool get canChangeModel =>
       connected &&
       !_conn.disposed &&
@@ -405,12 +423,30 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   void updateModelConfig(ProviderCatalog config) {
-    if (identical(_models.modelConfig, config)) return;
+    final serialized = jsonEncode(config.toJson());
+    if (_models.lastModelConfigJson == serialized &&
+        identical(_models.modelConfig, config)) {
+      return;
+    }
+    if (_models.lastModelConfigJson == serialized) {
+      _models.modelConfig = config;
+      return;
+    }
     _models.modelConfig = config;
+    _models.lastModelConfigJson = serialized;
     _models.modelSyncGeneration++;
     _models.modelsDirty = true;
     _models.providersSynced = false;
     _notify();
+    if (_conn.client != null &&
+        !_conn.disposed &&
+        _st.settings.syncModelsToDsh &&
+        !isRunning &&
+        !sending &&
+        !_sess.openingSession &&
+        !_sess.awaitingRestoredModel) {
+      unawaited(_syncModels());
+    }
   }
 
   Future<void> _loadSettings() => _st.settingsLoad ??= _settingsStore
@@ -1485,6 +1521,10 @@ class DevelopmentModeController extends ChangeNotifier {
         throw StateError(_models.modelWarning ?? '开发环境没有可用的模型');
       }
       requireSession();
+      if (attachments.any((attachment) => attachment.isImage) &&
+          !supportsImages) {
+        throw StateError('当前模型未开启图片输入，请在「AI 模型」中开启「图片」输入类型或切换支持图片的模型');
+      }
       final images = <PromptImage>[];
       final receiptIds = <String>[];
       for (final attachment in attachments) {
@@ -2144,6 +2184,7 @@ class DevelopmentModeController extends ChangeNotifier {
     _sess.currentSessionId = null;
     _models.modelSyncGeneration++;
     _models.hostModels = null;
+    _models.hostProviderSettings = null;
     _sess.hasUsageControlCut = false;
     _resetSessionView();
     _models.modelsDirty = true;
@@ -2254,6 +2295,11 @@ class DevelopmentModeController extends ChangeNotifier {
       return '本地 DSH 请求失败（HTTP ${error.statusCode}），请重试。';
     }
     if (error is DshRemoteException) {
+      if (error.message.contains('does not support image input') ||
+          (error.code == 'session/attachment-invalid' &&
+              error.message.contains('MODEL_DOES_NOT_SUPPORT_IMAGES'))) {
+        return '当前模型不支持图片输入，请在「AI 模型」中开启「图片」输入类型或切换视觉模型';
+      }
       return _sanitize(error.message);
     }
     if (error is TimeoutException) {
@@ -2438,8 +2484,10 @@ class _DevSession {
 
 class _DevModelSync {
   ProviderCatalog? modelConfig;
+  String? lastModelConfigJson;
   ModelSelection? activeModelSelection;
   ModelCatalog? hostModels;
+  ProviderSettings? hostProviderSettings;
   String? modelWarning;
   Future<bool>? syncOperation;
   final Map<String, String> lastResolvedKeys = {};

@@ -13,6 +13,8 @@ import 'models/request_runner.dart';
 import 'skill.dart';
 import 'tool.dart';
 
+part 'tool_progress.dart';
+
 /// 一轮工作的控制器：准备上下文、请求模型、执行工具、保存结果再继续。
 final class AgentLoop {
   AgentLoop({
@@ -22,6 +24,7 @@ final class AgentLoop {
     SkillCatalog? skills,
     required this.authorize,
     this.maxSteps = 8,
+    this.toolProgressPolicy,
     this.compactor,
     this.sessionId,
     this.maxOutputTokens,
@@ -34,14 +37,17 @@ final class AgentLoop {
          model: model,
          retry: retry ?? RetryPolicy(),
        ) {
-    if (maxSteps < 1) throw ArgumentError.value(maxSteps, 'maxSteps');
+    if (maxSteps case final limit? when limit < 1) {
+      throw ArgumentError.value(limit, 'maxSteps');
+    }
     if (maxRunDuration <= Duration.zero) throw ArgumentError('整轮时长必须大于零');
   }
 
   final AgentModel model;
   final String systemPrompt;
   final ToolAuthorizer authorize;
-  final int maxSteps;
+  final int? maxSteps;
+  final ToolProgressPolicy? toolProgressPolicy;
   final ContextCompactor? compactor;
   final String? sessionId;
   final int? maxOutputTokens;
@@ -66,6 +72,8 @@ final class AgentLoop {
     UserMessage? userMessage,
     List<AgentMessage> history = const [],
     List<AgentMessage>? contextHistory,
+    ToolCallBlock? Function(String)? executedCall,
+    ToolOutput? Function(String)? resolvedOutcome,
     CancellationToken? cancellation,
     AgentEventSink? onEvent,
   }) async {
@@ -86,6 +94,8 @@ final class AgentLoop {
     final messages = List<AgentMessage>.of(history);
     var context = List<AgentMessage>.of(contextHistory ?? history);
     final pending = <ToolCallBlock>[];
+    final policy = toolProgressPolicy;
+    final progress = policy == null ? null : _ToolProgress(policy);
     var step = 0;
     var attempts = 0;
     var compactions = 0;
@@ -116,7 +126,10 @@ final class AgentLoop {
       context.add(message);
     }
 
-    Future<void> appendResult(ToolCallBlock call, ToolOutput output) async {
+    Future<ToolResultMessage> appendResult(
+      ToolCallBlock call,
+      ToolOutput output,
+    ) async {
       output = output.bounded();
       final result = ToolResultMessage(
         toolCallId: call.id,
@@ -128,6 +141,7 @@ final class AgentLoop {
       appendMessage(result); // 先保留进程中的真实结果，即使之后磁盘保存失败也不谎称未执行。
       pending.remove(call);
       await publish(ToolCallFinished(step, call, result));
+      return result;
     }
 
     Future<void> settlePending(String code, String description) async {
@@ -197,9 +211,33 @@ final class AgentLoop {
         if (newInput != null) {
           await publish(UserMessageAccepted(0, newInput));
           appendMessage(newInput);
+        } else if (progress != null) {
+          // 用户主动续跑后可以重新读取，已经提交的写入仍按原授权参数去重。
+          final start = messages.lastIndexWhere(
+            (message) => message is UserMessage,
+          );
+          for (final message
+              in messages.skip(start + 1).whereType<ToolResultMessage>()) {
+            final call = executedCall?.call(message.toolCallId);
+            final tool = call == null ? null : _tools[call.name];
+            if (call == null || tool == null || tool.isReadOnly(call.input)) {
+              continue;
+            }
+            final resolved = resolvedOutcome?.call(message.toolCallId);
+            final result = resolved == null
+                ? message
+                : ToolResultMessage(
+                    toolCallId: call.id,
+                    toolName: call.name,
+                    text: resolved.text,
+                    isError: resolved.isError,
+                    errorCode: resolved.errorCode,
+                  );
+            progress.record(call, result, readOnly: false, fromHistory: true);
+          }
         }
-        // 一步是一次对话模型请求；执行工具后回到这里继续，maxSteps 限制总步数。
-        for (var nextStep = 1; nextStep <= maxSteps; nextStep++) {
+        // 每步请求一次模型，有限调用者仍在最后一步保留原有结算行为。
+        for (var nextStep = 1; ; nextStep++) {
           token.throwIfCancelled();
           step = nextStep;
           // 发送前检查上下文预算；需要时压缩旧内容，原始记录仍保留。
@@ -242,6 +280,7 @@ final class AgentLoop {
             );
           }
           token.throwIfCancelled();
+          response = _decodeArrayArguments(response);
           _validateResponse(response, usedCallIds, messages);
           await publish(
             AssistantReceived(step, response.message, usage: response.usage),
@@ -274,18 +313,46 @@ final class AgentLoop {
           }
           for (final call in calls) {
             token.throwIfCancelled();
+            if (progress?.repeatsResult(call) ?? false) {
+              throw const _ToolLoopPaused();
+            }
             await publish(ToolCallStarted(step, call));
+            ToolCallBlock? executed;
+            bool? readOnly;
             final output = await _executeTool(
               call,
               token,
               step,
               publish,
               elapsed,
+              beforeExecution: progress == null
+                  ? null
+                  : (approved, isReadOnly, confirmedByUser) {
+                      if (!isReadOnly &&
+                          !confirmedByUser &&
+                          progress.repeatsWrite(approved)) {
+                        throw const _ToolLoopPaused();
+                      }
+                      executed = approved;
+                      readOnly = isReadOnly;
+                    },
             );
-            await appendResult(call, output);
+            final result = await appendResult(call, output);
+            progress?.record(executed ?? call, result, readOnly: readOnly);
           }
         }
-        throw StateError('请求次数边界处理遗漏');
+      } on _ToolLoopPaused {
+        await settlePending(
+          ToolProgressPolicy.pauseCode,
+          '工具调用重复且没有新进展，未执行后续调用',
+        );
+        return await finish(
+          AgentStopReason.failed,
+          const AgentFailure(
+            ToolProgressPolicy.pauseCode,
+            ToolProgressPolicy.pauseMessage,
+          ),
+        );
       } on AgentPersistenceException {
         rethrow;
       } on AgentCancelled {
@@ -340,6 +407,84 @@ final class AgentLoop {
     }
   }
 
+  // 部分兼容接口把数组再次序列化。只还原 schema 明确声明为数组的字段，
+  // 在日志、提案和权限校验之前统一还原被双重序列化的数组字段（含嵌套对象和数组元素），禁止猜测或补写缺失项。
+  ModelResponse _decodeArrayArguments(ModelResponse response) {
+    final message = response.message;
+    final replacements = <ToolCallBlock, ToolCallBlock>{};
+    for (final call in message.toolCalls) {
+      final schema = _tools[call.name]?.definition.inputSchema;
+      if (schema == null) continue;
+      final coerced = _coerceSchemaValue(call.input, schema);
+      if (coerced is Map<String, Object?> && !identical(coerced, call.input)) {
+        replacements[call] = ToolCallBlock(
+          id: call.id,
+          name: call.name,
+          input: coerced,
+        );
+      }
+    }
+    if (replacements.isEmpty) return response;
+    return ModelResponse(
+      message: AssistantMessage(
+        id: message.id,
+        provider: message.provider,
+        model: message.model,
+        content: [
+          for (final block in message.content)
+            if (block is ToolCallBlock) replacements[block] ?? block else block,
+        ],
+      ),
+      stopReason: response.stopReason,
+      usage: response.usage,
+    );
+  }
+
+  Object? _coerceSchemaValue(Object? value, Map<Object?, Object?> schema) {
+    final type = schema['type'];
+    if (type == 'array') {
+      Object? candidate = value;
+      if (value is String && value.trimLeft().startsWith('[')) {
+        try {
+          final decoded = jsonDecode(value);
+          if (decoded is List) {
+            candidate = decoded;
+          }
+        } on FormatException {
+          return value;
+        }
+      }
+      final itemsSchema = schema['items'];
+      if (candidate is List && itemsSchema is Map<Object?, Object?>) {
+        var changed = !identical(candidate, value);
+        final out = <Object?>[];
+        for (final element in candidate) {
+          final next = _coerceSchemaValue(element, itemsSchema);
+          if (!identical(next, element)) changed = true;
+          out.add(next);
+        }
+        return changed ? out : value;
+      }
+      return candidate;
+    }
+    if (type == 'object' && value is Map<String, Object?>) {
+      final properties = schema['properties'];
+      if (properties is! Map<Object?, Object?>) return value;
+      Map<String, Object?>? updated;
+      for (final entry in value.entries) {
+        final fieldSchema = properties[entry.key];
+        if (fieldSchema is! Map<Object?, Object?>) continue;
+        final next = _coerceSchemaValue(entry.value, fieldSchema);
+        if (!identical(next, entry.value)) {
+          updated ??= Map<String, Object?>.of(value);
+          updated[entry.key] = next;
+        }
+      }
+      return updated ?? value;
+    }
+    return value;
+  }
+
   List<ToolDefinition> get _definitions =>
       _tools.values.map((tool) => tool.definition).toList();
 
@@ -348,8 +493,9 @@ final class AgentLoop {
     CancellationToken token,
     int step,
     AgentEventSink publish,
-    Stopwatch elapsed,
-  ) async {
+    Stopwatch elapsed, {
+    void Function(ToolCallBlock, bool, bool)? beforeExecution,
+  }) async {
     // 按模型给出的名字查找工具，随后检查参数并请求宿主授权。
     final tool = _tools[call.name];
     if (tool == null) {
@@ -379,8 +525,10 @@ final class AgentLoop {
     if (approvedError != null) {
       return ToolOutput.failure('invalid_arguments', approvedError);
     }
+    final isReadOnly = tool.isReadOnly(executionCall.input);
+    beforeExecution?.call(executionCall, isReadOnly, decision.confirmedByUser);
     await publish(
-      ToolExecutionStarted(step, executionCall, readOnly: tool.readOnly),
+      ToolExecutionStarted(step, executionCall, readOnly: isReadOnly),
     ); // 保存失败时绝不执行工具。
     final remaining = maxRunDuration - elapsed.elapsed;
     if (remaining <= Duration.zero) token.cancel(deadlineExceeded: true);
@@ -403,13 +551,13 @@ final class AgentLoop {
     } on ToolRejected catch (error) {
       return ToolOutput.failure(error.code, error.message);
     } on AgentCancelled {
-      if (tool.readOnly) return ToolOutput.failure('cancelled', '只读操作已取消');
+      if (isReadOnly) return ToolOutput.failure('cancelled', '只读操作已取消');
       throw _ToolOutcomeUnknown(
         call,
         const AgentFailure('tool_outcome_unknown', '工具已开始后取消，必须核对是否已提交'),
       );
     } catch (error) {
-      if (tool.readOnly) {
+      if (isReadOnly) {
         return ToolOutput.failure('tool_failed', '只读工具执行失败，请稍后重试或调整输入');
       }
       throw _ToolOutcomeUnknown(

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../domain/repositories/repositories.dart';
 import '../analysis/analysis_service.dart';
 import '../goals/goal_service.dart';
@@ -9,6 +11,8 @@ import '../web/web_service.dart';
 import 'assistant_planning_scope.dart';
 import 'assistant_ports.dart';
 import 'assistant_tools.dart';
+import 'planning_library.dart';
+import 'assistant_settings.dart';
 import 'context_tools.dart';
 
 /// 两个宿主共享业务依赖和工具定义。每次绑定都由宿主提供独立的提案、用户陈述和分析入口。
@@ -40,6 +44,15 @@ class AssistantToolFactory {
       records != null && memory != null && analysis != null && web != null;
 
   AssistantTools bind({
+    PlanningLibrary? library,
+    Future<String> Function(Uint8List jpeg, String text, String question)?
+    planningVision,
+    String Function()? planningVisionVersion,
+    PlanningDelegate? planningDelegate,
+    AssistantPersona Function()? persona,
+    AssistantPersona Function()? requestPersona,
+    Future<List<AssistantPersonaRevision>> Function()? readPersonaHistory,
+    Future<void> Function(AssistantPersona, {String source})? savePersona,
     required AssistantCallResolver resolveCall,
     required String Function() userStatement,
     required String? Function() userMessageId,
@@ -57,6 +70,14 @@ class AssistantToolFactory {
     userStatement: userStatement,
     resolvePlanningScope: resolvePlanningScope,
     onGoalOutlineCreated: onGoalOutlineCreated,
+    library: library,
+    planningVision: planningVision,
+    planningVisionVersion: planningVisionVersion,
+    planningDelegate: planningDelegate,
+    persona: persona,
+    requestPersona: requestPersona,
+    readPersonaHistory: readPersonaHistory,
+    savePersona: savePersona,
     extraTools: hasContextTools
         ? contextTools(
             records: records!,
@@ -73,5 +94,18 @@ class AssistantToolFactory {
             memoryReview: memoryReview,
           )
         : const [],
+    missionExtras: hasContextTools
+        ? missionContextHandlers(
+            missions: missions,
+            memory: memory!,
+            snapshot: (id) => resolveCall(id).snapshot,
+            userStatement: userStatement,
+          )
+        : {
+            'getOperation': missionOperationLookup(
+              missions: missions,
+              memory: memory,
+            ),
+          },
   );
 }

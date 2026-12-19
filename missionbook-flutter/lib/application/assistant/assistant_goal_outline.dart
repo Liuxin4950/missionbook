@@ -8,7 +8,7 @@ class AssistantGoalOutline {
 
   /// 成功回执的固定首轮边界，供调用方按 7 天滚动安排任务。
   static const String nextStep =
-      '首轮只使用 planMissions 安排未来 7 个日历日的任务；其余节点保持轮廓。后续有任务评价时据此滚动安排；暂无评价时说明后依据目标和当前任务事实提出计划，不要编造评价。若排期失败，先用 getGoal 核对已创建的目标编号再续接，不要重复创建目标。';
+      '首轮只使用 mission(method="post", scope="plan") 安排未来 7 个日历日的任务；其余节点保持轮廓。后续有任务评价时据此滚动安排；暂无评价时说明后依据目标和当前任务事实提出计划，不要编造评价。若排期失败，先用 goal(method="get") 核对已创建的目标编号再续接，不要重复创建目标。';
 
   static const schema = <String, Object?>{
     'type': 'object',
@@ -38,15 +38,26 @@ class AssistantGoalOutline {
     'additionalProperties': false,
   };
 
-  static List<Map<String, Object?>> rows(Map<String, Object?> input) => [
-    for (final node in input['nodes'] as List)
-      Map<String, Object?>.from(node as Map<String, dynamic>),
-  ];
+  static List<Map<String, Object?>> rows(Map<String, Object?> input) {
+    final nodes = input['nodes'];
+    if (nodes is! List) return const [];
+    return [
+      for (final node in nodes)
+        if (node is Map) Map<String, Object?>.from(node),
+    ];
+  }
 
-  static String? validate(Map<String, Object?> input) {
+  static String? validate(
+    Map<String, Object?> input, {
+    bool existingGoal = false,
+  }) {
     if (jsonEncode(input).length > 24000) return '整份大纲文字过长，请缩小范围';
     final title = input['title'];
-    if (title is! String || title.trim().isEmpty || title.length > 120) {
+    if (existingGoal) {
+      if (title != null && (title is! String || title.length > 120)) {
+        return '目标名称需为1–120字';
+      }
+    } else if (title is! String || title.trim().isEmpty || title.length > 120) {
       return '目标名称需为1–120字';
     }
     for (final field in ['description', 'why']) {
@@ -90,8 +101,11 @@ class AssistantGoalOutline {
     return null;
   }
 
-  static GoalOutlineImport parse(Map<String, Object?> input) {
-    final error = validate(input);
+  static GoalOutlineImport parse(
+    Map<String, Object?> input, {
+    bool existingGoal = false,
+  }) {
+    final error = validate(input, existingGoal: existingGoal);
     if (error != null) throw ArgumentError(error);
     final nodes = rows(input);
     List<GoalImportNode> children(String? parent) => [
@@ -104,7 +118,7 @@ class AssistantGoalOutline {
         ),
     ];
     return GoalOutlineImport(
-      title: (input['title'] as String).trim(),
+      title: (input['title'] as String?)?.trim() ?? '',
       description: input['description'] as String?,
       why: input['why'] as String?,
       nodes: children(null),

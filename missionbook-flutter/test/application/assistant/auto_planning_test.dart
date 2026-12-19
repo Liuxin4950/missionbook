@@ -216,7 +216,7 @@ void main() {
     final goal = goals.prepareCreation(title: '目标');
     await goals.create(goal);
     final model = ScriptedModel([
-      (_) => toolResponse('call', 'createMission', {
+      (_) => toolResponse('call', 'mission', { 'method': 'post',
         'title': '第8天任务',
         'scheduledDate': '2026-11-05',
         'plannedMinutes': 30,
@@ -237,7 +237,7 @@ void main() {
     final goal = goals.prepareCreation(title: '目标');
     await goals.create(goal);
     final model = ScriptedModel([
-      (_) => toolResponse('call', 'createMission', {
+      (_) => toolResponse('call', 'mission', { 'method': 'post',
         'title': '第7天任务',
         'scheduledDate': '2026-11-04',
         'plannedMinutes': 30,
@@ -268,7 +268,7 @@ void main() {
     final other = goals.prepareCreation(title: '其它目标');
     await goals.create(other);
     final model = ScriptedModel([
-      (_) => toolResponse('call', 'createMission', {
+      (_) => toolResponse('call', 'mission', { 'method': 'post',
         'title': '越权任务',
         'scheduledDate': '2026-10-31',
         'plannedMinutes': 30,
@@ -292,7 +292,7 @@ void main() {
     await seedMission(goal.id, '2026-10-30');
     final original = (await missions.reader.findForGoal(goal.id)).single;
     final model = ScriptedModel([
-      (_) => toolResponse('move', 'rescheduleMission', {
+      (_) => toolResponse('move', 'mission', { 'method': 'update', 'scope': 'schedule',
         'missionId': original.mission.id,
         'scheduledDate': '2026-11-15',
       }),
@@ -314,7 +314,7 @@ void main() {
     await seedMission(goal.id, '2026-10-30');
     final original = (await missions.reader.findForGoal(goal.id)).single;
     final model = ScriptedModel([
-      (_) => toolResponse('move', 'rescheduleMission', {
+      (_) => toolResponse('move', 'mission', { 'method': 'update', 'scope': 'schedule',
         'missionId': original.mission.id,
         'scheduledDate': '2026-11-01',
       }),
@@ -345,7 +345,7 @@ void main() {
     await seedMission(other.id, '2026-10-30');
     final foreign = (await missions.reader.findForGoal(other.id)).single;
     final model = ScriptedModel([
-      (_) => toolResponse('move', 'rescheduleMission', {
+      (_) => toolResponse('move', 'mission', { 'method': 'update', 'scope': 'schedule',
         'missionId': foreign.mission.id,
         'scheduledDate': '2026-11-01',
       }),
@@ -365,7 +365,7 @@ void main() {
     final goal = goals.prepareCreation(title: '目标');
     await goals.create(goal);
     final model = ScriptedModel([
-      (_) => toolResponse('call', 'createMission', {
+      (_) => toolResponse('call', 'mission', { 'method': 'post',
         'title': '任务',
         'scheduledDate': '2026-11-04',
         'plannedMinutes': 30,

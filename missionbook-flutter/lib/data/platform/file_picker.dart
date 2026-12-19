@@ -7,6 +7,12 @@ import 'file_picker_native.dart'
 
 export '../../application/platform/file_source.dart';
 
+Future<void> releasePlatformFile(PickedFileSource source) =>
+    impl.releasePlatformFile(source);
+
+Future<PickedFileSource?> openPlatformFilePath(String path) =>
+    impl.openPlatformFilePath(path);
+
 Future<List<PickedFileSource>> pickPlatformFiles({
   required String label,
   required List<String> extensions,

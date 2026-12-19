@@ -30,11 +30,13 @@ bool FlutterWindow::OnCreate() {
   }
   AppendDebugLog("plugins registered");
   RegisterPlugins(flutter_controller_->engine());
+  AppendDebugLog("usage monitor ctor begin");
+  usage_monitor_ = std::make_unique<WindowsUsageMonitor>();
   AppendDebugLog("overlay ctor begin");
   assistant_overlay_ = std::make_unique<WindowsAssistantOverlay>(
-      GetHandle(), flutter_controller_->engine()->messenger(), project_);
+      GetHandle(), flutter_controller_->engine()->messenger(), project_,
+      usage_monitor_.get());
   AppendDebugLog("overlay ctor done");
-  usage_monitor_ = std::make_unique<WindowsUsageMonitor>();
   flutter::MethodChannel<flutter::EncodableValue> device_channel(
       flutter_controller_->engine()->messenger(), "mission_book/device",
       &flutter::StandardMethodCodec::GetInstance());
@@ -83,12 +85,42 @@ bool FlutterWindow::OnCreate() {
     } else if (call.method_name() == "requestUsageAccess") {
       // Windows 无使用情况运行时权限；观察状态恒为已授权。
       result->Success();
+    } else if (call.method_name() == "availableDiskSpace") {
+      std::string target_path = ".";
+      if (const auto* arguments = call.arguments()
+                                      ? std::get_if<flutter::EncodableMap>(call.arguments())
+                                      : nullptr) {
+        auto it = arguments->find(flutter::EncodableValue("path"));
+        if (it != arguments->end()) {
+          if (const auto* p = std::get_if<std::string>(&it->second);
+              p && !p->empty()) {
+            target_path = *p;
+          }
+        }
+      }
+      int wide_len = MultiByteToWideChar(
+          CP_UTF8, 0, target_path.c_str(), -1, nullptr, 0);
+      std::wstring wide_path(wide_len > 0 ? wide_len : 1, L'\0');
+      if (wide_len > 0) {
+        MultiByteToWideChar(
+            CP_UTF8, 0, target_path.c_str(), -1, wide_path.data(), wide_len);
+      }
+      ULARGE_INTEGER free_bytes{};
+      if (GetDiskFreeSpaceExW(wide_path.c_str(), &free_bytes, nullptr, nullptr)) {
+        result->Success(
+            flutter::EncodableValue(static_cast<int64_t>(free_bytes.QuadPart)));
+      } else {
+        result->Error("disk_space_failed", "无法读取可用磁盘空间");
+      }
     } else {
       result->NotImplemented();
     }
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   InstallFlutterViewUiaGuard(flutter_controller_->view()->GetNativeWindow());
+  desktop_input_ = std::make_unique<WindowsDesktopInput>(
+      flutter_controller_->view()->GetNativeWindow(), GetHandle(),
+      flutter_controller_->engine()->messenger());
   system_tray_ = std::make_unique<WindowsSystemTray>(
       GetHandle(), kMissionBookActivateMessage);
 
@@ -105,9 +137,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  assistant_overlay_.reset();
   usage_monitor_.reset();
   system_tray_.reset();
-  assistant_overlay_.reset();
+  desktop_input_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

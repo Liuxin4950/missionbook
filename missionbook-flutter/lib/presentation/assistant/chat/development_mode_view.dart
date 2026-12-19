@@ -5,7 +5,6 @@ import 'package:agent_core/agent_core.dart';
 import 'package:dsh_client/dsh_client.dart' hide ReasoningEffort;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_session_features.dart';
@@ -15,6 +14,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import 'assistant_chat_helpers.dart';
 import '../../widgets/app_chrome.dart';
+import 'chat_composer_controls.dart';
 import 'chat_composer_tools.dart';
 import '../shared/assistant_display_widgets.dart';
 import '../shared/assistant_session_list.dart';
@@ -815,6 +815,7 @@ class DevelopmentComposer extends StatefulWidget {
     this.onPickImage,
     this.onPickFile,
     this.onExportLog,
+    this.onSmartPaste,
   });
 
   final DevelopmentModeController controller;
@@ -842,6 +843,7 @@ class DevelopmentComposer extends StatefulWidget {
   final Future<void> Function()? onPickImage;
   final Future<void> Function()? onPickFile;
   final Future<void> Function()? onExportLog;
+  final void Function({required bool pasteAsText})? onSmartPaste;
 
   @override
   State<DevelopmentComposer> createState() => _DevelopmentComposerState();
@@ -849,14 +851,16 @@ class DevelopmentComposer extends StatefulWidget {
 
 class _DevelopmentComposerState extends State<DevelopmentComposer> {
   final _modelMenu = MenuController();
-  final _permissionMenuKey = GlobalKey<PopupMenuButtonState<String>>();
+  final _permissionMenu = MenuController();
 
   DevelopmentSendMode _mode = DevelopmentSendMode.steer;
   bool _sendingDuringRun = false;
   bool _plusOpen = false;
+  int _plusHighlight = 0;
   String? _dismissedSlashText;
   String? _dismissedMentionKey;
   int _slashHighlight = 0;
+  FocusOnKeyEventCallback? _previousOnKeyEvent;
 
   Timer? _mentionDebounce;
   int _mentionRequestId = 0;
@@ -868,10 +872,23 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
 
   DevelopmentModeController get _controller => widget.controller;
 
+  void _attachKeyHandler(FocusNode node) {
+    _previousOnKeyEvent = node.onKeyEvent;
+    node.onKeyEvent = _handleHardwareKey;
+  }
+
+  void _detachKeyHandler(FocusNode node) {
+    if (identical(node.onKeyEvent, _handleHardwareKey)) {
+      node.onKeyEvent = _previousOnKeyEvent;
+    }
+    _previousOnKeyEvent = null;
+  }
+
   @override
   void initState() {
     super.initState();
     widget.input.addListener(_onInputChanged);
+    _attachKeyHandler(widget.focusNode);
   }
 
   @override
@@ -881,10 +898,15 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       oldWidget.input.removeListener(_onInputChanged);
       widget.input.addListener(_onInputChanged);
     }
+    if (!identical(oldWidget.focusNode, widget.focusNode)) {
+      _detachKeyHandler(oldWidget.focusNode);
+      _attachKeyHandler(widget.focusNode);
+    }
   }
 
   @override
   void dispose() {
+    _detachKeyHandler(widget.focusNode);
     widget.input.removeListener(_onInputChanged);
     _mentionDebounce?.cancel();
     super.dispose();
@@ -975,9 +997,144 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
 
   List<DevelopmentSlashCommand> _filteredSlashCommands() {
     final parsed = parseDevelopmentSlashInput(widget.input.text);
-    return filterDevelopmentSlashCommands(
-      _controller.slashCommands,
-      parsed?.token ?? '',
+    final query = parsed?.token ?? '';
+    return orderDevelopmentSlashCommands(
+      filterDevelopmentSlashCommands(_controller.slashCommands, query),
+      query,
+    );
+  }
+
+  List<DevelopmentPlusAction> _visiblePlusActions() =>
+      visibleDevelopmentPlusActions(
+        showCamera: widget.onPickCamera != null,
+        canChangeModel: _controller.canChangeModel,
+        canExport: widget.onExportLog != null,
+      );
+
+  KeyEventResult _handleHardwareKey(FocusNode node, KeyEvent event) {
+    final running = _controller.isRunning;
+    final value = widget.input.value;
+    final hasText =
+        (value.text.trim().isNotEmpty || widget.attachments.isNotEmpty) &&
+        value.composing.isCollapsed;
+    final canSend =
+        _controller.canChangeModel &&
+        !_controller.runningCommand &&
+        hasText &&
+        !widget.voiceActive;
+    final canSendDuringRun =
+        running &&
+        _controller.connected &&
+        _mode != DevelopmentSendMode.interrupt &&
+        value.text.trim().isNotEmpty &&
+        value.composing.isCollapsed &&
+        !_sendingDuringRun;
+    final submitAction = canSendDuringRun
+        ? _sendDuringRun
+        : canSend
+        ? _submitSlashOrPrompt
+        : null;
+
+    if (_plusOpen && _controller.connected) {
+      final actions = _visiblePlusActions();
+      if (actions.isNotEmpty) {
+        return handleComposerHardwareKey(
+          event: event,
+          controller: widget.input,
+          onTextChanged: _controller.saveDraft,
+          overlayOpen: true,
+          onMoveOverlay: (delta) => setState(
+            () => _plusHighlight =
+                (_plusHighlight + delta + actions.length) % actions.length,
+          ),
+          onAcceptOverlay: () {
+            final idx = _plusHighlight.clamp(0, actions.length - 1);
+            unawaited(_handlePlusAction(actions[idx]));
+          },
+          onEscape: () {
+            setState(() => _plusOpen = false);
+            return true;
+          },
+        );
+      }
+    }
+
+    if (_slashPaletteOpen) {
+      final commands = _filteredSlashCommands();
+      if (commands.isNotEmpty) {
+        final count = commands.length;
+        return handleComposerHardwareKey(
+          event: event,
+          controller: widget.input,
+          onTextChanged: _controller.saveDraft,
+          overlayOpen: true,
+          onMoveOverlay: (delta) => setState(
+            () => _slashHighlight = (_slashHighlight + delta + count) % count,
+          ),
+          onAcceptOverlay: () => unawaited(
+            _selectSlashCommand(commands[_slashHighlight.clamp(0, count - 1)]),
+          ),
+          onEscape: () {
+            setState(() => _dismissedSlashText = value.text);
+            return true;
+          },
+        );
+      }
+    }
+
+    if (_mentionPickerOpen) {
+      final total = _mentionFiles.length + _mentionSessions.length;
+      if (total > 0) {
+        return handleComposerHardwareKey(
+          event: event,
+          controller: widget.input,
+          onTextChanged: _controller.saveDraft,
+          overlayOpen: true,
+          onMoveOverlay: (delta) => setState(
+            () => _mentionHighlight = (_mentionHighlight + delta + total) % total,
+          ),
+          onOverlayArrowRight: () {
+            final idx = _mentionHighlight.clamp(0, total - 1);
+            if (idx < _mentionFiles.length && _mentionFiles[idx].isDirectory) {
+              _drillDirectory(_mentionFiles[idx]);
+              return true;
+            }
+            return false;
+          },
+          onAcceptOverlay: _acceptHighlightedMention,
+          onEscape: () {
+            setState(() {
+              _dismissedMentionKey =
+                  '${_activeMention!.start}:${_activeMention!.query}';
+              _activeMention = null;
+            });
+            return true;
+          },
+        );
+      }
+    }
+
+    return handleComposerHardwareKey(
+      event: event,
+      controller: widget.input,
+      onTextChanged: _controller.saveDraft,
+      onSubmit: submitAction != null ? () => unawaited(submitAction()) : null,
+      onEscape: () {
+        if (widget.recordingVoice && widget.onCancelVoice != null) {
+          unawaited(widget.onCancelVoice!());
+          return true;
+        }
+        if (running) {
+          widget.onStop();
+          return true;
+        }
+        if (widget.focusNode.hasFocus) {
+          widget.focusNode.unfocus();
+          return true;
+        }
+        return false;
+      },
+      onSmartPaste: widget.onSmartPaste,
     );
   }
 
@@ -1226,7 +1383,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       case DevelopmentPlusAction.compact:
         await _runGuarded(() => _controller.executeSlashCommand('/compact'));
       case DevelopmentPlusAction.permission:
-        _permissionMenuKey.currentState?.showButtonMenu();
+        if (_controller.permissionOptions.length > 1) _permissionMenu.open();
       case DevelopmentPlusAction.model:
         _openModelSelector();
     }
@@ -1316,6 +1473,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
               canChangeModel: _controller.canChangeModel,
               showCamera: widget.onPickCamera != null,
               canExport: widget.onExportLog != null,
+              highlightedIndex: _plusHighlight,
               onSelect: (action) => unawaited(_handlePlusAction(action)),
             ),
           );
@@ -1342,59 +1500,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
           );
         }
 
-        Map<ShortcutActivator, VoidCallback> shortcuts = const {};
-        if (showSlash && slashCommands.isNotEmpty) {
-          final count = slashCommands.length;
-          void move(int delta) => setState(
-            () => _slashHighlight = (_slashHighlight + delta + count) % count,
-          );
-          void pick() => unawaited(
-            _selectSlashCommand(
-              slashCommands[_slashHighlight.clamp(0, count - 1)],
-            ),
-          );
-          shortcuts = {
-            const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
-            const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
-            const SingleActivator(LogicalKeyboardKey.tab): pick,
-            const SingleActivator(LogicalKeyboardKey.enter): pick,
-            const SingleActivator(LogicalKeyboardKey.escape): () =>
-                setState(() => _dismissedSlashText = value.text),
-          };
-        } else if (showMention && mentionTotal > 0) {
-          void move(int delta) => setState(
-            () => _mentionHighlight =
-                (_mentionHighlight + delta + mentionTotal) % mentionTotal,
-          );
-          shortcuts = {
-            const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
-            const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
-            const SingleActivator(LogicalKeyboardKey.tab):
-                _acceptHighlightedMention,
-            const SingleActivator(LogicalKeyboardKey.enter):
-                _acceptHighlightedMention,
-            const SingleActivator(LogicalKeyboardKey.escape): () =>
-                setState(() {
-                  _dismissedMentionKey =
-                      '${_activeMention!.start}:${_activeMention!.query}';
-                  _activeMention = null;
-                }),
-          };
-        } else if (submitAction != null) {
-          void submit() {
-            if (widget.input.value.composing.isCollapsed) {
-              unawaited(submitAction());
-            }
-          }
-
-          shortcuts = {
-            const SingleActivator(LogicalKeyboardKey.enter): submit,
-            const SingleActivator(LogicalKeyboardKey.enter, control: true):
-                submit,
-          };
-        }
-
-        return ChatComposerSurface(
+        final composerSurface = ChatComposerSurface(
           outerKey: const Key('development-composer'),
           maxWidth: AppLayout.assistantReadingMaxWidth,
           header: header,
@@ -1440,36 +1546,33 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
                   ),
                 ),
               if (running) _modeSelector(context),
-              CallbackShortcuts(
-                bindings: shortcuts,
-                child: TextField(
-                  key: const Key('development-input'),
-                  controller: widget.input,
-                  focusNode: widget.focusNode,
-                  readOnly: widget.voiceActive,
-                  minLines: 1,
-                  maxLines: chatComposerMaxLines(context),
-                  textInputAction: desktopKeyboard
-                      ? TextInputAction.newline
-                      : TextInputAction.send,
-                  onChanged: _controller.saveDraft,
-                  onSubmitted: !desktopKeyboard && submitAction != null
-                      ? (_) => unawaited(submitAction())
-                      : null,
-                  decoration: InputDecoration(
-                    hintText: !_controller.connected
-                        ? '先安装并启动本机开发环境'
-                        : running && _mode == DevelopmentSendMode.queue
-                        ? '输入下一条要排队发送的任务…'
-                        : running && _mode == DevelopmentSendMode.steer
-                        ? '输入要补充给当前轮次的指示…'
-                        : '描述要在项目中完成的工作，/ 调用指令，@ 文件或对话',
-                    filled: false,
-                    contentPadding: chatComposerInputPadding(context),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                  ),
+              TextField(
+                key: const Key('development-input'),
+                controller: widget.input,
+                focusNode: widget.focusNode,
+                readOnly: widget.voiceActive,
+                minLines: 1,
+                maxLines: chatComposerMaxLines(context),
+                textInputAction: desktopKeyboard
+                    ? TextInputAction.newline
+                    : TextInputAction.send,
+                onChanged: _controller.saveDraft,
+                onSubmitted: !desktopKeyboard && submitAction != null
+                    ? (_) => unawaited(submitAction())
+                    : null,
+                decoration: InputDecoration(
+                  hintText: !_controller.connected
+                      ? '先安装并启动本机开发环境'
+                      : running && _mode == DevelopmentSendMode.queue
+                      ? '输入下一条要排队发送的任务…'
+                      : running && _mode == DevelopmentSendMode.steer
+                      ? '输入要补充给当前轮次的指示…'
+                      : '描述要在项目中完成的工作，/ 调用指令，@ 文件或对话',
+                  filled: false,
+                  contentPadding: chatComposerInputPadding(context),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
                 ),
               ),
               if (widget.voiceError != null)
@@ -1494,6 +1597,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
             ],
           ),
         );
+        return composerSurface;
       },
     ),
   );
@@ -1592,9 +1696,12 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
         IconButton(
           key: const Key('development-plus-button'),
           tooltip: '添加与指令',
-          style: toolStyle,
+          style: chatComposerToolStyle(context, active: _plusOpen),
           onPressed: _controller.connected && !_controller.runningCommand
-              ? () => setState(() => _plusOpen = !_plusOpen)
+              ? () => setState(() {
+                  _plusOpen = !_plusOpen;
+                  if (_plusOpen) _plusHighlight = 0;
+                })
               : null,
           icon: _controller.runningCommand
               ? const SizedBox.square(
@@ -1608,9 +1715,10 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
         ),
 
         if (_controller.connected && _controller.permissionOptions.length > 1)
-          _permissionChip(context, toolStyle: toolStyle, showLabel: wideTools),
+          _permissionChip(showLabel: wideTools),
+        ?micButton,
       ],
-      trailing: [?micButton, ?contextUsageButton],
+      trailing: [?contextUsageButton],
       model: _controller.connected
           ? ChatModelControl(
               key: ValueKey((
@@ -1634,6 +1742,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
             )
           : TextButton(
               onPressed: widget.onOpenSettings,
+              style: chatComposerToolStyle(context, labeled: true),
               child: const Text('环境设置'),
             ),
       send: _sendButton(
@@ -1662,13 +1771,19 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
         runSpacing: AppMetrics.spaceXs,
         children: [
           for (final item in options)
-            ChoiceChip(
-              key: Key('development-send-mode-${item.mode.name}'),
+            Semantics(
               selected: _mode == item.mode,
-              visualDensity: VisualDensity.compact,
-              avatar: Icon(item.icon, size: AppMetrics.iconSm),
-              label: Text(item.label),
-              onSelected: (_) => setState(() => _mode = item.mode),
+              child: TextButton.icon(
+                key: Key('development-send-mode-${item.mode.name}'),
+                style: chatComposerToolStyle(
+                  context,
+                  active: _mode == item.mode,
+                  labeled: true,
+                ),
+                icon: Icon(item.icon, size: AppMetrics.iconSm),
+                label: Text(item.label),
+                onPressed: () => setState(() => _mode = item.mode),
+              ),
             ),
         ],
       ),
@@ -1700,11 +1815,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
     );
   }
 
-  Widget _permissionChip(
-    BuildContext context, {
-    required ButtonStyle toolStyle,
-    required bool showLabel,
-  }) {
+  Widget _permissionChip({required bool showLabel}) {
     final options = _controller.permissionOptions;
     String? currentName;
     for (final option in options) {
@@ -1716,79 +1827,24 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       _controller.permissionPreset,
       currentName,
     );
-    final colors = Theme.of(context).colorScheme;
-    return KeyedSubtree(
+    return ChatComposerMenu<String>(
       key: const Key('development-permission-menu'),
-      child: PopupMenuButton<String>(
-        key: _permissionMenuKey,
-        popUpAnimationStyle: AppMotion.overlayStyle(context),
-        tooltip: '模型权限-$label',
-        style: toolStyle,
-        onSelected: (value) =>
-            unawaited(_controller.setPermissionPreset(value)),
-        itemBuilder: (_) => [
-          for (final option in options)
-            PopupMenuItem(
-              value: option.value,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      developmentPermissionLabel(option.value, option.name),
-                    ),
-                  ),
-                  if (option.value == _controller.permissionPreset) ...[
-                    const SizedBox(width: AppMetrics.spaceSm),
-                    Icon(
-                      Icons.check_rounded,
-                      size: AppMetrics.iconSm,
-                      color: context.appColors.primary,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-        ],
-        child: showLabel
-            ? Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.shield_outlined,
-                      size: 18,
-                      color: colors.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      label,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                    Icon(
-                      Icons.expand_more,
-                      size: 14,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ],
-                ),
-              )
-            : SizedBox.square(
-                dimension: AppMetrics.touchTargetMin,
-                child: Center(
-                  child: Icon(
-                    Icons.shield_outlined,
-                    size: AppMetrics.iconMd,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
+      controller: _permissionMenu,
+      tooltip: '模型权限-$label',
+      label: showLabel ? label : null,
+      icon: Icon(
+        Icons.shield_outlined,
+        size: showLabel ? AppMetrics.iconSm : AppMetrics.iconMd,
       ),
+      onSelected: (value) => unawaited(_controller.setPermissionPreset(value)),
+      items: [
+        for (final option in options)
+          ChatComposerMenuItem(
+            value: option.value,
+            label: developmentPermissionLabel(option.value, option.name),
+            selected: option.value == _controller.permissionPreset,
+          ),
+      ],
     );
   }
 }

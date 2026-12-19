@@ -2,6 +2,7 @@ import '../../../core/theme/colors.dart';
 import '../../../domain/entities/record_entities.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../assistant/shared/assistant_markdown.dart';
 import '../../widgets/app_expansion.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -60,6 +61,7 @@ class AnalysisPanel extends StatefulWidget {
 
 class _AnalysisPanelState extends State<AnalysisPanel> {
   Future<Map<String, Object?>>? _data;
+  Object? _analysisRef;
   StreamSubscription<void>? _changes;
   bool _requesting = false;
   String? _requestError;
@@ -76,11 +78,12 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_data == null) {
+    final current = RecordScope.maybeOf(context)?.analysis;
+    if (_data == null || !identical(_analysisRef, current)) {
+      _analysisRef = current;
+      _changes?.cancel();
+      _changes = current?.changes.listen((_) => load());
       load();
-      _changes = RecordScope.maybeOf(
-        context,
-      )?.analysis.changes.listen((_) => load());
     }
   }
 
@@ -136,31 +139,39 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
     }
   }
 
-  /// 失败提示：图标 + 一行简短说明，完整原因放进 tooltip。
-  Widget _errorNotice(BuildContext context, String message) => Tooltip(
+  /// 提示条：区分中性排队/暂停提示与失败错误提示，完整原因放进 tooltip。
+  Widget _statusNotice(
+    BuildContext context,
+    String message, {
+    bool isError = true,
+  }) => Tooltip(
     message: message,
     child: Container(
-      key: const Key('analysis-error-notice'),
+      key: Key(isError ? 'analysis-error-notice' : 'analysis-info-notice'),
       padding: const EdgeInsets.symmetric(
         horizontal: AppMetrics.spaceMd,
         vertical: AppMetrics.spaceSm,
       ),
       decoration: BoxDecoration(
-        color: context.appColors.errorSoft,
+        color: isError
+            ? context.appColors.errorSoft
+            : context.appColors.surfaceMuted,
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
       ),
       child: Row(
         children: [
           Icon(
-            Icons.error_outline,
+            isError ? Icons.error_outline : Icons.info_outline,
             size: AppMetrics.iconSm,
-            color: context.appColors.error,
+            color: isError
+                ? context.appColors.error
+                : context.appColors.textSecondary,
           ),
           const SizedBox(width: AppMetrics.spaceSm),
           Expanded(
             child: Text(
               message,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
             ),
@@ -190,11 +201,66 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
       builder: (c, s) {
         final a = s.data;
         final missing = a?['content'] == null;
-        final busy =
-            _requesting ||
-            a?['state'] == 'running' ||
-            (a?['manual'] == true && a?['state'] == 'pending');
+        final state = a?['state'];
+        final manual = a?['manual'] == true;
+        final automatic = scope.analysis.automaticFor(widget.scope);
+        final mode = manual ? '手动总结' : '自动总结';
+        final running = state == 'running';
+        final queued = state == 'pending' && (manual || automatic);
+        final stale = !missing && a?['stale'] == true;
+        final failed = state == 'failed';
+        final busy = _requesting || running || (manual && state == 'pending');
+        final savedAt = a?['created_at'] as int?;
+        final date = savedAt == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(savedAt);
+        final updated = date == null
+            ? ''
+            : '${MaterialLocalizations.of(context).formatShortDate(date)} ${TimeOfDay.fromDateTime(date).format(context)}';
+        final statusBase = s.hasError
+            ? '读取失败，请重试'
+            : a == null
+            ? '正在读取总结状态'
+            : switch (state) {
+                'ready' =>
+                  updated.isEmpty
+                      ? '总结已完成${automatic ? '' : ' · 自动总结已关闭'}'
+                      : '总结已完成 $updated${automatic ? '' : ' · 自动总结已关闭'}',
+                'running' => '$mode · 正在生成',
+                _ when !manual && !automatic => '自动总结已关闭 · 可手动生成',
+                'pending' =>
+                  !manual && scope.analysis.preferencesError != null
+                      ? '自动总结暂缓'
+                      : '$mode · 已排队',
+                'failed' => '$mode失败 · 可重试',
+                'blocked' => '$mode暂停 · 请检查模型配置',
+                _ => '尚未触发总结',
+              };
+        final status = stale ? '$statusBase · 有新变化待更新' : statusBase;
+        final rawError = a?['error'] as String?;
+        final showErrorNotice =
+            rawError != null &&
+            !(state == 'pending' && !automatic && rawError.contains('自动总结已关闭'));
         final items = <Widget>[
+          if (running) const LinearProgressIndicator(),
+          if (stale)
+            _statusNotice(
+              context,
+              '以下是上次总结，尚未包含最新变化',
+              isError: false,
+            ),
+          if (scope.analysis.startupError case final startupError?)
+            Row(
+              children: [
+                Expanded(
+                  child: _statusNotice(context, startupError, isError: true),
+                ),
+                TextButton(
+                  onPressed: () => unawaited(scope.analysis.retry()),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
           if (_requestError != null)
             Text(
               _requestError!,
@@ -209,16 +275,12 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
           if (s.hasError)
             TextButton(onPressed: load, child: const Text('摘要读取失败，点击重试')),
           if (a?['content'] != null)
-            SelectableText(
-              a!['content'] as String,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-          if (a?['error'] != null) _errorNotice(context, a!['error'] as String),
-          // 没有正文时覆盖率没有意义，失败态不再显示这一行。
-          if (a?['content'] != null)
-            Text(
-              '已覆盖直接子项：${a?['coverage'] ?? 0}',
-              style: Theme.of(context).textTheme.bodySmall,
+            _SummaryContent(a!['content'] as String),
+          if (showErrorNotice)
+            _statusNotice(
+              context,
+              rawError,
+              isError: failed || state == 'blocked',
             ),
           Wrap(
             spacing: AppMetrics.spaceSm,
@@ -229,11 +291,23 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
                   key: Key(
                     'generate-summary-${widget.scope.name}-${widget.id}',
                   ),
-                  onPressed: busy ? null : request,
+                  onPressed:
+                      busy ||
+                          (queued &&
+                              (manual ||
+                                  scope.analysis.preferencesError == null))
+                      ? null
+                      : request,
                   icon: const Icon(Icons.auto_awesome_outlined),
                   label: Text(
-                    busy
+                    running
+                        ? '正在生成…'
+                        : queued
+                        ? '已加入队列'
+                        : busy
                         ? '等待总结…'
+                        : failed
+                        ? '重试'
                         : missing
                         ? '生成总结'
                         : '更新总结',
@@ -259,16 +333,7 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
                     ? '节点摘要'
                     : '目标摘要',
               ),
-              subtitle: Text(
-                '${!scope.analysis.automaticFor(widget.scope) && a?['manual'] != true && a?['state'] != 'ready' ? '自动总结已关闭 · 可手动生成' : switch (a?['state']) {
-                        'ready' => '已更新',
-                        'pending' => '待分析',
-                        'running' => '正在分析',
-                        'failed' => '分析失败',
-                        'blocked' => '需要配置模型能力',
-                        _ => '尚未分析',
-                      }}${a?['stale'] == true ? ' · 来源已变化' : ''}',
-              ),
+              subtitle: Text(status),
               // 标题已有下内边距：内容不再重复留白，底部与顶部对称。
               childrenPadding: const EdgeInsets.fromLTRB(
                 AppMetrics.spaceLg,
@@ -286,6 +351,59 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
           ],
         );
       },
+    );
+  }
+}
+
+class _SummaryContent extends StatefulWidget {
+  const _SummaryContent(this.content);
+  final String content;
+
+  @override
+  State<_SummaryContent> createState() => _SummaryContentState();
+}
+
+class _SummaryContentState extends State<_SummaryContent> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(_SummaryContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.content != widget.content) {
+      _expanded = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLong =
+        widget.content.runes.length > 180 ||
+        widget.content.split('\n').length > 7;
+    if (!isLong) {
+      return AssistantMarkdown(text: widget.content, compact: true);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_expanded)
+          AssistantMarkdown(text: widget.content, compact: true)
+        else
+          Text(
+            widget.content.replaceAll(RegExp(r'[*#`]'), '').trim(),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+        TextButton(
+          onPressed: () => setState(() => _expanded = !_expanded),
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(_expanded ? '收起' : '展开全文'),
+        ),
+      ],
     );
   }
 }

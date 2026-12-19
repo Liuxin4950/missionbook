@@ -1,5 +1,6 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
@@ -26,7 +27,20 @@ class DevelopmentQuestionCard extends StatefulWidget {
 
 class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
   final Map<String, TextEditingController> _custom = {};
+  final Map<String, FocusNode> _customFocus = {};
   final Map<String, Set<String>> _selected = {};
+  final _cardFocus = FocusNode();
+  final _optionKeys = <int, GlobalKey>{};
+  int _highlightedIndex = -1;
+
+  List<({UserQuestion question, String label})> get _flatOptions => [
+    for (final question in widget.request.questions)
+      for (final option in question.options)
+        (question: question, label: option.label),
+  ];
+
+  bool get _typingInCustomField =>
+      _customFocus.values.any((node) => node.hasFocus);
 
   @override
   void initState() {
@@ -49,8 +63,14 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
       for (final controller in _custom.values) {
         controller.dispose();
       }
+      for (final node in _customFocus.values) {
+        node.dispose();
+      }
       _custom.clear();
+      _customFocus.clear();
       _selected.clear();
+      _optionKeys.clear();
+      _highlightedIndex = -1;
     }
     final activeIds = <String>{
       for (final question in widget.request.questions) question.id,
@@ -60,19 +80,106 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
         if (!activeIds.contains(id)) id,
     ]) {
       _custom.remove(id)?.dispose();
+      _customFocus.remove(id)?.dispose();
       _selected.remove(id);
     }
     for (final id in activeIds) {
       _custom.putIfAbsent(id, TextEditingController.new);
+      _customFocus.putIfAbsent(id, FocusNode.new);
     }
   }
 
   @override
   void dispose() {
+    _cardFocus.dispose();
     for (final controller in _custom.values) {
       controller.dispose();
     }
+    for (final node in _customFocus.values) {
+      node.dispose();
+    }
     super.dispose();
+  }
+
+  void _moveHighlight(int delta) {
+    final total = _flatOptions.length;
+    if (total == 0) return;
+    setState(() {
+      if (_highlightedIndex < 0) {
+        _highlightedIndex = delta > 0 ? 0 : total - 1;
+      } else {
+        _highlightedIndex = (_highlightedIndex + delta + total) % total;
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _optionKeys[_highlightedIndex]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+      }
+    });
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (widget.answering || event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final keyboard = HardwareKeyboard.instance;
+    final control = keyboard.isControlPressed || keyboard.isMetaPressed;
+    final typingCustom = _typingInCustomField;
+
+    if (key == LogicalKeyboardKey.escape) {
+      widget.onReject();
+      return KeyEventResult.handled;
+    }
+    if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        control) {
+      _submit();
+      return KeyEventResult.handled;
+    }
+    if (typingCustom) return KeyEventResult.ignored;
+
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _moveHighlight(1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _moveHighlight(-1);
+      return KeyEventResult.handled;
+    }
+    if ((key == LogicalKeyboardKey.space ||
+            key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        _highlightedIndex >= 0 &&
+        _highlightedIndex < _flatOptions.length) {
+      final entry = _flatOptions[_highlightedIndex];
+      _toggle(entry.question, entry.label);
+      return KeyEventResult.handled;
+    }
+    final digits = <LogicalKeyboardKey, int>{
+      LogicalKeyboardKey.digit1: 0,
+      LogicalKeyboardKey.digit2: 1,
+      LogicalKeyboardKey.digit3: 2,
+      LogicalKeyboardKey.digit4: 3,
+      LogicalKeyboardKey.digit5: 4,
+      LogicalKeyboardKey.digit6: 5,
+      LogicalKeyboardKey.digit7: 6,
+      LogicalKeyboardKey.digit8: 7,
+      LogicalKeyboardKey.digit9: 8,
+    };
+    final quickIndex = digits[key];
+    if (quickIndex != null && quickIndex < _flatOptions.length) {
+      final entry = _flatOptions[quickIndex];
+      setState(() => _highlightedIndex = quickIndex);
+      _toggle(entry.question, entry.label);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _toggle(UserQuestion question, String label) {
@@ -105,46 +212,72 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
+    final textTheme = Theme.of(context).textTheme;
     final eventId = widget.request.eventId;
-    return Material(
-      key: Key('development-question-card-$eventId'),
-      color: colors.card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-        side: BorderSide(color: colors.hairline),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(AppMetrics.spaceLg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final question in widget.request.questions) ...[
-              _buildQuestion(context, question),
-              const SizedBox(height: AppMetrics.spaceMd),
-            ],
-            Row(
-              children: [
-                FilledButton(
-                  key: Key('development-question-submit-$eventId'),
-                  onPressed: widget.answering ? null : _submit,
-                  child: const Text('提交'),
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                TextButton(
-                  key: Key('development-question-reject-$eventId'),
-                  onPressed: widget.answering ? null : widget.onReject,
-                  child: const Text('拒绝'),
+    var optionOffset = 0;
+    return Focus(
+      focusNode: _cardFocus,
+      onKeyEvent: _handleKeyEvent,
+      child: Material(
+        key: Key('development-question-card-$eventId'),
+        color: colors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
+          side: BorderSide(color: colors.hairline),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(AppMetrics.spaceLg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final question in widget.request.questions) ...[
+                _buildQuestion(context, question, optionOffset),
+                Builder(
+                  builder: (_) {
+                    optionOffset += question.options.length;
+                    return const SizedBox(height: AppMetrics.spaceMd);
+                  },
                 ),
               ],
-            ),
-          ],
+              Row(
+                children: [
+                  FilledButton(
+                    key: Key('development-question-submit-$eventId'),
+                    onPressed: widget.answering ? null : _submit,
+                    child: const Text('提交'),
+                  ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  TextButton(
+                    key: Key('development-question-reject-$eventId'),
+                    onPressed: widget.answering ? null : widget.onReject,
+                    child: const Text('拒绝'),
+                  ),
+                  const Spacer(),
+                  if (_flatOptions.isNotEmpty)
+                    Flexible(
+                      child: Text(
+                        '↑↓ 移动 · Enter/1-9 选择 · Ctrl+Enter 提交',
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildQuestion(BuildContext context, UserQuestion question) {
+  Widget _buildQuestion(
+    BuildContext context,
+    UserQuestion question,
+    int startIndex,
+  ) {
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
     final selected = _selected[question.id] ?? const <String>{};
@@ -171,25 +304,34 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
             style: textTheme.bodySmall?.copyWith(color: colors.textSecondary),
           ),
         ],
-        for (final option in question.options) ...[
+        for (var i = 0; i < question.options.length; i++) ...[
           const SizedBox(height: AppMetrics.spaceXs),
-          _OptionRow(
-            key: Key(
-              'development-question-option-${question.id}-${option.label}',
+          Container(
+            key: _optionKeys.putIfAbsent(startIndex + i, GlobalKey.new),
+            child: _OptionRow(
+              key: Key(
+                'development-question-option-${question.id}-${question.options[i].label}',
+              ),
+              multiSelect: question.multiSelect,
+              checked: selected.contains(question.options[i].label),
+              highlighted: _highlightedIndex == startIndex + i,
+              shortcutNumber: startIndex + i < 9 ? startIndex + i + 1 : null,
+              label: question.options[i].label,
+              description: question.options[i].description,
+              onTap: widget.answering
+                  ? null
+                  : () {
+                      setState(() => _highlightedIndex = startIndex + i);
+                      _toggle(question, question.options[i].label);
+                    },
             ),
-            multiSelect: question.multiSelect,
-            checked: selected.contains(option.label),
-            label: option.label,
-            description: option.description,
-            onTap: widget.answering
-                ? null
-                : () => _toggle(question, option.label),
           ),
         ],
         const SizedBox(height: AppMetrics.spaceSm),
         TextField(
           key: Key('development-question-custom-${question.id}'),
           controller: _custom[question.id],
+          focusNode: _customFocus[question.id],
           enabled: !widget.answering,
           decoration: InputDecoration(
             hintText: '其他回答',
@@ -215,11 +357,15 @@ class _OptionRow extends StatelessWidget {
     required this.checked,
     required this.label,
     required this.onTap,
+    this.highlighted = false,
+    this.shortcutNumber,
     this.description,
   });
 
   final bool multiSelect;
   final bool checked;
+  final bool highlighted;
+  final int? shortcutNumber;
   final String label;
   final String? description;
   final VoidCallback? onTap;
@@ -237,6 +383,7 @@ class _OptionRow extends StatelessWidget {
               : Icons.radio_button_unchecked_rounded);
     final detail = description?.trim();
     return AppInteractiveSurface(
+      selected: highlighted,
       onTap: onTap,
       padding: const EdgeInsets.symmetric(
         horizontal: AppMetrics.rowHorizontalInset,
@@ -245,10 +392,29 @@ class _OptionRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (shortcutNumber != null) ...[
+            Container(
+              width: 18,
+              height: 18,
+              margin: const EdgeInsets.only(top: 1, right: AppMetrics.spaceXs),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: highlighted ? colors.primary : colors.surfaceMuted,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                '$shortcutNumber',
+                style: textTheme.labelSmall?.copyWith(
+                  color: highlighted ? colors.onPrimary : colors.textSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
           Icon(
             icon,
             size: AppMetrics.iconMd,
-            color: checked ? colors.primary : colors.outline,
+            color: checked || highlighted ? colors.primary : colors.outline,
           ),
           const SizedBox(width: AppMetrics.spaceSm),
           Expanded(

@@ -6,7 +6,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.RippleDrawable
 import android.text.InputFilter
 import android.text.InputType
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -48,12 +47,12 @@ internal class AssistantOverlayRequestBubble(
             AssistantNativeTheme.radiusLg, AssistantNativeTheme.hairline, 1f,
         )
         elevation = dp(6).toFloat()
-        contentDescription = "助手提问"
+        contentDescription = AssistantOverlayPendingRules.kindLabel(request["kind"] as? String)
         addView(header(), LayoutParams(-1, -2))
+        val body = LinearLayout(context).apply { orientation = VERTICAL }
+        addView(android.widget.ScrollView(context).apply { addView(body) }, LayoutParams(-1, -2, 1f))
         val summary = (request["summary"] as? String).orEmpty().trim().ifBlank { "助手有新消息" }
-        addView(textView(summary, AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
-            maxLines = 5
-            ellipsize = TextUtils.TruncateAt.END
+        body.addView(textView(summary, AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
             setLineSpacing(0f, 1.15f)
             setOnClickListener { if (!busy) onOpen() }
         }, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
@@ -61,27 +60,15 @@ internal class AssistantOverlayRequestBubble(
         val quick = actions.filter {
             it["takesText"] != true && it["requiresUi"] != true &&
                 it["action"] != "dismiss" && it["action"] != "openReview"
-        }.take(2)
-        if (quick.isNotEmpty()) {
-            val row = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+        }
+        for (spec in quick) {
+            val button = actionButton((spec["label"] as? String) ?: "回答", spec["action"] as? String ?: "answer") {
+                submit(spec, text = null)
             }
-            quick.forEachIndexed { index, spec ->
-                val button = actionButton(
-                    (spec["label"] as? String) ?: "回答",
-                    primary = index == 0,
-                ) {
-                    submit(spec, text = null)
-                }
-                row.addView(button, LayoutParams(0, -2, 1f).apply {
-                    marginEnd = if (index < quick.lastIndex) dp(AssistantNativeTheme.spaceSm) else 0
-                })
-            }
-            addView(row, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceMd) })
+            body.addView(button, LayoutParams(-1, -2))
         }
 
-        val textSpec = actions.firstOrNull { it["takesText"] == true }
+        val textSpec = actions.firstOrNull { it["takesText"] == true && it["requiresUi"] != true }
         if (textSpec != null) {
             val input = EditText(context).apply {
                 hint = "补充情况…"
@@ -118,18 +105,10 @@ internal class AssistantOverlayRequestBubble(
             }
             val send = TextView(context).apply {
                 text = "发送"
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textMetadata)
-                setTextColor(primaryColors())
-                gravity = Gravity.CENTER
+                AssistantNativeTheme.styleAction(this, "answer")
                 minWidth = dp(52)
-                minHeight = dp(40)
                 isFocusable = true
                 contentDescription = "发送补充情况"
-                background = RippleDrawable(
-                    ColorStateList.valueOf(AssistantNativeTheme.ripple),
-                    AssistantNativeTheme.surface(context, AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusMd),
-                    null,
-                )
                 setOnClickListener { submit(textSpec, text = input.text.toString().trim()) }
             }
             val row = LinearLayout(context).apply {
@@ -169,46 +148,23 @@ internal class AssistantOverlayRequestBubble(
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(AssistantNativeTheme.spaceXs), 0, 0, 0)
         }, LayoutParams(0, -2, 1f))
-        addView(TextView(context).apply {
-            text = "×"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textTitle)
-            setTextColor(AssistantNativeTheme.textSecondary)
-            gravity = Gravity.CENTER
-            minWidth = dp(36)
-            minHeight = dp(36)
+        addView(android.widget.ImageButton(context).apply {
+            setImageResource(R.drawable.assistant_close)
+            imageTintList = ColorStateList.valueOf(AssistantNativeTheme.textSecondary)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
             contentDescription = "收起提醒"
-            background = RippleDrawable(
-                ColorStateList.valueOf(AssistantNativeTheme.ripple),
-                AssistantNativeTheme.surface(context, android.graphics.Color.TRANSPARENT, AssistantNativeTheme.radiusXxl),
-                null,
-            )
+            background = AssistantNativeTheme.iconSurface(context, AssistantNativeTheme.cardSurface)
             setOnClickListener { if (!busy) onDismiss() }
-        }, LayoutParams(-2, -2))
+        }, LayoutParams(dp(48), dp(48)))
     }
 
-    private fun actionButton(label: String, primary: Boolean, onClick: () -> Unit): TextView =
+    private fun actionButton(label: String, action: String, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = label
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, AssistantNativeTheme.textMetadata)
-            setTextColor(if (primary) AssistantNativeTheme.onPrimary else AssistantNativeTheme.primary)
-            gravity = Gravity.CENTER
-            minHeight = dp(40)
-            setPadding(dp(AssistantNativeTheme.spaceSm), 0, dp(AssistantNativeTheme.spaceSm), 0)
+            AssistantNativeTheme.styleAction(this, action)
             isFocusable = true
             contentDescription = label
-            background = RippleDrawable(
-                ColorStateList.valueOf(AssistantNativeTheme.ripple),
-                AssistantNativeTheme.surface(
-                    context,
-                    if (primary) AssistantNativeTheme.primary else AssistantNativeTheme.primarySoft,
-                    AssistantNativeTheme.radiusMd,
-                ),
-                null,
-            )
             setOnClickListener { onClick() }
-            tag = "action"
         }.also { inputs.add(it) }
 
     private fun textButton(label: String, onClick: () -> Unit): TextView =
@@ -268,7 +224,6 @@ internal class AssistantOverlayRequestBubble(
         status.visibility = VISIBLE
     }
 
-    private fun primaryColors(): ColorStateList = ColorStateList.valueOf(AssistantNativeTheme.primary)
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + .5f).toInt()
 }

@@ -7,6 +7,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/pending_request.dart';
 import '../../widgets/app_chrome.dart';
+import '../chat/chat_composer_controls.dart';
 
 /// 待处理动作分发回调：由调用方接入具体来源与路由。
 typedef PendingRequestActCallback =
@@ -244,6 +245,37 @@ class PendingRequestSheet extends StatelessWidget {
   }
 }
 
+ButtonStyle requestActionStyle(
+  BuildContext context, [
+  PendingRequestAction? action,
+]) {
+  final colors = context.appColors;
+  final (fill, foreground) = switch (action) {
+    PendingRequestAction.approve ||
+    PendingRequestAction.answer => (colors.primarySoft, colors.primary),
+    PendingRequestAction.reject ||
+    PendingRequestAction.dismiss => (colors.errorSoft, colors.error),
+    _ => (colors.surfaceMuted, colors.textPrimary),
+  };
+  return TextButton.styleFrom(
+    backgroundColor: fill,
+    foregroundColor: foreground,
+    disabledBackgroundColor: colors.disabled,
+    disabledForegroundColor: colors.onDisabled,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+    ),
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppMetrics.spaceMd,
+      vertical: AppMetrics.spaceXs,
+    ),
+    minimumSize: const Size(48, 40),
+    visualDensity: VisualDensity.standard,
+    tapTargetSize: MaterialTapTargetSize.padded,
+    textStyle: Theme.of(context).textTheme.labelMedium,
+  );
+}
+
 /// 共用待处理卡片：聊天摘要、审查列表和 Windows 悬浮提示保持同一动作顺序与文案。
 class PendingRequestActionCard extends StatelessWidget {
   const PendingRequestActionCard({
@@ -251,6 +283,7 @@ class PendingRequestActionCard extends StatelessWidget {
     required this.summary,
     required this.onOpen,
     required this.onAct,
+    this.busy = false,
     this.compact = false,
   });
 
@@ -258,10 +291,11 @@ class PendingRequestActionCard extends StatelessWidget {
   final VoidCallback onOpen;
   final PendingRequestActCallback onAct;
   final bool compact;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
-    final canAct = summary.status == PendingRequestStatus.pending;
+    final canAct = !busy && summary.status == PendingRequestStatus.pending;
     final status = switch (summary.status) {
       PendingRequestStatus.pending => '待处理',
       PendingRequestStatus.submitting => '正在提交',
@@ -278,7 +312,7 @@ class PendingRequestActionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         side: BorderSide(color: context.appColors.hairline),
       ),
-      onTap: onOpen,
+      onTap: busy ? null : onOpen,
       padding: EdgeInsets.all(
         compact ? AppMetrics.spaceSm : AppMetrics.spaceMd,
       ),
@@ -344,42 +378,18 @@ class PendingRequestActionCard extends StatelessWidget {
               runSpacing: AppMetrics.spaceXs,
               children: [
                 for (final spec in actions)
-                  _actionButton(
-                    context,
-                    spec,
-                    enabled: canAct && spec.enabled,
-                    onPressed: () => unawaited(onAct(summary, spec)),
+                  TextButton(
+                    style: requestActionStyle(context, spec.action),
+                    onPressed: canAct && spec.enabled
+                        ? () => unawaited(onAct(summary, spec))
+                        : null,
+                    child: Text(spec.label, textAlign: TextAlign.center),
                   ),
               ],
             ),
           ],
         ],
       ),
-    );
-  }
-
-  Widget _actionButton(
-    BuildContext context,
-    PendingRequestActionSpec spec, {
-    required bool enabled,
-    required VoidCallback onPressed,
-  }) {
-    if (spec.action == PendingRequestAction.approve ||
-        spec.action == PendingRequestAction.answer) {
-      return FilledButton.tonal(
-        onPressed: enabled ? onPressed : null,
-        child: Text(spec.label),
-      );
-    }
-    if (spec.requiresUi || spec.action == PendingRequestAction.openReview) {
-      return OutlinedButton(
-        onPressed: enabled ? onPressed : null,
-        child: Text(spec.label),
-      );
-    }
-    return TextButton(
-      onPressed: enabled ? onPressed : null,
-      child: Text(spec.label),
     );
   }
 }
@@ -496,7 +506,7 @@ class AssistantRequestBubble extends StatelessWidget {
     elevation: 6,
     color: context.appColors.card,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
+      borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
       side: BorderSide(color: context.appColors.hairline),
     ),
     clipBehavior: Clip.antiAlias,
@@ -522,6 +532,7 @@ class AssistantRequestBubble extends StatelessWidget {
               ),
               IconButton(
                 tooltip: '收起提醒',
+                style: chatComposerToolStyle(context),
                 onPressed: onDismiss,
                 icon: const Icon(Icons.close_rounded),
               ),

@@ -8,6 +8,7 @@ import '../../domain/rules/mission_misc_rules.dart';
 import '../goals/goal_service.dart';
 import '../missions/mission_service.dart';
 import 'assistant_planning_scope.dart';
+import 'assistant_settings.dart';
 import 'assistant_ports.dart';
 
 enum FlexibleFollowUpStage { evening, morning }
@@ -136,6 +137,8 @@ class ProactivePlanner {
     Future<String?> Function(String? goalId)? memoryContext,
     Future<Map<String, Object?>?> Function(String? goalId, String? topic)?
     planningProfile,
+    this.customRole = _defaultRole,
+    this.loadPersona,
   }) : _missions = missions,
        _goals = goals,
        _unifiedReader = unifiedReader,
@@ -143,6 +146,10 @@ class ProactivePlanner {
        _clock = clock ?? DateTime.now,
        _memoryContext = memoryContext,
        _planningProfile = planningProfile;
+
+  static bool _defaultRole() => false;
+  final bool Function() customRole;
+  final Future<AssistantPersona> Function()? loadPersona;
 
   static const _maxQuestionLength = 500;
   static const _maxQuickReplies = 3;
@@ -169,11 +176,27 @@ class ProactivePlanner {
   _planningProfile;
 
   Future<ProactiveGenerationResult> generate(ProactiveInboxItem item) async {
+    final initialPersona = loadPersona == null ? null : await loadPersona!();
+    final useCustomRole = initialPersona != null
+        ? (initialPersona.customMode ||
+              initialPersona.customRole != null ||
+              initialPersona.role == AssistantRole.reviewer)
+        : customRole();
     final detail = await _missions.findDetail(missionId: item.missionId);
     if (detail == null) {
       throw const ProactiveGenerationException('关联任务已删除，无法生成主动建议');
     }
     final followUp = FlexibleFollowUpIdentity.fromItem(item);
+    final triggerSignal =
+        item.kind == ProactiveInboxKind.recover && followUp == null
+        ? (item.id.contains(':stuck:')
+              ? 'execution_stuck'
+              : item.id.contains(':evidence:')
+              ? 'evidence_near_deadline'
+              : item.id.contains(':evidence-failed:')
+              ? 'evidence_failed'
+              : null)
+        : null;
     final generatedAt = _clock().toUtc();
     if (followUp != null && !followUp.isCurrent(detail, generatedAt)) {
       return const ProactiveGenerationResult.noAction();
@@ -191,6 +214,7 @@ class ProactivePlanner {
       'today': today,
       'horizonEnd': horizonEnd,
       'kind': item.kind.name,
+      'triggerSignal': ?triggerSignal,
       if (followUp != null) 'followUpStage': followUp.stage.name,
       'mission': mission,
       'phase': detail.phase.name,
@@ -257,7 +281,16 @@ class ProactivePlanner {
         );
       }
     }
-    final raw = await _model(_prompt(item, facts), json: true);
+    final raw = await _model(
+      _prompt(item, facts, useCustomRole: useCustomRole),
+      json: true,
+    );
+    if (loadPersona != null && initialPersona != null) {
+      final latestPersona = await loadPersona!();
+      if (!initialPersona.sameBehavior(latestPersona)) {
+        return const ProactiveGenerationResult.noAction();
+      }
+    }
     if (followUp != null) {
       final current = await _missions.findDetail(missionId: item.missionId);
       if (current == null || !followUp.isCurrent(current, _clock().toUtc())) {
@@ -265,17 +298,23 @@ class ProactivePlanner {
       }
     }
     final result = _parse(item, raw);
+    if (result.isNoAction) return result;
     if (followUp != null) {
       return _safeFollowUpResult(result, followUp.stage);
     }
     return result;
   }
 
-  String _prompt(ProactiveInboxItem item, Map<String, Object?> facts) {
+  String _prompt(
+    ProactiveInboxItem item,
+    Map<String, Object?> facts, {
+    required bool useCustomRole,
+  }) {
     final hasGoal = item.goalId != null && item.goalId!.trim().isNotEmpty;
     final followUp = FlexibleFollowUpIdentity.fromItem(item);
     final header =
-        '你是 MissionBook 自主任务规划器。核心原则：AI 主动替用户规划实现目标，最小化提问，'
+        '${useCustomRole ? '先检查角色正文是否明确承担此类主动跟进。若没有、用户偏好保持安静或不确定，直接输出 {"decision":"none","question":"","quickReplies":[]}。下列场景规则仅在角色允许主动跟进时适用。\n' : ''}'
+        '评估是否需要跟进，最小化提问，'
         '充分利用自身领域知识库、userProfile（历史日均专注容量/耗时偏差/五层记忆）、'
         '已提交材料与未来 1–2 周排期事实进行判断。不要调用工具，不要编造事实。\n'
         '事实（JSON）：${jsonEncode(facts)}\n'
@@ -302,13 +341,20 @@ class ProactivePlanner {
           '无开始记录不代表任务未完成，不得声称用户没有做，也不得推断任务已完成。\n'
           '输出要求：\n'
           '1. 键只能是 decision、question、quickReplies，禁止 draftPlan。\n'
-          '2. 必须用简短问题核实任务是否实际完成；未完成时再询问是否改期或遇到卡点。\n'
-          '3. 快捷选项必须包含“已完成，补记记录”和“尚未完成，重新安排”，'
+          '2. 若当前角色设定不允许主动跟进或用户偏好保持安静，直接输出 {"decision":"none","question":"","quickReplies":[]}。\n'
+          '3. 若适合确认，用简短自然的问题核实任务是否实际完成；未完成时再询问是否改期或遇到卡点。\n'
+          '4. 决定跟进时，快捷选项必须包含“已完成，补记记录”和“尚未完成，重新安排”，'
           '可再提供一个说明卡点的选项。\n'
-          '4. 若当前排期带有 changeReason，只能把它作为最近一次变更原因，'
-          '不能据此推断延期次数；避免重复给出相同顺延建议。\n'
-          '5. 只有执行事实明确时才能静默；不能用缺少 START/END 作为静默理由。';
+          '5. 若当前排期带有 changeReason，只能把它作为最近一次变更原因，'
+          '不能据此推断延期次数；避免重复给出相同顺延建议。';
     }
+
+    final triggerHint = switch (facts['triggerSignal']) {
+      'execution_stuck' => '\n触发线索：当前执行周期内暂停/延长多次（若当前角色设定不允许主动打扰或无需跟进，仍输出 none）。',
+      'evidence_near_deadline' => '\n触发线索：举证材料临近截止（若当前角色设定不允许主动打扰或无需跟进，仍输出 none）。',
+      'evidence_failed' => '\n触发线索：存在失败或材料超时记录（若当前角色设定不允许主动打扰或无需跟进，仍输出 none）。',
+      _ => '',
+    };
 
     return switch (item.kind) {
       ProactiveInboxKind.review =>
@@ -324,11 +370,12 @@ class ProactivePlanner {
             '暂停与计划时长；failures 是失败原因；evidenceCount/evidenceDeadlineAt '
             '是材料数量与截止；userProfile/memory 是相关只读记忆与历史习惯。\n输出要求：\n'
             '1. 键只能是 decision、question、quickReplies，禁止 draftPlan。\n'
-            '2. question 只提出 1 个具体卡点短问句，可引用事实中的时长/失败原因；'
+            '2. 若当前角色设定不承担主动督促或无需打扰，输出 {"decision":"none","question":"","quickReplies":[]}。\n'
+            '3. 否则 question 只提出 1 个具体卡点短问句，可引用事实中的时长/失败原因；'
             '非空且不超过 $_maxQuestionLength 字。\n'
-            '3. quickReplies 为 2–3 个具体、可执行的恢复动作，'
+            '4. quickReplies 为 2–3 个具体、可执行的恢复动作，'
             '每项不超过 $_maxQuickReplyLength 字。\n'
-            '4. 禁止泛泛安慰，禁止直接排新周计划。',
+            '5. 禁止泛泛安慰，禁止直接排新周计划。$triggerHint',
       ProactiveInboxKind.recover =>
         '$header\n场景：目标下的任务未完成或遇到卡点（已附带 failures 与未来 1–2 周 planningReview）。\n输出要求：\n'
             '1. 键只能是 decision、question、quickReplies、draftPlan。\n'
@@ -339,7 +386,7 @@ class ProactivePlanner {
             '   - 仅当完全缺少原因且无法判断是拆小难度还是延后时间时，decision 设为 "micro_question"，'
             'question 只问 1 个最关键的选择题，quickReplies 为 2–3 个具体、可执行的恢复动作。\n'
             '3. 禁止泛泛安慰。\n'
-            '4. $draftSpec',
+            '4. $draftSpec$triggerHint',
       ProactiveInboxKind.plan =>
         '$header\n场景：目标下的任务已完成，请结合 recentEnded[].evidencePreview、目标大纲 nodes、'
             'future 未来排期步骤与 userProfile 实时评估并编排未来 1–2 周任务。\n输出要求：\n'
@@ -545,19 +592,28 @@ class ProactivePlanner {
     decision: ProactiveDecision.microQuestion,
   );
 
+  static final _unverifiedCompletionClaim = RegExp(
+    r'(没有完成|未完成|没完成|没做完|没有做|未做)',
+  );
+
   ProactiveGenerationResult _safeFollowUpResult(
     ProactiveGenerationResult modelResult,
     FlexibleFollowUpStage stage,
   ) {
+    if (modelResult.isNoAction) return modelResult;
     final fallback = _unknownCompletionQuestion(stage);
-    if (modelResult.isNoAction) return fallback;
     final replies = <String>['已完成，补记记录', '尚未完成，重新安排'];
     for (final reply in modelResult.quickReplies) {
       if (replies.length == _maxQuickReplies) break;
       if (!replies.contains(reply)) replies.add(reply);
     }
+    final trimmed = modelResult.question.trim();
+    final question =
+        trimmed.isNotEmpty && !_unverifiedCompletionClaim.hasMatch(trimmed)
+        ? trimmed
+        : fallback.question;
     return ProactiveGenerationResult(
-      question: fallback.question,
+      question: question,
       quickReplies: List.unmodifiable(replies),
       decision: ProactiveDecision.microQuestion,
     );

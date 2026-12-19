@@ -4,14 +4,18 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
+import '../../../application/assistant/assistant_tool_router.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
+import '../../../domain/entities/goal_entities.dart';
 import '../../../domain/rules/mission_misc_rules.dart';
 import 'assistant_schedule_card.dart';
+import 'assistant_tool_row.dart';
+
+export 'assistant_tool_row.dart' show assistantOperationStatusLabel;
 import 'assistant_outline_editor.dart';
 import '../../../application/assistant/assistant_goal_outline.dart';
 import '../../../core/theme/app_tokens.dart';
-import '../../widgets/app_chrome.dart';
 import '../../widgets/app_expansion.dart';
 
 part 'assistant_operation_result.dart';
@@ -54,218 +58,118 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
   @override
   Widget build(BuildContext context) {
     final operation = widget.operation;
+    final canonicalName =
+        tryResolveToolCall(operation.toolName, operation.input)?.legacyName ??
+        operation.toolName;
+    if (canonicalName == 'planMissions') {
+      return AssistantScheduleCard(
+        controller: widget.controller,
+        operation: operation,
+        initiallyExpanded: widget.initiallyExpanded,
+        onOpenReference: widget.onOpenReference,
+      );
+    }
+    return AssistantToolRow(
+      sessionId: widget.controller.currentSessionId,
+      operation: operation,
+      label: assistantToolLabel(operation.toolName, operation.input),
+      initiallyExpanded: widget.initiallyExpanded,
+      details: _buildDetails,
+    );
+  }
+
+  Widget _buildDetails(BuildContext context) {
+    final operation = widget.operation;
     final receiptCounts = _receipt?['counts'];
     final skippedCount = operation.historyExcluded.isNotEmpty
         ? operation.historyExcluded.length
         : receiptCounts is Map
         ? (receiptCounts['skipped'] as int? ?? 0)
         : 0;
-    if (operation.toolName == 'planMissions') {
-      return AssistantScheduleCard(
-        controller: widget.controller,
-        operation: operation,
-        onOpenReference: widget.onOpenReference,
-      );
-    }
-    if (!operation.isWrite) {
-      if (operation.status == AssistantOperationStatus.waitingConfirmation) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: AppMetrics.spaceLg),
-          child: AppSectionCard(
-            padding: const EdgeInsets.all(AppMetrics.spaceLg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _Header(operation: operation),
-                const SizedBox(height: AppMetrics.spaceSm),
-                const Text('询问权限下，查询应用数据也需要你确认。查询结果会提供给当前模型。'),
-                if (operation.input.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: AppMetrics.spaceSm,
-                    ),
-                    child: Text(jsonEncode(operation.input)),
-                  ),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: AppMetrics.spaceSm,
-                  children: [
-                    TextButton(
-                      onPressed: () =>
-                          widget.controller.cancelProposal(operation.callId),
-                      child: const Text('取消'),
-                    ),
-                    FilledButton(
-                      onPressed: () =>
-                          widget.controller.confirmProposal(operation.callId),
-                      child: const Text('允许查询'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      }
-      return _ReadResultCard(
-        decoded: _receipt,
-        operation: operation,
-        onOpenReference: widget.onOpenReference,
-        initiallyExpanded: widget.initiallyExpanded,
-      );
-    }
-    if (operation.status == AssistantOperationStatus.succeeded ||
-        operation.status == AssistantOperationStatus.cancelled) {
-      return _settledCard(operation, skippedCount);
-    }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppMetrics.spaceLg),
-      child: AppSectionCard(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusXl),
-          side: BorderSide(
-            color: operation.status == AssistantOperationStatus.failed
-                ? context.appColors.error
-                : context.appColors.primary.withValues(alpha: .45),
-          ),
-        ),
-        padding: const EdgeInsets.all(AppMetrics.spaceLg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Header(operation: operation),
-            const SizedBox(height: AppMetrics.spaceMd),
-            if (_editing &&
-                operation.status ==
-                    AssistantOperationStatus.waitingConfirmation)
-              AssistantProposalEditor(
-                operation: operation,
-                onSave: (input) {
-                  final error = widget.controller.updateProposal(
-                    operation.callId,
-                    input,
-                  );
-                  if (error == null && mounted) {
-                    setState(() => _editing = false);
-                  }
-                  return error;
-                },
-                onCancel: () => setState(() => _editing = false),
-              )
-            else ...[
-              if (const [
-                AssistantOperationStatus.succeeded,
-                AssistantOperationStatus.failed,
-                AssistantOperationStatus.cancelled,
-              ].contains(operation.status))
-                AppExpansionTile(
-                  insetHeader: false,
-                  headerVerticalPadding: AppMetrics.spaceXs,
-                  childrenPadding: EdgeInsets.zero,
-                  title: Text(
-                    operation.missionBefore?.mission.title ??
-                        operation.targetTitle ??
-                        '操作详情',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                  children: _summaryRows(operation),
-                )
-              else
-                ..._summaryRows(operation),
-              ..._historySummary(operation, skippedCount),
-              if (operation.status ==
-                  AssistantOperationStatus.waitingConfirmation)
-                _WaitingActions(
-                  onEdit: () => setState(() => _editing = true),
-                  onCancel: () =>
-                      widget.controller.cancelProposal(operation.callId),
-                  onConfirm: () {
-                    final error = widget.controller.confirmProposal(
-                      operation.callId,
-                    );
-                    if (error != null && mounted) {
-                      ScaffoldMessenger.of(
-                        context,
-                      ).showSnackBar(SnackBar(content: Text(error)));
-                    }
-                  },
-                ),
-            ],
-            if (operation.status == AssistantOperationStatus.unknown)
-              Padding(
-                padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
-                child: FilledButton.icon(
-                  onPressed: () =>
-                      widget.controller.resolveUnknownOutcome(operation.callId),
-                  icon: const Icon(Icons.fact_check_outlined),
-                  label: const Text('按真实记录核对结果'),
-                ),
-              ),
-            if (operation.output != null &&
-                operation.status !=
-                    AssistantOperationStatus.waitingConfirmation)
-              _ResultDetails(
-                decoded: _receipt,
-                operation: operation,
-                onOpenReference: widget.onOpenReference,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _settledCard(AssistantOperation operation, int skippedCount) {
-    final succeeded = operation.status == AssistantOperationStatus.succeeded;
-    return AppSectionCard(
-      padding: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-        side: BorderSide(color: context.appColors.hairline),
-      ),
-      child: AppExpansionTile(
-        key: PageStorageKey('operation-result-${operation.callId}'),
-        initiallyExpanded: widget.initiallyExpanded,
-        insetHeader: false,
-        headerVerticalPadding: 0,
-        childrenPadding: const EdgeInsets.fromLTRB(
-          AppMetrics.spaceMd,
-          0,
-          AppMetrics.spaceMd,
-          AppMetrics.spaceMd,
-        ),
-        leading: Icon(
-          succeeded ? Icons.check_circle_outline : Icons.close_rounded,
-          size: AppMetrics.iconSm,
-          color: succeeded
-              ? context.appColors.primary
-              : context.appColors.textSecondary,
-        ),
-        title: _Header(operation: operation, compact: true),
-        children: [
-          if (!succeeded)
+    final waiting =
+        operation.status == AssistantOperationStatus.waitingConfirmation;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!operation.isWrite) ...[
+          if (waiting) const Text('查询应用数据需要确认，结果会提供给当前模型。'),
+          if (operation.input.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-              child: Text(
-                '本次操作已取消，未写入数据',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+              child: SelectableText(jsonEncode(operation.input)),
+            ),
+          if (waiting)
+            _WaitingActions(
+              confirmLabel: '允许查询',
+              onCancel: () =>
+                  widget.controller.cancelProposal(operation.callId),
+              onConfirm: () => _confirm(context),
+            ),
+        ] else if (_editing && waiting)
+          AssistantProposalEditor(
+            operation: operation,
+            onSave: (input) {
+              final error = widget.controller.updateProposal(
+                operation.callId,
+                input,
+              );
+              if (error == null && mounted) setState(() => _editing = false);
+              return error;
+            },
+            onCancel: () => setState(() => _editing = false),
+          )
+        else ...[
+          if (operation.status == AssistantOperationStatus.cancelled)
+            const Padding(
+              padding: EdgeInsets.only(bottom: AppMetrics.spaceSm),
+              child: Text('本次操作已取消，未写入数据'),
             ),
           ..._summaryRows(operation),
           ..._historySummary(operation, skippedCount),
-          if (operation.output != null)
-            _ResultDetails(
-              decoded: _receipt,
-              operation: operation,
-              onOpenReference: widget.onOpenReference,
+          if (waiting)
+            _WaitingActions(
+              onEdit: assistantEditableKeys(operation).isNotEmpty
+                  ? () => setState(() => _editing = true)
+                  : null,
+              onCancel: () =>
+                  widget.controller.cancelProposal(operation.callId),
+              onConfirm: () => _confirm(context),
             ),
         ],
-      ),
+        if (operation.status == AssistantOperationStatus.unknown)
+          Padding(
+            padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
+            child: FilledButton.icon(
+              onPressed: () =>
+                  widget.controller.resolveUnknownOutcome(operation.callId),
+              icon: const Icon(Icons.fact_check_outlined),
+              label: const Text('按真实记录核对结果'),
+            ),
+          ),
+        if (!waiting && (operation.output != null || operation.error != null))
+          _ResultDetails(
+            decoded: _receipt,
+            operation: operation,
+            onOpenReference: widget.onOpenReference,
+          ),
+      ],
     );
   }
 
+  void _confirm(BuildContext context) {
+    final error = widget.controller.confirmProposal(widget.operation.callId);
+    if (error != null && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
+
   List<Widget> _historySummary(AssistantOperation operation, int skippedCount) {
-    if (operation.toolName != 'completeHistory') {
+    final canonicalName =
+        tryResolveToolCall(operation.toolName, operation.input)?.legacyName ??
+        operation.toolName;
+    if (canonicalName != 'completeHistory') {
       return const [];
     }
     return [
@@ -335,9 +239,24 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
   List<Widget> _summaryRows(AssistantOperation operation) {
     final rows = <(String, String)>[];
     final before = operation.missionBefore;
+    final resolved = tryResolveToolCall(operation.toolName, operation.input);
+    final canonicalName = resolved?.legacyName ?? operation.toolName;
+    final canonicalInput = resolved?.input ?? operation.input;
     if (operation.targetTitle != null) {
       rows.add((
-        operation.toolName == 'manageMemory' ? '所选记忆' : '原名称',
+        switch (canonicalName) {
+          'manageMemory' => '所选记忆',
+          'manageGoal' ||
+          'manageGoalNode' ||
+          'updateAssistantPersona' ||
+          'rollbackAssistantPersona' ||
+          'inspectPlanningPage' ||
+          'delegatePlanningFile' ||
+          'deletePlanningFile' ||
+          'deleteRecord' => '影响范围',
+          'loadSkill' || 'getAssistantPersona' => '读取内容',
+          _ => '原名称',
+        },
         operation.targetTitle!,
       ));
     }
@@ -345,13 +264,48 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       rows.add(('任务', before.mission.title));
     }
     if (before != null &&
-        ['rescheduleMission', 'updateMission'].contains(operation.toolName)) {
+        ['rescheduleMission', 'updateMission'].contains(canonicalName)) {
       rows.add((
         '原安排',
         '${before.schedule.scheduledDate} · ${before.schedule.plannedDurationMinutes} 分钟',
       ));
     }
+    if (canonicalName == 'manageGoal') {
+      rows.add((
+        '操作',
+        switch (canonicalInput['action']) {
+          final action when goalMaintenanceAction(action) != null =>
+            goalMaintenanceLabel(goalMaintenanceAction(action)!),
+          'dropped' => '放弃目标，保留历史',
+          'paused' => '搁置目标',
+          'active' => '恢复目标',
+          'achieved' => '标记已达成',
+          _ => '未知操作',
+        },
+      ));
+    }
+    if (canonicalName == 'deletePlanningFile') {
+      rows.add(('影响', '永久删除本机资料库副本和提取正文，保留原文件和对话记录'));
+    }
     final labels = {
+      'name': canonicalName == 'updateAssistantPersona' ? '助手名称' : '文件名',
+      'fileId': '资料编号',
+      'revisionId': '目标版本',
+      'page': '页码',
+      'offset': '起始位置',
+      'question': '提问内容',
+      'request': '处理要求',
+      'position': '阅读位置',
+      'label': '书签说明',
+      'executionBasis': '用户授权原话',
+      'document': '读取文档',
+      'includeHistory': '包含历史版本',
+      'userAddress': '对我的称呼',
+      'customRole': '角色定位',
+      'customReplyStyle': '回复风格',
+      'roleMarkdown': 'ROLE.md',
+      'skillsMarkdown': 'SKILLS.md',
+      'customMode': '自定义模式',
       'title': '名称',
       'scheduledDate': '新日期',
       'plannedMinutes': '计划分钟',
@@ -389,6 +343,11 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       final value = entry.value;
       if (label != null && value != null && value is! List) {
         final display = switch (entry.key) {
+          'customMode' => value == true ? '开启' : '关闭',
+          'customRole' ||
+          'customReplyStyle' ||
+          'userAddress' ||
+          'skillsMarkdown' when value == '' => '清空',
           'timePolicy' => value == 'FIXED' ? '固定时间' : '自选时间',
           'report' => value == 'COMPLETED' ? '已完成' : '未完成',
           'type' => switch (value) {
@@ -408,28 +367,35 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
     if (steps is List && steps.isNotEmpty) {
       rows.add(('行动步骤', steps.join(' → ')));
     }
-    if (operation.toolName == 'cancelMission') {
+    if (canonicalName == 'cancelMission') {
       rows.add(('影响', '保留排期和方案；不新增执行或失败事实'));
     }
-    if (operation.toolName == 'retryMission') {
+    if (canonicalName == 'retryMission') {
       rows.add(('影响', '创建关联的新尝试，保留原任务的结果、记录及材料要求'));
     }
-    if (operation.toolName == 'createGoalOutline') {
+    if (canonicalName == 'createGoalOutline') {
       final nodes = AssistantGoalOutline.rows(operation.input);
       final paths = <String, String>{};
       final counts = <String?, int>{};
       for (final node in nodes) {
-        final parent = node['parentKey'] as String?;
+        final key = node['key'] is String ? node['key'] as String : null;
+        final parent = node['parentKey'] is String
+            ? node['parentKey'] as String
+            : null;
         final number = counts.update(
           parent,
           (value) => value + 1,
           ifAbsent: () => 1,
         );
-        final path = parent == null ? '$number' : '${paths[parent]}.$number';
-        paths[node['key'] as String] = path;
+        final path = parent == null || paths[parent] == null
+            ? '$number'
+            : '${paths[parent]}.$number';
+        if (key != null) {
+          paths[key] = path;
+        }
         rows.add((
           path,
-          '${node['title']}${node['description'] == null || node['description'] == '' ? '' : '\n${node['description']}'}',
+          '${node['title'] ?? '未命名节点'}${node['description'] == null || node['description'] == '' ? '' : '\n${node['description']}'}',
         ));
       }
       rows.add(('保存范围', '新建1个目标、${nodes.length}个大纲节点；不创建任务或标记掌握'));

@@ -18,8 +18,21 @@ class PlatformBackupFilePicker implements BackupFilePicker {
     if (file == null) return null;
     if (!file.name.toLowerCase().endsWith('.zip') ||
         file.length > maxBackupBytes) {
-      throw const FormatException('请选择不超过 256 MiB 的 ZIP 备份');
+      await releasePlatformFile(file);
+      throw FormatException(
+        '请选择不超过 ${maxBackupBytes ~/ (1024 * 1024)} MiB 的 ZIP 备份',
+      );
     }
-    return file;
+    return (
+      name: file.name,
+      length: file.length,
+      openRead: () async* {
+        try {
+          yield* file.openRead();
+        } finally {
+          await releasePlatformFile(file);
+        }
+      },
+    );
   }
 }

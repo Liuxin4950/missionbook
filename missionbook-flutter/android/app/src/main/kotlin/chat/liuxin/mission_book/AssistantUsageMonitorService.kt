@@ -49,7 +49,10 @@ class AssistantUsageMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         active = this
-        val notification = builder(this).setContentTitle("书祺 · 应用使用情况")
+        val personaName = getSharedPreferences(AssistantOverlayService.PREFS, MODE_PRIVATE)
+            .getString("persona_name", "书祺")
+            ?.takeIf { it.isNotBlank() } ?: "书祺"
+        val notification = builder(this).setContentTitle("$personaName · 应用使用情况")
             .setOngoing(true)
             .addAction(0, "暂停", PendingIntent.getService(this, ID,
                 Intent(this, javaClass).setAction(PAUSE), PendingIntent.FLAG_IMMUTABLE))
@@ -388,7 +391,10 @@ class AssistantUsageMonitorService : Service() {
         private fun builder(context: Context): Notification.Builder {
             val manager = context.getSystemService(NotificationManager::class.java)
             val builder = if (Build.VERSION.SDK_INT >= 26) {
-                manager.createNotificationChannel(NotificationChannel(CHANNEL, "书祺监督", NotificationManager.IMPORTANCE_LOW))
+                val personaName = context.getSharedPreferences(AssistantOverlayService.PREFS, MODE_PRIVATE)
+                    .getString("persona_name", "书祺")
+                    ?.takeIf { it.isNotBlank() } ?: "书祺"
+                manager.createNotificationChannel(NotificationChannel(CHANNEL, "${personaName}监督", NotificationManager.IMPORTANCE_LOW))
                 Notification.Builder(context, CHANNEL)
             } else Notification.Builder(context)
             return builder.setSmallIcon(R.mipmap.ic_launcher)

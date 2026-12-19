@@ -12,6 +12,7 @@ import '../../application/assistant/assistant_media.dart';
 import '../../application/assistant/assistant_schedule.dart';
 import '../../application/assistant/assistant_speech.dart';
 import '../../application/assistant/assistant_supervision.dart';
+import '../../application/assistant/assistant_tool_router.dart';
 import '../../application/assistant/pending_request_service.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../application/errors/user_error_message.dart';
@@ -717,10 +718,13 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     AssistantOperation item, {
     bool compact = false,
   }) {
-    final rows = item.toolName == 'planMissions'
+    final canonicalName =
+        tryResolveToolCall(item.toolName, item.input)?.legacyName ??
+        item.toolName;
+    final isPlan = canonicalName == 'planMissions';
+    final rows = isPlan
         ? AssistantScheduleService.rows(item.input)
         : [item.input];
-    final isPlan = item.toolName == 'planMissions';
     final hasConflicts = item.planConflicts.isNotEmpty;
     final reviewRequired = isPlan || rows.length > 6 || hasConflicts;
     final reviewReason = hasConflicts
@@ -746,7 +750,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
               .where((s) => s.isNotEmpty)
               .join('\n');
     final compactPlan =
-        item.toolName == 'planMissions' &&
+        isPlan &&
         rows.length <= 6 &&
         rows.isNotEmpty &&
         item.canConfirmPlan;
@@ -755,7 +759,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       // 统一请求中心用 sessionId+callId 的唯一身份；原始 callId 继续供工具操作使用。
       'pendingRequestId':
           'operation:${assistant.currentSessionId ?? ''}:${item.callId}',
-      'label': switch (item.toolName) {
+      'label': switch (canonicalName) {
         'getSchedule' => '查看日程',
         'planMissions' => '安排日程',
         _ => item.targetTitle ?? (item.isWrite ? '修改操作' : '读取资料'),

@@ -120,7 +120,9 @@ void main() {
     final goal = goals.prepareCreation(title: '去重测试目标');
     await goals.create(goal);
     final model = ScriptedModel([
-      (_) => toolResponse('committed-record', 'setRecordOwnership', {
+      (_) => toolResponse('committed-record', 'record', {
+        'method': 'update',
+        'scope': 'ownership',
         'recordId': 'record',
         'goalId': goal.id,
       }),

@@ -1,4 +1,5 @@
 import 'assistant_settings.dart';
+import 'assistant_tool_router.dart';
 
 /// 工具发起入口，仅用于说明与路由，不参与权限强度判定。
 enum AssistantToolEntryPoint { chat, overlay, notification }
@@ -24,36 +25,15 @@ final class AssistantPermissionDecision {
   final String? message;
 }
 
-// 目录与上下文工具的写操作名称。未知工具在上层会按写操作处理，这里只据此
-// 与真实写操作区分，以便对未知工具返回保守的 unknown_tool 而非误判为可自动执行。
+/// 统一写资源集合（兼容历史旧写工具名），未识别工具按保守的 unknown_tool 处理。
 const _knownWriteTools = <String>{
-  'manageMissions',
-  'completeHistory',
-  'createGoalOutline',
-  'retryMission',
-  'planMissions',
-  'updateGoal',
-  'updateGoalNode',
-  'createMission',
-  'rescheduleMission',
-  'updateMission',
-  'executeMission',
-  'cancelMission',
-  'createGoal',
-  'createGoalNode',
-  'saveRecord',
-  'setRecordOwnership',
-  'useRecordAsMaterial',
-  'startMakeup',
-  'saveMemory',
-  'manageMemory',
-  'retryAnalysis',
+  ...unifiedWriteResources,
+  ...legacyWriteTools,
 };
 
 /// 按权限模式、规划意图与入口统一决定工具是否可以自动执行、需要确认或拒绝。
 ///
-/// 该函数是纯决策：不修改任何状态、不抛异常。业务有效性（如提案内容、执行依据
-/// 原文核对之外的对象存在性）仍由控制器与工具层负责。
+/// 该函数是纯决策：不修改任何状态、不抛异常。业务有效性仍由控制器与工具层负责。
 AssistantPermissionDecision decideAssistantToolPermission({
   required String toolName,
   required bool isWrite,
@@ -65,9 +45,26 @@ AssistantPermissionDecision decideAssistantToolPermission({
   String? userMessageText,
   DateTime? now,
 }) {
-  if (toolName == 'planMissions') {
-    if (input['intent'] == 'EXECUTE') {
-      final basis = input['executionBasis'];
+  final resolved = tryResolveToolCall(toolName, input);
+  final canonicalName = resolved?.legacyName ?? toolName;
+  final canonicalInput = resolved?.input ?? input;
+
+  if (canonicalName == 'inspectPlanningPage' ||
+      canonicalName == 'delegatePlanningFile') {
+    final basis = canonicalInput['executionBasis'];
+    if (basis is! String ||
+        basis.trim().isEmpty ||
+        !(userMessageText ?? '').contains(basis)) {
+      return const AssistantPermissionDecision(
+        AssistantPermissionOutcome.reject,
+        reasonCode: 'missing_user_consent',
+        message: '发送资料需要当前用户明确委托，请提供用户原话并限定发送范围。',
+      );
+    }
+  }
+  if (canonicalName == 'planMissions') {
+    if (canonicalInput['intent'] == 'EXECUTE') {
+      final basis = canonicalInput['executionBasis'];
       if (basis is! String ||
           basis.trim().isEmpty ||
           !(userMessageText ?? '').contains(basis)) {
@@ -99,7 +96,8 @@ AssistantPermissionDecision decideAssistantToolPermission({
   }
 
   if (isWrite) {
-    if (!_knownWriteTools.contains(toolName)) {
+    if (!_knownWriteTools.contains(toolName) &&
+        !_knownWriteTools.contains(canonicalName)) {
       return const AssistantPermissionDecision(
         AssistantPermissionOutcome.confirm,
         reasonCode: 'unknown_tool',

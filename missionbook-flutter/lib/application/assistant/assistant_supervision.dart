@@ -33,10 +33,27 @@ class AssistantSupervision extends ChangeNotifier
     _missionChanges = _missions.changes.listen(
       (_) => unawaited(_recheckTask()),
     );
+    _lastPersona = _assistant.persona;
+    _assistant.addListener(_onAssistantChanged);
     _preferenceChanges = preferences.changes.listen((_) {
       invalidate(clear: true);
     });
   }
+
+  late AssistantPersona _lastPersona;
+
+  void _onAssistantChanged() {
+    final current = _assistant.persona;
+    if (!_lastPersona.sameBehavior(current)) {
+      _lastPersona = current;
+      invalidate(clear: true);
+    }
+  }
+
+  static bool _requiresModelPersonaCheck(AssistantPersona persona) =>
+      persona.customMode ||
+      persona.customRole != null ||
+      persona.role == AssistantRole.reviewer;
 
   final AssistantController _assistant;
   final MissionService _missions;
@@ -79,6 +96,7 @@ class AssistantSupervision extends ChangeNotifier
     _expiry?.cancel();
     unawaited(_missionChanges.cancel());
     unawaited(_preferenceChanges.cancel());
+    _assistant.removeListener(_onAssistantChanged);
     super.dispose();
   }
 
@@ -143,6 +161,10 @@ class AssistantSupervision extends ChangeNotifier
     final token = _checking = CancellationToken();
     try {
       await _ready;
+      await _assistant.initialize();
+      final persona = _assistant.persona;
+      final requireModel = _requiresModelPersonaCheck(persona);
+      if (requireModel && !config.supervisionModelEnabled) return;
       final run = await _activeRun(now);
       if (run == null || token.isCancelled || _closed) return;
       final seconds = now
@@ -177,7 +199,11 @@ class AssistantSupervision extends ChangeNotifier
       }
 
       Future<bool> valid() async {
-        if (_closed || token.isCancelled) return false;
+        if (_closed ||
+            token.isCancelled ||
+            !persona.sameBehavior(_assistant.persona)) {
+          return false;
+        }
         final latest = preferences.value;
         if (!latest.supervisionEnabled ||
             latest.isQuietAt(_now()) ||
@@ -197,6 +223,10 @@ class AssistantSupervision extends ChangeNotifier
           !_assistant.isBusy) {
         final decision = await _assess(run.title, sample, seconds, token);
         if (!await valid()) return;
+        if (requireModel &&
+            (decision == null || !preferences.value.supervisionModelEnabled)) {
+          return;
+        }
         // 模型请求期间撤销智能监督授权：丢弃模型结果，回到本地规则。
         if (preferences.value.supervisionModelEnabled) {
           if (decision?.decision == 'silence' ||
@@ -214,6 +244,8 @@ class AssistantSupervision extends ChangeNotifier
           }
           question = decision?.question ?? question;
         }
+      } else if (requireModel) {
+        return;
       }
 
       final id = 'supervision:$segment';

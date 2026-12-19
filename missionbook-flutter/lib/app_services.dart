@@ -89,10 +89,30 @@ class _AppServices {
             inbox: proactiveInboxStore,
             now: DateTime.now,
           );
+    final planningLibrary = createPlanningLibrary();
+    final planningDevelopment = planningLibrary == null
+        ? null
+        : PlanningDevelopment(
+            library: planningLibrary,
+            client: () => _development.client,
+            hostIdentity: () {
+              final uri = Uri.tryParse(_development.webLaunchUrl ?? '');
+              if (uri == null) return '';
+              if (uri.host == '127.0.0.1' || uri.host == 'localhost') {
+                return 'local-dsh';
+              }
+              return uri.authority;
+            },
+            load: (id) => deviceState.load('planning:$id'),
+            save: (id, state) => deviceState.save('planning:$id', state),
+          );
     _assistant = AssistantController(
+      library: planningLibrary,
+      planningDelegate: planningDevelopment?.run,
       records: _records,
       memory: _memory,
       analysis: analysisStore,
+      onAnalysisResumed: () => _analysis.resumeBlocked(),
       unifiedReader: unifiedReader,
       web: _web,
       usage: _usage,
@@ -134,21 +154,33 @@ class _AppServices {
       model: _assistant.analyze,
       mainBusy: () => _assistant.isRunning,
       missionChanges: _missionService.changes,
+      goalChanges: _goalService.changes,
       onPublished: (work) =>
           unawaited(_proactiveOrchestrator.onAnalysisPublished(work)),
     );
+    var assistantWasRunning = _assistant.isRunning;
+    _assistant.addListener(() {
+      final running = _assistant.isRunning;
+      if (assistantWasRunning && !running) {
+        _analysis.wake();
+      }
+      assistantWasRunning = running;
+      if (_assistant.initialized) {
+        _development.updateModelConfig(_assistant.providerCatalog);
+      }
+    });
     // 统一待处理请求：五个来源适配器共享同一控制器实例；持久化只存头部快照，
     // 启动时先恢复，实时来源出现同 id/version 时以实时请求为准。
     _pendingRequests =
         PendingRequestService(
-          store: DriftPendingRequestStore(_database),
-          openQuestionSession: (id) async {
-            await _assistant.initialize();
-            if (!_assistant.isBusy && !_assistant.needsOutcomeResolution) {
-              await _assistant.openConversation(id);
-            }
-          },
-        )
+            store: DriftPendingRequestStore(_database),
+            openQuestionSession: (id) async {
+              await _assistant.initialize();
+              if (!_assistant.isBusy && !_assistant.needsOutcomeResolution) {
+                await _assistant.openConversation(id);
+              }
+            },
+          )
           ..attach(AssistantQuestionPendingAdapter(_assistant))
           ..attach(AssistantOperationPendingAdapter(_assistant))
           ..attach(ProactivePendingAdapter(_assistant))
@@ -156,7 +188,8 @@ class _AppServices {
           ..attach(DevelopmentQuestionPendingAdapter(_development));
     if (proactivePreferences != null && _usage.supported) {
       _supervision = AssistantSupervision(
-        _assistant, _missionService,
+        _assistant,
+        _missionService,
         preferences: proactivePreferences,
         executionStart: deviceState.executionStart,
         loadState: () => deviceState.load('supervision'),
@@ -181,6 +214,10 @@ class _AppServices {
         goals: _goalService,
         unifiedReader: unifiedReader,
         model: _assistant.analyze,
+        loadPersona: () async {
+          await _assistant.initialize();
+          return _assistant.persona;
+        },
         planningProfile: (goalId, topic) =>
             planningProfile.build(goalId: goalId, topic: topic),
       ),
@@ -202,8 +239,10 @@ class _AppServices {
         appVoice: _assistantVoice,
         supervision: _supervision,
         onDeliveryChanged: () => _requestDelivery.refresh(),
-        onNotificationAction: (payload, text) => _requestDelivery.handleResponse(payload, text: text),
-        onOverlayDismissed: (id, version) => _requestDelivery.overlayDismissed(id, version),
+        onNotificationAction: (payload, text) =>
+            _requestDelivery.handleResponse(payload, text: text),
+        onOverlayDismissed: (id, version) =>
+            _requestDelivery.overlayDismissed(id, version),
         pendingRequests: _pendingRequests,
         onOpenPendingRequest: requestPendingRequestOpen,
       )..install();
@@ -213,8 +252,10 @@ class _AppServices {
         desktopVoice: _assistantVoice,
         supervision: _supervision,
         onDeliveryChanged: () => _requestDelivery.refresh(),
-        onNotificationAction: (payload, text) => _requestDelivery.handleResponse(payload, text: text),
-        onOverlayDismissed: (id, version) => _requestDelivery.overlayDismissed(id, version),
+        onNotificationAction: (payload, text) =>
+            _requestDelivery.handleResponse(payload, text: text),
+        onOverlayDismissed: (id, version) =>
+            _requestDelivery.overlayDismissed(id, version),
         pendingRequests: _pendingRequests,
         onOpenPendingRequest: requestPendingRequestOpen,
       )..install();
@@ -270,6 +311,9 @@ class _AppServices {
     try {
       await _pendingRequests.start();
       await _assistant.initialize();
+      if (_assistant.initialized) {
+        _development.updateModelConfig(_assistant.providerCatalog);
+      }
       await _pendingRequests.refresh();
       if (_deliveryClose == null) await _requestDelivery.start();
     } on Object catch (error) {
@@ -327,7 +371,9 @@ class _AppServices {
   String _assistantContextKey = '';
 
   bool _conversationMatches(PendingRequestSummary summary) =>
-      _assistantChatVisible && _appForeground && _assistant.matchesConversation(summary);
+      _assistantChatVisible &&
+      _appForeground &&
+      _assistant.matchesConversation(summary);
 
   void _syncAssistantContext() {
     if (_deliveryClose != null) return;
@@ -396,6 +442,7 @@ class _AppServices {
     _assistantInputBlocked = blocked;
     if (!blocked && _deliveryClose == null) _requestDelivery.refresh();
   }
+
   TodayWidgetBridge? _todayWidget;
   Future<void> Function()? closeFrontend;
   Future<void>? _closing;

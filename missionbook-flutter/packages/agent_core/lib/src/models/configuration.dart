@@ -1,5 +1,5 @@
 /// 可选择的服务端协议；供应商名称与协议分开配置。
-enum ModelProtocol { messages, chatCompletions }
+enum ModelProtocol { messages, chatCompletions, responses }
 
 /// 思考档位词表，按强度递增；`off` 表示不思考。
 ///

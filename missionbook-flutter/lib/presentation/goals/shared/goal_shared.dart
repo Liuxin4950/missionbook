@@ -14,6 +14,7 @@ String goalStatusLabel(GoalStatus status) => switch (status) {
   GoalStatus.paused => '暂时搁置',
   GoalStatus.achieved => '已经达到',
   GoalStatus.dropped => '已放弃',
+  GoalStatus.archived => '已归档',
 };
 
 typedef _Coverage = Map<String, ({int total, int completed})>;

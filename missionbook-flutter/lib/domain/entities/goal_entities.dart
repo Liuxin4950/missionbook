@@ -2,10 +2,66 @@ import 'dart:convert';
 
 /// 用户显式切换的目标状态；任务完成数量不会自动改变它。
 /// 目标状态与任务执行独立，切换状态不停止已有任务。
-enum GoalStatus { active, paused, achieved, dropped }
+enum GoalStatus { active, paused, achieved, dropped, archived }
+
+enum GoalMaintenanceAction { archive, restore, detach, deleteFuture, purge }
+
+GoalMaintenanceAction? goalMaintenanceAction(Object? name) => name == 'delete'
+    ? GoalMaintenanceAction.detach
+    : GoalMaintenanceAction.values
+          .where((action) => action.name == name)
+          .firstOrNull;
+
+String goalMaintenanceLabel(GoalMaintenanceAction action) => switch (action) {
+  GoalMaintenanceAction.archive => '归档',
+  GoalMaintenanceAction.restore => '恢复归档',
+  GoalMaintenanceAction.detach => '删除目标并解除关联',
+  GoalMaintenanceAction.deleteFuture => '删除目标及未来任务',
+  GoalMaintenanceAction.purge => '彻底清除',
+};
+
+String goalMaintenanceDescription(GoalMaintenanceProposal proposal) {
+  final counts = proposal.counts;
+  final action = proposal.action;
+  final running = counts['running'] ?? 0;
+  final paused = counts['paused'] ?? 0;
+  final overdue = counts['overdue'] ?? 0;
+  final todayOther = counts['todayOther'] ?? counts['notStartedOther'] ?? 0;
+  final future = counts['future'] ?? 0;
+  final disposition = switch (action) {
+    GoalMaintenanceAction.archive =>
+      '保留全部大纲、任务、执行历史和材料，可随时恢复。',
+    GoalMaintenanceAction.restore =>
+      '恢复为归档前的目标状态，全部任务和历史保持不变。',
+    GoalMaintenanceAction.detach =>
+      '删除目标和大纲，保留全部任务及历史（含执行中 $running、暂停 $paused、逾期未开始 $overdue、其他未开始 $todayOther、未来未开始 $future），仅解除目标与节点归属。',
+    GoalMaintenanceAction.deleteFuture =>
+      '删除目标、大纲和未来未开始任务（$future 个）；保留执行中 $running、暂停 $paused、逾期未开始 $overdue、其他未开始 $todayOther 以及全部执行历史和材料，并解除其关联。',
+    GoalMaintenanceAction.purge =>
+      '永久删除目标、大纲及该目标专属任务、执行历史、记录与摘要（含执行中 $running、暂停 $paused、逾期未开始 $overdue、其他未开始 $todayOther、未来未开始 $future）；受其他目标引用的共用材料会被保护。',
+  };
+  return '${goalMaintenanceLabel(action)}「${proposal.goal.title}」\n'
+      '大纲 ${counts['nodes'] ?? 0} 节点，预计删除 ${counts['tasksDeleted'] ?? 0} 个任务、保留 ${counts['tasksKept'] ?? 0} 个任务；'
+      '删除 ${counts['recordsDeleted'] ?? 0} 条记录、保留 ${counts['recordsKept'] ?? 0} 条记录。\n'
+      '$disposition';
+}
+
+final class GoalMaintenanceProposal {
+  const GoalMaintenanceProposal({
+    required this.goal,
+    required this.action,
+    required this.fingerprint,
+    required this.counts,
+  });
+
+  final Goal goal;
+  final GoalMaintenanceAction action;
+  final String fingerprint;
+  final Map<String, int> counts;
+}
 
 /// 当前目标含暂停和已达成。全部列表将已放弃目标排在末尾。
-enum GoalFilter { current, dropped, all }
+enum GoalFilter { current, dropped, archived, all }
 
 /// 目标、节点和整份大纲三种可独立提交和核对的创建请求。
 sealed class GoalCreation {}
@@ -205,13 +261,28 @@ class GoalOutlineImport {
 
 /// 一次固定的导入请求，失败重试使用同样的编号、父子关系与顺序。
 class GoalOutlineCreation implements GoalCreation {
-  const GoalOutlineCreation({required this.goal, required this.nodes});
+  const GoalOutlineCreation({
+    required this.goal,
+    required this.nodes,
+    this.outlineKeysByNodeId = const {},
+    this.existingGoal = false,
+  });
   final Goal goal;
   final List<GoalNode> nodes;
+  final Map<String, ({String key, String? parentKey})> outlineKeysByNodeId;
+  final bool existingGoal;
 
   bool matchesNodes(List<GoalNode> savedNodes, DateTime createdAt) {
-    if (nodes.length != savedNodes.length) return false;
     final byId = {for (final node in savedNodes) node.id: node};
+    if (existingGoal) {
+      return nodes.every((node) {
+        final saved = byId[node.id];
+        return saved != null &&
+            saved.matchesRequest(node) &&
+            saved.archivedAt == null;
+      });
+    }
+    if (nodes.length != savedNodes.length) return false;
     return nodes.every((node) {
       final saved = byId[node.id];
       return saved != null &&

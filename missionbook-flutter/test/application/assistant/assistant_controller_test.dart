@@ -182,6 +182,50 @@ void main() {
     return result;
   }
 
+  test('新调用编号不会重复写入，重开续跑保留已提交结果，新消息可再执行', () async {
+    settings.permissionMode = AssistantPermissionMode.full;
+    const input = {
+      'method': 'post',
+      'title': '防循环测试任务',
+      'scheduledDate': '2026-10-29',
+      'plannedMinutes': 30,
+    };
+    final assistant = makeController(
+      ScriptedModel([
+        (_) => toolResponse('first-write', 'mission', input),
+        (_) => toolResponse('duplicate-write', 'mission', input),
+      ]),
+    );
+    await assistant.initialize();
+    final first = await assistant.send('创建一次任务');
+    expect(first?.failure?.code, ToolProgressPolicy.pauseCode);
+    expect(assistant.canContinueInterrupted, isTrue);
+    expect(await missions.reader.findAllDetails(), hasLength(1));
+    final sessionId = assistant.currentSessionId!;
+    await assistant.close();
+
+    final reopened = makeController(
+      ScriptedModel([
+        (_) => toolResponse('duplicate-after-reopen', 'mission', input),
+        (_) => textResponse('已保留第一次写入'),
+        (_) => toolResponse('new-turn-write', 'mission', input),
+        (_) => textResponse('按新指令再次创建'),
+      ]),
+    );
+    await reopened.initialize();
+    await reopened.openConversation(sessionId);
+    expect(reopened.errorMessage, ToolProgressPolicy.pauseMessage);
+    await reopened.continueInterrupted();
+    expect(reopened.errorMessage, ToolProgressPolicy.pauseMessage);
+    expect(await missions.reader.findAllDetails(), hasLength(1));
+    await reopened.continueInterrupted();
+    expect(reopened.errorMessage, isNull);
+
+    final second = await reopened.send('再创建一个同名任务');
+    expect(second?.answer, '按新指令再次创建');
+    expect(await missions.reader.findAllDetails(), hasLength(2));
+  });
+
   Future<void> createMission(String title) => createMissionForTest(
     missions,
     title: title,
@@ -202,17 +246,17 @@ void main() {
   test('规划 loop 发现技能后按需读取，正文只进入对应工具结果', () async {
     final model = ScriptedModel([
       (request) {
-        expect(
-          request.tools.map((t) => t.name),
-          containsAll(['listSkills', 'loadSkill']),
-        );
+        expect(request.tools.map((t) => t.name), contains('skill'));
         expect(request.systemPrompt, isNot(contains('SKIP 或 UPDATE')));
-        return toolResponse('skills-1', 'listSkills', {});
+        return toolResponse('skills-1', 'skill', {'method': 'get'});
       },
       (request) {
         expect(request.messages.last.text, contains('planning'));
         expect(request.messages.last.text, isNot(contains('SKIP 或 UPDATE')));
-        return toolResponse('skills-2', 'loadSkill', {'name': 'planning'});
+        return toolResponse('skills-2', 'skill', {
+          'method': 'get',
+          'name': 'planning',
+        });
       },
       (request) {
         expect(request.messages.last.text, contains('SKIP 或 UPDATE'));
@@ -875,7 +919,9 @@ void main() {
   test('真实日期查询经工具返回，快捷查询不依赖模型', () async {
     await createMission('阅读第一章');
     final model = ScriptedModel([
-      (_) => toolResponse('call-query', 'getSchedule', const {
+      (_) => toolResponse('call-query', 'mission', const {
+        'method': 'get',
+        'scope': 'schedule',
         'date': '2026-10-29',
       }),
       (_) => textResponse('今天有阅读第一章。'),
@@ -902,7 +948,8 @@ void main() {
   test('工具准备阶段的业务拒绝保留分类编号，不冒充权限不足', () async {
     final assistant = makeController(
       ScriptedModel([
-        (_) => toolResponse('missing-goal', 'updateGoal', const {
+        (_) => toolResponse('missing-goal', 'goal', const {
+          'method': 'update',
           'goalId': 'gone',
           'title': '新名称',
         }),
@@ -922,10 +969,17 @@ void main() {
     settings.permissionMode = AssistantPermissionMode.standard;
     final assistant = makeController(
       ScriptedModel([
-        (_) => toolResponse('strict-read', 'getSchedule', {}),
+        (_) => toolResponse('strict-read', 'mission', {
+          'method': 'get',
+          'scope': 'schedule',
+        }),
         (_) => textResponse('查询结束'),
-        (_) => toolResponse('relaxed-read', 'getSchedule', {}),
-        (_) => toolResponse('relaxed-write', 'createMission', {
+        (_) => toolResponse('relaxed-read', 'mission', {
+          'method': 'get',
+          'scope': 'schedule',
+        }),
+        (_) => toolResponse('relaxed-write', 'mission', {
+          'method': 'post',
           'title': '应取消',
           'scheduledDate': '2026-10-30',
           'plannedMinutes': 20,
@@ -997,7 +1051,8 @@ void main() {
 
   test('创建提案可编辑并确认，固定请求只产生一个任务', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('call-create', 'createMission', const {
+      (_) => toolResponse('call-create', 'mission', const {
+        'method': 'post',
         'title': '原始标题',
         'scheduledDate': '2026-10-30',
         'plannedMinutes': 25,
@@ -1016,6 +1071,7 @@ void main() {
 
     expect(
       assistant.updateProposal(operation.callId, const {
+        'method': 'post',
         'title': '确认后的标题',
         'scheduledDate': '2026-10-30',
         'plannedMinutes': 25,
@@ -1041,7 +1097,8 @@ void main() {
 
   test('取消提案没有业务写入', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('call-create', 'createMission', const {
+      (_) => toolResponse('call-create', 'mission', const {
+        'method': 'post',
         'title': '不保存',
         'scheduledDate': '2026-10-30',
         'plannedMinutes': 25,
@@ -1065,7 +1122,8 @@ void main() {
   test('完整权限直接执行已提供写入工具', () async {
     settings.permissionMode = AssistantPermissionMode.full;
     final model = ScriptedModel([
-      (_) => toolResponse('call-create', 'createMission', const {
+      (_) => toolResponse('call-create', 'mission', const {
+        'method': 'post',
         'title': '自动创建',
         'scheduledDate': '2026-10-30',
         'plannedMinutes': 25,
@@ -1091,7 +1149,9 @@ void main() {
     await createMission('旧任务');
     final original = (await missions.reader.findAllDetails()).single;
     final model = ScriptedModel([
-      (_) => toolResponse('call-edit', 'rescheduleMission', {
+      (_) => toolResponse('call-edit', 'mission', {
+        'method': 'update',
+        'scope': 'schedule',
         'missionId': original.mission.id,
         'scheduledDate': '2026-11-01',
       }),
@@ -1124,7 +1184,8 @@ void main() {
 
   test('停止待确认提案不会创建任务', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('call-create', 'createMission', const {
+      (_) => toolResponse('call-create', 'mission', const {
+        'method': 'post',
         'title': '停止前不保存',
         'scheduledDate': '2026-10-30',
         'plannedMinutes': 25,
@@ -1141,7 +1202,9 @@ void main() {
 
   test('会话关闭后由 Drift 记录恢复', () async {
     final firstModel = ScriptedModel([
-      (_) => toolResponse('call-query', 'getSchedule', const {
+      (_) => toolResponse('call-query', 'mission', const {
+        'method': 'get',
+        'scope': 'schedule',
         'date': '2026-10-29',
       }),
       (_) => textResponse('查询完成'),
@@ -1163,7 +1226,8 @@ void main() {
     settings.permissionMode = AssistantPermissionMode.full;
     final assistant = makeController(
       ScriptedModel([
-        (_) => toolResponse('invalid-date', 'createMission', {
+        (_) => toolResponse('invalid-date', 'mission', {
+          'method': 'post',
           'title': '非法任务',
           'scheduledDate': '2026-02-30',
           'plannedMinutes': 20,
@@ -1198,7 +1262,9 @@ void main() {
     final mission = (await missions.reader.findAllDetails()).single;
     final assistant = makeController(
       ScriptedModel([
-        (_) => toolResponse('ny-reschedule', 'rescheduleMission', {
+        (_) => toolResponse('ny-reschedule', 'mission', {
+          'method': 'update',
+          'scope': 'schedule',
           'missionId': mission.mission.id,
           'scheduledDate': '2026-10-30',
           'fixedStartLocal': '15:00',
@@ -1224,7 +1290,9 @@ void main() {
     await goals.createNode(node);
     final assistant = makeController(
       ScriptedModel([
-        (_) => toolResponse('rename-node', 'updateGoalNode', {
+        (_) => toolResponse('rename-node', 'goal', {
+          'method': 'update',
+          'scope': 'node',
           'nodeId': node.id,
           'title': '响应式布局',
         }),
@@ -1302,14 +1370,16 @@ void main() {
     final original = (await missions.reader.findAllDetails()).single;
     final assistant = makeController(
       ScriptedModel([
-        (_) => toolResponse('edit-mission', 'updateMission', {
+        (_) => toolResponse('edit-mission', 'mission', {
+          'method': 'update',
           'missionId': original.mission.id,
           'title': '新标题',
           'steps': ['先阅读', '再验证'],
           'notes': '新备注',
         }),
         (_) => textResponse('已修改。'),
-        (_) => toolResponse('cancel-mission', 'cancelMission', {
+        (_) => toolResponse('cancel-mission', 'mission', {
+          'method': 'delete',
           'missionId': original.mission.id,
         }),
         (_) => textResponse('已取消。'),
@@ -1542,7 +1612,10 @@ void main() {
     settings.permissionMode = AssistantPermissionMode.full;
     final assistant = makeController(
       ScriptedModel([
-        (_) => toolResponse('goal-call', 'createGoal', {'title': '副作用目标'}),
+        (_) => toolResponse('goal-call', 'goal', {
+          'method': 'post',
+          'title': '副作用目标',
+        }),
         (_) => textResponse('已创建'),
       ]),
     );

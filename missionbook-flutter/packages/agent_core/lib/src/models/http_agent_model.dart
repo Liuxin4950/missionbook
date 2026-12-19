@@ -74,9 +74,11 @@ class HttpAgentModel implements StreamingAgentModel {
       }
       // 拆出流式事件，再按所选协议还原文字、工具调用和完整响应。
       final frames = readServerSentEvents(bytes);
-      final decoded = profile.protocol == ModelProtocol.messages
-          ? decodeMessagesStream(profile, frames)
-          : decodeChatStream(profile, frames);
+      final decoded = switch (profile.protocol) {
+        ModelProtocol.messages => decodeMessagesStream(profile, frames),
+        ModelProtocol.responses => decodeResponsesStream(profile, frames),
+        ModelProtocol.chatCompletions => decodeChatStream(profile, frames),
+      };
       // await for 让协议错误进入下面的 catch；yield* 会直接把流错误转发给订阅者。
       await for (final event in decoded) {
         yield event;
@@ -289,8 +291,11 @@ bool _usesFileImages(Map<String, Object?> body) {
   final messages = body['messages'];
   if (messages is! List<Object?>) return false;
   for (final message in messages) {
-    if (message is! Map<String, Object?> ||
-        message['content'] is! List<Object?>) {
+    if (message is! Map<String, Object?>) continue;
+    if (message['type'] == 'input_image' && message['file_id'] is String) {
+      return true;
+    }
+    if (message['content'] is! List<Object?>) {
       continue;
     }
     for (final block in message['content'] as List<Object?>) {

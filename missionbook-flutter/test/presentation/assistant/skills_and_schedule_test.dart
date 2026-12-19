@@ -33,7 +33,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.widget<MarkdownBody>(find.byType(MarkdownBody)).data,
-      contains('planMissions'),
+      contains('mission(method="post", scope="plan")'),
     );
     expect(tester.takeException(), isNull);
   });

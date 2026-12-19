@@ -110,6 +110,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        registerPlanningOcr(flutterEngine.dartExecutor.binaryMessenger)
         super.configureFlutterEngine(flutterEngine)
         PlannedAlarm.attach(flutterEngine, applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mission_book/development_runtime")
@@ -387,6 +388,13 @@ class MainActivity : FlutterActivity() {
                         "requestUsageAccess" -> {
                             startActivity(Intent(this, AssistantUsageAccessActivity::class.java))
                             result.success(null)
+                        }
+                        "availableDiskSpace" -> {
+                            val rawPath = call.argument<String>("path")
+                            val target = if (rawPath.isNullOrBlank()) filesDir else File(rawPath)
+                            val probe = generateSequence(target) { it.parentFile }.firstOrNull { it.exists() } ?: filesDir
+                            val bytes = android.os.StatFs(probe.absolutePath).availableBytes
+                            result.success(bytes)
                         }
                         "saveBackup" -> {
                             check(pendingBackupResult == null) { "已有备份保存窗口" }
@@ -685,6 +693,28 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handleFileSelectorCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "releaseSelectedFile") {
+            val rawPath = call.arguments as? String
+            fileCopyExecutor.execute {
+                try {
+                    if (!rawPath.isNullOrBlank()) {
+                        val root = fileSelectorCacheRoot().canonicalFile
+                        val target = File(rawPath).canonicalFile
+                        if (target.path.startsWith(root.path + File.separator)) {
+                            val parent = target.parentFile
+                            target.delete()
+                            if (parent != null && parent != root && parent.list().isNullOrEmpty()) {
+                                parent.delete()
+                            }
+                        }
+                    }
+                    runOnUiThread { result.success(null) }
+                } catch (_: Exception) {
+                    runOnUiThread { result.success(null) }
+                }
+            }
+            return
+        }
         if (call.method != "openFile") {
             result.notImplemented()
             return
@@ -696,6 +726,7 @@ class MainActivity : FlutterActivity() {
 
         val mimeTypes = extractMimeTypes(call)
         pendingFileLimit = when {
+            mimeTypes.contains("application/pdf") -> MAX_BACKUP_BYTES
             mimeTypes.contains("application/zip") -> MAX_BACKUP_BYTES
             mimeTypes.contains("application/json") -> MAX_GOAL_JSON_BYTES
             else -> MAX_ATTACHMENT_BYTES
@@ -835,6 +866,7 @@ class MainActivity : FlutterActivity() {
                 check(uris.size <= 12) { "一次最多选择 12 个文件" }
                 val selectedPaths = mutableListOf<String>()
                 try {
+                    fileSelectorCacheRoot().deleteRecursively()
                     for (uri in uris) selectedPaths.add(copySelectionToCache(uri, pendingFileLimit).absolutePath)
                 } catch (error: Exception) {
                     selectedPaths.forEach { File(it).delete() }
@@ -863,7 +895,6 @@ class MainActivity : FlutterActivity() {
             .take(180)
             .ifBlank { "attachment" }
         val root = fileSelectorCacheRoot()
-        root.deleteRecursively()
         val targetDirectory = File(root, UUID.randomUUID().toString())
         check(targetDirectory.mkdirs() || targetDirectory.isDirectory) {
             "无法创建文件选择缓存目录。"
@@ -881,7 +912,7 @@ class MainActivity : FlutterActivity() {
                         totalBytes += count
                         check(totalBytes <= maxBytes) {
                             when (maxBytes) {
-                                MAX_BACKUP_BYTES -> "备份不能超过 256 MiB。"
+                                MAX_BACKUP_BYTES -> "选中的文件不能超过 4 GiB。"
                                 MAX_GOAL_JSON_BYTES -> "目标 JSON 不能超过 32 MiB。"
                                 else -> "每个附件不能超过 20 MiB。"
                             }
@@ -975,7 +1006,7 @@ class MainActivity : FlutterActivity() {
             }
 
         const val MAX_ATTACHMENT_BYTES = 20L * 1024L * 1024L
-        const val MAX_BACKUP_BYTES = 256L * 1024L * 1024L
+        const val MAX_BACKUP_BYTES = 4L * 1024L * 1024L * 1024L
         const val MAX_GOAL_JSON_BYTES = 32L * 1024L * 1024L
         const val FILE_SELECTOR_CHANNEL = "plugins.flutter.io/file_selector"
         const val OPEN_FILE_REQUEST_CODE = 43021

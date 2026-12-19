@@ -427,11 +427,11 @@ void main() {
       userStatement: () => '我早上学习更专注，但还不确定',
     );
     final save = tools.firstWhere(
-      (tool) => tool.definition.name == 'saveMemory',
+      (tool) => tool.definition.name == 'memory',
     );
     Future<ToolOutput> call(Map<String, Object?> input, String callId) async =>
         save.execute(
-          input,
+          {'method': 'post', ...input},
           ToolContext(
             callId: callId,
             sessionId: 'session',
