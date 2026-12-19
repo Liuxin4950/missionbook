@@ -50,6 +50,7 @@ venv/
 /build/
 /coverage/
 .flutter-plugins
+.flutter_tool_state
 .gradle/
 .kotlin/
 .externalNativeBuild/
