@@ -130,6 +130,8 @@ class _AppServices {
       speechModels: createSpeechModelStore(),
       todayWidgetAppearance: const PlatformTodayWidgetAppearanceStore(),
       usageWidgetAppearance: const PlatformUsageWidgetAppearanceStore(),
+      desktopInput: DesktopInputChannel(),
+      fileSources: createPlatformFileSourcePort(),
     );
     // 开发模式只有一个状态所有者：这里创建，经 AssistantScope 注入聊天页
     // 与设置页，应用工作区关闭时释放一次。页面不得自行创建第二个控制器。

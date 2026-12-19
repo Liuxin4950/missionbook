@@ -4,14 +4,15 @@ import 'dart:typed_data';
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
 
+import '../../../application/platform/platform_ports.dart';
 import '../../../application/assistant/planning_library.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
-import '../../../data/platform/desktop_input_channel.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_top_bar.dart';
+import '../../widgets/desktop_drop_overlay.dart';
 
 enum _LibraryCategory {
   all('全部'),
@@ -390,7 +391,8 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                 icon: const Icon(Icons.note_add_outlined),
                 label: const Text('新建笔记'),
               ),
-              if (DesktopInputChannel.instance.supported)
+              if (PlatformPortsScope.maybeOf(context)?.desktopInput.supported ??
+                  false)
                 Text(
                   '支持拖入任意格式文件批量存入',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(

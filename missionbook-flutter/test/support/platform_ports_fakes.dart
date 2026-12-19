@@ -1,6 +1,8 @@
 import 'package:mission_book/application/platform/platform_ports.dart';
 import 'package:mission_book/data/assistant/assistant_attachment_picker.dart';
 import 'package:mission_book/data/backup/backup_file_picker.dart';
+import 'package:mission_book/data/platform/desktop_input_channel.dart';
+import 'package:mission_book/data/platform/file_picker.dart';
 import 'package:mission_book/data/settings/today_widget_appearance.dart';
 import 'package:mission_book/data/settings/usage_widget_appearance.dart';
 import 'package:mission_book/data/speech/speech_model_store.dart';
@@ -13,4 +15,6 @@ PlatformPorts buildTestPlatformPorts() => PlatformPorts(
   speechModels: createSpeechModelStore(),
   todayWidgetAppearance: const PlatformTodayWidgetAppearanceStore(),
   usageWidgetAppearance: const PlatformUsageWidgetAppearanceStore(),
+  desktopInput: DesktopInputChannel(),
+  fileSources: createPlatformFileSourcePort(),
 );

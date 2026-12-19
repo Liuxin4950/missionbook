@@ -400,7 +400,7 @@ class _OptionRow extends StatelessWidget {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: highlighted ? colors.primary : colors.surfaceMuted,
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(AppMetrics.radiusXs),
               ),
               child: Text(
                 '$shortcutNumber',

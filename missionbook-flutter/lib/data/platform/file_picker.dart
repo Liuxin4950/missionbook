@@ -7,6 +7,19 @@ import 'file_picker_native.dart'
 
 export '../../application/platform/file_source.dart';
 
+class PlatformFileSourceAccess implements PlatformFileSourcePort {
+  const PlatformFileSourceAccess();
+
+  @override
+  Future<PickedFileSource?> openPath(String path) => openPlatformFilePath(path);
+
+  @override
+  Future<void> release(PickedFileSource source) => releasePlatformFile(source);
+}
+
+PlatformFileSourcePort createPlatformFileSourcePort() =>
+    const PlatformFileSourceAccess();
+
 Future<void> releasePlatformFile(PickedFileSource source) =>
     impl.releasePlatformFile(source);
 

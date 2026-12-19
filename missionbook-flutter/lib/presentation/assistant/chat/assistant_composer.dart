@@ -448,7 +448,8 @@ extension _AssistantComposer on _AssistantPageState {
         return false;
       },
       onRecallPrevious: () => _recallLastUserMessage(controller),
-      onSmartPaste: DesktopInputChannel.instance.supported
+      onSmartPaste:
+          PlatformPortsScope.maybeOf(context)?.desktopInput.supported == true
           ? ({required pasteAsText}) =>
                 unawaited(_handlePlanningSmartPaste(pasteAsText: pasteAsText))
           : null,
@@ -475,7 +476,9 @@ extension _AssistantComposer on _AssistantPageState {
   }
 
   Future<void> _handlePlanningSmartPaste({required bool pasteAsText}) async {
-    final clip = await DesktopInputChannel.instance.readClipboard();
+    final input = PlatformPortsScope.maybeOf(context)?.desktopInput;
+    if (input == null) return;
+    final clip = await input.readClipboard();
     if (!mounted) return;
     switch (clip) {
       case DesktopClipboardFiles(:final paths):
@@ -626,7 +629,8 @@ extension _AssistantComposer on _AssistantPageState {
       return;
     }
     final targetKey = controller.draftKey;
-    final picker = PlatformPortsScope.of(context).attachments;
+    final ports = PlatformPortsScope.of(context);
+    final picker = ports.attachments;
     _refresh(() => _picking = true);
     try {
       final sources = await picker.pickAnyFiles(maxCount: remaining);
@@ -638,7 +642,7 @@ extension _AssistantComposer on _AssistantPageState {
         remainingSlots: remaining,
         existingTotalBytes: _existingAttachmentsBytes,
         onOversizedImage: _compressImage,
-        releaseSource: releasePlatformFile,
+        releaseSource: ports.fileSources.release,
       );
       _applyPlanningIngestionResult(result, targetKey: targetKey);
     } catch (error) {
@@ -662,6 +666,7 @@ extension _AssistantComposer on _AssistantPageState {
       _showNotice('一次最多添加 ${AssistantAttachment.maxCount} 个附件');
       return;
     }
+    final fileSources = PlatformPortsScope.of(context).fileSources;
     _refresh(() => _picking = true);
     try {
       final result = await AssistantFileIngestion.ingestPathsForPlanning(
@@ -671,9 +676,9 @@ extension _AssistantComposer on _AssistantPageState {
         remainingSlots: remaining,
         existingTotalBytes: _existingAttachmentsBytes,
         extractTextOnly: pasteTextIntoInput,
-        openPath: openPlatformFilePath,
+        openPath: fileSources.openPath,
         onOversizedImage: _compressImage,
-        releaseSource: releasePlatformFile,
+        releaseSource: fileSources.release,
       );
       _applyPlanningIngestionResult(result, targetKey: targetKey);
     } catch (error) {

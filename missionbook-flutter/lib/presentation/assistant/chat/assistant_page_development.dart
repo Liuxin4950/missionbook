@@ -135,7 +135,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
             onExportLog: _development.canExportSessionLog
                 ? _exportDevelopmentLog
                 : null,
-            onSmartPaste: DesktopInputChannel.instance.supported
+            onSmartPaste:
+                PlatformPortsScope.maybeOf(context)?.desktopInput.supported ==
+                    true
                 ? ({required pasteAsText}) => unawaited(
                     _handleDevelopmentSmartPaste(pasteAsText: pasteAsText),
                   )
@@ -152,7 +154,8 @@ extension _AssistantPageDevelopment on _AssistantPageState {
   Future<void> _handleDevelopmentSmartPaste({
     required bool pasteAsText,
   }) async {
-    final clip = await DesktopInputChannel.instance.readClipboard();
+    final input = PlatformPortsScope.maybeOf(context)?.desktopInput;
+    final clip = await input?.readClipboard();
     if (!mounted) return;
     switch (clip) {
       case DesktopClipboardFiles(:final paths):
@@ -203,6 +206,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       _showNotice('一次最多添加 ${AssistantAttachment.maxCount} 个附件');
       return;
     }
+    final fileSources = PlatformPortsScope.of(context).fileSources;
     _refresh(() => _picking = true);
     try {
       final result = await AssistantFileIngestion.ingestPathsForDevelopment(
@@ -210,8 +214,8 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         library: widget.controller.library,
         remainingSlots: remaining,
         extractTextOnly: pasteTextIntoInput,
-        openPath: openPlatformFilePath,
-        releaseSource: releasePlatformFile,
+        openPath: fileSources.openPath,
+        releaseSource: fileSources.release,
       );
       if (result.extractedTexts.isNotEmpty && mounted) {
         final prefix =

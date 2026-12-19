@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 
 import 'assistant_attachment_picker.dart';
 import 'backup_file_picker.dart';
+import 'desktop_input.dart';
+import 'file_source.dart';
 import 'speech_model_store.dart';
 import 'today_widget_appearance.dart';
 import 'usage_widget_appearance.dart';
@@ -14,6 +16,8 @@ class PlatformPorts {
     required this.speechModels,
     required this.todayWidgetAppearance,
     required this.usageWidgetAppearance,
+    required this.desktopInput,
+    required this.fileSources,
   });
 
   final AssistantAttachmentPicker attachments;
@@ -21,6 +25,8 @@ class PlatformPorts {
   final SpeechModelStore speechModels;
   final TodayWidgetAppearanceStore todayWidgetAppearance;
   final UsageWidgetAppearanceStore usageWidgetAppearance;
+  final DesktopInputPort desktopInput;
+  final PlatformFileSourcePort fileSources;
 }
 
 class PlatformPortsScope extends InheritedWidget {
@@ -37,10 +43,14 @@ class PlatformPortsScope extends InheritedWidget {
   /// 清除默认端口，避免测试之间相互影响。
   static void clearFallback() => _fallback = null;
 
+  static PlatformPorts? maybeOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<PlatformPortsScope>()
+          ?.ports ??
+      _fallback;
+
   static PlatformPorts of(BuildContext context) {
-    final scope = context
-        .dependOnInheritedWidgetOfExactType<PlatformPortsScope>();
-    final ports = scope?.ports ?? _fallback;
+    final ports = maybeOf(context);
     if (ports == null) throw StateError('PlatformPorts 未装配');
     return ports;
   }
