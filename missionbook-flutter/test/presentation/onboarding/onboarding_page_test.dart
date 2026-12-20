@@ -167,6 +167,21 @@ class _FakePermissionGateway implements AndroidPermissionGateway {
       usagePaused: paused ?? snapshot.usagePaused,
     );
   }
+
+  @override
+  Future<bool> toggleAssistantOverlay() async {
+    final next = !(snapshot.overlayEnabled ?? false);
+    snapshot = AndroidPermissionSnapshot(
+      notifications: snapshot.notifications,
+      executionNotifications: snapshot.executionNotifications,
+      exactAlarms: snapshot.exactAlarms,
+      overlayEnabled: next,
+      usageEnabled: snapshot.usageEnabled,
+      usageGranted: snapshot.usageGranted,
+      usagePaused: snapshot.usagePaused,
+    );
+    return next;
+  }
 }
 
 Future<void> _capture(WidgetTester tester, String name) async {

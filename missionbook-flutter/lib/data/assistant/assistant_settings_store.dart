@@ -34,6 +34,7 @@ class SecureAssistantSettingsStore
   static const _reasoningKey = 'assistant_reasoning_efforts';
   static const _recentSummariesKey = 'assistant_recent_conversation_summaries';
   static const _planningStrategyKey = 'assistant_planning_strategy';
+  static const _planningMessageModeKey = 'assistant_planning_message_mode';
   static const _planningAuthorizationKey = 'assistant_planning_authorization';
   static const _executionPolicyKey = 'assistant_execution_policy';
   final FlutterSecureStorage _storage;
@@ -113,6 +114,9 @@ class SecureAssistantSettingsStore
       planningStrategy: _decodePlanningStrategy(
         await _storage.read(key: _planningStrategyKey),
       ),
+      planningMessageMode: _decodePlanningMessageMode(
+        await _storage.read(key: _planningMessageModeKey),
+      ),
       planningAuthorization: _decodePlanningAuthorization(
         await _storage.read(key: _planningAuthorizationKey),
       ),
@@ -139,6 +143,13 @@ class SecureAssistantSettingsStore
     }
     // 损坏或缺失的策略回到默认协作，不得意外提升为自主管理。
     return AssistantPlanningStrategy.collaborate;
+  }
+
+  PlanningMessageMode _decodePlanningMessageMode(String? raw) {
+    for (final value in PlanningMessageMode.values) {
+      if (value.name == raw) return value;
+    }
+    return PlanningMessageMode.queue;
   }
 
   AssistantPlanningAuthorization? _decodePlanningAuthorization(String? raw) {
@@ -263,7 +274,8 @@ class SecureAssistantSettingsStore
           final id = row['id'] is String && (row['id'] as String).isNotEmpty
               ? row['id'] as String
               : 'rev-${archivedAt.toUtc().millisecondsSinceEpoch}-$index';
-          final source = row['source'] is String && (row['source'] as String).isNotEmpty
+          final source =
+              row['source'] is String && (row['source'] as String).isNotEmpty
               ? row['source'] as String
               : 'user';
           revisions.add((
@@ -343,6 +355,10 @@ class SecureAssistantSettingsStore
   @override
   Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy) =>
       _storage.write(key: _planningStrategyKey, value: strategy.name);
+
+  @override
+  Future<void> savePlanningMessageMode(PlanningMessageMode mode) =>
+      _storage.write(key: _planningMessageModeKey, value: mode.name);
 
   @override
   Future<void> savePlanningAuthorization(

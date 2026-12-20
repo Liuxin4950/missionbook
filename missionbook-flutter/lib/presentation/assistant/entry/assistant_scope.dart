@@ -14,6 +14,7 @@ import '../../../application/assistant/pending_request_service.dart';
 import '../../../application/notifications/pending_request_notifications.dart';
 import '../../../application/usage/app_usage_service.dart';
 import '../../../application/assistant/assistant_speech.dart';
+import '../../../application/settings/device_capability_service.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../application/backup/backup_service.dart';
@@ -34,6 +35,7 @@ class AssistantScope extends InheritedWidget {
     required this.goals,
     this.backup,
     this.device,
+    this.deviceCapabilities,
     this.createVoiceTest,
     this.pendingRequests,
     this.requestDelivery,
@@ -51,6 +53,9 @@ class AssistantScope extends InheritedWidget {
   final GoalService goals;
   final BackupExporter? backup;
   final AppDevice? device;
+
+  /// 全局系统能力状态与待处理能力同步服务。
+  final DeviceCapabilityService? deviceCapabilities;
   final AssistantVoiceController Function()? createVoiceTest;
 
   /// 统一待处理请求服务；旧测试不装配时保持原有页面行为。
@@ -78,6 +83,7 @@ class AssistantScope extends InheritedWidget {
       voice != oldWidget.voice ||
       backup != oldWidget.backup ||
       device != oldWidget.device ||
+      deviceCapabilities != oldWidget.deviceCapabilities ||
       createVoiceTest != oldWidget.createVoiceTest ||
       pendingRequests != oldWidget.pendingRequests ||
       requestDelivery != oldWidget.requestDelivery ||

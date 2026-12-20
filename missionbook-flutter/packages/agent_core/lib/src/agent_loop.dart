@@ -76,6 +76,7 @@ final class AgentLoop {
     ToolCallBlock? Function(String)? executedCall,
     ToolOutput? Function(String)? resolvedOutcome,
     FutureOr<List<UserMessage>> Function()? takeSteering,
+    Stream<void>? steeringChanges,
     CancellationToken? cancellation,
     AgentEventSink? onEvent,
   }) async {
@@ -143,29 +144,33 @@ final class AgentLoop {
       context.add(message);
     }
 
+    int outputByteLimitFor(String toolName) {
+      final requestedMax = _tools[toolName]?.maxOutputBytes;
+      if (requestedMax == null || compactor == null) {
+        return requestedMax ?? ToolOutput.maxTextBytes;
+      }
+      final inputLimit = compactor!.inputLimitFor(
+        ModelRequest(
+          systemPrompt: _requestSystemPrompt,
+          messages: const [],
+          tools: _definitions,
+          maxOutputTokens: maxOutputTokens,
+          reasoningEffort: reasoningEffort,
+          jsonOutput: jsonOutput,
+        ),
+      );
+      final windowCap = math.max(
+        ToolOutput.maxTextBytes,
+        (inputLimit * 0.45).floor() * 2,
+      );
+      return math.min(requestedMax, windowCap);
+    }
+
     Future<ToolResultMessage> appendResult(
       ToolCallBlock call,
       ToolOutput output,
     ) async {
-      final requestedMax = _tools[call.name]?.maxOutputBytes;
-      var toolMaxBytes = requestedMax ?? ToolOutput.maxTextBytes;
-      if (requestedMax != null && compactor != null) {
-        final inputLimit = compactor!.inputLimitFor(
-          ModelRequest(
-            systemPrompt: _requestSystemPrompt,
-            messages: const [],
-            tools: _definitions,
-            maxOutputTokens: maxOutputTokens,
-            reasoningEffort: reasoningEffort,
-            jsonOutput: jsonOutput,
-          ),
-        );
-        final windowCap = math.max(
-          ToolOutput.maxTextBytes,
-          (inputLimit * 0.45).floor() * 2,
-        );
-        toolMaxBytes = math.min(requestedMax, windowCap);
-      }
+      final toolMaxBytes = outputByteLimitFor(call.name);
       output = output.bounded(
         maxBytes: toolMaxBytes,
         preservedKeys: _tools[call.name]?.preservedOutputKeys ?? const [],
@@ -186,6 +191,132 @@ final class AgentLoop {
     Future<void> settlePending(String code, String description) async {
       for (final call in List<ToolCallBlock>.of(pending)) {
         await appendResult(call, ToolOutput.failure(code, description));
+      }
+    }
+
+    Future<bool> consumeSteering() async {
+      if (takeSteering == null) return false;
+      final steered = await Future.sync(takeSteering);
+      if (steered.isEmpty) return false;
+      for (final msg in steered) {
+        await publish(UserMessageAccepted(step, msg));
+        appendMessage(msg);
+      }
+      progress?.resetRepeats();
+      return true;
+    }
+
+    Future<ModelResponse?> requestWithSteering(ModelRequest request) async {
+      final changes = steeringChanges;
+      if (changes == null) {
+        return _requests.run(request, token, step: step, onEvent: publish);
+      }
+
+      final requestToken = CancellationToken();
+      if (token.isCancelled) {
+        requestToken.cancel(deadlineExceeded: token.deadlineExceeded);
+      } else {
+        unawaited(
+          token.whenCancelled.then((_) {
+            requestToken.cancel(deadlineExceeded: token.deadlineExceeded);
+          }),
+        );
+      }
+      var steeringRequested = Completer<void>();
+      final subscription = changes.listen((_) {
+        final pending = steeringRequested;
+        if (!pending.isCompleted) pending.complete();
+      });
+      var supersededBySteering = false;
+
+      try {
+        if (await consumeSteering()) return null;
+
+        final requestFuture = _requests.run(
+          request,
+          requestToken,
+          step: step,
+          onEvent: (event) async {
+            if (supersededBySteering &&
+                event is ModelAttemptFailed &&
+                event.failure.code == 'cancelled') {
+              return;
+            }
+            await publish(event);
+          },
+        );
+        final requestOutcome = requestFuture
+            .then<
+              ({
+                ModelResponse? response,
+                Object? error,
+                StackTrace? stackTrace,
+                bool steering,
+              })
+            >(
+              (response) => (
+                response: response,
+                error: null,
+                stackTrace: null,
+                steering: false,
+              ),
+              onError: (Object error, StackTrace stackTrace) => (
+                response: null,
+                error: error,
+                stackTrace: stackTrace,
+                steering: false,
+              ),
+            );
+
+        while (true) {
+          if (await consumeSteering()) {
+            supersededBySteering = true;
+            requestToken.cancel();
+            await requestFuture.then<void>(
+              (_) {},
+              onError: (_, _) {},
+            );
+            return null;
+          }
+
+          final pendingSteering = steeringRequested;
+          final outcome = await Future.any([
+            requestOutcome,
+            pendingSteering.future.then(
+              (_) => (
+                response: null,
+                error: null,
+                stackTrace: null,
+                steering: true,
+              ),
+            ),
+          ]);
+          if (!outcome.steering) {
+            if (await consumeSteering()) return null;
+            final error = outcome.error;
+            if (error != null) {
+              Error.throwWithStackTrace(error, outcome.stackTrace!);
+            }
+            return outcome.response;
+          }
+
+          if (await consumeSteering()) {
+            supersededBySteering = true;
+            requestToken.cancel();
+            await requestFuture.then<void>(
+              (_) {},
+              onError: (_, _) {},
+            );
+            return null;
+          }
+          // The queued steering item may have been removed before it was
+          // accepted. Keep the current model request alive and wait again.
+          if (identical(pendingSteering, steeringRequested)) {
+            steeringRequested = Completer<void>();
+          }
+        }
+      } finally {
+        await subscription.cancel();
       }
     }
 
@@ -308,6 +439,7 @@ final class AgentLoop {
         for (var nextStep = 1; ; nextStep++) {
           token.throwIfCancelled();
           step = nextStep;
+          await consumeSteering();
           // 发送前检查上下文预算；需要时压缩旧内容，原始记录仍保留。
           // 预发送自动压缩失败且当前尚未超过硬上限时记录告警并继续，不中止整轮。
           try {
@@ -332,28 +464,28 @@ final class AgentLoop {
             // 把系统提示、上下文和工具说明交给请求执行器；下一站是 request_runner.dart。
             final req = buildConversationRequest();
             stepNotices.clear();
-            response = await _requests.run(
-              req,
-              token,
-              step: step,
-              onEvent: publish,
-            );
+            final requested = await requestWithSteering(req);
+            if (requested == null) continue;
+            response = requested;
           } on ModelException catch (error) {
             if (error.code != 'context_overflow' ||
                 !await compact(CompactionTrigger.overflow)) {
               rethrow;
             }
             // 只在该请求尚未执行任何新工具时压缩并恢复一次，不重放业务操作。
-            response = await _requests.run(
+            final requested = await requestWithSteering(
               buildConversationRequest(),
-              token,
-              step: step,
-              onEvent: publish,
             );
+            if (requested == null) continue;
+            response = requested;
           }
           token.throwIfCancelled();
           response = _decodeArrayArguments(response);
           _validateResponse(response, usedCallIds, messages);
+          // A response started before a new steering message is stale. Its tool
+          // calls have not executed yet, so request a fresh answer with the new
+          // message in history instead of recording the old answer first.
+          if (await consumeSteering()) continue;
           await publish(
             AssistantReceived(step, response.message, usage: response.usage),
           );
@@ -377,18 +509,6 @@ final class AgentLoop {
             await settlePending('not_executed', '模型拒绝了请求，未执行工具');
             return await finish(AgentStopReason.refused);
           }
-          Future<bool> consumeSteering() async {
-            if (takeSteering == null) return false;
-            final steered = await Future.sync(takeSteering);
-            if (steered.isEmpty) return false;
-            for (final msg in steered) {
-              await publish(UserMessageAccepted(step, msg));
-              appendMessage(msg);
-            }
-            progress?.resetRepeats();
-            return true;
-          }
-
           // 没有工具调用时先检查是否有中途引导消息；有则继续同一轮，否则正常结束。
           if (calls.isEmpty) {
             if (await consumeSteering()) continue;
@@ -412,6 +532,7 @@ final class AgentLoop {
               step,
               publish,
               elapsed,
+              maxOutputBytes: outputByteLimitFor(call.name),
               beforeExecution: progress == null
                   ? null
                   : (approved, isReadOnly, confirmedByUser) {
@@ -597,6 +718,7 @@ final class AgentLoop {
     int step,
     AgentEventSink publish,
     Stopwatch elapsed, {
+    required int maxOutputBytes,
     void Function(ToolCallBlock, bool, bool)? beforeExecution,
   }) async {
     // 按模型给出的名字查找工具，随后检查参数并请求宿主授权。
@@ -648,6 +770,7 @@ final class AgentLoop {
             callId: call.id,
             cancellation: token,
             sessionId: sessionId,
+            maxOutputBytes: maxOutputBytes,
           ),
         ),
       ).timeout(remaining);

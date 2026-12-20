@@ -48,11 +48,11 @@ const _textIndexFields = [
   'writable',
 ];
 const _eagerTextScanMaxBytes = 8 * 1024 * 1024;
-const _defaultReadMaxChars = 20000;
+const _defaultReadMaxChars = 32000;
 const _minReadMaxChars = 500;
 const _maxReadMaxChars = 120000;
-// 单次正文读取 JSON UTF-8 字节上限，留出 16 KiB 余量以适配 AgentTool 的 256 KiB 边界。
-const _maxReadResultBytes = 240 * 1024;
+// 单次正文读取 JSON UTF-8 字节上限，留出余量以适配资料库工具的 512 KiB 边界。
+const _maxReadResultBytes = 480 * 1024;
 const _maxSearchResultBytes = 32 * 1024;
 const _defaultSearchLimit = 10;
 const _maxSearchLimit = 50;
@@ -1116,6 +1116,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     int? endLine,
     int? startChar,
     int? maxChars,
+    int? maxResultBytes,
     int? limit,
     CancellationToken? token,
   }) => _lockedFor(id, () async {
@@ -1231,6 +1232,7 @@ class NativePlanningLibrary implements PlanningLibrary {
         endLine: endLine,
         startChar: startChar,
         maxChars: maxChars,
+        maxResultBytes: maxResultBytes,
         limit: limit,
         token: activeToken,
       );
@@ -1314,6 +1316,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     required int? endLine,
     required int? startChar,
     required int? maxChars,
+    required int? maxResultBytes,
     required int? limit,
     required CancellationToken token,
   }) async {
@@ -1329,6 +1332,7 @@ class NativePlanningLibrary implements PlanningLibrary {
           limit: (limit ?? _defaultSearchLimit).clamp(1, _maxSearchLimit),
           terms: terms,
           rawQuery: rawQuery,
+          maxResultBytes: maxResultBytes,
           token: token,
         );
       }
@@ -1345,6 +1349,7 @@ class NativePlanningLibrary implements PlanningLibrary {
         startLine: startLine ?? 1,
         endLine: endLine,
         maxChars: effectiveMaxChars,
+        budgetBytes: _readResultTextBudget(maxResultBytes),
         token: token,
       );
     }
@@ -1356,9 +1361,17 @@ class NativePlanningLibrary implements PlanningLibrary {
       startChar: resolvedStartChar,
       maxChars: effectiveMaxChars,
       offset: offset,
+      budgetBytes: _readResultTextBudget(maxResultBytes),
       token: token,
     );
   }
+
+  int _readResultTextBudget(int? maxResultBytes) =>
+      math.max(
+        0,
+        math.min(_maxReadResultBytes, maxResultBytes ?? _maxReadResultBytes) -
+            1024,
+      );
 
   Stream<String> _streamLines(File file) => file
       .openRead()
@@ -1372,6 +1385,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     required int startLine,
     required int? endLine,
     required int maxChars,
+    required int budgetBytes,
     required CancellationToken token,
   }) async {
     final totalLines = info['lines'] as int? ?? 0;
@@ -1409,7 +1423,6 @@ class NativePlanningLibrary implements PlanningLibrary {
     var truncatedByBudget = false;
     var midLineTruncated = false;
     var hasMore = false;
-    final budgetBytes = _maxReadResultBytes - 1024;
     await for (final rawLine in _streamLines(textFile)) {
       token.throwIfCancelled();
       lineNo++;
@@ -1490,6 +1503,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     required int startChar,
     required int maxChars,
     required int offset,
+    required int budgetBytes,
     required CancellationToken token,
   }) async {
     final totalChars = info['characters'] as int? ?? 0;
@@ -1517,7 +1531,6 @@ class NativePlanningLibrary implements PlanningLibrary {
         'message': 'startChar 超出文件总字数（共 $totalChars 字）',
       };
     }
-    final budgetBytes = _maxReadResultBytes - 1024;
     final buffer = StringBuffer();
     var lineNo = 0;
     var charCursor = 0;
@@ -1661,6 +1674,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     required int limit,
     required List<String> terms,
     required String rawQuery,
+    required int? maxResultBytes,
     required CancellationToken token,
   }) async {
     final allCandidates = <_SearchCandidate>[];
@@ -1803,7 +1817,17 @@ class NativePlanningLibrary implements PlanningLibrary {
       if (totalMatches == 0)
         'message': '未找到匹配内容，可更换关键词（多个关键词用空格分隔），或指定 startLine/maxChars 阅读',
     };
-    return _fitToolResult(response);
+    return _fitToolResult(
+      response,
+      maxBytes: math.max(
+        0,
+        math.min(
+          _maxSearchResultBytes,
+          maxResultBytes ?? _maxSearchResultBytes,
+        ) -
+            1024,
+      ),
+    );
   }
 
   ({
@@ -1872,9 +1896,12 @@ class NativePlanningLibrary implements PlanningLibrary {
   }
 
   /// 保证检索结果作为工具返回时不会被字节边界意外裁剪。
-  Map<String, Object?> _fitToolResult(Map<String, Object?> response) {
+  Map<String, Object?> _fitToolResult(
+    Map<String, Object?> response, {
+    required int maxBytes,
+  }) {
     int encodedSize() => utf8.encode(jsonEncode(response)).length;
-    if (encodedSize() <= _maxSearchResultBytes) return response;
+    if (encodedSize() <= maxBytes) return response;
     final baseOffset = response['offset'] as int? ?? 0;
     final matches = response['matches'];
     if (matches is List<Map<String, Object?>>) {
@@ -1882,20 +1909,20 @@ class NativePlanningLibrary implements PlanningLibrary {
         final excerpt = hit['excerpt'];
         if (excerpt is String && excerpt.runes.length > 80) {
           hit['excerpt'] = String.fromCharCodes(excerpt.runes.take(80));
-          if (encodedSize() <= _maxSearchResultBytes) break;
+          if (encodedSize() <= maxBytes) break;
         }
       }
-      while (matches.length > 1 && encodedSize() > _maxSearchResultBytes) {
+      while (matches.length > 1 && encodedSize() > maxBytes) {
         matches.removeLast();
       }
-      if (matches.isNotEmpty && encodedSize() > _maxSearchResultBytes) {
+      if (matches.isNotEmpty && encodedSize() > maxBytes) {
         for (final hit in matches) {
           hit['excerpt'] = String.fromCharCodes(
             (hit['excerpt'] as String? ?? '').runes.take(40),
           );
         }
       }
-      while (matches.isNotEmpty && encodedSize() > _maxSearchResultBytes) {
+      while (matches.isNotEmpty && encodedSize() > maxBytes) {
         matches.removeLast();
       }
       final total = response['totalMatches'];

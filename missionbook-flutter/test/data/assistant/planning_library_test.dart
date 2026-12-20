@@ -339,7 +339,7 @@ void main() {
         startLine: startLine,
         maxChars: 90000,
       );
-      expect(utf8.encode(jsonEncode(chunk)).length, lessThanOrEqualTo(256 * 1024));
+      expect(utf8.encode(jsonEncode(chunk)).length, lessThanOrEqualTo(512 * 1024));
       expect(chunk['startLine'], startLine);
       collectedLines +=
           (chunk['endLine'] as int) - (chunk['startLine'] as int) + 1;
@@ -379,6 +379,41 @@ void main() {
     expect(none['found'], isFalse);
     expect(none['matches'], isEmpty);
     expect(none['message'], isNotNull);
+  });
+
+  test('资料库按工具回执预算读取并从实际送达位置续读', () async {
+    final source = List.filled(30000, '汉').join();
+    final info = await store('budgeted-read.txt', utf8.encode(source));
+    final id = info['fileId'] as String;
+    const maxResultBytes = 24 * 1024;
+
+    final first = await files.read(
+      id,
+      0,
+      null,
+      maxChars: source.length,
+      maxResultBytes: maxResultBytes,
+    );
+    final firstText = first['text'] as String;
+    final nextStartChar = first['nextStartChar'] as int;
+    expect(utf8.encode(jsonEncode(first)).length, lessThanOrEqualTo(maxResultBytes));
+    expect(first['hasMore'], isTrue);
+    expect(nextStartChar, firstText.runes.length);
+
+    final second = await files.read(
+      id,
+      0,
+      null,
+      startChar: nextStartChar,
+      maxChars: source.length,
+      maxResultBytes: maxResultBytes,
+    );
+    final secondText = second['text'] as String;
+    expect(
+      secondText,
+      source.substring(nextStartChar, nextStartChar + secondText.length),
+    );
+    expect(utf8.encode(jsonEncode(second)).length, lessThanOrEqualTo(maxResultBytes));
   });
 
   test('多关键词无全命中时真正按命中词数降序排列', () async {

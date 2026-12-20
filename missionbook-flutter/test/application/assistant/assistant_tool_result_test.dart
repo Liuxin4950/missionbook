@@ -66,4 +66,19 @@ void main() {
       '1970-01-01T00:00:00.000+00:00',
     );
   });
+
+  test('资料库格式化尊重工具上限并保留完整长正文', () {
+    final body = List.filled(9000, '汉').join();
+    final result = AssistantToolResultFormatter().format(
+      ToolOutput.success(
+        jsonEncode({'fileId': 'library-1', 'text': body, 'hasMore': false}),
+      ),
+      maxBytes: 64 * 1024,
+    );
+    final decoded = (jsonDecode(result.text) as Map).cast<String, Object?>();
+
+    expect(utf8.encode(result.text).length, greaterThan(ToolOutput.maxTextBytes));
+    expect(decoded['text'], body);
+    expect(decoded['hasMore'], isFalse);
+  });
 }

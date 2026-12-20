@@ -635,6 +635,25 @@ Future<PlanningGoalVerificationReport> verifyPlanningGoal({
   );
 }
 
+/// 构造当前持续目标的会话上下文，让模型知道本轮处于持续目标模式。
+String buildPlanningGoalContext(PlanningGoalSnapshot goal) {
+  final buffer = StringBuffer()
+    ..writeln('当前会话已开启持续目标（${goal.phase.label}）：${goal.objective}')
+    ..writeln('已推进 ${goal.roundsStarted}/${goal.maxGoalRounds} 轮。');
+  if (goal.criteria.isNotEmpty) {
+    buffer.writeln('硬性验收标准：');
+    for (final criterion in goal.criteria) {
+      buffer.writeln('  - ${criterion.description}');
+    }
+  }
+  buffer.writeln(
+    '请围绕该目标推进实际交付；每完成一个阶段请调用 planningGoal(method="update") 同步步骤状态；'
+    '全部满足后请调用 planningGoal(method="post", scope="verify") 提交实际文件与证据完成验收；'
+    '仅在确需用户决策或外部授权时调用 planningGoal(method="post", scope="block")。',
+  );
+  return buffer.toString().trim();
+}
+
 /// 构造持续目标自动续轮提示，驱动模型检查实情、推进剩余步骤并在完成后调用验收工具。
 String buildPlanningGoalContinuationPrompt(PlanningGoalSnapshot goal) {
   final buffer = StringBuffer()

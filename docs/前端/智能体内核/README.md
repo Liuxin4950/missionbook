@@ -26,7 +26,7 @@
 |---|---|
 | [agent_loop.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_loop.dart) | 一轮控制器：准备上下文（含视图层旧工具输出裁剪与锚定用量估算）→ 请求模型 → 执行工具 → 接收 `takeSteering` 轮中引导 → 3 阶段自动压缩与非致命预压缩降级 → 结算 |
 | [tool_progress.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool_progress.dart) | 分级无进展重复提醒（`reminderThresholds`）、可配置熔断阈值（`pauseThreshold` 可为空）与重复写入保护 |
-| [tool.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool.dart) | 工具协议：`AgentTool`（含 `maxOutputBytes`/`foldableInputKeys`/`foldRecoveryHint`/`preservedOutputKeys` 声明式扩展）、`ToolDefinition`/`ToolOutput`（`bounded()` 截断）、Schema 校验与 `ToolAuthorizer` 授权 |
+| [tool.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool.dart) | 工具协议：`AgentTool`（含 `maxOutputBytes`/`foldableInputKeys`/`foldRecoveryHint`/`preservedOutputKeys` 声明式扩展）、`ToolContext.maxOutputBytes` 本轮回执预算、`ToolDefinition`/`ToolOutput`（`bounded()` 截断）、Schema 校验与 `ToolAuthorizer` 授权 |
 | [agent_event.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_event.dart) / [agent_result.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_result.dart) | 运行过程事件（含 `ContextCompactionFailed`、`ToolRepeatReminderIssued`）与一轮结果快照、停止原因、持久化异常 |
 | [cancellation.dart](../../../missionbook-flutter/packages/agent_core/lib/src/cancellation.dart) | 取消令牌与截止时间取消 |
 
@@ -125,7 +125,7 @@ agent_core（本机助手）
   用户输入 → AgentSession._run（校验/组装）→ AgentLoop.run（step 循环）
     → ModelRequestRunner.run（有限重试）
     → HttpAgentModel.stream（_requestBytes → SSE → wire_codec/stream_decoder）
-    → 校验响应 → 工具：validateInput → authorize → execute → ToolOutput.bounded()
+    → 校验响应 → 工具：validateInput → authorize → execute（ToolContext 提供本轮回执字节预算）→ ToolOutput.bounded()
     → SessionState.copy().apply → SessionHandle.append（日志追加成功才公布新状态）
     → ContextCompactor.prepare（超预算时摘要旧历史，仅换模型投影）
     → AgentRunFinished（轮次结束）→ transcript / sessionUsage / activity 快照

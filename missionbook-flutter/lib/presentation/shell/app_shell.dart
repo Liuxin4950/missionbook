@@ -25,6 +25,7 @@ import '../../domain/entities/interaction_entities.dart';
 import '../../domain/entities/pending_request.dart';
 import '../assistant/entry/assistant_launcher.dart';
 import '../assistant/entry/assistant_scope.dart';
+import '../assistant/shared/capability_request_action.dart';
 import '../assistant/settings/assistant_settings_page.dart';
 import '../goals/list/goals_page.dart';
 import '../me/app_usage_page.dart';
@@ -251,7 +252,11 @@ class _AppShellState extends State<AppShell> {
         await _openPendingDevelopment(target);
         return;
       case PendingRequestKind.capability:
-        await _openPendingSettings();
+        final handled = await openCapabilityPendingRequest(
+          context,
+          request.header.toSummary(),
+        );
+        if (!handled) await _openPendingSettings();
         return;
       case PendingRequestKind.recovery:
         await _openPendingConversation(target?.sessionId);

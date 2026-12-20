@@ -26,14 +26,13 @@ import 'assistant_supervision_page.dart';
 import 'assistant_speech_settings_page.dart';
 import 'assistant_planning_settings.dart';
 import 'assistant_permission_setting_tile.dart';
+import '../../../application/settings/device_capability_service.dart';
 import '../../../application/settings/device_settings_ports.dart';
 import '../../assistant/settings/development_mode_settings_page.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_ports.dart';
-import '../../../application/assistant/pending_request_service.dart';
-import '../../../domain/entities/pending_request.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
@@ -111,20 +110,34 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   String? _result;
   bool? _overlayEnabled;
   bool _overlayBusy = false;
-  bool _pendingCapabilitySyncStarted = false;
+  DeviceCapabilityService? _capabilities;
+  bool _overlayRequested = false;
 
   bool get _overlaySupported =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.windows);
 
+  void _onCapabilitiesChanged() {
+    if (!mounted) return;
+    final enabled = _capabilities?.overlayEnabled;
+    if (enabled != _overlayEnabled) {
+      setState(() => _overlayEnabled = enabled);
+    }
+  }
+
   Future<void> _loadOverlay() async {
+    final capabilities = _capabilities;
+    if (capabilities != null) {
+      await capabilities.refresh();
+      if (mounted) {
+        setState(() => _overlayEnabled = capabilities.overlayEnabled);
+      }
+      return;
+    }
     try {
       final enabled = await DeviceOverlayBridge.isAssistantOverlayEnabled();
-      if (mounted) {
-        setState(() => _overlayEnabled = enabled);
-        unawaited(_syncPendingCapabilities());
-      }
+      if (mounted) setState(() => _overlayEnabled = enabled);
     } on PlatformException catch (error) {
       if (mounted) {
         setState(() => _error = userErrorMessage(error, fallback: '读取悬浮窗状态失败'));
@@ -138,11 +151,11 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     if (_overlayBusy) return;
     setState(() => _overlayBusy = true);
     try {
-      final enabled = await DeviceOverlayBridge.toggleAssistantOverlay();
-      if (mounted) {
-        setState(() => _overlayEnabled = enabled);
-        unawaited(_syncPendingCapabilities());
-      }
+      final capabilities = _capabilities;
+      final enabled = capabilities != null
+          ? await capabilities.toggleAssistantOverlay()
+          : await DeviceOverlayBridge.toggleAssistantOverlay();
+      if (mounted) setState(() => _overlayEnabled = enabled);
     } catch (error) {
       if (mounted) {
         setState(
@@ -158,9 +171,6 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (_overlaySupported) {
-      unawaited(_loadOverlay());
-    }
     for (final field in [_personaName, _userAddress]) {
       field.addListener(_fieldChanged);
     }
@@ -183,86 +193,27 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_pendingCapabilitySyncStarted) return;
-    _pendingCapabilitySyncStarted = true;
-    unawaited(_syncPendingCapabilities());
+    final capabilities = AssistantScope.maybeOf(context)?.deviceCapabilities;
+    if (!identical(capabilities, _capabilities)) {
+      _capabilities?.removeListener(_onCapabilitiesChanged);
+      _capabilities = capabilities;
+      _capabilities?.addListener(_onCapabilitiesChanged);
+      if (capabilities != null) {
+        _overlayEnabled = capabilities.overlayEnabled ?? _overlayEnabled;
+        if (_overlaySupported) unawaited(capabilities.refresh());
+      }
+    }
+    if (!_overlayRequested && _overlaySupported) {
+      _overlayRequested = true;
+      if (_capabilities == null) unawaited(_loadOverlay());
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !_overlayBusy) {
       if (_overlaySupported) unawaited(_loadOverlay());
-      unawaited(_syncPendingCapabilities());
     }
-  }
-
-  /// 把本机缺少的通知/悬浮能力登记为统一待处理请求；返回应用或切换开关后重新探测。
-  Future<void> _syncPendingCapabilities() async {
-    final scope = AssistantScope.maybeOf(context);
-    final service = scope?.pendingRequests;
-    final device = scope?.device;
-    if (service == null || device == null) return;
-    DeviceCapabilities capabilities;
-    try {
-      capabilities = await device.capabilities();
-    } catch (_) {
-      return;
-    }
-    if (!mounted) return;
-    _updatePendingCapability(
-      service,
-      id: 'capability:notifications',
-      capability: 'notifications',
-      denied: capabilities.notifications == false,
-      summary: '系统通知未开启，待处理请求只能在应用内查看。',
-    );
-    if (_overlaySupported && _overlayEnabled != null) {
-      _updatePendingCapability(
-        service,
-        id: 'capability:assistant_overlay',
-        capability: 'assistant_overlay',
-        denied: _overlayEnabled == false,
-        summary: '跨应用悬浮窗未开启，应用外无法发现待处理请求。',
-      );
-    }
-  }
-
-  void _updatePendingCapability(
-    PendingRequestService service, {
-    required String id,
-    required String capability,
-    required bool denied,
-    required String summary,
-  }) {
-    if (!denied) {
-      service.removeManual(id);
-      return;
-    }
-    final state = denied ? 'denied' : 'granted';
-    service.putManual(
-      PendingRequest(
-        header: PendingRequestHeader(
-          id: id,
-          version: 'capability:$id:$state',
-          kind: PendingRequestKind.capability,
-          source: PendingRequestSource.platform,
-          status: PendingRequestStatus.pending,
-          summary: summary,
-          createdAt: DateTime.now().millisecondsSinceEpoch,
-          actions: const [
-            PendingRequestActionSpec(
-              action: PendingRequestAction.openSettings,
-              label: '打开设置',
-              requiresUi: true,
-            ),
-          ],
-        ),
-        content: CapabilityPendingContent(
-          capability: capability,
-          platformState: state,
-        ),
-      ),
-    );
   }
 
   void _onControllerChanged() {
@@ -323,6 +274,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
 
   @override
   void dispose() {
+    _capabilities?.removeListener(_onCapabilitiesChanged);
     WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_onControllerChanged);
     _personaName.dispose();

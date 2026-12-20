@@ -386,4 +386,59 @@ void main() {
     expect(service.pendingCount, 1);
     service.dispose();
   });
+
+  test('系统能力请求不写入恢复快照，旧快照也不会恢复为失效请求', () async {
+    final store = MemoryPendingRequestStore([
+      const PendingRequestSnapshot(
+        id: 'capability:assistant_overlay',
+        version: 'capability:capability:assistant_overlay:denied',
+        kind: 'capability',
+        source: 'platform',
+        status: 'pending',
+        summary: '跨应用悬浮窗未开启，应用外无法发现待处理请求。',
+        createdAt: 10,
+        updatedAt: 20,
+        actions: [
+          PendingRequestActionSpec(
+            action: PendingRequestAction.openSettings,
+            label: '打开设置',
+            requiresUi: true,
+          ),
+        ],
+      ),
+    ]);
+    final service = PendingRequestService(store: store);
+    await service.start();
+    expect(service.requests, isEmpty);
+
+    service.putManual(
+      const PendingRequest(
+        header: PendingRequestHeader(
+          id: 'capability:assistant_overlay',
+          version: 'capability:assistant_overlay:denied',
+          kind: PendingRequestKind.capability,
+          source: PendingRequestSource.platform,
+          status: PendingRequestStatus.pending,
+          summary: '跨应用悬浮窗未开启，应用外无法发现待处理请求。',
+          createdAt: 1,
+          target: PendingRequestTarget(capability: 'assistant_overlay'),
+          actions: [
+            PendingRequestActionSpec(
+              action: PendingRequestAction.openSettings,
+              label: '打开设置',
+              requiresUi: true,
+            ),
+          ],
+        ),
+        content: CapabilityPendingContent(
+          capability: 'assistant_overlay',
+          platformState: 'denied',
+        ),
+      ),
+    );
+    await service.refresh();
+    expect(service.find('capability:assistant_overlay'), isNotNull);
+    expect(await store.loadAll(), isEmpty);
+    service.dispose();
+  });
 }

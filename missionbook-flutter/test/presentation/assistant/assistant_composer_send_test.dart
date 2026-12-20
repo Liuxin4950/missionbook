@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_media.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
+import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
@@ -50,6 +51,7 @@ class _TestSpeech implements AssistantSpeech {
 /// 持续生成直到被取消的模型：用来稳定停在「正在生成」三态上。
 class _HangingModel implements StreamingAgentModel {
   final finish = Completer<void>();
+  final started = Completer<void>();
 
   static ModelResponse get _response => ModelResponse(
     message: AssistantMessage(
@@ -74,10 +76,51 @@ class _HangingModel implements StreamingAgentModel {
     ModelRequest request,
     CancellationToken cancellation,
   ) async* {
+    if (!started.isCompleted) started.complete();
     yield const ModelTextDelta(0, '我需要');
     await cancellation.wait(finish.future);
     yield const ModelTextDelta(0, '知道复习期限。');
     yield ModelCompleted(_response);
+  }
+}
+
+class _SteeringModel implements StreamingAgentModel {
+  final firstStarted = Completer<void>();
+  final secondStarted = Completer<void>();
+  final finishSecond = Completer<void>();
+  final neverFinishFirst = Completer<void>();
+  final requests = <ModelRequest>[];
+
+  @override
+  Future<ModelResponse> complete(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) async => throw StateError('测试需要验证流式引导');
+
+  @override
+  Stream<ModelStreamEvent> stream(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) async* {
+    requests.add(request);
+    if (requests.length == 1) {
+      firstStarted.complete();
+      yield const ModelTextDelta(0, '旧回复片段');
+      await cancellation.wait(neverFinishFirst.future);
+      return;
+    }
+    secondStarted.complete();
+    await cancellation.wait(finishSecond.future);
+    yield ModelCompleted(
+      ModelResponse(
+        message: AssistantMessage(
+          content: const [TextBlock(text: '已按新要求继续')],
+          provider: 'test',
+          model: 'steering',
+        ),
+        stopReason: ModelStopReason.completed,
+      ),
+    );
   }
 }
 
@@ -147,7 +190,7 @@ void main() {
       settingsStore: store,
       missions: missions,
       goals: goals,
-      modelOverrides: {'deepseek-chat': model},
+      modelOverrides: {'deepseek-chat': model, 'deepseek': model},
       clock: () => DateTime.utc(2026, 11, 23, 9),
     );
     await assistant.initialize();
@@ -304,6 +347,7 @@ void main() {
     await tester.tapAt(tester.getCenter(send) + const Offset(20, 20));
     await tester.pump();
     await pumpUntil(tester, () => model.requests.isNotEmpty);
+    await pumpUntil(tester, () => !assistant.isRunning);
     expect(
       assistant.transcript.whereType<UserMessage>().single.text,
       '整理今天的安排',
@@ -425,6 +469,7 @@ void main() {
     await tester.tap(send);
     await tester.pump();
     await pumpUntil(tester, () => model.requests.isNotEmpty);
+    await pumpUntil(tester, () => !assistant.isRunning);
     final user = assistant.transcript.whereType<UserMessage>().single;
     expect(user.content.whereType<TextBlock>().single.text, contains('笔记.txt'));
     expect(assistant.attachmentsFor(assistant.draftKey), isEmpty);
@@ -589,6 +634,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     await pumpUntil(tester, () => model.requests.isNotEmpty);
+    await pumpUntil(tester, () => !assistant.isRunning);
     expect(assistant.transcript.whereType<UserMessage>().single.text, '用键盘发送');
   });
 
@@ -622,6 +668,7 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await pumpUntil(tester, () => model.requests.isNotEmpty);
+    await pumpUntil(tester, () => !assistant.isRunning);
     expect(assistant.transcript.whereType<UserMessage>().single.text, '组合文字');
   });
 
@@ -653,6 +700,7 @@ void main() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await pumpUntil(tester, () => model.requests.isNotEmpty);
+      await pumpUntil(tester, () => !assistant.isRunning);
       expect(assistant.transcript.whereType<UserMessage>().single.text, '直接发送');
     } finally {
       debugDefaultTargetPlatformOverride = null;
@@ -700,7 +748,7 @@ void main() {
     expect(assistant.reasoningEffort, before);
   });
 
-  assistantTest('生成中模型与思考控件禁用，不能打开弹层', (tester) async {
+  assistantTest('生成中模型与思考控件可打开并调整下一轮设置', (tester) async {
     final model = _HangingModel();
     await mount(tester, model);
     await tester.enterText(input, '写一段总结');
@@ -715,13 +763,129 @@ void main() {
       matching: find.byType(TextButton),
     );
     expect(button, findsOneWidget);
-    expect(tester.widget<TextButton>(button).onPressed, isNull);
-    await tester.tap(control, warnIfMissed: false);
+    expect(tester.widget<TextButton>(button).onPressed, isNotNull);
+    await tester.tap(control);
     await tester.pumpAndSettle();
-    expect(find.byType(Slider), findsNothing);
+    expect(find.byType(Slider), findsOneWidget);
 
     model.finish.complete();
     await pumpUntil(tester, () => !assistant.isRunning);
+  });
+
+  assistantTest('生成期间默认排队，图片可加到下一条且队列面板立即显示', (tester) async {
+    final store = MemoryAssistantSettingsStore();
+    store.catalog = store.catalog.copyWith(
+      models: [
+        for (final model in store.catalog.models)
+          model.profileId == 'deepseek-chat'
+              ? model.copyWith(supportsImages: true)
+              : model,
+      ],
+    );
+    final image = AssistantAttachment.fromBytes(
+      '计划草图.png',
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+      ),
+    );
+    final model = _HangingModel();
+    await mount(tester, model, settingsStore: store);
+    try {
+      expect(assistant.planningMessageMode, PlanningMessageMode.queue);
+
+      await tester.enterText(input, '继续写小说');
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      await pumpUntil(tester, () => assistant.isRunning);
+      await model.started.future.timeout(const Duration(seconds: 2));
+      await tester.enterText(input, '接下来补充第二章');
+      await tester.pump();
+
+      final attachmentMenu = find.byKey(const Key('assistant-add-attachment'));
+      final attachmentButton = find.descendant(
+        of: attachmentMenu,
+        matching: find.byType(IconButton),
+      );
+      expect(tester.widget<IconButton>(attachmentButton).onPressed, isNotNull);
+      assistant.addAttachments([image], target: assistant.draftKey);
+      await tester.pump();
+      expect(
+        assistant.attachmentsFor(assistant.draftKey).single.name,
+        '计划草图.png',
+      );
+
+      final runningSend = find.byKey(const Key('assistant-running-send'));
+      expect(runningSend, findsOneWidget);
+      expect(find.byTooltip('引导当前轮'), findsNothing);
+      expect(find.text('排队'), findsOneWidget);
+      await tester.tap(runningSend);
+      await tester.pump();
+
+      expect(assistant.queuedMessages.single.text, '接下来补充第二章');
+      expect(
+        assistant.queuedMessages.single.attachments.single.name,
+        '计划草图.png',
+      );
+      expect(find.byKey(const Key('planning-queue-bar')), findsOneWidget);
+      expect(find.text('排队任务 1 条'), findsOneWidget);
+
+      model.finish.complete();
+      await pumpUntil(
+        tester,
+        () => !assistant.isRunning && assistant.queuedMessages.isEmpty,
+      );
+    } finally {
+      if (!model.finish.isCompleted) model.finish.complete();
+      await pumpUntil(tester, () => !assistant.isRunning);
+    }
+  });
+
+  assistantTest('引导立即中止旧回复并先显示用户消息', (tester) async {
+    final store = MemoryAssistantSettingsStore()
+      ..planningMessageMode = PlanningMessageMode.steer;
+    final model = _SteeringModel();
+    await mount(tester, model, settingsStore: store);
+    try {
+      await tester.enterText(input, '继续写小说');
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      await pumpUntil(tester, () => model.firstStarted.isCompleted);
+      await pumpUntil(tester, () => assistant.activity.text == '旧回复片段');
+
+      await tester.enterText(input, '把范围缩到前两章');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('assistant-running-send')));
+      await pumpUntil(tester, () => model.secondStarted.isCompleted);
+      await pumpUntil(
+        tester,
+        () => assistant.transcript.whereType<UserMessage>().length == 2,
+      );
+
+      final latestUser = assistant.transcript.whereType<UserMessage>().last;
+      expect(latestUser.text, '把范围缩到前两章');
+      expect(assistant.turns.last.prompt?.id, latestUser.id);
+      expect(assistant.activity.turnUserMessageId, latestUser.id);
+      expect(
+        assistant.transcript.whereType<AssistantMessage>(),
+        isEmpty,
+        reason: '旧回复必须在引导消息入列前被中止',
+      );
+      expect(find.text('把范围缩到前两章'), findsOneWidget);
+      expect(assistant.activity.text, isEmpty);
+
+      model.finishSecond.complete();
+      await pumpUntil(tester, () => !assistant.isRunning);
+      expect(
+        assistant.transcript.whereType<AssistantMessage>().single.text,
+        '已按新要求继续',
+      );
+    } finally {
+      if (!model.finishSecond.isCompleted) model.finishSecond.complete();
+      assistant.stop();
+      await pumpUntil(tester, () => !assistant.isRunning);
+    }
   });
 
   assistantTest('模型只提供一个档位时直接打开模型选择，不显示思考滑杆', (tester) async {
@@ -947,6 +1111,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     await pumpUntil(tester, () => model.requests.length >= 2);
+    await pumpUntil(tester, () => !assistant.isRunning);
     expect(focusNode.hasFocus, isTrue, reason: '键盘回车发送后应保留输入框焦点');
   });
 }

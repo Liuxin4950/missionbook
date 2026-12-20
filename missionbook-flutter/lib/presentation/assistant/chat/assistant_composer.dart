@@ -9,8 +9,15 @@ extension _AssistantComposer on _AssistantPageState {
     builder: (context, value, _) {
       final desktopKeyboard = isDesktopKeyboardPlatform;
       final colors = Theme.of(context).colorScheme;
-      final hasDraftContent =
-          value.text.trim().isNotEmpty || _attachments.isNotEmpty;
+      final goalMode = _goalMode;
+      final slashOpen =
+          !goalMode &&
+          !controller.isBusy &&
+          planningSlashQuery(value) != null &&
+          _dismissedSlashText != value.text;
+      final hasDraftContent = goalMode
+          ? value.text.trim().isNotEmpty
+          : value.text.trim().isNotEmpty || _attachments.isNotEmpty;
       final canSend =
           hasDraftContent &&
           !controller.isBusy &&
@@ -21,8 +28,9 @@ extension _AssistantComposer on _AssistantPageState {
           !(_voice?.busy ?? false) &&
           !(_voice?.listening ?? false);
       final canStop = controller.isRunning;
-      final canSteerOrQueue =
+      final canSendDuringRun =
           canStop &&
+          !goalMode &&
           hasDraftContent &&
           value.composing.isCollapsed &&
           !_picking &&
@@ -35,8 +43,13 @@ extension _AssistantComposer on _AssistantPageState {
           ? () => unawaited(_send())
           : null;
       return ChatComposerSurface(
-          outerKey: const Key('assistant-composer'),
-          child: Column(
+        outerKey: const Key('assistant-composer'),
+        header: slashOpen
+            ? _PlanningSlashPalette(
+                onSelectGoal: () => _activateGoalMode(fromSlash: true),
+              )
+            : null,
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -135,42 +148,65 @@ extension _AssistantComposer on _AssistantPageState {
               const SizedBox(height: AppMetrics.spaceSm),
               AssistantVoiceStatus(voice: _voice!),
             ],
-            TextField(
-              key: const Key('assistant-input'),
-              controller: _input,
-              autofocus:
-                  widget.showBack &&
-                  AppLayout.windowClassOf(context) == WindowClass.compact,
-              focusNode: _inputFocus,
-              readOnly:
-                  (_voice?.listening ?? false) || (_voice?.busy ?? false),
-              onChanged: (text) {
-                _voiceInputError = null;
-                controller.saveDraft(_draftSession, text);
-              },
-              minLines: 1,
-              maxLines: chatComposerMaxLines(context),
-              textInputAction: desktopKeyboard
-                  ? TextInputAction.newline
-                  : TextInputAction.send,
-              // 输入法「发送」动作默认会让输入框失焦，接管完成回调只清理组合态，
-              // 发送后保持焦点，用户可以直接继续输入下一条。
-              onEditingComplete: _input.clearComposing,
-              onSubmitted: !desktopKeyboard && canSubmit
-                  ? (_) => _send()
-                  : null,
-              decoration: InputDecoration(
-                hintText: canStop
-                    ? '运行中：输入内容可「引导」当前步骤或「排队」稍后执行…'
-                    : '发消息给${controller.persona.name}…',
-                filled: false,
-                contentPadding: chatComposerInputPadding(context),
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (goalMode)
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      top: AppMetrics.spaceMd,
+                      right: AppMetrics.spaceSm,
+                    ),
+                    child: _GoalTag(onRemove: _cancelGoalMode),
+                  ),
+                Expanded(
+                  child: TextField(
+                    key: const Key('assistant-input'),
+                    controller: _input,
+                    autofocus:
+                        widget.showBack &&
+                        AppLayout.windowClassOf(context) == WindowClass.compact,
+                    focusNode: _inputFocus,
+                    readOnly:
+                        (_voice?.listening ?? false) || (_voice?.busy ?? false),
+                    onChanged: (text) {
+                      _voiceInputError = null;
+                      if (_dismissedSlashText != null &&
+                          _dismissedSlashText != text) {
+                        _dismissedSlashText = null;
+                      }
+                      controller.saveDraft(_draftSession, text);
+                    },
+                    minLines: 1,
+                    maxLines: chatComposerMaxLines(context),
+                    textInputAction: desktopKeyboard
+                        ? TextInputAction.newline
+                        : TextInputAction.send,
+                    // 输入法「发送」动作默认会让输入框失焦，接管完成回调只清理组合态，
+                    // 发送后保持焦点，用户可以直接继续输入下一条。
+                    onEditingComplete: _input.clearComposing,
+                    onSubmitted: !desktopKeyboard && slashOpen
+                        ? (_) => _activateGoalMode(fromSlash: true)
+                        : !desktopKeyboard && canSubmit
+                        ? (_) => _send()
+                        : null,
+                    decoration: InputDecoration(
+                      hintText: goalMode
+                          ? '描述要持续推进的目标…'
+                          : canStop
+                          ? '运行中：输入内容可「引导」当前步骤或「排队」稍后执行…'
+                          : '发消息给${controller.persona.name}…',
+                      filled: false,
+                      contentPadding: chatComposerInputPadding(context),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            if (canSteerOrQueue && !_recordingVoice)
+            if (canSendDuringRun && !_recordingVoice)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
                 child: Wrap(
@@ -179,32 +215,30 @@ extension _AssistantComposer on _AssistantPageState {
                   alignment: WrapAlignment.end,
                   children: [
                     FilledButton.tonalIcon(
-                      key: const Key('assistant-steer-send'),
+                      key: const Key('assistant-running-send'),
                       onPressed: () {
-                        unawaited(controller.steerDraft());
+                        final mode = controller.planningMessageMode;
+                        if (mode == PlanningMessageMode.queue) {
+                          unawaited(controller.enqueueDraft());
+                        } else {
+                          unawaited(controller.steerDraft());
+                        }
                         _inputFocus.requestFocus();
                       },
-                      icon: const Icon(
-                        Icons.alt_route_rounded,
+                      icon: Icon(
+                        controller.planningMessageMode ==
+                                PlanningMessageMode.queue
+                            ? Icons.queue_outlined
+                            : Icons.alt_route_rounded,
                         size: AppMetrics.iconSm,
                       ),
-                      label: const Text('引导'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const Key('assistant-queue-send'),
-                      onPressed: () {
-                        unawaited(controller.enqueueDraft());
-                        _inputFocus.requestFocus();
-                      },
-                      icon: const Icon(
-                        Icons.queue_outlined,
-                        size: AppMetrics.iconSm,
-                      ),
-                      label: Text(
-                        controller.hasActiveArmedPlanningGoal
-                            ? '目标后排队'
-                            : '排队',
-                      ),
+                      label: Text(switch (controller.planningMessageMode) {
+                        PlanningMessageMode.queue =>
+                          controller.hasActiveArmedPlanningGoal
+                              ? '目标后排队'
+                              : '排队',
+                        PlanningMessageMode.steer => '引导当前轮',
+                      }),
                     ),
                   ],
                 ),
@@ -238,37 +272,21 @@ extension _AssistantComposer on _AssistantPageState {
     required VoidCallback? action,
   }) {
     final enabled = controller.initialized && !controller.isBusy;
+    final modelControlEnabled =
+        controller.initialized &&
+        !controller.initializing &&
+        !controller.configuring &&
+        !controller.compacting &&
+        !controller.needsOutcomeResolution;
     return LayoutBuilder(
       builder: (context, constraints) {
+        // 窄屏优先保证附件、权限、语音与发送同排可点，用量入口提前收进菜单。
         final slots = _voice == null ? 5 : 6;
         final usageInMenu =
             constraints.maxWidth < slots * AppMetrics.touchTargetMin;
         return ChatComposerTools(
           leading: [
             _attachmentMenu(controller, usageInMenu: usageInMenu),
-            IconButton(
-              key: const Key('assistant-planning-goal-button'),
-              style: _toolStyle,
-              tooltip: controller.activePlanningGoal == null
-                  ? '开启持续目标（Goal）'
-                  : '编辑持续目标（Goal）',
-              icon: Icon(
-                controller.activePlanningGoal != null
-                    ? Icons.track_changes_rounded
-                    : Icons.flag_outlined,
-                size: AppMetrics.iconMd,
-                color: controller.activePlanningGoalArmed
-                    ? context.appColors.primary
-                    : null,
-              ),
-              onPressed: () => unawaited(
-                showPlanningGoalEditorDialog(
-                  context,
-                  controller,
-                  existing: controller.activePlanningGoal,
-                ),
-              ),
-            ),
             _permissionMenu(
               controller,
               enabled: enabled,
@@ -288,15 +306,15 @@ extension _AssistantComposer on _AssistantPageState {
             modelName: controller.modelDisplayName,
             efforts: controller.reasoningEfforts,
             current: controller.reasoningEffort,
-            onSelect: enabled
+            onSelect: modelControlEnabled
                 ? (effort) => _selectReasoning(controller, effort)
                 : null,
             modelOptions: _selectableModelOptions(),
             selectedProfileId: controller.modelProfileId,
-            onSelectModel: enabled
+            onSelectModel: modelControlEnabled
                 ? (id) => unawaited(_selectPlanningModel(id))
                 : null,
-            onPickModel: enabled ? _switchModel : null,
+            onPickModel: modelControlEnabled ? _switchModel : null,
           ),
 
           send: ChatSendButton(
@@ -352,10 +370,11 @@ extension _AssistantComposer on _AssistantPageState {
     required bool usageInMenu,
   }) => ChatComposerMenu<String>(
     key: const Key('assistant-add-attachment'),
-    tooltip: '附件与快捷指令',
+    tooltip: '附件、目标与快捷指令',
     enabled:
-        !controller.isBusy &&
         !controller.compacting &&
+        !controller.initializing &&
+        !controller.needsOutcomeResolution &&
         !_picking &&
         !(_voice?.busy ?? false) &&
         !(_voice?.listening ?? false),
@@ -367,6 +386,14 @@ extension _AssistantComposer on _AssistantPageState {
           )
         : const Icon(Icons.add_rounded, size: AppMetrics.iconMd),
     items: [
+      _composerMenuItem(
+        'goal',
+        Icons.track_changes_rounded,
+        controller.activePlanningGoal == null ? '设定目标' : '更新目标',
+        key: const Key('assistant-goal-menu-item'),
+        subtitle: '把这条消息设为持续目标，自动跨轮推进',
+        enabled: !controller.isBusy,
+      ),
       if (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
         _composerMenuItem(
           'camera',
@@ -395,11 +422,7 @@ extension _AssistantComposer on _AssistantPageState {
         enabled: _attachments.length < AssistantAttachment.maxCount,
       ),
       if (isDesktopKeyboardPlatform)
-        _composerMenuItem(
-          'shortcuts',
-          Icons.keyboard_outlined,
-          '快捷键说明',
-        ),
+        _composerMenuItem('shortcuts', Icons.keyboard_outlined, '快捷键说明'),
       if (usageInMenu)
         _composerMenuItem('usage', Icons.data_usage_outlined, '用量'),
     ],
@@ -428,6 +451,9 @@ extension _AssistantComposer on _AssistantPageState {
   ) async {
     try {
       await controller.setReasoningEffort(effort);
+      if (mounted && controller.isRunning) {
+        _showNotice('思考档位已保存，将在当前生成结束后用于下一轮');
+      }
     } catch (error) {
       if (mounted) {
         _showNotice(userErrorMessage(error, fallback: '思考程度未保存，请重试'));
@@ -439,9 +465,11 @@ extension _AssistantComposer on _AssistantPageState {
     String value,
     IconData icon,
     String label, {
+    Key? key,
     String? subtitle,
     bool enabled = true,
   }) => ChatComposerMenuItem(
+    key: key,
     value: value,
     icon: icon,
     label: label,
@@ -490,8 +518,32 @@ extension _AssistantComposer on _AssistantPageState {
 
   KeyEventResult _handlePlanningKeyEvent(FocusNode node, KeyEvent event) {
     final controller = widget.controller;
+    final slashOpen =
+        !_goalMode &&
+        !controller.isBusy &&
+        planningSlashQuery(_input.value) != null &&
+        _dismissedSlashText != _input.text;
+    if (slashOpen) {
+      return handleComposerHardwareKey(
+        event: event,
+        controller: _input,
+        onTextChanged: (text) {
+          _voiceInputError = null;
+          controller.saveDraft(_draftSession, text);
+        },
+        overlayOpen: true,
+        onAcceptOverlay: () => _activateGoalMode(fromSlash: true),
+        onEscape: () {
+          _refresh(() => _dismissedSlashText = _input.text);
+          return true;
+        },
+      );
+    }
+    final hasContent = _goalMode
+        ? _input.text.trim().isNotEmpty
+        : _input.text.trim().isNotEmpty || _attachments.isNotEmpty;
     final canSubmit =
-        (_input.text.trim().isNotEmpty || _attachments.isNotEmpty) &&
+        hasContent &&
         !controller.isBusy &&
         !controller.needsOutcomeResolution &&
         !controller.compacting &&
@@ -533,9 +585,7 @@ extension _AssistantComposer on _AssistantPageState {
   }
 
   void _recallLastUserMessage(AssistantController controller) {
-    final lastUser = controller.transcript
-        .whereType<UserMessage>()
-        .lastOrNull;
+    final lastUser = controller.transcript.whereType<UserMessage>().lastOrNull;
     if (lastUser == null) return;
     final parts = [
       for (final block in lastUser.content)
@@ -616,6 +666,8 @@ extension _AssistantComposer on _AssistantPageState {
 
   Future<void> _composerAction(String action) async {
     switch (action) {
+      case 'goal':
+        if (!widget.controller.isBusy) _activateGoalMode();
       case 'camera':
         await _pickAttachment(true, capture: true);
       case 'image':
@@ -645,9 +697,7 @@ extension _AssistantComposer on _AssistantPageState {
           ], target: target);
           if (mounted) {
             _showNotice(
-              selected.length == 1
-                  ? '已添加资料引用'
-                  : '已添加 ${selected.length} 个资料引用',
+              selected.length == 1 ? '已添加资料引用' : '已添加 ${selected.length} 个资料引用',
             );
           }
         } catch (e) {
@@ -676,8 +726,9 @@ extension _AssistantComposer on _AssistantPageState {
     final controller = widget.controller;
     if (result.extractedTexts.isNotEmpty && mounted) {
       final joined = result.extractedTexts.join('\n\n');
-      final prefix =
-          _input.text.isNotEmpty && !_input.text.endsWith('\n') ? '\n' : '';
+      final prefix = _input.text.isNotEmpty && !_input.text.endsWith('\n')
+          ? '\n'
+          : '';
       insertTextAtCursor(
         _input,
         '$prefix$joined',
@@ -699,8 +750,7 @@ extension _AssistantComposer on _AssistantPageState {
         result.storedLibraryNames.length == 1
             ? '已存入个人资料库并引用：${result.storedLibraryNames.first}'
             : '已存入个人资料库并引用 ${result.storedLibraryNames.length} 个文件',
-      if (result.skippedCount > 0)
-        '超出单条消息上限，已跳过 ${result.skippedCount} 个文件',
+      if (result.skippedCount > 0) '超出单条消息上限，已跳过 ${result.skippedCount} 个文件',
       if (result.skippedNonFileCount > 0)
         '暂不支持拖入文件夹，已跳过 ${result.skippedNonFileCount} 项',
       if (result.extractedTexts.isEmpty &&
@@ -835,20 +885,67 @@ extension _AssistantComposer on _AssistantPageState {
   }
 
   Future<void> _send() async {
-    final text = _input.text.trim();
-    if ((text.isEmpty && _attachments.isEmpty) ||
-        widget.controller.isBusy ||
-        widget.controller.needsOutcomeResolution) {
+    final controller = widget.controller;
+    if (!_goalMode &&
+        _dismissedSlashText != _input.text &&
+        planningSlashQuery(_input.value) != null) {
+      _activateGoalMode(fromSlash: true);
       return;
     }
-    if (!widget.controller.hasCredential) {
+    final raw = _input.text.trim();
+    final command = parsePlanningGoalCommand(_input.text);
+    if (command != null && command.objective.isEmpty) {
+      _activateGoalMode(fromSlash: true);
+      return;
+    }
+    final goalMode = _goalMode || command != null;
+    final text = command?.objective ?? raw;
+    if (goalMode) {
+      if (text.isEmpty) {
+        _showNotice('请先输入要持续推进的目标内容');
+        return;
+      }
+      if (controller.isBusy || controller.needsOutcomeResolution) return;
+      if (!controller.hasCredential) {
+        await _openModelSettings();
+        return;
+      }
+      if (command != null) {
+        _input.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+      }
+      controller.saveDraft(_draftSession, text);
+      _recordingVoice = false;
+      _scroll.follow(animateIn: context);
+      _refresh(() => _goalMode = false);
+      try {
+        await controller.sendDraftAsPlanningGoal();
+        if (mounted && controller.draft.trim() == text) {
+          _refresh(() => _goalMode = true);
+        }
+      } catch (error) {
+        if (mounted) {
+          _showNotice(userErrorMessage(error, fallback: '持续目标未能开启，请重试'));
+          _refresh(() => _goalMode = true);
+        }
+      }
+      return;
+    }
+    if ((text.isEmpty && _attachments.isEmpty) ||
+        controller.isBusy ||
+        controller.needsOutcomeResolution) {
+      return;
+    }
+    if (!controller.hasCredential) {
       await _openModelSettings();
       return;
     }
-    widget.controller.saveDraft(_draftSession, _input.text);
+    controller.saveDraft(_draftSession, _input.text);
     _recordingVoice = false;
     _scroll.follow(animateIn: context);
-    await widget.controller.sendDraft();
+    await controller.sendDraft();
   }
 
   Future<void> _toggleVoice() => _startVoiceFor(busy: widget.controller.isBusy);
@@ -1056,6 +1153,76 @@ extension _AssistantComposer on _AssistantPageState {
                       ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 输入框内容前的目标标签；移除后回到普通消息模式。
+class _GoalTag extends StatelessWidget {
+  const _GoalTag({required this.onRemove});
+
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return InputChip(
+      key: const Key('assistant-goal-tag'),
+      avatar: Icon(
+        Icons.track_changes_rounded,
+        size: AppMetrics.iconSm,
+        color: colors.primary,
+      ),
+      label: const Text('目标'),
+      labelStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: colors.primary,
+        fontWeight: FontWeight.w600,
+      ),
+      backgroundColor: colors.primarySoft,
+      side: BorderSide.none,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      deleteIconColor: colors.primary,
+      deleteButtonTooltipMessage: '取消目标模式',
+      padding: EdgeInsets.zero,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+      onDeleted: onRemove,
+    );
+  }
+}
+
+/// 规划模式 `/` 指令面板；当前提供目标模式入口，选择后输入框变为目标标签态。
+class _PlanningSlashPalette extends StatelessWidget {
+  const _PlanningSlashPalette({required this.onSelectGoal});
+
+  final VoidCallback onSelectGoal;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Material(
+      key: const Key('planning-slash-palette'),
+      color: colors.card,
+      elevation: 4,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+        side: BorderSide(color: colors.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(AppMetrics.spaceSm),
+        child: ChatComposerOption(
+          key: const Key('planning-slash-item-goal'),
+          selected: true,
+          onTap: onSelectGoal,
+          child: const ChatComposerOptionLabel(
+            label: '目标  /goal',
+            icon: Icons.track_changes_rounded,
+            subtitle: '把这条消息设为持续目标，自动跨轮推进',
+            selected: true,
           ),
         ),
       ),

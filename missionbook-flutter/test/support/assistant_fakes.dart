@@ -18,6 +18,7 @@ class MemoryAssistantSettingsStore
   bool recentConversationSummaries = false;
   AssistantPlanningStrategy planningStrategy =
       AssistantPlanningStrategy.collaborate;
+  PlanningMessageMode planningMessageMode = PlanningMessageMode.queue;
   AssistantPlanningAuthorization? planningAuthorization;
   AssistantExecutionPolicy executionPolicy = const AssistantExecutionPolicy();
 
@@ -76,6 +77,7 @@ class MemoryAssistantSettingsStore
       recentConversationSummaries: recentConversationSummaries,
       catalogWarning: warning,
       planningStrategy: planningStrategy,
+      planningMessageMode: planningMessageMode,
       planningAuthorization: planningAuthorization,
       executionPolicy: executionPolicy,
     );
@@ -158,6 +160,10 @@ class MemoryAssistantSettingsStore
   @override
   Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy) async =>
       planningStrategy = strategy;
+
+  @override
+  Future<void> savePlanningMessageMode(PlanningMessageMode mode) async =>
+      planningMessageMode = mode;
 
   @override
   Future<void> savePlanningAuthorization(

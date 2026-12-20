@@ -25,6 +25,7 @@ import 'data/web/web_settings_store.dart';
 import 'data/web/public_http_client.dart';
 import 'presentation/records/shared/record_shared.dart';
 import 'application/settings/appearance_settings.dart';
+import 'application/settings/device_capability_service.dart';
 import 'application/settings/device_settings_ports.dart';
 import 'data/settings/local_settings_stores.dart';
 import 'application/platform/platform_ports.dart';
@@ -726,6 +727,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       widget.services._todayWidget?.refresh();
       unawaited(widget.services._proactiveOrchestrator.onForegroundResumed());
       unawaited(widget.services._planningSchedules.checkDueTasks());
+      unawaited(widget.services._deviceCapabilities.refresh());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _development.setForeground(false);
@@ -1225,6 +1227,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                       goals: _goalService,
                       backup: _backupService,
                       device: _device,
+                      deviceCapabilities: widget.services._deviceCapabilities,
                       pendingRequests: widget.services.pendingRequests,
                       requestDelivery: widget.services._requestDelivery,
                       usage: widget.services._usage,

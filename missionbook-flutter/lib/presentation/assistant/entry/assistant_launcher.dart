@@ -14,6 +14,7 @@ import '../../../application/assistant/assistant_planning_scope.dart';
 import '../../../application/assistant/assistant_media.dart';
 import '../shared/assistant_turn_content.dart';
 import '../shared/assistant_display_widgets.dart';
+import '../shared/capability_request_action.dart';
 import '../shared/pending_request_center.dart';
 import 'assistant_scope.dart';
 import '../settings/assistant_speech_settings_page.dart';
@@ -885,7 +886,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
     }
     final target = request.target;
     if (request.kind == PendingRequestKind.capability) {
-      await scope?.device?.openSettings(exactAlarms: false);
+      await openCapabilityPendingRequest(context, request);
       return;
     }
     if (target?.operationId != null && target!.operationId!.isNotEmpty) {

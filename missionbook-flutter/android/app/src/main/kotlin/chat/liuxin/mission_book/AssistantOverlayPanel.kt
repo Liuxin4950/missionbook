@@ -25,6 +25,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.noties.markwon.Markwon
+import io.noties.markwon.ext.tables.TablePlugin
 
 /** 只呈现 Dart 工作区快照；草稿、回合和确认仍由应用持有。 */
 internal class AssistantOverlayPanel(
@@ -77,6 +79,7 @@ internal class AssistantOverlayPanel(
     private val pendingArea = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
     private val moreArea = LinearLayout(context).apply { visibility = GONE; orientation = VERTICAL }
     private val tools = LinearLayout(context).apply { orientation = HORIZONTAL }
+    private val markdown = Markwon.builder(context).usePlugin(TablePlugin.create(context)).build()
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
     private val scroll = ScrollView(context).apply {
         isFillViewport = false
@@ -85,12 +88,12 @@ internal class AssistantOverlayPanel(
     private val input = EditText(context).apply {
         hint = "问书祺…"
         textSize = AssistantNativeTheme.textBody
-        minHeight = dp(36)
+        minHeight = dp(AssistantNativeTheme.spaceXl * 2)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        maxLines = 3
+        maxLines = 2
         filters = arrayOf(InputFilter.LengthFilter(16000))
-        setPadding(dp(AssistantNativeTheme.spaceXs), dp(AssistantNativeTheme.spaceSm),
+        setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs),
             dp(AssistantNativeTheme.spaceXs), dp(AssistantNativeTheme.spaceXs))
         setTextColor(AssistantNativeTheme.textPrimary)
         setHintTextColor(AssistantNativeTheme.textSecondary)
@@ -99,11 +102,11 @@ internal class AssistantOverlayPanel(
     private val sendButton = icon(R.drawable.assistant_arrow_up, "发送", AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.textSecondary) {
         if (running) requestStop() else requestSend()
     }
-    private val composerToolbar = LinearLayout(context).apply {
+    private val composerControls = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        addView(input, LayoutParams(0, -2, 1f))
         addView(icon(R.drawable.assistant_mic, "语音输入", action = onVoice))
-        addView(View(context), LayoutParams(0, 1, 1f))
         addView(sendButton, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)))
     }
     private val composer = LinearLayout(context).apply {
@@ -115,8 +118,7 @@ internal class AssistantOverlayPanel(
             dp(AssistantNativeTheme.spaceMd),
             dp(AssistantNativeTheme.spaceXs),
         )
-        addView(input, LayoutParams(-1, -2))
-        addView(composerToolbar, LayoutParams(-1, -2))
+        addView(composerControls, LayoutParams(-1, -2))
         visibility = GONE
     }
     private var key: String? = null
@@ -131,6 +133,8 @@ internal class AssistantOverlayPanel(
     private var attachmentIds = emptyList<String>()
     private var history: List<Map<*, *>> = emptyList()
     private var operations: List<Map<*, *>> = emptyList()
+    private var processOperations: List<Map<*, *>> = emptyList()
+    private var processExpanded = false
     private var pendingCount = 0
     private var pendingRequests: List<Map<*, *>> = emptyList()
     private var partial = ""
@@ -421,11 +425,12 @@ internal class AssistantOverlayPanel(
         }
         val messages = maps(state["messages"])
         val pending = maps(state["operations"])
+        val process = maps(state["processOperations"])
         val body = state["partial"] as? String ?: ""
         val isRunning = state["running"] == true
         if (!isRunning) stopping = false
-        if (messages != history || pending != operations || body != partial || running != isRunning) {
-            history = messages; operations = pending; partial = body; running = isRunning
+        if (messages != history || pending != operations || process != processOperations || body != partial || running != isRunning) {
+            history = messages; operations = pending; processOperations = process; partial = body; running = isRunning
             redrawConversation()
         }
         updateSend()
@@ -869,11 +874,14 @@ internal class AssistantOverlayPanel(
             addMessage(content, user)
         }
         if (running && partial.isNotBlank()) addMessage(partial, false)
+        if (processOperations.isNotEmpty()) {
+            addToTimeline(processSummary(processOperations))
+        }
         for (operation in operations) {
             val id = operation["id"] as? String ?: continue
             val pendingRequestId = operation["pendingRequestId"] as? String ?: id
             val state = operation["status"]
-            if (state !in setOf("waitingConfirmation", "unknown", "succeeded", "failed")) continue
+            if (!AssistantOverlayProcessSummary.shouldShowOperation(operation)) continue
             val label = operation["label"] as? String ?: "操作"
             val detail = (operation["detail"] as? String).orEmpty()
             val preview = (operation["preview"] as? String).orEmpty()
@@ -905,15 +913,55 @@ internal class AssistantOverlayPanel(
         }
     }
 
+    private fun processSummary(items: List<Map<*, *>>): View {
+        val summary = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = AssistantNativeTheme.surface(
+                context,
+                AssistantNativeTheme.surfaceMuted,
+                AssistantNativeTheme.radiusMd,
+            )
+        }
+        val title = textView(
+            AssistantOverlayProcessSummary.title(running, items.size),
+            AssistantNativeTheme.textMetadata,
+            AssistantNativeTheme.textSecondary,
+        ).apply {
+            minHeight = dp(AssistantNativeTheme.minTouchDp)
+            gravity = Gravity.CENTER_VERTICAL
+            setTypeface(null, Typeface.BOLD)
+            contentDescription = "${text}，${if (processExpanded) "收起" else "展开"}执行记录"
+            setOnClickListener {
+                processExpanded = !processExpanded
+                redrawConversation()
+            }
+        }
+        summary.addView(title, LayoutParams(-1, -2))
+        if (processExpanded) {
+            for (item in items) {
+                summary.addView(
+                    textView(
+                        AssistantOverlayProcessSummary.operationLabel(item),
+                        AssistantNativeTheme.textMetadata,
+                        AssistantNativeTheme.textPrimary,
+                    ),
+                    LayoutParams(-1, -2),
+                )
+            }
+        }
+        return summary
+    }
+
     private fun addMessage(content: String, user: Boolean) {
-        val message = textView(content, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
-            setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs),
-                dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs))
+        val message = textView("", AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
+            setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceSm),
+                dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceSm))
             background = shape(
                 if (user) AssistantNativeTheme.primarySoft else AssistantNativeTheme.pageBackground,
                 AssistantNativeTheme.radiusMd,
             )
         }
+        if (user) message.text = content else markdown.setMarkdown(message, content)
         timeline.addView(message, LayoutParams(-2, -2).apply {
             gravity = if (user) Gravity.END else Gravity.START
             setMargins(

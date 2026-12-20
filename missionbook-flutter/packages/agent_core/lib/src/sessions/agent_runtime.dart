@@ -309,6 +309,7 @@ final class AgentSession {
             pinned > DeepSeekFlash.outputTokenLimit);
     return valid ? pinned : modelProfile.maxOutputTokens;
   }
+
   ReasoningEffort get reasoningEffort =>
       _state.reasoningEffort ?? modelProfile.reasoningEffort;
 
@@ -320,18 +321,21 @@ final class AgentSession {
     ToolProgressPolicy? toolProgressPolicy,
     int? maxStepsOverride,
     FutureOr<List<UserMessage>> Function()? takeSteering,
+    Stream<void>? steeringChanges,
   }) => _run(
     message,
     includeTools: includeTools,
     toolProgressPolicy: toolProgressPolicy,
     maxStepsOverride: maxStepsOverride,
     takeSteering: takeSteering,
+    steeringChanges: steeringChanges,
   );
 
   Future<AgentRunResult> resume({
     ToolProgressPolicy? toolProgressPolicy,
     int? maxStepsOverride,
     FutureOr<List<UserMessage>> Function()? takeSteering,
+    Stream<void>? steeringChanges,
   }) {
     _checkIdle();
     if (_state.transcript.isEmpty ||
@@ -344,6 +348,7 @@ final class AgentSession {
       toolProgressPolicy: toolProgressPolicy,
       maxStepsOverride: maxStepsOverride,
       takeSteering: takeSteering,
+      steeringChanges: steeringChanges,
     );
   }
 
@@ -353,6 +358,7 @@ final class AgentSession {
     ToolProgressPolicy? toolProgressPolicy,
     int? maxStepsOverride,
     FutureOr<List<UserMessage>> Function()? takeSteering,
+    Stream<void>? steeringChanges,
   }) async {
     _checkIdle();
     if (input != null &&
@@ -427,6 +433,7 @@ final class AgentSession {
         executedCall: _state.executedCall,
         resolvedOutcome: _state.resolvedOutcome,
         takeSteering: takeSteering,
+        steeringChanges: steeringChanges,
         cancellation: token,
         onEvent: _observe,
       );
@@ -499,8 +506,7 @@ final class AgentSession {
       final sameRules = !persist
           ? true
           : replace
-          ? current.length == toolNames.length &&
-                current.containsAll(toolNames)
+          ? current.length == toolNames.length && current.containsAll(toolNames)
           : toolNames.every(current.contains);
       final targetRules = persist
           ? (replace ? toolNames : {...current, ...toolNames})
@@ -881,6 +887,12 @@ final class AgentSession {
   Future<void> _observe(AgentEvent event) async {
     switch (event) {
       case UserMessageAccepted():
+        if (_modelRequestRunning) {
+          _partialText.clear();
+          _partialThinking.clear();
+          _modelRequestRunning = false;
+        }
+        _turnUserMessageId = event.message.id;
         await _record('message_added', {
           'message': encodeMessage(event.message),
         });

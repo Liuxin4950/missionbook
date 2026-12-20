@@ -91,6 +91,7 @@ abstract interface class PlanningLibrary {
     int? endLine,
     int? startChar,
     int? maxChars,
+    int? maxResultBytes,
     int? limit,
     CancellationToken? token,
   });
@@ -199,6 +200,54 @@ const libraryDeliveryToolNames = <String>{
   'runDevTask',
   'reworkDevTask',
 };
+
+/// 已验证的资料库工具回执；展示层只消费结构化字段，不自行解码工具 JSON。
+final class PlanningLibraryToolReceipt {
+  const PlanningLibraryToolReceipt(this.data);
+
+  final Map<String, Object?> data;
+
+  String? get fileId => data['fileId'] as String?;
+  String? get name => data['name'] as String?;
+  String? get text => data['text'] as String?;
+  bool get hasMore => data['hasMore'] == true;
+  bool get hasNext => hasMore || nextOffset != null;
+  bool get truncated => data['truncated'] == true;
+  int? get nextStartLine => data['nextStartLine'] as int?;
+  int? get nextStartChar => data['nextStartChar'] as int?;
+  int? get nextOffset => data['nextOffset'] as int?;
+
+  List<Map<String, Object?>> get files {
+    final values = data['files'];
+    if (values is! List) return const [];
+    return [
+      for (final value in values)
+        if (value is Map)
+          <String, Object?>{
+            for (final entry in value.entries) '${entry.key}': entry.value,
+          },
+    ];
+  }
+}
+
+PlanningLibraryToolReceipt? parsePlanningLibraryToolReceipt(String? output) {
+  if (output == null || output.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(output);
+    if (decoded is! Map) return null;
+    final data = decoded.cast<String, Object?>();
+    if (!data.containsKey('fileId') &&
+        !data.containsKey('files') &&
+        !data.containsKey('text') &&
+        !data.containsKey('deleted') &&
+        !data.containsKey('saved')) {
+      return null;
+    }
+    return PlanningLibraryToolReceipt(data);
+  } on Object {
+    return null;
+  }
+}
 
 /// 解析资料库写入类工具回执中的交付文件摘要，供主会话与桌面小窗共用。
 Map<String, Object?>? parseLibraryDeliveryOutput(String? output) {

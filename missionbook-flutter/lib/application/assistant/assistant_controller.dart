@@ -535,10 +535,7 @@ class AssistantController extends ChangeNotifier {
               .where((k) => k.name == kindName)
               .firstOrNull;
           if (kind == null) {
-            return ToolOutput.failure(
-              'invalid_input',
-              '不支持的定时类型：$kindName',
-            );
+            return ToolOutput.failure('invalid_input', '不支持的定时类型：$kindName');
           }
           final rawDays = input['weekdays'];
           final weekdays = rawDays is List
@@ -730,6 +727,62 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
+  /// 把一条消息内容设为持续目标：首次创建算第 1 轮，已存在则更新目标并重新武装。
+  Future<void> _applyPlanningGoalObjective(
+    String sessionId,
+    String objective,
+  ) async {
+    final trimmed = objective.trim();
+    if (trimmed.isEmpty) throw ArgumentError('持续目标描述不能为空');
+    final current = _planningGoals[sessionId];
+    final now = _clock();
+    final next = current == null
+        ? PlanningGoalSnapshot(
+            sessionId: sessionId,
+            objective: trimmed,
+            phase: PlanningGoalPhase.active,
+            maxGoalRounds: executionPolicy.defaultMaxGoalRounds.clamp(1, 512),
+            roundsStarted: 1,
+            createdAt: now,
+            updatedAt: now,
+          )
+        : current.copyWith(
+            revision: current.revision + 1,
+            objective: trimmed,
+            phase: PlanningGoalPhase.active,
+            roundsStarted: current.phase == PlanningGoalPhase.complete
+                ? 1
+                : null,
+            clearBlockedReason: true,
+            clearLastVerification: current.phase == PlanningGoalPhase.complete,
+            updatedAt: now,
+          );
+    await _planningGoalStore.save(next);
+    _planningGoals[sessionId] = next;
+    _armedGoalSessions.add(sessionId);
+    _notifyListeners();
+  }
+
+  Future<void> _restorePlanningGoal(
+    String sessionId,
+    PlanningGoalSnapshot? previous,
+    bool armed,
+  ) async {
+    if (previous == null) {
+      _planningGoals.remove(sessionId);
+      await _planningGoalStore.delete(sessionId);
+    } else {
+      _planningGoals[sessionId] = previous;
+      await _planningGoalStore.save(previous);
+    }
+    if (armed) {
+      _armedGoalSessions.add(sessionId);
+    } else {
+      _armedGoalSessions.remove(sessionId);
+    }
+    _notifyListeners();
+  }
+
   /// 为当前会话创建并启动持续目标（若尚未建会话则自动创建）。
   Future<PlanningGoalSnapshot> createPlanningGoal({
     required String objective,
@@ -902,8 +955,7 @@ class AssistantController extends ChangeNotifier {
       final resolved = resolveToolCall('planningGoal', rawInput);
       final input = resolved.input;
       var goal =
-          _planningGoals[sessionId] ??
-          await _planningGoalStore.load(sessionId);
+          _planningGoals[sessionId] ?? await _planningGoalStore.load(sessionId);
       if (goal != null) _planningGoals[sessionId] = goal;
 
       switch (resolved.legacyName) {
@@ -991,8 +1043,7 @@ class AssistantController extends ChangeNotifier {
           if (goal == null) {
             return ToolOutput.failure('no_goal', '当前会话未开启持续目标');
           }
-          final code =
-              (input['code'] as String?)?.trim().isNotEmpty == true
+          final code = (input['code'] as String?)?.trim().isNotEmpty == true
               ? (input['code']! as String).trim()
               : 'needs_user_input';
           final message = (input['message'] as String?)?.trim() ?? '需要用户确认';
@@ -1166,11 +1217,7 @@ class AssistantController extends ChangeNotifier {
     if (text.isEmpty && draft.attachments.isEmpty) return;
     _drafts.remove(key);
     _notifyDraftChanged();
-    await enqueueMessage(
-      text,
-      attachments: draft.attachments,
-      timing: timing,
-    );
+    await enqueueMessage(text, attachments: draft.attachments, timing: timing);
   }
 
   void editQueuedMessage(String id, String nextText) {
@@ -1296,6 +1343,40 @@ class AssistantController extends ChangeNotifier {
         message,
         confirmWrites: confirmWrites,
         entryPoint: entryPoint,
+      );
+    } finally {
+      if (!_closed && !transcript.any((item) => item.id == message.id)) {
+        _restoreDraft(key, draft);
+      }
+    }
+  }
+
+  /// 将草稿作为持续目标提交：目标说明就是本条消息，发送后自动进入续轮。
+  Future<void> sendDraftAsPlanningGoal({
+    bool confirmWrites = false,
+    AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
+  }) async {
+    final key = draftKey;
+    final draft = _drafts[key];
+    if (draft == null) return;
+    final objective = draft.text.trim();
+    if (objective.isEmpty) {
+      throw ArgumentError('请先输入持续目标内容');
+    }
+    final message = UserMessage.withContent(
+      content: [
+        TextBlock(text: objective),
+        for (final file in draft.attachments) file.block,
+      ],
+    );
+    _drafts.remove(key);
+    _notifyDraftChanged();
+    try {
+      await sendMessage(
+        message,
+        confirmWrites: confirmWrites,
+        entryPoint: entryPoint,
+        planningGoalObjective: objective,
       );
     } finally {
       if (!_closed && !transcript.any((item) => item.id == message.id)) {
@@ -1466,6 +1547,8 @@ class AssistantController extends ChangeNotifier {
 
   Completer<void>? _configurationDone;
   Future<void>? _closing;
+  final Map<String, String> _nextTurnModelSelections = {};
+  final Map<String, ReasoningEffort> _nextTurnReasoningSelections = {};
 
   bool get initialized => _initialized;
   bool get initializing => _initializing;
@@ -1494,6 +1577,7 @@ class AssistantController extends ChangeNotifier {
       ),
     );
   }
+
   int get contextInputLimit =>
       contextWindowTokens -
       reservedOutputTokens -
@@ -1632,8 +1716,17 @@ class AssistantController extends ChangeNotifier {
     return profile?.reasoningEffort ?? saved ?? ReasoningEffort.off;
   }
 
-  ReasoningEffort get reasoningEffort =>
-      _sessions.active?.reasoningEffort ?? reasoningEffortFor(modelProfileId);
+  ReasoningEffort get reasoningEffort {
+    final session = _sessions.active;
+    if (session != null) {
+      final queued = _nextTurnReasoningSelections[session.id];
+      if (queued != null) return queued;
+      final selected = _nextTurnModelSelections[session.id];
+      if (selected != null) return reasoningEffortFor(selected);
+    }
+    return session?.reasoningEffort ?? reasoningEffortFor(modelProfileId);
+  }
+
   AssistantPermissionMode get permissionMode => _settings.permissionMode;
   AssistantExecutionPolicy get executionPolicy => _settings.executionPolicy;
   AssistantSpeechSettings get speechSettings => _settings.speech;
@@ -1643,10 +1736,14 @@ class AssistantController extends ChangeNotifier {
   bool get hasTranscriptionCredential => _settings.hasTranscriptionCredential;
   bool get supportsImages =>
       providerCatalog.modelOfProfile(modelProfileId)?.supportsImages ?? false;
-  String get modelProfileId =>
-      _sessions.active?.modelProfileId ??
-      _settings.defaultProfileId ??
-      ProviderCatalog.unconfiguredProfileId;
+  String get modelProfileId {
+    final session = _sessions.active;
+    if (session != null) {
+      return _nextTurnModelSelections[session.id] ?? session.modelProfileId;
+    }
+    return _settings.defaultProfileId ?? ProviderCatalog.unconfiguredProfileId;
+  }
+
   String get modelDisplayName =>
       providerCatalog.modelOfProfile(modelProfileId)?.label ??
       _sessions.active?.modelProfile.model ??
@@ -2788,10 +2885,12 @@ class AssistantController extends ChangeNotifier {
     UserMessage message, {
     bool confirmWrites = false,
     AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
+    String? planningGoalObjective,
   }) => _sessions.sendMessage(
     message,
     confirmWrites: confirmWrites,
     entryPoint: entryPoint,
+    planningGoalObjective: planningGoalObjective,
   );
 
   /// 当前轮次的工具入口，供权限决策与待处理路由使用。
@@ -3124,6 +3223,7 @@ class AssistantController extends ChangeNotifier {
     await _sessions._closeSession();
     await _runtime?.close();
     await _memoryUsage?.drain();
+    await _messageQueue.close();
     _runtime = null;
   }
 

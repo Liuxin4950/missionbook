@@ -55,6 +55,21 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
     }
   }
 
+  Future<void> _saveMessageMode(PlanningMessageMode mode) async {
+    if (_saving || mode == widget.controller.planningMessageMode) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.controller.savePlanningMessageMode(mode);
+    } catch (error) {
+      if (mounted) setState(() => _error = '生成期间消息模式保存失败，请重试');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _editAuthorization() async {
     if (_saving) return;
     final authorization = await showDialog<AssistantPlanningAuthorization>(
@@ -144,6 +159,57 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
                       ),
                       const SizedBox(width: AppMetrics.spaceSm),
                       Expanded(child: Text(option.label)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          if (widget.embedded)
+            appSettingsRowDivider
+          else
+            const SizedBox(height: AppMetrics.spaceMd),
+          AssistantPermissionSettingTile(
+            card: !widget.embedded,
+            icon: Icons.send_outlined,
+            title: '生成期间消息模式',
+            summary: widget.controller.planningMessageMode.label,
+            help: [
+              for (final option in PlanningMessageMode.values)
+                '${option.label} · ${option.description}',
+            ].join('\n'),
+            children: [
+              for (final option in PlanningMessageMode.values)
+                AppInteractiveSurface(
+                  key: Key('planning-message-mode-${option.name}'),
+                  selected: widget.controller.planningMessageMode == option,
+                  enabled: canManage,
+                  onTap: canManage
+                      ? () => unawaited(_saveMessageMode(option))
+                      : null,
+                  child: Row(
+                    children: [
+                      Icon(
+                        widget.controller.planningMessageMode == option
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_off,
+                        size: AppMetrics.iconMd,
+                        color: widget.controller.planningMessageMode == option
+                            ? context.appColors.primary
+                            : context.appColors.textSecondary,
+                      ),
+                      const SizedBox(width: AppMetrics.spaceSm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(option.label),
+                            Text(
+                              option.description,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),

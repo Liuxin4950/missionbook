@@ -78,6 +78,8 @@ kotlin {
 }
 
 dependencies {
+    implementation("io.noties.markwon:core:4.6.2")
+    implementation("io.noties.markwon:ext-tables:4.6.2")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // Flutter 生成的 GeneratedPluginRegistrant 会注册 dev 依赖 integration_test；

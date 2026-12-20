@@ -1,244 +1,37 @@
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 
-/// 弹窗创建或编辑规划对话的「持续目标」（含可选硬性验收条件与自动续轮预算）。
-Future<void> showPlanningGoalEditorDialog(
-  BuildContext context,
-  AssistantController controller, {
-  PlanningGoalSnapshot? existing,
-}) async {
-  final objectiveController = TextEditingController(
-    text: existing?.objective ?? controller.draft,
-  );
-  final roundsController = TextEditingController(
-    text: '${existing?.maxGoalRounds ?? controller.executionPolicy.defaultMaxGoalRounds}',
-  );
-  final firstCrit = existing?.criteria.firstOrNull;
-  final fileKeywordController = TextEditingController(
-    text: firstCrit?.fileNameContains ?? '',
-  );
-  final extController = TextEditingController(
-    text: firstCrit?.requiredExtension ?? '',
-  );
-  final minCharsController = TextEditingController(
-    text: firstCrit?.minCharacters?.toString() ?? '',
-  );
-  final markersController = TextEditingController(
-    text: firstCrit?.requiredSubstrings.join(', ') ?? '',
-  );
-  String? errorText;
+/// 解析规划输入框里的 `/goal` 或 `/目标` 指令；不匹配返回 null。
+class PlanningGoalCommand {
+  const PlanningGoalCommand(this.objective);
 
-  final saved = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setDialogState) {
-        final colors = dialogContext.appColors;
-        final textTheme = Theme.of(dialogContext).textTheme;
-        return AlertDialog(
-          title: Text(existing == null ? '开启持续目标' : '编辑持续目标'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '开启后助手会自动跨轮推进、核验真实文件并自动返工，直到目标达成或达到续轮预算。',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: AppMetrics.spaceMd),
-                  TextField(
-                    key: const Key('planning-goal-objective-input'),
-                    controller: objectiveController,
-                    minLines: 2,
-                    maxLines: 5,
-                    decoration: const InputDecoration(
-                      labelText: '目标说明',
-                      hintText: '例如：续写小说十章，每章至少 3000 字，并制作带目录和夜间模式的 HTML 阅读器',
-                    ),
-                  ),
-                  const SizedBox(height: AppMetrics.spaceMd),
-                  TextField(
-                    key: const Key('planning-goal-rounds-input'),
-                    controller: roundsController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '自动续轮预算（轮）',
-                      helperText: '范围 1–512，达到上限后自动暂停等待确认',
-                    ),
-                  ),
-                  const SizedBox(height: AppMetrics.spaceMd),
-                  Text('可选硬性文件验收条件', style: textTheme.titleSmall),
-                  const SizedBox(height: AppMetrics.spaceXs),
-                  TextField(
-                    key: const Key('planning-goal-file-keyword'),
-                    controller: fileKeywordController,
-                    decoration: const InputDecoration(
-                      labelText: '交付文件名关键词（可选）',
-                      hintText: '例如：阅读器 或 小说续写',
-                    ),
-                  ),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const Key('planning-goal-ext-input'),
-                          controller: extController,
-                          decoration: const InputDecoration(
-                            labelText: '要求扩展名',
-                            hintText: '如 html / md',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: AppMetrics.spaceSm),
-                      Expanded(
-                        child: TextField(
-                          key: const Key('planning-goal-min-chars-input'),
-                          controller: minCharsController,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: '最低字数',
-                            hintText: '如 30000',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppMetrics.spaceSm),
-                  TextField(
-                    key: const Key('planning-goal-markers-input'),
-                    controller: markersController,
-                    decoration: const InputDecoration(
-                      labelText: '必需包含内容标记（逗号分隔，可选）',
-                      hintText: '例如：第十章, 夜间模式',
-                    ),
-                  ),
-                  if (errorText != null) ...[
-                    const SizedBox(height: AppMetrics.spaceSm),
-                    Text(
-                      errorText!,
-                      style: textTheme.bodySmall?.copyWith(color: colors.error),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              key: const Key('planning-goal-save-button'),
-              onPressed: () async {
-                final objective = objectiveController.text.trim();
-                final rounds = int.tryParse(roundsController.text.trim());
-                if (objective.isEmpty) {
-                  setDialogState(() => errorText = '请填写持续目标说明');
-                  return;
-                }
-                if (rounds == null || rounds < 1 || rounds > 512) {
-                  setDialogState(() => errorText = '续轮预算需为 1–512 的整数');
-                  return;
-                }
-                final minCharsRaw = minCharsController.text.trim();
-                final minChars = minCharsRaw.isEmpty
-                    ? null
-                    : int.tryParse(minCharsRaw);
-                if (minCharsRaw.isNotEmpty &&
-                    (minChars == null || minChars <= 0)) {
-                  setDialogState(() => errorText = '最低字数需为正整数');
-                  return;
-                }
-                final fileKeyword = fileKeywordController.text.trim();
-                final ext = extController.text
-                    .trim()
-                    .toLowerCase()
-                    .replaceFirst('.', '');
-                final markers = markersController.text
-                    .split(RegExp(r'[,，]'))
-                    .map((s) => s.trim())
-                    .where((s) => s.isNotEmpty)
-                    .toList();
-                final criteria = <PlanningGoalCriterion>[];
-                if (fileKeyword.isNotEmpty ||
-                    ext.isNotEmpty ||
-                    minChars != null ||
-                    markers.isNotEmpty) {
-                  final parts = [
-                    if (fileKeyword.isNotEmpty) '文件名含「$fileKeyword」',
-                    if (ext.isNotEmpty) '格式 .$ext',
-                    if (minChars != null) '不少于 $minChars 字',
-                    if (markers.isNotEmpty) '包含 ${markers.join("、")}',
-                  ];
-                  criteria.add(
-                    PlanningGoalCriterion(
-                      id: firstCrit?.id ?? const Uuid().v4(),
-                      description: parts.join('，'),
-                      fileNameContains: fileKeyword.isEmpty ? null : fileKeyword,
-                      requiredExtension: ext.isEmpty ? null : ext,
-                      minCharacters: minChars,
-                      requiredSubstrings: markers,
-                    ),
-                  );
-                }
-                try {
-                  if (existing == null) {
-                    await controller.createPlanningGoal(
-                      objective: objective,
-                      maxGoalRounds: rounds,
-                      criteria: criteria,
-                    );
-                  } else {
-                    await controller.editPlanningGoal(
-                      objective: objective,
-                      maxGoalRounds: rounds,
-                      criteria: criteria,
-                    );
-                  }
-                  if (dialogContext.mounted) {
-                    Navigator.of(dialogContext).pop(true);
-                  }
-                } catch (error) {
-                  setDialogState(
-                    () => errorText = userErrorMessage(
-                      error,
-                      fallback: '保存持续目标失败',
-                    ),
-                  );
-                }
-              },
-              child: Text(existing == null ? '开始推进' : '保存修改'),
-            ),
-          ],
-        );
-      },
-    ),
-  );
+  final String objective;
+}
 
-  objectiveController.dispose();
-  roundsController.dispose();
-  fileKeywordController.dispose();
-  extController.dispose();
-  minCharsController.dispose();
-  markersController.dispose();
-  if (saved == true && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(existing == null ? '已开启持续目标并开始推进' : '已更新持续目标')),
-    );
-  }
+PlanningGoalCommand? parsePlanningGoalCommand(String raw) {
+  final match = RegExp(
+    r'^\s*/(?:goal|目标)(?:\s+([\s\S]*))?$',
+    caseSensitive: false,
+  ).firstMatch(raw);
+  if (match == null) return null;
+  return PlanningGoalCommand((match.group(1) ?? '').trim());
+}
+
+/// 输入框以单个 `/` 开头且未输入空格时返回过滤词，用于呼出目标指令菜单。
+String? planningSlashQuery(TextEditingValue value) {
+  if (!value.composing.isCollapsed) return null;
+  final match = RegExp(r'^/([^\s]*)$').firstMatch(value.text);
+  if (match == null) return null;
+  final query = match.group(1)!.toLowerCase();
+  if ('goal'.startsWith(query) || '目标'.startsWith(query)) return query;
+  return null;
 }
 
 /// 持续目标进度卡片（移动端可折叠置于输入框上方，桌面/平板可置于右侧栏展开展示）。
@@ -246,10 +39,12 @@ class PlanningGoalCard extends StatefulWidget {
   const PlanningGoalCard({
     super.key,
     required this.controller,
+    required this.onEditGoal,
     this.collapsible = true,
   });
 
   final AssistantController controller;
+  final VoidCallback onEditGoal;
   final bool collapsible;
 
   @override
@@ -535,13 +330,7 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
                     children: [
                       OutlinedButton.icon(
                         key: const Key('planning-goal-edit-button'),
-                        onPressed: () => unawaited(
-                          showPlanningGoalEditorDialog(
-                            context,
-                            widget.controller,
-                            existing: goal,
-                          ),
-                        ),
+                        onPressed: widget.onEditGoal,
                         icon: const Icon(
                           Icons.edit_outlined,
                           size: AppMetrics.iconSm,

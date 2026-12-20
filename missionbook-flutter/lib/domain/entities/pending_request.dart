@@ -65,10 +65,11 @@ final class PendingRequestTarget {
     this.goalId,
     this.developmentSessionId,
     this.eventId,
+    this.capability,
   });
 
   final String? sessionId, operationId, inboxId, missionId, goalId;
-  final String? developmentSessionId, eventId;
+  final String? developmentSessionId, eventId, capability;
 
   Map<String, Object?> toJson() => {
     if (sessionId != null) 'sessionId': sessionId,
@@ -79,6 +80,7 @@ final class PendingRequestTarget {
     if (developmentSessionId != null)
       'developmentSessionId': developmentSessionId,
     if (eventId != null) 'eventId': eventId,
+    if (capability != null) 'capability': capability,
   };
 
   static PendingRequestTarget? fromJson(Object? value) {
@@ -96,6 +98,7 @@ final class PendingRequestTarget {
       goalId: read('goalId'),
       developmentSessionId: read('developmentSessionId'),
       eventId: read('eventId'),
+      capability: read('capability'),
     );
   }
 }

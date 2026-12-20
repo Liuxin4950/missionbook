@@ -5,6 +5,141 @@ import 'package:agent_core/agent_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('工具上下文收到本轮有效回执字节预算', () async {
+    int? receivedBudget;
+    final loop = _agent(
+      (request, token) {
+        if (!request.messages.whereType<ToolResultMessage>().isNotEmpty) {
+          return _calls([_call('read-1', 1)]);
+        }
+        return _reply('读取完成');
+      },
+      tools: [
+        _tool((input, context) {
+          receivedBudget = context.maxOutputBytes;
+          return ToolOutput.success('结果');
+        }, maxOutputBytes: 32 * 1024),
+      ],
+    );
+    addTearDown(loop.close);
+
+    await loop.run(input: '读取');
+
+    expect(receivedBudget, 32 * 1024);
+  });
+
+  test('未引导时模型请求正常结束', () async {
+    final changes = StreamController<String>.broadcast(sync: true);
+    final sessionChanges = changes.stream
+        .where((sessionKey) => sessionKey == 'session-1')
+        .map((_) {});
+    final loop = _agent((request, token) => _reply('正常完成'));
+    addTearDown(() async {
+      await changes.close();
+      await loop.close();
+    });
+
+    final result = await loop
+        .run(
+          input: '继续',
+          takeSteering: () => const [],
+          steeringChanges: sessionChanges,
+        )
+        .timeout(const Duration(seconds: 2));
+
+    expect(result.answer, '正常完成');
+  });
+
+  test('引导到达时取消旧流式请求并把下一条回复归到新消息', () async {
+    final pending = <UserMessage>[];
+    final changes = StreamController<void>.broadcast(sync: true);
+    addTearDown(changes.close);
+    final model = _SteeringModel();
+    final loop = AgentLoop(
+      model: model,
+      systemPrompt: '测试系统提示',
+      tools: const [],
+      authorize: (_, _, _) => const ToolDecision.allow(),
+    );
+    addTearDown(loop.close);
+
+    final resultFuture = loop.run(
+      input: '继续写小说',
+      takeSteering: () {
+        final claimed = List<UserMessage>.of(pending);
+        pending.clear();
+        return claimed;
+      },
+      steeringChanges: changes.stream,
+    );
+    await model.firstStarted.future.timeout(const Duration(seconds: 2));
+
+    pending.add(UserMessage(text: '把范围缩到前两章'));
+    changes.add(null);
+    final result = await resultFuture.timeout(const Duration(seconds: 2));
+
+    expect(result.answer, '按前两章继续推进');
+    expect(model.requests, 2);
+    expect(
+      model.requestMessages.last.whereType<UserMessage>().last.text,
+      '把范围缩到前两章',
+    );
+    expect(
+      result.messages.whereType<AssistantMessage>().map(
+        (message) => message.text,
+      ),
+      ['按前两章继续推进'],
+    );
+    expect(result.messages.map((message) => message.text), [
+      '继续写小说',
+      '把范围缩到前两章',
+      '按前两章继续推进',
+    ]);
+  });
+
+  test('运行中的引导消息先于新回复入列，并丢弃已过时的模型回答', () async {
+    final pending = <UserMessage>[];
+    final requests = <ModelRequest>[];
+    var requestCount = 0;
+    final loop = _agent((request, token) {
+      requests.add(request);
+      requestCount++;
+      if (requestCount == 1) {
+        pending.add(UserMessage(text: '把范围缩到前两章'));
+        return _reply('没有吸收引导的旧回复');
+      }
+      return _reply('按前两章继续推进');
+    });
+    addTearDown(loop.close);
+
+    final result = await loop.run(
+      input: '继续写小说',
+      takeSteering: () {
+        final claimed = List<UserMessage>.of(pending);
+        pending.clear();
+        return claimed;
+      },
+    );
+
+    expect(result.answer, '按前两章继续推进');
+    expect(requestCount, 2);
+    expect(
+      requests.last.messages.whereType<UserMessage>().last.text,
+      '把范围缩到前两章',
+    );
+    expect(
+      result.messages.whereType<AssistantMessage>().map(
+        (message) => message.text,
+      ),
+      ['按前两章继续推进'],
+    );
+    expect(result.messages.map((message) => message.text), [
+      '继续写小说',
+      '把范围缩到前两章',
+      '按前两章继续推进',
+    ]);
+  });
+
   test('有进展的50批调用继续运行，第16批的写入各执行一次', () async {
     var requests = 0;
     var reads = 0;
@@ -905,6 +1040,35 @@ final class _Model implements AgentModel {
   }
 }
 
+final class _SteeringModel implements StreamingAgentModel {
+  final firstStarted = Completer<void>();
+  final requestMessages = <List<AgentMessage>>[];
+  final _never = Completer<void>();
+  var requests = 0;
+
+  @override
+  Future<ModelResponse> complete(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) async => throw StateError('测试需要验证流式请求取消');
+
+  @override
+  Stream<ModelStreamEvent> stream(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) async* {
+    requests++;
+    requestMessages.add(request.messages);
+    if (requests == 1) {
+      firstStarted.complete();
+      yield const ModelTextDelta(0, '旧回复不应入列');
+      await cancellation.wait(_never.future);
+      return;
+    }
+    yield ModelCompleted(_reply('按前两章继续推进'));
+  }
+}
+
 AgentLoop _agent(
   _Responder respond, {
   SkillCatalog? skills,
@@ -927,6 +1091,7 @@ AgentLoop _agent(
 AgentTool _tool(
   ToolHandler handler, {
   bool Function(Map<String, Object?>)? readOnlyWhen,
+  int? maxOutputBytes,
 }) => AgentTool(
   definition: ToolDefinition(
     name: 'query',
@@ -942,6 +1107,7 @@ AgentTool _tool(
   ),
   execute: handler,
   readOnlyWhen: readOnlyWhen,
+  maxOutputBytes: maxOutputBytes,
 );
 
 ToolCallBlock _call(String id, int n) =>

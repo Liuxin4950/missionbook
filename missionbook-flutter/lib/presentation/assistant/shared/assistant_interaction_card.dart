@@ -128,6 +128,7 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
   bool _submitting = false;
   bool _stale = false;
   String? _message;
+  InteractionAnswer? _submittedAnswer;
   final _selected = <String>{};
   DateTime? _date;
   TimeOfDay? _time;
@@ -139,11 +140,17 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
   @override
   void initState() {
     super.initState();
-    final request = _request;
-    _duration = TextEditingController(
-      text: request.suggestedMinutes?.toString() ?? '',
-    );
+    _duration = TextEditingController();
     _freeText = TextEditingController();
+    _syncRequestInputs(_request);
+  }
+
+  void _syncRequestInputs(InteractionRequest request) {
+    _duration.text = request.suggestedMinutes?.toString() ?? '';
+    _freeText.clear();
+    _selected.clear();
+    _date = null;
+    _time = null;
     if (request.suggestedDate case final date?) {
       _date = DateTime.tryParse('${date}T00:00:00Z');
     }
@@ -153,6 +160,21 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
         _time = TimeOfDay(hour: parts[0]!, minute: parts[1]!);
       }
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant AssistantInteractionCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldRequest = oldWidget.view.request;
+    final request = _request;
+    if (oldRequest.id == request.id && oldRequest.version == request.version) {
+      return;
+    }
+    _syncRequestInputs(request);
+    _submitting = false;
+    _stale = false;
+    _message = null;
+    _submittedAnswer = null;
   }
 
   @override
@@ -174,6 +196,7 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
       _submitting = false;
       _message = result.message;
       if (result.status == InteractionResultStatus.stale) _stale = true;
+      if (result.isSuccess) _submittedAnswer = answer;
     });
   }
 
@@ -276,27 +299,52 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
     final theme = Theme.of(context);
     final view = widget.view;
     final request = view.request;
-    final answered = view.state == InteractionState.answered;
-    if (answered && view.answer != null) {
+    final submittedAnswer = _submittedAnswer;
+    final answer =
+        view.answer ??
+        (submittedAnswer?.requestId == request.id &&
+                submittedAnswer?.version == request.version
+            ? submittedAnswer
+            : null);
+    final answered = view.state == InteractionState.answered || answer != null;
+    if (answered && answer != null) {
       return _shell(
         context,
         key: ValueKey('interaction-card-${request.id}'),
-        child: Row(
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              Icons.check_circle_outline_rounded,
-              size: AppMetrics.iconMd,
-              color: context.appColors.primary,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.check_circle_outline_rounded,
+                  size: AppMetrics.iconMd,
+                  color: context.appColors.primary,
+                ),
+                const SizedBox(width: AppMetrics.spaceSm),
+                Expanded(
+                  child: Text(
+                    '已回答：${formatInteractionAnswerValue(request, answer)}',
+                    key: ValueKey('interaction-answered-${request.id}'),
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: AppMetrics.spaceSm),
-            Expanded(
-              child: Text(
-                '已回答：${formatInteractionAnswerValue(request, view.answer!)}',
-                key: ValueKey('interaction-answered-${request.id}'),
-                style: theme.textTheme.bodyMedium,
+            if (view.resultMessage case final resultMessage?)
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: AppMetrics.iconMd + AppMetrics.spaceSm,
+                  top: AppMetrics.spaceXs,
+                ),
+                child: Text(
+                  resultMessage,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: context.appColors.textSecondary,
+                  ),
+                ),
               ),
-            ),
           ],
         ),
       );

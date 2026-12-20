@@ -1,9 +1,13 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/planning_library.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/assistant/chat/planning_library_page.dart';
+import 'package:mission_book/presentation/assistant/chat/planning_html_preview_page.dart';
 import 'package:mission_book/presentation/assistant/chat/planning_library_preview.dart';
 import 'package:mission_book/presentation/assistant/shared/assistant_markdown.dart';
 
@@ -86,6 +90,7 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
     int? endLine,
     int? startChar,
     int? maxChars,
+    int? maxResultBytes,
     int? limit,
     CancellationToken? token,
   }) async {
@@ -167,6 +172,12 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
     };
   }
 
+  @override
+  Future<Uint8List?> readOriginalBytes(
+    String id, {
+    int maxBytes = 20 * 1024 * 1024,
+  }) async => Uint8List.fromList(utf8.encode('<h1>HTML ready</h1>'));
+
   final exportedIds = <String>[];
 
   @override
@@ -237,6 +248,29 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
 }
 
 void main() {
+  testWidgets('HTML 交付可在聊天内嵌入预览，平台不可用时回退为源码', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: PlanningHtmlInlinePreview(
+              library: _FakeWorkspaceLibrary(),
+              fileId: 'f-html',
+              title: 'prototype.html',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('HTML 源码'), findsOneWidget);
+    expect(find.textContaining('HTML ready'), findsOneWidget);
+    expect(find.textContaining('当前平台暂不支持内置网页渲染'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('资料空间渲染 6 个分类芯片并按类型筛选任意格式文件', (tester) async {
     final library = _FakeWorkspaceLibrary();
     Map<String, Object?>? referenced;

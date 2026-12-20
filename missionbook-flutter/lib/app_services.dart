@@ -220,6 +220,10 @@ class _AppServices {
           ..attach(ProactivePendingAdapter(_assistant))
           ..attach(DevelopmentApprovalPendingAdapter(_development))
           ..attach(DevelopmentQuestionPendingAdapter(_development));
+    _deviceCapabilities = DeviceCapabilityService(
+      pendingRequests: _pendingRequests,
+      gateway: createDeviceCapabilityGateway(),
+    );
     if (proactivePreferences != null && _usage.supported) {
       _supervision = AssistantSupervision(
         _assistant,
@@ -353,6 +357,7 @@ class _AppServices {
         _development.updateModelConfig(_assistant.providerCatalog);
       }
       await _pendingRequests.refresh();
+      await _deviceCapabilities.refresh();
       if (_deliveryClose == null) await _requestDelivery.start();
     } on Object catch (error) {
       debugPrint('助手通知初始化失败：${error.runtimeType}');
@@ -459,6 +464,7 @@ class _AppServices {
   late final ProactiveOrchestrator _proactiveOrchestrator;
   late final PendingRequestService _pendingRequests;
   PendingRequestService get pendingRequests => _pendingRequests;
+  late final DeviceCapabilityService _deviceCapabilities;
   final _pendingRequestOpen = StreamController<String>.broadcast(sync: true);
   final _pendingPendingRequestIds = <String>[];
   static const _pendingRequestOpenBufferLimit = 32;
@@ -507,6 +513,7 @@ class _AppServices {
         (
           name: 'pending requests',
           close: () async {
+            _deviceCapabilities.dispose();
             _pendingRequests.dispose();
             _supervision?.dispose();
           },

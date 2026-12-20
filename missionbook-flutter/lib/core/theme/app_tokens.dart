@@ -42,6 +42,9 @@ abstract final class AppMetrics {
   /// 宽屏今天页计划区的最低展示高度，与右侧摘要卡形成稳定层级。
   static const dashboardScheduleMinHeight = 560.0;
 
+  /// 聊天时间线内的网页预览区域，保证窄屏可操作且宽屏不挤占整页。
+  static const inlinePreviewHeight = 400.0;
+
   // 描边和阴影 token：1px 常规分隔，1.5px 聚焦/选中；阴影保持轻量。
   static const strokeThin = 1.0;
   static const strokeFocus = 1.5;

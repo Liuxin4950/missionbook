@@ -44,7 +44,9 @@ import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 import '../../missions/shared/mission_display_widgets.dart';
 import '../../../application/assistant/assistant_ports.dart';
+import '../../../application/assistant/assistant_settings.dart';
 import '../shared/assistant_display_widgets.dart';
+import '../shared/capability_request_action.dart';
 import '../shared/pending_request_center.dart';
 import '../../../domain/entities/pending_request.dart';
 import '../shared/assistant_session_list.dart';
@@ -101,6 +103,8 @@ class _AssistantPageState extends State<AssistantPage> {
   String? _draftSession;
   bool _developmentModeSelected = false;
   bool _librarySpaceSelected = false;
+  bool _goalMode = false;
+  String? _dismissedSlashText;
   bool _sidebarCollapsed = false;
   bool _planningInspectorCollapsed = false;
   late final DevelopmentModeController _development = widget.development;
@@ -145,6 +149,11 @@ class _AssistantPageState extends State<AssistantPage> {
       _voiceInputError = null;
       _input.text = widget.controller.draftFor(id);
       _attachments = widget.controller.attachmentsFor(id);
+      if (_goalMode) {
+        _goalMode = false;
+        _dismissedSlashText = null;
+        _refresh();
+      }
     }
     final outputStructure = widget.controller.outputRevision;
     final outputChanged =
@@ -170,8 +179,10 @@ class _AssistantPageState extends State<AssistantPage> {
     return Object.hash(
       controller.currentSessionId,
       controller.conversations,
+      controller.pendingQueueCount,
       controller.isBusy,
       controller.isRunning,
+      controller.planningMessageMode,
       controller.persona.name,
       controller.sessionTitle,
       Object.hash(
@@ -437,7 +448,8 @@ class _AssistantPageState extends State<AssistantPage> {
                                             ? const Text(
                                                 '支持存储任意格式文件与文档',
                                                 maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                               )
                                             : _pageSubtitle(controller),
                                         action: Row(
@@ -450,7 +462,8 @@ class _AssistantPageState extends State<AssistantPage> {
                                             ..._activeHeaderActions(
                                               showNew:
                                                   !wide || _sidebarCollapsed,
-                                              compact: headerBox.maxWidth < 520,
+                                                compact:
+                                                    headerBox.maxWidth < 520,
                                             ),
                                           ],
                                         ),
@@ -487,8 +500,8 @@ class _AssistantPageState extends State<AssistantPage> {
                                               _setDevelopmentViewMode(
                                                 DevelopmentViewMode.native,
                                               ),
-                                          onReload:
-                                              _developmentWebController.reload,
+                                            onReload: _developmentWebController
+                                                .reload,
                                           onOpenExternal: () => unawaited(
                                             _openDevelopmentExternalBrowser(),
                                           ),
@@ -685,6 +698,8 @@ class _AssistantPageState extends State<AssistantPage> {
                       PlanningGoalCard(
                         controller: controller,
                         collapsible: true,
+                        onEditGoal: () =>
+                            _editPlanningGoalInComposer(controller),
                       ),
                       PlanningQueueBar(controller: controller),
                     ],
@@ -733,7 +748,9 @@ class _AssistantPageState extends State<AssistantPage> {
                             ),
                             const Spacer(),
                             IconButton(
-                              key: const Key('planning-wide-inspector-collapse'),
+                              key: const Key(
+                                'planning-wide-inspector-collapse',
+                              ),
                               tooltip: '收起侧栏',
                               icon: const Icon(Icons.chevron_right_rounded),
                               onPressed: () => setState(
@@ -757,6 +774,8 @@ class _AssistantPageState extends State<AssistantPage> {
                               PlanningGoalCard(
                                 controller: controller,
                                 collapsible: false,
+                                onEditGoal: () =>
+                                    _editPlanningGoalInComposer(controller),
                               ),
                               PlanningQueueBar(
                                 controller: controller,
@@ -778,9 +797,8 @@ class _AssistantPageState extends State<AssistantPage> {
                       key: const Key('planning-wide-inspector-expand'),
                       tooltip: '展开目标与队列侧栏',
                       icon: const Icon(Icons.chevron_left_rounded),
-                      onPressed: () => setState(
-                        () => _planningInspectorCollapsed = false,
-                      ),
+                      onPressed: () =>
+                          setState(() => _planningInspectorCollapsed = false),
                     ),
                   ),
                 ),
@@ -960,7 +978,10 @@ class _AssistantPageState extends State<AssistantPage> {
         key: const Key('assistant-mode-switch'),
         pill: true,
         options: const {false: '规划', true: '开发'},
-        icons: const {false: Icons.event_note_rounded, true: Icons.code_rounded},
+        icons: const {
+          false: Icons.event_note_rounded,
+          true: Icons.code_rounded,
+        },
         selected: _developmentModeSelected,
         onSelected: _selectMode,
       ),
@@ -1043,9 +1064,7 @@ class _AssistantPageState extends State<AssistantPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: selected
-                        ? appColors.primary
-                        : appColors.textPrimary,
+                    color: selected ? appColors.primary : appColors.textPrimary,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
@@ -1097,6 +1116,8 @@ class _AssistantPageState extends State<AssistantPage> {
     setState(() {
       _developmentModeSelected = selected;
       _librarySpaceSelected = false;
+      _goalMode = false;
+      _dismissedSlashText = null;
       _sidebarSearch.clear();
       if (selected) {
         _developmentDraftSession = _development.currentSessionId;
@@ -1381,7 +1402,8 @@ class _AssistantPageState extends State<AssistantPage> {
     if (!mounted ||
         _developmentModeSelected ||
         sessionId != controller.currentSessionId ||
-        controller.isBusy) {
+        controller.configuring ||
+        controller.needsOutcomeResolution) {
       return;
     }
     try {
@@ -1392,6 +1414,9 @@ class _AssistantPageState extends State<AssistantPage> {
         );
       } else {
         await controller.selectSessionModel(selected);
+      }
+      if (mounted && controller.isRunning) {
+        _showNotice('模型已选好，将在当前生成结束后用于下一轮');
       }
     } catch (error) {
       if (mounted) {
@@ -1588,7 +1613,12 @@ class _AssistantPageState extends State<AssistantPage> {
       decoded = Uri.decodeFull(trimmed);
     } catch (_) {}
     var candidate = decoded;
-    for (final prefix in ['library://', 'sandbox://', 'sandbox:/', 'file:///']) {
+    for (final prefix in [
+      'library://',
+      'sandbox://',
+      'sandbox:/',
+      'file:///',
+    ]) {
       if (candidate.toLowerCase().startsWith(prefix)) {
         candidate = candidate.substring(prefix.length);
         break;
@@ -1602,14 +1632,18 @@ class _AssistantPageState extends State<AssistantPage> {
       final fileId = info['fileId'];
       final name = info['name'];
       if (fileId is String && fileId.isNotEmpty && mounted) {
-        _openLibraryFile(fileId, name is String && name.isNotEmpty ? name : fileId);
+        _openLibraryFile(
+          fileId,
+          name is String && name.isNotEmpty ? name : fileId,
+        );
         return true;
       }
     } catch (_) {}
     if (basename.isNotEmpty) {
       try {
         final page = await library.list(0, query: basename);
-        final files = (page['files'] as List? ?? const []).whereType<Map<Object?, Object?>>();
+        final files = (page['files'] as List? ?? const [])
+            .whereType<Map<Object?, Object?>>();
         for (final file in files) {
           final fileId = file['fileId'];
           final name = file['name'];
@@ -1848,7 +1882,9 @@ class _AssistantPageState extends State<AssistantPage> {
                       label: '下载',
                       onPressed: () {
                         ContextMenuController.removeAny();
-                        unawaited(_downloadTextAsFile(selected, extension: 'txt'));
+                        unawaited(
+                          _downloadTextAsFile(selected, extension: 'txt'),
+                        );
                       },
                     ),
                   );
@@ -1897,6 +1933,53 @@ class _AssistantPageState extends State<AssistantPage> {
   void _usePrompt(String prompt) {
     _input.text = prompt;
     widget.controller.saveDraft(_draftSession, prompt);
+    _inputFocus.requestFocus();
+  }
+
+  /// 进入目标输入态：在输入框内容前显示「目标」标签，发送时创建或更新持续目标。
+  void _activateGoalMode({bool fromSlash = false}) {
+    final controller = widget.controller;
+    if (controller.isBusy) return;
+    final current = _input.text;
+    var text = current;
+    if (fromSlash || planningSlashQuery(_input.value) != null) {
+      text = '';
+    } else if (text.trim().isEmpty) {
+      final existing = controller.activePlanningGoal;
+      if (existing != null) text = existing.objective;
+    }
+    if (text != current) {
+      _input.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    }
+    controller.saveDraft(_draftSession, text);
+    setState(() {
+      _goalMode = true;
+      _dismissedSlashText = null;
+    });
+    _inputFocus.requestFocus();
+  }
+
+  void _cancelGoalMode() {
+    if (!_goalMode) return;
+    setState(() => _goalMode = false);
+    _inputFocus.requestFocus();
+  }
+
+  void _editPlanningGoalInComposer(AssistantController controller) {
+    final goal = controller.activePlanningGoal;
+    if (goal == null) return;
+    _input.value = TextEditingValue(
+      text: goal.objective,
+      selection: TextSelection.collapsed(offset: goal.objective.length),
+    );
+    controller.saveDraft(_draftSession, goal.objective);
+    setState(() {
+      _goalMode = true;
+      _dismissedSlashText = null;
+    });
     _inputFocus.requestFocus();
   }
 
@@ -2034,9 +2117,7 @@ class _AssistantPageState extends State<AssistantPage> {
       return;
     }
     if (request.kind == PendingRequestKind.capability) {
-      await AssistantScope.maybeOf(
-        context,
-      )?.device?.openSettings(exactAlarms: false);
+      await openCapabilityPendingRequest(context, request);
       return;
     }
     if (target?.operationId != null && target!.operationId!.isNotEmpty) {

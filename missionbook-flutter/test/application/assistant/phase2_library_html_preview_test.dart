@@ -97,6 +97,27 @@ void main() {
     expect(planningFileKindLabel('text', extension: 'html'), '网页 HTML');
   });
 
+  test('资料库工具回执保留正文、续读位置与文件列表', () {
+    final receipt = parsePlanningLibraryToolReceipt(
+      jsonEncode({
+        'fileId': 'library-1',
+        'name': 'notes.md',
+        'kind': 'text',
+        'text': '下一段正文',
+        'hasMore': true,
+        'nextStartChar': 32000,
+        'files': [
+          {'fileId': 'library-2', 'name': 'report.html'},
+        ],
+      }),
+    );
+
+    expect(receipt?.text, '下一段正文');
+    expect(receipt?.hasNext, isTrue);
+    expect(receipt?.nextStartChar, 32000);
+    expect(receipt?.files.single['name'], 'report.html');
+  });
+
   test('markPlanningFile 在自动权限下免审批，在标准权限下仍需确认', () {
     final relaxed = decideAssistantToolPermission(
       toolName: 'library',

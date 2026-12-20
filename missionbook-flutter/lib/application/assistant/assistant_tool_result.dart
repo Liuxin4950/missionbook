@@ -17,13 +17,17 @@ class AssistantToolResultFormatter {
   final DateTime Function() _clock;
   final tz.Location _location;
 
-  ToolOutput format(ToolOutput output, {bool includeTimeContext = true}) {
-    if (output.isError) return output.bounded();
+  ToolOutput format(
+    ToolOutput output, {
+    bool includeTimeContext = true,
+    int maxBytes = ToolOutput.maxTextBytes,
+  }) {
+    if (output.isError) return output.bounded(maxBytes: maxBytes);
     final Object? value;
     try {
       value = jsonDecode(output.text);
     } on FormatException {
-      return output.bounded();
+      return output.bounded(maxBytes: maxBytes);
     }
     final formatted = _value(value, _location);
     if (includeTimeContext && formatted is Map<String, Object?>) {
@@ -34,7 +38,9 @@ class AssistantToolResultFormatter {
         'today': calendarDate(now),
       };
     }
-    return ToolOutput.success(jsonEncode(formatted)).bounded();
+    return ToolOutput.success(
+      jsonEncode(formatted),
+    ).bounded(maxBytes: maxBytes);
   }
 
   Object? _value(Object? value, tz.Location inherited) {

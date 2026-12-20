@@ -236,7 +236,7 @@ void main() {
     await open(tester, const MemoryPage(), goals: goals, height: 1200);
     expect(find.text('全部记忆'), findsNothing);
     expect(find.textContaining('身份与稳定偏好'), findsWidgets);
-    expect(find.textContaining('引用该目标时载入'), findsWidgets);
+    expect(find.textContaining('目标甲'), findsWidgets);
     expect(find.textContaining('待验证观察'), findsWidgets);
     expect(find.textContaining('未验证'), findsWidgets);
     await tester.tap(find.byKey(const Key('memory-filters')));
@@ -395,10 +395,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('考试周临时安排'), findsOneWidget);
     expect(find.textContaining('已过期'), findsOneWidget);
-    await tester.tap(find.text('来源与有效期'));
+    await tester.tap(find.text('详情'));
     await tester.pumpAndSettle();
     expect(find.textContaining('用户明确陈述'), findsWidgets);
-    expect(find.textContaining('已停止自动载入'), findsOneWidget);
+    expect(find.text('已过期'), findsOneWidget);
+    expect(find.textContaining('有效至'), findsOneWidget);
     await close(tester);
   });
 

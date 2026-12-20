@@ -140,7 +140,7 @@ void main() {
     expect(output.text, contains('"parts":2'));
     expect(library.ensureIndex, isTrue);
     expect(library.token, same(token));
-    expect(tool.maxOutputBytes, 256 * 1024);
+    expect(tool.maxOutputBytes, 512 * 1024);
   });
 
   test('library 新增 append/replace/read 自主读量参数路由与三档权限边界', () {

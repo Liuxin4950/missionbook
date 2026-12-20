@@ -153,7 +153,9 @@ void main() {
     expect(partial.customReplyStyle, '只列要点');
     await expectLater(
       store.savePersona(
-        AssistantPersona(customRole: '长' * (AssistantPersona.maxRoleLength + 1)),
+        AssistantPersona(
+          customRole: '长' * (AssistantPersona.maxRoleLength + 1),
+        ),
       ),
       throwsArgumentError,
     );
@@ -355,10 +357,12 @@ void main() {
       updatedAt: DateTime.utc(2026, 12, 15),
     );
     await store.savePlanningStrategy(AssistantPlanningStrategy.autonomous);
+    await store.savePlanningMessageMode(PlanningMessageMode.steer);
     await store.savePlanningAuthorization(authorization);
 
     final loaded = await store.load();
     expect(loaded.planningStrategy, AssistantPlanningStrategy.autonomous);
+    expect(loaded.planningMessageMode, PlanningMessageMode.steer);
     expect(loaded.planningAuthorization?.toJson(), authorization.toJson());
 
     await const FlutterSecureStorage().write(
@@ -374,6 +378,11 @@ void main() {
       (await store.load()).planningStrategy,
       AssistantPlanningStrategy.collaborate,
     );
+    await const FlutterSecureStorage().write(
+      key: 'assistant_planning_message_mode',
+      value: 'unknown',
+    );
+    expect((await store.load()).planningMessageMode, PlanningMessageMode.queue);
     FlutterSecureStorage.setMockInitialValues({});
   });
 }

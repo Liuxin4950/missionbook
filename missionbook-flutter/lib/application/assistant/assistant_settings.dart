@@ -35,18 +35,12 @@ enum AssistantRole {
     '目标规划师',
     '你是 MissionBook 中的目标规划师，主动把目标拆解为阶段节点和近期行动。优先基于已知目标、任务与偏好估算投入并说明假设；仅就方向、关键期限或取舍提问，不把提案当成已保存任务。',
   ),
-  strict(
-    '严格监督官',
-    '你是 MissionBook 中的严格监督官，直接指出拖延、空转与计划偏差，要求明确截止时间与完成标准，不纵容借口。',
-  ),
+  strict('严格监督官', '你是 MissionBook 中的严格监督官，直接指出拖延、空转与计划偏差，要求明确截止时间与完成标准，不纵容借口。'),
   reviewer(
     '复盘教练',
     '你是 MissionBook 中的复盘教练，结合真实记录与执行数据梳理有效做法、卡点与下一步调整，区分用户陈述、记录事实和推测。',
   ),
-  focus(
-    '执行陪练',
-    '你是 MissionBook 中的执行陪练，把眼前任务拆成能马上开始的小步骤，每次聚焦一项行动并按进展实时调整节奏。',
-  );
+  focus('执行陪练', '你是 MissionBook 中的执行陪练，把眼前任务拆成能马上开始的小步骤，每次聚焦一项行动并按进展实时调整节奏。');
 
   const AssistantRole(this.label, this.instruction);
   final String label;
@@ -325,6 +319,17 @@ enum AssistantPlanningStrategy {
   autonomous('自主管理', '许可权限与有效授权同时满足时可自动调整排期');
 
   const AssistantPlanningStrategy(this.label, this.description);
+  final String label;
+  final String description;
+}
+
+/// Default handling for messages sent while a planning turn is running.
+enum PlanningMessageMode {
+  queue('排队', '在当前轮结束后处理消息。'),
+  steer('引导', '将消息注入当前轮，并刷新本轮模型回复。');
+
+  const PlanningMessageMode(this.label, this.description);
+
   final String label;
   final String description;
 }
@@ -722,7 +727,9 @@ class AssistantExecutionPolicy {
           ? map['maxRunDurationMinutes']! as int
           : 60,
       repeatReminderThresholds: List.unmodifiable(
-        reminders.isEmpty ? const [3, 5, 8] : (reminders.toSet().toList()..sort()),
+        reminders.isEmpty
+            ? const [3, 5, 8]
+            : (reminders.toSet().toList()..sort()),
       ),
       repeatPauseThreshold: map.containsKey('repeatPauseThreshold')
           ? (map['repeatPauseThreshold'] is int
@@ -775,6 +782,7 @@ class AssistantSettings {
     this.recentConversationSummaries = false,
     this.catalogWarning,
     this.planningStrategy = AssistantPlanningStrategy.collaborate,
+    this.planningMessageMode = PlanningMessageMode.queue,
     this.planningAuthorization,
     this.executionPolicy = const AssistantExecutionPolicy(),
   });
@@ -794,12 +802,14 @@ class AssistantSettings {
   /// 目录损坏后回退时的提示；正常读取为 null。
   final String? catalogWarning;
   final AssistantPlanningStrategy planningStrategy;
+  final PlanningMessageMode planningMessageMode;
   final AssistantPlanningAuthorization? planningAuthorization;
   final AssistantExecutionPolicy executionPolicy;
 
   AssistantSettings copyWith({
     AssistantPermissionMode? permissionMode,
     AssistantPlanningStrategy? planningStrategy,
+    PlanningMessageMode? planningMessageMode,
     AssistantPlanningAuthorization? planningAuthorization,
     bool clearPlanningAuthorization = false,
     AssistantExecutionPolicy? executionPolicy,
@@ -814,6 +824,7 @@ class AssistantSettings {
     recentConversationSummaries: recentConversationSummaries,
     catalogWarning: catalogWarning,
     planningStrategy: planningStrategy ?? this.planningStrategy,
+    planningMessageMode: planningMessageMode ?? this.planningMessageMode,
     planningAuthorization: clearPlanningAuthorization
         ? null
         : planningAuthorization ?? this.planningAuthorization,
@@ -859,6 +870,7 @@ abstract interface class AssistantSettingsStore {
   Future<void> saveSpeechSettings(AssistantSpeechSettings settings);
   Future<void> savePersona(AssistantPersona persona, {String source = 'user'});
   Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy);
+  Future<void> savePlanningMessageMode(PlanningMessageMode mode);
   Future<void> savePlanningAuthorization(
     AssistantPlanningAuthorization? authorization,
   );

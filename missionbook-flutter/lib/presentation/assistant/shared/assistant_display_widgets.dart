@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../../../application/assistant/assistant_ports.dart';
 import '../../../application/assistant/assistant_settings.dart';
@@ -100,7 +101,12 @@ class AssistantOutputScroll extends ScrollController {
     if (event.depth != 0) return false;
     final visible = showJump;
     _restore = null;
-    _following = _atLatest(event.metrics);
+    final towardLatest = reverse
+        ? event.direction == ScrollDirection.reverse
+        : event.direction == ScrollDirection.forward;
+    _following = event.direction == ScrollDirection.idle
+        ? _atLatest(event.metrics)
+        : towardLatest;
     if (_following) {
       _unread = false;
       _positions.remove(_key);

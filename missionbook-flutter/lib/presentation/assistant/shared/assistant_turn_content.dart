@@ -112,15 +112,19 @@ class AssistantTurnContent extends StatelessWidget {
           needsAttention: pendingNeedsAttention,
           initiallyExpanded: pendingCalls.contains(focusOperationCallId),
           label: pendingWaiting
-              ? '等待确认操作'
+              ? '等待确认'
               : pendingNeedsAttention
               ? '操作需要处理'
               : pendingWaitingModel &&
                     pendingContent.isEmpty &&
                     pendingCalls.isEmpty
               ? '正在等待模型响应…'
-              : pendingStreaming
+              : pendingStreaming && pendingCalls.isEmpty
               ? '正在思考'
+              : pendingRunning
+              ? '正在执行操作'
+              : pendingCalls.isNotEmpty
+              ? '处理过程 · 已完成'
               : '处理过程',
           operationCount: pendingCalls.length,
           children: List<Widget>.of(pendingContent),
@@ -226,6 +230,8 @@ class AssistantTurnContent extends StatelessWidget {
                       operation: operation,
                       initiallyExpanded: block.id == focusOperationCallId,
                       onOpenReference: onOpenReference,
+                      onOpenLibraryFile: onOpenLibraryFile,
+                      onExportLibraryFile: onExportLibraryFile,
                     )
                   : TextButton.icon(
                       key: ValueKey(block.id),
@@ -331,10 +337,7 @@ class AssistantTurnContent extends StatelessWidget {
           );
         } else {
           for (var i = 0; i < content.length; i++) {
-            addNonProcess(
-              content[i],
-              wrapKey: i == 0 ? key : null,
-            );
+            addNonProcess(content[i], wrapKey: i == 0 ? key : null);
           }
         }
       }
@@ -345,7 +348,10 @@ class AssistantTurnContent extends StatelessWidget {
           addNonProcess(
             Padding(
               padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
-              child: AssistantInteractionCard(controller: controller, view: view),
+              child: AssistantInteractionCard(
+                controller: controller,
+                view: view,
+              ),
             ),
           );
         }
@@ -383,10 +389,7 @@ class AssistantTurnContent extends StatelessWidget {
         );
       }
       if (index < messages.length) {
-        collectRequest(
-          messages[index],
-          '$identity:request:${requestIndex++}',
-        );
+        collectRequest(messages[index], '$identity:request:${requestIndex++}');
       }
     }
     final live = running && (activity?.modelRequestRunning ?? false);
@@ -454,7 +457,7 @@ class AssistantTurnContent extends StatelessWidget {
   }
 }
 
-class _LibraryDeliveryCard extends StatelessWidget {
+class _LibraryDeliveryCard extends StatefulWidget {
   const _LibraryDeliveryCard({
     required this.file,
     required this.controller,
@@ -467,7 +470,19 @@ class _LibraryDeliveryCard extends StatelessWidget {
   final void Function(String fileId, String name)? onOpen;
   final ValueChanged<String>? onExport;
 
-  Future<void> _showActions(BuildContext context, String fileId, String name) async {
+  @override
+  State<_LibraryDeliveryCard> createState() => _LibraryDeliveryCardState();
+}
+
+class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
+  bool _previewOpen = false;
+
+  Future<void> _showActions(
+    BuildContext context,
+    String fileId,
+    String name,
+  ) async {
+    final file = widget.file;
     final ext = file['extension'] as String?;
     final isHtml = isHtmlLibraryFile(ext, name);
     final choice = await showAdaptiveSheet<String>(
@@ -478,28 +493,28 @@ class _LibraryDeliveryCard extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isHtml && controller.library != null)
+            if (isHtml && widget.controller.library != null)
               ListTile(
                 key: Key('library-delivery-action-preview-$fileId'),
                 leading: const Icon(Icons.web_outlined),
                 title: const Text('预览网页'),
                 onTap: () => Navigator.of(context).pop('preview'),
               ),
-            if (onExport != null)
+            if (widget.onExport != null)
               ListTile(
                 key: Key('library-delivery-action-export-$fileId'),
                 leading: const Icon(Icons.download_outlined),
                 title: const Text('下载 / 另存为'),
                 onTap: () => Navigator.of(context).pop('export'),
               ),
-            if (onOpen != null)
+            if (widget.onOpen != null)
               ListTile(
                 key: Key('library-delivery-action-open-$fileId'),
                 leading: const Icon(Icons.open_in_new_rounded),
                 title: const Text('打开查看'),
                 onTap: () => Navigator.of(context).pop('open'),
               ),
-            if (controller.library != null)
+            if (widget.controller.library != null)
               ListTile(
                 leading: const Icon(Icons.copy_rounded),
                 title: const Text('复制文件全文'),
@@ -512,7 +527,7 @@ class _LibraryDeliveryCard extends StatelessWidget {
     if (!context.mounted || choice == null) return;
     switch (choice) {
       case 'preview':
-        final library = controller.library;
+        final library = widget.controller.library;
         if (library != null) {
           unawaited(
             openPlanningHtmlPreview(
@@ -524,13 +539,13 @@ class _LibraryDeliveryCard extends StatelessWidget {
           );
         }
       case 'export':
-        onExport?.call(fileId);
+        widget.onExport?.call(fileId);
       case 'open':
-        onOpen?.call(fileId, name);
+        widget.onOpen?.call(fileId, name);
       case 'copy':
         final messenger = ScaffoldMessenger.maybeOf(context);
         try {
-          final bytes = await controller.library!.readOriginalBytes(
+          final bytes = await widget.controller.library!.readOriginalBytes(
             fileId,
             maxBytes: 4 * 1024 * 1024,
           );
@@ -551,6 +566,7 @@ class _LibraryDeliveryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appColors = context.appColors;
+    final file = widget.file;
     final fileId = file['fileId'] as String;
     final name = file['name'] as String;
     final ext = file['extension'] as String?;
@@ -566,20 +582,12 @@ class _LibraryDeliveryCard extends StatelessWidget {
       if (bytes != null) formatPlanningBytes(bytes),
     ].join(' · ');
 
-    void openPreview() {
-      final library = controller.library;
-      if (library == null) {
-        onOpen?.call(fileId, name);
-        return;
+    void togglePreview() {
+      if (widget.controller.library == null) {
+        widget.onOpen?.call(fileId, name);
+      } else {
+        setState(() => _previewOpen = !_previewOpen);
       }
-      unawaited(
-        openPlanningHtmlPreview(
-          context,
-          library: library,
-          fileId: fileId,
-          title: name,
-        ),
-      );
     }
 
     return Material(
@@ -589,75 +597,105 @@ class _LibraryDeliveryCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         side: BorderSide(color: appColors.hairline),
       ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-        onTap: isHtml && controller.library != null
-            ? openPreview
-            : (onOpen != null ? () => onOpen!(fileId, name) : null),
-        onLongPress: () => _showActions(context, fileId, name),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppMetrics.spaceMd,
-            vertical: AppMetrics.spaceSm,
-          ),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(AppMetrics.spaceSm),
-                decoration: BoxDecoration(
-                  color: appColors.primarySoft,
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
-                ),
-                child: Icon(
-                  isHtml
-                      ? Icons.web_outlined
-                      : isPlanningCodeFile(kind, ext, name)
-                      ? Icons.code_outlined
-                      : Icons.description_outlined,
-                  color: appColors.primary,
-                  size: AppMetrics.iconMd,
-                ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+            onTap: isHtml && widget.controller.library != null
+                ? togglePreview
+                : (widget.onOpen != null
+                      ? () => widget.onOpen!(fileId, name)
+                      : null),
+            onLongPress: () => _showActions(context, fileId, name),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceMd,
+                vertical: AppMetrics.spaceSm,
               ),
-              const SizedBox(width: AppMetrics.spaceSm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall,
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(AppMetrics.spaceSm),
+                    decoration: BoxDecoration(
+                      color: appColors.primarySoft,
+                      borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
                     ),
-                    if (subtitle.isNotEmpty)
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: appColors.textSecondary,
+                    child: Icon(
+                      isHtml
+                          ? Icons.web_outlined
+                          : isPlanningCodeFile(kind, ext, name)
+                          ? Icons.code_outlined
+                          : Icons.description_outlined,
+                      color: appColors.primary,
+                      size: AppMetrics.iconMd,
+                    ),
+                  ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleSmall,
                         ),
+                        if (subtitle.isNotEmpty)
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: appColors.textSecondary),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (isHtml && widget.controller.library != null)
+                    IconButton(
+                      key: Key('library-delivery-preview-$fileId'),
+                      tooltip: _previewOpen ? '收起网页预览' : '在聊天中预览',
+                      icon: Icon(
+                        _previewOpen
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
                       ),
-                  ],
-                ),
+                      onPressed: togglePreview,
+                    ),
+                  if (widget.onExport != null)
+                    IconButton(
+                      key: Key('library-delivery-download-$fileId'),
+                      tooltip: '下载 / 另存为',
+                      icon: const Icon(Icons.download_outlined),
+                      onPressed: () => widget.onExport!(fileId),
+                    ),
+                ],
               ),
-              if (isHtml && controller.library != null)
-                IconButton(
-                  key: Key('library-delivery-preview-$fileId'),
-                  tooltip: '预览网页',
-                  icon: const Icon(Icons.visibility_outlined),
-                  onPressed: openPreview,
-                ),
-              if (onExport != null)
-                IconButton(
-                  key: Key('library-delivery-download-$fileId'),
-                  tooltip: '下载 / 另存为',
-                  icon: const Icon(Icons.download_outlined),
-                  onPressed: () => onExport!(fileId),
-                ),
-            ],
+            ),
           ),
-        ),
+          AnimatedSize(
+            duration: AppMotion.resolve(context, AppMotion.standard),
+            curve: AppMotion.curve,
+            alignment: Alignment.topCenter,
+            child: _previewOpen && widget.controller.library != null
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppMetrics.spaceMd,
+                      0,
+                      AppMetrics.spaceMd,
+                      AppMetrics.spaceMd,
+                    ),
+                    child: PlanningHtmlInlinePreview(
+                      library: widget.controller.library!,
+                      fileId: fileId,
+                      title: name,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
       ),
     );
   }

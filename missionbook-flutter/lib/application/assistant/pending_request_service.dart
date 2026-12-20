@@ -286,7 +286,10 @@ final class PendingRequestService extends ChangeNotifier {
     _recoveryRequests
       ..clear()
       ..addEntries(
-        snapshots.map((snapshot) => MapEntry(snapshot.id, _recoveryFrom(snapshot))),
+        snapshots
+            // 系统能力请求是平台实时状态，不能按业务请求恢复成失效快照。
+            .where((snapshot) => snapshot.kind != PendingRequestKind.capability.name)
+            .map((snapshot) => MapEntry(snapshot.id, _recoveryFrom(snapshot))),
       );
   }
 
@@ -402,6 +405,7 @@ final class PendingRequestService extends ChangeNotifier {
       final snapshots = <PendingRequestSnapshot>[
         for (final request in _requests)
           if (request.header.source != PendingRequestSource.supervision &&
+              request.header.kind != PendingRequestKind.capability &&
               _isPersistable(request.header.status))
             PendingRequestSnapshot(
               id: request.header.id,

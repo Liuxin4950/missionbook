@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_tool_router.dart';
+import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../domain/entities/goal_entities.dart';
 import '../../../domain/rules/mission_misc_rules.dart';
+import '../chat/planning_html_preview_page.dart';
 import 'assistant_schedule_card.dart';
 import 'assistant_tool_row.dart';
 
@@ -28,12 +30,16 @@ class AssistantOperationCard extends StatefulWidget {
     required this.operation,
     required this.onOpenReference,
     this.initiallyExpanded = false,
+    this.onOpenLibraryFile,
+    this.onExportLibraryFile,
   });
 
   final AssistantController controller;
   final AssistantOperation operation;
   final void Function(String type, String id) onOpenReference;
   final bool initiallyExpanded;
+  final void Function(String fileId, String name)? onOpenLibraryFile;
+  final ValueChanged<String>? onExportLibraryFile;
 
   @override
   State<AssistantOperationCard> createState() => _AssistantOperationCardState();
@@ -80,6 +86,12 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
 
   Widget _buildDetails(BuildContext context) {
     final operation = widget.operation;
+    final resolved = tryResolveToolCall(operation.toolName, operation.input);
+    final canonicalName = resolved?.legacyName ?? operation.toolName;
+    final libraryReceipt = canonicalName == 'library' &&
+            operation.status == AssistantOperationStatus.succeeded
+        ? parsePlanningLibraryToolReceipt(operation.output)
+        : null;
     final receiptCounts = _receipt?['counts'];
     final skippedCount = operation.historyExcluded.isNotEmpty
         ? operation.historyExcluded.length
@@ -147,11 +159,20 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
             ),
           ),
         if (!waiting && (operation.output != null || operation.error != null))
-          _ResultDetails(
-            decoded: _receipt,
-            operation: operation,
-            onOpenReference: widget.onOpenReference,
-          ),
+          if (libraryReceipt != null)
+            AssistantPlanningLibraryResultCard(
+              controller: widget.controller,
+              input: resolved?.input ?? operation.input,
+              receipt: libraryReceipt,
+              onOpenLibraryFile: widget.onOpenLibraryFile,
+              onExportLibraryFile: widget.onExportLibraryFile,
+            )
+          else
+            _ResultDetails(
+              decoded: _receipt,
+              operation: operation,
+              onOpenReference: widget.onOpenReference,
+            ),
       ],
     );
   }
@@ -343,8 +364,7 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
       final value = entry.value;
       if (label != null && value != null && value is! List) {
         final display = switch (entry.key) {
-          'rolePrompt' ||
-          'replyStylePrompt' when value == '' => '恢复预设',
+          'rolePrompt' || 'replyStylePrompt' when value == '' => '恢复预设',
           'userAddress' || 'skillsMarkdown' when value == '' => '清空',
           'rolePreset' =>
             AssistantRole.values

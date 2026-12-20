@@ -281,28 +281,77 @@ extension AssistantConfiguration on AssistantController {
         await _rebuildRuntime(reopenSessionId: currentSessionId);
       });
 
-  Future<void> selectSessionModel(String profileId) =>
-      _updateConfiguration(() async {
-        final settings = _settings;
-        final catalog = settings.catalog;
-        final session = _sessions.active;
-        if (session == null) {
-          throw StateError('请先打开或新建一个会话');
-        }
-        if (!catalog.isSelectable(profileId)) {
-          throw StateError('该模型已停用，请选择可用模型');
-        }
-        if (!settings.profileHasCredential(profileId)) {
-          throw StateError('该服务还没有配置凭据');
-        }
-        final summary = _configuration.summaryModelProfile;
-        if (session.modelProfileId == profileId &&
-            session.summaryProfileId == summary) {
-          return;
-        }
-        await session.selectModels(conversation: profileId, summary: summary);
-        await _applyReasoningEffort();
-      });
+  Future<void> selectSessionModel(String profileId) async {
+    final sessionId = currentSessionId;
+    if (isRunning && sessionId != null) {
+      final settings = _settings;
+      if (!settings.catalog.isSelectable(profileId)) {
+        throw StateError('该模型已停用，请选择可用模型');
+      }
+      if (!settings.profileHasCredential(profileId)) {
+        throw StateError('该服务还没有配置凭据');
+      }
+      if (profileId == _sessions.active?.modelProfileId) {
+        _nextTurnModelSelections.remove(sessionId);
+      } else {
+        _nextTurnModelSelections[sessionId] = profileId;
+      }
+      _notifyListeners();
+      return;
+    }
+    await _updateConfiguration(() async {
+      final settings = _settings;
+      final catalog = settings.catalog;
+      final session = _sessions.active;
+      if (session == null) {
+        throw StateError('请先打开或新建一个会话');
+      }
+      if (!catalog.isSelectable(profileId)) {
+        throw StateError('该模型已停用，请选择可用模型');
+      }
+      if (!settings.profileHasCredential(profileId)) {
+        throw StateError('该服务还没有配置凭据');
+      }
+      final summary = _configuration.summaryModelProfile;
+      if (session.modelProfileId == profileId &&
+          session.summaryProfileId == summary) {
+        return;
+      }
+      await session.selectModels(conversation: profileId, summary: summary);
+      await _applyReasoningEffort();
+    });
+  }
+
+  /// 在新一轮开始前应用生成期间暂存的模型选择。
+  Future<void> _applyNextTurnSettings(AgentSession session) async {
+    final selected = _nextTurnModelSelections[session.id];
+    final queuedEffort = _nextTurnReasoningSelections[session.id];
+    if (selected == null && queuedEffort == null) return;
+    if (selected != null &&
+        (!_settings.catalog.isSelectable(selected) ||
+            !_settings.profileHasCredential(selected))) {
+      _nextTurnModelSelections.remove(session.id);
+      throw StateError('已暂存的模型不可用，请重新选择模型');
+    }
+    if (selected != null) {
+      await session.selectModels(
+        conversation: selected,
+        summary: _configuration.summaryModelProfile,
+      );
+    }
+    final profileId = selected ?? session.modelProfileId;
+    final effort = queuedEffort ?? reasoningEffortFor(profileId);
+    if (session.reasoningEffort != effort ||
+        session.outputTokens != session.modelProfile.maxOutputTokens) {
+      await session.configureGeneration(
+        thinking: effort,
+        clearMaxOutputTokens: true,
+      );
+    }
+    _nextTurnModelSelections.remove(session.id);
+    _nextTurnReasoningSelections.remove(session.id);
+    _notifyListeners();
+  }
 
   Future<void> _applySummaryModel() async {
     final session = _sessions.active;
@@ -316,16 +365,32 @@ extension AssistantConfiguration on AssistantController {
     }
   }
 
-  Future<void> setReasoningEffort(ReasoningEffort effort) =>
-      _updateConfiguration(() async {
-        final model = _settings.catalog.modelOfProfile(modelProfileId);
-        if (model != null && !model.offers(effort)) {
-          throw StateError('当前模型不提供该思考档位');
-        }
-        await _settingsStore.saveReasoningEffort(modelProfileId, effort);
-        await _loadSettings();
-        await _applyReasoningEffort();
-      });
+  Future<void> setReasoningEffort(ReasoningEffort effort) async {
+    if (isRunning) {
+      final selectedProfileId = modelProfileId;
+      final model = _settings.catalog.modelOfProfile(selectedProfileId);
+      if (model != null && !model.offers(effort)) {
+        throw StateError('当前模型不提供该思考档位');
+      }
+      await _settingsStore.saveReasoningEffort(selectedProfileId, effort);
+      final sessionId = currentSessionId;
+      if (sessionId != null) {
+        _nextTurnReasoningSelections[sessionId] = effort;
+      }
+      await _loadSettings();
+      if (!_closed) _notifyListeners();
+      return;
+    }
+    await _updateConfiguration(() async {
+      final model = _settings.catalog.modelOfProfile(modelProfileId);
+      if (model != null && !model.offers(effort)) {
+        throw StateError('当前模型不提供该思考档位');
+      }
+      await _settingsStore.saveReasoningEffort(modelProfileId, effort);
+      await _loadSettings();
+      await _applyReasoningEffort();
+    });
+  }
 
   Future<void> setRecentConversationSummaries(bool enabled) =>
       _updateConfiguration(() async {
@@ -370,6 +435,15 @@ extension AssistantConfiguration on AssistantController {
       });
 
   AssistantPlanningStrategy get planningStrategy => _settings.planningStrategy;
+  PlanningMessageMode get planningMessageMode => _settings.planningMessageMode;
+
+  Future<void> savePlanningMessageMode(PlanningMessageMode mode) async {
+    if (mode == _settings.planningMessageMode) return;
+    await _settingsStore.savePlanningMessageMode(mode);
+    _settings = _settings.copyWith(planningMessageMode: mode);
+    if (!_closed) _notifyListeners();
+  }
+
   AssistantPlanningAuthorization? get planningAuthorization =>
       _settings.planningAuthorization;
 
@@ -405,7 +479,12 @@ extension AssistantConfiguration on AssistantController {
     final session = _sessions.active;
     if (session != null && !session.hasOpenTurn) {
       await session.invalidateToolResults(
-        toolNames: const {'persona', 'skill', 'getAssistantPersona', 'loadSkill'},
+        toolNames: const {
+          'persona',
+          'skill',
+          'getAssistantPersona',
+          'loadSkill',
+        },
         persist: false,
       );
       if (session.systemPrompt != _effectiveSystemPrompt) {

@@ -34,7 +34,7 @@
 
 - 圆角：`radiusXxs 2` / `radiusXs 4` / `radiusSm 8` / `radiusMd 12` / `radiusLg 16` / `radiusXl 20` / `radiusXxl 24` / `radiusPill 999`。
 - 间距（4 的倍数）：`spaceXs 4` / `spaceSm 8` / `spaceMd 12` / `spaceLg 16` / `spaceXl 20` / `spaceXxl 24` / `space3Xl 32`；`sectionGap = spaceLg`。
-- 结构高度：`touchTargetMin 48`、`actionMinHeight 52`、`topBarHeight 64`、`searchFieldHeight 36`、`dashboardScheduleMinHeight 560`。
+- 结构高度：`touchTargetMin 48`、`actionMinHeight 52`、`topBarHeight 64`、`searchFieldHeight 36`、`dashboardScheduleMinHeight 560`、`inlinePreviewHeight 400`（聊天内嵌预览）。
 - 描边/阴影：`strokeThin 1`、`strokeFocus 1.5`、`shadowBlur 24`、`shadowOffsetY 4`。
 - 图标：`iconXs 14` / `iconSm 18` / `iconMd 20` / `iconLg 24` / `iconXl 40` / `iconDisplay 32`。图标尺寸不代表触控区域，触控最小 48。
 

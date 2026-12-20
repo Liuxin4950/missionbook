@@ -381,6 +381,10 @@ class _AssistantSessions {
   }
 
   Future<void> resume() async {
+    final current = active;
+    if (current != null && !current.needsReopen) {
+      await _controller._applyNextTurnSettings(current);
+    }
     _beginTurn(entryPoint: AssistantToolEntryPoint.chat);
     try {
       final stale = active;
@@ -388,6 +392,7 @@ class _AssistantSessions {
         final id = stale.id;
         await _closeSession();
         await _openSession(id);
+        await _controller._applyNextTurnSettings(_requireSession());
       }
       final session = _requireSession();
       await _removeStaleRecentContext(session);
@@ -407,11 +412,15 @@ class _AssistantSessions {
         ),
         maxStepsOverride: _controller.executionPolicy.maxSteps,
         takeSteering: () => _controller._claimSteeringMessages(session.id),
+        steeringChanges: _controller._messageQueue.steeringChangesFor(
+          session.id,
+        ),
       );
       await _finishTurn(result);
       final resumedSessionId = session.id;
       scheduleMicrotask(
-        () => _controller._schedulePostTurnContinuation(resumedSessionId, result),
+        () =>
+            _controller._schedulePostTurnContinuation(resumedSessionId, result),
       );
     } catch (error) {
       _controller._setError(
@@ -435,6 +444,7 @@ class _AssistantSessions {
     UserMessage message, {
     bool confirmWrites = false,
     AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
+    String? planningGoalObjective,
   }) async {
     _ensureUsable();
     if (message.text.trim().isEmpty &&
@@ -465,16 +475,25 @@ class _AssistantSessions {
       _refreshSnapshot();
       return null;
     }
+    final current = active;
+    if (current != null && !current.needsReopen) {
+      await _controller._applyNextTurnSettings(current);
+    }
     final originDraftKey = _controller.draftKey;
     _beginTurn(entryPoint: entryPoint);
     _lastUserInput = message.text;
     String? createdSessionId;
+    String? goalSessionId;
+    PlanningGoalSnapshot? previousGoal;
+    var previousGoalArmed = false;
+    var goalChanged = false;
     try {
       final stale = active;
       if (stale != null && stale.needsReopen) {
         final id = stale.id;
         await _closeSession();
         await _openSession(id);
+        await _controller._applyNextTurnSettings(_requireSession());
         if (_requireSession().needsOutcomeResolution) {
           _controller._setError('会话已恢复，请先核对结果未知的操作，再发送；输入已保留');
           return null;
@@ -494,9 +513,24 @@ class _AssistantSessions {
               : title,
         );
       }
+      if (planningGoalObjective != null) {
+        goalSessionId = session.id;
+        previousGoal = _controller._planningGoals[session.id];
+        previousGoalArmed = _controller._armedGoalSessions.contains(session.id);
+        await _controller._applyPlanningGoalObjective(
+          session.id,
+          planningGoalObjective,
+        );
+        goalChanged = true;
+      }
       await session.replaceContext(
         source: 'mission_book_context',
         text: _contextText(),
+      );
+      final activeGoal = _controller._planningGoals[session.id];
+      await session.replaceContext(
+        source: 'mission_book_goal',
+        text: activeGoal == null ? null : buildPlanningGoalContext(activeGoal),
       );
       await session.replaceContext(
         source: 'mission_book_entry',
@@ -546,6 +580,9 @@ class _AssistantSessions {
         ),
         maxStepsOverride: _controller.executionPolicy.maxSteps,
         takeSteering: () => _controller._claimSteeringMessages(session.id),
+        steeringChanges: _controller._messageQueue.steeringChangesFor(
+          session.id,
+        ),
       );
       await _finishTurn(result);
       final completedSessionId = session.id;
@@ -561,6 +598,18 @@ class _AssistantSessions {
       return null;
     } finally {
       final session = active;
+      if (goalChanged && goalSessionId != null) {
+        final recorded =
+            session?.id == goalSessionId &&
+            session!.transcript.any((item) => item.id == message.id);
+        if (!recorded) {
+          await _controller._restorePlanningGoal(
+            goalSessionId,
+            previousGoal,
+            previousGoalArmed,
+          );
+        }
+      }
       if (createdSessionId != null &&
           session?.id == createdSessionId &&
           !session!.transcript.any((item) => item is UserMessage)) {
@@ -969,7 +1018,7 @@ class _AssistantSessions {
       var memoryText = '';
       String? revision;
       _memoryWarning = null;
-    _summaryRequestRunning = false;
+      _summaryRequestRunning = false;
       List<Map<String, Object?>> injected = const [];
       try {
         final loaded = await assembler.assemble(

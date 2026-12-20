@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agent_core/agent_core.dart';
 import 'package:uuid/uuid.dart';
 
@@ -70,6 +72,11 @@ class PlanningQueuedMessage {
 class PlanningMessageQueue {
   final Map<String, List<PlanningQueuedMessage>> _steering = {};
   final Map<String, List<PlanningQueuedMessage>> _queued = {};
+  final _steeringChanges = StreamController<String>.broadcast(sync: true);
+
+  Stream<void> steeringChangesFor(String sessionKey) => _steeringChanges.stream
+      .where((changedSessionKey) => changedSessionKey == sessionKey)
+      .map((_) {});
 
   List<PlanningQueuedMessage> steeringFor(String sessionKey) =>
       List.unmodifiable(_steering[sessionKey] ?? const []);
@@ -92,6 +99,7 @@ class PlanningMessageQueue {
       timing: PlanningQueueTiming.afterTurn,
     );
     (_steering[sessionKey] ??= []).add(item);
+    _steeringChanges.add(sessionKey);
     return item;
   }
 
@@ -187,6 +195,7 @@ class PlanningMessageQueue {
     if (queue.isEmpty) _queued.remove(sessionKey);
     final promoted = item.copyWith(timing: PlanningQueueTiming.afterTurn);
     (_steering[sessionKey] ??= []).add(promoted);
+    _steeringChanges.add(sessionKey);
     return promoted;
   }
 
@@ -214,4 +223,6 @@ class PlanningMessageQueue {
     _steering.remove(sessionKey);
     _queued.remove(sessionKey);
   }
+
+  Future<void> close() => _steeringChanges.close();
 }

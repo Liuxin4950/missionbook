@@ -16,12 +16,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:mission_book/application/assistant/assistant_media.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
+import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
+import 'package:mission_book/application/assistant/pending_request_service.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
 import 'package:mission_book/application/settings/appearance_settings.dart';
+import 'package:mission_book/application/settings/device_capability_ports.dart';
+import 'package:mission_book/application/settings/device_capability_service.dart';
+import 'package:mission_book/application/settings/device_settings_ports.dart';
 import 'package:mission_book/application/records/record_service.dart';
 import 'package:mission_book/core/layout/app_layout.dart';
 import 'package:mission_book/core/theme/app_tokens.dart';
@@ -152,6 +157,54 @@ class _StreamingReplyModel extends ScriptedModel
   }
 }
 
+class _TestCapabilityGateway implements DeviceCapabilityGateway {
+  _TestCapabilityGateway(this.snapshot);
+
+  DeviceCapabilitySnapshot snapshot;
+  final requests = <DeviceCapabilityKind>[];
+  final openedSettings = <DeviceCapabilityKind>[];
+
+  DeviceCapabilitySnapshot _copy({bool? notifications, bool? overlayEnabled}) =>
+      DeviceCapabilitySnapshot(
+        platform: snapshot.platform,
+        notifications: notifications ?? snapshot.notifications,
+        executionNotifications: snapshot.executionNotifications,
+        exactAlarms: snapshot.exactAlarms,
+        overlayEnabled: overlayEnabled ?? snapshot.overlayEnabled,
+        usageEnabled: snapshot.usageEnabled,
+        usageGranted: snapshot.usageGranted,
+        usagePaused: snapshot.usagePaused,
+      );
+
+  @override
+  Future<DeviceCapabilitySnapshot> read() async => snapshot;
+
+  @override
+  Future<void> request(DeviceCapabilityKind kind) async {
+    requests.add(kind);
+    if (kind == DeviceCapabilityKind.overlay) {
+      snapshot = _copy(overlayEnabled: true);
+    } else if (kind == DeviceCapabilityKind.notifications) {
+      snapshot = _copy(notifications: true);
+    }
+  }
+
+  @override
+  Future<void> openSettings(DeviceCapabilityKind kind) async {
+    openedSettings.add(kind);
+  }
+
+  @override
+  Future<void> configureUsage({bool? enabled, bool? paused}) async {}
+
+  @override
+  Future<bool> toggleAssistantOverlay() async {
+    final next = !(snapshot.overlayEnabled ?? false);
+    snapshot = _copy(overlayEnabled: next);
+    return next;
+  }
+}
+
 class _UnavailableGoalRepository extends DriftGoalRepository {
   _UnavailableGoalRepository(super.database);
 
@@ -268,6 +321,8 @@ void main() {
     MemoryAssistantSettingsStore? settingsStore,
     AssistantModelCatalog modelCatalog = const AssistantModelCatalog(),
     DevelopmentModeController? development,
+    PendingRequestService? pendingRequests,
+    DeviceCapabilityService? deviceCapabilities,
   }) async {
     currentTextScale = textScale;
     final dev = development ?? DevelopmentModeController(supported: false);
@@ -355,6 +410,8 @@ void main() {
               goals: goals,
               backup: TestBackup(),
               device: TestAppDevice(),
+              deviceCapabilities: deviceCapabilities,
+              pendingRequests: pendingRequests,
               child: RecordScope(
                 service: records,
                 analysis: analysis,
@@ -1194,6 +1251,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final initialStrategy = assistant.planningStrategy;
+    expect(assistant.planningMessageMode, PlanningMessageMode.queue);
     final strategyHeader = find.text('规划策略');
     final authorizationHeader = find.text('排期授权');
     final autonomous = find.byKey(const Key('planning-strategy-autonomous'));
@@ -1225,6 +1283,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(autonomous, findsNothing);
     expect(find.text('自主管理'), findsOneWidget);
+
+    final messageModeHeader = find.text('生成期间消息模式');
+    await tester.ensureVisible(messageModeHeader);
+    await tester.tap(messageModeHeader);
+    await tester.pumpAndSettle();
+    final steerMode = find.byKey(const Key('planning-message-mode-steer'));
+    await tester.ensureVisible(steerMode);
+    await tester.tap(steerMode);
+    await pumpUntil(
+      tester,
+      () => assistant.planningMessageMode == PlanningMessageMode.steer,
+    );
+    expect(assistant.planningMessageMode, PlanningMessageMode.steer);
 
     await tester.ensureVisible(authorizationHeader);
     await tester.tap(authorizationHeader);
@@ -1287,7 +1358,9 @@ void main() {
       (_) => textResponse('收到，我先只安排见面会。'),
     ]);
     await mount(tester, model, width: 390, height: 900);
-    await assistant.send('帮我安排相关计划');
+    final firstSend = assistant.send('帮我安排相关计划');
+    await pumpUntil(tester, () => model.requests.isNotEmpty);
+    await firstSend;
     final message = assistant.transcript.whereType<AssistantMessage>().single;
     final request = assistant.interactionsFor(message).single.request;
     await tester.pumpWidget(
@@ -1425,7 +1498,9 @@ void main() {
     expect(find.byKey(const Key('assistant-custom-mode')), findsNothing);
     expect(find.text('查看预设角色提示词'), findsNothing);
 
-    await tester.ensureVisible(find.byKey(const Key('assistant-persona-skills')));
+    await tester.ensureVisible(
+      find.byKey(const Key('assistant-persona-skills')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('assistant-persona-skills')));
     await tester.pumpAndSettle();
@@ -1434,7 +1509,9 @@ void main() {
     await tester.tap(find.byKey(const Key('persona-text-done')));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.byKey(const Key('assistant-preview-prompt')));
+    await tester.ensureVisible(
+      find.byKey(const Key('assistant-preview-prompt')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('assistant-preview-prompt')));
     await tester.pumpAndSettle();
@@ -2030,6 +2107,96 @@ void main() {
     await tester.tap(find.text('复制'));
     await tester.pumpAndSettle();
     expect(copied, isNotEmpty);
+  });
+
+  assistantTest('加号菜单选择目标后显示目标标签，发送即创建持续目标', (tester) async {
+    final model = _StreamingReplyModel('已收到目标');
+    await mount(tester, model, chatPage: true);
+
+    await tester.tap(find.byKey(const Key('assistant-add-attachment')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('assistant-goal-menu-item')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('assistant-goal-menu-item')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('assistant-goal-tag')), findsOneWidget);
+    expect(find.text('目标'), findsOneWidget);
+    expect(
+      find.byKey(const Key('planning-goal-objective-input')),
+      findsNothing,
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('assistant-input')),
+      '写完十章小说并制作阅读器',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('assistant-send')));
+    await pumpUntil(tester, () => assistant.activePlanningGoal != null);
+
+    expect(assistant.activePlanningGoal!.objective, '写完十章小说并制作阅读器');
+    expect(find.byKey(const Key('assistant-goal-tag')), findsNothing);
+    expect(
+      assistant.transcript.whereType<UserMessage>().last.text,
+      '写完十章小说并制作阅读器',
+    );
+    await tester.runAsync(() => assistant.pausePlanningGoal());
+    model.finish.complete();
+    await tester.pumpAndSettle();
+  });
+
+  assistantTest('输入框输入斜杠可呼出目标指令并切换为目标标签态', (tester) async {
+    await mount(tester, ScriptedModel([]), chatPage: true);
+    await tester.enterText(find.byKey(const Key('assistant-input')), '/');
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('planning-slash-palette')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('planning-slash-item-goal')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('assistant-goal-tag')), findsOneWidget);
+    expect(find.byKey(const Key('planning-slash-palette')), findsNothing);
+    final input = tester.widget<TextField>(
+      find.byKey(const Key('assistant-input')),
+    );
+    expect(input.controller!.text, isEmpty);
+  });
+
+  assistantTest('聊天页悬浮窗能力请求跳转悬浮授权而不是通知设置', (tester) async {
+    final gateway = _TestCapabilityGateway(
+      const DeviceCapabilitySnapshot(
+        platform: DevicePlatform.android,
+        notifications: true,
+        executionNotifications: true,
+        overlayEnabled: false,
+      ),
+    );
+    final pending = PendingRequestService();
+    await pending.start();
+    final capabilities = DeviceCapabilityService(
+      pendingRequests: pending,
+      gateway: gateway,
+    );
+    await capabilities.refresh();
+    await pending.refresh();
+    try {
+      await mount(
+        tester,
+        ScriptedModel([]),
+        chatPage: true,
+        pendingRequests: pending,
+        deviceCapabilities: capabilities,
+      );
+      expect(find.text('跨应用悬浮窗未开启，应用外无法发现待处理请求。'), findsOneWidget);
+      await tester.tap(find.text('打开设置'));
+      await tester.pumpAndSettle();
+      expect(gateway.requests, [DeviceCapabilityKind.overlay]);
+      expect(gateway.openedSettings, isEmpty);
+      expect(find.text('跨应用悬浮窗未开启，应用外无法发现待处理请求。'), findsNothing);
+    } finally {
+      capabilities.dispose();
+      pending.dispose();
+    }
   });
 
   testWidgets('跨应用悬浮窗开关提供名称、状态和可操作语义', (tester) async {

@@ -152,7 +152,8 @@ extension _AssistantToolCatalog on AssistantTools {
           '个人资料库（规划模式的通用个人工作空间）。可存储任意格式文件，本地直读 PDF/DOCX/XLSX/PPTX/EPUB/图片/文本与代码，二进制或特殊格式可委派开发模式处理。'
           '文本与代码按连续全文存储，不切碎分页！'
           'method=get：list 分页列出/搜索文件名；info 查看行数、字数、大纲（含代码函数/类定义）与是否可写；'
-          'read 连续读取或检索——可自主指定 maxChars（500–120000，默认 20000，1MB 文件调大 maxChars 几轮即可读完）、'
+          'read 连续读取或检索——可自主指定 maxChars（500–120000，默认 32000，1MB 文件调大 maxChars 分段读完）；'
+          '工具回执提供 hasMore 与 nextStartLine/nextStartChar/nextOffset，按续读位置继续读取；'
           'startLine/endLine 按行精准读取、startChar 按字符续读，或用空格分隔的多个 query 关键词检索'
           '（优先全部命中；无全命中时按命中词数降序、出现次数降序排序，支持 offset/limit 翻页）。'
           'method=post：create 新建文本/代码/Markdown/CSV 文件（name+content，可选 overwrite，content 可为空字符串先建文件）；'
@@ -209,7 +210,7 @@ extension _AssistantToolCatalog on AssistantTools {
                 'type': 'integer',
                 'minimum': 500,
                 'maximum': 120000,
-                'description': 'read 单次最大读取字符数（默认 20000，最高 120000，AI 可按文件大小自主调整）',
+                'description': 'read 单次最大读取字符数（默认 32000，最高 120000；回执提供续读位置）',
               },
               'query': AssistantTools._string(
                 '搜索关键词：list 过滤文件名；read 检索正文，多个关键词用空格分隔（优先全命中，否则按命中词数降序，可配合 offset/limit 翻页）',
@@ -307,6 +308,7 @@ extension _AssistantToolCatalog on AssistantTools {
                     endLine: input['endLine'] as int?,
                     startChar: input['startChar'] as int?,
                     maxChars: input['maxChars'] as int?,
+                    maxResultBytes: context.maxOutputBytes,
                     limit: input['limit'] as int?,
                     token: context.cancellation,
                   ),
@@ -394,7 +396,27 @@ extension _AssistantToolCatalog on AssistantTools {
             }
           },
           readOnlyWhen: (input) => isUnifiedToolReadOnly('library', input),
-          maxOutputBytes: 256 * 1024,
+          maxOutputBytes: 512 * 1024,
+          preservedOutputKeys: const [
+            'fileId',
+            'name',
+            'kind',
+            'extension',
+            'operation',
+            'totalChars',
+            'totalLines',
+            'startLine',
+            'endLine',
+            'charStart',
+            'charEnd',
+            'nextStartLine',
+            'nextStartChar',
+            'nextOffset',
+            'hasMore',
+            'characters',
+            'lines',
+            'bytes',
+          ],
           foldableInputKeys: const {'content'},
           foldRecoveryHint: '如需回看全文请用 library(method="get", scope="read") 读取',
         ),
@@ -791,6 +813,7 @@ extension _AssistantToolCatalog on AssistantTools {
             }
             return _resultFormatter.format(
               output,
+              maxBytes: tool.maxOutputBytes ?? ToolOutput.maxTextBytes,
               includeTimeContext:
                   tool.definition.name == 'mission' &&
                   input['method'] == 'get' &&

@@ -53,8 +53,8 @@ Future<void> openPlanningHtmlPreview(
   ).push<void>(MaterialPageRoute<void>(builder: (_) => page));
 }
 
-/// 规划模式 HTML 交付件跨平台安全预览页（安全交互 / 纯静态 / 源码三态切换）。
-class PlanningHtmlPreviewPage extends StatefulWidget {
+/// 规划模式 HTML 交付件跨平台安全预览页。
+class PlanningHtmlPreviewPage extends StatelessWidget {
   const PlanningHtmlPreviewPage({
     super.key,
     required this.library,
@@ -69,13 +69,72 @@ class PlanningHtmlPreviewPage extends StatefulWidget {
   final PlanningHtmlPreviewMode initialMode;
 
   @override
-  State<PlanningHtmlPreviewPage> createState() =>
-      _PlanningHtmlPreviewPageState();
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppTopBar(title: title),
+    body: PlanningHtmlPreviewPanel(
+      library: library,
+      fileId: fileId,
+      title: title,
+      initialMode: initialMode,
+    ),
+  );
 }
 
 enum _PreviewViewTab { rendered, source }
 
-class _PlanningHtmlPreviewPageState extends State<PlanningHtmlPreviewPage> {
+/// 可复用于全屏页和聊天时间线的网页预览主体。
+class PlanningHtmlPreviewPanel extends StatefulWidget {
+  const PlanningHtmlPreviewPanel({
+    super.key,
+    required this.library,
+    required this.fileId,
+    required this.title,
+    this.initialMode = PlanningHtmlPreviewMode.interactive,
+  });
+
+  final PlanningLibrary library;
+  final String fileId;
+  final String title;
+  final PlanningHtmlPreviewMode initialMode;
+
+  @override
+  State<PlanningHtmlPreviewPanel> createState() =>
+      _PlanningHtmlPreviewPanelState();
+}
+
+/// 内嵌聊天的网页预览框；沿用同一 CSP、平台 WebView 和源码回退。
+class PlanningHtmlInlinePreview extends StatelessWidget {
+  const PlanningHtmlInlinePreview({
+    super.key,
+    required this.library,
+    required this.fileId,
+    required this.title,
+  });
+
+  final PlanningLibrary library;
+  final String fileId;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(
+      color: context.appColors.card,
+      border: Border.all(color: context.appColors.hairline),
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: SizedBox(
+      height: AppMetrics.inlinePreviewHeight,
+      child: PlanningHtmlPreviewPanel(
+        library: library,
+        fileId: fileId,
+        title: title,
+      ),
+    ),
+  );
+}
+
+class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
   static const _maxHtmlBytes = 16 * 1024 * 1024;
 
   final _webController = DevelopmentWebSurfaceController();
@@ -86,6 +145,7 @@ class _PlanningHtmlPreviewPageState extends State<PlanningHtmlPreviewPage> {
   String? _error;
   bool _loading = true;
   bool _loadedOnce = false;
+  int _loadGeneration = 0;
 
   @override
   void didChangeDependencies() {
@@ -97,15 +157,36 @@ class _PlanningHtmlPreviewPageState extends State<PlanningHtmlPreviewPage> {
 
   @override
   void dispose() {
+    _loadGeneration++;
     _handle?.dispose();
     _handle = null;
     _webController.dispose();
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(covariant PlanningHtmlPreviewPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.library == widget.library &&
+        oldWidget.fileId == widget.fileId &&
+        oldWidget.initialMode == widget.initialMode) {
+      return;
+    }
+    _handle?.dispose();
+    _handle = null;
+    _html = null;
+    _mode = widget.initialMode;
+    _tab = _PreviewViewTab.rendered;
+    _loadedOnce = true;
+    unawaited(_loadAndPublish());
+  }
+
   Future<void> _loadAndPublish({PlanningHtmlPreviewMode? nextMode}) async {
+    final generation = ++_loadGeneration;
     final targetMode = nextMode ?? _mode;
     final port = PlatformPortsScope.maybeOf(context)?.htmlPreview;
+    _handle?.dispose();
+    _handle = null;
     setState(() {
       _loading = true;
       _error = null;
@@ -125,7 +206,7 @@ class _PlanningHtmlPreviewPageState extends State<PlanningHtmlPreviewPage> {
         _html = html;
       }
       if (port == null || !port.supported || !developmentWebSurfaceSupported) {
-        if (!mounted) return;
+        if (!mounted || generation != _loadGeneration) return;
         setState(() {
           _tab = _PreviewViewTab.source;
           _loading = false;
@@ -133,23 +214,21 @@ class _PlanningHtmlPreviewPageState extends State<PlanningHtmlPreviewPage> {
         });
         return;
       }
-      final previous = _handle;
       final handle = await port.publish(
         title: widget.title,
         html: html,
         mode: targetMode,
       );
-      if (!mounted) {
+      if (!mounted || generation != _loadGeneration) {
         handle.dispose();
         return;
       }
-      previous?.dispose();
       setState(() {
         _handle = handle;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _error = userErrorMessage(error, fallback: 'HTML 预览加载失败');
@@ -181,148 +260,169 @@ class _PlanningHtmlPreviewPageState extends State<PlanningHtmlPreviewPage> {
     final textTheme = Theme.of(context).textTheme;
     final handle = _handle;
 
-    return Scaffold(
-      appBar: AppTopBar(
-        title: widget.title,
-        actions: [
-          if (_tab == _PreviewViewTab.rendered && handle != null)
-            IconButton(
-              key: const Key('html-preview-reload'),
-              tooltip: '刷新预览',
-              icon: const Icon(Icons.refresh_rounded),
-              onPressed: _loading ? null : _webController.reload,
-            ),
-          if (handle != null)
-            IconButton(
-              key: const Key('html-preview-open-external'),
-              tooltip: '在系统浏览器打开',
-              icon: const Icon(Icons.open_in_browser_outlined),
-              onPressed: _openExternal,
-            ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppMetrics.spaceMd,
+            vertical: AppMetrics.spaceSm,
+          ),
+          decoration: BoxDecoration(
+            color: colors.surfaceMuted,
+            border: Border(bottom: BorderSide(color: colors.hairline)),
+          ),
+          child: Wrap(
+            spacing: AppMetrics.spaceSm,
+            runSpacing: AppMetrics.spaceXs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Wrap(
+                spacing: AppMetrics.spaceSm,
+                runSpacing: AppMetrics.spaceXs,
+                children: [
+                  ChoiceChip(
+                    key: const Key('html-preview-mode-interactive'),
+                    label: const Text('安全交互'),
+                    selected:
+                        _tab == _PreviewViewTab.rendered &&
+                        _mode == PlanningHtmlPreviewMode.interactive,
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            setState(() => _tab = _PreviewViewTab.rendered);
+                            if (_mode != PlanningHtmlPreviewMode.interactive ||
+                                _handle == null) {
+                              unawaited(
+                                _loadAndPublish(
+                                  nextMode: PlanningHtmlPreviewMode.interactive,
+                                ),
+                              );
+                            }
+                          },
+                  ),
+                  ChoiceChip(
+                    key: const Key('html-preview-mode-static'),
+                    label: const Text('纯静态'),
+                    selected:
+                        _tab == _PreviewViewTab.rendered &&
+                        _mode == PlanningHtmlPreviewMode.staticSafe,
+                    onSelected: _loading
+                        ? null
+                        : (_) {
+                            setState(() => _tab = _PreviewViewTab.rendered);
+                            if (_mode != PlanningHtmlPreviewMode.staticSafe ||
+                                _handle == null) {
+                              unawaited(
+                                _loadAndPublish(
+                                  nextMode: PlanningHtmlPreviewMode.staticSafe,
+                                ),
+                              );
+                            }
+                          },
+                  ),
+                  ChoiceChip(
+                    key: const Key('html-preview-mode-source'),
+                    label: const Text('源码'),
+                    selected: _tab == _PreviewViewTab.source,
+                    onSelected: _html == null
+                        ? null
+                        : (_) => setState(() => _tab = _PreviewViewTab.source),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: AppMetrics.spaceXs,
+                children: [
+                  if (_tab == _PreviewViewTab.rendered && handle != null)
+                    IconButton(
+                      key: const Key('html-preview-reload'),
+                      tooltip: '刷新预览',
+                      icon: const Icon(Icons.refresh_rounded),
+                      onPressed: _loading ? null : _webController.reload,
+                    ),
+                  if (handle != null)
+                    IconButton(
+                      key: const Key('html-preview-open-external'),
+                      tooltip: '在系统浏览器打开',
+                      icon: const Icon(Icons.open_in_browser_outlined),
+                      onPressed: _openExternal,
+                    ),
+                ],
+              ),
+              Text(
+                _tab == _PreviewViewTab.source
+                    ? 'HTML 源码'
+                    : _mode == PlanningHtmlPreviewMode.interactive
+                    ? '本机隔离回环预览 · 允许页面脚本，拦截外域跳转'
+                    : '纯静态安全模式 · 已禁用脚本',
+                style: textTheme.bodySmall?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_error != null)
           Container(
             padding: const EdgeInsets.symmetric(
               horizontal: AppMetrics.spaceMd,
               vertical: AppMetrics.spaceSm,
             ),
-            decoration: BoxDecoration(
-              color: colors.surfaceMuted,
-              border: Border(bottom: BorderSide(color: colors.hairline)),
-            ),
-            child: Wrap(
-              spacing: AppMetrics.spaceSm,
-              runSpacing: AppMetrics.spaceXs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Wrap(
-                  spacing: AppMetrics.spaceSm,
-                  runSpacing: AppMetrics.spaceXs,
-                  children: [
-                    ChoiceChip(
-                      key: const Key('html-preview-mode-interactive'),
-                      label: const Text('安全交互'),
-                      selected:
-                          _tab == _PreviewViewTab.rendered &&
-                          _mode == PlanningHtmlPreviewMode.interactive,
-                      onSelected: _loading
-                          ? null
-                          : (_) {
-                              setState(() => _tab = _PreviewViewTab.rendered);
-                              if (_mode != PlanningHtmlPreviewMode.interactive ||
-                                  _handle == null) {
-                                unawaited(
-                                  _loadAndPublish(
-                                    nextMode:
-                                        PlanningHtmlPreviewMode.interactive,
-                                  ),
-                                );
-                              }
-                            },
-                    ),
-                    ChoiceChip(
-                      key: const Key('html-preview-mode-static'),
-                      label: const Text('纯静态'),
-                      selected:
-                          _tab == _PreviewViewTab.rendered &&
-                          _mode == PlanningHtmlPreviewMode.staticSafe,
-                      onSelected: _loading
-                          ? null
-                          : (_) {
-                              setState(() => _tab = _PreviewViewTab.rendered);
-                              if (_mode != PlanningHtmlPreviewMode.staticSafe ||
-                                  _handle == null) {
-                                unawaited(
-                                  _loadAndPublish(
-                                    nextMode: PlanningHtmlPreviewMode.staticSafe,
-                                  ),
-                                );
-                              }
-                            },
-                    ),
-                    ChoiceChip(
-                      key: const Key('html-preview-mode-source'),
-                      label: const Text('源码'),
-                      selected: _tab == _PreviewViewTab.source,
-                      onSelected: _html == null
-                          ? null
-                          : (_) => setState(() => _tab = _PreviewViewTab.source),
-                    ),
-                  ],
-                ),
-                Text(
-                  _tab == _PreviewViewTab.source
-                      ? 'HTML 源码'
-                      : _mode == PlanningHtmlPreviewMode.interactive
-                      ? '本机隔离回环预览 · 允许页面脚本，拦截外域跳转'
-                      : '纯静态安全模式 · 已禁用脚本',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.textSecondary,
-                  ),
-                ),
-              ],
+            color: colors.warningSoft,
+            child: Text(
+              _error!,
+              style: textTheme.bodySmall?.copyWith(color: colors.warning),
             ),
           ),
-          if (_error != null)
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceMd,
-                vertical: AppMetrics.spaceSm,
-              ),
-              color: colors.warningSoft,
-              child: Text(
-                _error!,
-                style: textTheme.bodySmall?.copyWith(color: colors.warning),
-              ),
-            ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _tab == _PreviewViewTab.source || handle == null
-                ? SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                    child: LibraryTextPreviewCard(
-                      text: _html ?? '',
-                      title: widget.title,
-                      isCode: true,
-                      extension: 'html',
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _html == null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppMetrics.spaceLg),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.web_asset_off_outlined,
+                          color: colors.textSecondary,
+                          size: AppMetrics.iconDisplay,
+                        ),
+                        const SizedBox(height: AppMetrics.spaceSm),
+                        Text('网页原件暂不可读', style: textTheme.titleSmall),
+                        const SizedBox(height: AppMetrics.spaceSm),
+                        FilledButton.icon(
+                          onPressed: () => unawaited(_loadAndPublish()),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('重新加载'),
+                        ),
+                      ],
                     ),
-                  )
-                : DevelopmentWebSurface(
-                    key: ValueKey('${handle.url}:${handle.mode.name}'),
-                    launchUrl: handle.url,
-                    controller: _webController,
-                    onOpenExternal: _openExternal,
-                    onSwitchToNative: () =>
-                        setState(() => _tab = _PreviewViewTab.source),
                   ),
-          ),
-        ],
-      ),
+                )
+              : _tab == _PreviewViewTab.source || handle == null
+              ? SingleChildScrollView(
+                  padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                  child: LibraryTextPreviewCard(
+                    text: _html ?? '',
+                    title: widget.title,
+                    isCode: true,
+                    extension: 'html',
+                  ),
+                )
+              : DevelopmentWebSurface(
+                  key: ValueKey('${handle.url}:${handle.mode.name}'),
+                  launchUrl: handle.url,
+                  controller: _webController,
+                  onOpenExternal: _openExternal,
+                  onSwitchToNative: () =>
+                      setState(() => _tab = _PreviewViewTab.source),
+                ),
+        ),
+      ],
     );
   }
 }

@@ -36,12 +36,6 @@ String _certaintyText(Object? certainty) => switch (certainty) {
 bool _unverified(Map<String, Object?> entry) =>
     entry['layer'] == 'observation' || entry['certainty'] != 'stated';
 
-String _loadLabel(Map<String, Object?> entry, bool expired) {
-  if (expired) return '已过期，不载入';
-  if (_unverified(entry)) return '不作事实，仅观察区';
-  return entry['goal_id'] != null ? '引用该目标时载入候选，按相关性与预算选入' : '全局候选，按相关性与预算选入';
-}
-
 /// 日记本直接读取结构化记忆，保留来源、更正和忘记的业务规则。
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key, this.clock = DateTime.now});
@@ -192,12 +186,18 @@ class _MemoryPageState extends State<MemoryPage> {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    '${_layerText(entry['layer'])} · '
-                    '${_certaintyText(entry['certainty'])} · '
-                    '重要度 ${entry['importance'] ?? 50} · '
-                    '${_loadLabel(entry, expired)}',
-                    style: Theme.of(context).textTheme.labelMedium,
+                  child: Wrap(
+                    spacing: AppMetrics.spaceXs,
+                    runSpacing: AppMetrics.spaceXs,
+                    children: [
+                      _memoryTag(_layerText(entry['layer']), primary: true),
+                      _memoryTag(
+                        _certaintyText(entry['certainty']),
+                        warning: unverified,
+                      ),
+                      _memoryTag('重要度 ${entry['importance'] ?? 50}'),
+                      if (expired) _memoryTag('已过期', error: true),
+                    ],
                   ),
                 ),
                 IconButton(
@@ -218,32 +218,74 @@ class _MemoryPageState extends State<MemoryPage> {
             ),
             const SizedBox(height: AppMetrics.spaceSm),
             AppExpansionTile(
-              title: const Text('来源与有效期'),
+              title: const Text('详情'),
               subtitle: Text(
                 '${entry['goal_id'] == null ? '全局记忆' : entry['goalTitle'] ?? '目标记忆'} · ${_dateLabel(DateTime.fromMillisecondsSinceEpoch(entry['updated_at'] as int))}',
               ),
               insetHeader: false,
               children: [
-                Text(unverified ? '未验证：只参与检索与观察区，不作事实' : '用户确认事实：可进入稳定事实块'),
-                if (entry['user_edited'] == 1) const Text('已由你确认或更正'),
+                if (unverified) const Text('未验证，仅作观察'),
                 if (entry['topic_name'] != null)
                   Text('主题：${entry['topic_name']}'),
                 if (entry['topic_aliases'] != null)
                   Text('别名：${entry['topic_aliases']}'),
                 Text(
-                  '来源：${source.startsWith('conversation:') ? '助手对话中的用户消息' : source.startsWith('development:') ? '开发环境中经你确认的消息' : source}',
+                  '来源：${source.startsWith('conversation:')
+                      ? '助手对话中的用户消息'
+                      : source.startsWith('development:')
+                      ? '开发环境中经你确认的消息'
+                      : source}',
                 ),
                 if (entry['sourceText'] != null)
                   SelectableText('原话：${entry['sourceText']}'),
                 Text(
                   expiry == null
-                      ? '有效期：长期有效'
-                      : '有效期：至 ${_dateLabel(DateTime.fromMillisecondsSinceEpoch(expiry))}${expired ? '，已停止自动载入' : ''}',
+                      ? '长期有效'
+                      : '有效至 ${_dateLabel(DateTime.fromMillisecondsSinceEpoch(expiry))}',
                 ),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _memoryTag(
+    String label, {
+    bool primary = false,
+    bool warning = false,
+    bool error = false,
+  }) {
+    final colors = context.appColors;
+    final background = error
+        ? colors.errorSoft
+        : warning
+        ? colors.warningSoft
+        : primary
+        ? colors.primarySoft
+        : colors.surfaceMuted;
+    final foreground = error
+        ? colors.error
+        : warning
+        ? colors.warning
+        : primary
+        ? colors.primary
+        : colors.textSecondary;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceSm,
+        vertical: AppMetrics.spaceXs,
+      ),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(
+          context,
+        ).textTheme.labelSmall?.copyWith(color: foreground),
       ),
     );
   }
@@ -259,8 +301,8 @@ class _MemoryPageState extends State<MemoryPage> {
           onPressed: () => showAppInfoSheet(
             context,
             'AI 日记本',
-            '保存助手的偏好、事实、约束和观察。未验证观察会标注，过期内容不再自动载入。可查看来源、更正或彻底清除。'
-                '90 天未使用、未验证且重要性低的推断记忆会自动彻底清除，无法恢复。',
+            '助手会按需使用记忆。未验证内容只作观察，过期内容不会载入。'
+                '低重要度的推断记忆在 90 天未使用后会自动清除。',
           ),
         ),
         FutureBuilder<Map<String, Object?>>(
@@ -287,10 +329,7 @@ class _MemoryPageState extends State<MemoryPage> {
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: pageContentMaxWidth(
-              context,
-              AppLayout.maxPageWidth,
-            ),
+            maxWidth: pageContentMaxWidth(context, AppLayout.maxPageWidth),
           ),
           child: FutureBuilder<Map<String, Object?>>(
             future: _data,
@@ -838,7 +877,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
                   enabled: !_saving,
                   decoration: const InputDecoration(
                     labelText: '主题（可选）',
-                    helperText: '留空时使用正文；同一主题的新说法不会覆盖原事实',
+                    helperText: '留空时使用正文',
                   ),
                 ),
                 const SizedBox(height: AppMetrics.spaceMd),
@@ -846,10 +885,7 @@ class _MemoryEditorState extends State<_MemoryEditor> {
                   key: const Key('memory-aliases'),
                   controller: _aliases,
                   enabled: !_saving,
-                  decoration: const InputDecoration(
-                    labelText: '同义别名（可选）',
-                    helperText: '用逗号分隔；用于检索与每轮自动命中，例如“晨跑，早上跑步”',
-                  ),
+                  decoration: const InputDecoration(labelText: '同义别名（逗号分隔，可选）'),
                 ),
                 const SizedBox(height: AppMetrics.spaceMd),
                 AppSectionCard(

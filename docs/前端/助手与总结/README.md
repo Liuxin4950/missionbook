@@ -43,7 +43,7 @@
 | [assistant_pending_adapters.dart](../../../missionbook-flutter/lib/application/assistant/assistant_pending_adapters.dart) | 聊天问题、工具操作、主动待办三类来源适配器 |
 | [development_pending_adapters.dart](../../../missionbook-flutter/lib/application/assistant/development_pending_adapters.dart) | DSH 审批/提问来源适配器与可区分提交结果映射 |
 | [assistant_ports.dart](../../../missionbook-flutter/lib/application/assistant/assistant_ports.dart) | 端口契约（会话/主动待办/统一读取）与主提示词 `buildAssistantSystemPrompt` |
-| [assistant_settings.dart](../../../missionbook-flutter/lib/application/assistant/assistant_settings.dart) | 工具权限、规划策略与授权、角色/风格/画像 `AssistantPersona`、执行循环与压缩策略 `AssistantExecutionPolicy`（含桌面有活动任务关闭最小化到托盘开关）、设置存取接口 |
+| [assistant_settings.dart](../../../missionbook-flutter/lib/application/assistant/assistant_settings.dart) | 工具权限、规划策略与授权、生成期间消息模式 `PlanningMessageMode`、角色/风格/画像 `AssistantPersona`、执行循环与压缩策略 `AssistantExecutionPolicy`、设置存取接口 |
 | [planning_queue.dart](../../../missionbook-flutter/lib/application/assistant/planning_queue.dart) | 规划模式双队列：轮中引导（steering）与后续排队（支持 `afterGoal` / `afterTurn` 时机切换、编辑、排序与转引导） |
 | [planning_goal.dart](../../../missionbook-flutter/lib/application/assistant/planning_goal.dart) | 规划对话持续目标（独立于个人 `Goal` 实体）：跨轮自动推进、真实文件与字数核验（`verifyPlanningGoal`）、自动返工与重启后未武装保护 |
 | [planning_html_preview.dart](../../../missionbook-flutter/lib/application/assistant/planning_html_preview.dart) / [本地预览服务](../../../missionbook-flutter/lib/data/assistant/local_html_preview_server_io.dart) | 规划资料库 HTML 沙箱预览：随机 loopback 令牌路由、CSP 响应头、安全交互/纯静态/源码三模式切换 |
@@ -112,11 +112,12 @@
 
 | 目录 | 职责 |
 |---|---|
-| [chat/](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_page.dart) | 主聊天页、输入区、上下文面板、消息气泡、开发模式视图与工具摘要 |
+| [chat/](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_page.dart) | 主聊天页、输入区、上下文面板、消息气泡、开发模式视图、资料库交付卡与聊天内安全 HTML 预览 |
 | [entry/](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) | 助手入口与统一右栏路由 `AssistantScope` |
-| [operations/](../../../missionbook-flutter/lib/presentation/assistant/operations/assistant_operation_card.dart) | 工具操作卡、计划卡、大纲编辑器、提案编辑与结果展示 |
+| [operations/](../../../missionbook-flutter/lib/presentation/assistant/operations/assistant_operation_card.dart) | 工具操作卡、计划卡、大纲编辑器、提案编辑与结构化结果摘要 |
 | [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑（统一展示与能力控件 [assistant_model_presentation.dart](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_model_presentation.dart)）、规划策略与限时授权、语音、主动提醒、开发模式设置 |
-| [shared/](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_turn_content.dart) | Markdown/代码块/图表/流程图/公式/思考与结构化交互卡片 |
+| [shared/](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_turn_content.dart) | Markdown/代码块/图表/流程图/公式/思考、聚合工具执行记录、资料库交付卡与结构化交互卡片 |
+| [planning_html_preview_page.dart](../../../missionbook-flutter/lib/presentation/assistant/chat/planning_html_preview_page.dart) | 共用的全屏与聊天内 HTML 沙箱预览、静态/交互/源码切换及平台回退 |
 | [assistant_interaction_card.dart](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_interaction_card.dart) | 普通与主动问题共用的选项、日期时间、时长与自由输入控件 |
 | [shared/pending_request_center.dart](../../../missionbook-flutter/lib/presentation/assistant/shared/pending_request_center.dart) | 待处理请求角标 `PendingRequestBadge`、摘要条 `PendingRequestStrip`、列表 `PendingRequestSheet` 与动作分发 |
 | [assistant_planning_settings.dart](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_planning_settings.dart) | 建议/协作/自主管理策略及范围、到期日、每日负荷、禁止时段授权管理 |

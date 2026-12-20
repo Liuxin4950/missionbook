@@ -83,8 +83,8 @@ void main() {
     }, userEdited: true);
     await open(tester);
     expect(find.textContaining('重要度 73'), findsOneWidget);
-    expect(find.textContaining('全局候选，按相关性与预算选入'), findsOneWidget);
-    expect(find.textContaining('每轮稳定载入'), findsNothing);
+    expect(find.text('情节记忆'), findsOneWidget);
+    expect(find.textContaining('候选，按相关性与预算选入'), findsNothing);
     await tester.tap(find.byTooltip('更正记忆'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -146,12 +146,12 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('新建记忆保持 manual 来源，说明明确有界候选与预算', (tester) async {
+  testWidgets('新建记忆保持 manual 来源，说明简洁呈现清理规则', (tester) async {
     await open(tester);
     await tester.tap(find.byTooltip('日记本说明'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('保存助手的偏好、事实'), findsOneWidget);
-    Navigator.of(tester.element(find.textContaining('保存助手的偏好、事实'))).pop();
+    expect(find.textContaining('助手会按需使用记忆'), findsOneWidget);
+    Navigator.of(tester.element(find.textContaining('助手会按需使用记忆'))).pop();
     await tester.pumpAndSettle();
     await tester.tap(find.text('添加记忆'));
     await tester.pumpAndSettle();

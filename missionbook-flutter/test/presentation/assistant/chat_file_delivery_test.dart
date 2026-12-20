@@ -153,6 +153,7 @@ class _DeliveryLibrary implements PlanningLibrary {
     int? endLine,
     int? startChar,
     int? maxChars,
+    int? maxResultBytes,
     int? limit,
     CancellationToken? token,
   }) async => {
@@ -287,7 +288,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await assistant.send('帮我写小说');
+      await tester.runAsync(() => assistant.send('帮我写小说'));
       await tester.pumpAndSettle();
       expect(step, 3);
 

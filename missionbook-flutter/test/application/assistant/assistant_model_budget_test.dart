@@ -66,6 +66,8 @@ ModelProfile _profile({
   int output = 2048,
   int window = 64000,
   bool images = true,
+  ReasoningEffort reasoningEffort = ReasoningEffort.off,
+  Map<ReasoningEffort, String?>? reasoningEfforts,
 }) => ModelProfile(
   id: id,
   provider: 'test',
@@ -76,6 +78,8 @@ ModelProfile _profile({
   contextWindowTokens: window,
   maxOutputTokens: output,
   supportsImages: images,
+  reasoningEffort: reasoningEffort,
+  reasoningEfforts: reasoningEfforts,
   retry: RetryPolicy(maxRetries: 0),
 );
 
@@ -170,6 +174,8 @@ void main() {
             maxOutputTokens: item.maxOutputTokens,
             outputTokenLimit: item.outputTokenLimit,
             supportsImages: item.supportsImages,
+            reasoningEffort: item.reasoningEffort,
+            reasoningEfforts: item.reasoningEfforts,
           ),
       ],
       selection: ModelSelection(
@@ -236,6 +242,81 @@ void main() {
       expect(summary.requests, hasLength(1));
     },
   );
+
+  test('生成中调整模型和思考档位，当前轮继续使用原模型，下一轮应用暂存设置', () async {
+    final release = Completer<void>();
+    final started = Completer<void>();
+    final current = _Model((_) async {
+      if (!started.isCompleted) started.complete();
+      await release.future;
+      return textResponse('当前轮完成');
+    });
+    final next = _Model((_) => textResponse('下一轮完成'));
+    final nextProfile = _profile(
+      id: 'next-model',
+      reasoningEffort: ReasoningEffort.high,
+      reasoningEfforts: const {
+        ReasoningEffort.off: null,
+        ReasoningEffort.high: 'high',
+      },
+    );
+    final ai = await create(
+      current,
+      extraProfiles: [nextProfile],
+      extraModels: {'next-model': next},
+    );
+
+    final firstTurn = ai.send('第一轮');
+    await started.future.timeout(const Duration(seconds: 2));
+    await ai.selectSessionModel('next-model');
+    await ai.setReasoningEffort(ReasoningEffort.high);
+
+    expect(ai.modelProfileId, 'next-model');
+    expect(ai.reasoningEffort, ReasoningEffort.high);
+    expect(next.requests, isEmpty);
+
+    release.complete();
+    await firstTurn.timeout(const Duration(seconds: 2));
+    expect(ai.modelProfileId, 'next-model');
+
+    await ai.send('第二轮');
+    expect(current.requests, hasLength(1));
+    expect(next.requests, hasLength(1));
+    expect(next.requests.single.reasoningEffort, ReasoningEffort.high);
+    expect((await sessionState(ai)).modelProfileId, 'next-model');
+  });
+
+  test('只在生成中调整思考档位时，下一轮使用新的档位', () async {
+    final release = Completer<void>();
+    final started = Completer<void>();
+    late final _Model current;
+    current = _Model((_) async {
+      if (current.requests.length == 1) {
+        started.complete();
+        await release.future;
+      }
+      return textResponse('完成');
+    });
+    final profile = _profile(
+      reasoningEffort: ReasoningEffort.off,
+      reasoningEfforts: const {
+        ReasoningEffort.off: null,
+        ReasoningEffort.high: 'high',
+      },
+    );
+    final ai = await create(current, profile: profile);
+
+    final firstTurn = ai.send('第一轮');
+    await started.future.timeout(const Duration(seconds: 2));
+    await ai.setReasoningEffort(ReasoningEffort.high);
+    expect(ai.reasoningEffort, ReasoningEffort.high);
+
+    release.complete();
+    await firstTurn.timeout(const Duration(seconds: 2));
+    await ai.send('第二轮');
+    expect(current.requests, hasLength(2));
+    expect(current.requests.last.reasoningEffort, ReasoningEffort.high);
+  });
 
   test('全局摘要跟随默认模型，当前会话切换主模型仍保留摘要选择', () async {
     final main = _Model((_) => textResponse('main'));

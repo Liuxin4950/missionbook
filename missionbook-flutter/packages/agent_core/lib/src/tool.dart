@@ -119,11 +119,14 @@ final class ToolContext {
     required this.callId,
     required this.cancellation,
     this.sessionId,
+    this.maxOutputBytes,
   });
 
   final String callId; // 模型调用编号；业务幂等命令仍由应用创建、保留和校验。
   final CancellationToken cancellation;
   final String? sessionId; // 会话入口运行时提供，独立循环可以不传。
+  /// 本次请求可用的工具回执字节预算；工具可据此在产生结果前分段。
+  final int? maxOutputBytes;
   String get idempotencyKey => '${sessionId ?? 'standalone'}:$callId';
 }
 
