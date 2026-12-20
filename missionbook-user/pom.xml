@@ -13,6 +13,7 @@
     <name>missionbook-user</name>
     <description>用户、身份与设备管理</description>
 
+    <!-- 业务模块声明自己编译期直接使用的依赖，HTTP/数据源/校验等运行环境由 app 统一装配。 -->
     <dependencies>
         <dependency>
             <groupId>chat.liuxin</groupId>
@@ -22,9 +23,45 @@
             <groupId>org.springframework</groupId>
             <artifactId>spring-web</artifactId>
         </dependency>
+        <!-- 注册 @CurrentUser 参数解析器（WebMvcConfigurer / HandlerMethodArgumentResolver），不含 Servlet 容器。 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webmvc</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-context</artifactId>
+        </dependency>
+        <!-- JWT 载荷 JSON 编解码（与 release/sync 模块保持同一 Jackson 版本）。 -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <!-- 数据库访问使用 Spring JDBC（JdbcClient / JdbcTemplate），同时传递提供事务注解支持。 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-jdbc</artifactId>
+        </dependency>
+        <!-- 接口入参 Bean Validation 注解（@Valid / @Email / @NotBlank 等），运行时校验器由 app 提供。 -->
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+        </dependency>
+        <!-- 密码哈希与密钥工具（BCryptPasswordEncoder 等），不引入 Security 过滤器链，避免拦截既有公开接口。 -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+        </dependency>
+        <!-- 日志门面，配合 Lombok @Slf4j 使用，运行时日志实现由 app 提供。 -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <!-- 仅编译期需要（provided 不传递）；版本与注解处理器已在父工程统一配置。 -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
         </dependency>
     </dependencies>
 </project>

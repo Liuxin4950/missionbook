@@ -61,3 +61,6 @@ local.properties
 ### 本地私有技能（含服务器凭据，禁止提交） ###
 /.agents/skills/liuxin-deplay/
 http-client.private.env.json
+.missionbook.local.yaml
+application-local.yaml
+application-local.yml
