@@ -24,6 +24,41 @@ abstract final class AppTheme {
         return null;
       });
 
+  static bool _hasOwnButtonSurface(BuildContext context) {
+    final material = context.findAncestorWidgetOfExactType<Material>();
+    if (material == null) return false;
+    final color = material.color;
+    final hasBackground = color != null && color.a > 0;
+    final shape = material.shape;
+    final hasBorder =
+        shape is OutlinedBorder &&
+        shape.side != BorderSide.none &&
+        shape.side.width > 0 &&
+        shape.side.color.a > 0;
+    return hasBackground || hasBorder;
+  }
+
+  /// 带自身底色或描边的 IconButton（filled / filledTonal / outlined）共用样式，
+  /// 跳过全局 32dp 内嵌底色圆并恢复统一轻反馈。
+  static ButtonStyle surfaceIconButtonStyle(
+    BuildContext context, {
+    Color? overlayTint,
+    Color? foregroundColor,
+    Size? fixedSize,
+    OutlinedBorder? shape,
+  }) {
+    final tint = overlayTint ?? context.appColors.primary;
+    return ButtonStyle(
+      foregroundColor: foregroundColor == null
+          ? null
+          : WidgetStatePropertyAll(foregroundColor),
+      fixedSize: fixedSize == null ? null : WidgetStatePropertyAll(fixedSize),
+      shape: shape == null ? null : WidgetStatePropertyAll(shape),
+      overlayColor: _feedback(tint),
+      foregroundBuilder: (_, _, child) => child ?? const SizedBox.shrink(),
+    );
+  }
+
   static Widget compactIconButtonFeedback(
     BuildContext context,
     Set<WidgetState> states,
@@ -274,16 +309,20 @@ abstract final class AppTheme {
         style: ButtonStyle(
           splashFactory: NoSplash.splashFactory,
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-          // 保留 48dp 点击命中区，将悬停/聚焦/按下的视觉底色统一收紧为 32dp，
-          // 与输入框工具栏（chatComposerToolStyle）共用 compactIconButtonFeedback。
-          foregroundBuilder: (context, states, child) =>
-              compactIconButtonFeedback(
-                context,
-                states,
-                child,
-                tint: palette.primary,
-                diameter: 32,
-              ),
+          // 保留 48dp 点击命中区，将标准无底色图标按钮的悬停/聚焦/按下底色收紧为 32dp；
+          // filled / filledTonal / outlined 自带外层容器时自动跳过，避免嵌套双圆。
+          foregroundBuilder: (context, states, child) {
+            if (_hasOwnButtonSurface(context)) {
+              return child ?? const SizedBox.shrink();
+            }
+            return compactIconButtonFeedback(
+              context,
+              states,
+              child,
+              tint: palette.primary,
+              diameter: 32,
+            );
+          },
         ),
       ),
       appBarTheme: AppBarThemeData(

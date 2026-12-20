@@ -24,9 +24,10 @@
 
 | 文件 | 职责 |
 |---|---|
-| [agent_loop.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_loop.dart) | 一轮控制器：准备上下文 → 请求模型 → 执行工具 → 保存结果再继续，含超时、重试与收尾结算 |
-| [tool.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool.dart) | 工具协议：`AgentTool`/`ToolDefinition`/`ToolOutput`（`bounded()` 截断）、Schema 校验与 `ToolAuthorizer` 授权 |
-| [agent_event.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_event.dart) / [agent_result.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_result.dart) | 运行过程事件与一轮结果快照、停止原因、持久化异常 |
+| [agent_loop.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_loop.dart) | 一轮控制器：准备上下文（含视图层旧工具输出裁剪与锚定用量估算）→ 请求模型 → 执行工具 → 接收 `takeSteering` 轮中引导 → 3 阶段自动压缩与非致命预压缩降级 → 结算 |
+| [tool_progress.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool_progress.dart) | 分级无进展重复提醒（`reminderThresholds`）、可配置熔断阈值（`pauseThreshold` 可为空）与重复写入保护 |
+| [tool.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool.dart) | 工具协议：`AgentTool`（含 `maxOutputBytes`/`foldableInputKeys`/`foldRecoveryHint`/`preservedOutputKeys` 声明式扩展）、`ToolDefinition`/`ToolOutput`（`bounded()` 截断）、Schema 校验与 `ToolAuthorizer` 授权 |
+| [agent_event.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_event.dart) / [agent_result.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_result.dart) | 运行过程事件（含 `ContextCompactionFailed`、`ToolRepeatReminderIssued`）与一轮结果快照、停止原因、持久化异常 |
 | [cancellation.dart](../../../missionbook-flutter/packages/agent_core/lib/src/cancellation.dart) | 取消令牌与截止时间取消 |
 
 ### agent_core — 会话与状态
@@ -54,8 +55,8 @@
 
 | 文件 | 职责 |
 |---|---|
-| [context/context_compactor.dart](../../../missionbook-flutter/packages/agent_core/lib/src/context/context_compactor.dart) | 在完整工具组边界摘要旧历史，保留原始记录，仅替换模型投影 |
-| [context/token_estimator.dart](../../../missionbook-flutter/packages/agent_core/lib/src/context/token_estimator.dart) | 本地 token 估算（可注入精确 tokenizer） |
+| [context/context_compactor.dart](../../../missionbook-flutter/packages/agent_core/lib/src/context/context_compactor.dart) | 3 阶段弹性摘要压缩：关闭摘要推理（`ReasoningEffort.off`）、`maxTokens` 截断加倍重试、大窗口 15% 安全余量与超大单组副本缩容、溢出时本地兜底摘要；保留原始记录，仅替换模型投影 |
+| [context/token_estimator.dart](../../../missionbook-flutter/packages/agent_core/lib/src/context/token_estimator.dart) | 本地 token 估算（覆盖 Chat/Messages 与 Responses `instructions`/`input`，配合服务端 `observedTokens` 锚定） |
 | [io/file_session_store.dart](../../../missionbook-flutter/packages/agent_core/lib/src/io/file_session_store.dart) | JSONL 日志会话存储，SQLite 负责跨进程写租约，尾帧修复与校验 |
 | [io/configuration_file.dart](../../../missionbook-flutter/packages/agent_core/lib/src/io/configuration_file.dart) | 配置文件读写（原子改名落盘） |
 

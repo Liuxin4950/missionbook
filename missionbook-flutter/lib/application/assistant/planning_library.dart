@@ -172,10 +172,7 @@ AssistantAttachment libraryReference(
   ),
 );
 
-Map<String, Object?>? parseLibraryReference(AssistantAttachment attachment) {
-  final parsed = AssistantAttachment.textFile(attachment.block);
-  if (parsed == null) return null;
-  final text = parsed.text;
+Map<String, Object?>? parseLibraryReferenceText(String text) {
   if (!text.startsWith(libraryReferencePrefix)) return null;
   final marker = text.indexOf('）：');
   if (marker < 0) return null;
@@ -187,6 +184,48 @@ Map<String, Object?>? parseLibraryReference(AssistantAttachment attachment) {
     }
   } catch (_) {}
   return null;
+}
+
+Map<String, Object?>? parseLibraryReference(AssistantAttachment attachment) {
+  final parsed = AssistantAttachment.textFile(attachment.block);
+  if (parsed == null) return null;
+  return parseLibraryReferenceText(parsed.text);
+}
+
+const libraryDeliveryToolNames = <String>{
+  'createPlanningFile',
+  'appendPlanningFile',
+  'replacePlanningFile',
+  'runDevTask',
+  'reworkDevTask',
+};
+
+/// 解析资料库写入类工具回执中的交付文件摘要，供主会话与桌面小窗共用。
+Map<String, Object?>? parseLibraryDeliveryOutput(String? output) {
+  if (output == null || output.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(output);
+    if (decoded is! Map) return null;
+    final fileId = decoded['fileId'];
+    final name = decoded['name'];
+    if (fileId is! String ||
+        fileId.isEmpty ||
+        name is! String ||
+        name.isEmpty) {
+      return null;
+    }
+    return {
+      'fileId': fileId,
+      'name': name,
+      'kind': decoded['kind'] as String? ?? 'text',
+      if (decoded['extension'] is String) 'extension': decoded['extension'],
+      if (decoded['characters'] is int) 'characters': decoded['characters'],
+      if (decoded['lines'] is int) 'lines': decoded['lines'],
+      if (decoded['bytes'] is int) 'bytes': decoded['bytes'],
+    };
+  } catch (_) {
+    return null;
+  }
 }
 
 const planningCodeExtensions = <String>{
@@ -263,6 +302,12 @@ bool isPlanningCodeFile(String? kind, String? ext, String? name) {
   return lower == 'dockerfile' || lower == 'makefile';
 }
 
+bool isHtmlLibraryFile(String? extension, String name) {
+  final ext = (extension ?? '').trim().toLowerCase().replaceFirst('.', '');
+  final resolved = ext.isNotEmpty ? ext : (planningFileExtension(name) ?? '');
+  return resolved == 'html' || resolved == 'htm' || resolved == 'xhtml';
+}
+
 String planningFileKindLabel(String? kind, {String? extension}) => switch (kind) {
   'pdf' => 'PDF',
   'image' => '图片',
@@ -270,7 +315,11 @@ String planningFileKindLabel(String? kind, {String? extension}) => switch (kind)
   'office_xlsx' => 'Excel 表格',
   'office_pptx' => 'PPT 演示',
   'ebook_epub' => 'EPUB 电子书',
-  'text' => isPlanningCodeExtension(extension) ? '代码' : '文本',
+  'text' => isHtmlLibraryFile(extension, '')
+      ? '网页 HTML'
+      : isPlanningCodeExtension(extension)
+      ? '代码'
+      : '文本',
   'binary' => '通用文件',
   _ => '文件',
 };

@@ -81,12 +81,29 @@ void WindowsSystemTray::ShowMenu(POINT position) {
   if (command == kOpenCommand) {
     PostMessageW(window, activate_message, 0, 0);
   } else if (command == kExitCommand) {
-    // 不杀进程、不只关悬浮球；复用标题栏关闭，释放窗口和单实例锁。
-    PostMessageW(window, WM_CLOSE, 0, 0);
+    // 经专用托盘退出消息标记后再发 WM_CLOSE，避免被“最小化到托盘”拦截。
+    PostMessageW(window, kTrayExitMessage, 0, 0);
   }
 }
 
+bool WindowsSystemTray::ShowBalloon(const std::wstring& title,
+                                    const std::wstring& body) {
+  if (!added_) AddIcon();
+  if (!added_) return false;
+  auto data = IconData();
+  data.uFlags = NIF_INFO;
+  data.dwInfoFlags = NIIF_INFO;
+  wcsncpy_s(data.szInfoTitle, title.c_str(), _TRUNCATE);
+  wcsncpy_s(data.szInfo, body.c_str(), _TRUNCATE);
+  return Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
+}
+
 bool WindowsSystemTray::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == kTrayExitMessage) {
+    exit_requested_ = true;
+    PostMessageW(window_, WM_CLOSE, 0, 0);
+    return true;
+  }
   if (taskbar_created_message_ && message == taskbar_created_message_) {
     // Explorer 重启会丢失图标；重新添加并再次协商版本。
     added_ = false;

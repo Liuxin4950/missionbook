@@ -93,6 +93,25 @@ final class ContextCompacted extends AgentEvent {
   final ContextCompaction compaction;
 }
 
+/// 预发送自动压缩失败但当前上下文仍未溢出时发布；本轮可继续而不被中断。
+final class ContextCompactionFailed extends AgentEvent {
+  const ContextCompactionFailed(super.step, this.failure);
+  final AgentFailure failure;
+}
+
+/// 重复调用达到提醒阈值时发布；用于可观测性与 UI 提示，不中止本轮。
+final class ToolRepeatReminderIssued extends AgentEvent {
+  const ToolRepeatReminderIssued(
+    super.step,
+    this.toolName,
+    this.repeatCount,
+    this.notice,
+  );
+  final String toolName;
+  final int repeatCount;
+  final String notice;
+}
+
 final class ToolCallStarted extends AgentEvent {
   const ToolCallStarted(super.step, this.call);
 

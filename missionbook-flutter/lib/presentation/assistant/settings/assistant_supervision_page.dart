@@ -29,31 +29,15 @@ class SupervisionAppInfo {
   final String label;
 }
 
-const _device = MethodChannel('mission_book/device');
-
 Future<List<SupervisionAppInfo>> loadSupervisionApps({
   AppUsageService? usage,
 }) async {
   try {
-    final raw = await _device.invokeMethod<Object?>('supervisionApps');
-    if (raw is List) {
-      final apps = <SupervisionAppInfo>[];
-      for (final entry in raw) {
-        if (entry is! Map) continue;
-        final key = entry['key'];
-        final label = entry['label'];
-        if (key is String && key.trim().isNotEmpty) {
-          apps.add(
-            SupervisionAppInfo(
-              key.trim(),
-              label is String && label.trim().isNotEmpty
-                  ? label.trim()
-                  : key.trim(),
-            ),
-          );
-        }
-      }
-      if (apps.isNotEmpty) return apps;
+    final apps = await DeviceOverlayBridge.loadSupervisionApps();
+    if (apps.isNotEmpty) {
+      return [
+        for (final app in apps) SupervisionAppInfo(app.key, app.label),
+      ];
     }
   } on MissingPluginException {
     // 非 Android 平台退回到最近使用记录里的应用。
@@ -149,9 +133,7 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
       }
     }
     try {
-      final status = await _device.invokeMapMethod<String, Object?>(
-        'observationStatus',
-      );
+      final status = await DeviceOverlayBridge.observationStatus();
       if (status != null && mounted) {
         ObservationController.instance.update(status);
         setState(() => _observation = status);
@@ -196,9 +178,9 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
     });
     try {
       if (enabled != null || paused != null) {
-        final status = await _device.invokeMapMethod<String, Object?>(
-          'configureObservation',
-          {'enabled': ?enabled, 'paused': ?paused},
+        final status = await DeviceOverlayBridge.configureObservation(
+          enabled: enabled,
+          paused: paused,
         );
         if (status != null && mounted) {
           ObservationController.instance.update(status);
@@ -206,7 +188,7 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
         }
       }
       if (authorize && _observation?['granted'] != true) {
-        await _device.invokeMethod<void>('requestUsageAccess');
+        await DeviceOverlayBridge.requestUsageAccess();
       }
     } on MissingPluginException {
       if (mounted) setState(() => _error = '当前平台不支持应用使用记录');

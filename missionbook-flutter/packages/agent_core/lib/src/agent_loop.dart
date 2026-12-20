@@ -75,6 +75,7 @@ final class AgentLoop {
     List<AgentMessage>? contextHistory,
     ToolCallBlock? Function(String)? executedCall,
     ToolOutput? Function(String)? resolvedOutcome,
+    FutureOr<List<UserMessage>> Function()? takeSteering,
     CancellationToken? cancellation,
     AgentEventSink? onEvent,
   }) async {
@@ -102,6 +103,10 @@ final class AgentLoop {
     var compactions = 0;
     var usage = const TokenUsage();
     var usageIncomplete = false;
+    final stepNotices = <String>[];
+    int? pendingEstimatedTokens;
+    int? lastReportedInputTokens;
+    int? lastReportedEstimatedTokens;
     final elapsed = Stopwatch()..start();
     var timedOut = false;
     final deadline = Timer(maxRunDuration, () {
@@ -110,9 +115,20 @@ final class AgentLoop {
     });
 
     Future<void> publish(AgentEvent event) async {
+      if (event is ModelAttemptStarted &&
+          event.request.purpose == ModelRequestPurpose.conversation) {
+        pendingEstimatedTokens = compactor?.estimateTokens(event.request);
+      }
       if (event is ModelUsageReported) {
         usage = usage + event.usage;
         usageIncomplete = usageIncomplete || !event.complete;
+        if (event.purpose == ModelRequestPurpose.conversation &&
+            event.complete &&
+            event.usage.inputTokens > 0 &&
+            pendingEstimatedTokens != null) {
+          lastReportedInputTokens = event.usage.inputTokens;
+          lastReportedEstimatedTokens = pendingEstimatedTokens;
+        }
       }
       await onEvent?.call(event); // 会话先保存关键事实，再向观察者发布。
       if (event is ModelAttemptStarted &&
@@ -150,7 +166,10 @@ final class AgentLoop {
         );
         toolMaxBytes = math.min(requestedMax, windowCap);
       }
-      output = output.bounded(maxBytes: toolMaxBytes);
+      output = output.bounded(
+        maxBytes: toolMaxBytes,
+        preservedKeys: _tools[call.name]?.preservedOutputKeys ?? const [],
+      );
       final result = ToolResultMessage(
         toolCallId: call.id,
         toolName: call.name,
@@ -192,25 +211,52 @@ final class AgentLoop {
       return result;
     }
 
-    List<AgentMessage> requestContext() => _foldHistoricalWritePayloads(context);
+    List<AgentMessage> requestContext() => foldHistoricalContextForRequest(
+      context,
+      _tools,
+      pruneToolResultChars: compactor?.policy.pruneToolResultChars ?? 0,
+    );
+
+    String effectiveStepSystemPrompt() {
+      if (stepNotices.isEmpty) return _requestSystemPrompt;
+      return '$_requestSystemPrompt\n\n[运行提醒]\n${stepNotices.join('\n')}';
+    }
+
+    ModelRequest buildConversationRequest() => ModelRequest(
+      systemPrompt: effectiveStepSystemPrompt(),
+      messages: requestContext(),
+      tools: _definitions,
+      maxOutputTokens: maxOutputTokens,
+      reasoningEffort: reasoningEffort,
+      jsonOutput: jsonOutput,
+    );
+
+    int? anchoredObservedTokens(ModelRequest req) {
+      final reported = lastReportedInputTokens;
+      final baseline = lastReportedEstimatedTokens;
+      final activeCompactor = compactor;
+      if (reported == null || baseline == null || activeCompactor == null) {
+        return null;
+      }
+      final current = activeCompactor.estimateTokens(req);
+      final anchored = reported + (current - baseline);
+      return anchored > 0 ? anchored : null;
+    }
 
     Future<bool> compact(CompactionTrigger trigger) async {
+      final req = buildConversationRequest();
       final next = await compactor?.prepare(
-        ModelRequest(
-          systemPrompt: _requestSystemPrompt,
-          messages: requestContext(),
-          tools: _definitions,
-          maxOutputTokens: maxOutputTokens,
-          reasoningEffort: reasoningEffort,
-          jsonOutput: jsonOutput,
-        ),
+        req,
         token,
         trigger: trigger,
         onEvent: publish,
+        observedTokens: anchoredObservedTokens(req),
       );
       if (next == null) return false;
       await publish(ContextCompacted(step, next));
       context = List.of(next.contextMessages);
+      lastReportedInputTokens = null;
+      lastReportedEstimatedTokens = null;
       compactions++;
       return true;
     }
@@ -263,20 +309,31 @@ final class AgentLoop {
           token.throwIfCancelled();
           step = nextStep;
           // 发送前检查上下文预算；需要时压缩旧内容，原始记录仍保留。
-          await compact(CompactionTrigger.automatic);
+          // 预发送自动压缩失败且当前尚未超过硬上限时记录告警并继续，不中止整轮。
+          try {
+            await compact(CompactionTrigger.automatic);
+          } on ModelException catch (error) {
+            final current = buildConversationRequest();
+            final stillFits =
+                compactor != null &&
+                compactor!.estimateTokens(current) <
+                    compactor!.inputLimitFor(current);
+            if (!stillFits) rethrow;
+            await publish(
+              ContextCompactionFailed(
+                step,
+                AgentFailure(error.code, error.message, cause: error),
+              ),
+            );
+          }
           await publish(ModelRequestStarted(step));
           ModelResponse response;
           try {
             // 把系统提示、上下文和工具说明交给请求执行器；下一站是 request_runner.dart。
+            final req = buildConversationRequest();
+            stepNotices.clear();
             response = await _requests.run(
-              ModelRequest(
-                systemPrompt: _requestSystemPrompt,
-                messages: requestContext(),
-                tools: _definitions,
-                maxOutputTokens: maxOutputTokens,
-                reasoningEffort: reasoningEffort,
-                jsonOutput: jsonOutput,
-              ),
+              req,
               token,
               step: step,
               onEvent: publish,
@@ -288,14 +345,7 @@ final class AgentLoop {
             }
             // 只在该请求尚未执行任何新工具时压缩并恢复一次，不重放业务操作。
             response = await _requests.run(
-              ModelRequest(
-                systemPrompt: _requestSystemPrompt,
-                messages: requestContext(),
-                tools: _definitions,
-                maxOutputTokens: maxOutputTokens,
-                reasoningEffort: reasoningEffort,
-                jsonOutput: jsonOutput,
-              ),
+              buildConversationRequest(),
               token,
               step: step,
               onEvent: publish,
@@ -327,8 +377,23 @@ final class AgentLoop {
             await settlePending('not_executed', '模型拒绝了请求，未执行工具');
             return await finish(AgentStopReason.refused);
           }
-          // 没有工具调用就结束；有调用则执行并保存结果，下次请求交回模型。
-          if (calls.isEmpty) return await finish(AgentStopReason.completed);
+          Future<bool> consumeSteering() async {
+            if (takeSteering == null) return false;
+            final steered = await Future.sync(takeSteering);
+            if (steered.isEmpty) return false;
+            for (final msg in steered) {
+              await publish(UserMessageAccepted(step, msg));
+              appendMessage(msg);
+            }
+            progress?.resetRepeats();
+            return true;
+          }
+
+          // 没有工具调用时先检查是否有中途引导消息；有则继续同一轮，否则正常结束。
+          if (calls.isEmpty) {
+            if (await consumeSteering()) continue;
+            return await finish(AgentStopReason.completed);
+          }
           if (step == maxSteps) {
             await settlePending('step_limit', '请求次数已到上限，未执行本批工具');
             return await finish(AgentStopReason.maxSteps);
@@ -360,8 +425,24 @@ final class AgentLoop {
                     },
             );
             final result = await appendResult(call, output);
-            progress?.record(executed ?? call, result, readOnly: readOnly);
+            final reminder = progress?.record(
+              executed ?? call,
+              result,
+              readOnly: readOnly,
+            );
+            if (reminder != null) {
+              stepNotices.add(reminder.notice);
+              await publish(
+                ToolRepeatReminderIssued(
+                  step,
+                  call.name,
+                  reminder.count,
+                  reminder.notice,
+                ),
+              );
+            }
           }
+          await consumeSteering();
         }
       } on _ToolLoopPaused {
         await settlePending(
@@ -661,18 +742,20 @@ final class _ToolOutcomeUnknown implements Exception {
   final AgentFailure failure;
 }
 
-const _foldableWriteTools = <String>{
-  'library',
-  'createPlanningFile',
-  'appendPlanningFile',
-  'replacePlanningFile',
-};
 const _foldPayloadMinChars = 2000;
 const _foldExcerptChars = 120;
+const _pruneToolHeadChars = 4096;
+const _pruneToolTailChars = 1024;
 
-/// 生成轻量化上下文视图：仅折叠早于最近 2 条助手消息、且已成功落盘的大段正文写入参数。
-/// 不修改持久化 transcript / context 原对象，保证审计与回放完整。
-List<AgentMessage> _foldHistoricalWritePayloads(List<AgentMessage> messages) {
+/// 生成轻量化上下文视图：
+/// 1. 折叠早于最近 2 条助手消息、且已成功落盘的大段写入参数（字段与回看提示由各 [AgentTool] 声明）；
+/// 2. 当 [pruneToolResultChars] > 0 时，对早于最近 2 条助手消息的超长工具返回做头尾保留裁剪。
+/// 仅用于模型请求与上下文估算视图，不修改持久化 transcript / context 原对象，保证审计与回放完整。
+List<AgentMessage> foldHistoricalContextForRequest(
+  List<AgentMessage> messages,
+  Map<String, AgentTool> tools, {
+  int pruneToolResultChars = 0,
+}) {
   final assistantIndices = <int>[];
   for (var i = 0; i < messages.length; i++) {
     if (messages[i] is AssistantMessage) assistantIndices.add(i);
@@ -686,43 +769,73 @@ List<AgentMessage> _foldHistoricalWritePayloads(List<AgentMessage> messages) {
       succeededCalls.add(message.toolCallId);
     }
   }
-  if (succeededCalls.isEmpty) return messages;
 
   var changed = false;
   final result = List<AgentMessage>.of(messages);
   for (var i = 0; i < keepFrom; i++) {
     final message = messages[i];
-    if (message is! AssistantMessage) continue;
+    if (message is ToolResultMessage &&
+        pruneToolResultChars > 0 &&
+        message.text.length > pruneToolResultChars) {
+      final runes = message.text.runes.toList(growable: false);
+      if (runes.length > pruneToolResultChars &&
+          runes.length > _pruneToolHeadChars + _pruneToolTailChars + 64) {
+        final head = String.fromCharCodes(runes.take(_pruneToolHeadChars));
+        final tail = String.fromCharCodes(
+          runes.sublist(runes.length - _pruneToolTailChars),
+        );
+        final omitted =
+            runes.length - _pruneToolHeadChars - _pruneToolTailChars;
+        result[i] = ToolResultMessage(
+          id: message.id,
+          toolCallId: message.toolCallId,
+          toolName: message.toolName,
+          text:
+              '$head\n\n[... 历史工具输出过长，已裁剪中间 $omitted 字以节省上下文；原记录仍完整保留，如需细节请重新读取 ...]\n\n$tail',
+          isError: message.isError,
+          errorCode: message.errorCode,
+        );
+        changed = true;
+      }
+      continue;
+    }
+    if (message is! AssistantMessage || succeededCalls.isEmpty) continue;
     var messageChanged = false;
     final blocks = <ContentBlock>[];
     for (final block in message.content) {
-      if (block is ToolCallBlock &&
-          _foldableWriteTools.contains(block.name) &&
-          succeededCalls.contains(block.id)) {
-        final content = block.input['content'];
-        if (content is String && content.length > _foldPayloadMinChars) {
-          final lines = content.split('\n').length;
-          final runes = content.runes.toList(growable: false);
-          final head = String.fromCharCodes(runes.take(_foldExcerptChars));
-          final tail = runes.length > _foldExcerptChars * 2
-              ? String.fromCharCodes(
-                  runes.sublist(runes.length - _foldExcerptChars),
-                )
-              : '';
-          final folded =
-              '[已落盘正文已折叠以节省上下文：共 ${runes.length} 字、$lines 行。'
-              '开头：$head'
-              '${tail.isEmpty ? '' : '\n…\n结尾：$tail'}'
-              '\n如需回看全文请用 library(method="get", scope="read") 读取]';
-          blocks.add(
-            ToolCallBlock(
-              id: block.id,
-              name: block.name,
-              input: {...block.input, 'content': folded},
-            ),
-          );
-          messageChanged = true;
-          continue;
+      if (block is ToolCallBlock && succeededCalls.contains(block.id)) {
+        final tool = tools[block.name];
+        final foldableKeys = tool?.foldableInputKeys ?? const <String>{};
+        if (foldableKeys.isNotEmpty) {
+          Map<String, Object?>? nextInput;
+          for (final key in foldableKeys) {
+            final value = block.input[key];
+            if (value is String && value.length > _foldPayloadMinChars) {
+              final lines = value.split('\n').length;
+              final runes = value.runes.toList(growable: false);
+              final head = String.fromCharCodes(runes.take(_foldExcerptChars));
+              final tail = runes.length > _foldExcerptChars * 2
+                  ? String.fromCharCodes(
+                      runes.sublist(runes.length - _foldExcerptChars),
+                    )
+                  : '';
+              final hint = tool?.foldRecoveryHint;
+              final folded =
+                  '[已落盘正文已折叠以节省上下文：共 ${runes.length} 字、$lines 行。'
+                  '开头：$head'
+                  '${tail.isEmpty ? '' : '\n…\n结尾：$tail'}'
+                  '${hint == null || hint.isEmpty ? '' : '\n$hint'}]';
+              nextInput ??= Map<String, Object?>.of(block.input);
+              nextInput[key] = folded;
+            }
+          }
+          if (nextInput != null) {
+            blocks.add(
+              ToolCallBlock(id: block.id, name: block.name, input: nextInput),
+            );
+            messageChanged = true;
+            continue;
+          }
         }
       }
       blocks.add(block);

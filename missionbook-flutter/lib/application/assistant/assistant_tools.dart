@@ -320,6 +320,14 @@ class AssistantTools {
     _ => throw ToolRejected('invalid_action', '不支持执行动作：$value'),
   };
 
+  static const _defaultPreservedOutputKeys = <String>[
+    'fileId',
+    'selectionId',
+    'missionId',
+    'goalId',
+    'nodeId',
+  ];
+
   static AgentTool _tool(
     String name,
     String description,
@@ -328,6 +336,9 @@ class AssistantTools {
     bool readOnly = false,
     bool Function(Map<String, Object?> input)? readOnlyWhen,
     int? maxOutputBytes,
+    Set<String> foldableInputKeys = const {},
+    String? foldRecoveryHint,
+    List<String> preservedOutputKeys = _defaultPreservedOutputKeys,
   }) => AgentTool(
     definition: ToolDefinition(
       name: name,
@@ -338,6 +349,9 @@ class AssistantTools {
     readOnly: readOnly,
     readOnlyWhen: readOnlyWhen,
     maxOutputBytes: maxOutputBytes,
+    foldableInputKeys: foldableInputKeys,
+    foldRecoveryHint: foldRecoveryHint,
+    preservedOutputKeys: preservedOutputKeys,
   );
 
   static Map<String, Object?> _schema(

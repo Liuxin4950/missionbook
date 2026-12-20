@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:agent_core/agent_core.dart';
+
 import '../../domain/repositories/repositories.dart';
 import '../analysis/analysis_service.dart';
 import '../goals/goal_service.dart';
@@ -60,6 +62,7 @@ class AssistantToolFactory {
     MemoryReview? Function()? memoryReview,
     AssistantPlanningScope? Function()? resolvePlanningScope,
     void Function(String)? onGoalOutlineCreated,
+    List<AgentTool> additionalTools = const [],
   }) => AssistantTools(
     unifiedReader: unifiedReader,
     missions: missions,
@@ -78,22 +81,24 @@ class AssistantToolFactory {
     requestPersona: requestPersona,
     readPersonaHistory: readPersonaHistory,
     savePersona: savePersona,
-    extraTools: hasContextTools
-        ? contextTools(
-            records: records!,
-            missions: missions,
-            memory: memory!,
-            usageRecorder: usageRecorder,
-            analysis: analysis!,
-            web: web!,
-            appUsage: usage,
-            analyze: analyze,
-            snapshot: (id) => resolveCall(id).snapshot,
-            userStatement: userStatement,
-            userMessageId: userMessageId,
-            memoryReview: memoryReview,
-          )
-        : const [],
+    extraTools: [
+      if (hasContextTools)
+        ...contextTools(
+          records: records!,
+          missions: missions,
+          memory: memory!,
+          usageRecorder: usageRecorder,
+          analysis: analysis!,
+          web: web!,
+          appUsage: usage,
+          analyze: analyze,
+          snapshot: (id) => resolveCall(id).snapshot,
+          userStatement: userStatement,
+          userMessageId: userMessageId,
+          memoryReview: memoryReview,
+        ),
+      ...additionalTools,
+    ],
     missionExtras: hasContextTools
         ? missionContextHandlers(
             missions: missions,

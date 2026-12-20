@@ -255,8 +255,9 @@ extension _AssistantToolCatalog on AssistantTools {
                   ),
                 );
               case 'createPlanningFile':
-                return AssistantTools._success(
-                  await files.saveTextFile(
+                return AssistantTools._success({
+                  'operation': 'create',
+                  ...await files.saveTextFile(
                     input['name'] as String,
                     input['content'] as String,
                     overwrite: input['overwrite'] == true,
@@ -266,18 +267,20 @@ extension _AssistantToolCatalog on AssistantTools {
                         'planningSessionId': context.sessionId,
                     },
                   ),
-                );
+                });
               case 'appendPlanningFile':
-                return AssistantTools._success(
-                  await files.appendTextFile(
+                return AssistantTools._success({
+                  'operation': 'append',
+                  ...await files.appendTextFile(
                     input['fileId'] as String,
                     input['content'] as String,
                     ensureNewline: input['ensureNewline'] != false,
                   ),
-                );
+                });
               case 'replacePlanningFile':
-                return AssistantTools._success(
-                  await files.replaceTextFile(
+                return AssistantTools._success({
+                  'operation': 'replace',
+                  ...await files.replaceTextFile(
                     input['fileId'] as String,
                     content: input['content'] as String?,
                     oldText: input['oldText'] as String?,
@@ -285,7 +288,7 @@ extension _AssistantToolCatalog on AssistantTools {
                     startLine: input['startLine'] as int?,
                     endLine: input['endLine'] as int?,
                   ),
-                );
+                });
               case 'getPlanningFile':
                 return AssistantTools._success(
                   await files.describe(
@@ -358,6 +361,7 @@ extension _AssistantToolCatalog on AssistantTools {
                   sessionId: context.sessionId,
                 );
                 return AssistantTools._success({
+                  'operation': 'mark',
                   'saved': true,
                   'position': input['position'],
                 });
@@ -391,6 +395,8 @@ extension _AssistantToolCatalog on AssistantTools {
           },
           readOnlyWhen: (input) => isUnifiedToolReadOnly('library', input),
           maxOutputBytes: 256 * 1024,
+          foldableInputKeys: const {'content'},
+          foldRecoveryHint: '如需回看全文请用 library(method="get", scope="read") 读取',
         ),
       AssistantTools._tool(
         'goal',
@@ -770,6 +776,9 @@ extension _AssistantToolCatalog on AssistantTools {
           readOnly: tool.readOnly,
           readOnlyWhen: tool.readOnlyWhen,
           maxOutputBytes: tool.maxOutputBytes,
+          foldableInputKeys: tool.foldableInputKeys,
+          foldRecoveryHint: tool.foldRecoveryHint,
+          preservedOutputKeys: tool.preservedOutputKeys,
           execute: (input, context) async {
             final ToolOutput output;
             try {

@@ -19,6 +19,7 @@ class MemoryAssistantSettingsStore
   AssistantPlanningStrategy planningStrategy =
       AssistantPlanningStrategy.collaborate;
   AssistantPlanningAuthorization? planningAuthorization;
+  AssistantExecutionPolicy executionPolicy = const AssistantExecutionPolicy();
 
   String? _pendingDefault;
 
@@ -76,6 +77,7 @@ class MemoryAssistantSettingsStore
       catalogWarning: warning,
       planningStrategy: planningStrategy,
       planningAuthorization: planningAuthorization,
+      executionPolicy: executionPolicy,
     );
   }
 
@@ -100,6 +102,12 @@ class MemoryAssistantSettingsStore
   @override
   Future<List<AssistantPersonaRevision>> readPersonaHistory() async =>
       personaHistory.reversed.toList();
+
+  @override
+  Future<void> saveExecutionPolicy(AssistantExecutionPolicy policy) async {
+    policy.validate();
+    executionPolicy = policy;
+  }
 
   @override
   Future<void> savePersona(

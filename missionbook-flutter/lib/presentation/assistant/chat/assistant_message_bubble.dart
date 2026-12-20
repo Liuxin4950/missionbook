@@ -122,7 +122,8 @@ class _MessageBubble extends StatelessWidget {
                           for (final block in content)
                             if (AssistantAttachment.textFile(block)
                                 case final file?)
-                              if (_parseLibraryRef(file.text) case final libRef?)
+                              if (parseLibraryReferenceText(file.text)
+                                  case final libRef?)
                                 _LibraryReferenceBubbleCard(
                                   info: libRef,
                                   isUser: isUser,
@@ -318,19 +319,6 @@ class _CopyReplyButton extends StatelessWidget {
       ).showSnackBar(SnackBar(content: Text(feedback)));
     },
   );
-}
-
-Map<String, Object?>? _parseLibraryRef(String text) {
-  if (!text.startsWith(libraryReferencePrefix)) return null;
-  final marker = text.indexOf('）：');
-  if (marker < 0) return null;
-  try {
-    final decoded = jsonDecode(text.substring(marker + 2).trim());
-    if (decoded is Map && decoded['fileId'] is String) {
-      return decoded.cast<String, Object?>();
-    }
-  } catch (_) {}
-  return null;
 }
 
 class _LibraryReferenceBubbleCard extends StatelessWidget {

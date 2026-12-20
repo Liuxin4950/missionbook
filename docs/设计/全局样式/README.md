@@ -70,7 +70,7 @@
 |---|---|
 | [colors.dart](../../../missionbook-flutter/lib/core/theme/colors.dart) | `AppColors` 语义色板与 `context.appColors` 入口 |
 | [app_tokens.dart](../../../missionbook-flutter/lib/core/theme/app_tokens.dart) | `AppMetrics` 尺寸、`AppMotion` 动效、`AppTypography` 文字角色 |
-| [app_theme.dart](../../../missionbook-flutter/lib/core/theme/app_theme.dart) | `AppTheme.light/dark` 组件主题，注入 `extensions: [palette]` |
+| [app_theme.dart](../../../missionbook-flutter/lib/core/theme/app_theme.dart) | `AppTheme.light/dark` 组件主题、标准 `IconButton` 32dp 紧凑态反馈（自动跳过 `filled`/`filledTonal`/`outlined` 自身容器）与 `surfaceIconButtonStyle`，注入 `extensions: [palette]` |
 | [brand_colors.dart](../../../missionbook-flutter/lib/core/brand/brand_colors.dart) | `BrandColors.forestGreenArgb` 稳定品牌色值 |
 | [app_layout.dart](../../../missionbook-flutter/lib/core/layout/app_layout.dart) | `AppLayout` 限宽、`WindowClass` 分档、分栏与边距规则 |
 | [ui_scale_scope.dart](../../../missionbook-flutter/lib/core/layout/ui_scale_scope.dart) | `UiScaleScope` 界面比例系数，仅向布局层提供数值 |

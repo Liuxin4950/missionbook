@@ -12,7 +12,7 @@ import 'configuration.dart';
 int effectiveOutputTokens(ModelProfile profile, ModelRequest request) =>
     request.maxOutputTokens ?? profile.maxOutputTokens;
 
-int _messagesThinkingBudget(ReasoningEffort effort, int outputLimit) {
+int? _messagesThinkingBudget(ReasoningEffort effort, int outputLimit) {
   final desired = switch (effort) {
     ReasoningEffort.minimal => 1024,
     ReasoningEffort.low => 2048,
@@ -21,8 +21,10 @@ int _messagesThinkingBudget(ReasoningEffort effort, int outputLimit) {
     ReasoningEffort.xhigh || ReasoningEffort.max => 16384,
     ReasoningEffort.off => 0,
   };
-  if (outputLimit <= 1) return 1;
-  return math.min(desired, outputLimit ~/ 2).clamp(1, outputLimit - 1);
+  if (desired <= 0 || outputLimit <= 1024) return null;
+  final ceiling = outputLimit - 1;
+  final preferred = math.min(desired, outputLimit ~/ 2);
+  return math.max(1024, math.min(preferred, ceiling));
 }
 
 /// 只在协议边界转换 JSON；循环和工具不依赖某家 API 的字段名。
@@ -123,12 +125,6 @@ Map<String, Object?> encodeModelRequest(
     throw const ModelException('images_too_large', '本次请求的图片总大小超过限额，请减少图片');
   }
   if (profile.protocol == ModelProtocol.messages) {
-    if (request.jsonOutput) {
-      throw const ModelException(
-        'unsupported_format',
-        'JSON 对象模式需要 Chat Completions 协议',
-      );
-    }
     final messages = <Map<String, Object?>>[];
     for (final message in request.messages) {
       final role = message is AssistantMessage ? 'assistant' : 'user';
@@ -143,17 +139,23 @@ Map<String, Object?> encodeModelRequest(
         messages.add({'role': role, 'content': content});
       }
     }
+    final messagesThinkingBudget =
+        profile.provider != 'deepseek' && spelling != null
+        ? _messagesThinkingBudget(effort, outputLimit)
+        : null;
+    final enableThinking =
+        spelling != null &&
+        (profile.provider == 'deepseek' || messagesThinkingBudget != null);
     return {
       'model': profile.model,
       'max_tokens': outputLimit,
       'stream': stream,
-      if (profile.provider == 'deepseek' || spelling != null)
+      if (profile.provider == 'deepseek' || enableThinking)
         'thinking': {
-          'type': spelling == null ? 'disabled' : 'enabled',
-          if (profile.provider != 'deepseek' && spelling != null)
-            'budget_tokens': _messagesThinkingBudget(effort, outputLimit),
+          'type': enableThinking ? 'enabled' : 'disabled',
+          'budget_tokens': ?messagesThinkingBudget,
         },
-      if (profile.provider == 'deepseek' && spelling != null)
+      if (profile.provider == 'deepseek' && enableThinking)
         'output_config': {'effort': spelling},
       if (profile.temperature != null) 'temperature': profile.temperature,
       if (request.systemPrompt.isNotEmpty) 'system': request.systemPrompt,
@@ -672,18 +674,20 @@ TokenUsage decodeUsage(ModelProtocol protocol, Object? value) {
   final json = readObject(value);
   int count(String key) {
     final number = json[key] ?? 0;
-    if (number is! int || number < 0) {
-      throw const FormatException('无效 token 使用量');
+    if (number is int && number >= 0) return number;
+    if (number is num && number.isFinite && number >= 0 && number == number.truncateToDouble()) {
+      return number.toInt();
     }
-    return number;
+    throw const FormatException('无效 token 使用量');
   }
 
   int? optionalCount(Object? raw, String name) {
     if (raw == null) return null;
-    if (raw is! int || raw < 0) {
-      throw FormatException('无效$name token 使用量');
+    if (raw is int && raw >= 0) return raw;
+    if (raw is num && raw.isFinite && raw >= 0 && raw == raw.truncateToDouble()) {
+      return raw.toInt();
     }
-    return raw;
+    throw FormatException('无效$name token 使用量');
   }
 
   int reasoningFrom(Object? details, {String key = 'reasoning_tokens'}) {
@@ -700,8 +704,7 @@ TokenUsage decodeUsage(ModelProtocol protocol, Object? value) {
           : null,
       '缓存命中',
     );
-    final cached = cachedRaw ?? 0;
-    if (cached > input) throw const FormatException('缓存 token 超过输入');
+    final cached = math.min(cachedRaw ?? 0, input);
     final output = count('output_tokens');
     final outputDetails = json['output_tokens_details'];
     final reasoningRaw = optionalCount(
@@ -711,10 +714,10 @@ TokenUsage decodeUsage(ModelProtocol protocol, Object? value) {
       '推理',
     );
     final reasoning = reasoningRaw ?? 0;
-    if (reasoning > output) throw const FormatException('推理 token 超过输出');
+    final totalOutput = math.max(output, reasoning);
     return TokenUsage(
       inputTokens: input,
-      outputTokens: output,
+      outputTokens: totalOutput,
       cachedInputTokens: cached,
       reasoningTokens: reasoning,
       cacheReported: cachedRaw != null,
@@ -733,11 +736,11 @@ TokenUsage decodeUsage(ModelProtocol protocol, Object? value) {
     final output = count('output_tokens');
     final outputDetails = json['output_tokens_details'];
     final reasoning = reasoningFrom(outputDetails);
-    if (reasoning > output) throw const FormatException('推理 token 超过输出');
+    final totalOutput = math.max(output, reasoning);
     return TokenUsage(
       // Messages 把普通输入、缓存写入、缓存命中分别报告；三者才是完整输入。
       inputTokens: input + cacheRead + cacheWrite,
-      outputTokens: output,
+      outputTokens: totalOutput,
       cachedInputTokens: cacheRead,
       cacheWriteTokens: cacheWrite,
       reasoningTokens: reasoning,
@@ -756,8 +759,7 @@ TokenUsage decodeUsage(ModelProtocol protocol, Object? value) {
             : null),
     '缓存命中',
   );
-  final cached = cachedRaw ?? 0;
-  if (cached > prompt) throw const FormatException('缓存 token 超过输入');
+  final cached = math.min(cachedRaw ?? 0, prompt);
   final output = count('completion_tokens');
   final completionDetails = json['completion_tokens_details'];
   final reasoningRaw = optionalCount(
@@ -768,10 +770,10 @@ TokenUsage decodeUsage(ModelProtocol protocol, Object? value) {
     '推理',
   );
   final reasoning = reasoningRaw ?? 0;
-  if (reasoning > output) throw const FormatException('推理 token 超过输出');
+  final totalOutput = math.max(output, reasoning);
   return TokenUsage(
     inputTokens: prompt,
-    outputTokens: output,
+    outputTokens: totalOutput,
     cachedInputTokens: cached,
     reasoningTokens: reasoning,
     cacheReported: cachedRaw != null,

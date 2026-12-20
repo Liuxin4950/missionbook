@@ -35,6 +35,7 @@ class SecureAssistantSettingsStore
   static const _recentSummariesKey = 'assistant_recent_conversation_summaries';
   static const _planningStrategyKey = 'assistant_planning_strategy';
   static const _planningAuthorizationKey = 'assistant_planning_authorization';
+  static const _executionPolicyKey = 'assistant_execution_policy';
   final FlutterSecureStorage _storage;
 
   @override
@@ -115,7 +116,21 @@ class SecureAssistantSettingsStore
       planningAuthorization: _decodePlanningAuthorization(
         await _storage.read(key: _planningAuthorizationKey),
       ),
+      executionPolicy: _decodeExecutionPolicy(
+        await _storage.read(key: _executionPolicyKey),
+      ),
     );
+  }
+
+  AssistantExecutionPolicy _decodeExecutionPolicy(String? raw) {
+    if (raw == null || raw.trim().isEmpty) {
+      return const AssistantExecutionPolicy();
+    }
+    try {
+      return AssistantExecutionPolicy.fromJson(jsonDecode(raw));
+    } on Object {
+      return const AssistantExecutionPolicy();
+    }
   }
 
   AssistantPlanningStrategy _decodePlanningStrategy(String? raw) {
@@ -341,6 +356,15 @@ class SecureAssistantSettingsStore
     await _storage.write(
       key: _planningAuthorizationKey,
       value: jsonEncode(authorization.toJson()),
+    );
+  }
+
+  @override
+  Future<void> saveExecutionPolicy(AssistantExecutionPolicy policy) async {
+    policy.validate();
+    await _storage.write(
+      key: _executionPolicyKey,
+      value: jsonEncode(policy.toJson()),
     );
   }
 

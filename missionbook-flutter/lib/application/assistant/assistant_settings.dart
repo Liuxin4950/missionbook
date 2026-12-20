@@ -513,6 +513,259 @@ class AssistantPlanningAuthorization {
   );
 }
 
+/// 规划模式的工具循环、重复保护、自动压缩与持续目标预算配置。
+///
+/// 全部运行限制均有默认值且可在设置中调整，不再硬编码写死。
+class AssistantExecutionPolicy {
+  const AssistantExecutionPolicy({
+    this.maxSteps,
+    this.maxRunDurationMinutes = 60,
+    this.repeatReminderThresholds = const [3, 5, 8],
+    this.repeatPauseThreshold = 12,
+    this.pauseOnDuplicateWrite = true,
+    this.autoCompactionEnabled = true,
+    this.compactionTriggerRatio = 0.8,
+    this.compactionTargetRatio = 0.5,
+    this.summaryMaxTokens = 4096,
+    this.pruneToolResultChars = 12000,
+    this.defaultMaxGoalRounds = 32,
+    this.minimizeToTrayWhenActive = true,
+  });
+
+  /// 稳健默认档位：不限步数、分级提醒、12 次无进展熔断、60 分钟上限。
+  static const balanced = AssistantExecutionPolicy();
+
+  /// 长任务档位：适合小说续写/批量分析/复杂委托；不自动暂停、120 分钟上限、更大摘要预算。
+  static const longTask = AssistantExecutionPolicy(
+    maxSteps: null,
+    maxRunDurationMinutes: 120,
+    repeatReminderThresholds: [4, 7, 10],
+    repeatPauseThreshold: null,
+    pauseOnDuplicateWrite: false,
+    autoCompactionEnabled: true,
+    compactionTriggerRatio: 0.82,
+    compactionTargetRatio: 0.5,
+    summaryMaxTokens: 6144,
+    pruneToolResultChars: 12000,
+    defaultMaxGoalRounds: 64,
+  );
+
+  /// 紧凑保守档位：限制单轮最多 32 步、30 分钟上限、6 次重复暂停。
+  static const compact = AssistantExecutionPolicy(
+    maxSteps: 32,
+    maxRunDurationMinutes: 30,
+    repeatReminderThresholds: [3, 5],
+    repeatPauseThreshold: 6,
+    pauseOnDuplicateWrite: true,
+    autoCompactionEnabled: true,
+    compactionTriggerRatio: 0.78,
+    compactionTargetRatio: 0.48,
+    summaryMaxTokens: 3072,
+    pruneToolResultChars: 8192,
+    defaultMaxGoalRounds: 16,
+  );
+
+  /// 单轮最大工具循环步数；null 表示不设固定步数上限（由重复保护与时长上限兜底）。
+  final int? maxSteps;
+
+  /// 单轮最长运行时间（分钟），范围 10–240。
+  final int maxRunDurationMinutes;
+
+  /// 连续相同无进展调用的提醒阈值（仅向模型注入纠偏提醒，不中断本轮）。
+  final List<int> repeatReminderThresholds;
+
+  /// 连续相同无进展调用的自动暂停阈值；null 表示仅提醒不自动暂停。
+  final int? repeatPauseThreshold;
+
+  /// 连续重复执行完全相同写入调用时是否暂停。
+  final bool pauseOnDuplicateWrite;
+
+  /// 是否启用上下文自动压缩。
+  final bool autoCompactionEnabled;
+
+  /// 自动压缩触发比例（占可用输入窗口），范围 0.50–0.95。
+  final double compactionTriggerRatio;
+
+  /// 压缩后的目标水位比例，范围 0.25–0.85 且小于触发比例。
+  final double compactionTargetRatio;
+
+  /// 摘要模型单次输出预算上限（tokens），范围 512–16384。
+  final int summaryMaxTokens;
+
+  /// 历史工具输出无模型头尾裁剪字符阈值；0 表示关闭。
+  final int pruneToolResultChars;
+
+  /// 持续目标（Goal）默认最大自动续轮次数，范围 5–256。
+  final int defaultMaxGoalRounds;
+
+  /// Windows 桌面端存在活跃目标、运行中委托或已启用定时任务时，关闭窗口默认最小化到托盘。
+  final bool minimizeToTrayWhenActive;
+
+  Duration get maxRunDuration => Duration(minutes: maxRunDurationMinutes);
+
+  ContextPolicy toContextPolicy({int headroomTokens = 512}) => ContextPolicy(
+    enabled: autoCompactionEnabled,
+    triggerRatio: compactionTriggerRatio,
+    targetRatio: compactionTargetRatio,
+    headroomTokens: headroomTokens,
+    summaryMaxTokens: summaryMaxTokens,
+    pruneToolResultChars: pruneToolResultChars,
+  );
+
+  String get summaryLabel {
+    final stepsText = maxSteps == null ? '不限步数' : '最多 $maxSteps 步';
+    final compactText = autoCompactionEnabled
+        ? '自动压缩 ${(compactionTriggerRatio * 100).round()}%'
+        : '自动压缩已关';
+    return '$stepsText · $maxRunDurationMinutes 分钟 · $compactText';
+  }
+
+  void validate() {
+    if (maxSteps != null && (maxSteps! < 1 || maxSteps! > 500)) {
+      throw ArgumentError('单轮最大步数需在 1–500 之间或不限');
+    }
+    if (maxRunDurationMinutes < 10 || maxRunDurationMinutes > 240) {
+      throw ArgumentError('单轮最长运行时间需在 10–240 分钟之间');
+    }
+    for (final value in repeatReminderThresholds) {
+      if (value < 2 || value > 50) {
+        throw ArgumentError('重复提醒阈值需在 2–50 之间');
+      }
+    }
+    if (repeatPauseThreshold != null &&
+        (repeatPauseThreshold! < 3 || repeatPauseThreshold! > 50)) {
+      throw ArgumentError('重复自动暂停阈值需在 3–50 之间或关闭');
+    }
+    if (!compactionTriggerRatio.isFinite ||
+        compactionTriggerRatio < 0.5 ||
+        compactionTriggerRatio > 0.95) {
+      throw ArgumentError('压缩触发比例需在 50%–95% 之间');
+    }
+    if (!compactionTargetRatio.isFinite ||
+        compactionTargetRatio < 0.25 ||
+        compactionTargetRatio >= compactionTriggerRatio) {
+      throw ArgumentError('压缩目标比例需在 25% 以上且小于触发比例');
+    }
+    if (summaryMaxTokens < 512 || summaryMaxTokens > 16384) {
+      throw ArgumentError('摘要输出预算需在 512–16384 之间');
+    }
+    if (pruneToolResultChars < 0 || pruneToolResultChars > 100000) {
+      throw ArgumentError('历史工具输出裁剪阈值无效');
+    }
+    if (defaultMaxGoalRounds < 5 || defaultMaxGoalRounds > 256) {
+      throw ArgumentError('持续目标默认续轮次数需在 5–256 之间');
+    }
+  }
+
+  AssistantExecutionPolicy copyWith({
+    int? maxSteps,
+    bool clearMaxSteps = false,
+    int? maxRunDurationMinutes,
+    List<int>? repeatReminderThresholds,
+    int? repeatPauseThreshold,
+    bool clearRepeatPauseThreshold = false,
+    bool? pauseOnDuplicateWrite,
+    bool? autoCompactionEnabled,
+    double? compactionTriggerRatio,
+    double? compactionTargetRatio,
+    int? summaryMaxTokens,
+    int? pruneToolResultChars,
+    int? defaultMaxGoalRounds,
+    bool? minimizeToTrayWhenActive,
+  }) => AssistantExecutionPolicy(
+    maxSteps: clearMaxSteps ? null : maxSteps ?? this.maxSteps,
+    maxRunDurationMinutes: maxRunDurationMinutes ?? this.maxRunDurationMinutes,
+    repeatReminderThresholds: List.unmodifiable(
+      repeatReminderThresholds ?? this.repeatReminderThresholds,
+    ),
+    repeatPauseThreshold: clearRepeatPauseThreshold
+        ? null
+        : repeatPauseThreshold ?? this.repeatPauseThreshold,
+    pauseOnDuplicateWrite: pauseOnDuplicateWrite ?? this.pauseOnDuplicateWrite,
+    autoCompactionEnabled: autoCompactionEnabled ?? this.autoCompactionEnabled,
+    compactionTriggerRatio:
+        compactionTriggerRatio ?? this.compactionTriggerRatio,
+    compactionTargetRatio: compactionTargetRatio ?? this.compactionTargetRatio,
+    summaryMaxTokens: summaryMaxTokens ?? this.summaryMaxTokens,
+    pruneToolResultChars: pruneToolResultChars ?? this.pruneToolResultChars,
+    defaultMaxGoalRounds: defaultMaxGoalRounds ?? this.defaultMaxGoalRounds,
+    minimizeToTrayWhenActive:
+        minimizeToTrayWhenActive ?? this.minimizeToTrayWhenActive,
+  );
+
+  Map<String, Object?> toJson() => {
+    if (maxSteps != null) 'maxSteps': maxSteps,
+    'maxRunDurationMinutes': maxRunDurationMinutes,
+    'repeatReminderThresholds': repeatReminderThresholds,
+    if (repeatPauseThreshold != null)
+      'repeatPauseThreshold': repeatPauseThreshold,
+    'pauseOnDuplicateWrite': pauseOnDuplicateWrite,
+    'autoCompactionEnabled': autoCompactionEnabled,
+    'compactionTriggerRatio': compactionTriggerRatio,
+    'compactionTargetRatio': compactionTargetRatio,
+    'summaryMaxTokens': summaryMaxTokens,
+    'pruneToolResultChars': pruneToolResultChars,
+    'defaultMaxGoalRounds': defaultMaxGoalRounds,
+    'minimizeToTrayWhenActive': minimizeToTrayWhenActive,
+  };
+
+  static AssistantExecutionPolicy fromJson(Object? raw) {
+    if (raw is! Map) return const AssistantExecutionPolicy();
+    final map = Map<String, Object?>.from(raw);
+    final rawReminders = map['repeatReminderThresholds'];
+    final reminders = rawReminders is List
+        ? [
+            for (final item in rawReminders)
+              if (item is int && item >= 2 && item <= 50) item,
+          ]
+        : const [3, 5, 8];
+    final policy = AssistantExecutionPolicy(
+      maxSteps: map['maxSteps'] is int ? map['maxSteps']! as int : null,
+      maxRunDurationMinutes: map['maxRunDurationMinutes'] is int
+          ? map['maxRunDurationMinutes']! as int
+          : 60,
+      repeatReminderThresholds: List.unmodifiable(
+        reminders.isEmpty ? const [3, 5, 8] : (reminders.toSet().toList()..sort()),
+      ),
+      repeatPauseThreshold: map.containsKey('repeatPauseThreshold')
+          ? (map['repeatPauseThreshold'] is int
+                ? map['repeatPauseThreshold']! as int
+                : null)
+          : 12,
+      pauseOnDuplicateWrite: map['pauseOnDuplicateWrite'] is bool
+          ? map['pauseOnDuplicateWrite']! as bool
+          : true,
+      autoCompactionEnabled: map['autoCompactionEnabled'] is bool
+          ? map['autoCompactionEnabled']! as bool
+          : true,
+      compactionTriggerRatio: map['compactionTriggerRatio'] is num
+          ? (map['compactionTriggerRatio']! as num).toDouble()
+          : 0.8,
+      compactionTargetRatio: map['compactionTargetRatio'] is num
+          ? (map['compactionTargetRatio']! as num).toDouble()
+          : 0.5,
+      summaryMaxTokens: map['summaryMaxTokens'] is int
+          ? map['summaryMaxTokens']! as int
+          : 4096,
+      pruneToolResultChars: map['pruneToolResultChars'] is int
+          ? map['pruneToolResultChars']! as int
+          : 12000,
+      defaultMaxGoalRounds: map['defaultMaxGoalRounds'] is int
+          ? map['defaultMaxGoalRounds']! as int
+          : 32,
+      minimizeToTrayWhenActive: map['minimizeToTrayWhenActive'] is bool
+          ? map['minimizeToTrayWhenActive']! as bool
+          : true,
+    );
+    try {
+      policy.validate();
+      return policy;
+    } on ArgumentError {
+      return const AssistantExecutionPolicy();
+    }
+  }
+}
+
 class AssistantSettings {
   const AssistantSettings({
     required this.catalog,
@@ -526,6 +779,7 @@ class AssistantSettings {
     this.catalogWarning,
     this.planningStrategy = AssistantPlanningStrategy.collaborate,
     this.planningAuthorization,
+    this.executionPolicy = const AssistantExecutionPolicy(),
   });
 
   /// 服务、模型与选择是模型配置的唯一运行来源。
@@ -544,12 +798,14 @@ class AssistantSettings {
   final String? catalogWarning;
   final AssistantPlanningStrategy planningStrategy;
   final AssistantPlanningAuthorization? planningAuthorization;
+  final AssistantExecutionPolicy executionPolicy;
 
   AssistantSettings copyWith({
     AssistantPermissionMode? permissionMode,
     AssistantPlanningStrategy? planningStrategy,
     AssistantPlanningAuthorization? planningAuthorization,
     bool clearPlanningAuthorization = false,
+    AssistantExecutionPolicy? executionPolicy,
   }) => AssistantSettings(
     catalog: catalog,
     configuredCredentials: configuredCredentials,
@@ -564,6 +820,7 @@ class AssistantSettings {
     planningAuthorization: clearPlanningAuthorization
         ? null
         : planningAuthorization ?? this.planningAuthorization,
+    executionPolicy: executionPolicy ?? this.executionPolicy,
   );
 
   String? get defaultProfileId => catalog.selection.defaultProfileId;
@@ -608,4 +865,5 @@ abstract interface class AssistantSettingsStore {
   Future<void> savePlanningAuthorization(
     AssistantPlanningAuthorization? authorization,
   );
+  Future<void> saveExecutionPolicy(AssistantExecutionPolicy policy);
 }

@@ -29,6 +29,14 @@ final class AssistantPermissionDecision {
 const _knownWriteTools = <String>{
   ...unifiedWriteResources,
   ...legacyWriteTools,
+  'planningGoal',
+  'devExecute',
+  'runDevTask',
+  'reworkDevTask',
+  'planningSchedule',
+  'createPlanningSchedule',
+  'updatePlanningSchedule',
+  'deletePlanningSchedule',
 };
 
 /// 按权限模式、规划意图与入口统一决定工具是否可以自动执行、需要确认或拒绝。
@@ -95,6 +103,23 @@ AssistantPermissionDecision decideAssistantToolPermission({
     );
   }
 
+  if (canonicalName == 'markPlanningFile' ||
+      canonicalName == 'updatePlanningGoal' ||
+      canonicalName == 'verifyPlanningGoal' ||
+      canonicalName == 'blockPlanningGoal') {
+    if (permissionMode == AssistantPermissionMode.standard) {
+      return const AssistantPermissionDecision(
+        AssistantPermissionOutcome.confirm,
+        reasonCode: 'permission_standard_write',
+        message: '标准权限下更新进度或书签需要确认。',
+      );
+    }
+    return const AssistantPermissionDecision(
+      AssistantPermissionOutcome.allow,
+      reasonCode: 'bookmark_low_risk',
+      message: '进度与验收状态更新不修改个人日程或文件正文，自动执行。',
+    );
+  }
   if (isWrite) {
     if (!_knownWriteTools.contains(toolName) &&
         !_knownWriteTools.contains(canonicalName)) {

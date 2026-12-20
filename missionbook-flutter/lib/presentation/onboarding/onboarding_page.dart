@@ -638,7 +638,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                                 const SizedBox(width: 10),
                                 const Icon(
                                   Icons.arrow_forward_rounded,
-                                  size: 18,
+                                  size: AppMetrics.iconSm,
                                 ),
                               ],
                             ),

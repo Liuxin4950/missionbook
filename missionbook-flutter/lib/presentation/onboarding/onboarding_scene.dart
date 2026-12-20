@@ -74,7 +74,7 @@ class OnboardingScene extends StatelessWidget {
                       const Spacer(),
                       Icon(
                         Icons.add_rounded,
-                        size: 20,
+                        size: AppMetrics.iconMd,
                         color: context.appColors.textSecondary,
                       ),
                     ],
@@ -116,7 +116,7 @@ class OnboardingScene extends StatelessWidget {
                     children: [
                       Icon(
                         Icons.subdirectory_arrow_right_rounded,
-                        size: 18,
+                        size: AppMetrics.iconSm,
                         color: context.appColors.textSecondary,
                       ),
                       const SizedBox(width: 10),

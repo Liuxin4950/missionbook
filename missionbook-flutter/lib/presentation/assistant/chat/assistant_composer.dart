@@ -9,8 +9,10 @@ extension _AssistantComposer on _AssistantPageState {
     builder: (context, value, _) {
       final desktopKeyboard = isDesktopKeyboardPlatform;
       final colors = Theme.of(context).colorScheme;
+      final hasDraftContent =
+          value.text.trim().isNotEmpty || _attachments.isNotEmpty;
       final canSend =
-          (value.text.trim().isNotEmpty || _attachments.isNotEmpty) &&
+          hasDraftContent &&
           !controller.isBusy &&
           !controller.needsOutcomeResolution &&
           !controller.compacting &&
@@ -19,6 +21,13 @@ extension _AssistantComposer on _AssistantPageState {
           !(_voice?.busy ?? false) &&
           !(_voice?.listening ?? false);
       final canStop = controller.isRunning;
+      final canSteerOrQueue =
+          canStop &&
+          hasDraftContent &&
+          value.composing.isCollapsed &&
+          !_picking &&
+          !(_voice?.busy ?? false) &&
+          !(_voice?.listening ?? false);
       final canSubmit = canSend && value.composing.isCollapsed;
       final action = canStop
           ? controller.stop
@@ -151,7 +160,9 @@ extension _AssistantComposer on _AssistantPageState {
                   ? (_) => _send()
                   : null,
               decoration: InputDecoration(
-                hintText: '发消息给${controller.persona.name}…',
+                hintText: canStop
+                    ? '运行中：输入内容可「引导」当前步骤或「排队」稍后执行…'
+                    : '发消息给${controller.persona.name}…',
                 filled: false,
                 contentPadding: chatComposerInputPadding(context),
                 border: InputBorder.none,
@@ -159,6 +170,45 @@ extension _AssistantComposer on _AssistantPageState {
                 focusedBorder: InputBorder.none,
               ),
             ),
+            if (canSteerOrQueue && !_recordingVoice)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
+                child: Wrap(
+                  spacing: AppMetrics.spaceSm,
+                  runSpacing: AppMetrics.spaceXs,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const Key('assistant-steer-send'),
+                      onPressed: () {
+                        unawaited(controller.steerDraft());
+                        _inputFocus.requestFocus();
+                      },
+                      icon: const Icon(
+                        Icons.alt_route_rounded,
+                        size: AppMetrics.iconSm,
+                      ),
+                      label: const Text('引导'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('assistant-queue-send'),
+                      onPressed: () {
+                        unawaited(controller.enqueueDraft());
+                        _inputFocus.requestFocus();
+                      },
+                      icon: const Icon(
+                        Icons.queue_outlined,
+                        size: AppMetrics.iconSm,
+                      ),
+                      label: Text(
+                        controller.hasActiveArmedPlanningGoal
+                            ? '目标后排队'
+                            : '排队',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (_voiceInputError != null)
               AssistantVoiceErrorNotice(
                 error: _voiceInputError!,
@@ -196,6 +246,29 @@ extension _AssistantComposer on _AssistantPageState {
         return ChatComposerTools(
           leading: [
             _attachmentMenu(controller, usageInMenu: usageInMenu),
+            IconButton(
+              key: const Key('assistant-planning-goal-button'),
+              style: _toolStyle,
+              tooltip: controller.activePlanningGoal == null
+                  ? '开启持续目标（Goal）'
+                  : '编辑持续目标（Goal）',
+              icon: Icon(
+                controller.activePlanningGoal != null
+                    ? Icons.track_changes_rounded
+                    : Icons.flag_outlined,
+                size: AppMetrics.iconMd,
+                color: controller.activePlanningGoalArmed
+                    ? context.appColors.primary
+                    : null,
+              ),
+              onPressed: () => unawaited(
+                showPlanningGoalEditorDialog(
+                  context,
+                  controller,
+                  existing: controller.activePlanningGoal,
+                ),
+              ),
+            ),
             _permissionMenu(
               controller,
               enabled: enabled,

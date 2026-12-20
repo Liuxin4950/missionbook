@@ -290,7 +290,8 @@ class _ChatModelControlState extends State<ChatModelControl> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          if (enabled) const Icon(Icons.expand_more, size: 14),
+                          if (enabled)
+                  const Icon(Icons.expand_more, size: AppMetrics.iconXs),
                         ],
                       ),
               ),
@@ -652,7 +653,7 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                           _showModels
                                               ? Icons.expand_more
                                               : Icons.expand_less,
-                                          size: 14,
+                                          size: AppMetrics.iconXs,
                                         ),
                                     ],
                                   ),

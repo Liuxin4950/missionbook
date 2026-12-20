@@ -112,6 +112,43 @@ bool FlutterWindow::OnCreate() {
       } else {
         result->Error("disk_space_failed", "无法读取可用磁盘空间");
       }
+    } else if (call.method_name() == "hideToTray") {
+      if (!system_tray_ || system_tray_->exit_requested()) {
+        result->Success(flutter::EncodableValue(false));
+        return;
+      }
+      std::string title_utf8 = "MissionBook 仍在后台运行";
+      std::string body_utf8 = "持续目标、开发任务或定时任务运行中，可从系统托盘重新打开主窗口。";
+      if (const auto* arguments = call.arguments()
+                                      ? std::get_if<flutter::EncodableMap>(call.arguments())
+                                      : nullptr) {
+        auto it_title = arguments->find(flutter::EncodableValue("title"));
+        if (it_title != arguments->end()) {
+          if (const auto* v = std::get_if<std::string>(&it_title->second);
+              v && !v->empty()) {
+            title_utf8 = *v;
+          }
+        }
+        auto it_body = arguments->find(flutter::EncodableValue("body"));
+        if (it_body != arguments->end()) {
+          if (const auto* v = std::get_if<std::string>(&it_body->second);
+              v && !v->empty()) {
+            body_utf8 = *v;
+          }
+        }
+      }
+      auto to_wide = [](const std::string& utf8) -> std::wstring {
+        const int len = MultiByteToWideChar(
+            CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+        if (len <= 1) return L"";
+        std::wstring out(static_cast<size_t>(len - 1), L'\0');
+        MultiByteToWideChar(
+            CP_UTF8, 0, utf8.c_str(), -1, out.data(), len);
+        return out;
+      };
+      ShowWindow(GetHandle(), SW_HIDE);
+      system_tray_->ShowBalloon(to_wide(title_utf8), to_wide(body_utf8));
+      result->Success(flutter::EncodableValue(true));
     } else {
       result->NotImplemented();
     }
@@ -170,6 +207,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case kMissionBookActivateMessage:
+      if (system_tray_) system_tray_->ClearExitRequest();
       if (IsIconic(hwnd)) {
         ShowWindow(hwnd, SW_RESTORE);
       } else {

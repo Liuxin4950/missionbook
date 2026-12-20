@@ -64,6 +64,10 @@ void printAgentEvent(AgentEvent event) {
       print(
         '[压缩] ${event.compaction.beforeTokens} → ${event.compaction.afterTokens} 估算 tokens',
       );
+    case ContextCompactionFailed():
+      print('[压缩告警] ${event.failure.message}');
+    case ToolRepeatReminderIssued():
+      print('[重复提醒] ${event.toolName} × ${event.repeatCount}');
     case UserMessageAccepted() ||
         ModelStreamUpdated() ||
         ToolExecutionStarted():

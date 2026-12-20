@@ -80,6 +80,48 @@ void main() {
     }
     expect(offenders, isEmpty);
   });
+
+  test('agent_core 内核不硬编码业务工具名或业务实体主键', () {
+    final forbidden = RegExp(
+      r'''['"](?:createPlanningFile|appendPlanningFile|replacePlanningFile|executeMission|missionId|goalId|nodeId|selectionId)['"]''',
+    );
+    final offenders = <String>[];
+    for (final entity in Directory(
+      'packages/agent_core/lib',
+    ).listSync(recursive: true)) {
+      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      final source = entity.readAsStringSync();
+      for (final match in forbidden.allMatches(source)) {
+        offenders.add(
+          '${entity.path.replaceAll('\\', '/')} -> ${match.group(0)}',
+        );
+      }
+    }
+    expect(offenders, isEmpty);
+  });
+
+  test('presentation 不引用厂商模型常量，也不越权新建 MethodChannel', () {
+    // 仅允许原生 WebView / 桌面悬浮窗 / 导航壳 / 权限网关保留底层频道，新增业务页面必须走 PlatformPorts。
+    const allowedMethodChannels = <String>{
+      'lib/presentation/assistant/chat/development_web_surface_io.dart',
+      'lib/presentation/assistant/chat/development_web_surface_linux.dart',
+      'lib/presentation/assistant/desktop/windows_assistant_overlay.dart',
+      'lib/presentation/onboarding/android_permission_gateway.dart',
+      'lib/presentation/shell/app_shell.dart',
+    };
+    final offenders = <String>[];
+    for (final file in _layerFiles('presentation')) {
+      final source = file.readAsStringSync();
+      if (source.contains('DeepSeekFlash')) {
+        offenders.add('${file.path}: 不允许在 UI 层引用厂商常量 DeepSeekFlash');
+      }
+      if (source.contains('MethodChannel(') &&
+          !allowedMethodChannels.contains(file.path)) {
+        offenders.add('${file.path}: 不允许在业务页面直接声明 MethodChannel');
+      }
+    }
+    expect(offenders, isEmpty);
+  });
 }
 
 List<File> _layerFiles(String layer) => Directory('lib/$layer')

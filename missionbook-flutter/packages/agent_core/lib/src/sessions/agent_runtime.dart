@@ -318,26 +318,41 @@ final class AgentSession {
     UserMessage message, {
     bool includeTools = true,
     ToolProgressPolicy? toolProgressPolicy,
+    int? maxStepsOverride,
+    FutureOr<List<UserMessage>> Function()? takeSteering,
   }) => _run(
     message,
     includeTools: includeTools,
     toolProgressPolicy: toolProgressPolicy,
+    maxStepsOverride: maxStepsOverride,
+    takeSteering: takeSteering,
   );
 
-  Future<AgentRunResult> resume({ToolProgressPolicy? toolProgressPolicy}) {
+  Future<AgentRunResult> resume({
+    ToolProgressPolicy? toolProgressPolicy,
+    int? maxStepsOverride,
+    FutureOr<List<UserMessage>> Function()? takeSteering,
+  }) {
     _checkIdle();
     if (_state.transcript.isEmpty ||
         _state.lastStopReason == AgentStopReason.completed ||
         _state.lastStopReason == AgentStopReason.refused) {
       throw StateError('当前没有待继续的中断轮次，请发送新的输入');
     }
-    return _run(null, toolProgressPolicy: toolProgressPolicy);
+    return _run(
+      null,
+      toolProgressPolicy: toolProgressPolicy,
+      maxStepsOverride: maxStepsOverride,
+      takeSteering: takeSteering,
+    );
   }
 
   Future<AgentRunResult> _run(
     UserMessage? input, {
     bool includeTools = true,
     ToolProgressPolicy? toolProgressPolicy,
+    int? maxStepsOverride,
+    FutureOr<List<UserMessage>> Function()? takeSteering,
   }) async {
     _checkIdle();
     if (input != null &&
@@ -389,9 +404,11 @@ final class AgentSession {
         systemPrompt: systemPrompt,
         tools: turnTools,
         authorize: _runtime.authorize,
-        maxSteps: toolProgressPolicy == null
-            ? _runtime.configuration.maxSteps
-            : null,
+        maxSteps:
+            maxStepsOverride ??
+            (toolProgressPolicy == null
+                ? _runtime.configuration.maxSteps
+                : null),
         toolProgressPolicy: toolProgressPolicy,
         compactor: _compactor(),
         retry: profile.retry,
@@ -409,6 +426,7 @@ final class AgentSession {
         contextHistory: contextMessages,
         executedCall: _state.executedCall,
         resolvedOutcome: _state.resolvedOutcome,
+        takeSteering: takeSteering,
         cancellation: token,
         onEvent: _observe,
       );
@@ -988,7 +1006,10 @@ final class AgentSession {
             _partialThinking.write(text);
           }
         }
-      case ModelRequestStarted() || ToolCallStarted():
+      case ModelRequestStarted() ||
+          ToolCallStarted() ||
+          ContextCompactionFailed() ||
+          ToolRepeatReminderIssued():
         break;
     }
     _events.add(event);

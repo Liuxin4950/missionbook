@@ -312,8 +312,9 @@ final class ContextPolicy {
     this.targetRatio = 0.5,
     this.headroomTokens = 512,
     this.keepRecentMessages = 6,
-    this.summaryMaxTokens = 1024,
-    this.maxSummaryCalls = 6,
+    this.summaryMaxTokens = 4096,
+    this.maxSummaryCalls = 8,
+    this.pruneToolResultChars = 12000,
   }) {
     if (!triggerRatio.isFinite ||
         !targetRatio.isFinite ||
@@ -323,7 +324,8 @@ final class ContextPolicy {
         headroomTokens < 0 ||
         keepRecentMessages < 1 ||
         summaryMaxTokens < 1 ||
-        maxSummaryCalls < 1) {
+        maxSummaryCalls < 1 ||
+        pruneToolResultChars < 0) {
       throw ArgumentError('上下文压缩比例、保留数量或摘要预算无效');
     }
   }
@@ -335,6 +337,7 @@ final class ContextPolicy {
   final int keepRecentMessages; // 实际保留会扩展到完整工具调用组。
   final int summaryMaxTokens;
   final int maxSummaryCalls;
+  final int pruneToolResultChars; // 历史旧工具结果超长时先执行无模型头尾裁剪；0 表示关闭。
 
   Map<String, Object?> toJson() => {
     'enabled': enabled,
@@ -344,6 +347,8 @@ final class ContextPolicy {
     'keepRecentMessages': keepRecentMessages,
     'summaryMaxTokens': summaryMaxTokens,
     'maxSummaryCalls': maxSummaryCalls,
+    if (pruneToolResultChars != 12000)
+      'pruneToolResultChars': pruneToolResultChars,
   };
 
   factory ContextPolicy.fromJson(Map<String, Object?> json) {
@@ -355,6 +360,7 @@ final class ContextPolicy {
       'keepRecentMessages',
       'summaryMaxTokens',
       'maxSummaryCalls',
+      'pruneToolResultChars',
     });
     return ContextPolicy(
       enabled: _boolean(json, 'enabled', fallback: true),
@@ -362,8 +368,13 @@ final class ContextPolicy {
       targetRatio: _number(json, 'targetRatio', fallback: 0.5),
       headroomTokens: _integer(json, 'headroomTokens', fallback: 512),
       keepRecentMessages: _integer(json, 'keepRecentMessages', fallback: 6),
-      summaryMaxTokens: _integer(json, 'summaryMaxTokens', fallback: 1024),
-      maxSummaryCalls: _integer(json, 'maxSummaryCalls', fallback: 6),
+      summaryMaxTokens: _integer(json, 'summaryMaxTokens', fallback: 4096),
+      maxSummaryCalls: _integer(json, 'maxSummaryCalls', fallback: 8),
+      pruneToolResultChars: _integer(
+        json,
+        'pruneToolResultChars',
+        fallback: 12000,
+      ),
     );
   }
 }

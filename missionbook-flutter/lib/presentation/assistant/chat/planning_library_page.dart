@@ -15,6 +15,7 @@ import '../../widgets/app_expansion.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/desktop_drop_overlay.dart';
+import 'planning_html_preview_page.dart';
 import 'planning_library_preview.dart';
 
 /// 导出资料空间文件并弹出保存位置/失败提示。
@@ -2443,6 +2444,27 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                 child: const Text('回到开头'),
               ),
             ),
+          if (_part != null &&
+              original &&
+              isHtmlLibraryFile(_info?['extension'] as String?, widget.title))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonalIcon(
+                key: const Key('library-reader-html-preview'),
+                onPressed: idle
+                    ? () => unawaited(
+                        openPlanningHtmlPreview(
+                          context,
+                          library: _library,
+                          fileId: _id,
+                          title: widget.title,
+                        ),
+                      )
+                    : null,
+                icon: const Icon(Icons.web_outlined),
+                label: const Text('预览网页效果'),
+              ),
+            ),
           if (_part != null)
             LibraryTextPreviewCard(
               text: _continuousText,
@@ -2494,6 +2516,23 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       appBar: AppTopBar(
         title: widget.title,
         actions: [
+          if (original &&
+              isHtmlLibraryFile(_info?['extension'] as String?, widget.title))
+            IconButton(
+              key: const Key('library-reader-html-preview-action'),
+              tooltip: '预览网页',
+              icon: const Icon(Icons.web_outlined),
+              onPressed: idle
+                  ? () => unawaited(
+                      openPlanningHtmlPreview(
+                        context,
+                        library: _library,
+                        fileId: _id,
+                        title: widget.title,
+                      ),
+                    )
+                  : null,
+            ),
           if (original)
             IconButton(
               key: const Key('library-reader-export'),

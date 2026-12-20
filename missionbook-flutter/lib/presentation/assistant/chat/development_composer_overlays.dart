@@ -870,7 +870,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                             _objective.text = snapshot.objective;
                             _editing = true;
                           }),
-                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    icon: const Icon(Icons.edit_outlined, size: AppMetrics.iconSm),
                     label: const Text('修改'),
                   ),
                   if (snapshot.phase == GoalPhase.active)
@@ -878,7 +878,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                       onPressed: disabled
                           ? null
                           : () => unawaited(_run(controller.pauseGoal)),
-                      icon: const Icon(Icons.pause_rounded, size: 18),
+                      icon: const Icon(Icons.pause_rounded, size: AppMetrics.iconSm),
                       label: const Text('暂停'),
                     )
                   else if (snapshot.phase == GoalPhase.paused ||
@@ -887,7 +887,10 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                       onPressed: disabled
                           ? null
                           : () => unawaited(_run(controller.resumeGoal)),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      icon: const Icon(
+              Icons.play_arrow_rounded,
+              size: AppMetrics.iconSm,
+            ),
                       label: const Text('继续'),
                     ),
                   if (snapshot.phase != GoalPhase.complete)
@@ -895,7 +898,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                       onPressed: disabled
                           ? null
                           : () => unawaited(_run(controller.completeGoal)),
-                      icon: const Icon(Icons.check_rounded, size: 18),
+                      icon: const Icon(Icons.check_rounded, size: AppMetrics.iconSm),
                       label: const Text('完成'),
                     ),
                   TextButton.icon(
@@ -904,7 +907,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                         : () => unawaited(_run(controller.clearGoal)),
                     icon: Icon(
                       Icons.delete_outline_rounded,
-                      size: 18,
+                      size: AppMetrics.iconSm,
                       color: colors.error,
                     ),
                     label: Text('清除目标', style: TextStyle(color: colors.error)),

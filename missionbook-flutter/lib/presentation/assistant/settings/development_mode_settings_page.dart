@@ -73,7 +73,7 @@ class _DevelopmentModeSettingsPageState
                           children: [
                             Icon(
                               Icons.devices_other_rounded,
-                              size: 40,
+                              size: AppMetrics.iconXl,
                               color: context.appColors.textSecondary,
                             ),
                             const SizedBox(height: AppMetrics.spaceMd),

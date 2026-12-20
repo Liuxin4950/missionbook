@@ -27,6 +27,12 @@ void main() {
 
     final customBounded = ToolOutput.success(large).bounded(maxBytes: 256 * 1024);
     expect(customBounded.text, large);
+
+    final withKeys = ToolOutput.success(
+      '{"fileId":"doc-42","missionId":"m-1","body":"${'a' * (20 * 1024)}"}',
+    ).bounded(preservedKeys: const ['fileId', 'missionId']);
+    expect(withKeys.text, contains('"fileId":"doc-42"'));
+    expect(withKeys.text, contains('"missionId":"m-1"'));
   });
 
   test('effectiveOutputTokens 严格遵循模型配置且 Messages budget 不超过输出上限一半', () {
@@ -149,6 +155,8 @@ void main() {
           'required': ['method'],
         },
       ),
+      foldableInputKeys: const {'content'},
+      foldRecoveryHint: '如需回看全文请用 library(method="get", scope="read") 读取',
       execute: (_, _) => ToolOutput.success('{"ok":true,"fileId":"novel-1"}'),
     );
 

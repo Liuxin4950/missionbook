@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:dsh_client/dsh_client.dart' show DshLaunchUrl;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../../application/assistant/development_runtime.dart';
@@ -16,13 +18,24 @@ enum NativeDevelopmentHost { windows, linux }
 /// 按当前桌面/移动平台返回对应的本机开发模式运行时实现。
 LocalDevelopmentRuntime createDevelopmentRuntime() {
   if (Platform.isWindows) {
-    return NativeDevelopmentRuntime(host: NativeDevelopmentHost.windows);
+    return NativeDevelopmentRuntime(
+      host: NativeDevelopmentHost.windows,
+      autoInstallPortableNode: true,
+    );
   }
   if (Platform.isLinux) {
     return NativeDevelopmentRuntime(host: NativeDevelopmentHost.linux);
   }
   return LocalDevelopmentRuntime();
 }
+
+/// 可注入的便携版 Node.js 独立目录安装器（测试可替换网络下载）。
+typedef PortableNodeProvisioner =
+    Future<({String nodePath, String npmPath})> Function({
+      required String runtimeDir,
+      required void Function(String phase, int received, int total) onProgress,
+      required bool Function() isCancelled,
+    });
 
 /// 抽象进程运行器，便于在单元测试中替换真实原生子进程。
 typedef NativeProcessRunner =
@@ -88,6 +101,8 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     String Function()? detectAbi,
     Duration startTimeout = const Duration(seconds: 45),
     Duration checkUpdateTimeout = const Duration(seconds: 15),
+    bool autoInstallPortableNode = false,
+    PortableNodeProvisioner? portableNodeProvisioner,
   }) : _host = host ?? _defaultHost(),
        _runProcess = runProcess ?? _defaultRunProcess,
        _startProcess = startProcess ?? _defaultStartProcess,
@@ -98,7 +113,9 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
        _fileExists = fileExists ?? ((path) => File(path).existsSync()),
        _abiResolver = detectAbi,
        _startTimeout = startTimeout,
-       _checkUpdateTimeout = checkUpdateTimeout;
+       _checkUpdateTimeout = checkUpdateTimeout,
+       _autoInstallPortableNode = autoInstallPortableNode,
+       _portableNodeProvisioner = portableNodeProvisioner;
 
   static NativeDevelopmentHost _defaultHost() => Platform.isWindows
       ? NativeDevelopmentHost.windows
@@ -115,6 +132,8 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
   final String Function()? _abiResolver;
   final Duration _startTimeout;
   final Duration _checkUpdateTimeout;
+  final bool _autoInstallPortableNode;
+  final PortableNodeProvisioner? _portableNodeProvisioner;
 
   bool get _isWindows => _host == NativeDevelopmentHost.windows;
 
@@ -388,8 +407,24 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
   @override
   Future<DevelopmentRuntimeStatus> install() async {
     _installCancelled = false;
-    final nodePath = await _locateNode();
-    final npmPath = await _locateNpm();
+    final runtimeDir = await _runtimeDirResolver();
+    await Directory(runtimeDir).create(recursive: true);
+    var nodePath = await _locateNode(runtimeDir: runtimeDir);
+    var npmPath = await _locateNpm(runtimeDir: runtimeDir);
+    if ((nodePath == null || npmPath == null) &&
+        _isWindows &&
+        _autoInstallPortableNode) {
+      _throwIfInstallCancelled();
+      final provisioner = _portableNodeProvisioner ?? _installPortableWindowsNode;
+      final provisioned = await provisioner(
+        runtimeDir: runtimeDir,
+        onProgress: (phase, received, total) =>
+            _emitProgress(phase: phase, received: received, total: total),
+        isCancelled: () => _installCancelled,
+      );
+      nodePath = provisioned.nodePath;
+      npmPath = provisioned.npmPath;
+    }
     if (nodePath == null || npmPath == null) {
       throw PlatformException(
         code: 'runtime_node_missing',
@@ -399,9 +434,6 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
 
     _throwIfInstallCancelled();
     _emitProgress(phase: 'preparing', received: 0, total: 0);
-
-    final runtimeDir = await _runtimeDirResolver();
-    await Directory(runtimeDir).create(recursive: true);
     _throwIfInstallCancelled();
     _emitProgress(phase: 'downloading', received: 0, total: 0);
 
@@ -996,8 +1028,17 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     }
   }
 
-  Future<String?> _locateNode() async {
+  Future<String?> _locateNode({String? runtimeDir}) async {
     if (_isWindows) {
+      final resolvedRuntimeDir = runtimeDir ?? await _safeRuntimeDir();
+      if (resolvedRuntimeDir != null) {
+        final isolated = _joinWindowsPath([
+          resolvedRuntimeDir,
+          'node',
+          'node.exe',
+        ]);
+        if (_fileExists(isolated)) return isolated;
+      }
       final fromWhere = await _whereFirst(['node.exe', 'node']);
       if (fromWhere != null) return fromWhere;
       for (final candidate in [
@@ -1013,8 +1054,17 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     return _whichFirst('node');
   }
 
-  Future<String?> _locateNpm() async {
+  Future<String?> _locateNpm({String? runtimeDir}) async {
     if (_isWindows) {
+      final resolvedRuntimeDir = runtimeDir ?? await _safeRuntimeDir();
+      if (resolvedRuntimeDir != null) {
+        final isolated = _joinWindowsPath([
+          resolvedRuntimeDir,
+          'node',
+          'npm.cmd',
+        ]);
+        if (_fileExists(isolated)) return isolated;
+      }
       final fromWhere = await _whereFirst(['npm.cmd', 'npm']);
       if (fromWhere != null) return fromWhere;
       for (final candidate in [
@@ -1028,6 +1078,127 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
       return null;
     }
     return _whichFirst('npm');
+  }
+
+  Future<String?> _safeRuntimeDir() async {
+    try {
+      return await _runtimeDirResolver();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static const _portableNodeVersion = '24.13.0';
+
+  /// 下载并解压官方便携版 Windows Node.js 到应用独立目录 `<runtimeDir>/node/`，
+  /// 不修改系统全局环境变量、不污染用户既有开发环境，也无需管理员权限。
+  Future<({String nodePath, String npmPath})> _installPortableWindowsNode({
+    required String runtimeDir,
+    required void Function(String phase, int received, int total) onProgress,
+    required bool Function() isCancelled,
+  }) async {
+    final arch = Abi.current() == Abi.windowsArm64 ? 'arm64' : 'x64';
+    final baseName = 'node-v$_portableNodeVersion-win-$arch';
+    final mirrorBase =
+        (_environment['MISSIONBOOK_NODE_DIST_BASE_URL'] ??
+                'https://nodejs.org/dist')
+            .replaceFirst(RegExp(r'/+$'), '');
+    final url = Uri.parse('$mirrorBase/v$_portableNodeVersion/$baseName.zip');
+
+    onProgress('downloading_node', 0, 0);
+    final client = http.Client();
+    final stagingDir = Directory(_joinWindowsPath([runtimeDir, 'node-staging']));
+    final targetDir = Directory(_joinWindowsPath([runtimeDir, 'node']));
+    final zipFile = File(_joinWindowsPath([runtimeDir, '$baseName.zip.part']));
+    try {
+      final request = http.Request('GET', url);
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 45));
+      if (response.statusCode != 200) {
+        throw PlatformException(
+          code: 'runtime_node_download_failed',
+          message: '下载独立 Node.js 失败（HTTP ${response.statusCode}），可检查网络后重试。',
+        );
+      }
+      final total = response.contentLength ?? 0;
+      var received = 0;
+      final sink = zipFile.openWrite();
+      try {
+        await for (final chunk in response.stream) {
+          if (isCancelled()) {
+            throw PlatformException(
+              code: 'runtime_install_cancelled',
+              message: '已取消下载独立 Node.js。',
+            );
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          onProgress('downloading_node', received, total);
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (isCancelled()) {
+        throw PlatformException(
+          code: 'runtime_install_cancelled',
+          message: '已取消安装独立 Node.js。',
+        );
+      }
+      onProgress('extracting_node', received, total);
+      if (await stagingDir.exists()) {
+        await stagingDir.delete(recursive: true);
+      }
+      await stagingDir.create(recursive: true);
+      final bytes = await zipFile.readAsBytes();
+      final archive = ZipDecoder().decodeBytes(bytes);
+      final prefix = '$baseName/';
+      for (final file in archive) {
+        if (isCancelled()) {
+          throw PlatformException(
+            code: 'runtime_install_cancelled',
+            message: '已取消解压独立 Node.js。',
+          );
+        }
+        var rel = file.name.replaceAll('\\', '/');
+        if (rel.startsWith(prefix)) rel = rel.substring(prefix.length);
+        if (rel.isEmpty || rel.contains('..')) continue;
+        final outPath = _joinWindowsPath([stagingDir.path, ...rel.split('/')]);
+        if (file.isFile) {
+          final outFile = File(outPath);
+          await outFile.parent.create(recursive: true);
+          await outFile.writeAsBytes(file.content as List<int>);
+        } else {
+          await Directory(outPath).create(recursive: true);
+        }
+      }
+      if (await targetDir.exists()) {
+        await targetDir.delete(recursive: true);
+      }
+      await stagingDir.rename(targetDir.path);
+      final nodePath = _joinWindowsPath([targetDir.path, 'node.exe']);
+      final npmPath = _joinWindowsPath([targetDir.path, 'npm.cmd']);
+      if (!File(nodePath).existsSync() || !File(npmPath).existsSync()) {
+        throw PlatformException(
+          code: 'runtime_node_extract_invalid',
+          message: '独立 Node.js 解压不完整，请重试。',
+        );
+      }
+      return (nodePath: nodePath, npmPath: npmPath);
+    } finally {
+      client.close();
+      if (await zipFile.exists()) {
+        try {
+          await zipFile.delete();
+        } catch (_) {}
+      }
+      if (await stagingDir.exists()) {
+        try {
+          await stagingDir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
   }
 
   String? _whichFirst(String name) {

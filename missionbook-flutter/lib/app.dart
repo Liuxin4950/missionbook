@@ -1,6 +1,9 @@
 import 'application/assistant/fixed_schedule_import.dart';
 import 'application/assistant/missionbook_bridge.dart';
 import 'application/assistant/bridge_business.dart';
+import 'data/assistant/device_state_planning_goal_store.dart';
+import 'data/assistant/device_state_planning_schedule_store.dart';
+import 'data/assistant/local_html_preview_server.dart';
 import 'data/assistant/missionbook_endpoint.dart';
 import 'application/attachments/attachment_coordinator.dart';
 import 'application/missions/mission_schedulers.dart';
@@ -32,6 +35,7 @@ import 'data/platform/desktop_input_channel.dart';
 import 'data/platform/file_export.dart';
 import 'data/platform/file_picker.dart';
 import 'application/assistant/planning_development.dart';
+import 'data/assistant/planning_workspace_platform.dart';
 import 'data/backup/backup_file_picker.dart';
 import 'data/speech/speech_model_store.dart';
 import 'data/settings/today_widget_appearance.dart';
@@ -205,8 +209,21 @@ class _AppHostState extends State<App> {
   }
 
   /// 桌面端正常退出前等待工作区释放会话写租约与数据库，避免短时间重开触发租约冲突。
+  /// 若 Windows 端开启了“活动任务最小化到托盘”且存在持续目标/开发委托/定时任务，
+  /// 点击关闭按钮时隐藏到系统托盘并取消退出（托盘菜单“退出”仍会真正退出）。
   Future<AppExitResponse> _handleExitRequested() async {
     final runtime = _runtime;
+    final services = runtime?.value;
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows &&
+        services != null &&
+        services._assistant.executionPolicy.minimizeToTrayWhenActive &&
+        services._assistant.hasActiveBackgroundWork) {
+      final hidden = await DeviceWindowBridge.hideToTray();
+      if (hidden) {
+        return AppExitResponse.cancel;
+      }
+    }
     if (runtime != null) {
       try {
         await runtime.closeWorkspace().timeout(const Duration(seconds: 3));
@@ -702,6 +719,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       _development.setForeground(true);
       widget.services._todayWidget?.refresh();
       unawaited(widget.services._proactiveOrchestrator.onForegroundResumed());
+      unawaited(widget.services._planningSchedules.checkDueTasks());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _development.setForeground(false);
@@ -1028,6 +1046,10 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       (
         name: 'proactive orchestrator',
         close: widget.services._proactiveOrchestrator.dispose,
+      ),
+      (
+        name: 'planning schedules',
+        close: () async => widget.services._planningSchedules.dispose(),
       ),
       (
         name: 'mission sync',

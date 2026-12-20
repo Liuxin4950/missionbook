@@ -106,9 +106,27 @@ class _AppServices {
             load: (id) => deviceState.load('planning:$id'),
             save: (id, state) => deviceState.save('planning:$id', state),
           );
+    final planningWorkspace = createPlanningWorkspacePort();
+    PlanningExecutionOrchestrator? planningExecution;
+    if (planningLibrary != null && planningWorkspace.supported) {
+      planningExecution = PlanningExecutionOrchestrator(
+        library: planningLibrary,
+        workspacePort: planningWorkspace,
+        development: () => _development,
+        permissionMode: () => _assistant.permissionMode,
+      );
+    }
+    _planningExecution = planningExecution;
+    _planningSchedules = PlanningScheduleService(
+      store: DeviceStatePlanningScheduleStore(deviceState),
+      onDeliver: (task) => _assistant.deliverScheduledTask(task),
+    );
     _assistant = AssistantController(
       library: planningLibrary,
       planningDelegate: planningDevelopment?.run,
+      planningGoalStore: DeviceStatePlanningGoalStore(deviceState),
+      executionOrchestrator: planningExecution,
+      planningSchedules: _planningSchedules,
       records: _records,
       memory: _memory,
       analysis: analysisStore,
@@ -133,6 +151,7 @@ class _AppServices {
       desktopInput: DesktopInputChannel(),
       fileSources: createPlatformFileSourcePort(),
       fileExport: createPlatformFileExportPort(),
+      htmlPreview: createPlanningHtmlPreviewPort(),
     );
     // 开发模式只有一个状态所有者：这里创建，经 AssistantScope 注入聊天页
     // 与设置页，应用工作区关闭时释放一次。页面不得自行创建第二个控制器。
@@ -286,6 +305,7 @@ class _AppServices {
     unawaited(_startRequestDelivery());
     // 工作区就绪后启动主动编排：先恢复遗留 generating，再开始消费。
     unawaited(_proactiveOrchestrator.start());
+    unawaited(_planningSchedules.start());
   }
 
   late final AppDatabase _database;
@@ -298,6 +318,8 @@ class _AppServices {
   late final RecordService _records;
   late final WebService _web;
   late final AssistantController _assistant;
+  late final PlanningExecutionOrchestrator? _planningExecution;
+  late final PlanningScheduleService _planningSchedules;
   late final PlatformPorts platformPorts;
   late final DriftProactiveInboxStore _proactiveInboxStore;
   final ProactivePreferencesStore? _proactivePreferences;
@@ -481,6 +503,14 @@ class _AppServices {
         (name: 'proactive inbox', close: _proactiveInboxStore.close),
         // 聊天页与设置页共享这个控制器；只在这里停止本机 DSH 并释放订阅。
         (name: 'development', close: _development.dispose),
+        (
+          name: 'planning execution',
+          close: () async => _planningExecution?.dispose(),
+        ),
+        (
+          name: 'planning schedules',
+          close: () async => _planningSchedules.dispose(),
+        ),
         (name: 'assistant', close: _assistant.close),
         (name: 'analysis', close: _analysis.dispose),
         (name: 'goal import', close: _goalService.packages.dispose),

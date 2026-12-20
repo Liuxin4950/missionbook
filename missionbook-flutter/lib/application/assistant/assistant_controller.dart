@@ -18,8 +18,16 @@ import 'assistant_settings.dart';
 import 'assistant_permission.dart';
 import 'assistant_provider_catalog.dart';
 import 'assistant_media.dart';
+import 'planning_execution_orchestrator.dart';
+export 'planning_execution_orchestrator.dart';
+import 'planning_goal.dart';
+export 'planning_goal.dart';
 import 'planning_library.dart';
 export 'planning_library.dart';
+import 'planning_queue.dart';
+export 'planning_queue.dart';
+import 'planning_schedule.dart';
+export 'planning_schedule.dart';
 import 'assistant_schedule.dart';
 import 'assistant_planning_scope.dart';
 import '../../domain/entities/execution_entities.dart';
@@ -220,6 +228,9 @@ class AssistantController extends ChangeNotifier {
   AssistantController({
     this.library,
     PlanningDelegate? planningDelegate,
+    PlanningGoalStore? planningGoalStore,
+    PlanningExecutionOrchestrator? executionOrchestrator,
+    PlanningScheduleService? planningSchedules,
     required AssistantConversationStore sessionStore,
     required AssistantSettingsStore settingsStore,
     required MissionService missions,
@@ -236,7 +247,7 @@ class AssistantController extends ChangeNotifier {
     ProactiveDeliveryPolicy? proactivePolicy,
     Map<String, AgentModel> modelOverrides = const {},
     DateTime Function()? clock,
-    this.resumeGrace = const Duration(seconds: 20),
+    this.resumeGrace = const Duration(seconds: 45),
     this.analysisTimeout = const Duration(seconds: 60),
     this.connectionTestTimeout = const Duration(seconds: 30),
     this.modelCatalog = const AssistantModelCatalog(),
@@ -253,6 +264,9 @@ class AssistantController extends ChangeNotifier {
        _unifiedReader = unifiedReader,
        _proactiveInboxStore = proactiveInboxStore,
        _proactivePolicy = proactivePolicy,
+       _planningGoalStore = planningGoalStore ?? MemoryPlanningGoalStore(),
+       _executionOrchestrator = executionOrchestrator,
+       _planningSchedules = planningSchedules,
        _baseConfiguration = configuration,
        _modelOverrides = modelOverrides,
        _clock = clock ?? DateTime.now {
@@ -329,7 +343,15 @@ class AssistantController extends ChangeNotifier {
           }
         }
       },
+      additionalTools: [
+        _buildPlanningGoalTool(),
+        if (_executionOrchestrator != null) _buildDevExecuteTool(),
+        if (_planningSchedules != null) _buildPlanningScheduleTool(),
+      ],
     );
+    if (_executionOrchestrator != null) {
+      onForwardSteering = _executionOrchestrator.forwardSteering;
+    }
   }
 
   final PlanningLibrary? library;
@@ -411,6 +433,844 @@ class AssistantController extends ChangeNotifier {
     if (drafts.isEmpty) _unsentDrafts.remove(key);
     _notifyDraftChanged();
     _notifyListeners();
+  }
+
+  final PlanningGoalStore _planningGoalStore;
+  final PlanningExecutionOrchestrator? _executionOrchestrator;
+  final PlanningScheduleService? _planningSchedules;
+
+  PlanningScheduleService? get planningSchedules => _planningSchedules;
+
+  ValueNotifier<PlanningExecutionProgress?>? get executionProgressListenable =>
+      _executionOrchestrator?.progress;
+
+  /// 是否存在正在运行的持续目标、开发委托任务或已启用的规划定时任务。
+  bool get hasActiveBackgroundWork =>
+      isRunning ||
+      activePlanningGoalArmed ||
+      (_executionOrchestrator?.progress.value?.isActive ?? false) ||
+      (_planningSchedules?.hasEnabledTasks ?? false);
+
+  /// 将定时任务触发的提示词投递到目标规划会话（或当前会话队列）。
+  Future<void> deliverScheduledTask(PlanningScheduledTask task) async {
+    if (_closed || _disposed) return;
+    await initialize();
+    if (_closed || _disposed) return;
+    final promptText = '[定时任务触发 · ${task.title}]\n${task.prompt}';
+    final targetSession = task.sessionId.trim();
+    if (targetSession.isNotEmpty &&
+        targetSession != 'default' &&
+        currentSessionId != targetSession) {
+      if (!isBusy && !needsOutcomeResolution) {
+        try {
+          await openConversation(targetSession);
+        } catch (_) {
+          // 目标会话不存在时退回当前会话投递，不丢弃任务。
+        }
+      } else {
+        _messageQueue.enqueue(
+          sessionKey: targetSession,
+          text: promptText,
+          timing: PlanningQueueTiming.afterGoal,
+        );
+        _notifyListeners();
+        return;
+      }
+    }
+    await enqueueMessage(promptText);
+  }
+
+  AgentTool _buildPlanningScheduleTool() => AgentTool(
+    definition: ToolDefinition(
+      name: 'planningSchedule',
+      description:
+          '管理规划模式定时任务（支持延后一次 after、单次定时 at、间隔循环 every、每日 daily、每周 weekly）。'
+          'method="get" 列出任务；method="post" 新建任务；method="update" 启停任务；method="delete" 删除任务。',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'method': {
+            'type': 'string',
+            'enum': ['get', 'post', 'update', 'delete'],
+          },
+          'taskId': {'type': 'string'},
+          'title': {'type': 'string'},
+          'prompt': {'type': 'string'},
+          'kind': {
+            'type': 'string',
+            'enum': ['after', 'at', 'every', 'daily', 'weekly'],
+          },
+          'intervalMinutes': {'type': 'integer', 'minimum': 1},
+          'hour': {'type': 'integer', 'minimum': 0, 'maximum': 23},
+          'minute': {'type': 'integer', 'minimum': 0, 'maximum': 59},
+          'weekdays': {
+            'type': 'array',
+            'items': {'type': 'integer', 'minimum': 1, 'maximum': 7},
+          },
+          'runAt': {'type': 'string'},
+          'enabled': {'type': 'boolean'},
+        },
+        'required': ['method'],
+      },
+    ),
+    readOnlyWhen: (input) => input['method'] == 'get',
+    execute: (rawInput, context) async {
+      final service = _planningSchedules;
+      if (service == null) {
+        return ToolOutput.failure('unavailable', '当前环境未启用规划定时任务服务');
+      }
+      final resolved = resolveToolCall('planningSchedule', rawInput);
+      final input = resolved.input;
+      final sessionId = context.sessionId ?? currentSessionId ?? 'default';
+      switch (resolved.legacyName) {
+        case 'listPlanningSchedules':
+          return ToolOutput.success(
+            jsonEncode({
+              'tasks': [for (final t in service.tasks) t.toJson()],
+            }),
+          );
+        case 'createPlanningSchedule':
+          final kindName = (input['kind'] as String? ?? 'every').trim();
+          final kind = PlanningScheduleKind.values
+              .where((k) => k.name == kindName)
+              .firstOrNull;
+          if (kind == null) {
+            return ToolOutput.failure(
+              'invalid_input',
+              '不支持的定时类型：$kindName',
+            );
+          }
+          final rawDays = input['weekdays'];
+          final weekdays = rawDays is List
+              ? [
+                  for (final d in rawDays)
+                    if (d is int && d >= 1 && d <= 7) d,
+                ]
+              : const <int>[];
+          final oneShotAt = input['runAt'] is String
+              ? DateTime.tryParse(input['runAt']! as String)
+              : null;
+          final created = await service.create(
+            sessionId: sessionId,
+            title: input['title']! as String,
+            prompt: input['prompt']! as String,
+            kind: kind,
+            intervalMinutes: input['intervalMinutes'] is int
+                ? input['intervalMinutes']! as int
+                : null,
+            hour: input['hour'] is int ? input['hour']! as int : null,
+            minute: input['minute'] is int ? input['minute']! as int : null,
+            weekdays: weekdays,
+            oneShotAt: oneShotAt,
+          );
+          return ToolOutput.success(jsonEncode({'task': created.toJson()}));
+        case 'updatePlanningSchedule':
+          final taskId = input['taskId']! as String;
+          final enabled = input['enabled'] == true;
+          await service.setEnabled(taskId, enabled);
+          return ToolOutput.success(
+            jsonEncode({'taskId': taskId, 'enabled': enabled}),
+          );
+        case 'deletePlanningSchedule':
+          final taskId = input['taskId']! as String;
+          await service.delete(taskId);
+          return ToolOutput.success(
+            jsonEncode({'deleted': true, 'taskId': taskId}),
+          );
+        default:
+          return ToolOutput.failure('invalid_input', '未知定时任务动作');
+      }
+    },
+  );
+
+  Future<void> cancelDelegatedExecution() async {
+    await _executionOrchestrator?.cancelActive();
+  }
+
+  AgentTool _buildDevExecuteTool() => AgentTool(
+    definition: ToolDefinition(
+      name: 'devExecute',
+      description:
+          '将复杂编程、数据分析、网页/HTML 应用构建与运行验证任务委派给独立开发助手（DSH）。'
+          'method="get" 检查开发环境状态；'
+          'method="post", scope="run" 自动准备环境（完全控制下可自动安装独立 Node 与 DSH）并在独立工作区（或用户显式指定的 projectPath）中执行，结束后自动将 deliverables 回收入规划资料库；'
+          'method="post", scope="rework" 复用同一 taskId 与工作区按验收反馈返工修复。',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'method': {
+            'type': 'string',
+            'enum': ['get', 'post'],
+          },
+          'scope': {
+            'type': 'string',
+            'enum': ['run', 'rework'],
+          },
+          'taskId': {'type': 'string'},
+          'taskTitle': {'type': 'string'},
+          'instruction': {'type': 'string'},
+          'inputFileIds': {
+            'type': 'array',
+            'items': {'type': 'string'},
+          },
+          'projectPath': {'type': 'string'},
+          'expectedDeliverables': {
+            'type': 'array',
+            'items': {'type': 'string'},
+          },
+          'timeoutMinutes': {'type': 'integer', 'minimum': 2, 'maximum': 60},
+        },
+        'required': ['method'],
+      },
+    ),
+    readOnlyWhen: (input) => input['method'] == 'get',
+    execute: (rawInput, context) async {
+      final orchestrator = _executionOrchestrator;
+      if (orchestrator == null) {
+        return ToolOutput.failure('unavailable', '当前环境未启用开发委托编排器');
+      }
+      final resolved = resolveToolCall('devExecute', rawInput);
+      final input = resolved.input;
+      if (resolved.legacyName == 'getDevEnvironment') {
+        return ToolOutput.success(jsonEncode(orchestrator.statusSnapshot()));
+      }
+      final sessionId = context.sessionId ?? currentSessionId ?? 'planning';
+      final expected = input['expectedDeliverables'] is List
+          ? [
+              for (final item in input['expectedDeliverables']! as List)
+                if (item is String && item.trim().isNotEmpty) item.trim(),
+            ]
+          : const <String>[];
+      final timeoutMinutes = input['timeoutMinutes'] is int
+          ? input['timeoutMinutes']! as int
+          : 20;
+      if (resolved.legacyName == 'reworkDevTask') {
+        final result = await orchestrator.reworkTask(
+          planningSessionId: sessionId,
+          taskId: input['taskId']! as String,
+          instruction: input['instruction']! as String,
+          cancellation: context.cancellation,
+          expectedDeliverables: expected,
+          timeoutMinutes: timeoutMinutes,
+        );
+        return ToolOutput.success(jsonEncode(result));
+      }
+      final inputIds = input['inputFileIds'] is List
+          ? [
+              for (final item in input['inputFileIds']! as List)
+                if (item is String && item.trim().isNotEmpty) item.trim(),
+            ]
+          : const <String>[];
+      final result = await orchestrator.runTask(
+        planningSessionId: sessionId,
+        taskTitle: input['taskTitle']! as String,
+        instruction: input['instruction']! as String,
+        persona: _sessions.requestPersona,
+        cancellation: context.cancellation,
+        inputFileIds: inputIds,
+        explicitProjectPath: input['projectPath'] as String?,
+        expectedDeliverables: expected,
+        timeoutMinutes: timeoutMinutes,
+      );
+      return ToolOutput.success(jsonEncode(result));
+    },
+  );
+  final Map<String, PlanningGoalSnapshot> _planningGoals = {};
+  final Set<String> _armedGoalSessions = {};
+  final PlanningMessageQueue _messageQueue = PlanningMessageQueue();
+  bool _drainingQueue = false;
+  void Function(String sessionId, String text)? onForwardSteering;
+
+  String get _queueSessionKey => currentSessionId ?? draftKey;
+
+  PlanningGoalSnapshot? get activePlanningGoal {
+    final sessionId = currentSessionId;
+    if (sessionId == null) return null;
+    return _planningGoals[sessionId];
+  }
+
+  bool get activePlanningGoalArmed {
+    final sessionId = currentSessionId;
+    if (sessionId == null) return false;
+    final goal = _planningGoals[sessionId];
+    return goal != null &&
+        goal.phase == PlanningGoalPhase.active &&
+        _armedGoalSessions.contains(sessionId);
+  }
+
+  /// 当前会话是否存在活跃且已武装的持续目标。
+  bool get hasActiveArmedPlanningGoal => activePlanningGoalArmed;
+
+  Future<void> _loadPlanningGoalForSession(String sessionId) async {
+    final loaded = await _planningGoalStore.load(sessionId);
+    if (_closed || _disposed) return;
+    if (loaded == null) {
+      _planningGoals.remove(sessionId);
+      _armedGoalSessions.remove(sessionId);
+    } else {
+      _planningGoals[sessionId] = loaded;
+      // 进程重启或重新加载会话时保持未武装状态，防止冷启动静默烧 Token。
+    }
+    if (currentSessionId == sessionId) {
+      _notifyListeners();
+    }
+  }
+
+  void _disarmPlanningGoal(String sessionId, {bool pauseIfActive = false}) {
+    _armedGoalSessions.remove(sessionId);
+    if (!pauseIfActive) return;
+    final goal = _planningGoals[sessionId];
+    if (goal != null && goal.phase == PlanningGoalPhase.active) {
+      final paused = goal.copyWith(
+        revision: goal.revision + 1,
+        phase: PlanningGoalPhase.paused,
+      );
+      _planningGoals[sessionId] = paused;
+      unawaited(_planningGoalStore.save(paused));
+    }
+  }
+
+  /// 为当前会话创建并启动持续目标（若尚未建会话则自动创建）。
+  Future<PlanningGoalSnapshot> createPlanningGoal({
+    required String objective,
+    int? maxGoalRounds,
+    List<PlanningGoalStep> steps = const [],
+    List<PlanningGoalCriterion> criteria = const [],
+    bool startImmediately = true,
+  }) async {
+    final trimmed = objective.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('持续目标描述不能为空');
+    }
+    if (_sessions.active == null) {
+      await _sessions._createSession();
+    }
+    final sessionId = _sessions.active!.id;
+    final budget = (maxGoalRounds ?? executionPolicy.defaultMaxGoalRounds)
+        .clamp(1, 512);
+    final goal = PlanningGoalSnapshot(
+      sessionId: sessionId,
+      objective: trimmed,
+      phase: PlanningGoalPhase.active,
+      steps: steps,
+      criteria: criteria,
+      maxGoalRounds: budget,
+      createdAt: _clock(),
+      updatedAt: _clock(),
+    );
+    await _planningGoalStore.save(goal);
+    _planningGoals[sessionId] = goal;
+    _armedGoalSessions.add(sessionId);
+    _notifyListeners();
+    if (startImmediately && !isRunning) {
+      scheduleMicrotask(() => unawaited(_advancePlanningGoal(sessionId)));
+    }
+    return goal;
+  }
+
+  Future<void> editPlanningGoal({
+    required String objective,
+    int? maxGoalRounds,
+    List<PlanningGoalStep>? steps,
+    List<PlanningGoalCriterion>? criteria,
+  }) async {
+    final sessionId = currentSessionId;
+    if (sessionId == null) return;
+    final current = _planningGoals[sessionId];
+    if (current == null) return;
+    final trimmed = objective.trim();
+    if (trimmed.isEmpty) throw ArgumentError('持续目标描述不能为空');
+    final updated = current.copyWith(
+      revision: current.revision + 1,
+      objective: trimmed,
+      maxGoalRounds: maxGoalRounds?.clamp(1, 512) ?? current.maxGoalRounds,
+      steps: steps ?? current.steps,
+      criteria: criteria ?? current.criteria,
+      updatedAt: _clock(),
+    );
+    await _planningGoalStore.save(updated);
+    _planningGoals[sessionId] = updated;
+    _notifyListeners();
+  }
+
+  Future<void> pausePlanningGoal() async {
+    final sessionId = currentSessionId;
+    if (sessionId == null) return;
+    final current = _planningGoals[sessionId];
+    if (current == null) return;
+    _armedGoalSessions.remove(sessionId);
+    if (current.phase == PlanningGoalPhase.active) {
+      final paused = current.copyWith(
+        revision: current.revision + 1,
+        phase: PlanningGoalPhase.paused,
+        updatedAt: _clock(),
+      );
+      await _planningGoalStore.save(paused);
+      _planningGoals[sessionId] = paused;
+    }
+    if (isRunning) {
+      stop();
+    }
+    _notifyListeners();
+  }
+
+  Future<void> resumePlanningGoal() async {
+    final sessionId = currentSessionId;
+    if (sessionId == null) return;
+    final current = _planningGoals[sessionId];
+    if (current == null || current.phase == PlanningGoalPhase.complete) return;
+    if (current.roundsStarted >= current.maxGoalRounds) {
+      throw StateError('已达到当前自动续轮预算（${current.maxGoalRounds} 轮），请先调大预算后再恢复');
+    }
+    final active = current.copyWith(
+      revision: current.revision + 1,
+      phase: PlanningGoalPhase.active,
+      clearBlockedReason: true,
+      updatedAt: _clock(),
+    );
+    await _planningGoalStore.save(active);
+    _planningGoals[sessionId] = active;
+    _armedGoalSessions.add(sessionId);
+    _notifyListeners();
+    if (!isRunning) {
+      scheduleMicrotask(() => unawaited(_advancePlanningGoal(sessionId)));
+    }
+  }
+
+  Future<void> clearPlanningGoal() async {
+    final sessionId = currentSessionId;
+    if (sessionId == null) return;
+    _armedGoalSessions.remove(sessionId);
+    _planningGoals.remove(sessionId);
+    await _planningGoalStore.delete(sessionId);
+    _notifyListeners();
+  }
+
+  AgentTool _buildPlanningGoalTool() => AgentTool(
+    definition: ToolDefinition(
+      name: 'planningGoal',
+      description:
+          '管理当前规划对话的持续目标（与个人日程目标独立）：'
+          'method="get" 查看目标、步骤与验收标准；'
+          'method="update" 同步步骤清单状态（steps）；'
+          'method="post", scope="verify" 提交真实文件与核对证据进行硬性验收（不达标将返回缺口要求返工）；'
+          'method="post", scope="block" 在确需用户决策或外部授权时标记受阻。',
+      inputSchema: const {
+        'type': 'object',
+        'properties': {
+          'method': {
+            'type': 'string',
+            'enum': ['get', 'update', 'post'],
+          },
+          'scope': {
+            'type': 'string',
+            'enum': ['verify', 'block'],
+          },
+          'steps': {
+            'type': 'array',
+            'items': {
+              'type': 'object',
+              'properties': {
+                'id': {'type': 'string'},
+                'title': {'type': 'string'},
+                'status': {
+                  'type': 'string',
+                  'enum': ['pending', 'inProgress', 'done', 'failed'],
+                },
+                'note': {'type': 'string'},
+              },
+              'required': ['title', 'status'],
+            },
+          },
+          'evidenceSummary': {'type': 'string'},
+          'deliverableFileIds': {
+            'type': 'array',
+            'items': {'type': 'string'},
+          },
+          'code': {'type': 'string'},
+          'message': {'type': 'string'},
+        },
+        'required': ['method'],
+      },
+    ),
+    readOnlyWhen: (input) => input['method'] == 'get',
+    execute: (rawInput, context) async {
+      final sessionId = context.sessionId ?? currentSessionId;
+      if (sessionId == null) {
+        return ToolOutput.failure('no_session', '当前没有活跃会话');
+      }
+      final resolved = resolveToolCall('planningGoal', rawInput);
+      final input = resolved.input;
+      var goal =
+          _planningGoals[sessionId] ??
+          await _planningGoalStore.load(sessionId);
+      if (goal != null) _planningGoals[sessionId] = goal;
+
+      switch (resolved.legacyName) {
+        case 'getPlanningGoal':
+          return ToolOutput.success(
+            jsonEncode({
+              'goal': goal?.toJson(),
+              'armed': _armedGoalSessions.contains(sessionId),
+            }),
+          );
+        case 'updatePlanningGoal':
+          if (goal == null) {
+            return ToolOutput.failure('no_goal', '当前会话未开启持续目标');
+          }
+          final rawSteps = input['steps'];
+          if (rawSteps is! List) {
+            throw const ToolRejected('invalid_input', 'steps 必须是步骤数组');
+          }
+          final parsedSteps = <PlanningGoalStep>[];
+          for (var i = 0; i < rawSteps.length; i++) {
+            final step = PlanningGoalStep.fromJson(rawSteps[i]);
+            if (step != null) parsedSteps.add(step);
+          }
+          final updated = goal.copyWith(
+            revision: goal.revision + 1,
+            steps: parsedSteps,
+            updatedAt: _clock(),
+          );
+          await _planningGoalStore.save(updated);
+          _planningGoals[sessionId] = updated;
+          _notifyListeners();
+          return ToolOutput.success(
+            jsonEncode({
+              'updated': true,
+              'revision': updated.revision,
+              'completedSteps': updated.completedStepCount,
+              'totalSteps': updated.steps.length,
+            }),
+          );
+        case 'verifyPlanningGoal':
+          if (goal == null) {
+            return ToolOutput.failure('no_goal', '当前会话未开启持续目标');
+          }
+          final evidenceSummary = input['evidenceSummary'] as String? ?? '';
+          final rawIds = input['deliverableFileIds'];
+          final deliverableIds = rawIds is List
+              ? [
+                  for (final item in rawIds)
+                    if (item is String && item.trim().isNotEmpty) item.trim(),
+                ]
+              : const <String>[];
+          final report = await verifyPlanningGoal(
+            goal: goal,
+            evidenceSummary: evidenceSummary,
+            deliverableFileIds: deliverableIds,
+            library: library,
+            now: _clock(),
+          );
+          final next = goal.copyWith(
+            revision: goal.revision + 1,
+            phase: report.passed
+                ? PlanningGoalPhase.complete
+                : PlanningGoalPhase.active,
+            clearBlockedReason: true,
+            lastVerification: report,
+            updatedAt: _clock(),
+          );
+          await _planningGoalStore.save(next);
+          _planningGoals[sessionId] = next;
+          if (report.passed) {
+            _armedGoalSessions.remove(sessionId);
+          }
+          _notifyListeners();
+          return ToolOutput.success(
+            jsonEncode({
+              'verified': report.passed,
+              'phase': next.phase.name,
+              'summary': report.summary,
+              'items': [for (final item in report.items) item.toJson()],
+              if (!report.passed)
+                'instruction': '验收未通过，请立刻按未达标项自动返工并重新调用 verify。',
+            }),
+          );
+        case 'blockPlanningGoal':
+          if (goal == null) {
+            return ToolOutput.failure('no_goal', '当前会话未开启持续目标');
+          }
+          final code =
+              (input['code'] as String?)?.trim().isNotEmpty == true
+              ? (input['code']! as String).trim()
+              : 'needs_user_input';
+          final message = (input['message'] as String?)?.trim() ?? '需要用户确认';
+          final blocked = goal.copyWith(
+            revision: goal.revision + 1,
+            phase: PlanningGoalPhase.blocked,
+            blockedReason: PlanningGoalBlockedReason(
+              code: code,
+              message: message,
+            ),
+            updatedAt: _clock(),
+          );
+          await _planningGoalStore.save(blocked);
+          _planningGoals[sessionId] = blocked;
+          _armedGoalSessions.remove(sessionId);
+          _notifyListeners();
+          return ToolOutput.success(
+            jsonEncode({
+              'blocked': true,
+              'phase': blocked.phase.name,
+              'reason': blocked.blockedReason?.toJson(),
+            }),
+          );
+        default:
+          return ToolOutput.failure('invalid_input', '未知持续目标动作');
+      }
+    },
+  );
+
+  Future<void> _advancePlanningGoal(String sessionId) async {
+    if (_closed ||
+        _disposed ||
+        isBusy ||
+        needsOutcomeResolution ||
+        currentSessionId != sessionId) {
+      return;
+    }
+    final goal = _planningGoals[sessionId];
+    if (goal == null ||
+        goal.phase != PlanningGoalPhase.active ||
+        !_armedGoalSessions.contains(sessionId)) {
+      return;
+    }
+    if (goal.roundsStarted >= goal.maxGoalRounds) {
+      final blocked = goal.copyWith(
+        revision: goal.revision + 1,
+        phase: PlanningGoalPhase.blocked,
+        blockedReason: PlanningGoalBlockedReason(
+          code: 'round-limit',
+          message: '已达到自动续轮预算（${goal.maxGoalRounds} 轮），可调大预算后恢复推进',
+        ),
+        updatedAt: _clock(),
+      );
+      await _planningGoalStore.save(blocked);
+      _planningGoals[sessionId] = blocked;
+      _armedGoalSessions.remove(sessionId);
+      _notifyListeners();
+      return;
+    }
+    final nextGoal = goal.copyWith(
+      revision: goal.revision + 1,
+      roundsStarted: goal.roundsStarted + 1,
+      updatedAt: _clock(),
+    );
+    await _planningGoalStore.save(nextGoal);
+    _planningGoals[sessionId] = nextGoal;
+    _notifyListeners();
+    await sendMessage(
+      UserMessage(text: buildPlanningGoalContinuationPrompt(nextGoal)),
+    );
+  }
+
+  List<PlanningQueuedMessage> get steeringMessages =>
+      _messageQueue.steeringFor(_queueSessionKey);
+
+  List<PlanningQueuedMessage> get queuedMessages =>
+      _messageQueue.queuedFor(_queueSessionKey);
+
+  int get pendingQueueCount => _messageQueue.pendingCountFor(_queueSessionKey);
+
+  List<UserMessage> _claimSteeringMessages(String sessionId) {
+    final claimed = [
+      ..._messageQueue.claimSteering(sessionId),
+      if (sessionId != draftKey) ..._messageQueue.claimSteering(draftKey),
+    ];
+    if (claimed.isEmpty) return const [];
+    _notifyListeners();
+    return [for (final item in claimed) item.toUserMessage()];
+  }
+
+  /// 在运行中的下一个安全步骤边界注入引导消息；空闲时直接发送。
+  Future<void> steerMessage(
+    String text, {
+    List<AssistantAttachment> attachments = const [],
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty && attachments.isEmpty) return;
+    if (!isRunning) {
+      final msg = PlanningQueuedMessage(
+        sessionKey: _queueSessionKey,
+        text: trimmed,
+        attachments: attachments,
+      ).toUserMessage();
+      await sendMessage(msg);
+      return;
+    }
+    final key = _queueSessionKey;
+    _messageQueue.addSteering(
+      sessionKey: key,
+      text: trimmed,
+      attachments: attachments,
+    );
+    if (currentSessionId != null && trimmed.isNotEmpty) {
+      onForwardSteering?.call(currentSessionId!, trimmed);
+    }
+    _notifyListeners();
+  }
+
+  /// 将草稿作为引导消息发送并清空草稿箱。
+  Future<void> steerDraft() async {
+    final key = draftKey;
+    final draft = _drafts[key];
+    if (draft == null) return;
+    final text = draft.text.trim();
+    if (text.isEmpty && draft.attachments.isEmpty) return;
+    _drafts.remove(key);
+    _notifyDraftChanged();
+    await steerMessage(text, attachments: draft.attachments);
+  }
+
+  /// 将消息加入排队队列；有活跃持续目标时默认等目标完成后执行，否则本轮结束后执行。
+  Future<void> enqueueMessage(
+    String text, {
+    List<AssistantAttachment> attachments = const [],
+    PlanningQueueTiming? timing,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty && attachments.isEmpty) return;
+    final resolvedTiming =
+        timing ??
+        (hasActiveArmedPlanningGoal
+            ? PlanningQueueTiming.afterGoal
+            : PlanningQueueTiming.afterTurn);
+    if (!isRunning &&
+        !(hasActiveArmedPlanningGoal &&
+            resolvedTiming == PlanningQueueTiming.afterGoal)) {
+      final msg = PlanningQueuedMessage(
+        sessionKey: _queueSessionKey,
+        text: trimmed,
+        attachments: attachments,
+        timing: resolvedTiming,
+      ).toUserMessage();
+      await sendMessage(msg);
+      return;
+    }
+    _messageQueue.enqueue(
+      sessionKey: _queueSessionKey,
+      text: trimmed,
+      attachments: attachments,
+      timing: resolvedTiming,
+    );
+    _notifyListeners();
+  }
+
+  /// 将草稿加入排队队列并清空草稿箱。
+  Future<void> enqueueDraft({PlanningQueueTiming? timing}) async {
+    final key = draftKey;
+    final draft = _drafts[key];
+    if (draft == null) return;
+    final text = draft.text.trim();
+    if (text.isEmpty && draft.attachments.isEmpty) return;
+    _drafts.remove(key);
+    _notifyDraftChanged();
+    await enqueueMessage(
+      text,
+      attachments: draft.attachments,
+      timing: timing,
+    );
+  }
+
+  void editQueuedMessage(String id, String nextText) {
+    if (_messageQueue.edit(_queueSessionKey, id, nextText)) {
+      _notifyListeners();
+    }
+  }
+
+  void removeQueuedMessage(String id) {
+    if (_messageQueue.remove(_queueSessionKey, id)) {
+      _notifyListeners();
+    }
+  }
+
+  void reorderQueuedMessage(int oldIndex, int newIndex) {
+    if (_messageQueue.reorder(_queueSessionKey, oldIndex, newIndex)) {
+      _notifyListeners();
+    }
+  }
+
+  void toggleQueuedMessageTiming(String id) {
+    if (_messageQueue.toggleTiming(_queueSessionKey, id)) {
+      _notifyListeners();
+    }
+  }
+
+  Future<void> promoteQueuedToSteer(String id) async {
+    final key = _queueSessionKey;
+    final promoted = _messageQueue.promoteToSteer(key, id);
+    if (promoted == null) return;
+    if (isRunning) {
+      if (currentSessionId != null && promoted.text.trim().isNotEmpty) {
+        onForwardSteering?.call(currentSessionId!, promoted.text.trim());
+      }
+      _notifyListeners();
+      return;
+    }
+    // 空闲时立刻取出发送。
+    final claimed = _messageQueue.claimSteering(key);
+    _notifyListeners();
+    for (final item in claimed) {
+      if (_closed) return;
+      await sendMessage(item.toUserMessage());
+    }
+  }
+
+  void _schedulePostTurnContinuation(String sessionId, AgentRunResult result) {
+    if (_closed ||
+        _disposed ||
+        _drainingQueue ||
+        result.reason != AgentStopReason.completed ||
+        _sessions._sendCancelled ||
+        currentSessionId != sessionId) {
+      return;
+    }
+    scheduleMicrotask(() => unawaited(_drainAfterTurn(sessionId)));
+  }
+
+  Future<void> _drainAfterTurn(String sessionId) async {
+    if (_closed ||
+        _disposed ||
+        _drainingQueue ||
+        isBusy ||
+        needsOutcomeResolution ||
+        currentSessionId != sessionId) {
+      return;
+    }
+    _drainingQueue = true;
+    try {
+      final steered = _messageQueue.claimSteering(sessionId);
+      if (steered.isNotEmpty) {
+        _notifyListeners();
+        await sendMessage(steered.first.toUserMessage());
+        return;
+      }
+      final goalActive = hasActiveArmedPlanningGoal;
+      final urgentQueued = _messageQueue.popNextReady(
+        sessionId,
+        goalActive: goalActive,
+      );
+      if (urgentQueued != null) {
+        _notifyListeners();
+        await sendMessage(urgentQueued.toUserMessage());
+        return;
+      }
+      if (goalActive) {
+        await _advancePlanningGoal(sessionId);
+        return;
+      }
+      final afterGoalQueued = _messageQueue.popNextReady(
+        sessionId,
+        goalActive: false,
+      );
+      if (afterGoalQueued != null) {
+        _notifyListeners();
+        await sendMessage(afterGoalQueued.toUserMessage());
+      }
+    } finally {
+      _drainingQueue = false;
+    }
   }
 
   /// 聊天与悬浮窗按消息编号核对入库结果，后续输入优先保留在编辑框。
@@ -577,6 +1437,8 @@ class AssistantController extends ChangeNotifier {
         return;
       }
       if (_pending.isNotEmpty ||
+          _compacting ||
+          _sessions._summaryRequestRunning ||
           activity.toolName != null ||
           _progressFingerprint != progress) {
         _watchResumedConnection();
@@ -655,7 +1517,14 @@ class AssistantController extends ChangeNotifier {
         completeLength = i + 1;
       }
     }
-    final messages = rawMessages.take(completeLength).toList();
+    final messages = foldHistoricalContextForRequest(
+      rawMessages.take(completeLength).toList(),
+      {
+        for (final tool in [..._tools.tools, ...skills.tools])
+          tool.definition.name: tool,
+      },
+      pruneToolResultChars: _configuration.context.pruneToolResultChars,
+    );
     var pendingEstimate = 0.0;
     for (final message in rawMessages.skip(completeLength)) {
       final text =
@@ -766,6 +1635,7 @@ class AssistantController extends ChangeNotifier {
   ReasoningEffort get reasoningEffort =>
       _sessions.active?.reasoningEffort ?? reasoningEffortFor(modelProfileId);
   AssistantPermissionMode get permissionMode => _settings.permissionMode;
+  AssistantExecutionPolicy get executionPolicy => _settings.executionPolicy;
   AssistantSpeechSettings get speechSettings => _settings.speech;
   AssistantPersona get persona => _settings.persona;
   String get _effectiveSystemPrompt =>
@@ -817,11 +1687,28 @@ class AssistantController extends ChangeNotifier {
 
   // 一份设置只编译一次。设置重载后再按需编译，避免每次页面读取预算重建所有模型。
   AgentConfiguration? _compiled;
-  AgentConfiguration get _configuration =>
-      _compiled ??= _settings.catalog.compileConfiguration(
-        base: _baseConfiguration ?? AgentConfiguration.deepSeek(),
-        reasoningEfforts: _settings.reasoningEfforts,
-      );
+  AgentConfiguration get _configuration {
+    final cached = _compiled;
+    if (cached != null) return cached;
+    final policy = _settings.executionPolicy;
+    final fallbackBase = _baseConfiguration ?? AgentConfiguration.deepSeek();
+    final effectiveBase = _baseConfiguration != null
+        ? fallbackBase
+        : AgentConfiguration(
+            profiles: fallbackBase.profiles,
+            defaultModelProfile: fallbackBase.defaultModelProfile,
+            summaryModelProfile: fallbackBase.summaryModelProfile,
+            maxSteps: policy.maxSteps ?? fallbackBase.maxSteps,
+            maxRunDuration: policy.maxRunDuration,
+            context: policy.toContextPolicy(
+              headroomTokens: fallbackBase.context.headroomTokens,
+            ),
+          );
+    return _compiled = _settings.catalog.compileConfiguration(
+      base: effectiveBase,
+      reasoningEfforts: _settings.reasoningEfforts,
+    );
+  }
 
   Future<void> initialize() async {
     await (_initializeFuture ??= _initialize());

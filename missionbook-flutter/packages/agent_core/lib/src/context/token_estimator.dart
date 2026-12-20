@@ -101,10 +101,10 @@ final class ApproximateTokenEstimator implements TokenEstimator {
       purpose: request.purpose,
     );
     final body = encodeModelRequest(profile, textRequest, stream: false);
-    // 只估算模型实际接收的输入：系统提示、消息和工具定义。
+    // 只估算模型实际接收的输入：系统提示、消息和工具定义（兼容 Messages / Chat / Responses 三套键名）。
     // max_tokens、stream、temperature 等控制参数不占输入 token。
     final weight = _jsonWeight({
-      for (final key in ['system', 'messages', 'tools'])
+      for (final key in ['system', 'instructions', 'messages', 'input', 'tools'])
         if (body.containsKey(key)) key: body[key],
     });
     // 使用十分之一 token 的整数权重，避免多次累加浮点误差。

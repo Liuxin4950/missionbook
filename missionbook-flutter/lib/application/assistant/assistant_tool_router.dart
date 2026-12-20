@@ -144,6 +144,12 @@ ResolvedToolCall resolveToolCall(
       return _resolveWeb(rawInput);
     case 'usage':
       return _resolveUsage(rawInput);
+    case 'planningGoal':
+      return _resolvePlanningGoal(rawInput);
+    case 'devExecute':
+      return _resolveDevExecute(rawInput);
+    case 'planningSchedule':
+      return _resolvePlanningSchedule(rawInput);
     case 'skill':
       final name = rawInput['name'];
       if (name != null) {
@@ -1004,7 +1010,18 @@ ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
         );
       }
       if (scope != null && scope != 'processPage') {
-        throw ToolRejected('invalid_input', 'library(post) 不支持 scope=$scope');
+        throw ToolRejected(
+          'invalid_input',
+          'library(post) 不支持 scope=$scope，可用 create / processPage / inspectPage / delegate',
+        );
+      }
+      if (scope == null &&
+          (raw['name'] != null || raw['content'] != null) &&
+          raw['page'] == null) {
+        throw const ToolRejected(
+          'invalid_input',
+          'library(post) 新建资料文件必须显式指定 scope="create"（并传 name 和 content）',
+        );
       }
       final input = _pick(
         raw,
@@ -1031,7 +1048,13 @@ ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
           {'fileId': fileId},
           keys: ['content', 'ensureNewline'],
         );
-        _require(input, ['fileId', 'content'], 'library(update, append)');
+        _require(input, ['fileId'], 'library(update, append)');
+        if (input['content'] is! String) {
+          throw const ToolRejected(
+            'invalid_input',
+            'library(update, append) 缺少必填参数：content（字符串）',
+          );
+        }
         return ResolvedToolCall(
           legacyName: 'appendPlanningFile',
           input: input,
@@ -1076,8 +1099,24 @@ ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
           readOnly: false,
         );
       }
+      if (scope != null && scope != 'mark') {
+        throw ToolRejected(
+          'invalid_input',
+          'library(update) 不支持 scope=$scope，可用 append（追加正文）/ replace（修改正文）/ mark（保存阅读书签）',
+        );
+      }
+      if (raw['content'] != null ||
+          raw['oldText'] != null ||
+          raw['newText'] != null ||
+          raw['startLine'] != null ||
+          raw['endLine'] != null) {
+        throw const ToolRejected(
+          'invalid_input',
+          'library(update) 修改或追加文件正文必须显式指定 scope="append" 或 scope="replace"，不能落入书签更新',
+        );
+      }
       final input = _pick(raw, {'fileId': fileId}, keys: ['position', 'label']);
-      _require(input, ['fileId', 'position'], 'library(update)');
+      _require(input, ['fileId', 'position'], 'library(update, mark)');
       return ResolvedToolCall(
         legacyName: 'markPlanningFile',
         input: input,
@@ -1190,4 +1229,213 @@ ResolvedToolCall _resolveUsage(Map<String, Object?> raw) {
     ),
     readOnly: true,
   );
+}
+
+ResolvedToolCall _resolvePlanningGoal(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'update', 'post'},
+    toolName: 'planningGoal',
+  );
+  final scope = raw['scope'] is String
+      ? (raw['scope']! as String).trim()
+      : null;
+  switch (method) {
+    case 'get':
+      return const ResolvedToolCall(
+        legacyName: 'getPlanningGoal',
+        input: {},
+        readOnly: true,
+      );
+    case 'update':
+      final input = _pick(raw, {}, keys: ['steps', 'note']);
+      _require(input, ['steps'], 'planningGoal(update)');
+      return ResolvedToolCall(
+        legacyName: 'updatePlanningGoal',
+        input: input,
+        readOnly: false,
+      );
+    case 'post':
+      if (scope == 'verify' || scope == 'complete') {
+        final input = _pick(
+          raw,
+          {},
+          keys: ['evidenceSummary', 'deliverableFileIds'],
+        );
+        _require(input, ['evidenceSummary'], 'planningGoal(post, verify)');
+        return ResolvedToolCall(
+          legacyName: 'verifyPlanningGoal',
+          input: input,
+          readOnly: false,
+        );
+      }
+      if (scope == 'block' || scope == 'blocked') {
+        final input = _pick(raw, {}, keys: ['code', 'message']);
+        _require(input, ['message'], 'planningGoal(post, block)');
+        return ResolvedToolCall(
+          legacyName: 'blockPlanningGoal',
+          input: input,
+          readOnly: false,
+        );
+      }
+      throw ToolRejected(
+        'invalid_input',
+        'planningGoal(post) 不支持 scope=$scope，可用 verify / block',
+      );
+    default:
+      throw ToolRejected('invalid_input', '不支持的 planningGoal method: $method');
+  }
+}
+
+ResolvedToolCall _resolveDevExecute(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'post'},
+    toolName: 'devExecute',
+  );
+  final scope = raw['scope'] is String
+      ? (raw['scope']! as String).trim()
+      : null;
+  if (method == 'get') {
+    return const ResolvedToolCall(
+      legacyName: 'getDevEnvironment',
+      input: {},
+      readOnly: true,
+    );
+  }
+  if (scope == 'rework') {
+    final input = _pick(
+      raw,
+      {},
+      keys: ['taskId', 'instruction', 'expectedDeliverables', 'timeoutMinutes'],
+    );
+    _require(input, ['taskId', 'instruction'], 'devExecute(post, rework)');
+    return ResolvedToolCall(
+      legacyName: 'reworkDevTask',
+      input: input,
+      readOnly: false,
+    );
+  }
+  if (scope != null && scope != 'run') {
+    throw ToolRejected(
+      'invalid_input',
+      'devExecute(post) 不支持 scope=$scope，可用 run / rework',
+    );
+  }
+  final input = _pick(
+    raw,
+    {},
+    keys: [
+      'taskTitle',
+      'instruction',
+      'inputFileIds',
+      'projectPath',
+      'expectedDeliverables',
+      'timeoutMinutes',
+    ],
+  );
+  _require(input, ['taskTitle', 'instruction'], 'devExecute(post, run)');
+  return ResolvedToolCall(
+    legacyName: 'runDevTask',
+    input: input,
+    readOnly: false,
+  );
+}
+
+ResolvedToolCall _resolvePlanningSchedule(Map<String, Object?> raw) {
+  final method = _methodOf(
+    raw,
+    allowed: const {'get', 'post', 'update', 'delete'},
+    toolName: 'planningSchedule',
+  );
+  switch (method) {
+    case 'get':
+      return const ResolvedToolCall(
+        legacyName: 'listPlanningSchedules',
+        input: {},
+        readOnly: true,
+      );
+    case 'post':
+      final input = _pick(
+        raw,
+        {},
+        keys: [
+          'title',
+          'prompt',
+          'kind',
+          'intervalMinutes',
+          'hour',
+          'minute',
+          'weekdays',
+          'runAt',
+        ],
+      );
+      _require(input, ['title', 'prompt', 'kind'], 'planningSchedule(post)');
+      return ResolvedToolCall(
+        legacyName: 'createPlanningSchedule',
+        input: input,
+        readOnly: false,
+      );
+    case 'update':
+      final input = _pick(raw, {}, keys: ['taskId', 'enabled']);
+      _require(input, ['taskId', 'enabled'], 'planningSchedule(update)');
+      return ResolvedToolCall(
+        legacyName: 'updatePlanningSchedule',
+        input: input,
+        readOnly: false,
+      );
+    case 'delete':
+      final input = _pick(raw, {}, keys: ['taskId']);
+      _require(input, ['taskId'], 'planningSchedule(delete)');
+      return ResolvedToolCall(
+        legacyName: 'deletePlanningSchedule',
+        input: input,
+        readOnly: false,
+      );
+    default:
+      throw ToolRejected(
+        'invalid_input',
+        '不支持的 planningSchedule method: $method',
+      );
+  }
+}
+
+/// 统一工具中文动作标签，供主会话与桌面小窗共用。
+String assistantToolActionLabel(
+  String toolName,
+  Map<String, Object?> input, {
+  required bool isWrite,
+}) {
+  final canonical = tryResolveToolCall(toolName, input)?.legacyName ?? toolName;
+  return switch (canonical) {
+    'getPlanningGoal' => '查看持续目标',
+    'updatePlanningGoal' => '更新目标进度',
+    'verifyPlanningGoal' => '核验目标完成',
+    'blockPlanningGoal' => '标记目标受阻',
+    'getDevEnvironment' => '检查开发环境',
+    'runDevTask' => '委派开发助手执行',
+    'reworkDevTask' => '要求开发助手返工',
+    'listPlanningSchedules' => '查看定时任务',
+    'createPlanningSchedule' => '创建定时任务',
+    'updatePlanningSchedule' => '调整定时任务',
+    'deletePlanningSchedule' => '删除定时任务',
+    'getSchedule' => '查看日程',
+    'planMissions' => '安排日程',
+    'listPlanningFiles' || 'listPlanningLibrary' => '浏览资料库',
+    'getPlanningFile' => '查看资料信息',
+    'readPlanningFile' => '读取资料',
+    'searchPlanningLibrary' => '检索资料库',
+    'createPlanningFile' => '新建资料文件',
+    'appendPlanningFile' => '追加资料内容',
+    'replacePlanningFile' => '修改资料内容',
+    'deletePlanningFile' => '删除资料文件',
+    'markPlanningFile' => '保存资料书签',
+    'processPlanningPage' => '本机处理资料页',
+    'inspectPlanningPage' => '视觉查看资料页',
+    'delegatePlanningFile' => '委派处理资料',
+    'loadSkill' || 'readPlanningSkill' => '读取操作指南',
+    'searchWeb' || 'webSearch' => '联网检索',
+    'fetchWeb' || 'fetchWebPage' || 'webFetch' => '读取网页',
+    _ => isWrite ? '执行写入' : '读取信息',
+  };
 }

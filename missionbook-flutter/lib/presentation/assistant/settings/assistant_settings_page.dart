@@ -18,6 +18,8 @@ import '../shared/assistant_display_widgets.dart';
 import '../entry/assistant_scope.dart';
 import '../../me/data_backup_page.dart';
 import 'assistant_model_settings_page.dart';
+import 'assistant_execution_settings_page.dart';
+import 'planning_schedules_page.dart';
 import 'planning_skills_page.dart';
 import 'assistant_settings_form.dart';
 import 'assistant_supervision_page.dart';
@@ -119,11 +121,9 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
 
   Future<void> _loadOverlay() async {
     try {
-      final enabled = await const MethodChannel(
-        'mission_book/device',
-      ).invokeMethod<bool>('assistantOverlayEnabled');
+      final enabled = await DeviceOverlayBridge.isAssistantOverlayEnabled();
       if (mounted) {
-        setState(() => _overlayEnabled = enabled ?? false);
+        setState(() => _overlayEnabled = enabled);
         unawaited(_syncPendingCapabilities());
       }
     } on PlatformException catch (error) {
@@ -139,11 +139,9 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     if (_overlayBusy) return;
     setState(() => _overlayBusy = true);
     try {
-      final enabled = await const MethodChannel(
-        'mission_book/device',
-      ).invokeMethod<bool>('toggleAssistantOverlay');
+      final enabled = await DeviceOverlayBridge.toggleAssistantOverlay();
       if (mounted) {
-        setState(() => _overlayEnabled = enabled ?? false);
+        setState(() => _overlayEnabled = enabled);
         unawaited(_syncPendingCapabilities());
       }
     } catch (error) {
@@ -396,6 +394,23 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                     ),
                     appSettingsRowDivider,
                     AppSettingsRow(
+                      key: const Key('assistant-execution-settings-entry'),
+                      icon: Icons.tune_outlined,
+                      title: '执行循环与上下文',
+                      value: _controller.executionPolicy.summaryLabel,
+                      help: '配置单轮工具步数上限、重复提醒与熔断、自动压缩水位和持续目标续轮预算',
+                      onTap: _saving || _controller.isBusy
+                          ? null
+                          : () => openDetailPane<void>(
+                              context,
+                              label: '执行循环与上下文',
+                              builder: (_) => AssistantExecutionSettingsPage(
+                                controller: _controller,
+                              ),
+                            ),
+                    ),
+                    appSettingsRowDivider,
+                    AppSettingsRow(
                       icon: Icons.menu_book_outlined,
                       title: '规划技能',
                       help: '查看助手可按需加载的操作指南',
@@ -406,6 +421,31 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                             PlanningSkillsPage(catalog: _controller.skills),
                       ),
                     ),
+                    if (_controller.planningSchedules != null) ...[
+                      appSettingsRowDivider,
+                      AppSettingsRow(
+                        key: const Key('assistant-planning-schedules-entry'),
+                        icon: Icons.schedule_send_outlined,
+                        title: '定时任务',
+                        value: () {
+                          final activeCount = _controller
+                              .planningSchedules!
+                              .tasks
+                              .where((t) => t.enabled)
+                              .length;
+                          return activeCount > 0 ? '$activeCount 个启用' : '未启用';
+                        }(),
+                        help: '管理规划模式与开发环境（DSH）的定时触发任务与投递历史',
+                        onTap: () => openDetailPane<void>(
+                          context,
+                          label: '定时任务',
+                          builder: (_) => PlanningSchedulesPage(
+                            controller: _controller,
+                            development: widget.page.development,
+                          ),
+                        ),
+                      ),
+                    ],
                     appSettingsRowDivider,
                     KeyedSubtree(
                       key: _speechEntry,
@@ -1048,7 +1088,10 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                   ),
                 )
               else if (custom && !selected)
-                const Icon(Icons.add_photo_alternate_outlined, size: 40)
+                const Icon(
+                  Icons.add_photo_alternate_outlined,
+                  size: AppMetrics.iconXl,
+                )
               else
                 AssistantPersonaAvatar(
                   avatar: avatar ?? AssistantAvatar.spark,

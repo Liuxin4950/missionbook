@@ -358,6 +358,17 @@ extension AssistantConfiguration on AssistantController {
         _settings = _settings.copyWith(permissionMode: mode);
       });
 
+  Future<void> saveExecutionPolicy(AssistantExecutionPolicy policy) =>
+      _updateConfiguration(() async {
+        policy.validate();
+        final sessionId = currentSessionId;
+        await _settingsStore.saveExecutionPolicy(policy);
+        await _rebuildRuntime(reopenSessionId: sessionId);
+        if (sessionId != null) {
+          await _applyReasoningEffort();
+        }
+      });
+
   AssistantPlanningStrategy get planningStrategy => _settings.planningStrategy;
   AssistantPlanningAuthorization? get planningAuthorization =>
       _settings.planningAuthorization;

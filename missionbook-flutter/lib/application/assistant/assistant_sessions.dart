@@ -1,11 +1,15 @@
 part of 'assistant_controller.dart';
 
-const _planningToolProgress = ToolProgressPolicy(
-  operation: _planningOperationIdentity,
-  result: _planningResultIdentity,
-  writeScope: _planningWriteScope,
-  committed: _planningWriteCommitted,
-);
+ToolProgressPolicy _planningToolProgressFor(AssistantExecutionPolicy policy) =>
+    ToolProgressPolicy(
+      operation: _planningOperationIdentity,
+      result: _planningResultIdentity,
+      writeScope: _planningWriteScope,
+      committed: _planningWriteCommitted,
+      reminderThresholds: policy.repeatReminderThresholds,
+      pauseThreshold: policy.repeatPauseThreshold,
+      pauseOnDuplicateWrite: policy.pauseOnDuplicateWrite,
+    );
 
 Object _planningOperationIdentity(ToolCallBlock call) {
   final resolved = tryResolveToolCall(call.name, call.input);
@@ -89,6 +93,7 @@ class _AssistantSessions {
   AssistantToolEntryPoint _toolEntryPoint = AssistantToolEntryPoint.chat;
   AssistantToolEntryPoint get toolEntryPoint => _toolEntryPoint;
   bool _connectionInterrupted = false;
+  bool _summaryRequestRunning = false;
   // ignore: cancel_subscriptions
   StreamSubscription<void>? _changes;
   // ignore: cancel_subscriptions
@@ -396,8 +401,17 @@ class _AssistantSessions {
         await session.setSystemPrompt(_controller._effectiveSystemPrompt);
       }
       if (_sendCancelled) return;
-      await _finishTurn(
-        await session.resume(toolProgressPolicy: _planningToolProgress),
+      final result = await session.resume(
+        toolProgressPolicy: _planningToolProgressFor(
+          _controller.executionPolicy,
+        ),
+        maxStepsOverride: _controller.executionPolicy.maxSteps,
+        takeSteering: () => _controller._claimSteeringMessages(session.id),
+      );
+      await _finishTurn(result);
+      final resumedSessionId = session.id;
+      scheduleMicrotask(
+        () => _controller._schedulePostTurnContinuation(resumedSessionId, result),
       );
     } catch (error) {
       _controller._setError(
@@ -527,11 +541,20 @@ class _AssistantSessions {
       final result = await session.sendMessage(
         message,
         includeTools: !greeting,
-        toolProgressPolicy: entryPoint == AssistantToolEntryPoint.chat
-            ? _planningToolProgress
-            : null,
+        toolProgressPolicy: _planningToolProgressFor(
+          _controller.executionPolicy,
+        ),
+        maxStepsOverride: _controller.executionPolicy.maxSteps,
+        takeSteering: () => _controller._claimSteeringMessages(session.id),
       );
       await _finishTurn(result);
+      final completedSessionId = session.id;
+      scheduleMicrotask(
+        () => _controller._schedulePostTurnContinuation(
+          completedSessionId,
+          result,
+        ),
+      );
       return result;
     } catch (error) {
       _controller._setError(userErrorMessage(error, fallback: '会话操作未完成，请重试'));
@@ -561,9 +584,14 @@ class _AssistantSessions {
 
   void stop() {
     _sendCancelled = true;
+    final currentId = active?.id;
+    if (currentId != null) {
+      _controller._disarmPlanningGoal(currentId, pauseIfActive: true);
+    }
     _controller._gateway.interruptObsoleteRequests();
     final session = active;
     if (session == null || !session.isRunning) {
+      _controller._notifyListeners();
       return;
     }
     session.cancel();
@@ -941,6 +969,7 @@ class _AssistantSessions {
       var memoryText = '';
       String? revision;
       _memoryWarning = null;
+    _summaryRequestRunning = false;
       List<Map<String, Object?>> injected = const [];
       try {
         final loaded = await assembler.assemble(
@@ -1004,6 +1033,7 @@ class _AssistantSessions {
       await session.setSystemPrompt(_controller._effectiveSystemPrompt);
     }
     active = session;
+    unawaited(_controller._loadPlanningGoalForSession(session.id));
     await _controller._applySummaryModel();
     await _controller._applyReasoningEffort();
     _controller._pending.clear();
@@ -1011,6 +1041,16 @@ class _AssistantSessions {
     _changes = session.changes.listen((_) => _refreshSnapshot());
     _events = session.events.listen((event) {
       if (active != session || _controller._closed) return;
+      if (event is ModelAttemptStarted &&
+          event.request.purpose == ModelRequestPurpose.summary) {
+        _summaryRequestRunning = true;
+      } else if (event is ContextCompacted ||
+          event is ContextCompactionFailed ||
+          (event is ModelAttemptFailed &&
+              event.purpose == ModelRequestPurpose.summary) ||
+          event is AgentRunFinished) {
+        _summaryRequestRunning = false;
+      }
       if (event is ToolExecutionStarted) {
         final operation = _controller._operationCoordinator._operationFor(
           event.call,
@@ -1048,6 +1088,7 @@ class _AssistantSessions {
     _attemptCount = 0;
     _controller._outputRevision++;
     _memoryWarning = null;
+    _summaryRequestRunning = false;
     _lastMemoryInjection = const [];
     _controller._operations.clear();
     _controller._interactions.sync(null);

@@ -175,7 +175,7 @@ void main() {
     final tools = (await rpc('tools/list', {}))['tools'] as List;
     expect(tools, hasLength(planning.tools.length + 3));
     final docs = await Future.wait(bridge.skills.skills.map((s) => s.load()));
-    expect(docs, hasLength(5));
+    expect(docs, hasLength(6));
     for (final t in planning.tools) {
       final name = t.definition.name;
       final mapped = tools.singleWhere((e) => e['name'] == name);

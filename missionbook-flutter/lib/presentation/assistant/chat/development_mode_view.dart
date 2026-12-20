@@ -1527,7 +1527,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
                     children: [
                       Icon(
                         Icons.terminal_rounded,
-                        size: 14,
+                        size: AppMetrics.iconXs,
                         color: context.appColors.primary,
                       ),
                       const SizedBox(width: 6),

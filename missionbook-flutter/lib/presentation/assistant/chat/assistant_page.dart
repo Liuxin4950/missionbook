@@ -1,13 +1,15 @@
 import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'development_review.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:agent_core/agent_core.dart';
 import 'package:dsh_client/dsh_client.dart' show SessionSummary;
 import 'package:flutter/material.dart';
+import 'planning_execution_banner.dart';
+import 'planning_goal_panel.dart';
 import 'planning_library_page.dart';
+import 'planning_queue_bar.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 import '../../../application/assistant/assistant_controller.dart';
@@ -28,6 +30,7 @@ import '../../../domain/rules/interaction_rules.dart';
 import '../../../application/platform/platform_ports.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/layout/ui_scale_scope.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
@@ -98,6 +101,7 @@ class _AssistantPageState extends State<AssistantPage> {
   bool _developmentModeSelected = false;
   bool _librarySpaceSelected = false;
   bool _sidebarCollapsed = false;
+  bool _planningInspectorCollapsed = false;
   late final DevelopmentModeController _development = widget.development;
   late final _developmentScroll = AssistantOutputScroll(
     _refresh,
@@ -553,94 +557,6 @@ class _AssistantPageState extends State<AssistantPage> {
 
   Widget _buildPlanningConversation(AssistantController controller) {
     final padding = AppLayout.assistantReadingPadding(context);
-    final conversation = Column(
-      children: [
-        if (controller.reference != null)
-          _ReferenceBanner(controller: controller),
-        if (controller.unavailableReference != null)
-          Padding(
-            padding: const EdgeInsets.all(AppMetrics.spaceMd),
-            child: Text(
-              controller.unavailableReference!,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        if (controller.memoryWarning != null)
-          Semantics(
-            key: const Key('assistant-memory-warning'),
-            liveRegion: true,
-            child: Padding(
-              padding: const EdgeInsets.all(AppMetrics.spaceMd),
-              child: Text(
-                controller.memoryWarning!,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-          ),
-        if (controller.errorMessage != null)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              padding,
-              AppMetrics.spaceSm,
-              padding,
-              0,
-            ),
-            child: _ErrorBanner(
-              controller: controller,
-              onSettings: _openSettings,
-            ),
-          ),
-        if (controller.initialized && !controller.hasCredential)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              padding,
-              AppMetrics.spaceSm,
-              padding,
-              0,
-            ),
-            child: _CredentialBanner(
-              hasModel: controller.isProfileSelectable(
-                controller.modelProfileId,
-              ),
-              onPressed: _openModelSettings,
-            ),
-          ),
-        Expanded(
-          child: ListenableBuilder(
-            listenable: controller,
-            builder: (context, _) {
-              if (controller.initializing && controller.transcript.isEmpty) {
-                return const Center(
-                  child: CircularProgressIndicator(semanticsLabel: '正在初始化助手'),
-                );
-              }
-              return _buildConversation(controller);
-            },
-          ),
-        ),
-        if (controller.needsOutcomeResolution)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: padding),
-            child: _OutcomePendingBanner(
-              onNewSession: controller.isBusy ? null : _newSession,
-            ),
-          ),
-        if (AssistantScope.maybeOf(context)?.pendingRequests == null)
-          _ProactiveInboxBanner(controller: controller, padding: padding),
-        if (AssistantScope.maybeOf(context)?.pendingRequests != null)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: padding),
-            child: PendingRequestStrip(
-              service: AssistantScope.of(context).pendingRequests!,
-              matches: controller.matchesConversation,
-              onOpen: () => _openPendingCenter(context),
-              onAct: (request, spec) =>
-                  _actPendingRequest(context, request, spec),
-            ),
-          ),
-        _buildComposer(controller),
-      ],
-    );
     return DesktopDropOverlay(
       onDropFiles: (paths, {required pasteAsText}) =>
           unawaited(_ingestFilePaths(paths, pasteTextIntoInput: pasteAsText)),
@@ -655,13 +571,221 @@ class _AssistantPageState extends State<AssistantPage> {
         );
         _inputFocus.requestFocus();
       },
-      child: Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: AppLayout.assistantReadingMaxWidth + 2 * padding,
-          ),
-          child: conversation,
-        ),
+      child: LayoutBuilder(
+        builder: (context, viewport) {
+          final hasInspector =
+              controller.activePlanningGoal != null ||
+              controller.pendingQueueCount > 0;
+          final widePanelAvailable = viewport.maxWidth >= 1040 && hasInspector;
+          final showWidePanel =
+              widePanelAvailable && !_planningInspectorCollapsed;
+          final conversation = Column(
+            children: [
+              if (controller.reference != null)
+                _ReferenceBanner(controller: controller),
+              if (controller.unavailableReference != null)
+                Padding(
+                  padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                  child: Text(
+                    controller.unavailableReference!,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              if (controller.memoryWarning != null)
+                Semantics(
+                  key: const Key('assistant-memory-warning'),
+                  liveRegion: true,
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                    child: Text(
+                      controller.memoryWarning!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+              if (controller.errorMessage != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    padding,
+                    AppMetrics.spaceSm,
+                    padding,
+                    0,
+                  ),
+                  child: _ErrorBanner(
+                    controller: controller,
+                    onSettings: _openSettings,
+                  ),
+                ),
+              if (controller.initialized && !controller.hasCredential)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    padding,
+                    AppMetrics.spaceSm,
+                    padding,
+                    0,
+                  ),
+                  child: _CredentialBanner(
+                    hasModel: controller.isProfileSelectable(
+                      controller.modelProfileId,
+                    ),
+                    onPressed: _openModelSettings,
+                  ),
+                ),
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) {
+                    if (controller.initializing &&
+                        controller.transcript.isEmpty) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          semanticsLabel: '正在初始化助手',
+                        ),
+                      );
+                    }
+                    return _buildConversation(controller);
+                  },
+                ),
+              ),
+              if (controller.needsOutcomeResolution)
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: padding),
+                  child: _OutcomePendingBanner(
+                    onNewSession: controller.isBusy ? null : _newSession,
+                  ),
+                ),
+              if (AssistantScope.maybeOf(context)?.pendingRequests == null)
+                _ProactiveInboxBanner(controller: controller, padding: padding),
+              if (AssistantScope.maybeOf(context)?.pendingRequests != null)
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: padding),
+                  child: PendingRequestStrip(
+                    service: AssistantScope.of(context).pendingRequests!,
+                    matches: controller.matchesConversation,
+                    onOpen: () => _openPendingCenter(context),
+                    onAct: (request, spec) =>
+                        _actPendingRequest(context, request, spec),
+                  ),
+                ),
+              if (controller.executionProgressListenable case final exec?)
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: padding),
+                  child: PlanningExecutionBanner(
+                    progressListenable: exec,
+                    onCancel: controller.cancelDelegatedExecution,
+                  ),
+                ),
+              if (!showWidePanel && hasInspector)
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: padding),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PlanningGoalCard(
+                        controller: controller,
+                        collapsible: true,
+                      ),
+                      PlanningQueueBar(controller: controller),
+                    ],
+                  ),
+                ),
+              _buildComposer(controller),
+            ],
+          );
+
+          final centeredConversation = Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: AppLayout.assistantReadingMaxWidth + 2 * padding,
+              ),
+              child: conversation,
+            ),
+          );
+
+          if (!widePanelAvailable) return centeredConversation;
+
+          final appColors = context.appColors;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: centeredConversation),
+              VerticalDivider(width: 1, color: appColors.hairline),
+              if (showWidePanel)
+                SizedBox(
+                  key: const Key('planning-wide-inspector'),
+                  width: 332,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppMetrics.spaceMd,
+                          AppMetrics.spaceSm,
+                          AppMetrics.spaceSm,
+                          AppMetrics.spaceXs,
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              '任务推进与队列',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              key: const Key('planning-wide-inspector-collapse'),
+                              tooltip: '收起侧栏',
+                              icon: const Icon(Icons.chevron_right_rounded),
+                              onPressed: () => setState(
+                                () => _planningInspectorCollapsed = true,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppMetrics.spaceMd,
+                            0,
+                            AppMetrics.spaceMd,
+                            AppMetrics.spaceMd,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              PlanningGoalCard(
+                                controller: controller,
+                                collapsible: false,
+                              ),
+                              PlanningQueueBar(
+                                controller: controller,
+                                initiallyExpanded: true,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(top: AppMetrics.spaceSm),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: IconButton(
+                      key: const Key('planning-wide-inspector-expand'),
+                      tooltip: '展开目标与队列侧栏',
+                      icon: const Icon(Icons.chevron_left_rounded),
+                      onPressed: () => setState(
+                        () => _planningInspectorCollapsed = false,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1869,21 +1993,7 @@ class _AssistantPageState extends State<AssistantPage> {
                   child: IconButton.filledTonal(
                     key: const Key('assistant-jump-to-latest'),
                     tooltip: '回到最新消息',
-                    style: ButtonStyle(
-                      overlayColor: WidgetStateProperty.resolveWith((states) {
-                        final primary = context.appColors.primary;
-                        if (states.contains(WidgetState.pressed)) {
-                          return primary.withValues(alpha: .16);
-                        }
-                        if (states.contains(WidgetState.hovered) ||
-                            states.contains(WidgetState.focused)) {
-                          return primary.withValues(alpha: .09);
-                        }
-                        return Colors.transparent;
-                      }),
-                      foregroundBuilder: (_, _, child) =>
-                          child ?? const SizedBox.shrink(),
-                    ),
+                    style: AppTheme.surfaceIconButtonStyle(context),
                     onPressed: () => _scroll.follow(animateIn: context),
                     icon: const Icon(Icons.south_rounded),
                   ),

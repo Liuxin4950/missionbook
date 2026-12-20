@@ -52,8 +52,21 @@ final class ToolOutput {
 
   const ToolOutput._bounded(this.text, this.isError, this.errorCode);
 
-  /// 对超长结果提供 UTF-8 有界预览，保留执行状态和可重新读取的业务编号。
-  ToolOutput bounded({int maxBytes = maxTextBytes}) {
+  static const defaultPreservedKeys = <String>[
+    'status',
+    'saved',
+    'id',
+    'resultId',
+    'operationId',
+    'code',
+    'counts',
+  ];
+
+  /// 对超长结果提供 UTF-8 有界预览，保留执行状态和调用方声明的可重新读取编号。
+  ToolOutput bounded({
+    int maxBytes = maxTextBytes,
+    Iterable<String> preservedKeys = const [],
+  }) {
     final bytes = utf8.encode(text);
     if (bytes.length <= maxBytes) return this;
     final envelope = <String, Object?>{
@@ -65,19 +78,8 @@ final class ToolOutput {
     try {
       final value = jsonDecode(text);
       if (value is Map<String, Object?>) {
-        for (final key in [
-          'status',
-          'saved',
-          'id',
-          'resultId',
-          'operationId',
-          'selectionId',
-          'missionId',
-          'goalId',
-          'nodeId',
-          'code',
-          'counts',
-        ]) {
+        final keys = <String>{...defaultPreservedKeys, ...preservedKeys};
+        for (final key in keys) {
           if (value.containsKey(key) &&
               utf8.encode(jsonEncode(value[key])).length <= 1024) {
             envelope[key] = value[key];
@@ -146,6 +148,9 @@ final class AgentTool {
     this.readOnly = false,
     this.readOnlyWhen,
     this.maxOutputBytes,
+    this.foldableInputKeys = const {},
+    this.foldRecoveryHint,
+    this.preservedOutputKeys = const [],
   }) : _schema = JsonSchema.create(definition.inputSchema);
 
   final ToolDefinition definition;
@@ -153,6 +158,9 @@ final class AgentTool {
   final bool readOnly; // 只读工具的执行异常可安全回传；写工具的未知结果仍要核对。
   final bool Function(Map<String, Object?> input)? readOnlyWhen;
   final int? maxOutputBytes; // 单次工具输出上限；null 时沿用 ToolOutput.maxTextBytes。
+  final Set<String> foldableInputKeys; // 历史已成功调用中可折叠的大文本输入字段名。
+  final String? foldRecoveryHint; // 折叠占位中附带的回看提示，由业务侧声明。
+  final List<String> preservedOutputKeys; // 结果超长截断时额外保留的业务主键字段。
   final JsonSchema _schema;
 
   /// 按本次调用参数动态判断只读性，未提供 `readOnlyWhen` 时回退静态 `readOnly`。

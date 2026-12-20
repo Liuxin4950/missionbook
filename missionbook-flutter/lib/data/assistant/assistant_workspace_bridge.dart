@@ -771,29 +771,11 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   }
 
   String _processOperationLabel(AssistantOperation item) {
-    final canonical =
-        tryResolveToolCall(item.toolName, item.input)?.legacyName ??
-        item.toolName;
-    final action = switch (canonical) {
-      'getSchedule' => '查看日程',
-      'planMissions' => '安排日程',
-      'listPlanningLibrary' => '浏览资料库',
-      'getPlanningFile' => '查看资料信息',
-      'readPlanningFile' => '读取资料',
-      'searchPlanningLibrary' => '检索资料库',
-      'createPlanningFile' => '新建资料文件',
-      'appendPlanningFile' => '追加资料内容',
-      'replacePlanningFile' => '修改资料内容',
-      'deletePlanningFile' => '删除资料文件',
-      'markPlanningFile' => '保存资料书签',
-      'processPlanningPage' => '本机处理资料页',
-      'inspectPlanningPage' => '视觉查看资料页',
-      'delegatePlanningFile' => '委派处理资料',
-      'readPlanningSkill' => '读取操作指南',
-      'webSearch' => '联网检索',
-      'webFetch' => '读取网页',
-      _ => item.isWrite ? '执行写入' : '读取信息',
-    };
+    final action = assistantToolActionLabel(
+      item.toolName,
+      item.input,
+      isWrite: item.isWrite,
+    );
     final target = item.targetTitle?.trim() ?? '';
     if (target.isEmpty || target == action) return action;
     return '$action · ${_short(target, 48)}';
@@ -811,43 +793,16 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       for (final call in message.toolCalls) {
         final canonical =
             tryResolveToolCall(call.name, call.input)?.legacyName ?? call.name;
-        if (canonical != 'createPlanningFile' &&
-            canonical != 'appendPlanningFile' &&
-            canonical != 'replacePlanningFile') {
-          continue;
-        }
+        if (!libraryDeliveryToolNames.contains(canonical)) continue;
         final op = assistant.operationFor(call.id);
         if (op == null || op.status != AssistantOperationStatus.succeeded) {
           continue;
         }
-        final output = op.output;
-        if (output == null || output.isEmpty) continue;
-        try {
-          final decoded = jsonDecode(output);
-          if (decoded is! Map) continue;
-          final fileId = decoded['fileId'];
-          final name = decoded['name'];
-          if (fileId is! String ||
-              fileId.isEmpty ||
-              name is! String ||
-              name.isEmpty) {
-            continue;
-          }
-          if (!byId.containsKey(fileId)) order.add(fileId);
-          byId[fileId] = {
-            'fileId': fileId,
-            'name': name,
-            'kind': decoded['kind'] as String? ?? 'text',
-            if (decoded['extension'] is String)
-              'extension': decoded['extension'],
-            if (decoded['characters'] is int)
-              'characters': decoded['characters'],
-            if (decoded['lines'] is int) 'lines': decoded['lines'],
-            if (decoded['bytes'] is int) 'bytes': decoded['bytes'],
-          };
-        } catch (_) {
-          // 忽略无法解析的回执输出。
-        }
+        final delivery = parseLibraryDeliveryOutput(op.output);
+        if (delivery == null) continue;
+        final fileId = delivery['fileId'] as String;
+        if (!byId.containsKey(fileId)) order.add(fileId);
+        byId[fileId] = delivery;
       }
     }
     return [for (final id in order) byId[id]!];

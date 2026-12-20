@@ -100,7 +100,7 @@ Stream<ModelStreamEvent> decodeMessagesStream(
       final delta = readObject(event['delta']);
       if (delta['stop_reason'] != null) stopReason = delta['stop_reason'];
       if (event['usage'] != null) {
-        usage.addAll(readObject(event['usage']));
+        _mergeMessagesUsage(usage, readObject(event['usage']));
         yield ModelUsageSnapshot(decodeUsage(profile.protocol, usage));
       }
     } else if (type == 'message_stop') {
@@ -197,7 +197,7 @@ Stream<ModelStreamEvent> decodeChatStream(
     final choice = readObject(choices.single);
     if (choice['index'] != 0) throw const FormatException('只接受第一个模型选择');
     final delta = readObject(choice['delta']);
-    if (reason != null && delta.isNotEmpty) {
+    if (reason != null && _hasEffectiveChatDelta(delta)) {
       throw const FormatException('结束后又收到模型内容');
     }
     final nextText = delta['content'];
@@ -359,11 +359,8 @@ Stream<ModelStreamEvent> decodeResponsesStream(
 ModelException streamError(Object? raw) {
   final error = readObject(raw);
   final kind = error['code'] ?? error['type'];
-  if ([
-    'context_length_exceeded',
-    'context_window_exceeded',
-    'prompt_too_long',
-  ].contains(kind)) {
+  final message = error['message'] is String ? error['message']! as String : '';
+  if (isContextOverflowSignal(kind: kind, message: message)) {
     return const ModelException('context_overflow', '模型报告上下文超出限制');
   }
   final temporary = [
@@ -377,6 +374,64 @@ ModelException streamError(Object? raw) {
     '模型服务返回错误',
     retryable: temporary,
   );
+}
+
+/// 兼容 OpenAI / Anthropic / DeepSeek / 常见网关的上下文溢出错误码与文案识别。
+bool isContextOverflowSignal({Object? kind, String message = ''}) {
+  if ([
+    'context_length_exceeded',
+    'context_window_exceeded',
+    'prompt_too_long',
+    'tokens_exceeded',
+  ].contains(kind)) {
+    return true;
+  }
+  final lower = message.toLowerCase();
+  if (lower.isEmpty) return false;
+  return lower.contains('prompt is too long') ||
+      lower.contains('maximum context length') ||
+      lower.contains('context length exceeded') ||
+      lower.contains('context_length_exceeded') ||
+      lower.contains('exceeds the context window') ||
+      lower.contains('context window exceeded') ||
+      lower.contains('too many tokens') ||
+      lower.contains('input is too long') ||
+      lower.contains('token limit exceeded') ||
+      lower.contains('request too large') && lower.contains('token');
+}
+
+void _mergeMessagesUsage(
+  Map<String, Object?> target,
+  Map<String, Object?> incoming,
+) {
+  for (final entry in incoming.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (value == null) continue;
+    // 部分网关在 message_delta 中用 0 占位输入桶，不能覆盖 message_start 的真实输入用量。
+    if ((key == 'input_tokens' ||
+            key == 'cache_read_input_tokens' ||
+            key == 'cache_creation_input_tokens') &&
+        value is num &&
+        value == 0 &&
+        target[key] is num &&
+        (target[key]! as num) > 0) {
+      continue;
+    }
+    target[key] = value;
+  }
+}
+
+bool _hasEffectiveChatDelta(Map<String, Object?> delta) {
+  for (final entry in delta.entries) {
+    final value = entry.value;
+    if (value == null) continue;
+    if (value is String && value.isEmpty) continue;
+    if (value is List && value.isEmpty) continue;
+    if (value is Map && value.isEmpty) continue;
+    return true;
+  }
+  return false;
 }
 
 int _index(Map<String, Object?> event) {

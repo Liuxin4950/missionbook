@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 
@@ -65,10 +66,19 @@ class _AppHelpLabelState extends State<AppHelpLabel> {
             icon: const Icon(Icons.help_outline_rounded),
             iconSize: AppMetrics.iconSm,
             color: widget.enabled ? colors.textSecondary : colors.onDisabled,
-            padding: const EdgeInsets.all(AppMetrics.spaceXs),
+            padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
             style: IconButton.styleFrom(
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ).copyWith(
+              foregroundBuilder: (context, states, child) =>
+                  AppTheme.compactIconButtonFeedback(
+                    context,
+                    states,
+                    child,
+                    tint: colors.primary,
+                    diameter: 28,
+                  ),
             ),
             onPressed: () => _tooltip.currentState?.ensureTooltipVisible(),
           ),

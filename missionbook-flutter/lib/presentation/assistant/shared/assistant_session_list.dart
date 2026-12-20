@@ -247,7 +247,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
           children: [
             Icon(
               entry.icon,
-              size: 16,
+              size: AppMetrics.iconSm,
               color: entry.selected ? colors.primary : colors.onSurfaceVariant,
             ),
             const SizedBox(width: AppMetrics.spaceSm),

@@ -1,4 +1,5 @@
-import 'dart:convert';
+import 'dart:async';
+import 'dart:convert' show utf8;
 
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/rules/interaction_rules.dart';
 import '../../widgets/app_sheets.dart';
+import '../chat/planning_html_preview_page.dart';
 import '../operations/assistant_operation_card.dart';
 import 'assistant_interaction_card.dart';
 import 'assistant_markdown.dart';
@@ -436,34 +438,16 @@ class AssistantTurnContent extends StatelessWidget {
       for (final call in message.toolCalls) {
         final canonical =
             tryResolveToolCall(call.name, call.input)?.legacyName ?? call.name;
-        if (canonical != 'createPlanningFile' &&
-            canonical != 'appendPlanningFile' &&
-            canonical != 'replacePlanningFile') {
-          continue;
-        }
+        if (!libraryDeliveryToolNames.contains(canonical)) continue;
         final op = controller.operationFor(call.id);
         if (op == null || op.status != AssistantOperationStatus.succeeded) {
           continue;
         }
-        final output = op.output;
-        if (output == null || output.isEmpty) continue;
-        try {
-          final decoded = jsonDecode(output);
-          if (decoded is! Map) continue;
-          final map = decoded.cast<String, Object?>();
-          final fileId = map['fileId'];
-          final name = map['name'];
-          if (fileId is! String ||
-              fileId.isEmpty ||
-              name is! String ||
-              name.isEmpty) {
-            continue;
-          }
-          if (!byId.containsKey(fileId)) order.add(fileId);
-          byId[fileId] = map;
-        } catch (_) {
-          // 忽略无法解析的回执输出。
-        }
+        final delivery = parseLibraryDeliveryOutput(op.output);
+        if (delivery == null) continue;
+        final fileId = delivery['fileId'] as String;
+        if (!byId.containsKey(fileId)) order.add(fileId);
+        byId[fileId] = delivery;
       }
     }
     return [for (final id in order) byId[id]!];
@@ -484,6 +468,8 @@ class _LibraryDeliveryCard extends StatelessWidget {
   final ValueChanged<String>? onExport;
 
   Future<void> _showActions(BuildContext context, String fileId, String name) async {
+    final ext = file['extension'] as String?;
+    final isHtml = isHtmlLibraryFile(ext, name);
     final choice = await showAdaptiveSheet<String>(
       context: context,
       showDragHandle: true,
@@ -492,6 +478,13 @@ class _LibraryDeliveryCard extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (isHtml && controller.library != null)
+              ListTile(
+                key: Key('library-delivery-action-preview-$fileId'),
+                leading: const Icon(Icons.web_outlined),
+                title: const Text('预览网页'),
+                onTap: () => Navigator.of(context).pop('preview'),
+              ),
             if (onExport != null)
               ListTile(
                 key: Key('library-delivery-action-export-$fileId'),
@@ -518,6 +511,18 @@ class _LibraryDeliveryCard extends StatelessWidget {
     );
     if (!context.mounted || choice == null) return;
     switch (choice) {
+      case 'preview':
+        final library = controller.library;
+        if (library != null) {
+          unawaited(
+            openPlanningHtmlPreview(
+              context,
+              library: library,
+              fileId: fileId,
+              title: name,
+            ),
+          );
+        }
       case 'export':
         onExport?.call(fileId);
       case 'open':
@@ -553,12 +558,29 @@ class _LibraryDeliveryCard extends StatelessWidget {
     final chars = file['characters'] as int?;
     final lines = file['lines'] as int?;
     final bytes = file['bytes'] as int?;
+    final isHtml = isHtmlLibraryFile(ext, name);
     final subtitle = [
       planningFileKindLabel(kind, extension: ext),
       if (chars != null) formatPlanningCharCount(chars),
       if (lines != null) '$lines 行',
       if (bytes != null) formatPlanningBytes(bytes),
     ].join(' · ');
+
+    void openPreview() {
+      final library = controller.library;
+      if (library == null) {
+        onOpen?.call(fileId, name);
+        return;
+      }
+      unawaited(
+        openPlanningHtmlPreview(
+          context,
+          library: library,
+          fileId: fileId,
+          title: name,
+        ),
+      );
+    }
 
     return Material(
       key: Key('library-delivery-card-$fileId'),
@@ -569,7 +591,9 @@ class _LibraryDeliveryCard extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-        onTap: onOpen != null ? () => onOpen!(fileId, name) : null,
+        onTap: isHtml && controller.library != null
+            ? openPreview
+            : (onOpen != null ? () => onOpen!(fileId, name) : null),
         onLongPress: () => _showActions(context, fileId, name),
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -585,7 +609,9 @@ class _LibraryDeliveryCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
                 ),
                 child: Icon(
-                  isPlanningCodeFile(kind, ext, name)
+                  isHtml
+                      ? Icons.web_outlined
+                      : isPlanningCodeFile(kind, ext, name)
                       ? Icons.code_outlined
                       : Icons.description_outlined,
                   color: appColors.primary,
@@ -615,6 +641,13 @@ class _LibraryDeliveryCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (isHtml && controller.library != null)
+                IconButton(
+                  key: Key('library-delivery-preview-$fileId'),
+                  tooltip: '预览网页',
+                  icon: const Icon(Icons.visibility_outlined),
+                  onPressed: openPreview,
+                ),
               if (onExport != null)
                 IconButton(
                   key: Key('library-delivery-download-$fileId'),

@@ -237,8 +237,18 @@ class HttpAgentModel implements StreamingAgentModel {
       if (json['error'] is Map<String, Object?>) {
         final structured = streamError(json['error']);
         if (structured.code == 'context_overflow') return structured;
+      } else if ((status == 400 || status == 413) &&
+          isContextOverflowSignal(
+            kind: json['code'] ?? json['type'],
+            message: json['message'] is String ? json['message']! as String : '',
+          )) {
+        return const ModelException('context_overflow', '模型报告上下文超出限制');
       }
     } on FormatException {
+      if ((status == 400 || status == 413) &&
+          isContextOverflowSignal(message: body)) {
+        return const ModelException('context_overflow', '模型报告上下文超出限制');
+      }
       // 网关可能返回 HTML；HTTP 状态仍然有效，不显示原始响应或凭据。
     }
     Duration? retryAfter;
@@ -288,22 +298,27 @@ class HttpAgentModel implements StreamingAgentModel {
 }
 
 bool _usesFileImages(Map<String, Object?> body) {
-  final messages = body['messages'];
-  if (messages is! List<Object?>) return false;
-  for (final message in messages) {
-    if (message is! Map<String, Object?>) continue;
-    if (message['type'] == 'input_image' && message['file_id'] is String) {
-      return true;
-    }
-    if (message['content'] is! List<Object?>) {
-      continue;
-    }
-    for (final block in message['content'] as List<Object?>) {
-      if (block is! Map<String, Object?>) continue;
-      if (block['type'] == 'file') return true;
-      final source = block['source'];
-      if (source is Map<String, Object?> && source['type'] == 'file') {
+  for (final key in const ['messages', 'input']) {
+    final messages = body[key];
+    if (messages is! List<Object?>) continue;
+    for (final message in messages) {
+      if (message is! Map<String, Object?>) continue;
+      if (message['type'] == 'input_image' && message['file_id'] is String) {
         return true;
+      }
+      if (message['content'] is! List<Object?>) {
+        continue;
+      }
+      for (final block in message['content'] as List<Object?>) {
+        if (block is! Map<String, Object?>) continue;
+        if (block['type'] == 'file') return true;
+        if (block['type'] == 'input_image' && block['file_id'] is String) {
+          return true;
+        }
+        final source = block['source'];
+        if (source is Map<String, Object?> && source['type'] == 'file') {
+          return true;
+        }
       }
     }
   }

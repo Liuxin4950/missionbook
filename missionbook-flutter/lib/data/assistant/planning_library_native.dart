@@ -368,22 +368,28 @@ class NativePlanningLibrary implements PlanningLibrary {
     }
     var payload = content;
     final existingLen = await original.length();
+    int? lastByte;
+    if (existingLen > 0) {
+      final raf = await original.open(mode: FileMode.read);
+      try {
+        await raf.setPosition(existingLen - 1);
+        lastByte = await raf.readByte();
+      } finally {
+        await raf.close();
+      }
+    }
+    var insertedLeadingNewline = false;
     if (ensureNewline &&
         existingLen > 0 &&
         payload.isNotEmpty &&
         !payload.startsWith('\n') &&
         !payload.startsWith('\r')) {
-      final raf = await original.open(mode: FileMode.read);
-      try {
-        await raf.setPosition(existingLen - 1);
-        final lastByte = await raf.readByte();
-        if (lastByte == 0x0D) {
-          payload = '\r\n$payload';
-        } else if (lastByte != 0x0A) {
-          payload = '\n$payload';
-        }
-      } finally {
-        await raf.close();
+      if (lastByte == 0x0D) {
+        payload = '\r\n$payload';
+        insertedLeadingNewline = true;
+      } else if (lastByte != 0x0A) {
+        payload = '\n$payload';
+        insertedLeadingNewline = true;
       }
     }
     if (payload.isNotEmpty) {
@@ -397,11 +403,73 @@ class NativePlanningLibrary implements PlanningLibrary {
     }
     final size = await original.length();
     final version = await _digest(original);
-    final scanner = await _scanTextFile(
-      original,
-      isCode: isPlanningCodeFile(kind, ext, name),
-      token: CancellationToken(),
-    );
+    final isCode = isPlanningCodeFile(kind, ext, name);
+    final delta = _TextMetadataScanner(isCode: isCode)
+      ..add(payload)
+      ..finish();
+    final int nextCharacters;
+    final int nextLines;
+    final List<Map<String, Object?>> nextOutline;
+    final bool nextOutlineTruncated;
+    final prevChars = info['characters'];
+    final prevLines = info['lines'];
+    final canIncremental =
+        info['indexVersion'] == _textIndexVersion &&
+        prevChars is int &&
+        prevLines is int &&
+        existingLen > 0;
+    if (canIncremental) {
+      final prevEndedNewline = lastByte == 0x0A || lastByte == 0x0D;
+      final contentForLines = insertedLeadingNewline
+          ? (payload.startsWith('\r\n')
+                ? payload.substring(2)
+                : payload.substring(1))
+          : payload;
+      final lineDeltaScanner = insertedLeadingNewline
+          ? (_TextMetadataScanner(isCode: isCode)
+              ..add(contentForLines)
+              ..finish())
+          : delta;
+      nextCharacters = prevChars + delta.characters;
+      if (payload.isEmpty) {
+        nextLines = prevLines;
+      } else if (prevEndedNewline || insertedLeadingNewline) {
+        nextLines = prevLines + lineDeltaScanner.lines;
+      } else {
+        nextLines = prevLines + (lineDeltaScanner.lines > 0 ? lineDeltaScanner.lines - 1 : 0);
+      }
+      final existingOutline = [
+        for (final entry in (info['outline'] as List? ?? const []))
+          if (entry is Map) Map<String, Object?>.from(entry),
+      ];
+      final lineOffset = prevEndedNewline || insertedLeadingNewline
+          ? prevLines
+          : (prevLines > 0 ? prevLines - 1 : 0);
+      var truncated = info['outlineTruncated'] == true || lineDeltaScanner.outlineTruncated;
+      for (final heading in lineDeltaScanner.outline) {
+        if (existingOutline.length >= _TextMetadataScanner._maxOutlineEntries) {
+          truncated = true;
+          break;
+        }
+        final headingLine = heading['line'] as int?;
+        existingOutline.add({
+          ...heading,
+          if (headingLine != null) 'line': headingLine + lineOffset,
+        });
+      }
+      nextOutline = existingOutline;
+      nextOutlineTruncated = truncated;
+    } else {
+      final scanner = await _scanTextFile(
+        original,
+        isCode: isCode,
+        token: CancellationToken(),
+      );
+      nextCharacters = scanner.characters;
+      nextLines = scanner.lines;
+      nextOutline = scanner.outline;
+      nextOutlineTruncated = scanner.outlineTruncated;
+    }
     final legacy = _index(dir);
     if (await legacy.exists()) await legacy.delete();
     final extracted = _extractedText(dir);
@@ -414,18 +482,15 @@ class NativePlanningLibrary implements PlanningLibrary {
       'extension': ext,
       'writable': true,
       'indexVersion': _textIndexVersion,
-      'characters': scanner.characters,
-      'lines': scanner.lines,
-      'outline': scanner.outline,
+      'characters': nextCharacters,
+      'lines': nextLines,
+      'outline': nextOutline,
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
-      if (scanner.outlineTruncated) 'outlineTruncated': true,
+      if (nextOutlineTruncated) 'outlineTruncated': true,
     }
       ..remove('parts');
-    if (!scanner.outlineTruncated) updated.remove('outlineTruncated');
+    if (!nextOutlineTruncated) updated.remove('outlineTruncated');
     await _saveInfo(dir, updated);
-    final delta = _TextMetadataScanner(isCode: false)
-      ..add(payload)
-      ..finish();
     return {
       'fileId': id,
       'name': name,
@@ -436,8 +501,8 @@ class NativePlanningLibrary implements PlanningLibrary {
       'writable': true,
       'appendedChars': delta.characters,
       'appendedLines': delta.lines,
-      'characters': scanner.characters,
-      'lines': scanner.lines,
+      'characters': nextCharacters,
+      'lines': nextLines,
     };
   });
 
@@ -2988,11 +3053,16 @@ if (\$ocr.Lines.Count -gt 0) {
     final dir = await _directory(id);
     final info = await _info(dir);
     final total = (info['pages'] ?? info['lines'] ?? info['parts']) as int?;
-    if (position < 0 ||
-        total == null ||
-        (total > 0 && position >= total) ||
-        (total == 0 && position != 0)) {
-      throw const FormatException('阅读位置已变化，请重新打开资料');
+    final kind = info['kind'] as String? ?? 'text';
+    if (position < 0) {
+      throw const FormatException('阅读位置不能小于 0');
+    }
+    if (total != null) {
+      if ((total > 0 && position >= total) || (total == 0 && position != 0)) {
+        throw const FormatException('阅读位置已变化，请重新打开资料');
+      }
+    } else if (kind == 'binary' && position != 0) {
+      throw const FormatException('二进制文件仅支持标记在位置 0');
     }
     final refs = [...(info['references'] as List? ?? const [])];
     final reference = {

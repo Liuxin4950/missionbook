@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../assistant/planning_html_preview.dart';
 import 'assistant_attachment_picker.dart';
 import 'backup_file_picker.dart';
 import 'desktop_input.dart';
@@ -20,6 +21,7 @@ class PlatformPorts {
     required this.desktopInput,
     required this.fileSources,
     required this.fileExport,
+    this.htmlPreview = const UnsupportedHtmlPreviewPort(),
   });
 
   final AssistantAttachmentPicker attachments;
@@ -30,6 +32,7 @@ class PlatformPorts {
   final DesktopInputPort desktopInput;
   final PlatformFileSourcePort fileSources;
   final PlatformFileExportPort fileExport;
+  final PlanningHtmlPreviewPort htmlPreview;
 }
 
 class PlatformPortsScope extends InheritedWidget {

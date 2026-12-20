@@ -78,7 +78,10 @@ class LaunchPage extends StatelessWidget {
               key: const Key('launch-continue'),
               onPressed: onContinue,
               label: const Text('进入'),
-              icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+              icon: const Icon(
+                Icons.arrow_forward_rounded,
+                size: AppMetrics.iconSm,
+              ),
               iconAlignment: IconAlignment.end,
             ),
           ),

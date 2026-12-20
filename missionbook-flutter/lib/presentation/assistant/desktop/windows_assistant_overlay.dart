@@ -689,7 +689,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
               children: [
                 Icon(
                   Icons.image_outlined,
-                  size: 14,
+                  size: AppMetrics.iconXs,
                   color: context.appColors.primary,
                 ),
                 const SizedBox(width: 2),
