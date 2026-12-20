@@ -301,6 +301,11 @@ class MainActivity : FlutterActivity() {
         deviceChannel?.setMethodCallHandler { call, result ->
                 try {
                     when (call.method) {
+                        "installUpdate" -> {
+                            val path = requireNotNull(call.argument<String>("path"))
+                            val build = requireNotNull(call.argument<Number>("build"))
+                            result.success(installUpdate(File(path), build.toLong()))
+                        }
                         "capabilities" -> {
                             fileCopyExecutor.execute {
                                 try {
@@ -563,6 +568,24 @@ class MainActivity : FlutterActivity() {
             intent.getStringExtra(TodayWidgetProvider.MISSION_ID)
         }
         intent.action = null
+    }
+
+    private fun installUpdate(file: File, build: Long): Boolean {
+        val directory = File(cacheDir, "missionbook-updates").canonicalFile
+        require(file.canonicalFile.parentFile == directory && file.extension == "apk")
+        val archive = requireNotNull(packageManager.getPackageArchiveInfo(file.path, 0))
+        val version = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
+        require(archive.packageName == packageName && version == build)
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return false
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", file)
+        startActivity(Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        return true
     }
 
     private fun toggleAssistantOverlay(result: MethodChannel.Result) {

@@ -36,7 +36,7 @@
 | 使用统计小组件 | AppWidget 三档 + JobScheduler 刷新 | 无 | 无 |
 | 应用使用感知 | `UsageStatsManager` + 前台服务采集 JSONL | `GetForegroundWindow` 后台线程采集 | 不支持 |
 | 跨应用悬浮助手 | `AssistantOverlayService` 悬浮球 + 快照/语音 | `WindowsAssistantOverlay` 悬浮窗 | 无 |
-| 离线语音 | SenseVoice（sherpa-onnx，支持包内安装/下载） | SenseVoice（sherpa-onnx） | 不支持 |
+| 离线语音 | SenseVoice（sherpa-onnx，支持包内安装/下载） | SenseVoice（sherpa-onnx，完整安装包从 data/speech/sensevoice 校验并复制） | 不支持 |
 | 系统托盘 | 无 | `WindowsSystemTray` | 无 |
 
 ## 文件地图

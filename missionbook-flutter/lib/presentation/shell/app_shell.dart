@@ -8,11 +8,13 @@ import '../../application/assistant/assistant_controller.dart';
 import '../../application/assistant/assistant_media.dart';
 import '../../application/assistant/pending_request_service.dart';
 import '../../application/backup/backup_service.dart';
+import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/goals/goal_service.dart';
 import '../../application/missions/mission_service.dart';
 import '../../application/notifications/app_notification_service.dart';
+import '../../application/settings/appearance_settings.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../application/usage/app_usage_service.dart';
 import '../../core/layout/app_layout.dart';
@@ -27,6 +29,7 @@ import '../assistant/settings/assistant_settings_page.dart';
 import '../goals/list/goals_page.dart';
 import '../me/app_usage_page.dart';
 import '../me/me_page.dart';
+import '../me/release_dialog.dart';
 import '../missions/detail/mission_detail_page.dart';
 import '../missions/execution/mission_execution_page.dart';
 import '../missions/history/mission_history_page.dart';
@@ -49,6 +52,7 @@ class AppShell extends StatefulWidget {
     this.assistantWorkspace,
     this.usage,
     this.releaseChecker,
+    this.cloudAccount,
     this.missionSync,
     this.proactiveOpenRequests = const Stream.empty(),
     this.pendingRequests,
@@ -67,6 +71,7 @@ class AppShell extends StatefulWidget {
   final AssistantRecordHandoff? assistantWorkspace;
   final AppUsageService? usage;
   final ReleaseChecker? releaseChecker;
+  final CloudAccountController? cloudAccount;
   final MissionSyncService? missionSync;
 
   final Stream<String> proactiveOpenRequests;
@@ -102,11 +107,35 @@ class _AppShellState extends State<AppShell> {
   StreamSubscription<String>? _pendingRequestOpenRequests;
   bool _selectingPage = false;
   int _todayWidgetEntry = 0;
+  MotionSettings? _motionSettings;
 
   static const _voiceSettingsRoute = 'voiceSettings';
 
   bool get _openSubpagesInPane =>
       MotionSettingsScope.maybeOf(context)?.settings.openSubpagesInPane ?? true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final settings = MotionSettingsScope.maybeOf(context)?.settings;
+    if (!identical(settings, _motionSettings)) {
+      _motionSettings?.removeListener(_syncPanePreference);
+      _motionSettings = settings;
+      settings?.addListener(_syncPanePreference);
+    }
+    final enabled = settings?.openSubpagesInPane ?? true;
+    if (_detailPane.openSubpagesInPane != enabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncPanePreference();
+      });
+    }
+  }
+
+  void _syncPanePreference() {
+    final settings = _motionSettings;
+    if (!mounted || settings == null) return;
+    _detailPane.setOpenSubpagesInPane(settings.openSubpagesInPane);
+  }
 
   void _message(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -127,6 +156,15 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  Future<void> _checkStartupRelease() async {
+    final manager = widget.releaseChecker;
+    if (manager is! ReleaseManager) return;
+    final update = await manager.startup(widget.device);
+    if (mounted && update != null) {
+      await showReleaseDialog(context, manager, update);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -142,6 +180,7 @@ class _AppShellState extends State<AppShell> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        unawaited(_checkStartupRelease());
         widget.requestDelivery?.setSurfaceReady(true);
         unawaited(_consumeNewAssistantRequest());
         unawaited(_consumePendingAssistantOpen());
@@ -596,6 +635,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _motionSettings?.removeListener(_syncPanePreference);
     widget.requestDelivery?.setSurfaceReady(false);
     _overlayChannel.setMethodCallHandler(null);
     unawaited(_uiActions?.cancel());
@@ -643,6 +683,7 @@ class _AppShellState extends State<AppShell> {
           notifications: widget.notifications,
           usage: widget.usage,
           releaseChecker: widget.releaseChecker,
+          cloudAccount: widget.cloudAccount,
           missionSync: widget.missionSync,
           clock: widget.clock,
           active: _selectedIndex == 3,

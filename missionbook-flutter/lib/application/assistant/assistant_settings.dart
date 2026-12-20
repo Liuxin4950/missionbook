@@ -613,11 +613,8 @@ class AssistantExecutionPolicy {
   );
 
   String get summaryLabel {
-    final stepsText = maxSteps == null ? '不限步数' : '最多 $maxSteps 步';
-    final compactText = autoCompactionEnabled
-        ? '自动压缩 ${(compactionTriggerRatio * 100).round()}%'
-        : '自动压缩已关';
-    return '$stepsText · $maxRunDurationMinutes 分钟 · $compactText';
+    final stepsText = maxSteps == null ? '不限步数' : '$maxSteps 步';
+    return '$stepsText · $maxRunDurationMinutes 分钟';
   }
 
   void validate() {

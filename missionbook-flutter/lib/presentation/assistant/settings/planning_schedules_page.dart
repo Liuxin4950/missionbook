@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/errors/user_error_message.dart';
+import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
 
@@ -167,15 +169,15 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final textTheme = Theme.of(context).textTheme;
     final service = _service;
     final tasks = service?.tasks ?? const <PlanningScheduledTask>[];
     final devClient = widget.development?.client;
+    final enabledCount = tasks.where((task) => task.enabled).length;
 
     return Scaffold(
       appBar: AppTopBar(
         title: '定时任务',
+        maxContentWidth: AppLayout.settingsMaxWidth,
         actions: [
           if (service != null)
             IconButton(
@@ -186,146 +188,116 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
             ),
         ],
       ),
-      body: SafeArea(
+      body: PageContentFrame(
+        maxWidth: AppLayout.settingsMaxWidth,
         child: ListView(
-          padding: const EdgeInsets.all(AppMetrics.spaceLg),
+          padding: AppLayout.pagePadding(context),
           children: [
             AppSettingsGrid(
+              minColumnWidth: 420,
               children: [
                 AppSettingsSection(
                   title: '规划模式定时任务',
+                  help: '按设定时间自动将指令投递到规划会话队列；停机错过多次时仅合并投递一次。',
                   child: service == null
-                      ? Text(
-                          '当前环境未启用规划定时任务服务。',
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: colors.textSecondary,
-                          ),
+                      ? const AppSettingsRow(
+                          icon: Icons.schedule_send_outlined,
+                          title: '规划定时任务未启用',
+                          help: '当前环境未启用规划定时任务服务',
+                          enabled: false,
                         )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                      : AppSettingsCardColumn(
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '按设定时间自动将指令投递到规划会话队列；停机错过多次时仅合并投递一次。',
-                                    style: textTheme.bodySmall?.copyWith(
-                                      color: colors.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: AppMetrics.spaceSm),
-                                FilledButton.tonalIcon(
-                                  onPressed: _openCreateDialog,
-                                  icon: const Icon(
-                                    Icons.add_rounded,
-                                    size: AppMetrics.iconSm,
-                                  ),
-                                  label: const Text('新建'),
-                                ),
-                              ],
+                            AppSettingsRow(
+                              key: const Key('planning-schedule-create-row'),
+                              icon: Icons.add_alarm_outlined,
+                              title: '新建规划定时任务',
+                              help: '按设定时间自动发送指令；也可在对话中直接让规划助手创建',
+                              value: tasks.isEmpty
+                                  ? '暂无任务'
+                                  : '$enabledCount 个启用 / ${tasks.length} 个',
+                              onTap: _openCreateDialog,
                             ),
-                            const SizedBox(height: AppMetrics.spaceMd),
                             if (tasks.isEmpty)
-                              Container(
-                                padding: const EdgeInsets.all(
-                                  AppMetrics.spaceLg,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: colors.surfaceMuted,
-                                  borderRadius: BorderRadius.circular(
-                                    AppMetrics.radiusMd,
-                                  ),
-                                ),
-                                child: Text(
-                                  '还没有规划定时任务。你可以点右上角新建，或在对话中直接让规划助手帮你创建。',
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: colors.textSecondary,
-                                  ),
-                                ),
+                              const AppSettingsRow(
+                                icon: Icons.inbox_outlined,
+                                title: '还没有规划定时任务',
+                                help: '点击上方「新建规划定时任务」，或在对话中直接让规划助手帮你创建',
                               )
                             else
-                              for (var i = 0; i < tasks.length; i++) ...[
-                                if (i > 0)
-                                  const SizedBox(height: AppMetrics.spaceSm),
+                              for (final task in tasks)
                                 _PlanningScheduleCard(
-                                  task: tasks[i],
-                                  busy: _busyTaskId == tasks[i].id,
+                                  task: task,
+                                  busy: _busyTaskId == task.id,
                                   onToggle: (v) =>
-                                      service.setEnabled(tasks[i].id, v),
-                                  onRunNow: () => _runNow(tasks[i]),
-                                  onDelete: () => service.delete(tasks[i].id),
+                                      service.setEnabled(task.id, v),
+                                  onRunNow: () => _runNow(task),
+                                  onDelete: () => service.delete(task.id),
                                 ),
-                              ],
                           ],
                         ),
                 ),
                 AppSettingsSection(
                   title: '开发环境（DSH）定时任务',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  help: '开发环境未连接时仅展示状态；启动开发模式后可同步查看与管理 DSH 托管的定时任务。',
+                  child: AppSettingsCardColumn(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              devClient == null
-                                  ? '开发环境未连接；启动开发模式后可同步查看与管理 DSH 托管的定时任务。'
-                                  : '已连接当前 DSH 实例的定时任务目录。',
-                              style: textTheme.bodySmall?.copyWith(
-                                color: colors.textSecondary,
+                      AppSettingsRow(
+                        icon: Icons.dns_outlined,
+                        title: 'DSH 实例',
+                        help: devClient == null
+                            ? '启动开发模式并连接 DSH 后，可查看与管理其托管的定时任务'
+                            : '已连接当前 DSH 实例的定时任务目录',
+                        value: devClient == null
+                            ? '未连接'
+                            : _loadingDsh
+                            ? '读取中…'
+                            : '已连接 · ${_dshTasks.length} 个任务',
+                        trailing: devClient == null
+                            ? null
+                            : IconButton(
+                                tooltip: '刷新 DSH 定时任务',
+                                onPressed: _loadingDsh ? null : _refreshDsh,
+                                icon: const Icon(
+                                  Icons.refresh,
+                                  size: AppMetrics.iconMd,
+                                ),
                               ),
-                            ),
-                          ),
-                          if (devClient != null)
-                            IconButton(
-                              tooltip: '刷新 DSH 定时任务',
-                              onPressed: _loadingDsh ? null : _refreshDsh,
-                              icon: const Icon(
-                                Icons.refresh,
-                                size: AppMetrics.iconMd,
-                              ),
-                            ),
-                        ],
                       ),
-                      if (_dshError != null) ...[
-                        const SizedBox(height: AppMetrics.spaceSm),
-                        Text(
-                          _dshError!,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.error,
-                          ),
-                        ),
-                      ] else if (_loadingDsh) ...[
-                        const SizedBox(height: AppMetrics.spaceMd),
-                        const LinearProgressIndicator(),
-                      ] else if (devClient != null && _dshTasks.isEmpty) ...[
-                        const SizedBox(height: AppMetrics.spaceMd),
-                        Container(
-                          padding: const EdgeInsets.all(AppMetrics.spaceLg),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(
-                              AppMetrics.radiusMd,
-                            ),
+                      if (_dshError != null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppMetrics.rowHorizontalInset,
+                            vertical: AppMetrics.spaceSm,
                           ),
                           child: Text(
-                            '当前 DSH 实例暂无定时任务。',
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colors.textSecondary,
-                            ),
+                            _dshError!,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: context.appColors.error),
                           ),
-                        ),
-                      ] else
-                        for (final task in _dshTasks) ...[
-                          const SizedBox(height: AppMetrics.spaceSm),
+                        )
+                      else if (_loadingDsh)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: AppMetrics.rowHorizontalInset,
+                            vertical: AppMetrics.spaceMd,
+                          ),
+                          child: LinearProgressIndicator(),
+                        )
+                      else if (devClient != null && _dshTasks.isEmpty)
+                        const AppSettingsRow(
+                          icon: Icons.inbox_outlined,
+                          title: '暂无 DSH 定时任务',
+                          help: '当前 DSH 实例没有托管的定时任务',
+                        )
+                      else
+                        for (final task in _dshTasks)
                           _DshScheduleCard(
                             task: task,
                             busy: _busyTaskId == task.id,
                             onRunNow: () => _runDshTask(task),
                             onDelete: () => _deleteDshTask(task),
                           ),
-                        ],
                     ],
                   ),
                 ),
@@ -373,109 +345,116 @@ class _PlanningScheduleCardState extends State<_PlanningScheduleCard> {
     final textTheme = Theme.of(context).textTheme;
     final task = widget.task;
 
-    return Container(
-      padding: const EdgeInsets.all(AppMetrics.spaceMd),
-      decoration: BoxDecoration(
-        color: colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-        border: Border.all(color: colors.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppSettingsRow(
+          icon: Icons.schedule_send_outlined,
+          title: task.title,
+          help: '${task.scheduleSummary}\n触发指令：${task.prompt}',
+          value: '下次 ${_formatLocal(task.nextRunAt)}',
+          trailing: Switch(
+            value: task.enabled,
+            onChanged: widget.busy ? null : widget.onToggle,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppMetrics.rowHorizontalInset,
+            0,
+            AppMetrics.rowHorizontalInset,
+            AppMetrics.spaceSm,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(task.title, style: textTheme.titleSmall),
-                    const SizedBox(height: AppMetrics.spaceXs),
-                    Text(
-                      '${task.scheduleSummary} · 下次：${_formatLocal(task.nextRunAt)}',
-                      style: textTheme.labelSmall?.copyWith(
-                        color: colors.textSecondary,
-                      ),
+              Text(
+                task.scheduleSummary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.labelSmall?.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: AppMetrics.spaceXs),
+              Wrap(
+                spacing: AppMetrics.spaceSm,
+                runSpacing: AppMetrics.spaceXs,
+                children: [
+                  TextButton.icon(
+                    onPressed: widget.busy ? null : widget.onRunNow,
+                    icon: const Icon(
+                      Icons.play_arrow_outlined,
+                      size: AppMetrics.iconSm,
                     ),
-                  ],
-                ),
-              ),
-              Switch(
-                value: task.enabled,
-                onChanged: widget.busy ? null : widget.onToggle,
-              ),
-            ],
-          ),
-          const SizedBox(height: AppMetrics.spaceXs),
-          Text(
-            task.prompt,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: textTheme.bodySmall?.copyWith(color: colors.textSecondary),
-          ),
-          const SizedBox(height: AppMetrics.spaceSm),
-          Wrap(
-            spacing: AppMetrics.spaceSm,
-            runSpacing: AppMetrics.spaceXs,
-            children: [
-              TextButton.icon(
-                onPressed: widget.busy ? null : widget.onRunNow,
-                icon: const Icon(
-                  Icons.play_arrow_outlined,
-                  size: AppMetrics.iconSm,
-                ),
-                label: const Text('立即运行'),
-              ),
-              if (task.history.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () =>
-                      setState(() => _showHistory = !_showHistory),
-                  icon: Icon(
-                    _showHistory ? Icons.expand_less : Icons.history,
-                    size: AppMetrics.iconSm,
+                    label: const Text('立即运行'),
                   ),
-                  label: Text('历史 (${task.history.length})'),
-                ),
-              TextButton.icon(
-                onPressed: widget.busy ? null : widget.onDelete,
-                icon: Icon(
-                  Icons.delete_outline,
-                  size: AppMetrics.iconSm,
-                  color: colors.error,
-                ),
-                label: Text('删除', style: TextStyle(color: colors.error)),
+                  if (task.history.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () =>
+                          setState(() => _showHistory = !_showHistory),
+                      icon: Icon(
+                        _showHistory ? Icons.expand_less : Icons.history,
+                        size: AppMetrics.iconSm,
+                      ),
+                      label: Text('历史 (${task.history.length})'),
+                    ),
+                  TextButton.icon(
+                    onPressed: widget.busy ? null : widget.onDelete,
+                    icon: Icon(
+                      Icons.delete_outline,
+                      size: AppMetrics.iconSm,
+                      color: colors.error,
+                    ),
+                    label: Text('删除', style: TextStyle(color: colors.error)),
+                  ),
+                ],
               ),
             ],
           ),
-          if (_showHistory && task.history.isNotEmpty) ...[
-            const Divider(height: AppMetrics.spaceMd),
-            for (final item in task.history.reversed.take(5))
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
-                child: Row(
-                  children: [
-                    Icon(
-                      item.succeeded
-                          ? Icons.check_circle_outline
-                          : Icons.error_outline,
-                      size: AppMetrics.iconXs,
-                      color: item.succeeded ? colors.primary : colors.error,
-                    ),
-                    const SizedBox(width: AppMetrics.spaceXs),
-                    Expanded(
-                      child: Text(
-                        '${_formatLocal(item.triggeredAt)} · ${item.summary}',
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colors.textSecondary,
+        ),
+        if (_showHistory && task.history.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppMetrics.rowHorizontalInset,
+              0,
+              AppMetrics.rowHorizontalInset,
+              AppMetrics.spaceSm,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Divider(height: AppMetrics.spaceMd),
+                for (final item in task.history.reversed.take(5))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
+                    child: Row(
+                      children: [
+                        Icon(
+                          item.succeeded
+                              ? Icons.check_circle_outline
+                              : Icons.error_outline,
+                          size: AppMetrics.iconXs,
+                          color: item.succeeded
+                              ? colors.primary
+                              : colors.error,
                         ),
-                      ),
+                        const SizedBox(width: AppMetrics.spaceXs),
+                        Expanded(
+                          child: Text(
+                            '${_formatLocal(item.triggeredAt)} · ${item.summary}',
+                            style: textTheme.labelSmall?.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-          ],
-        ],
-      ),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -496,60 +475,50 @@ class _DshScheduleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
-    final textTheme = Theme.of(context).textTheme;
-    return Container(
-      padding: const EdgeInsets.all(AppMetrics.spaceMd),
-      decoration: BoxDecoration(
-        color: colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-        border: Border.all(color: colors.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text(task.title, style: textTheme.titleSmall)),
-              Text(
-                task.active ? '启用中' : '已结束',
-                style: textTheme.labelSmall?.copyWith(
-                  color: task.active ? colors.primary : colors.textSecondary,
-                ),
-              ),
-            ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppSettingsRow(
+          icon: Icons.event_repeat_outlined,
+          title: task.title,
+          help: task.prompt,
+          value: task.active ? '启用中' : '已结束',
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppMetrics.rowHorizontalInset,
+            0,
+            AppMetrics.rowHorizontalInset,
+            AppMetrics.spaceSm,
           ),
-          const SizedBox(height: AppMetrics.spaceXs),
-          Text(
-            task.prompt,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: textTheme.bodySmall?.copyWith(color: colors.textSecondary),
-          ),
-          const SizedBox(height: AppMetrics.spaceSm),
-          Wrap(
-            spacing: AppMetrics.spaceSm,
-            children: [
-              TextButton.icon(
-                onPressed: busy ? null : onRunNow,
-                icon: const Icon(
-                  Icons.play_arrow_outlined,
-                  size: AppMetrics.iconSm,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: AppMetrics.spaceSm,
+              runSpacing: AppMetrics.spaceXs,
+              children: [
+                TextButton.icon(
+                  onPressed: busy ? null : onRunNow,
+                  icon: const Icon(
+                    Icons.play_arrow_outlined,
+                    size: AppMetrics.iconSm,
+                  ),
+                  label: const Text('立即触发'),
                 ),
-                label: const Text('立即触发'),
-              ),
-              TextButton.icon(
-                onPressed: busy ? null : onDelete,
-                icon: Icon(
-                  Icons.delete_outline,
-                  size: AppMetrics.iconSm,
-                  color: colors.error,
+                TextButton.icon(
+                  onPressed: busy ? null : onDelete,
+                  icon: Icon(
+                    Icons.delete_outline,
+                    size: AppMetrics.iconSm,
+                    color: colors.error,
+                  ),
+                  label: Text('删除', style: TextStyle(color: colors.error)),
                 ),
-                label: Text('删除', style: TextStyle(color: colors.error)),
-              ),
-            ],
+              ],
+            ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

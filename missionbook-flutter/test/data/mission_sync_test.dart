@@ -24,26 +24,29 @@ void main() {
     addTearDown(a.close);
     addTearDown(b.close);
     final id = await a.create('整理会议纪要');
-    expect((await a.sync.sync(token)).uploaded, 1);
-    await b.sync.sync(token);
+    expect((await a.sync.syncWithToken(token)).uploaded, 1);
+    await b.sync.syncWithToken(token);
     final first = (await b.repository.findDetail(id))!;
     expect(first.executionPlan.steps, ['阅读记录']);
     expect(first.mission.location, '会议室');
 
     await a.edit(id, '整理会议纪要初稿', date: '2026-11-30');
     remote.loseNext = true;
-    await expectLater(a.sync.sync(token), throwsA(isA<MissionSyncException>()));
+    await expectLater(
+      a.sync.syncWithToken(token),
+      throwsA(isA<MissionSyncException>()),
+    );
     await a.edit(id, '发出会议纪要', date: '2026-12-01');
-    expect((await a.sync.sync(token)).uploaded, 1);
-    expect((await b.sync.sync(token)).applied, 1);
+    expect((await a.sync.syncWithToken(token)).uploaded, 1);
+    expect((await b.sync.syncWithToken(token)).applied, 1);
     final edited = (await b.repository.findDetail(id))!;
     expect(edited.mission.title, '发出会议纪要');
     expect(edited.schedule.scheduledDate, '2026-12-01');
     expect(edited.schedule.revisionNumber, 2);
 
     await a.repository.cancel(id);
-    await a.sync.sync(token);
-    await b.sync.sync(token);
+    await a.sync.syncWithToken(token);
+    await b.sync.syncWithToken(token);
     expect(
       (await b.repository.findDetail(id))!.mission.cancelledAt,
       _Replica.now,
@@ -53,8 +56,8 @@ void main() {
       ids: [id],
     );
     await a.repository.applyMaintenance(proposal, const Uuid().v4());
-    expect((await a.sync.sync(token)).uploaded, 1);
-    expect((await b.sync.sync(token)).applied, 1);
+    expect((await a.sync.syncWithToken(token)).uploaded, 1);
+    expect((await b.sync.syncWithToken(token)).applied, 1);
     expect(await b.repository.findDetail(id), isNull);
     expect(b.refreshes, 4);
   });
@@ -69,38 +72,63 @@ void main() {
     addTearDown(b.close);
     final id = await a.create('共享任务');
     final fixed = await a.create('本机固定任务', fixed: true);
-    final first = await a.sync.sync(token);
+    final first = await a.sync.syncWithToken(token);
     expect(first.uploaded, 1);
     expect(first.skipped, 1);
-    await b.sync.sync(token);
+    await b.sync.syncWithToken(token);
     expect(await b.repository.findDetail(fixed), isNull);
 
     await a.edit(id, '甲设备修改');
     await b.edit(id, '乙设备修改');
-    await a.sync.sync(token);
-    final result = await b.sync.sync(token);
+    await a.sync.syncWithToken(token);
+    final result = await b.sync.syncWithToken(token);
     expect(result.uploaded, 0);
     expect(result.conflicts, ['乙设备修改']);
     expect((await b.repository.findDetail(id))!.mission.title, '乙设备修改');
+  });
+
+  test('绑定账号不一致时提示重置绑定，重置后可重新绑定其他账号', () async {
+    final remote = _TestRemote(
+      url.isEmpty ? null : MissionBookApi(uri, channel: 'stable'),
+    );
+    final a = _Replica(remote, uri);
+    addTearDown(a.close);
+    await a.create('待同步任务');
+    await a.sync.syncWithToken(token);
+    final replica = a.syncReplica;
+
+    await expectLater(
+      replica.bind('another-account'),
+      throwsA(
+        isA<MissionSyncException>().having(
+          (e) => e.message,
+          'message',
+          contains('重置本机同步绑定'),
+        ),
+      ),
+    );
+
+    await a.sync.resetBinding();
+    await replica.bind('another-account');
+    expect(await replica.localIds(), isNotEmpty);
   });
 }
 
 class _Replica {
   _Replica(MissionSyncRemote remote, Uri server) {
     repository = DriftMissionRepository(database, clock: () => now);
-    sync = MissionSyncService(
-      remote,
-      DriftMissionSyncReplica(
-        repository,
-        server: server,
-        onCommitted: () => refreshes++,
-      ),
+    syncReplica = DriftMissionSyncReplica(
+      repository,
+      server: server,
+      onCommitted: () => refreshes++,
     );
+    sync = MissionSyncService(remote, syncReplica);
   }
 
   static final now = DateTime.utc(2026, 11, 29);
   final database = AppDatabase(executor: NativeDatabase.memory());
   late final DriftMissionRepository repository;
+  late final DriftMissionSyncReplica syncReplica;
   late final MissionSyncService sync;
   int refreshes = 0;
 

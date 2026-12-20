@@ -223,14 +223,24 @@ class AppSegmentedControl<T> extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     this.optionKey,
+    this.pill = false,
+    this.icons,
   });
   final Map<T, String> options;
   final T selected;
   final ValueChanged<T> onSelected;
   final Key Function(T)? optionKey;
+
+  /// 胶囊形态：与助手侧栏「规划 / 开发」切换共用同一套轨道、选中块和字重。
+  final bool pill;
+
+  /// 胶囊形态下的选项图标；宽度不足时自动隐藏，仅保留文字。
+  final Map<T, IconData>? icons;
   @override
   Widget build(BuildContext context) {
+    if (pill) return _buildPill(context);
     final theme = Theme.of(context);
+    const itemRadius = AppMetrics.radiusMd;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainer,
@@ -261,9 +271,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                       key: const Key('segmented-selection-surface'),
                       decoration: BoxDecoration(
                         color: theme.colorScheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(
-                          AppMetrics.radiusMd,
-                        ),
+                        borderRadius: BorderRadius.circular(itemRadius),
                       ),
                       child: const SizedBox.expand(),
                     ),
@@ -296,7 +304,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                               textStyle: theme.textTheme.labelMedium,
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(
-                                  AppMetrics.radiusMd,
+                                  itemRadius,
                                 ),
                               ),
                             ).copyWith(
@@ -314,6 +322,128 @@ class AppSegmentedControl<T> extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildPill(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final appColors = context.appColors;
+    final scaler = MediaQuery.textScalerOf(context);
+    const inset = AppMetrics.spaceXs;
+    const verticalInset = 7.0;
+    final hoveredLabel = Color.alphaBlend(
+      colors.onSurface.withValues(alpha: .4),
+      colors.onSurfaceVariant,
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final icons = this.icons;
+        final showIcons =
+            icons != null && box.maxWidth >= 62 + 2 * scaler.scale(32);
+        final keys = options.keys.toList();
+        Widget option(T value, String label) {
+          final selected = value == this.selected;
+          final icon = icons?[value];
+          return Expanded(
+            child: Semantics(
+              selected: selected,
+              inMutuallyExclusiveGroup: true,
+              child: AppPillButton(
+                key: optionKey?.call(value),
+                onPressed: () => onSelected(value),
+                foreground: selected
+                    ? appColors.primary
+                    : colors.onSurfaceVariant,
+                highlightForeground: selected
+                    ? appColors.primary
+                    : hoveredLabel,
+                textStyle: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+                hitPadding: const EdgeInsets.symmetric(
+                  horizontal: inset,
+                  vertical: verticalInset,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 30),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (showIcons && icon != null) ...[
+                        Icon(icon, size: AppMetrics.iconMd),
+                        const SizedBox(width: AppMetrics.spaceXs),
+                      ],
+                      Flexible(child: Text(label, textAlign: TextAlign.center)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        final selectedIndex = keys.indexOf(selected);
+        return Stack(
+          children: [
+            Positioned.fill(
+              top: inset,
+              bottom: inset,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: appColors.surfaceMuted,
+                  shape: const StadiumBorder(),
+                ),
+              ),
+            ),
+            if (selectedIndex >= 0)
+              Positioned.fill(
+                top: verticalInset,
+                bottom: verticalInset,
+                child: AnimatedAlign(
+                  key: ValueKey(MediaQuery.disableAnimationsOf(context)),
+                  alignment: Alignment(
+                    keys.length <= 1
+                        ? 0
+                        : -1 + 2 * selectedIndex / (keys.length - 1),
+                    0,
+                  ),
+                  duration: AppMotion.resolve(context, AppMotion.quick),
+                  curve: AppMotion.curve,
+                  child: FractionallySizedBox(
+                    widthFactor: 1 / keys.length,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: inset),
+                      child: DecoratedBox(
+                        key: const Key('segmented-selection-surface'),
+                        decoration: ShapeDecoration(
+                          color: appColors.card,
+                          shape: StadiumBorder(
+                            side: BorderSide(color: appColors.hairline),
+                          ),
+                          shadows: [
+                            BoxShadow(
+                              color: appColors.shadow.withValues(alpha: .08),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Row(
+              children: [
+                for (final entry in options.entries)
+                  option(entry.key, entry.value),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 }

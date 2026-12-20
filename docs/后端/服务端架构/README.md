@@ -41,8 +41,8 @@ missionbook-app ──► common, user, site, notification, release, backup, syn
                    （不直接依赖 storage，经 release/sync/site/backup 传递获得）
 
 missionbook-release ──► common, storage, spring-web, spring-context, jackson-databind
-missionbook-sync    ──► common, storage, spring-web, spring-context, spring-jdbc,
-                        HikariCP, jackson-databind
+missionbook-sync    ──► common, user, storage, spring-web, spring-context,
+                        spring-jdbc, jackson-databind
 missionbook-site    ──► common, storage, spring-web, spring-context, spring-jdbc
 missionbook-backup  ──► common, storage, spring-web, spring-context
 missionbook-user    ──► common, spring-web, spring-webmvc, spring-context,
@@ -65,6 +65,8 @@ missionbook-common  ──► （无依赖）
 | [application.yaml](../../../missionbook-app/src/main/resources/application.yaml) | 应用名、数据源、Flyway、Actuator 健康检查 |
 | [MissionBookApplication.java](../../../missionbook-app/src/main/java/chat/liuxin/missionbook/MissionBookApplication.java) | `@SpringBootApplication` 扫描 `chat.liuxin.missionbook` 根包，装配所有已依赖模块 |
 | [V1__init_user_tables.sql](../../../missionbook-app/src/main/resources/db/migration/V1__init_user_tables.sql) | Flyway V1 迁移：`users` / `user_devices` / `refresh_tokens` 建表 |
+| [V2__init_mission_sync_table.sql](../../../missionbook-app/src/main/resources/db/migration/V2__init_mission_sync_table.sql) | Flyway V2 迁移：`mission_sync_v1` 建表 |
+| [V3__bind_tokens_to_session.sql](../../../missionbook-app/src/main/resources/db/migration/V3__bind_tokens_to_session.sql) | Flyway V3 迁移：`refresh_tokens` 增加 `session_id` 与活跃会话部分索引 |
 
 ### 统一错误与追踪
 
@@ -81,8 +83,8 @@ missionbook-common  ──► （无依赖）
 | 文件 | 职责 |
 |---|---|
 | [ReleaseController.java](../../../missionbook-release/src/main/java/chat/liuxin/missionbook/release/ReleaseController.java) | 读取发布清单，按 `platform/arch/channel` 取最大 `buildNumber` 判断更新 |
-| [MissionSyncController.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/MissionSyncController.java) | Bearer token 认证、请求校验、分页/写入端点，自建 Hikari 连接池 |
-| [MissionSyncStore.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/MissionSyncStore.java) | `JdbcTemplate` 实现 `mission_sync_v1` 读写、版本推进与幂等读回 |
+| [MissionSyncController.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/MissionSyncController.java) | `@CurrentUser` 鉴权、`sync_enabled` 与活跃会话守卫、分页/写入端点与统一 `ApiException` 出口 |
+| [MissionSyncStore.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/MissionSyncStore.java) | 复用统一 `DataSource` 的 `JdbcTemplate` 实现 `mission_sync_v1` 读写、版本推进与幂等读回 |
 | [MissionSyncTask.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/MissionSyncTask.java) | 任务快照 record 与字段级校验（长度、日期、时区、时间戳） |
 | [AuthController.java](../../../missionbook-user/src/main/java/chat/liuxin/missionbook/user/controller/AuthController.java) | `/api/v1/auth/{register,login,refresh,logout,logout-all}` 认证与会话端点 |
 | [UserController.java](../../../missionbook-user/src/main/java/chat/liuxin/missionbook/user/controller/UserController.java) | `/api/v1/users/me` 资料查询/更新与 `/me/password` 改密端点 |
@@ -90,7 +92,6 @@ missionbook-common  ──► （无依赖）
 | [AuthService.java](../../../missionbook-user/src/main/java/chat/liuxin/missionbook/user/service/AuthService.java) | 注册、登录、Refresh Token 轮换/重放检测与单端/全端登出编排 |
 | [AccessTokenService.java](../../../missionbook-user/src/main/java/chat/liuxin/missionbook/user/security/AccessTokenService.java) | HS256 JWT 签发与验签，配合 `@CurrentUser` 注入当前用户身份 |
 | [UserRepository.java](../../../missionbook-user/src/main/java/chat/liuxin/missionbook/user/repository/UserRepository.java) | `JdbcClient` 读写 `users` 表（配套 `UserDeviceRepository` / `RefreshTokenRepository`） |
-| [mission-sync-v1.sql](../../../missionbook-sync/src/main/resources/db/mission-sync-v1.sql) | `mission_sync_v1` 建表语句 |
 
 ### 测试
 
@@ -101,6 +102,7 @@ missionbook-common  ──► （无依赖）
 | [AccessTokenServiceTests.java](../../../missionbook-app/src/test/java/chat/liuxin/missionbook/AccessTokenServiceTests.java) | HS256 Access Token 签发、过期、篡改与 `alg=none` 防护单测 |
 | [AuthRegisterApiTests.java](../../../missionbook-app/src/test/java/chat/liuxin/missionbook/AuthRegisterApiTests.java) | 认证接口切片测试（注册归一化、BCrypt、参数校验、409 冲突、72 字节上限、未登录 401） |
 | [UserAuthFlowIntegrationTests.java](../../../missionbook-app/src/test/java/chat/liuxin/missionbook/UserAuthFlowIntegrationTests.java) | 真实 PostgreSQL 全链路集成测试（注册/登录/多设备同步红线/轮换重放/改密踢端/禁用拦截/跨用户隔离） |
+| [MissionSyncIntegrationTests.java](../../../missionbook-app/src/test/java/chat/liuxin/missionbook/MissionSyncIntegrationTests.java) | 真实 PostgreSQL 同步集成测试（未登录 401、未授权/踢出设备/停用账号 403 细分、上传/拉取/幂等/409/墓碑/413/分页/跨用户隔离） |
 
 ## 统一错误约定
 
@@ -112,11 +114,16 @@ missionbook-common  ──► （无依赖）
 | `VALIDATION_FAILED` | 400 | 请求参数校验失败 | Bean Validation 字段校验失败 |
 | `UNAUTHENTICATED` | 401 | 请先登录 | 业务代码抛 `ApiException` |
 | `FORBIDDEN` | 403 | 无权执行此操作 | 业务代码抛 `ApiException` |
+| `ACCOUNT_DISABLED` | 403 | 当前账号已被停用 | 账号非 ACTIVE（同步守卫、改密） |
+| `SYNC_NOT_AUTHORIZED` | 403 | 当前设备尚未开启云端同步授权 | 设备未登记或 `sync_enabled=false`；会话失效（踢出/登出/改密/重登）由 `@CurrentUser` 返回 401 `UNAUTHENTICATED` |
+| `INVALID_CURRENT_PASSWORD` | 403 | 当前密码不正确 | 改密时当前密码校验失败 |
 | `NOT_FOUND` | 404 | 请求的资源不存在 | 无对应 Controller 或静态资源 |
 | `METHOD_NOT_ALLOWED` | 405 | 不支持该请求方法 | 请求方法不在映射内 |
-| `CONFLICT` | 409 | 请求与当前资源状态冲突 | 业务代码抛 `ApiException` |
+| `CONFLICT` | 409 | 请求与当前资源状态冲突 | 业务代码抛 `ApiException`（邮箱重复、同步版本冲突） |
+| `PAYLOAD_TOO_LARGE` | 413 | 请求体过大 | 同步快照请求体超过 2 MiB |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | 不支持的媒体类型 | `Content-Type` 不被接口接受 |
 | `INTERNAL_ERROR` | 500 | 服务器内部错误 | 未预期异常（堆栈只进日志） |
+| `SERVICE_UNAVAILABLE` | 503 | 服务暂不可用，请稍后重试 | 同步存储临时不可用 |
 
 ### 响应结构
 
@@ -145,8 +152,7 @@ missionbook-common  ──► （无依赖）
 | 配置 | 值 | 说明 |
 |---|---|---|
 | `spring.application.name` | `missionbook` | 应用名 |
-| `spring.config.import` | `optional:file:.missionbook.local.yaml`、`optional:file:../.missionbook.local.yaml` | 本机可选开发覆盖配置（已被 `.gitignore` 忽略、不打进 Jar） |
-| `spring.datasource.url/username/password` | `${MISSIONBOOK_DB_URL}` / `${MISSIONBOOK_DB_USERNAME}` / `${MISSIONBOOK_DB_PASSWORD}` | 生产由环境变量注入，本机可由 `.missionbook.local.yaml` 覆盖 |
+| `spring.datasource.url/username/password` | `${MISSIONBOOK_DB_URL}` / `${MISSIONBOOK_DB_USERNAME}` / `${MISSIONBOOK_DB_PASSWORD}` | 由环境变量注入（生产经 `backend.env`，本机经 shell / IDE 运行配置），应用不导入本地配置文件 |
 | `spring.flyway.enabled` | `true` | 启动迁移 |
 | `spring.flyway.locations` | `classpath:db/migration` | 迁移脚本目录 |
 | `missionbook.auth.token-secret` | `${MISSIONBOOK_AUTH_SECRET:}` | Access Token HS256 签名密钥（≥32 字节；未配时生成临时随机密钥并告警） |
@@ -154,14 +160,13 @@ missionbook-common  ──► （无依赖）
 | `management.endpoints.web.exposure.include` | `health` | 仅暴露健康检查 |
 | `management.endpoint.health.show-details` | `never` | 不对外展示组件详情 |
 
-代码里另外读取两类未写入 `application.yaml` 的配置，缺省即「功能关闭」：
+代码里另外读取未写入 `application.yaml` 的配置，缺省即「功能关闭」：
 
 | 配置 | 读取方 | 缺省行为 |
 |---|---|---|
 | `missionbook.release.manifest` | `ReleaseController` | 空 → 清单视作空数组，一律返回 `updateAvailable=false` |
-| `missionbook.sync.accounts-file` / `missionbook.sync.jdbc-url` / `missionbook.sync.username` / `missionbook.sync.password` | `MissionSyncController` | 前两者都空 → store 为 null，所有同步请求 503 `mission_sync_disabled` |
 
-Flyway 目录 `classpath:db/migration` 当前包含 [V1__init_user_tables.sql](../../../missionbook-app/src/main/resources/db/migration/V1__init_user_tables.sql)，应用启动时会自动初始化 `users`、`user_devices`、`refresh_tokens` 三张表；而 `mission-sync-v1.sql` 仍独立存放于 `missionbook-sync`，需按 [任务同步.md](任务同步.md) 手工初始化。
+Flyway 目录 `classpath:db/migration` 当前包含 [V1__init_user_tables.sql](../../../missionbook-app/src/main/resources/db/migration/V1__init_user_tables.sql)、[V2__init_mission_sync_table.sql](../../../missionbook-app/src/main/resources/db/migration/V2__init_mission_sync_table.sql) 与 [V3__bind_tokens_to_session.sql](../../../missionbook-app/src/main/resources/db/migration/V3__bind_tokens_to_session.sql)，应用启动时会自动维护全部已实现模块的数据库表结构。
 
 ## 构建与测试
 
@@ -186,14 +191,15 @@ HTTP 请求
         │       读取 JSON → 逐条 valid() + 唯一性校验 → 过滤 platform/arch/channel
         │       → max(buildNumber) → UpdateCheck(updateAvailable, release)
         └── MissionSyncController  /api/v1/sync/missions
-            ├── authenticate(Bearer token) → token SHA-256 → accounts file → accountId
+            ├── @CurrentUser（校验 Bearer 与活跃会话，失效返 401 UNAUTHENTICATED）
+            │   → UserDeviceService.requireSyncAuthorizedAccountId（校验 ACTIVE + sync_enabled=true）
             ├── GET  ?after=<cursor> → MissionSyncStore.list → Page(missions, nextAfter)
             └── PUT  /{id} {baseRevision, task}
                 → Write 校验 → MissionSyncStore.write → mission_sync_v1
-                → Snapshot(revision) | null(→409)
+                → Snapshot(revision) | null(→409 CONFLICT)
 
 异常出口
 └── ApiExceptionHandler → ApiErrorResponse(code, message, traceId, fieldErrors)
 ```
 
-release 与 sync 的失败路径抛 `ResponseStatusException`（`invalid_release_target`、`mission_version_conflict` 等），不经过 `ApiExceptionHandler`，因此不产出 `ApiErrorResponse` 结构；两者的成功响应都带 `Cache-Control: no-store`。
+`user` 与 `sync` 模块的所有失败路径均统一经 `ApiException` → `ApiExceptionHandler` 输出 `ApiErrorResponse`；`release` 的失败路径仍抛 `ResponseStatusException`。三类模块的成功响应均带 `Cache-Control: no-store`。

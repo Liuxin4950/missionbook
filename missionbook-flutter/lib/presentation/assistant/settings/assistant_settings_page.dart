@@ -42,7 +42,6 @@ import '../../widgets/app_expansion.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
-import '../../widgets/app_inputs.dart';
 import '../../widgets/detail_pane.dart';
 
 /// 助手设置页的初始定位分区；用于外壳一次性定位到语音设置，无需轮询扫描。
@@ -1051,16 +1050,20 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     final selected = custom
         ? _customAvatarBase64 != null
         : _customAvatarBase64 == null && _avatar == avatar;
-    return TextButton(
+    return AppInteractiveSurface(
       key: Key('assistant-avatar-${avatar?.name ?? 'custom'}'),
-      style: TextButton.styleFrom(
-        padding: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-          side: BorderSide(color: context.appColors.hairline),
+      selected: selected,
+      enabled: enabled,
+      padding: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        side: BorderSide(
+          color: selected
+              ? context.appColors.primary
+              : context.appColors.hairline,
         ),
       ),
-      onPressed: !enabled
+      onTap: !enabled
           ? null
           : custom
           ? _pickCustomAvatar
@@ -1068,46 +1071,61 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
               _avatar = avatar;
               _customAvatarBase64 = null;
             }),
-      child: AppSelectionOption(
-        selected: selected,
-        enabled: enabled,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppMetrics.spaceSm,
-            vertical: AppMetrics.spaceMd,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceSm,
+              vertical: AppMetrics.spaceMd,
+            ),
+            child: SizedBox(
+              width: double.infinity,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (custom && _pickingAvatar)
+                    const SizedBox.square(
+                      dimension: 40,
+                      child: Padding(
+                        padding: EdgeInsets.all(AppMetrics.spaceSm),
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  else if (custom && !selected)
+                    const Icon(
+                      Icons.add_photo_alternate_outlined,
+                      size: AppMetrics.iconXl,
+                    )
+                  else
+                    AssistantPersonaAvatar(
+                      avatar: avatar ?? AssistantAvatar.spark,
+                      customAvatarBase64: custom ? _customAvatarBase64 : null,
+                      size: 40,
+                      color: custom
+                          ? null
+                          : enabled
+                          ? context.appColors.primary
+                          : context.appColors.onDisabled,
+                    ),
+                  const SizedBox(height: AppMetrics.spaceSm),
+                  Text(label, textAlign: TextAlign.center),
+                ],
+              ),
+            ),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (custom && _pickingAvatar)
-                const SizedBox.square(
-                  dimension: 40,
-                  child: Padding(
-                    padding: EdgeInsets.all(AppMetrics.spaceSm),
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                )
-              else if (custom && !selected)
-                const Icon(
-                  Icons.add_photo_alternate_outlined,
-                  size: AppMetrics.iconXl,
-                )
-              else
-                AssistantPersonaAvatar(
-                  avatar: avatar ?? AssistantAvatar.spark,
-                  customAvatarBase64: custom ? _customAvatarBase64 : null,
-                  size: 40,
-                  color: custom
-                      ? null
-                      : enabled
-                      ? context.appColors.primary
-                      : context.appColors.onDisabled,
-                ),
-              const SizedBox(height: AppMetrics.spaceSm),
-              Text(label, textAlign: TextAlign.center),
-            ],
-          ),
-        ),
+          // 选中标记覆盖在卡片右上角，不占用内容宽度，避免卡片文字与头像偏移。
+          if (selected)
+            Positioned(
+              top: AppMetrics.spaceXs,
+              right: AppMetrics.spaceXs,
+              child: Icon(
+                Icons.check_rounded,
+                size: AppMetrics.iconSm,
+                color: context.appColors.primary,
+              ),
+            ),
+        ],
       ),
     );
   }

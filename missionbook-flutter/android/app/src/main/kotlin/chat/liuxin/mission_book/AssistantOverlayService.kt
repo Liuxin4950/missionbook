@@ -493,9 +493,8 @@ class AssistantOverlayService : Service() {
             setColor(AssistantNativeTheme.primary)
             cornerRadius = dp(2).toFloat()
         }.let { InsetDrawable(it, dp(gripX), dp(11), dp(44 - gripX), dp(11)) } else null
-        // 把手的 InsetDrawable 不能改变 View 的实际触控范围；切回头像时清除残留内边距。
-        val padding = if (docked) 0 else dp(3)
-        label.setPadding(padding, padding, padding, padding)
+        // 头像铺满整个圆形热区，不再留出白色描边内圈；阴影与描边仍由外层圆形背景提供。
+        label.setPadding(0, 0, 0, 0)
         label.clipToOutline = !docked
         label.elevation = if (docked) 0f else dp(4).toFloat()
         label.contentDescription = if (docked) "助手已收起，向屏幕内滑动或轻点展开" else "AI 助手，轻点打开，拖到边缘收起"

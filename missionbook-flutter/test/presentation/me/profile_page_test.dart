@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,22 +22,11 @@ import '../../data/repositories/mission_cancellation_test.dart'
     show seedMission;
 
 class _Device extends TestAppDevice {
-  bool fail = false;
   bool failRead = false;
   @override
   Future<LocalProfile> readProfile() async {
     if (failRead) throw StateError('读取失败');
     return super.readProfile();
-  }
-
-  int saves = 0;
-  Completer<void>? pending;
-  @override
-  Future<void> saveProfile(LocalProfile value) async {
-    saves++;
-    if (fail) throw StateError('保存失败');
-    await pending?.future;
-    await super.saveProfile(value);
   }
 }
 
@@ -118,34 +105,20 @@ void main() {
     expect(find.byType(AppUsagePage), findsOneWidget);
   });
 
-  testWidgets('用户卡右上角可进入设置；资料保存后重开仍可读取', (tester) async {
+  testWidgets('用户卡右上角可进入设置；纯本机模式不显示资料编辑', (tester) async {
     await open(tester);
     expect(find.text('本机使用者'), findsOneWidget);
     expect(find.text('提醒与权限'), findsNothing);
     final card = tester.getRect(find.byKey(const Key('profile-card')));
     final settings = tester.getRect(find.byKey(const Key('me-settings')));
-    final edit = tester.getRect(find.byKey(const Key('profile-edit')));
     expect(settings.top, closeTo(card.top + AppMetrics.spaceXl, 0.1));
     expect(settings.right, closeTo(card.right - AppMetrics.spaceXl, 0.1));
-    expect(settings.left, greaterThanOrEqualTo(edit.right));
+    expect(find.byKey(const Key('profile-edit')), findsNothing);
     await tap(tester, 'me-settings');
     expect(find.text('提醒与权限'), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(find.text('本机使用者'), findsOneWidget);
-    await tap(tester, 'profile-edit');
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('profile-name-input')),
-        matching: find.byType(TextFormField),
-      ),
-      '小林',
-    );
-    await tap(tester, 'profile-save');
-    expect(find.text('小林'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    await open(tester);
-    expect(find.text('小林'), findsOneWidget);
   });
 
   testWidgets('Android 提醒与权限设置提供完整系统权限入口', (tester) async {
@@ -161,62 +134,6 @@ void main() {
     expect(find.text('系统权限'), findsOneWidget);
     expect(find.text('悬浮助手'), findsOneWidget);
     expect(find.text('应用感知'), findsOneWidget);
-  });
-
-  testWidgets('保存失败保留资料草稿，保存期间阻止重复提交及返回', (tester) async {
-    await open(tester, scale: 2);
-    await tap(tester, 'profile-edit');
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('profile-name-input')),
-        matching: find.byType(TextFormField),
-      ),
-      '修改后的称呼',
-    );
-    device.fail = true;
-    await tap(tester, 'profile-save');
-    expect(find.text('资料保存失败，输入已保留，请重试'), findsOneWidget);
-    expect(device.profile.name, '本机使用者');
-    device.fail = false;
-    device.pending = Completer<void>();
-    await tap(tester, 'profile-save');
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('编辑本机资料'), findsOneWidget);
-    expect(
-      tester
-          .widget<FilledButton>(find.byKey(const Key('profile-save')))
-          .onPressed,
-      isNull,
-    );
-    expect(device.saves, 2);
-    device.pending!.complete();
-    await tester.pumpAndSettle();
-    expect(device.profile.name, '修改后的称呼');
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('系统返回保护资料草稿，放弃不保存', (tester) async {
-    await open(tester);
-    await tap(tester, 'profile-edit');
-    await tester.enterText(
-      find.descendant(
-        of: find.byKey(const Key('profile-name-input')),
-        matching: find.byType(TextFormField),
-      ),
-      '未保存',
-    );
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('继续编辑'));
-    await tester.pumpAndSettle();
-    expect(find.text('未保存'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('放弃修改'));
-    await tester.pumpAndSettle();
-    expect(find.text('编辑本机资料'), findsNothing);
-    expect(device.saves, 0);
   });
 
   testWidgets('概览读取真实目标及END专注，未结束任务不混入累计专注；变更后刷新', (tester) async {
@@ -367,30 +284,19 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
-  testWidgets('资料读取失败不冒充默认资料，重试成功后可编辑', (tester) async {
+  testWidgets('资料读取失败不冒充默认资料，重试成功后恢复显示', (tester) async {
     device.failRead = true;
     await open(tester);
     expect(find.text('本机资料暂时无法读取，请重试'), findsOneWidget);
-    expect(
-      tester
-          .widget<IconButton>(find.byKey(const Key('profile-edit')))
-          .onPressed,
-      isNull,
-    );
+    expect(find.byKey(const Key('profile-edit')), findsNothing);
     device.failRead = false;
     await tester.tap(find.text('重新读取资料'));
     await tester.pumpAndSettle();
     expect(find.text('本机使用者'), findsOneWidget);
-    expect(
-      tester
-          .widget<IconButton>(find.byKey(const Key('profile-edit')))
-          .onPressed,
-      isNotNull,
-    );
+    expect(find.byKey(const Key('profile-edit')), findsNothing);
   });
   testWidgets('设置入口可通过键盘焦点与回车打开', (tester) async {
     await open(tester);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);

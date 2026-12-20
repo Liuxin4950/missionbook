@@ -4,24 +4,59 @@ import '../../domain/entities/mission_entities.dart';
 /// 同步协议 v1 只描述可独立导入的自选任务计划。
 class MissionSyncTask {
   MissionSyncTask.fromJson(Map<String, dynamic> json)
-    : title = json['title'] as String,
-      description = json['description'] as String?,
-      location = json['location'] as String?,
-      why = json['why'] as String?,
+    : title = _text(json, 'title'),
+      description = _textOrNull(json, 'description'),
+      location = _textOrNull(json, 'location'),
+      why = _textOrNull(json, 'why'),
       verificationPolicy = VerificationPolicy.fromCode(
         json['verificationPolicy'],
       ),
-      scheduledDate = json['scheduledDate'] as String,
-      timeZone = json['timeZone'] as String,
-      plannedDurationMinutes = json['plannedDurationMinutes'] as int,
-      objective = json['objective'] as String,
-      steps = List<String>.unmodifiable(json['steps'] as List),
-      verificationCriteria = json['verificationCriteria'] as String?,
-      notes = json['notes'] as String?,
-      createdAt = json['createdAt'] as int,
-      cancelledAt = json['cancelledAt'] as int? {
+      scheduledDate = _text(json, 'scheduledDate'),
+      timeZone = _text(json, 'timeZone'),
+      plannedDurationMinutes = _integer(json, 'plannedDurationMinutes'),
+      objective = _text(json, 'objective'),
+      steps = _textList(json, 'steps'),
+      verificationCriteria = _textOrNull(json, 'verificationCriteria'),
+      notes = _textOrNull(json, 'notes'),
+      createdAt = _integer(json, 'createdAt'),
+      cancelledAt = _integerOrNull(json, 'cancelledAt') {
     if (!fitsProtocol) throw const FormatException('同步任务数据超出协议范围');
   }
+
+  static String _text(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value is! String) throw _fieldTypeError(key);
+    return value;
+  }
+
+  static String? _textOrNull(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value is! String?) throw _fieldTypeError(key);
+    return value;
+  }
+
+  static int _integer(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value is! int) throw _fieldTypeError(key);
+    return value;
+  }
+
+  static int? _integerOrNull(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value is! int?) throw _fieldTypeError(key);
+    return value;
+  }
+
+  static List<String> _textList(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value is! List || value.any((step) => step is! String)) {
+      throw _fieldTypeError(key);
+    }
+    return List<String>.unmodifiable(value.cast<String>());
+  }
+
+  static FormatException _fieldTypeError(String key) =>
+      FormatException('同步任务字段类型无效：$key');
 
   MissionSyncTask._fromDetail(MissionDetail detail)
     : title = detail.mission.title,

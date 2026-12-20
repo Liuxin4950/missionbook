@@ -54,6 +54,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('今天'), findsOneWidget);
+    // 正常采集状态不展示横幅；暂停与清除收进顶栏动作。
+    expect(find.text('正在采集本机使用记录'), findsNothing);
+    expect(find.byTooltip('暂停采集'), findsOneWidget);
+    expect(find.byTooltip('清除使用记录'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('usage-total'))).data,
       '1 小时 0 分钟',

@@ -8,6 +8,7 @@ import java.util.UUID;
 public record AuthenticatedUser(
         UUID userId,
         String deviceId,
-        String role
+        String role,
+        UUID sessionId
 ) {
 }

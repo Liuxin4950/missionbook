@@ -92,10 +92,15 @@ import 'data/repositories/drift_goal_repository.dart';
 import 'data/goal_import/goal_file_picker.dart' as goal_file_platform;
 import 'application/backup/backup_service.dart';
 import 'application/backup/backup_models.dart' hide AssistantScope;
+import 'application/cloud/cloud_account_controller.dart';
 import 'application/cloud/mission_sync_service.dart';
 import 'data/backup/development_backup.dart';
 import 'data/cloud/drift_mission_sync_replica.dart';
+import 'application/cloud/release_check.dart';
 import 'data/cloud/missionbook_api.dart';
+import 'data/cloud/release_store_stub.dart'
+    if (dart.library.io) 'data/cloud/release_store_native.dart';
+import 'data/cloud/secure_cloud_session_store.dart';
 import 'data/backup/database_backup_service.dart';
 import 'data/backup/database_backup_restorer.dart';
 import 'data/backup/local_resources.dart';
@@ -217,6 +222,7 @@ class _AppHostState extends State<App> {
     if (!kIsWeb &&
         defaultTargetPlatform == TargetPlatform.windows &&
         services != null &&
+        services._releases?.installing != true &&
         services._assistant.executionPolicy.minimizeToTrayWhenActive &&
         services._assistant.hasActiveBackgroundWork) {
       final hidden = await DeviceWindowBridge.hideToTray();
@@ -1328,7 +1334,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                     device: _device,
                     notifications: _notifications,
                     usage: widget.services._usage,
-                    releaseChecker: widget.services._cloudApi,
+                    releaseChecker: widget.services._releases,
+                    cloudAccount: widget.services._cloudAccount,
                     missionSync: widget.services._missionSync,
                     proactiveOpenRequests:
                         widget.services.proactiveOpenRequests,

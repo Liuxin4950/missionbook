@@ -44,7 +44,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pane = DetailPaneScope.maybeOf(context);
-    final restorePane = pane?.isPaneFullScreen == true;
+    final restorePane = pane?.canRestorePaneSplit == true;
     final handleBack =
         onBack ??
         () {

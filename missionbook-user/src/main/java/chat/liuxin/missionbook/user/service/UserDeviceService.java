@@ -56,6 +56,8 @@ public class UserDeviceService {
             AuthenticatedUser currentUser,
             String rawDeviceId,
             UpdateDeviceSyncRequest request) {
+        UserDomainSupport.lockUser(userRepository, currentUser.userId());
+        UserDomainSupport.requireActiveSession(refreshTokenRepository, currentUser, clock.instant());
         UserAccount user = UserDomainSupport.requireActiveUser(userRepository, currentUser.userId());
         String deviceId = UserDomainSupport.normalizeDeviceId(rawDeviceId);
         Instant now = clock.instant();
@@ -75,10 +77,29 @@ public class UserDeviceService {
     }
 
     /**
+     * 供同步模块调用的强校验守卫：确认用户仍处于 ACTIVE 状态、当前设备已登记并显式开启
+     * {@code sync_enabled=true}。请求会话仍然活跃由 {@code @CurrentUser} 统一校验。
+     * 通过后返回规范的账号标识（用户 UUID 字符串）。
+     */
+    public String requireSyncAuthorizedAccountId(AuthenticatedUser currentUser) {
+        UserAccount user = UserDomainSupport.requireActiveUser(
+                userRepository, currentUser.userId(), ApiErrorCode.ACCOUNT_DISABLED);
+        UserDevice device = userDeviceRepository
+                .findByUserIdAndDeviceId(user.id(), currentUser.deviceId())
+                .orElseThrow(() -> new ApiException(ApiErrorCode.SYNC_NOT_AUTHORIZED));
+        if (!device.syncEnabled()) {
+            throw new ApiException(ApiErrorCode.SYNC_NOT_AUTHORIZED);
+        }
+        return user.id().toString();
+    }
+
+    /**
      * 吊销指定设备上的所有活跃刷新令牌（支持远程踢出丢失或不再使用的设备）。
      */
     @Transactional
     public void revokeDeviceSessions(AuthenticatedUser currentUser, String rawDeviceId) {
+        UserDomainSupport.lockUser(userRepository, currentUser.userId());
+        UserDomainSupport.requireActiveSession(refreshTokenRepository, currentUser, clock.instant());
         UserAccount user = UserDomainSupport.requireActiveUser(userRepository, currentUser.userId());
         String deviceId = UserDomainSupport.normalizeDeviceId(rawDeviceId);
 

@@ -15,6 +15,7 @@ import '../widgets/usage_chart.dart';
 import '../widgets/app_sheets.dart';
 import '../widgets/app_common_widgets.dart';
 import '../widgets/app_chrome.dart';
+import '../widgets/app_help_label.dart';
 import '../widgets/app_inputs.dart';
 import '../widgets/app_top_bar.dart';
 
@@ -46,6 +47,7 @@ class _AppUsagePageState extends State<AppUsagePage>
   String? _error;
   bool _loading = true;
   int _generation = 0;
+  bool _showAllApps = false;
   ProactivePreferencesStore? _preferences;
   StreamSubscription<void>? _preferenceChanges;
 
@@ -201,11 +203,42 @@ class _AppUsagePageState extends State<AppUsagePage>
     if (_selected != null) unawaited(_loadSessions());
   }
 
+  bool get _healthy {
+    final status = _status;
+    return widget.service.supported &&
+        status != null &&
+        status['enabled'] == true &&
+        status['granted'] == true &&
+        status['paused'] != true &&
+        status['running'] == true &&
+        status['error'] == null;
+  }
+
+  List<Widget> _topActions() {
+    if (!widget.service.supported) return const [];
+    final status = _status;
+    return [
+      if (_healthy)
+        IconButton(
+          key: const Key('usage-pause-button'),
+          tooltip: '暂停采集',
+          onPressed: () => _apply(paused: true),
+          icon: const Icon(Icons.pause_circle_outline),
+        ),
+      IconButton(
+        tooltip: '清除使用记录',
+        onPressed: status == null ? null : _clear,
+        icon: const Icon(Icons.delete_outline),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: const AppTopBar(
+    appBar: AppTopBar(
       title: '应用使用',
       maxContentWidth: AppLayout.settingsMaxWidth,
+      actions: _topActions(),
     ),
     body: SafeArea(
       top: false,
@@ -222,8 +255,10 @@ class _AppUsagePageState extends State<AppUsagePage>
             child: ListView(
               padding: AppLayout.pagePadding(context),
               children: [
-                _statusCard(context),
-                const SizedBox(height: AppMetrics.spaceLg),
+                if (!_healthy && _status != null) ...[
+                  _statusCard(context),
+                  const SizedBox(height: AppMetrics.spaceLg),
+                ],
                 AppSegmentedControl<String>(
                   options: const {'day': '日', 'week': '周', 'month': '月'},
                   selected: _range,
@@ -283,7 +318,7 @@ class _AppUsagePageState extends State<AppUsagePage>
                       return Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(child: _chartCard(context)),
+                          Expanded(child: _chartCard(context, wide: true)),
                           const SizedBox(width: AppMetrics.spaceLg),
                           Expanded(child: _appsCard(context)),
                         ],
@@ -388,11 +423,6 @@ class _AppUsagePageState extends State<AppUsagePage>
                 onPressed: () => _apply(paused: true),
                 child: const Text('暂停'),
               ),
-            IconButton(
-              tooltip: '清除使用记录',
-              onPressed: _clear,
-              icon: const Icon(Icons.delete_outline),
-            ),
           ],
         ],
       ),
@@ -418,30 +448,45 @@ class _AppUsagePageState extends State<AppUsagePage>
         : diff == 0
         ? '应用前台与$label持平'
         : '应用前台较$label${diff > 0 ? '多' : '少'} ${usageDuration(diff.abs())}';
+    final comparisonIcon = !hasPrevious || diff == 0
+        ? Icons.remove
+        : diff > 0
+        ? Icons.trending_up_rounded
+        : Icons.trending_down_rounded;
     final coverage = trend?.coverage ?? const <String, int>{};
     final coveredDays = (coverage['jsonl_days'] as num?)?.toInt() ?? 0;
     final rangeDays = (coverage['days'] as num?)?.toInt() ?? 0;
     final gapNote = _range != 'day' && rangeDays > 0 && coveredDays < rangeDays;
     return AppSectionCard(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(switch (_range) {
-            'week' => '近 7 天',
-            'month' => '近 30 天',
-            _ => '今天',
-          }, style: theme.textTheme.titleMedium),
+          AppHelpLabel(
+            label: switch (_range) {
+              'week' => '近 7 天',
+              'month' => '近 30 天',
+              _ => '今天',
+            },
+            message:
+                '应用前台=亮屏且解锁期间的前台应用，包含亮屏常亮但无人操作；'
+                '已排除系统界面、桌面、权限控制器与文件选择器，设置/安全中心仍计入。'
+                '亮屏含锁屏亮屏与常亮；息屏为屏幕关闭时长。',
+            style: theme.textTheme.titleMedium,
+            maxLines: 1,
+          ),
           const SizedBox(height: AppMetrics.spaceMd),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: _metric(
                   context,
-                  '亮屏（含锁屏/常亮）',
+                  '亮屏',
                   usageDuration(screen),
                   key: 'usage-screen',
                 ),
               ),
+              const SizedBox(width: AppMetrics.spaceSm),
               Expanded(
                 child: _metric(
                   context,
@@ -450,10 +495,11 @@ class _AppUsagePageState extends State<AppUsagePage>
                   key: 'usage-total',
                 ),
               ),
+              const SizedBox(width: AppMetrics.spaceSm),
               Expanded(
                 child: _metric(
                   context,
-                  '屏幕关闭',
+                  '息屏',
                   trend?.screenOffSeconds == null
                       ? '—'
                       : usageDuration(trend!.screenOffSeconds!),
@@ -462,22 +508,29 @@ class _AppUsagePageState extends State<AppUsagePage>
               ),
             ],
           ),
-          const SizedBox(height: AppMetrics.spaceSm),
-          Text(
-            comparison,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: context.appColors.textSecondary,
+          if (_compositionBar(context, trend, screen, total) case final bar?)
+            Padding(
+              padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
+              child: bar,
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: AppMetrics.spaceXs),
-            child: Text(
-              '应用前台=亮屏且解锁期间的前台应用，包含亮屏常亮但无人操作；'
-              '已排除系统界面、桌面、权限控制器与文件选择器，设置/安全中心仍计入。',
-              style: theme.textTheme.bodySmall?.copyWith(
+          const SizedBox(height: AppMetrics.spaceSm),
+          Row(
+            children: [
+              Icon(
+                comparisonIcon,
+                size: AppMetrics.iconXs,
                 color: context.appColors.textSecondary,
               ),
-            ),
+              const SizedBox(width: AppMetrics.spaceXs),
+              Expanded(
+                child: Text(
+                  comparison,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: context.appColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
           ),
           if (_coverageNote(trend) case final coverage?)
             Padding(
@@ -501,6 +554,52 @@ class _AppUsagePageState extends State<AppUsagePage>
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  /// 用一条比例带把应用前台、其他亮屏与息屏压缩成图形，详细口径放在标题问号里。
+  Widget? _compositionBar(
+    BuildContext context,
+    AppUsageResult? trend,
+    int screen,
+    int total,
+  ) {
+    if (trend == null ||
+        trend.screenCoverage == AppUsageScreenCoverage.missing) {
+      return null;
+    }
+    final off = trend.screenOffSeconds ?? 0;
+    final elapsed = trend.elapsedSeconds ?? 0;
+    final span = elapsed > 0 ? elapsed : screen + off;
+    if (span <= 0) return null;
+    final foreground = (total / span).clamp(0.0, 1.0).toDouble();
+    final lit = (screen / span).clamp(foreground, 1.0).toDouble();
+    final primary = Theme.of(context).colorScheme.primary;
+    final theme = Theme.of(context);
+    return Semantics(
+      label: '应用前台占已记录时间 ${(foreground * 100).round()}%',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusXs),
+        child: SizedBox(
+          height: 8,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: theme.colorScheme.surfaceContainerHighest),
+              FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: lit,
+                child: ColoredBox(color: primary.withValues(alpha: .22)),
+              ),
+              FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: foreground,
+                child: ColoredBox(color: primary),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -543,31 +642,42 @@ class _AppUsagePageState extends State<AppUsagePage>
       _ => (Icons.dark_mode_outlined, context.appColors.textSecondary),
     };
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: AppMetrics.iconSm, color: color),
             const SizedBox(width: AppMetrics.spaceXs),
-            Expanded(
-              child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           ],
         ),
         const SizedBox(height: AppMetrics.spaceXs),
-        Text(
-          value,
-          key: ValueKey(key),
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w600,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.center,
+          child: Text(
+            value,
+            key: ValueKey(key),
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ],
     );
   }
 
-  Widget _chartCard(BuildContext context) {
+  Widget _chartCard(BuildContext context, {bool wide = false}) {
     final trend = _trend;
     final theme = Theme.of(context);
     if (trend == null || !trend.hasData) {
@@ -580,7 +690,7 @@ class _AppUsagePageState extends State<AppUsagePage>
           children: [
             Text('24 小时应用前台与亮屏', style: theme.textTheme.titleSmall),
             const SizedBox(height: AppMetrics.spaceMd),
-            UsageChart(trend, height: 120),
+            UsageChart(trend, height: wide ? 220 : 120),
             const SizedBox(height: AppMetrics.spaceSm),
             Wrap(
               spacing: AppMetrics.spaceMd,
@@ -669,7 +779,7 @@ class _AppUsagePageState extends State<AppUsagePage>
             ],
           ),
           const SizedBox(height: AppMetrics.spaceSm),
-          for (final item in items)
+          for (final item in _showAllApps ? items : items.take(5))
             AppInteractiveSurface(
               key: ValueKey('usage-app-${item.key}'),
               onTap: () => _selectPackage(item),
@@ -745,6 +855,18 @@ class _AppUsagePageState extends State<AppUsagePage>
                 ],
               ),
             ),
+          if (items.length > 5) ...[
+            const SizedBox(height: AppMetrics.spaceXs),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => setState(() => _showAllApps = !_showAllApps),
+                child: Text(
+                  _showAllApps ? '收起' : '展开全部 ${items.length} 项',
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

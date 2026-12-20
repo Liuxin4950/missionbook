@@ -99,6 +99,14 @@ New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $releaseDir 'mission_book.exe') -Destination $stagingDir
 Get-ChildItem -LiteralPath $releaseDir -Filter '*.dll' -File | Copy-Item -Destination $stagingDir
 Copy-Item -LiteralPath (Join-Path $releaseDir 'data') -Destination $stagingDir -Recurse
+if ($env:MISSIONBOOK_OFFLINE_ASSETS) {
+    $speech = Join-Path $env:MISSIONBOOK_OFFLINE_ASSETS 'speech/sensevoice'
+    $target = Join-Path $stagingDir 'data/speech/sensevoice'
+    New-Item -ItemType Directory -Path $target -Force | Out-Null
+    foreach ($name in @('model.int8.onnx', 'tokens.txt')) {
+        Copy-Item -LiteralPath (Join-Path $speech $name) -Destination $target
+    }
+}
 $noticePath = Join-Path $PSScriptRoot 'installer\ReleaseNotes.zh-CN.txt'
 Copy-Item -LiteralPath $noticePath -Destination (Join-Path $stagingDir '发布说明.txt')
 $unwanted = @(Get-ChildItem -LiteralPath $stagingDir -Recurse -File | Where-Object { $_.Extension -in @('.log', '.pdb') })

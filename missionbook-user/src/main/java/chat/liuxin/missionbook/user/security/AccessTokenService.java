@@ -45,7 +45,7 @@ public class AccessTokenService {
     /**
      * 为指定用户与设备签发短效 Access Token。
      */
-    public IssuedAccessToken issue(UUID userId, String deviceId, String role) {
+    public IssuedAccessToken issue(UUID userId, String deviceId, String role, UUID sessionId) {
         Instant now = clock.instant();
         Instant expiresAt = now.plus(settings.accessTokenTtl());
 
@@ -54,6 +54,7 @@ public class AccessTokenService {
                 userId.toString(),
                 deviceId,
                 role,
+                sessionId.toString(),
                 now.getEpochSecond(),
                 expiresAt.getEpochSecond());
 
@@ -101,7 +102,8 @@ public class AccessTokenService {
                     || !settings.issuer().equals(payload.iss())
                     || payload.sub() == null || payload.sub().isBlank()
                     || payload.did() == null || payload.did().isBlank()
-                    || payload.role() == null || payload.role().isBlank()) {
+                    || payload.role() == null || payload.role().isBlank()
+                    || payload.sid() == null) {
                 throw new ApiException(ApiErrorCode.UNAUTHENTICATED);
             }
 
@@ -111,7 +113,7 @@ public class AccessTokenService {
             }
 
             UUID userId = UUID.fromString(payload.sub());
-            return new AuthenticatedUser(userId, payload.did(), payload.role());
+            return new AuthenticatedUser(userId, payload.did(), payload.role(), UUID.fromString(payload.sid()));
         } catch (ApiException exception) {
             throw exception;
         } catch (RuntimeException exception) {
@@ -135,6 +137,6 @@ public class AccessTokenService {
     private record JwtHeader(String alg, String typ) {
     }
 
-    private record JwtPayload(String iss, String sub, String did, String role, long iat, long exp) {
+    private record JwtPayload(String iss, String sub, String did, String role, String sid, long iat, long exp) {
     }
 }

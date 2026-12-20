@@ -28,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * 认证与会话生命周期业务层：注册、登录、令牌轮换刷新（含重放检测）、单端登出、全端登出。
@@ -99,7 +100,11 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw new ApiException(ApiErrorCode.UNAUTHENTICATED);
         }
-        if (!user.isActive()) {
+        UserAccount lockedUser = UserDomainSupport.lockUser(userRepository, user.id());
+        if (!user.passwordHash().equals(lockedUser.passwordHash())) {
+            throw new ApiException(ApiErrorCode.UNAUTHENTICATED);
+        }
+        if (!lockedUser.isActive()) {
             throw new ApiException(ApiErrorCode.FORBIDDEN);
         }
 
@@ -114,7 +119,7 @@ public class AuthService {
         // 同一设备重新登录时作废该设备之前的活跃刷新令牌，避免同设备堆积多个有效会话。
         refreshTokenRepository.revokeActiveByUserAndDevice(user.id(), device.deviceId(), now);
 
-        AuthTokenResponse response = issueTokenPair(user, device, now);
+        AuthTokenResponse response = issueTokenPair(lockedUser, device, now, UUID.randomUUID());
         log.info("用户登录成功; userId={}, deviceId={}, platform={}", user.id(), device.deviceId(), device.platform());
         return response;
     }
@@ -127,16 +132,20 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = ApiException.class)
     public AuthTokenResponse refresh(RefreshTokenRequest request) {
-        Instant now = clock.instant();
         String tokenHash = refreshTokenGenerator.sha256Hex(request.refreshToken());
-
-        RefreshTokenRecord tokenRecord = refreshTokenRepository.findByTokenHashForUpdate(tokenHash)
+        RefreshTokenRecord candidate = refreshTokenRepository.findByTokenHash(tokenHash)
+                .filter(token -> token.deviceId().equals(request.deviceId()))
+                .orElseThrow(() -> new ApiException(ApiErrorCode.UNAUTHENTICATED));
+        // 先锁账号，再读取最新令牌状态，避免刷新与登出、改密或设备吊销交错。
+        UserAccount user = UserDomainSupport.lockUser(userRepository, candidate.userId());
+        Instant now = clock.instant();
+        RefreshTokenRecord tokenRecord = refreshTokenRepository.findByTokenHash(tokenHash)
                 .orElseThrow(() -> new ApiException(ApiErrorCode.UNAUTHENTICATED));
 
-        // 检测到已轮换或已吊销的旧令牌再次使用（疑似令牌泄露），立即吊销该设备全部会话。
+        // 重放只能吊销原会话，不能踢出此后重新登录建立的独立会话。
         if (tokenRecord.isRevoked()) {
-            refreshTokenRepository.revokeActiveByUserAndDevice(tokenRecord.userId(), tokenRecord.deviceId(), now);
-            log.warn("检测到已吊销刷新令牌被重放，已清空该设备会话; userId={}, deviceId={}",
+            refreshTokenRepository.revokeActiveSession(tokenRecord.sessionId(), now);
+            log.warn("检测到已吊销刷新令牌被重放，已吊销原会话; userId={}, deviceId={}",
                     tokenRecord.userId(), tokenRecord.deviceId());
             throw new ApiException(ApiErrorCode.UNAUTHENTICATED);
         }
@@ -146,12 +155,6 @@ public class AuthService {
             throw new ApiException(ApiErrorCode.UNAUTHENTICATED);
         }
 
-        if (!tokenRecord.deviceId().equals(request.deviceId())) {
-            throw new ApiException(ApiErrorCode.UNAUTHENTICATED);
-        }
-
-        UserAccount user = userRepository.findById(tokenRecord.userId())
-                .orElseThrow(() -> new ApiException(ApiErrorCode.UNAUTHENTICATED));
         if (!user.isActive()) {
             refreshTokenRepository.revokeActiveByUser(user.id(), now);
             throw new ApiException(ApiErrorCode.FORBIDDEN);
@@ -161,40 +164,41 @@ public class AuthService {
                 .orElseThrow(() -> new ApiException(ApiErrorCode.UNAUTHENTICATED));
 
         refreshTokenRepository.revokeById(tokenRecord.id(), now);
-        return issueTokenPair(user, device, now);
+        return issueTokenPair(user, device, now, tokenRecord.sessionId());
     }
 
     /**
-     * 单端登出：吊销当前设备的全部活跃刷新令牌（幂等）。
+     * 单端登出：只吊销当前登录会话。
      */
     @Transactional
     public void logoutCurrentDevice(AuthenticatedUser currentUser) {
-        Instant now = clock.instant();
-        int revoked = refreshTokenRepository.revokeActiveByUserAndDevice(
-                currentUser.userId(), currentUser.deviceId(), now);
+        UserDomainSupport.lockUser(userRepository, currentUser.userId());
+        int revoked = refreshTokenRepository.revokeActiveSession(currentUser.sessionId(), clock.instant());
         log.info("单端登出完成; userId={}, deviceId={}, revokedTokens={}",
                 currentUser.userId(), currentUser.deviceId(), revoked);
     }
 
     /**
-     * 全端登出：吊销当前用户在所有设备上的活跃刷新令牌（幂等）。
+     * 全端登出：吊销当前用户在所有设备上的活跃刷新令牌。
      */
     @Transactional
     public void logoutAllDevices(AuthenticatedUser currentUser) {
+        UserDomainSupport.lockUser(userRepository, currentUser.userId());
         Instant now = clock.instant();
+        UserDomainSupport.requireActiveSession(refreshTokenRepository, currentUser, now);
         int revoked = refreshTokenRepository.revokeActiveByUser(currentUser.userId(), now);
         log.info("全端登出完成; userId={}, revokedTokens={}", currentUser.userId(), revoked);
     }
 
-    private AuthTokenResponse issueTokenPair(UserAccount user, UserDevice device, Instant now) {
+    private AuthTokenResponse issueTokenPair(UserAccount user, UserDevice device, Instant now, UUID sessionId) {
         String rawRefreshToken = refreshTokenGenerator.generateRawToken();
         String refreshTokenHash = refreshTokenGenerator.sha256Hex(rawRefreshToken);
         Instant refreshExpiresAt = now.plus(authSettings.refreshTokenTtl());
 
-        refreshTokenRepository.insert(user.id(), device.deviceId(), refreshTokenHash, refreshExpiresAt, now);
+        refreshTokenRepository.insert(user.id(), device.deviceId(), sessionId, refreshTokenHash, refreshExpiresAt, now);
 
         AccessTokenService.IssuedAccessToken accessToken = accessTokenService.issue(
-                user.id(), device.deviceId(), user.role());
+                user.id(), device.deviceId(), user.role(), sessionId);
 
         return new AuthTokenResponse(
                 AuthTokenResponse.TOKEN_TYPE_BEARER,

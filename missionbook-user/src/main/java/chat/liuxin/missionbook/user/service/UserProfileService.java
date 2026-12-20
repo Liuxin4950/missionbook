@@ -51,11 +51,14 @@ public class UserProfileService {
      */
     @Transactional
     public void changePassword(AuthenticatedUser currentUser, ChangePasswordRequest request) {
-        UserAccount user = UserDomainSupport.requireActiveUser(userRepository, currentUser.userId());
+        UserDomainSupport.lockUser(userRepository, currentUser.userId());
+        UserDomainSupport.requireActiveSession(refreshTokenRepository, currentUser, clock.instant());
+        UserAccount user = UserDomainSupport.requireActiveUser(
+                userRepository, currentUser.userId(), ApiErrorCode.ACCOUNT_DISABLED);
 
         if (!UserDomainSupport.isWithinBcryptByteLimit(request.currentPassword())
                 || !passwordEncoder.matches(request.currentPassword(), user.passwordHash())) {
-            throw new ApiException(ApiErrorCode.FORBIDDEN);
+            throw new ApiException(ApiErrorCode.INVALID_CURRENT_PASSWORD);
         }
         if (!UserDomainSupport.isWithinBcryptByteLimit(request.newPassword())) {
             throw new ApiException(ApiErrorCode.BAD_REQUEST);

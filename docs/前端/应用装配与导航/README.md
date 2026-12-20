@@ -35,7 +35,7 @@
 | [launch/](../../../missionbook-flutter/lib/presentation/launch/launch_page.dart) | 品牌封面 `LaunchPage`，停留时长由 `App` 控制，不显示虚构进度 |
 | [onboarding/](../../../missionbook-flutter/lib/presentation/onboarding/onboarding_page.dart) | 首次引导 `OnboardingPage` 与 Android 权限设置（`Gateway`/`SetupSheet`/权限步骤） |
 | [today/](../../../missionbook-flutter/lib/presentation/today/today_page.dart) | `TodayPage` 今日排期、日期切换、用量卡与创建/详情导航 |
-| [me/](../../../missionbook-flutter/lib/presentation/me/me_page.dart) | `MePage` 我的/设置入口：外观、数据备份恢复、应用使用、任务同步、关于、隐私 |
+| [me/](../../../missionbook-flutter/lib/presentation/me/me_page.dart) | `MePage` 我的/设置入口：云端账号状态与登录/注册、外观、数据备份恢复、应用使用、任务同步、关于、隐私 |
 | [goals/](../../../missionbook-flutter/lib/presentation/goals/list/goals_page.dart) | 目标列表/详情/表单/大纲/批量导入（`list`/`detail`/`form`/`outline`/`shared`） |
 | [missions/](../../../missionbook-flutter/lib/presentation/missions/history/mission_history_page.dart) | 任务历史/全量日程/详情/执行/证据/表单/记录工作台（`history`/`all`/`detail`/`execution`/`evidence`/`form`/`record`/`shared`） |
 | [records/](../../../missionbook-flutter/lib/presentation/records/list/records_page.dart) | 记录列表/编辑/详情、分析面板、记忆与联网设置（`list`/`analysis`/`settings`/`shared`） |
@@ -63,6 +63,13 @@
 新增内容卡时，先确定主操作的范围并选用对应组件。状态边框可通过卡片的 `shape` 表达，留白通过 `padding` 设置。标题和说明沿用子组件的读屏文本，需要调整单个文本的读法时，在该文本上设置语义标签。
 
 卡片内的可点击行有两层留白。卡片内边距控制行的反馈背景距卡片边缘的距离，`AppMetrics.rowHorizontalInset` 控制文字和尾部图标距反馈背景边缘的距离。普通列表行和开关、勾选行继承 `ListTileTheme` 的内容内边距。展开标题通过 `headerVerticalPadding` 调整行高，左右留白由组件统一提供。
+
+## 右栏分页与整页模式
+
+`DetailPaneController` 统一持有右栏显示状态，「以分页打开子页面」偏好由 `AppShell` 监听并同步到控制器：
+
+- 开启时从工作区打开的入口默认并排；只有用户经分隔门主动折叠的全屏才视为可还原（`canRestorePaneSplit`），顶栏显示「还原并排分页」，系统或顶栏返回先恢复并排。
+- 关闭时当前并排立即收起，之后子页面与子链都以整页铺满工作区，`canRestorePaneSplit` 为假，顶栏不显示「还原并排分页」；重新开启时已有整页恢复并排。
 
 ## 数据流概览
 

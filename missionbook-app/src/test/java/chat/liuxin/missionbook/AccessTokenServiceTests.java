@@ -37,7 +37,8 @@ class AccessTokenServiceTests {
         AccessTokenService service = new AccessTokenService(settings, clock, JsonMapper.builder().build());
 
         UUID userId = UUID.randomUUID();
-        var issued = service.issue(userId, "dev-001", "USER");
+        UUID sessionId = UUID.randomUUID();
+        var issued = service.issue(userId, "dev-001", "USER", sessionId);
         assertEquals(900L, issued.expiresInSeconds());
         assertEquals(now.plusSeconds(900L), issued.expiresAt());
 
@@ -45,6 +46,7 @@ class AccessTokenServiceTests {
         assertEquals(userId, verified.userId());
         assertEquals("dev-001", verified.deviceId());
         assertEquals("USER", verified.role());
+        assertEquals(sessionId, verified.sessionId());
     }
 
     @Test
@@ -53,7 +55,7 @@ class AccessTokenServiceTests {
         AuthSettings settings = new AuthSettings(SECRET, Duration.ofMinutes(15), Duration.ofDays(30), "missionbook");
         AccessTokenService issuer = new AccessTokenService(
                 settings, Clock.fixed(issuedAt, ZoneOffset.UTC), JsonMapper.builder().build());
-        String token = issuer.issue(UUID.randomUUID(), "dev-001", "USER").token();
+        String token = issuer.issue(UUID.randomUUID(), "dev-001", "USER", UUID.randomUUID()).token();
 
         AccessTokenService verifierAfterExpiry = new AccessTokenService(
                 settings, Clock.fixed(issuedAt.plus(Duration.ofMinutes(15)), ZoneOffset.UTC), JsonMapper.builder().build());
@@ -68,7 +70,7 @@ class AccessTokenServiceTests {
         AuthSettings settings = new AuthSettings(SECRET, Duration.ofMinutes(15), Duration.ofDays(30), "missionbook");
         AccessTokenService service = new AccessTokenService(settings, clock, JsonMapper.builder().build());
 
-        String token = service.issue(UUID.randomUUID(), "dev-001", "USER").token();
+        String token = service.issue(UUID.randomUUID(), "dev-001", "USER", UUID.randomUUID()).token();
         String[] parts = token.split("\\.");
 
         // 1. 篡改 payload

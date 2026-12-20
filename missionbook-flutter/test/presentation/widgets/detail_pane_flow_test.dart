@@ -20,6 +20,8 @@ import 'package:mission_book/presentation/widgets/detail_pane.dart';
 import 'package:mission_book/presentation/widgets/app_top_bar.dart';
 import 'package:mission_book/application/notifications/app_notification_service.dart';
 import 'package:mission_book/application/notifications/notification_ports.dart';
+import 'package:mission_book/application/settings/appearance_settings.dart';
+import 'package:mission_book/presentation/motion/app_motion_widgets.dart';
 import 'package:mission_book/data/notifications/reminder_store.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
 import 'package:mission_book/domain/entities/mission_entities.dart';
@@ -73,25 +75,29 @@ void main() {
     WidgetTester tester, {
     required double width,
     AppNotificationService? notifications,
+    MotionSettings? motion,
   }) async {
     tester.view.physicalSize = Size(width, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    final shell = AppShell(
+      missionService: missions,
+      goalService: goals,
+      backupService: TestBackup(),
+      device: TestAppDevice(),
+      notifications: notifications,
+      clock: () => now,
+    );
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
         locale: const Locale('zh', 'CN'),
         supportedLocales: const [Locale('zh', 'CN')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: AppShell(
-          missionService: missions,
-          goalService: goals,
-          backupService: TestBackup(),
-          device: TestAppDevice(),
-          notifications: notifications,
-          clock: () => now,
-        ),
+        home: motion == null
+            ? shell
+            : MotionSettingsHost(settings: motion, child: shell),
       ),
     );
     await tester.pumpAndSettle();
@@ -493,6 +499,40 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('关闭分页偏好即时收起并排，整页与重开均不出现错误的还原入口', (tester) async {
+    final motion = MotionSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(motion.dispose);
+    await motion.load();
+    await open(tester, width: 1280, motion: motion);
+    await tapKey(tester, 'mission-$missionId');
+    expect(find.byType(MissionDetailPage), findsOneWidget);
+    final controller = tester
+        .widget<DetailPaneHost>(find.byType(DetailPaneHost))
+        .controller;
+    expect(controller.paneDisplayMode, PaneDisplayMode.split);
+    expect(find.byKey(const Key('pane-split-door')), findsOneWidget);
+
+    await motion.selectOpenSubpagesInPane(false);
+    await tester.pumpAndSettle();
+    expect(controller.isPaneFullScreen, isTrue);
+    expect(controller.canRestorePaneSplit, isFalse);
+    expect(find.byKey(const Key('pane-split-door')), findsNothing);
+    expect(find.byKey(const Key('pane-restore-split')), findsNothing);
+
+    await tapKey(tester, 'edit-mission');
+    expect(find.byType(MissionFormPage), findsOneWidget);
+    expect(find.byKey(const Key('pane-restore-split')), findsNothing);
+
+    await motion.selectOpenSubpagesInPane(true);
+    await tester.pumpAndSettle();
+    expect(controller.paneDisplayMode, PaneDisplayMode.split);
+    expect(find.byKey(const Key('pane-split-door')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('宽屏点击主导航会关闭旧面板，目标立即出现在可见工作区', (tester) async {

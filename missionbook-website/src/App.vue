@@ -1,8 +1,40 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { fetchStableRelease, type ReleasePlatform, type StableRelease } from './releases'
 
 const menuOpen = ref(false)
 const repositoryUrl = 'https://github.com/Liuxin4950/missionbook'
+
+const downloadTargets = [
+  { platform: 'android', title: 'Android 安装包' },
+  { platform: 'windows', title: 'Windows 安装包' },
+] as const
+
+const releases = reactive<Record<ReleasePlatform, StableRelease | null>>({
+  android: null,
+  windows: null,
+})
+const downloadsLoading = ref(true)
+let releaseRequest: AbortController | undefined
+
+const downloadEntries = computed(() =>
+  downloadTargets.flatMap((target) => {
+    const release = releases[target.platform]
+    return release ? [{ ...target, release }] : []
+  }),
+)
+
+const loadReleases = async () => {
+  const controller = new AbortController()
+  releaseRequest = controller
+  const load = (platform: ReleasePlatform) =>
+    fetchStableRelease(platform, controller.signal).catch(() => null)
+  const [android, windows] = await Promise.all([load('android'), load('windows')])
+  if (controller.signal.aborted) return
+  releases.android = android
+  releases.windows = windows
+  downloadsLoading.value = false
+}
 
 const steps = [
   { number: '01', title: '目标与节点', description: '把长期的方向写下来，拆成能够继续前进的节点。' },
@@ -51,6 +83,7 @@ let revealObserver: IntersectionObserver | undefined
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  void loadReleases()
 
   if (!('IntersectionObserver' in window)) return
 
@@ -72,6 +105,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  releaseRequest?.abort()
   window.removeEventListener('keydown', handleKeydown)
   revealObserver?.disconnect()
   document.documentElement.classList.remove('motion-ready')
@@ -231,10 +265,62 @@ onUnmounted(() => {
           <p class="chapter-label">CHAPTER <span>三</span></p>
           <h2 id="get-title">获取 MissionBook</h2>
           <p class="get-lead">
-            Flutter 客户端采用 MIT 许可证，可从源码构建 Android、Windows、Linux 和 Web 版本。各平台构建步骤见项目文档。
+            下载 Android 或 Windows 最新稳定版安装包；Flutter 客户端采用 MIT 许可证，也可从源码构建其他平台版本。
           </p>
+          <div v-if="downloadsLoading" class="download-list" aria-hidden="true">
+            <div class="download-card is-pending">
+              <span class="download-icon"></span>
+              <span class="download-copy">
+                <span class="download-title">正在获取最新稳定版…</span>
+                <span class="download-meta">INSTALLERS</span>
+              </span>
+            </div>
+          </div>
+          <div v-else-if="downloadEntries.length" class="download-list">
+            <a
+              v-for="entry in downloadEntries"
+              :key="entry.platform"
+              class="download-card"
+              :href="entry.release.downloadUrl"
+            >
+              <span class="download-icon" aria-hidden="true">
+                <svg v-if="entry.platform === 'android'" viewBox="0 0 20 20">
+                  <rect x="5.5" y="2.8" width="9" height="14.4" rx="1.5" />
+                  <path d="M10 14.2h.01" />
+                </svg>
+                <svg v-else viewBox="0 0 20 20">
+                  <rect x="3" y="4" width="14" height="9" rx="1.2" />
+                  <path d="M7 16.6h6M10 13v3.6" />
+                </svg>
+              </span>
+              <span class="download-copy">
+                <span class="download-title">{{ entry.title }}</span>
+                <span class="download-meta">
+                  {{ entry.release.arch.toUpperCase() }} · v{{ entry.release.version }} · 构建 {{ entry.release.buildNumber }}
+                </span>
+              </span>
+              <span class="download-action">
+                下载
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M10 3.5v9m-3.5-3.5L10 12.5l3.5-3.5M4 16.2h12" />
+                </svg>
+              </span>
+            </a>
+          </div>
+          <p v-else class="download-note" role="status">
+            暂时无法获取最新安装包，请稍后刷新，或从项目源码构建。
+          </p>
+          <details v-if="downloadEntries.length" class="checksum-details">
+            <summary>校验安装包 SHA-256</summary>
+            <div class="checksum-list">
+              <div v-for="entry in downloadEntries" :key="entry.platform" class="checksum-row">
+                <span>{{ entry.title }}</span>
+                <code>{{ entry.release.sha256 }}</code>
+              </div>
+            </div>
+          </details>
           <a
-            class="button button-primary source-button"
+            class="button button-secondary source-button"
             :href="repositoryUrl"
             target="_blank"
             rel="noreferrer"

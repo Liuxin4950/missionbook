@@ -78,7 +78,8 @@ void main() {
 
     expect(pane.isPaneFullScreen, isTrue);
     expect(pane.shouldRestorePaneOnBack, isFalse);
-    expect(find.byKey(const Key('pane-restore-split')), findsOneWidget);
+    expect(pane.canRestorePaneSplit, isFalse);
+    expect(find.byKey(const Key('pane-restore-split')), findsNothing);
 
     await settings.selectOpenSubpagesInPane(true);
     await tester.tap(find.byKey(const Key('open-grandchild')));
@@ -97,6 +98,38 @@ void main() {
     expect(find.byKey(const Key('open-root-page')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('关闭分页偏好立即收起并排，重新开启恢复并排并恢复折叠入口', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(app());
+    await tester.tap(find.byKey(const Key('open-root-page')));
+    await tester.pumpAndSettle();
+    expect(pane.paneDisplayMode, PaneDisplayMode.split);
+    expect(find.byKey(const Key('pane-restore-split')), findsNothing);
+
+    pane.setOpenSubpagesInPane(false);
+    await tester.pumpAndSettle();
+    expect(pane.isPaneFullScreen, isTrue);
+    expect(pane.canRestorePaneSplit, isFalse);
+    expect(find.byKey(const Key('pane-restore-split')), findsNothing);
+    pane.togglePaneFullScreen();
+    expect(pane.isPaneFullScreen, isTrue);
+    expect(find.byKey(const Key('pane-restore-split')), findsNothing);
+
+    pane.setOpenSubpagesInPane(true);
+    await tester.pumpAndSettle();
+    expect(pane.paneDisplayMode, PaneDisplayMode.split);
+    pane.togglePaneFullScreen();
+    await tester.pumpAndSettle();
+    expect(pane.canRestorePaneSplit, isTrue);
+    expect(find.byKey(const Key('pane-restore-split')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('显式全屏返回先退子页，到进入时栈深才还原分栏', (tester) async {

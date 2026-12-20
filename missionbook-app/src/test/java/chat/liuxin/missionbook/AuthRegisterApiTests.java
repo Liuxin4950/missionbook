@@ -82,7 +82,7 @@ class AuthRegisterApiTests {
 
         mockMvc = MockMvcBuilders.standaloneSetup(authController)
                 .addFilters(new RequestTraceIdFilter())
-                .setCustomArgumentResolvers(new CurrentUserArgumentResolver(accessTokenService))
+                .setCustomArgumentResolvers(new CurrentUserArgumentResolver(accessTokenService, refreshTokenRepository, clock))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
     }

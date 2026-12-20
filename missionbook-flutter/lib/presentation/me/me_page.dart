@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../application/backup/backup_service.dart';
+import '../../application/cloud/cloud_account_controller.dart';
+import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/goals/goal_service.dart';
@@ -22,11 +24,12 @@ import '../missions/record/mission_record_workspace.dart';
 import '../today/today_page.dart';
 import '../widgets/adaptive_columns.dart';
 import '../widgets/app_chrome.dart';
+import '../widgets/app_help_label.dart';
 import '../widgets/app_inputs.dart';
-import '../widgets/app_sheets.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
 import 'app_usage_page.dart';
+import 'cloud_account_page.dart';
 import 'settings_page.dart';
 
 extension MissionActivityDayLabels on MissionActivityDay {
@@ -58,7 +61,7 @@ String activityRecordDateLabel(String value) {
   return '${int.parse(fields[1])}/${int.parse(fields[2])}';
 }
 
-/// 个人页读取本机资料与真实记录；权限、提醒和备份集中到右上角设置。
+/// 个人页读取本机资料、云端账号状态与真实记录；权限、提醒和备份集中到右上角设置。
 class MePage extends StatefulWidget {
   const MePage({
     super.key,
@@ -69,6 +72,7 @@ class MePage extends StatefulWidget {
     this.notifications,
     this.usage,
     this.releaseChecker,
+    this.cloudAccount,
     this.missionSync,
     this.active = true,
     this.clock = DateTime.now,
@@ -80,6 +84,7 @@ class MePage extends StatefulWidget {
   final AppNotificationService? notifications;
   final AppUsageService? usage;
   final ReleaseChecker? releaseChecker;
+  final CloudAccountController? cloudAccount;
   final MissionSyncService? missionSync;
   final bool active;
   final DateTime Function() clock;
@@ -98,7 +103,6 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   StreamSubscription<void>? _goalChanges;
   Future<List<Goal>>? _goalsRequest;
   Future<MissionStatistics>? _historyRequest;
-  bool _editing = false;
   bool _openingStandalonePage = false;
   Future<AppUsageResult?>? _usageToday;
 
@@ -107,10 +111,18 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _listenStatsChanges();
+    _initializeCloudAccount();
     unawaited(_loadProfile());
     if (widget.active) {
       unawaited(_refreshStats());
       _loadUsage();
+    }
+  }
+
+  void _initializeCloudAccount() {
+    final account = widget.cloudAccount;
+    if (account != null && !account.initialized) {
+      unawaited(account.initialize());
     }
   }
 
@@ -126,6 +138,9 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant MePage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.cloudAccount != widget.cloudAccount) {
+      _initializeCloudAccount();
+    }
     final servicesChanged =
         oldWidget.missions != widget.missions ||
         oldWidget.goals != widget.goals;
@@ -204,20 +219,15 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     builder: (_) => AppUsagePage(service: widget.usage!, clock: widget.clock),
   );
 
+  /// 云端模式下「编辑资料」：仅在已登录时展示，直接修改账号昵称。
   Future<void> _editProfile() async {
-    if (_profile == null || _editing) return;
-    _editing = true;
-    try {
-      final saved = await showDialog<LocalProfile>(
-        context: context,
-        animationStyle: AppMotion.overlayStyle(context),
-        barrierDismissible: false,
-        builder: (_) =>
-            _ProfileEditor(profile: _profile!, device: widget.device),
-      );
-      if (saved != null && mounted) setState(() => _profile = saved);
-    } finally {
-      _editing = false;
+    final account = widget.cloudAccount;
+    if (account == null || account.busy || !account.isSignedIn) return;
+    final saved = await showCloudNicknameEditor(context, account: account);
+    if (saved && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('账号昵称已更新')));
     }
   }
 
@@ -253,9 +263,74 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       backup: widget.backup,
       notifications: widget.notifications,
       releaseChecker: widget.releaseChecker,
+      cloudAccount: widget.cloudAccount,
       missionSync: widget.missionSync,
     ),
   );
+
+  Future<void> _openCloudAccount() async {
+    final account = widget.cloudAccount;
+    if (account == null) return;
+    await _openPage(
+      label: '云端账号与设备',
+      builder: (_) => CloudAccountPage(
+        account: account,
+        missionSync: widget.missionSync,
+      ),
+    );
+  }
+
+  /// 我的页「仅本机使用 / 云端同步」切换：未登录时前往登录，已登录时显式更新本机同步授权。
+  Future<void> _setCloudSync(bool enabled) async {
+    final account = widget.cloudAccount;
+    if (account == null || account.busy) return;
+    if (!account.isSignedIn) {
+      if (enabled) await _openCloudAccount();
+      return;
+    }
+    final device = account.currentDevice;
+    if (device == null) {
+      await _openCloudAccount();
+      return;
+    }
+    if (device.syncEnabled == enabled) return;
+    try {
+      await account.setDeviceSyncEnabled(device.deviceId, enabled);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            enabled ? '已开启云端同步，仅同步待开始的独立自选任务' : '已切换为仅本机使用，云端同步已关闭',
+          ),
+        ),
+      );
+    } on CloudApiException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.displayMessage)));
+    }
+  }
+
+  Widget _buildProfileCard() {
+    final account = widget.cloudAccount;
+    _ProfileCard build() => _ProfileCard(
+      profile: _profile,
+      error: _profileError,
+      onEdit: _editProfile,
+      onSettings: _settings,
+      onRetry: _loadProfile,
+      cloudAccount: account,
+      onCloudModeChanged: account == null
+          ? null
+          : (enabled) => unawaited(_setCloudSync(enabled)),
+    );
+    if (account == null) return build();
+    return ListenableBuilder(
+      listenable: account,
+      builder: (context, _) => build(),
+    );
+  }
 
   Future<void> _openGoal(Goal goal) => _openPage(
     label: '目标详情',
@@ -322,13 +397,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
         child: ListView(
           padding: AppLayout.scrollablePagePadding(context),
           children: [
-            _ProfileCard(
-              profile: _profile,
-              error: _profileError,
-              onEdit: _profile == null ? null : _editProfile,
-              onSettings: _settings,
-              onRetry: _loadProfile,
-            ),
+            _buildProfileCard(),
             const SizedBox(height: AppMetrics.sectionGap),
             AdaptiveColumns(
               key: const Key('me-workspace-columns'),
@@ -441,7 +510,10 @@ class _AppUsageCard extends StatelessWidget {
   }
 }
 
-/// 只展示资料与操作；资料读写和草稿生命周期仍由页面持有。
+const _cloudSyncHelp = '数据始终保存在本机；云端同步仅同步待开始的独立自选任务，执行记录与附件不参与。';
+
+/// 顶部身份卡：云端模式下以账号文字展示身份，已登录时右侧显示编辑与胶囊；
+/// 纯本机模式只展示本机资料与设置，不提供资料编辑。登录状态与同步授权仍由 controller 持有。
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
     required this.profile,
@@ -449,85 +521,182 @@ class _ProfileCard extends StatelessWidget {
     required this.onEdit,
     required this.onSettings,
     required this.onRetry,
+    this.cloudAccount,
+    this.onCloudModeChanged,
   });
   final LocalProfile? profile;
   final String? error;
   final VoidCallback? onEdit;
   final VoidCallback onSettings;
   final VoidCallback onRetry;
+  final CloudAccountController? cloudAccount;
+  final ValueChanged<bool>? onCloudModeChanged;
+
+  static const _inlineMinWidth = 600.0;
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
+    final account = cloudAccount;
     return AppSectionCard(
       key: const Key('profile-card'),
       padding: const EdgeInsets.all(AppMetrics.spaceXl),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: account == null
+          ? _buildLocal(context)
+          : _buildCloud(context, account),
+    );
+  }
+
+  Widget _avatar(BuildContext context) => CircleAvatar(
+    backgroundColor: context.appColors.primarySoft,
+    child: Icon(Icons.person_outline, color: context.appColors.primary),
+  );
+
+  IconButton _settingsButton() => IconButton(
+    key: const Key('me-settings'),
+    tooltip: '设置',
+    onPressed: onSettings,
+    icon: const Icon(Icons.settings_outlined, size: AppMetrics.iconMd),
+  );
+
+  Widget _buildLocal(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: AppMetrics.touchTargetMin,
+                ),
+                child: Row(
+                  children: [
+                    _avatar(context),
+                    const SizedBox(width: AppMetrics.spaceMd),
+                    Expanded(
+                      child: Text(
+                        profile?.name ?? (error == null ? '正在读取资料…' : '本机资料'),
+                        key: const Key('profile-name'),
+                        style: text.titleMedium,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            _settingsButton(),
+          ],
+        ),
+        if (profile?.bio.isNotEmpty == true)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: AppMetrics.iconXl + AppMetrics.spaceMd,
+              top: AppMetrics.spaceXs,
+            ),
+            child: Text(profile!.bio, style: text.bodyMedium),
+          ),
+        if (error != null) ...[
+          Text(
+            error!,
+            style: text.bodyMedium?.copyWith(color: context.appColors.error),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('重新读取资料')),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCloud(BuildContext context, CloudAccountController account) {
+    final text = Theme.of(context).textTheme;
+    final initialized = account.initialized;
+    final user = account.currentUser;
+    final signedIn = user != null;
+    final syncEnabled = signedIn && account.syncEnabledForCurrentDevice;
+    Widget identity() {
+      if (!initialized) {
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            '正在读取云端账号状态…',
+            key: const Key('profile-cloud-loading'),
+            style: text.bodySmall,
+          ),
+        );
+      }
+      return AppHelpLabel(
+        key: const Key('profile-cloud-account'),
+        label: signedIn
+            ? '${user.displayName} · ${user.email}'
+            : '尚未登录云端账号',
+        message: _cloudSyncHelp,
+        style: text.titleMedium,
+        maxLines: 2,
+      );
+    }
+
+    final mode = AppSegmentedControl<bool>(
+      key: const Key('profile-cloud-mode'),
+      pill: true,
+      options: const {false: '仅本机使用', true: '云端同步'},
+      selected: syncEnabled,
+      onSelected: (value) {
+        if (account.busy || value == syncEnabled) return;
+        onCloudModeChanged?.call(value);
+      },
+      optionKey: (value) =>
+          Key(value ? 'profile-cloud-sync' : 'profile-cloud-local'),
+    );
+    final editButton = IconButton(
+      key: const Key('profile-edit'),
+      tooltip: '编辑资料',
+      onPressed: onEdit,
+      icon: const Icon(Icons.edit_outlined, size: AppMetrics.iconMd),
+    );
+    return LayoutBuilder(
+      key: const Key('profile-cloud-section'),
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final capsuleWidth = (210 * scale).clamp(210.0, 320.0);
+        if (constraints.maxWidth >= _inlineMinWidth * scale) {
+          return Row(
             children: [
-              Expanded(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: AppMetrics.touchTargetMin,
-                  ),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor: context.appColors.primarySoft,
-                        child: Icon(
-                          Icons.person_outline,
-                          color: context.appColors.primary,
-                        ),
-                      ),
-                      const SizedBox(width: AppMetrics.spaceMd),
-                      Expanded(
-                        child: Text(
-                          profile?.name ?? (error == null ? '正在读取资料…' : '本机资料'),
-                          key: const Key('profile-name'),
-                          style: text.titleMedium,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              IconButton(
-                key: const Key('profile-edit'),
-                tooltip: '编辑资料',
-                onPressed: onEdit,
-                icon: const Icon(Icons.edit_outlined, size: AppMetrics.iconMd),
-              ),
-              IconButton(
-                key: const Key('me-settings'),
-                tooltip: '设置',
-                onPressed: onSettings,
-                icon: const Icon(
-                  Icons.settings_outlined,
-                  size: AppMetrics.iconMd,
-                ),
+              _avatar(context),
+              const SizedBox(width: AppMetrics.spaceMd),
+              Expanded(child: identity()),
+              const SizedBox(width: AppMetrics.spaceLg),
+              if (initialized) ...[
+                SizedBox(width: capsuleWidth, child: mode),
+                const SizedBox(width: AppMetrics.spaceXs),
+              ],
+              if (signedIn) editButton,
+              _settingsButton(),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                _avatar(context),
+                const SizedBox(width: AppMetrics.spaceMd),
+                Expanded(child: identity()),
+                if (signedIn) editButton,
+                _settingsButton(),
+              ],
+            ),
+            if (initialized) ...[
+              const SizedBox(height: AppMetrics.spaceSm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(width: capsuleWidth, child: mode),
               ),
             ],
-          ),
-          if (profile?.bio.isNotEmpty == true)
-            Padding(
-              padding: const EdgeInsets.only(
-                left: AppMetrics.iconXl + AppMetrics.spaceMd,
-                top: AppMetrics.spaceXs,
-              ),
-              child: Text(profile!.bio, style: text.bodyMedium),
-            ),
-          if (error != null) ...[
-            Text(
-              error!,
-              style: text.bodyMedium?.copyWith(color: context.appColors.error),
-            ),
-            TextButton(onPressed: onRetry, child: const Text('重新读取资料')),
           ],
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -888,139 +1057,4 @@ class _ActivityDayBar extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ProfileEditor extends StatefulWidget {
-  const _ProfileEditor({required this.profile, required this.device});
-  final LocalProfile profile;
-  final AppDevice device;
-  @override
-  State<_ProfileEditor> createState() => _ProfileEditorState();
-}
-
-class _ProfileEditorState extends State<_ProfileEditor> {
-  late final _name = TextEditingController(text: widget.profile.name);
-  late final _bio = TextEditingController(text: widget.profile.bio);
-  bool _saving = false;
-  bool _leaving = false;
-  String? _error;
-  bool get _dirty =>
-      _name.text != widget.profile.name || _bio.text != widget.profile.bio;
-
-  Future<void> _cancel() async {
-    if (_saving || _leaving) return;
-    _leaving = true;
-    try {
-      final leave =
-          !_dirty ||
-          await AppConfirmDialog.show(
-            context: context,
-            title: '放弃资料修改？',
-            message: '尚未保存的称呼和简介将被丢弃。',
-            cancelText: '继续编辑',
-            confirmText: '放弃修改',
-          );
-      if (mounted && leave) Navigator.of(context).pop();
-    } finally {
-      _leaving = false;
-    }
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final profile = LocalProfile(name: _name.text, bio: _bio.text).cleaned();
-      await widget.device.saveProfile(profile);
-      if (mounted) Navigator.of(context).pop(profile);
-    } on ArgumentError catch (_) {
-      if (mounted) setState(() => _error = '请填写称呼');
-    } catch (_) {
-      if (mounted) setState(() => _error = '资料保存失败，输入已保留，请重试');
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _bio.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope<LocalProfile>(
-    canPop: false,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) unawaited(_cancel());
-    },
-    child: Dialog(
-      constraints: const BoxConstraints(maxWidth: 480),
-      backgroundColor: context.appColors.card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusXxl),
-      ),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppMetrics.spaceXxl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('编辑本机资料', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: AppMetrics.spaceXxl),
-            AppTextField(
-              key: const Key('profile-name-input'),
-              label: '称呼',
-              hint: '你希望如何称呼自己',
-              controller: _name,
-              maxLines: 1,
-              readOnly: _saving,
-            ),
-            const SizedBox(height: AppMetrics.spaceXl),
-            AppTextField(
-              key: const Key('profile-bio-input'),
-              label: '个人简介',
-              hint: '写一句想对自己说的话（选填）',
-              controller: _bio,
-              minLines: 2,
-              maxLines: 4,
-              readOnly: _saving,
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    _error!,
-                    style: TextStyle(color: context.appColors.error),
-                  ),
-                ),
-              ),
-            const SizedBox(height: AppMetrics.spaceXxl),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: AppMetrics.spaceMd,
-              runSpacing: AppMetrics.spaceSm,
-              children: [
-                TextButton(
-                  onPressed: _saving ? null : _cancel,
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  key: const Key('profile-save'),
-                  onPressed: _saving ? null : _save,
-                  child: Text(_saving ? '正在保存…' : '保存资料'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }

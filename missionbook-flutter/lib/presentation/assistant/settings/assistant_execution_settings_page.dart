@@ -8,6 +8,8 @@ import '../../../application/assistant/assistant_settings.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_help_label.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_settings_widgets.dart';
 import 'assistant_settings_form.dart';
 
@@ -111,10 +113,30 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
     });
   }
 
+  String get _presetKey {
+    final draft = jsonEncode(_draft.toJson());
+    if (draft == jsonEncode(AssistantExecutionPolicy.balanced.toJson())) {
+      return 'balanced';
+    }
+    if (draft == jsonEncode(AssistantExecutionPolicy.longTask.toJson())) {
+      return 'long';
+    }
+    if (draft == jsonEncode(AssistantExecutionPolicy.compact.toJson())) {
+      return 'compact';
+    }
+    return '';
+  }
+
+  void _applyPresetKey(String key) {
+    _applyPreset(switch (key) {
+      'long' => AssistantExecutionPolicy.longTask,
+      'compact' => AssistantExecutionPolicy.compact,
+      _ => AssistantExecutionPolicy.balanced,
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final textTheme = Theme.of(context).textTheme;
     final enabled = !_saving && !widget.controller.isBusy;
     final validation = _validationError(_draft);
 
@@ -130,53 +152,17 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
         children: [
           AppSettingsSection(
             title: '推荐预设',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '快速套用整组策略，或在下方按需微调单轮步数、重复保护与自动压缩参数。',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: AppMetrics.spaceMd),
-                Wrap(
-                  spacing: AppMetrics.spaceSm,
-                  runSpacing: AppMetrics.spaceSm,
-                  children: [
-                    ChoiceChip(
-                      key: const Key('execution-preset-balanced'),
-                      label: const Text('稳健默认'),
-                      selected:
-                          jsonEncode(_draft.toJson()) ==
-                          jsonEncode(AssistantExecutionPolicy.balanced.toJson()),
-                      onSelected: enabled
-                          ? (_) => _applyPreset(AssistantExecutionPolicy.balanced)
-                          : null,
-                    ),
-                    ChoiceChip(
-                      key: const Key('execution-preset-long-task'),
-                      label: const Text('长任务创作'),
-                      selected:
-                          jsonEncode(_draft.toJson()) ==
-                          jsonEncode(AssistantExecutionPolicy.longTask.toJson()),
-                      onSelected: enabled
-                          ? (_) => _applyPreset(AssistantExecutionPolicy.longTask)
-                          : null,
-                    ),
-                    ChoiceChip(
-                      key: const Key('execution-preset-compact'),
-                      label: const Text('紧凑保守'),
-                      selected:
-                          jsonEncode(_draft.toJson()) ==
-                          jsonEncode(AssistantExecutionPolicy.compact.toJson()),
-                      onSelected: enabled
-                          ? (_) => _applyPreset(AssistantExecutionPolicy.compact)
-                          : null,
-                    ),
-                  ],
-                ),
-              ],
+            help: '快速套用整组策略；套用后仍可在下方逐项微调。',
+            padding: const EdgeInsets.all(AppMetrics.spaceSm),
+            child: AppSegmentedControl<String>(
+              options: const {
+                'balanced': '稳健默认',
+                'long': '长任务创作',
+                'compact': '紧凑保守',
+              },
+              selected: _presetKey,
+              optionKey: (key) => Key('execution-preset-$key'),
+              onSelected: enabled ? _applyPresetKey : (_) {},
             ),
           ),
           const SizedBox(height: AppMetrics.sectionGap),
@@ -184,19 +170,28 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
             children: [
               AppSettingsSection(
                 title: '工具循环与重复保护',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                help: '单轮步数、运行时长与重复调用保护',
+                child: AppSettingsCardColumn(
                   children: [
-                    _OptionGroup(
+                    _SettingBlock(
+                      icon: Icons.format_list_numbered_outlined,
                       label: '单轮最大工具步数',
-                      description: '选「不限」时由重复提醒、熔断阈值与整轮时限共同守护，不再硬性卡在 16 步。',
+                      help: '选「不限」时由重复提醒、熔断阈值与整轮时限共同守护。',
                       child: Wrap(
                         spacing: AppMetrics.spaceSm,
                         runSpacing: AppMetrics.spaceSm,
                         children: [
-                          for (final option in const <int?>[null, 32, 64, 128, 256])
+                          for (final option in const <int?>[
+                            null,
+                            32,
+                            64,
+                            128,
+                            256,
+                          ])
                             ChoiceChip(
-                              key: Key('execution-max-steps-${option ?? "unlimited"}'),
+                              key: Key(
+                                'execution-max-steps-${option ?? "unlimited"}',
+                              ),
                               label: Text(option == null ? '不限' : '$option 步'),
                               selected: _draft.maxSteps == option,
                               onSelected: enabled
@@ -210,9 +205,10 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: AppMetrics.spaceLg),
                     _SliderSetting(
+                      icon: Icons.timer_outlined,
                       label: '单轮最长运行时间',
+                      help: '单轮任务运行超过该时长后停止。',
                       valueLabel: '${_draft.maxRunDurationMinutes} 分钟',
                       value: _draft.maxRunDurationMinutes.toDouble(),
                       min: 10,
@@ -225,21 +221,21 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: AppMetrics.spaceLg),
-                    _OptionGroup(
-                      label: '无进展重复调用熔断阈值',
-                      description:
-                          '连续重复且结果无变化时，先在第 ${_draft.repeatReminderThresholds.join(" / ")} 次向模型发出分级纠偏提醒，到达阈值才暂停。',
+                    _SettingBlock(
+                      icon: Icons.repeat_rounded,
+                      label: '重复调用熔断',
+                      help:
+                          '连续重复且结果无变化时，先在第 ${_draft.repeatReminderThresholds.join(" / ")} 次分级提醒，到达阈值后暂停。',
                       child: Wrap(
                         spacing: AppMetrics.spaceSm,
                         runSpacing: AppMetrics.spaceSm,
                         children: [
                           for (final option in const <int?>[6, 12, 20, null])
                             ChoiceChip(
-                              key: Key('execution-repeat-pause-${option ?? "off"}'),
-                              label: Text(
-                                option == null ? '仅提醒不暂停' : '$option 次后暂停',
+                              key: Key(
+                                'execution-repeat-pause-${option ?? "off"}',
                               ),
+                              label: Text(option == null ? '仅提醒' : '$option 次'),
                               selected: _draft.repeatPauseThreshold == option,
                               onSelected: enabled
                                   ? (_) => setState(
@@ -256,25 +252,25 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: AppMetrics.spaceMd),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('拦截完全相同的重复写入'),
-                      subtitle: const Text(
-                        '避免模型在同一轮里重复提交一模一样的写入参数；长文循环追加场景可关闭。',
+                    AppSettingsRow(
+                      icon: Icons.block_outlined,
+                      title: '拦截重复写入',
+                      help: '同一轮重复提交完全相同的写入参数时保护；长文循环追加场景可关闭。',
+                      trailing: Switch(
+                        value: _draft.pauseOnDuplicateWrite,
+                        onChanged: enabled
+                            ? (value) => setState(
+                                () => _draft = _draft.copyWith(
+                                  pauseOnDuplicateWrite: value,
+                                ),
+                              )
+                            : null,
                       ),
-                      value: _draft.pauseOnDuplicateWrite,
-                      onChanged: enabled
-                          ? (value) => setState(
-                              () => _draft = _draft.copyWith(
-                                pauseOnDuplicateWrite: value,
-                              ),
-                            )
-                          : null,
                     ),
-                    const SizedBox(height: AppMetrics.spaceMd),
                     _SliderSetting(
-                      label: '持续目标（Goal）默认续轮预算',
+                      icon: Icons.flag_outlined,
+                      label: '持续目标默认续轮预算',
+                      help: '持续目标默认自动续轮次数。',
                       valueLabel: '${_draft.defaultMaxGoalRounds} 轮',
                       value: _draft.defaultMaxGoalRounds.toDouble(),
                       min: 5,
@@ -288,51 +284,50 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                       ),
                     ),
                     if (!kIsWeb &&
-                        defaultTargetPlatform == TargetPlatform.windows) ...[
-                      const SizedBox(height: AppMetrics.spaceMd),
-                      SwitchListTile(
+                        defaultTargetPlatform == TargetPlatform.windows)
+                      AppSettingsRow(
                         key: const Key('execution-minimize-to-tray'),
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('有活动任务时关闭窗口最小化到托盘'),
-                        subtitle: const Text(
-                          '存在进行中的持续目标、开发委托或已启用定时任务时，点击关闭按钮隐藏到系统托盘；通过托盘菜单仍可彻底退出。',
+                        icon: Icons.minimize_rounded,
+                        title: '关闭时最小化到托盘',
+                        help: '有活动任务或已启用定时任务时，关闭窗口隐藏到托盘；托盘菜单可彻底退出。',
+                        trailing: Switch(
+                          value: _draft.minimizeToTrayWhenActive,
+                          onChanged: enabled
+                              ? (value) => setState(
+                                  () => _draft = _draft.copyWith(
+                                    minimizeToTrayWhenActive: value,
+                                  ),
+                                )
+                              : null,
                         ),
-                        value: _draft.minimizeToTrayWhenActive,
-                        onChanged: enabled
-                            ? (value) => setState(
-                                () => _draft = _draft.copyWith(
-                                  minimizeToTrayWhenActive: value,
-                                ),
-                              )
-                            : null,
                       ),
-                    ],
                   ],
                 ),
               ),
               AppSettingsSection(
                 title: '上下文自动压缩',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                help: '上下文接近窗口上限时自动压缩历史',
+                child: AppSettingsCardColumn(
                   children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('上下文接近上限时自动压缩'),
-                      subtitle: const Text(
-                        '优先裁剪历史超长工具输出，再关闭思考执行摘要；预压缩失败时不中断未溢出的正常对话。',
+                    AppSettingsRow(
+                      icon: Icons.compress_outlined,
+                      title: '自动压缩历史上下文',
+                      help: '优先裁剪历史超长工具输出，再生成摘要；失败时不中断未溢出的对话。',
+                      trailing: Switch(
+                        value: _draft.autoCompactionEnabled,
+                        onChanged: enabled
+                            ? (value) => setState(
+                                () => _draft = _draft.copyWith(
+                                  autoCompactionEnabled: value,
+                                ),
+                              )
+                            : null,
                       ),
-                      value: _draft.autoCompactionEnabled,
-                      onChanged: enabled
-                          ? (value) => setState(
-                              () => _draft = _draft.copyWith(
-                                autoCompactionEnabled: value,
-                              ),
-                            )
-                          : null,
                     ),
-                    const SizedBox(height: AppMetrics.spaceMd),
                     _SliderSetting(
-                      label: '自动压缩触发水位',
+                      icon: Icons.water_drop_outlined,
+                      label: '触发水位',
+                      help: '上下文占用达到该比例时触发自动压缩。',
                       valueLabel:
                           '${(_draft.compactionTriggerRatio * 100).round()}%',
                       value: _draft.compactionTriggerRatio,
@@ -344,7 +339,9 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                         final trigger = double.parse(value.toStringAsFixed(2));
                         final target = _draft.compactionTargetRatio >= trigger
                             ? double.parse(
-                                (trigger - 0.1).clamp(0.25, 0.85).toStringAsFixed(2),
+                                (trigger - 0.1)
+                                    .clamp(0.25, 0.85)
+                                    .toStringAsFixed(2),
                               )
                             : _draft.compactionTargetRatio;
                         setState(
@@ -355,14 +352,18 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                         );
                       },
                     ),
-                    const SizedBox(height: AppMetrics.spaceMd),
                     _SliderSetting(
+                      icon: Icons.compress_rounded,
                       label: '压缩后目标水位',
+                      help: '压缩完成后保留的上下文占比。',
                       valueLabel:
                           '${(_draft.compactionTargetRatio * 100).round()}%',
                       value: _draft.compactionTargetRatio,
                       min: 0.25,
-                      max: (_draft.compactionTriggerRatio - 0.05).clamp(0.3, 0.85),
+                      max: (_draft.compactionTriggerRatio - 0.05).clamp(
+                        0.3,
+                        0.85,
+                      ),
                       divisions: 12,
                       enabled: enabled && _draft.autoCompactionEnabled,
                       onChanged: (value) => setState(
@@ -373,10 +374,10 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: AppMetrics.spaceLg),
-                    _OptionGroup(
-                      label: '摘要输出预算上限',
-                      description: '避免摘要过短被截断；遇到截断时还会自动放大重试。',
+                    _SettingBlock(
+                      icon: Icons.summarize_outlined,
+                      label: '摘要输出预算',
+                      help: '摘要模型单次输出上限；遇到截断时自动放大重试。',
                       child: Wrap(
                         spacing: AppMetrics.spaceSm,
                         runSpacing: AppMetrics.spaceSm,
@@ -384,7 +385,7 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                           for (final tokens in const [2048, 4096, 6144, 8192])
                             ChoiceChip(
                               key: Key('execution-summary-tokens-$tokens'),
-                              label: Text('$tokens tokens'),
+                              label: Text('${tokens ~/ 1024}k tokens'),
                               selected: _draft.summaryMaxTokens == tokens,
                               onSelected: enabled
                                   ? (_) => setState(
@@ -397,10 +398,10 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: AppMetrics.spaceLg),
-                    _OptionGroup(
-                      label: '历史超长工具输出前置裁剪',
-                      description: '早于最近 2 轮的超长工具返回保留首尾摘要，仅影响模型视角，不删原日志。',
+                    _SettingBlock(
+                      icon: Icons.content_cut_outlined,
+                      label: '历史工具输出裁剪',
+                      help: '早于最近 2 轮的超长工具输出保留首尾摘要，仅影响模型视角，不删除原日志。',
                       child: Wrap(
                         spacing: AppMetrics.spaceSm,
                         runSpacing: AppMetrics.spaceSm,
@@ -409,7 +410,9 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                             ChoiceChip(
                               key: Key('execution-prune-chars-$chars'),
                               label: Text(
-                                chars == 0 ? '关闭' : '${(chars / 1000).round()}k 字',
+                                chars == 0
+                                    ? '关闭'
+                                    : '${(chars / 1000).round()}k 字',
                               ),
                               selected: _draft.pruneToolResultChars == chars,
                               onSelected: enabled
@@ -434,40 +437,73 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
   }
 }
 
-class _OptionGroup extends StatelessWidget {
-  const _OptionGroup({
+/// 设置卡片里的控制项：标题与说明收进问号提示，右侧显示当前值，下方放控件。
+class _SettingBlock extends StatelessWidget {
+  const _SettingBlock({
+    required this.icon,
     required this.label,
-    required this.description,
+    required this.help,
     required this.child,
+    this.value,
   });
 
+  final IconData icon;
   final String label;
-  final String description;
+  final String help;
+  final String? value;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colors = context.appColors;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: textTheme.titleSmall),
-        const SizedBox(height: AppMetrics.spaceXs),
-        Text(
-          description,
-          style: textTheme.bodySmall?.copyWith(color: colors.textSecondary),
-        ),
-        const SizedBox(height: AppMetrics.spaceSm),
-        child,
-      ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.rowHorizontalInset,
+        vertical: AppMetrics.spaceSm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: AppMetrics.iconMd, color: colors.textSecondary),
+              const SizedBox(width: AppMetrics.spaceMd),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  heightFactor: 1,
+                  child: AppHelpLabel(
+                    label: label,
+                    message: help,
+                    style: textTheme.titleSmall,
+                  ),
+                ),
+              ),
+              if (value != null) ...[
+                const SizedBox(width: AppMetrics.spaceSm),
+                Text(
+                  value!,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: AppMetrics.spaceXs),
+          child,
+        ],
+      ),
     );
   }
 }
 
 class _SliderSetting extends StatelessWidget {
   const _SliderSetting({
+    required this.icon,
     required this.label,
+    required this.help,
     required this.valueLabel,
     required this.value,
     required this.min,
@@ -477,7 +513,9 @@ class _SliderSetting extends StatelessWidget {
     required this.onChanged,
   });
 
+  final IconData icon;
   final String label;
+  final String help;
   final String valueLabel;
   final double value;
   final double min;
@@ -488,31 +526,20 @@ class _SliderSetting extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final colors = context.appColors;
     final safeMax = max <= min ? min + 0.05 : max;
     final clamped = value.clamp(min, safeMax).toDouble();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(child: Text(label, style: textTheme.titleSmall)),
-            Text(
-              valueLabel,
-              style: textTheme.labelLarge?.copyWith(color: colors.primary),
-            ),
-          ],
-        ),
-        Slider(
-          value: clamped,
-          min: min,
-          max: safeMax,
-          divisions: divisions,
-          onChanged: enabled ? onChanged : null,
-        ),
-      ],
+    return _SettingBlock(
+      icon: icon,
+      label: label,
+      help: help,
+      value: valueLabel,
+      child: Slider(
+        value: clamped,
+        min: min,
+        max: safeMax,
+        divisions: divisions,
+        onChanged: enabled ? onChanged : null,
+      ),
     );
   }
 }

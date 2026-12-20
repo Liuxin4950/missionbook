@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/planning_skills.dart';
 import 'package:mission_book/application/assistant/fixed_schedule_import.dart';
@@ -37,6 +38,44 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+  testWidgets('规划技能页宽屏左侧目录右侧预览并可切换', (tester) async {
+    // 上一个用例加载过的资源 Future 属于旧测试 zone，清掉缓存避免一直停在加载态。
+    rootBundle.clear();
+    tester.view.physicalSize = const Size(1440, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: PlanningSkillsPage(catalog: planningSkills(hasContextTools: true)),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+    final split = find.byKey(const Key('planning-skills-split'));
+    expect(split, findsOneWidget);
+    expect(tester.getSize(split).width, 1160.0);
+    expect(find.byKey(const ValueKey('planning-skill-item-planning')), findsOneWidget);
+    // 默认选中首项并在右侧展示文档，点击左侧目录切换预览。
+    final first = tester.widget<MarkdownBody>(find.byType(MarkdownBody)).data;
+    expect(first, contains('mission(method="post", scope="plan")'));
+    await tester.tap(find.byKey(const ValueKey('planning-skill-item-workspace')));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MarkdownBody>(find.byType(MarkdownBody)).data,
+      isNot(first),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('手机查看课表并确认后写入真实任务库', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;

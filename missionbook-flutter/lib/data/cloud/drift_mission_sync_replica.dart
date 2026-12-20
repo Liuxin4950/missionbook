@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../application/cloud/mission_sync_service.dart';
@@ -38,8 +39,18 @@ class DriftMissionSyncReplica implements MissionSyncReplica {
     if (previous == null) {
       await _save(_bindingKey, binding);
     } else if (previous != binding) {
-      throw const MissionSyncException('此工作区已关联另一个同步账号或服务');
+      throw const MissionSyncException(
+        '此工作区已关联其他同步账号，请在「云端账号与设备」中重置本机同步绑定后重试',
+      );
     }
+  });
+
+  @override
+  Future<void> unbind() => _db.transaction(() async {
+    await _support.lock();
+    await (_db.delete(_db.appSettings)
+          ..where((row) => row.key.like('$_prefix%')))
+        .go();
   });
 
   @override

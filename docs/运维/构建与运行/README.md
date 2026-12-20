@@ -6,6 +6,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [后端部署.md](后端部署.md) | Lightsail 上的后端服务、官网站点、HTTPS、数据库与安装包发布 |
 | [Android打包.md](Android打包.md) | Flutter Android 真实构建方式、签名配置现状、产物与注意点 |
 | [LinuxDeb打包.md](LinuxDeb打包.md) | Linux ARM64/AMD64 DEB 一键打包、安装、校验及 Android APK 本地交付流程 |
 | [Windows运行排错.md](Windows运行排错.md) | Windows 桌面构建前提（Visual Studio C++ 工具链）、命令与常见错误排查 |

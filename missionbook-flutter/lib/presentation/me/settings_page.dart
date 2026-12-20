@@ -8,17 +8,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/mission_sync_service.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/notifications/app_notification_service.dart';
 import '../widgets/app_sheets.dart';
 import '../widgets/app_chrome.dart';
 import '../widgets/app_settings_widgets.dart';
+import 'cloud_account_page.dart';
 import 'data_backup_page.dart';
 import 'mission_sync_sheet.dart';
 import 'appearance_preferences_sheets.dart';
 import 'widget_appearance_editor.dart';
 import 'about_page.dart';
+import 'release_dialog.dart';
 import '../onboarding/onboarding_page.dart';
 import '../onboarding/android_permission_setup_sheet.dart';
 import '../assistant/entry/assistant_scope.dart';
@@ -40,12 +43,14 @@ class SettingsPage extends StatefulWidget {
     required this.backup,
     this.notifications,
     this.releaseChecker,
+    this.cloudAccount,
     this.missionSync,
   });
   final AppDevice device;
   final BackupExporter backup;
   final AppNotificationService? notifications;
   final ReleaseChecker? releaseChecker;
+  final CloudAccountController? cloudAccount;
   final MissionSyncService? missionSync;
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -263,6 +268,8 @@ class _SettingsPageState extends State<SettingsPage>
 
   Widget _buildAssistantAndDataSection(BuildContext context) {
     final scope = AssistantScope.maybeOf(context);
+    final cloudAccount = widget.cloudAccount;
+    final missionSync = widget.missionSync;
     return AppSettingsSection(
       title: '助手与数据',
       padding: EdgeInsets.zero,
@@ -295,17 +302,49 @@ class _SettingsPageState extends State<SettingsPage>
                   DataBackupPage(backup: widget.backup, device: widget.device),
             ),
           ),
-          if (widget.missionSync case final service?)
+          if (cloudAccount != null)
+            ListenableBuilder(
+              listenable: cloudAccount,
+              builder: (context, _) => AppSettingsRow(
+                key: const Key('settings-cloud-account-entry'),
+                icon: Icons.account_circle_outlined,
+                title: '云端账号与设备',
+                help: '管理登录会话、密码与多设备同步授权',
+                value: cloudAccount.isSignedIn
+                    ? cloudAccount.currentUser!.displayName
+                    : '未登录',
+                onTap: () => openDetailPane<void>(
+                  context,
+                  label: '云端账号与设备',
+                  builder: (_) => CloudAccountPage(
+                    account: cloudAccount,
+                    missionSync: missionSync,
+                  ),
+                ),
+              ),
+            ),
+          if (cloudAccount != null && missionSync != null)
             AppSettingsRow(
               key: const Key('settings-mission-sync-entry'),
               icon: Icons.cloud_sync_outlined,
               title: '任务同步',
-              help: '手动上传并拉取任务',
+              help: '手动上传并拉取待开始的独立自选任务',
               onTap: () => showAdaptiveSheet<void>(
                 context: context,
                 isDismissible: false,
                 enableDrag: false,
-                builder: (_) => MissionSyncSheet(service: service),
+                builder: (_) => MissionSyncSheet(
+                  service: missionSync,
+                  account: cloudAccount,
+                  onOpenAccount: () => openDetailPane<void>(
+                    context,
+                    label: '云端账号与设备',
+                    builder: (_) => CloudAccountPage(
+                      account: cloudAccount,
+                      missionSync: missionSync,
+                    ),
+                  ),
+                ),
               ),
             ),
         ],
@@ -728,6 +767,7 @@ class _SettingsPageState extends State<SettingsPage>
       final result = await checker.check(device);
       if (!mounted) return;
       setState(() {
+        _checkingForUpdate = false;
         _availableRelease = result.update;
         _updateStatus = result.update != null
             ? '发现新版本 ${result.update!.version}（${result.update!.buildNumber}）'
@@ -735,16 +775,25 @@ class _SettingsPageState extends State<SettingsPage>
             ? '当前已是可用的最新版本'
             : '当前平台和渠道暂无发布记录';
       });
+      if (result.update != null && checker is ReleaseManager && checker.store != null) {
+        await showReleaseDialog(context, checker, result.update!);
+      }
     } on MissionSyncException catch (error) {
       if (mounted) setState(() => _updateStatus = error.message);
     } catch (_) {
       if (mounted) setState(() => _updateStatus = '暂时无法检查更新，请重试');
     } finally {
-      if (mounted) setState(() => _checkingForUpdate = false);
+      if (mounted && _checkingForUpdate) {
+        setState(() => _checkingForUpdate = false);
+      }
     }
   }
 
   Future<void> _openRelease(AvailableRelease release) async {
+    final manager = widget.releaseChecker;
+    if (manager is ReleaseManager && manager.store != null) {
+      return showReleaseDialog(context, manager, release);
+    }
     try {
       if (await launchUrl(
         release.downloadUrl,
@@ -763,6 +812,8 @@ class _SettingsPageState extends State<SettingsPage>
   Widget _buildAboutSection(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final release = _availableRelease;
+    final checker = widget.releaseChecker;
+    final inApp = checker is ReleaseManager && checker.store != null;
     return AppSettingsSection(
       title: '更多',
       padding: EdgeInsets.zero,
@@ -832,13 +883,24 @@ class _SettingsPageState extends State<SettingsPage>
                         alignment: Alignment.centerLeft,
                         child: OutlinedButton(
                           onPressed: () => _openRelease(release),
-                          child: Text(kIsWeb ? '打开新版网页' : '打开下载链接'),
+                          child: Text(inApp ? '查看更新' : kIsWeb ? '打开新版网页' : '打开下载链接'),
                         ),
                       ),
                     ],
                   ],
                 ),
               ),
+            if (checker is ReleaseSource) ...[
+              appSettingsRowDivider,
+              AppSettingsRow(
+                icon: Icons.history_outlined,
+                title: '更新日志',
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => ReleaseHistoryDialog(source: checker, device: widget.device),
+                ),
+              ),
+            ],
           ],
         ],
       ),

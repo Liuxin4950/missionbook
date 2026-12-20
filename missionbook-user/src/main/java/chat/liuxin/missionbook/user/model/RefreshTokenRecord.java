@@ -10,6 +10,7 @@ public record RefreshTokenRecord(
         UUID id,
         UUID userId,
         String deviceId,
+        UUID sessionId,
         String tokenHash,
         Instant expiresAt,
         Instant revokedAt,

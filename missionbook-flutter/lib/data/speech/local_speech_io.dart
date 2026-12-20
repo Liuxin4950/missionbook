@@ -15,7 +15,11 @@ bool get offlineSpeechSupportedOnCurrentPlatform =>
     Platform.isAndroid || Platform.isWindows;
 
 SpeechModelStore createSpeechModelStore() => IoSpeechModelStore(
-  installBundled: Platform.isAndroid ? _installBundled : null,
+  installBundled: Platform.isAndroid
+      ? _installBundled
+      : Platform.isWindows
+      ? _installWindowsModel
+      : null,
 );
 
 LocalSpeechBackend createLocalSpeechBackend({SpeechModelStore? modelStore}) =>
@@ -81,6 +85,38 @@ Future<bool>? _bundleCopy;
 Future<bool> _installBundled() async {
   if (_bundleAbsent) return false;
   return _bundleCopy ??= _copyFromApk().whenComplete(() => _bundleCopy = null);
+}
+
+Future<bool> _installWindowsModel() async {
+  if (_bundleAbsent) return false;
+  return _bundleCopy ??= _copyWindowsModel().whenComplete(
+    () => _bundleCopy = null,
+  );
+}
+
+Future<bool> _copyWindowsModel() async {
+  final source = Directory(
+    '${File(Platform.resolvedExecutable).parent.path}/data/speech/sensevoice',
+  );
+  if (!await source.exists()) {
+    _bundleAbsent = true;
+    return false;
+  }
+  final directory = await IoSpeechModelStore._defaultDirectory();
+  await directory.create(recursive: true);
+  for (final file in senseVoiceFiles) {
+    final target = File('${directory.path}/${file.name}');
+    final staged = await File(
+      '${source.path}/${file.name}',
+    ).copy('${target.path}.bundled.part');
+    if ((await sha256.bind(staged.openRead()).first).toString() !=
+        file.sha256) {
+      await staged.delete();
+      throw const FormatException('安装包内的离线语音模型校验失败');
+    }
+    await staged.rename(target.path);
+  }
+  return true;
 }
 
 Future<bool> _copyFromApk() async {

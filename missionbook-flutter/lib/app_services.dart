@@ -26,18 +26,30 @@ class _AppServices {
       ),
     );
     _missionService = MissionService(repository, attachments: _attachments);
-    _cloudApi = MissionBookApi.configured();
-    final api = _cloudApi;
-    _missionSync = api == null
+    final api = MissionBookApi.configured();
+    _releases = api == null
         ? null
-        : MissionSyncService(
-            api,
-            DriftMissionSyncReplica(
-              repository,
-              server: api.baseUrl,
-              onCommitted: _missionService.refreshAfterExternalCommit,
-            ),
-          );
+        : ReleaseManager(api, createReleaseStore(api.baseUrl, api.channel));
+    if (api == null) {
+      _cloudAccount = null;
+      _missionSync = null;
+    } else {
+      final account = CloudAccountController(
+        remote: api,
+        store: SecureCloudSessionStore(serverBaseUrl: api.baseUrl),
+      );
+      unawaited(account.initialize());
+      _cloudAccount = account;
+      _missionSync = MissionSyncService(
+        api,
+        DriftMissionSyncReplica(
+          repository,
+          server: api.baseUrl,
+          onCommitted: _missionService.refreshAfterExternalCommit,
+        ),
+        runAuthorized: account.withValidAccessToken,
+      );
+    }
     // 启动即回收无引用原件：崩溃或取消留下的副本不必等用户下次打开编辑器才清理。
     // 协调器只执行一次并与提交互斥；失败只记录，不影响启动和后续准备。
     unawaited(() async {
@@ -310,7 +322,8 @@ class _AppServices {
 
   late final AppDatabase _database;
   late final MissionService _missionService;
-  late final MissionBookApi? _cloudApi;
+  late final ReleaseManager? _releases;
+  late final CloudAccountController? _cloudAccount;
   late final MissionSyncService? _missionSync;
   late final GoalService _goalService;
   late final MemoryRepository _memory;
@@ -487,6 +500,7 @@ class _AppServices {
         ),
         (name: 'frontend', close: () async => closeFrontend?.call()),
         (name: 'mission sync', close: () async => _missionSync?.close()),
+        (name: 'cloud account', close: () async => _cloudAccount?.dispose()),
         (name: 'today widget', close: () async => _todayWidget?.close()),
         (name: 'voice', close: _assistantVoice.close),
         // 待处理请求读取聊天/开发控制器，须在它们释放前停用。

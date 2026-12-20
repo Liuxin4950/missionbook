@@ -81,4 +81,25 @@ Name: "{autodesktop}\{#ProductName}"; Filename: "{app}\mission_book.exe"; Workin
 #ifndef TestPackage
 [Run]
 Filename: "{app}\mission_book.exe"; Description: "{cm:LaunchProgram,MissionBook}"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\mission_book.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: IsAppUpdate
+
+[Code]
+function IsAppUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:MISSIONUPDATE|0}') = '1';
+end;
+
+function InitializeSetup: Boolean;
+var
+  Attempts: Integer;
+begin
+  Result := True;
+  if not IsAppUpdate then Exit;
+  for Attempts := 1 to 150 do begin
+    if not CheckForMutexes('Local\MissionBook.SingleInstance') then Exit;
+    Sleep(200);
+  end;
+  Result := False;
+  MsgBox('Please close MissionBook and retry the update.', mbError, MB_OK);
+end;
 #endif

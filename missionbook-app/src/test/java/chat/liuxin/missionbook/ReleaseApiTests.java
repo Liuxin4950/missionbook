@@ -34,6 +34,20 @@ class ReleaseApiTests {
         mvc.perform(check).andExpect(status().isOk()).andExpect(jsonPath("$.updateAvailable").value(true))
                 .andExpect(jsonPath("$.release.buildNumber").value(21));
 
+        var history = get("/api/v1/releases/history").param("platform", "windows")
+                .param("arch", "x64").param("channel", "stable");
+        var newest = release("x64", "stable", 21).replace("{", """
+                {"minimumBuild":21,"publishedAt":"2026-12-20T12:00:00Z","notes":"更新说明",
+                """);
+        Files.writeString(manifest, "[" + release("x64", "stable", 20) + "," + newest + ","
+                + release("x64", "beta", 30) + "]");
+        mvc.perform(history).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].notes").value("更新说明"))
+                .andExpect(jsonPath("$[1].buildNumber").value(20));
+        mvc.perform(check).andExpect(jsonPath("$.release.minimumBuild").value(21));
+        Files.writeString(manifest, "[" + newest.replace("minimumBuild\":21", "minimumBuild\":22") + "]");
+        mvc.perform(check).andExpect(status().isServiceUnavailable());
+
         Files.writeString(manifest, "[]");
         mvc.perform(check).andExpect(status().isOk()).andExpect(jsonPath("$.updateAvailable").value(false))
                 .andExpect(jsonPath("$.release").doesNotExist());

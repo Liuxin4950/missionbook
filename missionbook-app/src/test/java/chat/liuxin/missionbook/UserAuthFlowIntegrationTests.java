@@ -197,7 +197,7 @@ class UserAuthFlowIntegrationTests {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
 
-        // 10. 设备 B 重新登录后，在设备 A 上修改密码：旧密码错误 -> 403；正确改密 -> 204 且自动踢掉设备 B
+        // 10. 设备 B 重新登录后，在设备 A 上修改密码：旧密码错误 -> 403 INVALID_CURRENT_PASSWORD；正确改密 -> 204 且自动踢掉设备 B
         JsonNode loginB2 = loginAndReadJson(email, initialPassword, deviceB, "Windows 台式机", "windows");
         String refreshB3 = loginB2.path("refreshToken").asString();
 
@@ -211,7 +211,7 @@ class UserAuthFlowIntegrationTests {
                                 }
                                 """.formatted(updatedPassword)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+                .andExpect(jsonPath("$.code").value("INVALID_CURRENT_PASSWORD"));
 
         mockMvc.perform(put("/api/v1/users/me/password")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessA2)
@@ -250,6 +250,20 @@ class UserAuthFlowIntegrationTests {
 
         JsonNode loginBNewPass = loginAndReadJson(email, updatedPassword, deviceB, "Windows 台式机", "windows");
         String refreshB4 = loginBNewPass.path("refreshToken").asString();
+
+        // 旧会话不能借同一设备的新登录恢复访问，也不能吊销新会话。
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginB2.path("accessToken").asString()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"refreshToken":"%s","deviceId":"%s"}
+                                """.formatted(refreshB3, deviceB)))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginBNewPass.path("accessToken").asString()))
+                .andExpect(status().isOk());
 
         // 11. 在设备 A 上远程吊销设备 B 会话
         mockMvc.perform(post("/api/v1/users/me/devices/{deviceId}/revoke", deviceB)
@@ -338,6 +352,24 @@ class UserAuthFlowIntegrationTests {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        // 禁用账号改密返回明确的 ACCOUNT_DISABLED，而不是误报当前密码错误
+        mockMvc.perform(put("/api/v1/users/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "currentPassword": "%s",
+                                  "newPassword": "NewPassword456"
+                                }
+                                """.formatted(password)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_DISABLED"));
+
         mockMvc.perform(post("/api/v1/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -346,11 +378,6 @@ class UserAuthFlowIntegrationTests {
                                   "deviceId": "%s"
                                 }
                                 """.formatted(refreshToken, deviceId)))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
-
-        mockMvc.perform(get("/api/v1/users/me")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }

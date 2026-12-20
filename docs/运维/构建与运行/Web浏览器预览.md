@@ -30,7 +30,7 @@ npm run preview
 
 - `npm run dev`（`vite --host 127.0.0.1`）默认 http://127.0.0.1:5173。
 - `npm run preview`（`vite preview --host 127.0.0.1`）默认 http://127.0.0.1:4173，用于检查 `npm run build` 的产物。
-- 官网是纯静态站点，**无运行时后端调用**，因此不存在跨域请求问题；它与 Flutter Web 属不同来源，数据互不共享。
+- 官网是静态站点。生产环境中站点与后端同源部署，下载区通过同源 `GET /api/v1/releases/check` 解析最新 stable 安装包地址与 SHA-256，不存在跨域请求问题；本地 `dev` / `preview` 没有同源后端，下载区会显示不可用提示并保留源码入口。它与 Flutter Web 属不同来源，数据互不共享。
 
 ## 端口与跨域注意点
 

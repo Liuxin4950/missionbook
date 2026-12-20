@@ -186,23 +186,40 @@ class AppSettingsSection extends StatelessWidget {
     super.key,
     required this.title,
     required this.child,
+    this.help,
     this.padding = const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
   });
 
   final String title;
   final Widget child;
+  final String? help;
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      AppSectionHeader(title, subtle: true),
-      const SizedBox(height: AppMetrics.spaceSm),
-      AppSectionCard(padding: padding, child: child),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final subtleStyle = Theme.of(context).textTheme.titleSmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+    );
+    final trimmedHelp = help?.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (trimmedHelp != null && trimmedHelp.isNotEmpty)
+          AppHelpLabel(
+            label: title,
+            message: trimmedHelp,
+            style: subtleStyle,
+            maxLines: 1,
+          )
+        else
+          AppSectionHeader(title, subtle: true),
+        const SizedBox(height: AppMetrics.spaceSm),
+        AppSectionCard(padding: padding, child: child),
+      ],
+    );
+  }
 }
 
 /// 响应式设置分区网格：手机端单列纵向排布，平板/桌面宽屏自动双列瀑布流分栏。

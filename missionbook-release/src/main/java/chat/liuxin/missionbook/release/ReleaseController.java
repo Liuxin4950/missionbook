@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -43,15 +44,28 @@ public class ReleaseController {
     @GetMapping("/check")
     public ResponseEntity<UpdateCheck> check(@RequestParam String platform, @RequestParam String arch,
                                             @RequestParam String channel, @RequestParam int buildNumber) {
-        if (!PLATFORMS.contains(platform) || !validIdentifier(arch) || !validIdentifier(channel) || buildNumber < 1) {
+        if (buildNumber < 1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid_release_target");
         }
-        Release latest = Arrays.stream(readManifest())
-                .filter(release -> release.platform().equals(platform) && release.arch().equals(arch)
-                        && release.channel().equals(channel))
-                .max(Comparator.comparingInt(Release::buildNumber)).orElse(null);
+        Release latest = matching(platform, arch, channel).stream().findFirst().orElse(null);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new UpdateCheck(latest != null && latest.buildNumber() > buildNumber, latest));
+    }
+
+    @GetMapping("/history")
+    public ResponseEntity<List<Release>> history(@RequestParam String platform, @RequestParam String arch,
+                                                 @RequestParam String channel) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(matching(platform, arch, channel));
+    }
+
+    private List<Release> matching(String platform, String arch, String channel) {
+        if (!PLATFORMS.contains(platform) || !validIdentifier(arch) || !validIdentifier(channel)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid_release_target");
+        }
+        return Arrays.stream(readManifest())
+                .filter(release -> release.platform().equals(platform) && release.arch().equals(arch)
+                        && release.channel().equals(channel))
+                .sorted(Comparator.comparingInt(Release::buildNumber).reversed()).toList();
     }
 
     private Release[] readManifest() {
@@ -83,11 +97,11 @@ public class ReleaseController {
     public record UpdateCheck(boolean updateAvailable, Release release) {}
 
     public record Release(String platform, String arch, String channel, String version, int buildNumber,
-                          String notes, URI downloadUrl, String sha256) {
+                          String notes, URI downloadUrl, String sha256, Integer minimumBuild, java.time.Instant publishedAt) {
         boolean valid() {
             return platform != null && PLATFORMS.contains(platform) && validIdentifier(arch)
                     && validIdentifier(channel) && version != null && !version.isBlank() && version.length() <= 64
-                    && buildNumber > 0 && (notes == null || notes.length() <= 10000)
+                    && buildNumber > 0 && (minimumBuild == null || minimumBuild > 0 && minimumBuild <= buildNumber) && (notes == null || notes.length() <= 10000)
                     && downloadUrl != null && "https".equals(downloadUrl.getScheme())
                     && downloadUrl.getHost() != null && downloadUrl.getUserInfo() == null
                     && (sha256 == null ? "web".equals(platform) : SHA256.matcher(sha256).matches());

@@ -1,6 +1,10 @@
 # MissionBook 官网
 
-静态产品站点，使用 Vite、Vue 3 和 TypeScript。沿用和纸与墨绿的视觉设计，链接到 GitHub 源码、构建指南、反馈和客户端许可证。
+静态产品站点，使用 Vite、Vue 3 和 TypeScript。沿用和纸与墨绿的视觉设计，提供最新稳定版 Android / Windows 安装包下载，并链接到 GitHub 源码、构建指南、反馈和客户端许可证。
+
+## 安装包下载区
+
+下载区在同源下请求 `GET /api/v1/releases/check`，解析 Android arm64 与 Windows x64 最新 stable 发布记录，展示版本、构建号、下载地址与 SHA-256。生产环境中官网与后端由同一 Nginx 提供，因此无需跨域配置；本地 `npm run dev` / `npm run preview` 没有同源后端，下载区显示不可用提示并保留源码入口。
 
 ## 环境
 
@@ -25,7 +29,7 @@ npm run build
 npm run preview
 ```
 
-构建结果写入 `dist/`，适合部署到站点根路径。
+构建结果写入 `dist/`，适合部署到站点根路径。线上站点位于 `https://3.106.247.74/`，构建时设置 `MISSIONBOOK_SITE_ORIGIN`，产物部署到服务器 `/var/www/missionbook/site`，步骤见 [后端部署](../docs/运维/构建与运行/后端部署.md)。
 
 ## 分享封面
 

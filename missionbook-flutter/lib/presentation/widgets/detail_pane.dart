@@ -165,6 +165,7 @@ class DetailPaneController extends ChangeNotifier {
   int? _fullScreenEntryDepth;
   double _paneSplitRatio = 0.5;
   double? _panePreviewWidth;
+  bool _openSubpagesInPane = true;
 
   /// 只在助手会话是栈顶时可调；普通详情不继承分屏展示模式。
   bool get isAssistantConversationActive =>
@@ -184,11 +185,31 @@ class DetailPaneController extends ChangeNotifier {
 
   bool get isPaneFullScreen => _paneDisplayMode == PaneDisplayMode.fullScreen;
 
+  /// 「以分页打开子页面」偏好；关闭后子页面以整页承载，不属于可还原的折叠态。
+  bool get openSubpagesInPane => _openSubpagesInPane;
+
+  /// 当前全屏是否由并排分页显式折叠而来；只有这种全屏才提供「还原并排分页」。
+  bool get canRestorePaneSplit =>
+      isPaneFullScreen && _fullScreenEntryDepth != null;
+
   /// 全屏返回时，只有退回到进入全屏时的页面深度才恢复并排。
   bool get shouldRestorePaneOnBack =>
-      isPaneFullScreen &&
+      canRestorePaneSplit &&
       _fullScreenEntryDepth != null &&
       entries.length <= _fullScreenEntryDepth!;
+
+  /// 同步偏好：关闭时立即收起并排（整页不可还原），重新开启时恢复当前并排。
+  void setOpenSubpagesInPane(bool enabled) {
+    if (_openSubpagesInPane == enabled) return;
+    _openSubpagesInPane = enabled;
+    if (!enabled) {
+      _setPaneDisplayMode(PaneDisplayMode.fullScreen, restoreOnBack: false);
+    } else if (_paneDisplayMode == PaneDisplayMode.fullScreen &&
+        _fullScreenEntryDepth == null) {
+      _setPaneDisplayMode(PaneDisplayMode.split);
+    }
+    notifyListeners();
+  }
 
   /// 最后一次提交的助手栏比例，不包含门槽；布局夹取不覆盖它。
   double get paneSplitRatio => _paneSplitRatio;
@@ -203,9 +224,11 @@ class DetailPaneController extends ChangeNotifier {
 
   /// 切换当前页面工作区的全屏/并排显示，不改变导航栈。
   void togglePaneFullScreen() {
-    setPaneDisplayMode(
-      isPaneFullScreen ? PaneDisplayMode.split : PaneDisplayMode.fullScreen,
-    );
+    if (isPaneFullScreen) {
+      restorePaneSplit();
+      return;
+    }
+    setPaneDisplayMode(PaneDisplayMode.fullScreen);
   }
 
   void setPaneDisplayMode(PaneDisplayMode mode, {bool restoreOnBack = true}) {
@@ -229,7 +252,10 @@ class DetailPaneController extends ChangeNotifier {
     _panePreviewWidth = null;
   }
 
-  void restorePaneSplit() => setPaneDisplayMode(PaneDisplayMode.split);
+  void restorePaneSplit() {
+    if (!canRestorePaneSplit) return;
+    setPaneDisplayMode(PaneDisplayMode.split);
+  }
 
   /// 丢弃拖动预览并保留上次提交比例：取消、窗口宽度或可见栈顶变化时使用。
   void cancelPaneResize() {
@@ -431,7 +457,9 @@ class DetailPaneController extends ChangeNotifier {
       _panePreviewWidth = null;
       if (presentFromWorkspace) {
         _setPaneDisplayMode(
-          initialDisplayMode ?? PaneDisplayMode.split,
+          !_openSubpagesInPane
+              ? PaneDisplayMode.fullScreen
+              : initialDisplayMode ?? PaneDisplayMode.split,
           restoreOnBack: false,
         );
       }

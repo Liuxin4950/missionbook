@@ -1,3 +1,4 @@
+import 'cloud_account_models.dart';
 import 'mission_sync_task.dart';
 
 class MissionSyncException implements Exception {
@@ -36,12 +37,15 @@ typedef MissionSyncResult = ({
   List<String> conflicts,
 });
 
+typedef AuthorizedCloudRunner =
+    Future<T> Function<T>(Future<T> Function(String accessToken) action);
+
 abstract interface class MissionSyncRemote {
-  Future<MissionSyncPage> listMissions(String token, {String? after});
+  Future<MissionSyncPage> listMissions(String accessToken, {String? after});
 
   /// null 表示比较并写入时发生了版本冲突。
   Future<RemoteMissionSnapshot?> writeMission(
-    String token,
+    String accessToken,
     String id,
     int baseRevision,
     MissionSyncTask? task,
@@ -50,6 +54,7 @@ abstract interface class MissionSyncRemote {
 
 abstract interface class MissionSyncReplica {
   Future<void> bind(String account);
+  Future<void> unbind();
   Future<Set<String>> localIds();
   Future<Map<String, LocalMissionSyncState>> readBatch(List<String> ids);
   Future<bool> markPending(
@@ -64,25 +69,56 @@ abstract interface class MissionSyncReplica {
   );
 }
 
-/// 每次由设置页发起，网络往返在本地事务外进行。
+/// 任务多端同步编排服务：通过账号会话自动注入并刷新 Access Token，网络往返在本地事务外进行。
 class MissionSyncService {
-  MissionSyncService(this._remote, this._local);
+  MissionSyncService(
+    this._remote,
+    this._local, {
+    AuthorizedCloudRunner? runAuthorized,
+  }) : _runAuthorized = runAuthorized;
 
   final MissionSyncRemote _remote;
   final MissionSyncReplica _local;
-  static final _token = RegExp(r'^[A-Za-z0-9_-]{43}$');
+  final AuthorizedCloudRunner? _runAuthorized;
   Future<MissionSyncResult>? _active;
   bool _closed = false;
 
   bool get busy => _active != null;
 
-  Future<MissionSyncResult> sync(String token) async {
+  /// 使用当前已登录账号会话执行同步（自动处理 Access Token 刷新）。
+  Future<MissionSyncResult> sync() {
+    final runner = _runAuthorized;
+    if (runner == null) {
+      throw const MissionSyncException('尚未配置账号认证会话，无法发起同步');
+    }
+    return _startSync(runner);
+  }
+
+  /// 使用显式 Access Token 执行同步（仅供单元测试或独立调试使用；生产路径统一走 [sync]）。
+  Future<MissionSyncResult> syncWithToken(String accessToken) {
+    final cleanToken = accessToken.trim();
+    if (cleanToken.isEmpty) {
+      throw const MissionSyncException('登录凭据不能为空');
+    }
+    return _startSync(<T>(action) => action(cleanToken));
+  }
+
+  /// 解除本机与旧同步账号的绑定并清空全部版本基线/未确认写入，下次同步按当前账号重新绑定。
+  Future<void> resetBinding() async {
+    if (_closed || busy) {
+      throw const MissionSyncException('当前工作区无法重置同步绑定');
+    }
+    await _local.unbind();
+  }
+
+  Future<MissionSyncResult> _startSync(AuthorizedCloudRunner runner) async {
     if (_closed || busy) throw const MissionSyncException('当前工作区无法开始同步');
-    if (!_token.hasMatch(token)) throw const MissionSyncException('同步凭据格式有误');
-    final operation = _run(token);
+    final operation = _run(runner);
     _active = operation;
     try {
       return await operation;
+    } on CloudApiException catch (error) {
+      throw _translateCloudError(error);
     } finally {
       _active = null;
     }
@@ -93,12 +129,12 @@ class MissionSyncService {
     try {
       await _active;
     } catch (_) {
-      // 进行中的操作由设置页负责呈现错误。
+      // 进行中的操作由调用页面负责呈现错误。
     }
   }
 
-  Future<MissionSyncResult> _run(String token) async {
-    var page = await _remote.listMissions(token);
+  Future<MissionSyncResult> _run(AuthorizedCloudRunner runner) async {
+    var page = await _runRemote(runner, (token) => _remote.listMissions(token));
     _ensureOpen();
     final account = page.account;
     await _local.bind(account);
@@ -110,7 +146,9 @@ class MissionSyncService {
 
     do {
       _ensureOpen();
-      if (page.account != account) throw const MissionSyncException('同步账号已变化');
+      if (page.account != account) {
+        throw const MissionSyncException('同步账号已变化');
+      }
       final remote = {for (final cloud in page.missions) cloud.id: cloud};
       remaining.removeAll(remote.keys);
       await for (final entry in _states(remote.keys)) {
@@ -139,7 +177,7 @@ class MissionSyncService {
           }
         } else if (base?.revision == cloud.revision &&
             base?.fingerprint == cloud.fingerprint) {
-          if (await _upload(token, cloud.id, cloud.revision, local)) {
+          if (await _upload(runner, cloud.id, cloud.revision, local)) {
             uploaded++;
           } else {
             conflicts.add(label);
@@ -159,7 +197,10 @@ class MissionSyncService {
       }
       final next = page.nextAfter;
       if (next == null) break;
-      page = await _remote.listMissions(token, after: next);
+      page = await _runRemote(
+        runner,
+        (token) => _remote.listMissions(token, after: next),
+      );
     } while (true);
 
     await for (final entry in _states(remaining)) {
@@ -174,7 +215,7 @@ class MissionSyncService {
         conflicts.add(task.title);
         continue;
       }
-      if (await _upload(token, id, 0, local)) {
+      if (await _upload(runner, id, 0, local)) {
         uploaded++;
       } else {
         conflicts.add(task.title);
@@ -208,22 +249,44 @@ class MissionSyncService {
   }
 
   Future<bool> _upload(
-    String token,
+    AuthorizedCloudRunner runner,
     String id,
     int baseRevision,
     LocalMissionSyncState local,
   ) async {
     if (!await _local.markPending(id, baseRevision, local)) return false;
     _ensureOpen();
-    final saved = await _remote.writeMission(
-      token,
-      id,
-      baseRevision,
-      local.task,
+    final saved = await _runRemote(
+      runner,
+      (token) => _remote.writeMission(token, id, baseRevision, local.task),
     );
     if (saved == null) return false;
     await _local.acknowledge(saved);
     return true;
+  }
+
+  Future<T> _runRemote<T>(
+    AuthorizedCloudRunner runner,
+    Future<T> Function(String accessToken) call,
+  ) async {
+    try {
+      return await runner(call);
+    } on CloudApiException catch (error) {
+      throw _translateCloudError(error);
+    }
+  }
+
+  static MissionSyncException _translateCloudError(CloudApiException error) {
+    if (error.isUnauthenticated) {
+      return const MissionSyncException('请先登录，或重新登录后再同步');
+    }
+    if (error.code == 'ACCOUNT_DISABLED') {
+      return const MissionSyncException('当前账号已被停用，无法同步');
+    }
+    if (error.code == 'SYNC_NOT_AUTHORIZED' || error.isForbidden) {
+      return const MissionSyncException('当前设备尚未开启云端同步，请先开启本机同步授权');
+    }
+    return MissionSyncException(error.displayMessage);
   }
 
   void _ensureOpen() {

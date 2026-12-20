@@ -39,6 +39,7 @@ import 'chat_composer_controls.dart';
 import 'chat_composer_tools.dart';
 import 'assistant_chat_helpers.dart';
 import '../../widgets/app_expansion.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 import '../../missions/shared/mission_display_widgets.dart';
@@ -953,127 +954,15 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   Widget _buildModePill() {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final appColors = context.appColors;
-    final scaler = MediaQuery.textScalerOf(context);
-    const inset = AppMetrics.spaceXs;
-    const verticalInset = 7.0;
-    final track = appColors.surfaceMuted;
-    final selection = appColors.card;
-    final hoveredLabel = Color.alphaBlend(
-      colors.onSurface.withValues(alpha: .4),
-      colors.onSurfaceVariant,
-    );
-
-    return Align(
-      alignment: AlignmentDirectional.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: double.infinity),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final showIcons = box.maxWidth >= 62 + 2 * scaler.scale(32);
-
-            Widget option(bool development) {
-              final selected = development == _developmentModeSelected;
-              return Expanded(
-                child: Semantics(
-                  selected: selected,
-                  inMutuallyExclusiveGroup: true,
-                  child: AppPillButton(
-                    onPressed: () => _selectMode(development),
-                    foreground: selected
-                        ? appColors.primary
-                        : colors.onSurfaceVariant,
-                    highlightForeground: selected
-                        ? appColors.primary
-                        : hoveredLabel,
-                    textStyle: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                    hitPadding: const EdgeInsets.symmetric(
-                      horizontal: inset,
-                      vertical: verticalInset,
-                    ),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 30),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (showIcons) ...[
-                            Icon(
-                              development
-                                  ? Icons.code_rounded
-                                  : Icons.event_note_rounded,
-                              size: AppMetrics.iconMd,
-                            ),
-                            const SizedBox(width: AppMetrics.spaceXs),
-                          ],
-                          Flexible(
-                            child: Text(
-                              development ? '开发' : '规划',
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }
-
-            return Stack(
-              key: const Key('assistant-mode-switch'),
-              children: [
-                Positioned.fill(
-                  top: inset,
-                  bottom: inset,
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: track,
-                      shape: const StadiumBorder(),
-                    ),
-                  ),
-                ),
-                Positioned.fill(
-                  top: verticalInset,
-                  bottom: verticalInset,
-                  child: AnimatedAlign(
-                    alignment: _developmentModeSelected
-                        ? AlignmentDirectional.centerEnd
-                        : AlignmentDirectional.centerStart,
-                    duration: AppMotion.resolve(context, AppMotion.quick),
-                    curve: AppMotion.curve,
-                    child: FractionallySizedBox(
-                      widthFactor: .5,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: inset),
-                        child: DecoratedBox(
-                          decoration: ShapeDecoration(
-                            color: selection,
-                            shape: StadiumBorder(
-                              side: BorderSide(color: appColors.hairline),
-                            ),
-                            shadows: [
-                              BoxShadow(
-                                color: appColors.shadow.withValues(alpha: .08),
-                                blurRadius: 4,
-                                offset: const Offset(0, 1),
-                              ),
-                            ],
-                          ),
-                          child: const SizedBox.expand(),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Row(children: [option(false), option(true)]),
-              ],
-            );
-          },
-        ),
+    return SizedBox(
+      height: AppMetrics.touchTargetMin,
+      child: AppSegmentedControl<bool>(
+        key: const Key('assistant-mode-switch'),
+        pill: true,
+        options: const {false: '规划', true: '开发'},
+        icons: const {false: Icons.event_note_rounded, true: Icons.code_rounded},
+        selected: _developmentModeSelected,
+        onSelected: _selectMode,
       ),
     );
   }

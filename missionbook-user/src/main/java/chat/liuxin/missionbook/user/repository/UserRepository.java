@@ -49,11 +49,19 @@ public class UserRepository {
     }
 
     public Optional<UserAccount> findById(UUID userId) {
+        return findById(userId, false);
+    }
+
+    public Optional<UserAccount> lockById(UUID userId) {
+        return findById(userId, true);
+    }
+
+    private Optional<UserAccount> findById(UUID userId, boolean lock) {
         return jdbcClient.sql("""
                         SELECT id, email, password_hash, nickname, role, status, created_at, updated_at
                         FROM users
                         WHERE id = :id
-                        """)
+                        """ + (lock ? "FOR UPDATE" : ""))
                 .param("id", userId)
                 .query(UserRepository::mapUserRow)
                 .optional();
