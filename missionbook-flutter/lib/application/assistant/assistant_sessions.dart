@@ -375,7 +375,9 @@ class _AssistantSessions {
 
   Future<void> _finishTurn(AgentRunResult result) async {
     _errorMessage = _connectionInterrupted
-        ? '连接中断已恢复，可以继续本轮或发送新消息'
+        ? (_controller._shouldAutoResumePlanningGoal(result)
+              ? null
+              : '连接中断已恢复，可以继续本轮或发送新消息')
         : result.failure?.message;
     await _refreshConversations();
   }
@@ -631,10 +633,29 @@ class _AssistantSessions {
     }
   }
 
-  void stop() {
+  /// 用户主动停止：暂停当前持续目标并结束本轮。
+  void stop() => _cancelTurn(
+    pauseGoal: true,
+    connectionInterrupted: false,
+    pendingReason: '用户停止了本轮',
+  );
+
+  /// 回前台连接看门狗结束失效等待：不暂停或解除持续目标，由轮次结束后自动续跑。
+  void interruptConnection() => _cancelTurn(
+    pauseGoal: false,
+    connectionInterrupted: true,
+    pendingReason: '连接中断，已结束旧等待',
+  );
+
+  void _cancelTurn({
+    required bool pauseGoal,
+    required bool connectionInterrupted,
+    required String pendingReason,
+  }) {
     _sendCancelled = true;
+    _connectionInterrupted = connectionInterrupted;
     final currentId = active?.id;
-    if (currentId != null) {
+    if (currentId != null && pauseGoal) {
       _controller._disarmPlanningGoal(currentId, pauseIfActive: true);
     }
     _controller._gateway.interruptObsoleteRequests();
@@ -645,7 +666,7 @@ class _AssistantSessions {
     }
     session.cancel();
     for (final pending in _controller._pending.values.toList()) {
-      pending.deny('用户停止了本轮');
+      pending.deny(pendingReason);
     }
     _controller._notifyListeners();
   }

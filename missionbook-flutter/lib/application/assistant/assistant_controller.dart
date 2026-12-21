@@ -914,23 +914,27 @@ class AssistantController extends ChangeNotifier {
           'method': {
             'type': 'string',
             'enum': ['get', 'update', 'post'],
+            'description': '必填：get 查询目标与步骤；update 同步完整步骤清单；post 提交验收或标记受阻',
           },
           'scope': {
             'type': 'string',
             'enum': ['verify', 'block'],
+            'description': 'method="post" 时的动作：verify 提交验收证据；block 标记受阻',
           },
           'steps': {
             'type': 'array',
+            'description': 'method="update" 时提交的完整步骤清单（未传的旧步骤会被替换）',
             'items': {
               'type': 'object',
               'properties': {
-                'id': {'type': 'string'},
-                'title': {'type': 'string'},
+                'id': {'type': 'string', 'description': '步骤编号，沿用已有编号'},
+                'title': {'type': 'string', 'description': '步骤标题'},
                 'status': {
                   'type': 'string',
                   'enum': ['pending', 'inProgress', 'done', 'failed'],
+                  'description': '步骤状态',
                 },
-                'note': {'type': 'string'},
+                'note': {'type': 'string', 'description': '可选进度备注'},
               },
               'required': ['title', 'status'],
             },
@@ -1264,16 +1268,48 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
+  /// 连接看门狗中断导致本轮取消时，若存在活跃且已武装的持续目标，自动续跑本轮。
+  bool _shouldAutoResumePlanningGoal(AgentRunResult result) =>
+      result.reason == AgentStopReason.cancelled &&
+      _sessions._connectionInterrupted &&
+      hasActiveArmedPlanningGoal &&
+      isProfileSelectable(modelProfileId) &&
+      !needsOutcomeResolution;
+
   void _schedulePostTurnContinuation(String sessionId, AgentRunResult result) {
-    if (_closed ||
-        _disposed ||
-        _drainingQueue ||
+    if (_closed || _disposed || currentSessionId != sessionId) {
+      return;
+    }
+    if (_shouldAutoResumePlanningGoal(result)) {
+      scheduleMicrotask(
+        () => unawaited(_resumeGoalAfterInterruption(sessionId)),
+      );
+      return;
+    }
+    if (_drainingQueue ||
         result.reason != AgentStopReason.completed ||
-        _sessions._sendCancelled ||
-        currentSessionId != sessionId) {
+        _sessions._sendCancelled) {
       return;
     }
     scheduleMicrotask(() => unawaited(_drainAfterTurn(sessionId)));
+  }
+
+  Future<void> _resumeGoalAfterInterruption(String sessionId) async {
+    if (_closed ||
+        _disposed ||
+        currentSessionId != sessionId ||
+        !_sessions._connectionInterrupted ||
+        !hasActiveArmedPlanningGoal ||
+        !canContinueInterrupted) {
+      return;
+    }
+    try {
+      await _sessions.resume();
+    } catch (error) {
+      if (!_closed && !_disposed) {
+        _setError(userErrorMessage(error, fallback: '自动继续本轮失败，请手动点击继续本轮'));
+      }
+    }
   }
 
   Future<void> _drainAfterTurn(String sessionId) async {
@@ -1548,7 +1584,9 @@ class AssistantController extends ChangeNotifier {
   void _watchResumedConnection() {
     _resumeWatchdog?.cancel();
     final progress = _progressFingerprint;
-    _resumeWatchdog = Timer(resumeGrace, () {
+    // 持续目标常伴随长上下文与高推理首 token，放宽回前台断线判定避免误杀。
+    final grace = hasActiveArmedPlanningGoal ? resumeGrace * 2 : resumeGrace;
+    _resumeWatchdog = Timer(grace, () {
       if (_closed || _backgrounded || !isRunning) {
         return;
       }
@@ -1560,8 +1598,7 @@ class AssistantController extends ChangeNotifier {
         _watchResumedConnection();
         return;
       }
-      _sessions._connectionInterrupted = true;
-      stop();
+      _sessions.interruptConnection();
       _setError('连接已中断，正在结束旧请求；随后可继续本轮');
     });
   }

@@ -13,6 +13,20 @@ const unifiedToolNames = <String>{
   'skill',
 };
 
+/// 额外通过 `(method, scope, mode)` 路由、执行时需再次解析原始参数的工具。
+/// 授权准备与提案编辑都必须保留路由参数，避免执行前丢失 `method` / `scope`。
+const routedPlanningToolNames = <String>{
+  'planningGoal',
+  'devExecute',
+  'planningSchedule',
+};
+
+/// 所有需要保留路由参数的已注册工具：9 个统一资源工具 + 规划专属额外工具。
+const routedToolNames = <String>{
+  ...unifiedToolNames,
+  ...routedPlanningToolNames,
+};
+
 /// 含写操作或混合读写能力的统一资源工具名。
 const unifiedWriteResources = <String>{
   'goal',

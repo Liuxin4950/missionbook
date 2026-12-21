@@ -83,7 +83,7 @@ class _AssistantOperations {
     if (pending == null || pending.decided) {
       return '这份提案已失效，请重新检查';
     }
-    if (unifiedToolNames.contains(pending.operation.toolName)) {
+    if (routedToolNames.contains(pending.operation.toolName)) {
       for (final fixed in ['method', 'scope', 'mode']) {
         if (input[fixed] != pending.prepared.input[fixed]) {
           return '不能在编辑提案时更改操作类型或范围，请取消后重新提出';

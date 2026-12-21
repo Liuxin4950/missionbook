@@ -18,7 +18,7 @@ extension _AssistantToolPreparation on AssistantTools {
       planningScope: planningScope,
       readOnly: resolved.readOnly,
     );
-    if (!unifiedToolNames.contains(rawToolName)) return result;
+    if (!routedToolNames.contains(rawToolName)) return result;
     final merged = Map<String, Object?>.of(rawInput);
     for (final entry in result.input.entries) {
       if (entry.key == 'action' ||

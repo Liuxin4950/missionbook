@@ -33,6 +33,7 @@ description: 资料空间大文件高效阅读、代码查看与超长文档/小
    - 全部写完后，调用 `library(method="get", scope="info", fileId=...)` 核对真实 `characters`（总字数）、`lines`（总行数）与 `bytes`。
    - 聊天框内给出简洁的完成总结（真实字数、章数、文件结构与后续可修改方向），并提示用户可直接点击/长按下方**文件交付卡片**打开阅读或下载保存到本地。
    - **禁止编造无法打开的 `file://` 或相对路径链接**：系统会在回复下方自动渲染可点击打开与下载的文件交付卡片。若需在正文中引用文件，直接写文件名，或使用 `library://<fileId>` 形式（宿主会将其拦截并直接打开对应资料）。
+6. **持续目标同步**：若当前会话开启了持续目标，每完成一个阶段调用 `planningGoal(method="update", steps=[...])` 提交完整步骤清单；全部交付后调用 `planningGoal(method="post", scope="verify", evidenceSummary="...", deliverableFileIds=[...])` 提交真实验收证据。
 
 ## 三、注意事项
 

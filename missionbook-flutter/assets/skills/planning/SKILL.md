@@ -34,3 +34,8 @@ description: 拆解目标、滚动排期、改期、资料库与角色设定
 - **`persona`**（角色与个人技能）
   - `method="get"`：读取 `ROLE.md` 或 `SKILLS.md`（可选 `includeHistory=true` 查历史版本）。
   - `method="update"`：修改名称/称呼/角色/风格或完整文档；传 `revisionId` 即回滚到指定历史版本。
+- **`planningGoal`**（持续目标进度与验收；仅在当前会话已开启持续目标时可用）
+  - `method="get"`：查看当前目标、步骤清单与验收标准。
+  - `method="update"`：传入完整 `steps` 数组同步步骤状态（每项含 `id`、`title`、`status`: `pending`/`inProgress`/`done`/`failed`；未列出的旧步骤会被替换，必须传完整清单）；每完成一个阶段立即同步。
+  - `method="post", scope="verify"`：全部步骤完成后提交 `evidenceSummary`（写明实际读取的文件与实测字数/行数）及 `deliverableFileIds`；验收不通过会返回缺口，需按缺口返工后重新调用 `verify`。
+  - `method="post", scope="block"`：仅在确需用户决策或外部授权时提交 `message` 标记受阻。

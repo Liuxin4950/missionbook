@@ -29,11 +29,9 @@ final class AssistantPermissionDecision {
 const _knownWriteTools = <String>{
   ...unifiedWriteResources,
   ...legacyWriteTools,
-  'planningGoal',
-  'devExecute',
+  ...routedPlanningToolNames,
   'runDevTask',
   'reworkDevTask',
-  'planningSchedule',
   'createPlanningSchedule',
   'updatePlanningSchedule',
   'deletePlanningSchedule',
