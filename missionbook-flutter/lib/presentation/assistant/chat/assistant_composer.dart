@@ -2,6 +2,21 @@ part of 'assistant_page.dart';
 
 /// 输入区与会话页面共用同一份草稿、焦点和语音状态。
 extension _AssistantComposer on _AssistantPageState {
+  bool _canSubmitDraft(
+    AssistantController controller,
+    TextEditingValue value,
+  ) =>
+      (value.text.trim().isNotEmpty ||
+          (!_goalMode && _attachments.isNotEmpty)) &&
+      (controller.isRunning ? !_goalMode : !controller.isBusy) &&
+      !controller.needsOutcomeResolution &&
+      !controller.compacting &&
+      !controller.initializing &&
+      !_picking &&
+      !(_voice?.busy ?? false) &&
+      !(_voice?.listening ?? false) &&
+      value.composing.isCollapsed;
+
   Widget _buildComposer(
     AssistantController controller,
   ) => ValueListenableBuilder<TextEditingValue>(
@@ -18,29 +33,12 @@ extension _AssistantComposer on _AssistantPageState {
       final hasDraftContent = goalMode
           ? value.text.trim().isNotEmpty
           : value.text.trim().isNotEmpty || _attachments.isNotEmpty;
-      final canSend =
-          hasDraftContent &&
-          !controller.isBusy &&
-          !controller.needsOutcomeResolution &&
-          !controller.compacting &&
-          !controller.initializing &&
-          !_picking &&
-          !(_voice?.busy ?? false) &&
-          !(_voice?.listening ?? false);
       final canStop = controller.isRunning;
-      final canSendDuringRun =
-          canStop &&
-          !goalMode &&
-          hasDraftContent &&
-          value.composing.isCollapsed &&
-          !_picking &&
-          !(_voice?.busy ?? false) &&
-          !(_voice?.listening ?? false);
-      final canSubmit = canSend && value.composing.isCollapsed;
-      final action = canStop
-          ? controller.stop
-          : canSubmit
+      final canSubmit = _canSubmitDraft(controller, value);
+      final action = canSubmit
           ? () => unawaited(_send())
+          : canStop && !hasDraftContent
+          ? controller.stop
           : null;
       return ChatComposerSurface(
         outerKey: const Key('assistant-composer'),
@@ -194,7 +192,10 @@ extension _AssistantComposer on _AssistantPageState {
                       hintText: goalMode
                           ? '描述要持续推进的目标…'
                           : canStop
-                          ? '运行中：输入内容可「引导」当前步骤或「排队」稍后执行…'
+                          ? controller.planningMessageMode ==
+                                    PlanningMessageMode.queue
+                                ? '继续发消息，发送后自动排队…'
+                                : '继续发消息，引导当前轮…'
                           : '发消息给${controller.persona.name}…',
                       filled: false,
                       contentPadding: chatComposerInputPadding(context),
@@ -206,43 +207,6 @@ extension _AssistantComposer on _AssistantPageState {
                 ),
               ],
             ),
-            if (canSendDuringRun && !_recordingVoice)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
-                child: Wrap(
-                  spacing: AppMetrics.spaceSm,
-                  runSpacing: AppMetrics.spaceXs,
-                  alignment: WrapAlignment.end,
-                  children: [
-                    FilledButton.tonalIcon(
-                      key: const Key('assistant-running-send'),
-                      onPressed: () {
-                        final mode = controller.planningMessageMode;
-                        if (mode == PlanningMessageMode.queue) {
-                          unawaited(controller.enqueueDraft());
-                        } else {
-                          unawaited(controller.steerDraft());
-                        }
-                        _inputFocus.requestFocus();
-                      },
-                      icon: Icon(
-                        controller.planningMessageMode ==
-                                PlanningMessageMode.queue
-                            ? Icons.queue_outlined
-                            : Icons.alt_route_rounded,
-                        size: AppMetrics.iconSm,
-                      ),
-                      label: Text(switch (controller.planningMessageMode) {
-                        PlanningMessageMode.queue =>
-                          controller.hasActiveArmedPlanningGoal
-                              ? '目标后排队'
-                              : '排队',
-                        PlanningMessageMode.steer => '引导当前轮',
-                      }),
-                    ),
-                  ],
-                ),
-              ),
             if (_voiceInputError != null)
               AssistantVoiceErrorNotice(
                 error: _voiceInputError!,
@@ -257,7 +221,12 @@ extension _AssistantComposer on _AssistantPageState {
                 onFinish: _voice!.listening ? _voice!.stop : null,
               )
             else
-              _composerTools(controller, canStop: canStop, action: action),
+              _composerTools(
+                controller,
+                canStop: canStop,
+                hasDraftContent: hasDraftContent,
+                action: action,
+              ),
           ],
         ),
       );
@@ -269,6 +238,7 @@ extension _AssistantComposer on _AssistantPageState {
   Widget _composerTools(
     AssistantController controller, {
     required bool canStop,
+    required bool hasDraftContent,
     required VoidCallback? action,
   }) {
     final enabled = controller.initialized && !controller.isBusy;
@@ -317,11 +287,24 @@ extension _AssistantComposer on _AssistantPageState {
             onPickModel: modelControlEnabled ? _switchModel : null,
           ),
 
-          send: ChatSendButton(
-            buttonKey: const Key('assistant-send'),
-            surfaceKey: const Key('assistant-send-surface'),
-            running: canStop,
-            onPressed: action,
+          send: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (canStop && hasDraftContent)
+                IconButton(
+                  key: const Key('assistant-stop'),
+                  tooltip: '停止本轮',
+                  style: _toolStyle,
+                  onPressed: controller.stop,
+                  icon: const Icon(Icons.stop_rounded, size: AppMetrics.iconMd),
+                ),
+              ChatSendButton(
+                buttonKey: const Key('assistant-send'),
+                surfaceKey: const Key('assistant-send-surface'),
+                running: canStop && !hasDraftContent,
+                onPressed: action,
+              ),
+            ],
           ),
         );
       },
@@ -539,19 +522,7 @@ extension _AssistantComposer on _AssistantPageState {
         },
       );
     }
-    final hasContent = _goalMode
-        ? _input.text.trim().isNotEmpty
-        : _input.text.trim().isNotEmpty || _attachments.isNotEmpty;
-    final canSubmit =
-        hasContent &&
-        !controller.isBusy &&
-        !controller.needsOutcomeResolution &&
-        !controller.compacting &&
-        !controller.initializing &&
-        !_picking &&
-        !(_voice?.busy ?? false) &&
-        !(_voice?.listening ?? false) &&
-        _input.value.composing.isCollapsed;
+    final canSubmit = _canSubmitDraft(controller, _input.value);
     return handleComposerHardwareKey(
       event: event,
       controller: _input,
@@ -886,6 +857,13 @@ extension _AssistantComposer on _AssistantPageState {
 
   Future<void> _send() async {
     final controller = widget.controller;
+    if (!_canSubmitDraft(controller, _input.value)) return;
+    if (controller.isRunning) {
+      controller.saveDraft(_draftSession, _input.text);
+      await controller.sendDraft();
+      if (mounted) _inputFocus.requestFocus();
+      return;
+    }
     if (!_goalMode &&
         _dismissedSlashText != _input.text &&
         planningSlashQuery(_input.value) != null) {

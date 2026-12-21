@@ -791,7 +791,7 @@ class _WindowsOverlayChat extends StatelessWidget {
           ready &&
           hasContent &&
           !host._working &&
-          !host._busy &&
+          (!host._busy || host._running) &&
           !blockedImages &&
           !host._draftConflict &&
           value.composing.isCollapsed;
@@ -800,7 +800,7 @@ class _WindowsOverlayChat extends StatelessWidget {
         host._draftTimer?.cancel();
         if (host._draftSaving case final pending?) await pending;
         if (!host.mounted || host._draftConflict) return;
-        host._scroll.follow();
+        if (!host._running) host._scroll.follow();
         final state = await host._workspace('send', {
           'previous': host._syncedDraft,
           'text': host._input.text,
@@ -879,13 +879,26 @@ class _WindowsOverlayChat extends StatelessWidget {
                       : null,
                 ),
                 const Spacer(),
+                if (host._running && hasContent)
+                  IconButton(
+                    key: const Key('windows-overlay-stop'),
+                    tooltip: '停止本轮',
+                    style: chatComposerToolStyle(context),
+                    onPressed: host._working
+                        ? null
+                        : () => host._action('stop'),
+                    icon: const Icon(
+                      Icons.stop_rounded,
+                      size: AppMetrics.iconMd,
+                    ),
+                  ),
                 ChatSendButton(
                   buttonKey: const Key('windows-overlay-send'),
                   surfaceKey: const Key('windows-overlay-send-surface'),
-                  running: host._running,
+                  running: host._running && !hasContent,
                   onPressed: host._working
                       ? null
-                      : host._running
+                      : host._running && !hasContent
                       ? () => host._action('stop')
                       : canSubmit
                       ? send

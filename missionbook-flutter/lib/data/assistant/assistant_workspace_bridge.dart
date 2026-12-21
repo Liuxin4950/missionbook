@@ -545,7 +545,11 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           assistant.saveAttachments(null, [...files]..removeAt(index));
           return _snapshot(compact: false);
         case 'send':
-          if (assistant.isBusy || _sending || _overlayVoice.recording) {
+          if (((assistant.isBusy || _sending) && !assistant.isRunning) ||
+              assistant.compacting ||
+              assistant.initializing ||
+              assistant.needsOutcomeResolution ||
+              _overlayVoice.recording) {
             throw StateError('请先结束当前操作');
           }
           if (desktopVoice != null && args.containsKey('text')) {
@@ -559,6 +563,12 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           if (text.isEmpty && files.isEmpty) throw StateError('请输入内容或添加图片');
           if (!assistant.supportsImages && files.any((file) => file.isImage)) {
             throw StateError('当前模型不支持图片，请在会话中切换模型');
+          }
+          if (assistant.isRunning) {
+            await assistant.sendDraft(
+              entryPoint: AssistantToolEntryPoint.overlay,
+            );
+            return _snapshot(compact: false);
           }
           _sending = true;
           unawaited(_send());

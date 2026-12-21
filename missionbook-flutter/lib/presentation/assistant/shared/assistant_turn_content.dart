@@ -17,6 +17,7 @@ import 'assistant_interaction_card.dart';
 import 'assistant_markdown.dart';
 import 'assistant_thinking.dart';
 import 'assistant_display_widgets.dart';
+import 'assistant_svg.dart';
 
 typedef AssistantReplyBuilder =
     Widget Function(
@@ -423,6 +424,7 @@ class AssistantTurnContent extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: AppMetrics.spaceSm),
           child: _LibraryDeliveryCard(
+            key: ValueKey(file['fileId']),
             file: file,
             controller: controller,
             onOpen: onOpenLibraryFile,
@@ -459,6 +461,7 @@ class AssistantTurnContent extends StatelessWidget {
 
 class _LibraryDeliveryCard extends StatefulWidget {
   const _LibraryDeliveryCard({
+    super.key,
     required this.file,
     required this.controller,
     this.onOpen,
@@ -475,7 +478,7 @@ class _LibraryDeliveryCard extends StatefulWidget {
 }
 
 class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
-  bool _previewOpen = false;
+  bool? _previewOpen;
 
   Future<void> _showActions(
     BuildContext context,
@@ -575,6 +578,8 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
     final lines = file['lines'] as int?;
     final bytes = file['bytes'] as int?;
     final isHtml = isHtmlLibraryFile(ext, name);
+    final isSvg = (ext ?? planningFileExtension(name))?.toLowerCase() == 'svg';
+    final previewOpen = _previewOpen ?? isSvg;
     final subtitle = [
       planningFileKindLabel(kind, extension: ext),
       if (chars != null) formatPlanningCharCount(chars),
@@ -586,7 +591,7 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
       if (widget.controller.library == null) {
         widget.onOpen?.call(fileId, name);
       } else {
-        setState(() => _previewOpen = !_previewOpen);
+        setState(() => _previewOpen = !previewOpen);
       }
     }
 
@@ -602,7 +607,7 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-            onTap: isHtml && widget.controller.library != null
+            onTap: (isHtml || isSvg) && widget.controller.library != null
                 ? togglePreview
                 : (widget.onOpen != null
                       ? () => widget.onOpen!(fileId, name)
@@ -622,7 +627,9 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
                       borderRadius: BorderRadius.circular(AppMetrics.radiusSm),
                     ),
                     child: Icon(
-                      isHtml
+                      isSvg
+                          ? Icons.image_outlined
+                          : isHtml
                           ? Icons.web_outlined
                           : isPlanningCodeFile(kind, ext, name)
                           ? Icons.code_outlined
@@ -653,12 +660,12 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
                       ],
                     ),
                   ),
-                  if (isHtml && widget.controller.library != null)
+                  if ((isHtml || isSvg) && widget.controller.library != null)
                     IconButton(
                       key: Key('library-delivery-preview-$fileId'),
-                      tooltip: _previewOpen ? '收起网页预览' : '在聊天中预览',
+                      tooltip: previewOpen ? '收起预览' : '在聊天中预览',
                       icon: Icon(
-                        _previewOpen
+                        previewOpen
                             ? Icons.visibility_off_outlined
                             : Icons.visibility_outlined,
                       ),
@@ -679,7 +686,7 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
             duration: AppMotion.resolve(context, AppMotion.standard),
             curve: AppMotion.curve,
             alignment: Alignment.topCenter,
-            child: _previewOpen && widget.controller.library != null
+            child: previewOpen && widget.controller.library != null
                 ? Padding(
                     padding: const EdgeInsets.fromLTRB(
                       AppMetrics.spaceMd,
@@ -687,11 +694,23 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
                       AppMetrics.spaceMd,
                       AppMetrics.spaceMd,
                     ),
-                    child: PlanningHtmlInlinePreview(
-                      library: widget.controller.library!,
-                      fileId: fileId,
-                      title: name,
-                    ),
+                    child: isSvg
+                        ? LibrarySvgInlinePreview(
+                            library: widget.controller.library!,
+                            fileId: fileId,
+                            revision:
+                                file['version'] ??
+                                Object.hash(
+                                  file['bytes'],
+                                  file['characters'],
+                                  file['lines'],
+                                ),
+                          )
+                        : PlanningHtmlInlinePreview(
+                            library: widget.controller.library!,
+                            fileId: fileId,
+                            title: name,
+                          ),
                   )
                 : const SizedBox.shrink(),
           ),

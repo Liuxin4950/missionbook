@@ -84,6 +84,36 @@ class _HangingModel implements StreamingAgentModel {
   }
 }
 
+class _ScrollStreamingModel implements StreamingAgentModel {
+  final started = Completer<void>();
+  final continueOutput = Completer<void>();
+  final finish = Completer<void>();
+  final firstText = List.generate(
+    60,
+    (index) => '历史段落 $index，保留阅读位置。\n\n',
+  ).join();
+  final nextText = List.generate(10, (index) => '新增段落 $index。\n\n').join();
+
+  @override
+  Future<ModelResponse> complete(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) async => throw StateError('测试使用流式模型');
+
+  @override
+  Stream<ModelStreamEvent> stream(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) async* {
+    started.complete();
+    yield ModelTextDelta(0, firstText);
+    await cancellation.wait(continueOutput.future);
+    yield ModelTextDelta(0, nextText);
+    await cancellation.wait(finish.future);
+    yield ModelCompleted(textResponse(firstText + nextText));
+  }
+}
+
 class _SteeringModel implements StreamingAgentModel {
   final firstStarted = Completer<void>();
   final secondStarted = Completer<void>();
@@ -407,6 +437,41 @@ void main() {
           .text,
       '我需要知道复习期限。',
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('完整聊天页上滑阅读后，后续流式正文与完成事件均不拉回底部', (tester) async {
+    final model = _ScrollStreamingModel();
+    await mount(tester, model, width: 1440);
+    await tester.enterText(input, '生成长回复');
+    await tester.pump();
+    await tester.tap(send);
+    await pumpUntil(tester, () => assistant.activity.text == model.firstText);
+    final list = find.byKey(const Key('assistant-conversation-list'));
+    final scroll = tester.widget<ListView>(list).controller!;
+    await tester.pumpAndSettle();
+    expect(scroll.offset, closeTo(scroll.position.maxScrollExtent, 1));
+    await tester.drag(list, const Offset(0, 400));
+    await tester.pumpAndSettle();
+    final readingOffset = scroll.offset;
+    expect(scroll.position.maxScrollExtent - readingOffset, greaterThan(100));
+
+    model.continueOutput.complete();
+    await pumpUntil(
+      tester,
+      () => assistant.activity.text.endsWith(model.nextText),
+    );
+    await tester.pumpAndSettle();
+    expect(scroll.offset, closeTo(readingOffset, 1));
+    expect(find.byKey(const Key('assistant-jump-to-latest')), findsOneWidget);
+
+    model.finish.complete();
+    await pumpUntil(tester, () => !assistant.isRunning);
+    await tester.pumpAndSettle();
+    expect(scroll.position.maxScrollExtent - scroll.offset, greaterThan(100));
+    await tester.tap(find.byKey(const Key('assistant-jump-to-latest')));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, closeTo(scroll.position.maxScrollExtent, 1));
     expect(tester.takeException(), isNull);
   });
 
@@ -815,11 +880,12 @@ void main() {
         '计划草图.png',
       );
 
-      final runningSend = find.byKey(const Key('assistant-running-send'));
-      expect(runningSend, findsOneWidget);
+      expect(find.byKey(const Key('assistant-running-send')), findsNothing);
+      expect(find.byKey(const Key('assistant-stop')), findsOneWidget);
+      expect(sendIcon(tester).icon, Icons.arrow_upward_rounded);
       expect(find.byTooltip('引导当前轮'), findsNothing);
-      expect(find.text('排队'), findsOneWidget);
-      await tester.tap(runningSend);
+      expect(find.text('排队'), findsNothing);
+      await tester.tap(send);
       await tester.pump();
 
       expect(assistant.queuedMessages.single.text, '接下来补充第二章');
@@ -841,6 +907,61 @@ void main() {
     }
   });
 
+  for (final platform in [TargetPlatform.android, TargetPlatform.windows]) {
+    for (final submit in [
+      'enter',
+      if (platform == TargetPlatform.android) 'ime',
+    ]) {
+      assistantTest('${platform.name} 生成中通过 $submit 发送并立即排队', (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        final model = _HangingModel();
+        await mount(tester, model);
+        await tester.enterText(input, '开始生成');
+        await tester.pump();
+        await tester.tap(send);
+        await pumpUntil(tester, () => model.started.isCompleted);
+
+        await tester.enterText(input, '回车提交的下一条');
+        await tester.pump();
+        expect(sendIcon(tester).icon, Icons.arrow_upward_rounded);
+        expect(find.byKey(const Key('assistant-running-send')), findsNothing);
+        expect(find.byKey(const Key('assistant-stop')), findsOneWidget);
+        if (submit == 'ime') {
+          await tester.testTextInput.receiveAction(TextInputAction.send);
+        } else {
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        }
+        await tester.pump();
+
+        expect(assistant.isRunning, isTrue);
+        expect(assistant.queuedMessages.single.text, '回车提交的下一条');
+        expect(assistant.draft, isEmpty);
+        expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+        expect(tester.widget<TextField>(input).focusNode!.hasFocus, isTrue);
+        expect(find.byKey(const Key('planning-queue-bar')), findsOneWidget);
+        expect(find.text('排队任务 1 条'), findsOneWidget);
+        expect(sendIcon(tester).icon, Icons.stop_rounded);
+
+        // 生成尚未结束时仍可继续提交下一条，且保持队列顺序。
+        await tester.enterText(input, '第三条');
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(assistant.queuedMessages.map((message) => message.text), [
+          '回车提交的下一条',
+          '第三条',
+        ]);
+        model.finish.complete();
+        await pumpUntil(
+          tester,
+          () => !assistant.isRunning && assistant.queuedMessages.isEmpty,
+        );
+        expect(tester.takeException(), isNull);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+  }
+
   assistantTest('引导立即中止旧回复并先显示用户消息', (tester) async {
     final store = MemoryAssistantSettingsStore()
       ..planningMessageMode = PlanningMessageMode.steer;
@@ -856,7 +977,7 @@ void main() {
 
       await tester.enterText(input, '把范围缩到前两章');
       await tester.pump();
-      await tester.tap(find.byKey(const Key('assistant-running-send')));
+      await tester.tap(send);
       await pumpUntil(tester, () => model.secondStarted.isCompleted);
       await pumpUntil(
         tester,

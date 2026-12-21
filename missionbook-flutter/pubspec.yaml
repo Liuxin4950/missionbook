@@ -56,7 +56,9 @@ dependencies:
   sqlite3: 3.8.0
   pdfrx_engine: ^0.9.3
   pdfium_flutter: ^0.4.3
-  xml: ^7.1.0
+  # flutter_svg 2.6.0 的 vector_graphics_compiler 要求 xml <= 7.0.1。
+  xml: 7.0.1
+  flutter_svg: ^2.6.0
 
 dev_dependencies:
   camera_platform_interface: 2.15.0 # 相机面板通过官方平台接口验证权限与生命周期。

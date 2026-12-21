@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:markdown/markdown.dart' as md;
 
 import 'assistant_math.dart';
+import 'assistant_svg.dart';
 
 class AssistantMarkdownAstCache {
   AssistantMarkdownAstCache({
@@ -57,6 +58,9 @@ class AssistantMarkdownAstCache {
     for (final node in nodes)
       if (node is md.Element && node.tag == 'pre')
         _fencedNode(node) ?? _rebuildElement(node)
+      else if ((node is md.Text || node is md.Element && node.tag == 'p') &&
+          isAssistantSvgSource(node.textContent))
+        md.Element.text('missionbook-svg', node.textContent)
       else if (node is md.Element && node.tag == 'p')
         _displayMathNode(node) ?? _rebuildElement(node)
       else if (node is md.Element)
@@ -69,6 +73,9 @@ class AssistantMarkdownAstCache {
     for (final child in pre.children ?? const <md.Node>[]) {
       if (child is! md.Element || child.tag != 'code') {
         continue;
+      }
+      if (isAssistantSvgSource(child.textContent)) {
+        return md.Element.text('missionbook-svg', child.textContent);
       }
       final language = switch (child.attributes['class']) {
         'language-missionbook-chart' => 'missionbook-chart',

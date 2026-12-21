@@ -10,6 +10,7 @@ import 'assistant_flow_chart.dart';
 import 'assistant_markdown_cache.dart';
 import 'assistant_markdown_chart.dart';
 import 'assistant_math.dart';
+import 'assistant_svg.dart';
 
 class AssistantMarkdownSlice {
   const AssistantMarkdownSlice(this.nodes);
@@ -271,6 +272,7 @@ class _AssistantMarkdownBlockState extends State<_AssistantMarkdownBlock>
         'missionbook-flow': AssistantFlowMarkdownElementBuilder(),
         'missionbook-math': AssistantMathBlockElementBuilder(),
         'missionbook-math-inline': AssistantMathInlineElementBuilder(),
+        'missionbook-svg': AssistantSvgMarkdownElementBuilder(),
         'pre': AssistantCodeBlockElementBuilder(),
       },
       paddingBuilders: const {},

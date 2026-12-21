@@ -29,6 +29,7 @@ class AssistantOutputScroll extends ScrollController {
   String? _key;
   String? _version;
   bool _following = true;
+  bool _towardLatest = false;
   bool _unread = false;
   bool _scheduled = false;
   bool _disposed = false;
@@ -43,6 +44,7 @@ class AssistantOutputScroll extends ScrollController {
     _positions.clear();
     _key = _version = null;
     _following = true;
+    _towardLatest = false;
     _unread = false;
     _restore = null;
   }
@@ -62,6 +64,7 @@ class AssistantOutputScroll extends ScrollController {
     _version = version;
     final saved = _positions[key];
     _following = saved == null;
+    _towardLatest = false;
     _unread = saved != null && (saved.unread || saved.version != version);
     _restore = saved?.offset;
     restore();
@@ -101,12 +104,16 @@ class AssistantOutputScroll extends ScrollController {
     if (event.depth != 0) return false;
     final visible = showJump;
     _restore = null;
-    final towardLatest = reverse
-        ? event.direction == ScrollDirection.reverse
-        : event.direction == ScrollDirection.forward;
-    _following = event.direction == ScrollDirection.idle
-        ? _atLatest(event.metrics)
-        : towardLatest;
+    if (event.direction != ScrollDirection.idle) {
+      // forward 表示偏移减小。普通列表向历史滚动时必须先暂停定位，
+      // 回到末尾也只在手势结束后恢复，避免流式输出打断拖动。
+      _towardLatest = reverse
+          ? event.direction == ScrollDirection.forward
+          : event.direction == ScrollDirection.reverse;
+      _following = false;
+    } else {
+      _following = _towardLatest && _atLatest(event.metrics);
+    }
     if (_following) {
       _unread = false;
       _positions.remove(_key);
@@ -124,6 +131,7 @@ class AssistantOutputScroll extends ScrollController {
   void expansionChanged(bool expanded) {
     if (expanded) {
       _following = false;
+      _towardLatest = false;
       _restore = null;
       return;
     }
@@ -138,6 +146,7 @@ class AssistantOutputScroll extends ScrollController {
   void follow({BuildContext? animateIn}) {
     final visible = showJump;
     _following = true;
+    _towardLatest = false;
     _unread = false;
     _restore = null;
     _positions.remove(_key);
@@ -166,6 +175,7 @@ class AssistantOutputScroll extends ScrollController {
         p.jumpTo(target);
       }
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override

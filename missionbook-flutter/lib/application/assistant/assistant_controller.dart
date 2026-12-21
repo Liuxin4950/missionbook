@@ -1325,6 +1325,16 @@ class AssistantController extends ChangeNotifier {
     bool confirmWrites = false,
     AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
   }) async {
+    if (isRunning) {
+      // 生成中沿用同一提交入口：按用户设置排队或引导，不再依赖独立排队按钮。
+      switch (planningMessageMode) {
+        case PlanningMessageMode.queue:
+          await enqueueDraft();
+        case PlanningMessageMode.steer:
+          await steerDraft();
+      }
+      return;
+    }
     final key = draftKey;
     final draft = _drafts[key];
     if (draft == null) return;

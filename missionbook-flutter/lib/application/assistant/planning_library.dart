@@ -271,6 +271,7 @@ Map<String, Object?>? parseLibraryDeliveryOutput(String? output) {
       if (decoded['characters'] is int) 'characters': decoded['characters'],
       if (decoded['lines'] is int) 'lines': decoded['lines'],
       if (decoded['bytes'] is int) 'bytes': decoded['bytes'],
+      if (decoded['version'] is String) 'version': decoded['version'],
     };
   } catch (_) {
     return null;
