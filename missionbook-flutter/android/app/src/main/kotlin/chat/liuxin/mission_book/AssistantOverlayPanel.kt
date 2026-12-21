@@ -269,7 +269,10 @@ internal class AssistantOverlayPanel(
         moreMenu = menu
         AssistantNativeTheme.styleOverlayIcon(moreButton, AssistantNativeTheme.primarySoft)
         populateMenu(items)
-        menu.showAsDropDown(moreButton, 0, 0, Gravity.END)
+        runCatching { menu.showAsDropDown(moreButton, 0, 0, Gravity.END) }.onFailure {
+            moreMenu = null
+            AssistantNativeTheme.styleOverlayIcon(moreButton, AssistantNativeTheme.cardSurface)
+        }
     }
 
     private fun populateMenu(menuItems: LinearLayout) {
@@ -649,6 +652,7 @@ internal class AssistantOverlayPanel(
         moreMenu?.dismiss()
         previewId = null
         stickToBottom = true
+        renderPending()
         redrawConversation()
         updateSend()
     }
