@@ -1,8 +1,8 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mission_book/application/assistant/pending_request_service.dart';
+import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/domain/entities/pending_request.dart';
 import 'package:mission_book/presentation/assistant/shared/pending_request_center.dart';
 
@@ -49,7 +49,10 @@ PendingRequest _operationRequest() => PendingRequest(
         action: PendingRequestAction.approve,
         label: '批准',
       ),
-      PendingRequestActionSpec(action: PendingRequestAction.reject, label: '拒绝'),
+      PendingRequestActionSpec(
+        action: PendingRequestAction.reject,
+        label: '拒绝',
+      ),
     ],
   ),
   content: const OperationPendingContent(
@@ -67,6 +70,71 @@ PendingRequest _operationRequest() => PendingRequest(
 Widget _host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
 void main() {
+  testWidgets('窄屏询问气泡保留触控区，短选项并排，长选项折行后仍可提交', (tester) async {
+    const longLabel = '先看看完整计划，再决定是否需要调整下周的安排';
+    String? selected;
+    await tester.pumpWidget(
+      _host(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.35)),
+          child: SizedBox(
+            width: 240,
+            height: 300,
+            child: SingleChildScrollView(
+              child: AssistantRequestBubble(
+                assistantName: '这是一个很长的自定义助手名称',
+                summary: const PendingRequestSummary(
+                  id: 'question',
+                  version: '1',
+                  kind: PendingRequestKind.question,
+                  source: PendingRequestSource.chat,
+                  status: PendingRequestStatus.pending,
+                  summary: '你想现在开始执行这项计划吗？',
+                  createdAt: 1,
+                  actions: [
+                    PendingRequestActionSpec(
+                      action: PendingRequestAction.answer,
+                      label: '开始',
+                      optionId: 'yes',
+                    ),
+                    PendingRequestActionSpec(
+                      action: PendingRequestAction.answer,
+                      label: '稍后',
+                      optionId: 'later',
+                    ),
+                    PendingRequestActionSpec(
+                      action: PendingRequestAction.answer,
+                      label: longLabel,
+                      optionId: 'review',
+                    ),
+                  ],
+                ),
+                onOpen: () {},
+                onDismiss: () {},
+                onAct: (_, action) async {
+                  selected = action.optionId;
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Rect button(String label) =>
+        tester.getRect(find.widgetWithText(TextButton, label));
+    expect(
+      button('开始').height,
+      greaterThanOrEqualTo(AppMetrics.touchTargetMin),
+    );
+    expect(button('开始').center.dy, button('稍后').center.dy);
+    expect(button(longLabel).top, greaterThanOrEqualTo(button('开始').bottom));
+    await tester.ensureVisible(find.text(longLabel));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(longLabel));
+    expect(selected, 'review');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('PendingRequestStrip 展示数量、摘要与动作并可分发', (tester) async {
     final adapter = _FakeAdapter([_operationRequest()]);
     final service = PendingRequestService();
@@ -107,9 +175,7 @@ void main() {
 
     var tapped = 0;
     await tester.pumpWidget(
-      _host(
-        PendingRequestBadge(service: service, onTap: () => tapped++),
-      ),
+      _host(PendingRequestBadge(service: service, onTap: () => tapped++)),
     );
     expect(find.text('1'), findsNothing);
 

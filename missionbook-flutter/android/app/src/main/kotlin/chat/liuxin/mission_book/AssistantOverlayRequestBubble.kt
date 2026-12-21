@@ -3,16 +3,19 @@ package chat.liuxin.mission_book
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
-import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.InsetDrawable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
@@ -37,54 +40,77 @@ internal class AssistantOverlayRequestBubble(
         visibility = GONE
     }
     private var busy = false
+    private var heightLimit = Int.MAX_VALUE
+
+    // WindowManager 会在初次定位之后用 WRAP_CONTENT 重新测量，始终服从悬浮球旁的可用空间。
+    fun setHeightLimit(pixels: Int) {
+        if (heightLimit == pixels) return
+        heightLimit = pixels
+        requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val limit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+            heightLimit
+        } else minOf(heightLimit, MeasureSpec.getSize(heightMeasureSpec))
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
+    }
 
     init {
         orientation = VERTICAL
-        setPadding(dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm),
-            dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceMd))
+        setPadding(dp(AssistantNativeTheme.spaceMd), 0,
+            dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm))
         background = AssistantNativeTheme.surface(
             context, AssistantNativeTheme.cardSurface,
             AssistantNativeTheme.radiusLg, AssistantNativeTheme.hairline, 1f,
         )
         elevation = dp(6).toFloat()
-        contentDescription = AssistantOverlayPendingRules.kindLabel(request["kind"] as? String)
-        addView(header(), LayoutParams(-1, -2))
+        addView(header(AssistantOverlayPendingRules.kindLabel(request["kind"] as? String)), LayoutParams(-1, -2))
         val body = LinearLayout(context).apply { orientation = VERTICAL }
-        addView(android.widget.ScrollView(context).apply { addView(body) }, LayoutParams(-1, -2, 1f))
+        addView(ScrollView(context).apply { addView(body) }, LayoutParams(-1, -2, 1f))
         val summary = (request["summary"] as? String).orEmpty().trim().ifBlank { "助手有新消息" }
         body.addView(textView(summary, AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
             setLineSpacing(0f, 1.15f)
+            setTypeface(null, Typeface.BOLD)
             setOnClickListener { if (!busy) onOpen() }
-        }, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
+        }, LayoutParams(-1, -2))
+        val reason = (request["blockingReason"] as? String).orEmpty().trim()
+        if (reason.isNotEmpty()) {
+            body.addView(textView(reason, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textSecondary),
+                LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
+        }
 
         val quick = actions.filter {
             it["takesText"] != true && it["requiresUi"] != true &&
-                it["action"] != "dismiss" && it["action"] != "openReview"
+                it["action"] != "openReview"
         }
+        val choices = AssistantRequestActions(context)
         for (spec in quick) {
             val button = actionButton((spec["label"] as? String) ?: "回答", spec["action"] as? String ?: "answer") {
                 submit(spec, text = null)
             }
-            body.addView(button, LayoutParams(-1, -2))
+            choices.addView(button)
         }
+        choices.addView(actionButton("打开", "openReview") { if (!busy) onOpen() })
+        body.addView(choices, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
 
         val textSpec = actions.firstOrNull { it["takesText"] == true && it["requiresUi"] != true }
         if (textSpec != null) {
             val input = EditText(context).apply {
                 hint = "补充情况…"
                 textSize = AssistantNativeTheme.textMetadata
-                minHeight = dp(40)
+                minHeight = dp(AssistantNativeTheme.minTouchDp)
+                includeFontPadding = false
                 maxLines = 3
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 filters = arrayOf(InputFilter.LengthFilter(1000))
-                setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs),
-                    dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs))
+                val inset = dp(AssistantNativeTheme.spaceXs)
+                background = InsetDrawable(AssistantNativeTheme.inputSurface(context), 0, inset, 0, inset)
+                setPadding(dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm),
+                    dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm))
                 setTextColor(AssistantNativeTheme.textPrimary)
                 setHintTextColor(AssistantNativeTheme.textSecondary)
-                background = AssistantNativeTheme.surface(
-                    context, AssistantNativeTheme.surfaceMuted, AssistantNativeTheme.radiusMd,
-                )
                 setOnTouchListener { _, event ->
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                         enableIme()
@@ -103,14 +129,9 @@ internal class AssistantOverlayRequestBubble(
                     } else false
                 }
             }
-            val send = TextView(context).apply {
-                text = "发送"
-                AssistantNativeTheme.styleAction(this, "answer")
-                minWidth = dp(52)
-                isFocusable = true
-                contentDescription = "发送补充情况"
-                setOnClickListener { submit(textSpec, text = input.text.toString().trim()) }
-            }
+            val send = actionButton("发送", "answer") {
+                submit(textSpec, text = input.text.toString().trim())
+            }.apply { contentDescription = "发送补充情况" }
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -118,44 +139,40 @@ internal class AssistantOverlayRequestBubble(
                 addView(send, LayoutParams(-2, -2).apply { marginStart = dp(AssistantNativeTheme.spaceSm) })
             }
             inputs.add(input)
-            inputs.add(send)
-            addView(row, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceSm) })
+            body.addView(row, LayoutParams(-1, -2))
         }
 
-        val footer = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val dismiss = actions.firstOrNull { it["action"] == "dismiss" }
-            if (dismiss != null) {
-                addView(textButton((dismiss["label"] as? String) ?: "忽略") { submit(dismiss, text = null) })
-            }
-            addView(View(context), LayoutParams(0, 1, 1f))
-            addView(textButton("打开") { if (!busy) onOpen() })
-        }
-        addView(footer, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
+        status.maxLines = 2
+        status.ellipsize = TextUtils.TruncateAt.END
         addView(status, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
     }
 
-    private fun header(): View = LinearLayout(context).apply {
+    private fun header(kind: String): View = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         addView(android.widget.ImageView(context).apply {
             setImageResource(R.drawable.assistant_book)
             imageTintList = ColorStateList.valueOf(AssistantNativeTheme.primary)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LayoutParams(dp(18), dp(18)))
+        }, LayoutParams(dp(AssistantNativeTheme.overlayIcon), dp(AssistantNativeTheme.overlayIcon)))
         addView(textView(assistantName, AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
             setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(AssistantNativeTheme.spaceXs), 0, 0, 0)
         }, LayoutParams(0, -2, 1f))
+        addView(textView(kind, AssistantNativeTheme.textCaption, AssistantNativeTheme.primary).apply {
+            background = AssistantNativeTheme.surface(context, AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusXxl)
+            setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs),
+                dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs))
+        }, LayoutParams(-2, -2))
         addView(android.widget.ImageButton(context).apply {
             setImageResource(R.drawable.assistant_close)
             imageTintList = ColorStateList.valueOf(AssistantNativeTheme.textSecondary)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
             contentDescription = "收起提醒"
-            background = AssistantNativeTheme.iconSurface(context, AssistantNativeTheme.cardSurface)
+            AssistantNativeTheme.styleOverlayIcon(this, AssistantNativeTheme.cardSurface)
             setOnClickListener { if (!busy) onDismiss() }
-        }, LayoutParams(dp(48), dp(48)))
+        }, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)))
     }
 
     private fun actionButton(label: String, action: String, onClick: () -> Unit): TextView =
@@ -165,22 +182,6 @@ internal class AssistantOverlayRequestBubble(
             isFocusable = true
             contentDescription = label
             setOnClickListener { onClick() }
-        }.also { inputs.add(it) }
-
-    private fun textButton(label: String, onClick: () -> Unit): TextView =
-        textView(label, AssistantNativeTheme.textMetadata, AssistantNativeTheme.primary).apply {
-            gravity = Gravity.CENTER
-            minWidth = dp(48)
-            minHeight = dp(36)
-            isFocusable = true
-            contentDescription = label
-            background = RippleDrawable(
-                ColorStateList.valueOf(AssistantNativeTheme.ripple),
-                AssistantNativeTheme.surface(context, android.graphics.Color.TRANSPARENT, AssistantNativeTheme.radiusMd),
-                null,
-            )
-            setOnClickListener { onClick() }
-            tag = "action"
         }.also { inputs.add(it) }
 
     private fun textView(text: String, size: Float, color: Int): TextView =
@@ -225,5 +226,46 @@ internal class AssistantOverlayRequestBubble(
     }
 
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + .5f).toInt()
+    private fun dp(value: Int): Int = AssistantNativeTheme.dp(context, value)
+}
+
+/** 气泡与聊天卡片共用；按文字的实际测量宽度换行，长选项可独占一行并折行。 */
+internal class AssistantRequestActions(context: Context) : ViewGroup(context) {
+    private val gap = AssistantNativeTheme.dp(context, AssistantNativeTheme.spaceXs)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val widthSpec = MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST)
+        val heightSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            child.measure(widthSpec, heightSpec)
+        }
+        setMeasuredDimension(width, resolveSize(rows(width, layout = false), heightMeasureSpec))
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        rows(right - left, layout = true)
+    }
+
+    private fun rows(width: Int, layout: Boolean): Int {
+        var x = 0
+        var y = 0
+        var rowHeight = 0
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            if (x > 0 && x + child.measuredWidth > width) {
+                y += rowHeight
+                x = 0
+                rowHeight = 0
+            }
+            if (layout) {
+                val start = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - x - child.measuredWidth else x
+                child.layout(start, y, start + child.measuredWidth, y + child.measuredHeight)
+            }
+            x += child.measuredWidth + gap
+            rowHeight = maxOf(rowHeight, child.measuredHeight)
+        }
+        return y + rowHeight
+    }
 }

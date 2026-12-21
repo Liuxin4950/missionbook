@@ -9,6 +9,7 @@ import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.TypedValue
+import android.widget.ImageView
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
@@ -75,6 +76,14 @@ internal object AssistantNativeTheme {
     /** 普通触控下限；外观令牌不另立更小的点击标准。 */
     const val minTouchDp = 48
 
+    // 小窗使用紧凑图形，点击区仍按 minTouchDp 度量。
+    const val overlayIcon = 18
+    const val overlayStatusIcon = 16
+    private const val overlayIconDiameter = 30
+    const val overlaySendDiameter = 32
+    const val overlayMenuWidth = 160
+    const val overlayText = 13f
+
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + .5f).toInt()
 
@@ -112,10 +121,18 @@ internal object AssistantNativeTheme {
         null,
     )
 
-    fun iconSurface(context: Context, fill: Int, diameter: Int = 30) = InsetDrawable(
+    fun iconSurface(context: Context, fill: Int, diameter: Int = overlayIconDiameter) = InsetDrawable(
         clickableSurface(context, fill, radiusXxl),
         dp(context, (minTouchDp - diameter) / 2),
     )
+
+    fun styleOverlayIcon(view: ImageView, fill: Int, diameter: Int = overlayIconDiameter) {
+        // InsetDrawable 会改写 View 的 padding，必须最后设置图形尺寸。
+        view.background = iconSurface(view.context, fill, diameter)
+        view.scaleType = ImageView.ScaleType.FIT_CENTER
+        val inset = dp(view.context, (minTouchDp - overlayIcon) / 2)
+        view.setPadding(inset, inset, inset, inset)
+    }
 
     fun inputSurface(context: Context) = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_focused), surface(context, surfaceMuted, 18f, primary, 1f))
@@ -125,8 +142,8 @@ internal object AssistantNativeTheme {
     /** 统一卡片式输入容器：与 Flutter ChatComposerSurface 一致的浅底大圆角细描边外观。 */
     fun composerCardSurface(context: Context) = surface(
         context,
-        pageBackground,
-        radiusXxl,
+        cardSurface,
+        radiusXl,
         hairline,
         1f,
     )
@@ -149,11 +166,12 @@ internal object AssistantNativeTheme {
         text(view, textMetadata, foreground, bold = positive)
         view.gravity = android.view.Gravity.CENTER
         view.minHeight = dp(view.context, minTouchDp)
+        view.minWidth = dp(view.context, minTouchDp)
         view.isEnabled = enabled
         val x = dp(view.context, spaceSm)
         val y = dp(view.context, spaceXs)
-        view.setPadding(x, y, x, y)
         view.background = InsetDrawable(clickableSurface(view.context, fill, radiusMd), 0, y, 0, y)
+        view.setPadding(x, y * 2, x, y * 2)
     }
 
     /** 统一设置 TextView 的字号与颜色，避免各面板各自换算。 */

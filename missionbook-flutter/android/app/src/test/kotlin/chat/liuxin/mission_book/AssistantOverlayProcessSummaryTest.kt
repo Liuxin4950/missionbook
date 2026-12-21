@@ -26,6 +26,15 @@ class AssistantOverlayProcessSummaryTest {
     }
 
     @Test
+    fun compactDetailsRetainWarningsAndOnlyOmitTheSuccessSuffix() {
+        assertEquals("思考过程", AssistantOverlayProcessSummary.title(true, 0))
+        val item = mapOf("label" to "读取规划文件", "status" to "succeeded")
+        assertEquals("读取规划文件", AssistantOverlayProcessSummary.operationLabel(item, compact = true))
+        assertEquals("读取规划文件 · 未完成",
+            AssistantOverlayProcessSummary.operationLabel(item + ("status" to "failed"), compact = true))
+    }
+
+    @Test
     fun operationDetailsUseTheSharedSummaryWording() {
         assertEquals(
             "读取规划文件 · 已完成",

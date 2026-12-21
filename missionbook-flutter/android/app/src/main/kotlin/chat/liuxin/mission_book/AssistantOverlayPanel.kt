@@ -23,6 +23,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import io.noties.markwon.Markwon
@@ -31,12 +32,11 @@ import io.noties.markwon.ext.tables.TablePlugin
 /** 只呈现 Dart 工作区快照；草稿、回合和确认仍由应用持有。 */
 internal class AssistantOverlayPanel(
     context: Context,
-    private val onCapture: () -> Unit,
+    onCapture: () -> Unit,
     onVoice: () -> Unit,
     private val onOpen: () -> Unit,
     private val onMission: (String) -> Unit,
-    private val onClose: () -> Unit,
-    private val onUsageSettings: () -> Unit,
+    private val onTools: (() -> Unit)?,
     private val onRecord: (String) -> Unit,
     private val enableIme: () -> Unit,
     private val onOpenPendingRequest: (String) -> Unit,
@@ -77,8 +77,8 @@ internal class AssistantOverlayPanel(
     }
     private val timeline = LinearLayout(context).apply { orientation = VERTICAL }
     private val pendingArea = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
-    private val moreArea = LinearLayout(context).apply { visibility = GONE; orientation = VERTICAL }
-    private val tools = LinearLayout(context).apply { orientation = HORIZONTAL }
+    private var moreMenu: PopupWindow? = null
+    private val moreButton = icon(R.drawable.assistant_more, "更多操作") { showMore() }
     private val markdown = Markwon.builder(context).usePlugin(TablePlugin.create(context)).build()
     private val body = LinearLayout(context).apply { orientation = VERTICAL }
     private val scroll = ScrollView(context).apply {
@@ -87,8 +87,9 @@ internal class AssistantOverlayPanel(
     }
     private val input = EditText(context).apply {
         hint = "问书祺…"
-        textSize = AssistantNativeTheme.textBody
-        minHeight = dp(AssistantNativeTheme.spaceXl * 2)
+        textSize = AssistantNativeTheme.overlayText
+        includeFontPadding = false
+        minHeight = dp(AssistantNativeTheme.minTouchDp)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         maxLines = 2
@@ -107,17 +108,12 @@ internal class AssistantOverlayPanel(
         gravity = Gravity.CENTER_VERTICAL
         addView(input, LayoutParams(0, -2, 1f))
         addView(icon(R.drawable.assistant_mic, "语音输入", action = onVoice))
-        addView(sendButton, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)))
+        addView(sendButton)
     }
     private val composer = LinearLayout(context).apply {
         orientation = VERTICAL
         background = AssistantNativeTheme.composerCardSurface(context)
-        setPadding(
-            dp(AssistantNativeTheme.spaceMd),
-            dp(AssistantNativeTheme.spaceXs),
-            dp(AssistantNativeTheme.spaceMd),
-            dp(AssistantNativeTheme.spaceXs),
-        )
+        setPadding(dp(AssistantNativeTheme.spaceSm), 0, 0, 0)
         addView(composerControls, LayoutParams(-1, -2))
         visibility = GONE
     }
@@ -135,12 +131,12 @@ internal class AssistantOverlayPanel(
     private var operations: List<Map<*, *>> = emptyList()
     private var processOperations: List<Map<*, *>> = emptyList()
     private var processExpanded = false
+    private var thinking = ""
     private var pendingCount = 0
     private var pendingRequests: List<Map<*, *>> = emptyList()
     private var partial = ""
     private var running = false
-    var inConversation = false
-        private set
+    val inConversation get() = !pendingOnly
     private var heightLimit = Int.MAX_VALUE
     private var previewId: String? = null
     private var stickToBottom = true
@@ -167,8 +163,8 @@ internal class AssistantOverlayPanel(
         orientation = VERTICAL
         descendantFocusability = FOCUS_BEFORE_DESCENDANTS
         isFocusableInTouchMode = true
-        setPadding(dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceXs),
-            dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceMd))
+        val inset = dp(AssistantNativeTheme.spaceSm)
+        setPadding(inset, 0, inset, inset)
         background = AssistantNativeTheme.surface(
             context,
             AssistantNativeTheme.cardSurface,
@@ -182,18 +178,13 @@ internal class AssistantOverlayPanel(
             addView(heading, LayoutParams(0, -2, 1f))
             addView(deferPendingButton, LayoutParams(-2, -2))
             addView(capture)
-            addView(icon(R.drawable.assistant_more, "更多操作") {
-                if (moreArea.visibility == VISIBLE) moreArea.visibility = GONE else showMore()
-            })
+            addView(moreButton)
             addView(collapse)
         }
         addView(titleRow, LayoutParams(-1, -2))
-        addView(View(context).apply { setBackgroundColor(AssistantNativeTheme.hairline) }, LayoutParams(-1, dp(1)))
-        tools.addView(tool(R.drawable.assistant_capture, "截图", onCapture))
-        tools.addView(tool(R.drawable.assistant_mic, "语音", onVoice))
-        tools.addView(tool(R.drawable.assistant_chat, "文字") { openComposer(true) })
-        body.addView(tools)
-        body.addView(moreArea)
+        addView(View(context).apply { setBackgroundColor(AssistantNativeTheme.hairline) }, LayoutParams(-1, dp(1)).apply {
+            bottomMargin = dp(AssistantNativeTheme.spaceXs)
+        })
         body.addView(pendingArea)
         body.addView(timeline)
         body.addView(hint)
@@ -225,11 +216,14 @@ internal class AssistantOverlayPanel(
         })
         if (pendingOnly) {
             // 待处理气泡沿用同一聊天面板卡片和字体，仅保留请求内容与动作。
-            tools.visibility = GONE
-            moreArea.visibility = GONE
+            moreButton.visibility = GONE
             deferPendingButton.visibility = VISIBLE
             timeline.visibility = GONE
             composer.visibility = GONE
+        } else {
+            capture.visibility = VISIBLE
+            collapse.visibility = VISIBLE
+            composer.visibility = VISIBLE
         }
         updateSend()
     }
@@ -244,121 +238,74 @@ internal class AssistantOverlayPanel(
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST))
     }
 
-    private fun showMore() {
-        moreArea.removeAllViews()
-        moreArea.visibility = VISIBLE
-
-        fun option(title: String, icon: Int, danger: Boolean = false, action: () -> Unit) {
-            val row = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(AssistantNativeTheme.minTouchDp)
-                isClickable = true
-                isFocusable = true
-                setPadding(dp(AssistantNativeTheme.spaceLg), 0, dp(AssistantNativeTheme.spaceLg), 0)
-                background = touchSurface(AssistantNativeTheme.cardSurface, AssistantNativeTheme.radiusMd)
-            }
-            row.addView(
-                ImageView(context).apply {
-                    setImageResource(icon)
-                    imageTintList = ColorStateList.valueOf(
-                        if (danger) AssistantNativeTheme.error else AssistantNativeTheme.textSecondary,
-                    )
-                },
-                LayoutParams(dp(18), dp(18)),
-            )
-            row.addView(
-                textView(
-                    title,
-                    AssistantNativeTheme.textBody,
-                    if (danger) AssistantNativeTheme.error else AssistantNativeTheme.textPrimary,
-                ).apply { setPadding(dp(AssistantNativeTheme.spaceMd), 0, 0, 0) },
-                LayoutParams(0, -2, 1f),
-            )
-            row.addView(
-                ImageView(context).apply {
-                    setImageResource(R.drawable.assistant_back)
-                    rotation = 180f
-                    imageTintList = ColorStateList.valueOf(AssistantNativeTheme.textSecondary)
-                },
-                LayoutParams(dp(14), dp(14)),
-            )
-            row.setOnClickListener { action() }
-            moreArea.addView(row, LayoutParams(-1, -2).apply { topMargin = dp(2) })
-        }
-
-        val status = AssistantUsageMonitorService.status(context)
-        val enabled = status["enabled"] == true
-        val paused = status["paused"] == true
-        val granted = status["granted"] == true
-        val running = status["running"] == true
-        val starting = status["starting"] == true
-        val error = status["error"] as? String
-
-        if (inConversation) {
-            if (!running && !busy && !sending) {
-                option("新会话", R.drawable.assistant_chat) {
-                    moreArea.visibility = GONE
-                    previewId = null
-                    stickToBottom = true
-                    command("newSession")
-                }
-            }
-            option("返回工具", R.drawable.assistant_back) { showTools() }
-        }
-        option("打开完整会话", R.drawable.assistant_chat) { onOpen() }
-
-        val summary = when {
-            !enabled -> "应用感知 · 未开启"
-            paused -> "应用感知 · 已暂停"
-            !granted -> "应用感知 · 待授权"
-            starting -> "应用感知 · 启动中"
-            !running -> "应用感知 · 未运行"
-            status["self"] == true -> "应用感知 · 本应用"
-            status["app"] is String && status["seconds"] is Int -> {
-                val minutes = (status["seconds"] as Int) / 60
-                "当前 · ${status["app"]} · ${minutes}分钟"
-            }
-            else -> "应用感知 · 监测中"
-        }
-        val usageTitle = when {
-            !enabled -> "开启应用感知"
-            !granted -> "授权应用感知"
-            paused -> "恢复应用感知"
-            !running -> "重试应用感知"
-            else -> "暂停应用感知"
-        }
-        option("$usageTitle（$summary）", R.drawable.assistant_compass) {
-            when {
-                !enabled -> {
-                    runCatching { AssistantUsageMonitorService.configure(context, mapOf("enabled" to true)) }
-                        .onFailure { showError("无法开启应用感知") }
-                    if (!granted) onUsageSettings()
-                }
-                !granted -> onUsageSettings()
-                paused || !running -> {
-                    runCatching { AssistantUsageMonitorService.configure(context, mapOf("paused" to false)) }
-                        .onFailure { showError("无法恢复应用感知") }
-                }
-                else -> {
-                    runCatching { AssistantUsageMonitorService.configure(context, mapOf("paused" to true)) }
-                        .onFailure { showError("无法暂停应用感知") }
-                }
-            }
-            postDelayed({ if (moreArea.visibility == VISIBLE) showMore() }, 600)
-        }
-        if (error != null) {
-            moreArea.addView(
-                textView("启动失败：$error", AssistantNativeTheme.textCaption, AssistantNativeTheme.error),
-                LayoutParams(-1, -2),
-            )
-        }
-        option("关闭悬浮球", R.drawable.assistant_close, danger = true) { onClose() }
-        scroll.scrollTo(0, 0)
+    override fun onDetachedFromWindow() {
+        moreMenu?.dismiss()
+        super.onDetachedFromWindow()
     }
 
-    fun refreshUsageStatus() {
-        if (moreArea.visibility == VISIBLE) showMore()
+    // 使用锚点的子窗口，菜单高度不参与聊天窗口测量，也不占用消息滚动区。
+    private fun showMore() {
+        if (!moreButton.isAttachedToWindow || moreMenu != null) return
+        val items = LinearLayout(context).apply {
+            orientation = VERTICAL
+            val inset = dp(AssistantNativeTheme.spaceXs)
+            setPadding(inset, inset, inset, inset)
+        }
+        val menu = PopupWindow(
+            ScrollView(context).apply { addView(items, LayoutParams(-1, -2)) },
+            minOf(width, dp(AssistantNativeTheme.overlayMenuWidth)), LayoutParams.WRAP_CONTENT, true,
+        ).apply {
+            setBackgroundDrawable(AssistantNativeTheme.surface(
+                context, AssistantNativeTheme.cardSurface, AssistantNativeTheme.radiusLg,
+                AssistantNativeTheme.hairline, 1f,
+            ))
+            isOutsideTouchable = true
+            elevation = dp(AssistantNativeTheme.spaceSm).toFloat()
+            setOnDismissListener {
+                moreMenu = null
+                AssistantNativeTheme.styleOverlayIcon(moreButton, AssistantNativeTheme.cardSurface)
+            }
+        }
+        moreMenu = menu
+        AssistantNativeTheme.styleOverlayIcon(moreButton, AssistantNativeTheme.primarySoft)
+        populateMenu(items)
+        menu.showAsDropDown(moreButton, 0, 0, Gravity.END)
+    }
+
+    private fun populateMenu(menuItems: LinearLayout) {
+        fun option(title: String, icon: Int, action: () -> Unit) {
+            val color = AssistantNativeTheme.textPrimary
+            val row = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(AssistantNativeTheme.minTouchDp)
+                val x = dp(AssistantNativeTheme.spaceMd)
+                setPadding(x, 0, 0, 0)
+                background = touchSurface(AssistantNativeTheme.cardSurface, AssistantNativeTheme.radiusMd)
+                setOnClickListener {
+                    moreMenu?.dismiss()
+                    action()
+                }
+                isFocusable = true
+            }
+            val size = dp(AssistantNativeTheme.overlayIcon)
+            row.addView(ImageView(context).apply {
+                setImageResource(icon)
+                imageTintList = ColorStateList.valueOf(color)
+            }, LayoutParams(size, size))
+            row.addView(textView(title, AssistantNativeTheme.overlayText, color), LayoutParams(0, -2, 1f))
+            menuItems.addView(row, LayoutParams(-1, -2))
+        }
+
+        if (inConversation && !running && !busy && !sending && !sendPending) {
+            option("新会话", R.drawable.assistant_chat) {
+                previewId = null
+                stickToBottom = true
+                command("newSession")
+            }
+        }
+        option("打开完整会话", R.drawable.assistant_open) { onOpen() }
+
+        onTools?.let { option("返回工具", R.drawable.assistant_back, it) }
     }
 
     fun load(onLoaded: (() -> Unit)? = null) = AssistantWorkspaceHost.call(
@@ -394,12 +341,11 @@ internal class AssistantOverlayPanel(
                 showError("原会话已切换，截图已保存在发起时的草稿")
                 draftMismatch?.invoke()
                 draftMismatch = null
-                if (inConversation) showTools()
             }
         }
         pendingVoiceDraft?.let { wanted ->
             pendingVoiceDraft = null
-            if (wanted == key) openComposer(false)
+            if (wanted == key) restoreConversation()
             else showError("语音结果已保存在原草稿，当前会话已切换")
         }
         val personaName = (state["name"] as? String)?.takeIf { it.isNotBlank() } ?: "书祺"
@@ -427,9 +373,14 @@ internal class AssistantOverlayPanel(
         val pending = maps(state["operations"])
         val process = maps(state["processOperations"])
         val body = state["partial"] as? String ?: ""
+        val thought = (state["thinking"] as? String).orEmpty().trim()
         val isRunning = state["running"] == true
         if (!isRunning) stopping = false
-        if (messages != history || pending != operations || process != processOperations || body != partial || running != isRunning) {
+        if (messages != history || pending != operations || process != processOperations ||
+            body != partial || running != isRunning || thought != thinking) {
+            if (messages.lastOrNull { it["user"] == true }?.get("id") !=
+                history.lastOrNull { it["user"] == true }?.get("id")) processExpanded = false
+            thinking = thought
             history = messages; operations = pending; processOperations = process; partial = body; running = isRunning
             redrawConversation()
         }
@@ -524,8 +475,10 @@ internal class AssistantOverlayPanel(
                     hint = "补充情况…"
                     background = AssistantNativeTheme.inputSurface(context)
                     textSize = AssistantNativeTheme.textMetadata
-                    minHeight = dp(36)
-                    setPadding(dp(12), dp(4), dp(12), dp(4))
+                    minHeight = dp(AssistantNativeTheme.minTouchDp)
+                    val x = dp(AssistantNativeTheme.spaceMd)
+                    val y = dp(AssistantNativeTheme.spaceXs)
+                    setPadding(x, y, x, y)
                     setTextColor(AssistantNativeTheme.textPrimary)
                     setHintTextColor(AssistantNativeTheme.textSecondary)
                     maxLines = 3
@@ -552,11 +505,10 @@ internal class AssistantOverlayPanel(
                     })
                 }, LayoutParams(-1, -2))
             }
-            for (row in actions.filter { it !== supplement }.chunked(2)) {
-                addView(LinearLayout(context).apply {
-                    orientation = HORIZONTAL
-                    gravity = Gravity.END
-                    row.forEach { spec ->
+            val choices = actions.filter { it !== supplement }
+            if (choices.isNotEmpty()) {
+                addView(AssistantRequestActions(context).apply {
+                    choices.forEach { spec ->
                         val action = spec["action"] as? String ?: return@forEach
                         val label = spec["label"] as? String ?: return@forEach
                         val enabled = spec["enabled"] != false && status == "pending"
@@ -567,11 +519,9 @@ internal class AssistantOverlayPanel(
                             if (requiresUi) onOpenPendingRequest(id)
                             else onActPendingRequest(id, version, action,
                                 actionId ?: optionId?.let { "$action:$it" } ?: action, optionId, null)
-                        }, LayoutParams(0, -2, 1f).apply {
-                            marginStart = dp(AssistantNativeTheme.spaceXs)
                         })
                     }
-                }, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
+                }, LayoutParams(-1, -2))
             }
         }
     }
@@ -611,7 +561,7 @@ internal class AssistantOverlayPanel(
         val current = key
         if (current != null) {
             if (current != target) { showError("语音结果已保存在原草稿，当前会话已切换"); return }
-            openComposer(false)
+            restoreConversation()
             load()
             return
         }
@@ -687,7 +637,7 @@ internal class AssistantOverlayPanel(
             enabled -> AssistantNativeTheme.primary
             else -> AssistantNativeTheme.surfaceMuted
         }
-        sendButton.background = AssistantNativeTheme.iconSurface(context, fill, 36)
+        AssistantNativeTheme.styleOverlayIcon(sendButton, fill, AssistantNativeTheme.overlaySendDiameter)
         sendButton.imageTintList = ColorStateList.valueOf(when {
             running -> AssistantNativeTheme.primary
             enabled -> AssistantNativeTheme.onPrimary
@@ -695,36 +645,12 @@ internal class AssistantOverlayPanel(
         })
     }
 
-    fun openConversation() = openComposer(false)
-
-    private fun openComposer(focus: Boolean) {
-        composer.visibility = VISIBLE
-        inConversation = true
-        renderPending()
-        stickToBottom = true
-        capture.visibility = VISIBLE
-        collapse.visibility = VISIBLE
-        tools.visibility = GONE; moreArea.visibility = GONE
+    private fun restoreConversation() {
+        moreMenu?.dismiss()
         previewId = null
+        stickToBottom = true
         redrawConversation()
         updateSend()
-        if (focus) {
-            editing = true
-            enableIme()
-            input.requestFocus()
-            input.post { context.getSystemService(InputMethodManager::class.java).showSoftInput(input, InputMethodManager.SHOW_IMPLICIT) }
-        }
-    }
-
-    private fun showTools() {
-        hideKeyboard(); requestFocus(); editing = false
-        inConversation = false; previewId = null; stickToBottom = true
-        renderPending()
-        capture.visibility = GONE; collapse.visibility = GONE
-        composer.visibility = GONE; moreArea.visibility = GONE
-        tools.visibility = VISIBLE; timeline.visibility = GONE; timeline.removeAllViews()
-        if (busy && hint.currentTextColor != AssistantNativeTheme.error) hint.visibility = GONE
-        scroll.scrollTo(0, 0)
     }
 
     fun hideKeyboard() {
@@ -841,7 +767,7 @@ internal class AssistantOverlayPanel(
 
     private fun scrollToBottom() {
         val applyScroll = {
-            if (previewId == null && moreArea.visibility != VISIBLE) {
+            if (previewId == null) {
                 val targetY = (body.height - scroll.height).coerceAtLeast(0)
                 scroll.scrollTo(0, targetY)
             }
@@ -874,7 +800,7 @@ internal class AssistantOverlayPanel(
             addMessage(content, user)
         }
         if (running && partial.isNotBlank()) addMessage(partial, false)
-        if (processOperations.isNotEmpty()) {
+        if (processOperations.isNotEmpty() || thinking.isNotEmpty()) {
             addToTimeline(processSummary(processOperations))
         }
         for (operation in operations) {
@@ -905,7 +831,7 @@ internal class AssistantOverlayPanel(
             }
         }
         timeline.visibility = if (timeline.childCount == 0) GONE else VISIBLE
-        if (atBottom && moreArea.visibility != VISIBLE) {
+        if (atBottom) {
             stickToBottom = false
             scrollToBottom()
         } else {
@@ -914,40 +840,68 @@ internal class AssistantOverlayPanel(
     }
 
     private fun processSummary(items: List<Map<*, *>>): View {
+        val secondary = AssistantNativeTheme.textSecondary
+        val size = dp(AssistantNativeTheme.overlayStatusIcon)
+        val x = dp(AssistantNativeTheme.spaceMd)
+        val gap = dp(AssistantNativeTheme.spaceXs)
+        fun glyph(resource: Int, tint: Int) = ImageView(context).apply {
+            setImageResource(resource)
+            imageTintList = ColorStateList.valueOf(tint)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         val summary = LinearLayout(context).apply {
             orientation = VERTICAL
             background = AssistantNativeTheme.surface(
-                context,
-                AssistantNativeTheme.surfaceMuted,
-                AssistantNativeTheme.radiusMd,
+                context, AssistantNativeTheme.pageBackground, AssistantNativeTheme.radiusMd,
+                AssistantNativeTheme.hairline, 1f,
             )
         }
-        val title = textView(
-            AssistantOverlayProcessSummary.title(running, items.size),
-            AssistantNativeTheme.textMetadata,
-            AssistantNativeTheme.textSecondary,
-        ).apply {
-            minHeight = dp(AssistantNativeTheme.minTouchDp)
+        val title = AssistantOverlayProcessSummary.title(running, items.size)
+        val arrow = glyph(R.drawable.assistant_back, secondary)
+        val header = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setTypeface(null, Typeface.BOLD)
-            contentDescription = "${text}，${if (processExpanded) "收起" else "展开"}执行记录"
-            setOnClickListener {
-                processExpanded = !processExpanded
-                redrawConversation()
-            }
+            minimumHeight = dp(AssistantNativeTheme.minTouchDp)
+            setPadding(x, 0, x, 0)
+            isFocusable = true
+            background = RippleDrawable(ColorStateList.valueOf(AssistantNativeTheme.ripple), null,
+                shape(AssistantNativeTheme.cardSurface, AssistantNativeTheme.radiusMd))
+            addView(glyph(R.drawable.assistant_process, secondary), LayoutParams(size, size))
+            addView(textView(title, AssistantNativeTheme.textMetadata, secondary), LayoutParams(0, -2, 1f))
+            addView(arrow, LayoutParams(size, size))
         }
-        summary.addView(title, LayoutParams(-1, -2))
-        if (processExpanded) {
-            for (item in items) {
-                summary.addView(
-                    textView(
-                        AssistantOverlayProcessSummary.operationLabel(item),
-                        AssistantNativeTheme.textMetadata,
-                        AssistantNativeTheme.textPrimary,
-                    ),
-                    LayoutParams(-1, -2),
-                )
+        summary.addView(header, LayoutParams(-1, -2))
+        arrow.rotation = if (processExpanded) 90f else -90f
+        header.contentDescription = "$title，${if (processExpanded) "收起" else "展开"}执行记录"
+        header.setOnClickListener {
+            processExpanded = !processExpanded
+            redrawConversation()
+        }
+        if (!processExpanded) return summary
+        summary.setPadding(0, 0, 0, gap * 2)
+        for (item in items) {
+            val (icon, tint) = when (item["status"]) {
+                "succeeded" -> R.drawable.assistant_complete to AssistantNativeTheme.primary
+                "failed" -> R.drawable.assistant_notice to AssistantNativeTheme.error
+                "waitingConfirmation", "unknown" -> R.drawable.assistant_notice to AssistantNativeTheme.warning
+                else -> R.drawable.assistant_pending to secondary
             }
+            val label = AssistantOverlayProcessSummary.operationLabel(item)
+            val row = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(x, 0, x, 0)
+                contentDescription = label
+                addView(glyph(icon, tint), LayoutParams(size, size))
+                val visible = AssistantOverlayProcessSummary.operationLabel(item, compact = true)
+                addView(textView(visible, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textPrimary).apply {
+                    setPadding(gap, gap / 2, 0, gap / 2)
+                }, LayoutParams(0, -2, 1f))
+            }
+            summary.addView(row, LayoutParams(-1, -2))
+        }
+        if (thinking.isNotEmpty()) {
+            summary.addView(textView(thinking, AssistantNativeTheme.textMetadata, secondary).apply {
+                setPadding(x, gap, x, gap)
+            }, LayoutParams(-1, -2))
         }
         return summary
     }
@@ -1005,16 +959,13 @@ internal class AssistantOverlayPanel(
         timeline.addView(view, LayoutParams(-1, -2).apply { setMargins(left, 0, right, dp(AssistantNativeTheme.spaceXs)) })
     }
 
-    private fun actions(vararg items: Pair<String, () -> Unit>) = LinearLayout(context).apply {
-        gravity = Gravity.END
+    private fun actions(vararg items: Pair<String, () -> Unit>) = AssistantRequestActions(context).apply {
         items.forEach { (title, action) ->
             addView(textView(title, AssistantNativeTheme.textMetadata, AssistantNativeTheme.primary).apply {
-                minHeight = dp(AssistantNativeTheme.minTouchDp)
-                gravity = Gravity.CENTER
+                AssistantNativeTheme.styleAction(this, "openReview")
                 isFocusable = true
-                background = RippleDrawable(ColorStateList.valueOf(AssistantNativeTheme.ripple), null, null)
                 setOnClickListener { action() }
-            }, LayoutParams(0, -2, 1f))
+            })
         }
     }
 
@@ -1024,34 +975,12 @@ internal class AssistantOverlayPanel(
             dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs))
     }
 
-    private fun tool(resource: Int, label: String, action: () -> Unit) = LinearLayout(context).apply {
-        orientation = VERTICAL; gravity = Gravity.CENTER
-        layoutParams = LayoutParams(0, -2, 1f)
-        minimumHeight = dp(AssistantNativeTheme.minTouchDp)
-        addView(ImageView(context).apply {
-            setImageResource(resource); imageTintList = ColorStateList.valueOf(AssistantNativeTheme.primary)
-            setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceSm),
-                dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceSm))
-            background = shape(AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusXxl)
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LayoutParams(dp(40), dp(40)))
-        addView(textView(label, AssistantNativeTheme.textCaption, AssistantNativeTheme.textPrimary).apply {
-            gravity = Gravity.CENTER
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        })
-        contentDescription = label; isFocusable = true
-        background = touchSurface(AssistantNativeTheme.cardSurface, AssistantNativeTheme.radiusSm)
-        if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = label
-        setOnClickListener { action() }
-    }
-
     private fun icon(resource: Int, label: String, fill: Int = AssistantNativeTheme.cardSurface, tint: Int = AssistantNativeTheme.textSecondary, action: () -> Unit) = ImageButton(context).apply {
         layoutParams = LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp))
-        setPadding(dp(14), dp(14), dp(14), dp(14))
         setImageResource(resource); imageTintList = ColorStateList.valueOf(tint)
         contentDescription = label
         if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = label
-        background = AssistantNativeTheme.iconSurface(context, fill)
+        AssistantNativeTheme.styleOverlayIcon(this, fill)
         setOnClickListener { action() }
     }
 
@@ -1061,7 +990,7 @@ internal class AssistantOverlayPanel(
     private fun shape(color: Int, radiusDp: Float): GradientDrawable =
         AssistantNativeTheme.surface(context, color, radiusDp)
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int) = AssistantNativeTheme.dp(context, value)
     private fun maps(value: Any?) = (value as? List<*>)?.filterIsInstance<Map<*, *>>() ?: emptyList()
     private fun decode(bytes: ByteArray, size: Int) = BitmapFactory.Options().run {
         inJustDecodeBounds = true

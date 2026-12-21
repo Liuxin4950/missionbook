@@ -122,6 +122,20 @@ class OverlaySourceRestoreTest {
     }
 
     @Test
+    fun `pending action keeps the same round menu at either screen edge`() {
+        val frame = boxOf(360, 720)
+        for (ball in listOf(ballOf(0, 0), ballOf(304, 664))) {
+            val menu = requireNotNull(AssistantOverlayQuickMenu.place(frame, ball, 5) { it })
+            assertEquals(5, menu.buttons.size)
+            assertTrue(menu.buttons.zipWithNext().all { (a, b) -> a.bottom < b.top })
+            assertTrue(menu.buttons.all {
+                it.top >= frame.top && it.bottom <= frame.bottom &&
+                    (it.right <= ball.left || it.left >= ball.right)
+            })
+        }
+    }
+
+    @Test
     fun `menu mirrors exactly when the bubble is docked on the left`() {
         val frame = boxOf(1000, 2000)
         val right = requireNotNull(AssistantOverlayQuickMenu.place(frame, ballOf(944, 600)) { it })

@@ -266,13 +266,30 @@ ButtonStyle requestActionStyle(
       borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
     ),
     padding: const EdgeInsets.symmetric(
-      horizontal: AppMetrics.spaceMd,
+      horizontal: AppMetrics.spaceSm,
       vertical: AppMetrics.spaceXs,
     ),
-    minimumSize: const Size(48, 40),
+    minimumSize: const Size(
+      AppMetrics.touchTargetMin,
+      AppMetrics.touchTargetMin - AppMetrics.spaceXs * 2,
+    ),
     visualDensity: VisualDensity.standard,
     tapTargetSize: MaterialTapTargetSize.padded,
-    textStyle: Theme.of(context).textTheme.labelMedium,
+    textStyle: AppTypography.itemTitle,
+  );
+}
+
+/// 与原生气泡一致，短选项横排、长选项自动换行。按钮自身已留出上下触控空间。
+class RequestActions extends StatelessWidget {
+  const RequestActions({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: AppMetrics.spaceXs,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: children,
   );
 }
 
@@ -320,43 +337,45 @@ class PendingRequestActionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppMetrics.spaceSm,
-                  vertical: AppMetrics.radiusXxs,
-                ),
-                decoration: BoxDecoration(
-                  color: context.appColors.primarySoft,
-                  borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-                ),
-                child: Text(
-                  _kindLabel(summary.kind),
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: context.appColors.primary,
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppMetrics.spaceXs,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppMetrics.spaceSm,
+                    vertical: AppMetrics.radiusXxs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: context.appColors.primarySoft,
+                    borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+                  ),
+                  child: Text(
+                    _kindLabel(summary.kind),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: context.appColors.primary,
+                    ),
                   ),
                 ),
-              ),
-              const Spacer(),
-              Text(
-                status,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: summary.status == PendingRequestStatus.failed
-                      ? context.appColors.error
-                      : context.appColors.textSecondary,
+                Text(
+                  status,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: summary.status == PendingRequestStatus.failed
+                        ? context.appColors.error
+                        : context.appColors.textSecondary,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: AppMetrics.spaceXs),
           Text(
             summary.summary,
-            maxLines: compact ? 2 : null,
-            overflow: compact ? TextOverflow.ellipsis : null,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            style: AppTypography.sectionTitle.copyWith(
               color: context.appColors.textPrimary,
-              fontWeight: FontWeight.w600,
             ),
           ),
           if ((summary.blockingReason ?? '').trim().isNotEmpty) ...[
@@ -371,11 +390,8 @@ class PendingRequestActionCard extends StatelessWidget {
             ),
           ],
           if (actions.isNotEmpty) ...[
-            const SizedBox(height: AppMetrics.spaceSm),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: AppMetrics.spaceXs,
-              runSpacing: AppMetrics.spaceXs,
+            const SizedBox(height: AppMetrics.spaceXs),
+            RequestActions(
               children: [
                 for (final spec in actions)
                   TextButton(
@@ -527,6 +543,8 @@ class AssistantRequestBubble extends StatelessWidget {
               Expanded(
                 child: Text(
                   assistantName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
               ),
@@ -540,6 +558,7 @@ class AssistantRequestBubble extends StatelessWidget {
           ),
           PendingRequestActionCard(
             summary: summary,
+            compact: true,
             onOpen: onOpen,
             onAct: onAct,
           ),

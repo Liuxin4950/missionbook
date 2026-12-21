@@ -979,68 +979,32 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
 
   Widget _noticeCard() {
     if (_text(_notice, 'inboxId').isNotEmpty) return _proactiveNoticeCard();
-    return Material(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-        side: BorderSide(color: context.appColors.hairline),
-      ),
-      color: context.appColors.card,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: AppMetrics.spaceXs,
+    return _noticeContent(
+      actions: [
+        TextButton(
+          style: requestActionStyle(context),
+          onPressed: _working
+              ? null
+              : () => _action('dismissNotice', {'later': true}),
+          child: const Text('5 分钟后再提醒'),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                child: Text(
-                  _text(_notice, 'message'),
-                  style: AppTypography.itemTitle.copyWith(
-                    color: context.appColors.textPrimary,
-                  ),
-                ),
-              ),
-            ),
-            Wrap(
-              spacing: AppMetrics.spaceXs,
-              alignment: WrapAlignment.end,
-              children: [
-                TextButton(
-                  style: requestActionStyle(context),
-                  onPressed: _working
-                      ? null
-                      : () => _action('dismissNotice', {'later': true}),
-                  child: const Text('5 分钟后再提醒'),
-                ),
-                TextButton(
-                  style: requestActionStyle(context),
-                  onPressed: _working ? null : _openNotice,
-                  child: const Text('回复'),
-                ),
-              ],
-            ),
-            Wrap(
-              spacing: AppMetrics.spaceXs,
-              alignment: WrapAlignment.end,
-              children: [
-                if (_text(_notice, 'missionId').isNotEmpty)
-                  TextButton(
-                    style: requestActionStyle(context),
-                    onPressed: _working ? null : _returnToTask,
-                    child: const Text('回到任务'),
-                  ),
-                TextButton(
-                  style: requestActionStyle(context),
-                  onPressed: _working ? null : _helpStuck,
-                  child: const Text('我卡住了'),
-                ),
-              ],
-            ),
-          ],
+        TextButton(
+          style: requestActionStyle(context),
+          onPressed: _working ? null : _openNotice,
+          child: const Text('回复'),
         ),
-      ),
+        if (_text(_notice, 'missionId').isNotEmpty)
+          TextButton(
+            style: requestActionStyle(context),
+            onPressed: _working ? null : _returnToTask,
+            child: const Text('回到任务'),
+          ),
+        TextButton(
+          style: requestActionStyle(context),
+          onPressed: _working ? null : _helpStuck,
+          child: const Text('我卡住了'),
+        ),
+      ],
     );
   }
 
@@ -1069,94 +1033,72 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
     final undoOption = options
         .where((option) => option.id == 'undo')
         .firstOrNull;
+    return _noticeContent(
+      preview: preview,
+      actions: [
+        for (final option in quickOptions)
+          TextButton(
+            style: requestActionStyle(context, PendingRequestAction.answer),
+            onPressed: _working ? null : () => _answerProactive(option.id),
+            child: Text(option.label, textAlign: TextAlign.center),
+          ),
+        if (applyOption != null)
+          TextButton(
+            style: requestActionStyle(context, PendingRequestAction.approve),
+            onPressed: _working ? null : () => _answerProactive(applyOption.id),
+            child: Text(applyOption.label, textAlign: TextAlign.center),
+          ),
+        if (undoOption != null)
+          TextButton(
+            style: requestActionStyle(context),
+            onPressed: _working ? null : () => _answerProactive(undoOption.id),
+            child: Text(undoOption.label, textAlign: TextAlign.center),
+          ),
+        TextButton(
+          style: requestActionStyle(context),
+          onPressed: _working ? null : _openProactive,
+          child: Text(canApply ? '微调' : '查看'),
+        ),
+      ],
+    );
+  }
+
+  Widget _noticeContent({String preview = '', required List<Widget> actions}) {
     return Material(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
         side: BorderSide(color: context.appColors.hairline),
       ),
+      clipBehavior: Clip.antiAlias,
       color: context.appColors.card,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceMd,
-          vertical: AppMetrics.spaceXs,
+      child: SingleChildScrollView(
+        primary: false,
+        padding: const EdgeInsets.fromLTRB(
+          AppMetrics.spaceMd,
+          AppMetrics.spaceMd,
+          AppMetrics.spaceMd,
+          AppMetrics.spaceSm,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _text(_notice, 'message'),
-                      style: AppTypography.itemTitle.copyWith(
-                        color: context.appColors.textPrimary,
-                      ),
-                    ),
-                    if (preview.isNotEmpty) ...[
-                      const SizedBox(height: AppMetrics.spaceXs),
-                      Text(
-                        preview,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: context.appColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                    if (quickOptions.isNotEmpty) ...[
-                      const SizedBox(height: AppMetrics.spaceXs),
-                      Wrap(
-                        spacing: AppMetrics.spaceXs,
-                        runSpacing: AppMetrics.spaceXs,
-                        children: [
-                          for (final option in quickOptions)
-                            TextButton(
-                              style: requestActionStyle(
-                                context,
-                                PendingRequestAction.answer,
-                              ),
-                              onPressed: _working
-                                  ? null
-                                  : () => _answerProactive(option.id),
-                              child: Text(option.label),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
+            Text(
+              _text(_notice, 'message'),
+              style: AppTypography.sectionTitle.copyWith(
+                color: context.appColors.textPrimary,
               ),
             ),
-            Wrap(
-              spacing: AppMetrics.spaceXs,
-              alignment: WrapAlignment.end,
-              children: [
-                if (applyOption != null)
-                  TextButton(
-                    style: requestActionStyle(
-                      context,
-                      PendingRequestAction.approve,
-                    ),
-                    onPressed: _working
-                        ? null
-                        : () => _answerProactive(applyOption.id),
-                    child: Text(applyOption.label),
-                  ),
-                if (undoOption != null)
-                  TextButton(
-                    style: requestActionStyle(context),
-                    onPressed: _working
-                        ? null
-                        : () => _answerProactive(undoOption.id),
-                    child: Text(undoOption.label),
-                  ),
-                TextButton(
-                  style: requestActionStyle(context),
-                  onPressed: _working ? null : _openProactive,
-                  child: Text(canApply ? '微调' : '查看'),
+            if (preview.isNotEmpty) ...[
+              const SizedBox(height: AppMetrics.spaceXs),
+              Text(
+                preview,
+                style: AppTypography.metadata.copyWith(
+                  color: context.appColors.textSecondary,
                 ),
-              ],
-            ),
+              ),
+            ],
+            const SizedBox(height: AppMetrics.spaceXs),
+            RequestActions(children: actions),
           ],
         ),
       ),

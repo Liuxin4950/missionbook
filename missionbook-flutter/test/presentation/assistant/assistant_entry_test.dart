@@ -1975,7 +1975,8 @@ void main() {
     expect(assistant.attachmentsFor(assistant.draftKey), hasLength(1));
     expect(find.byType(AssistantPage), findsOneWidget);
     assistant.stop();
-    await tester.runAsync(() => run);
+    await pumpUntil(tester, () => !assistant.isRunning);
+    await run;
     await tester.pumpAndSettle();
   });
 
@@ -2132,7 +2133,12 @@ void main() {
     );
     await tester.pump();
     await tester.tap(find.byKey(const Key('assistant-send')));
-    await pumpUntil(tester, () => assistant.activePlanningGoal != null);
+    await pumpUntil(
+      tester,
+      () =>
+          assistant.activePlanningGoal != null &&
+          assistant.transcript.whereType<UserMessage>().isNotEmpty,
+    );
 
     expect(assistant.activePlanningGoal!.objective, '写完十章小说并制作阅读器');
     expect(find.byKey(const Key('assistant-goal-tag')), findsNothing);
@@ -2142,6 +2148,7 @@ void main() {
     );
     await tester.runAsync(() => assistant.pausePlanningGoal());
     model.finish.complete();
+    await pumpUntil(tester, () => !assistant.isRunning);
     await tester.pumpAndSettle();
   });
 
@@ -2798,7 +2805,10 @@ void main() {
       '修改后的一句',
     );
     await tester.tap(find.byKey(const Key('assistant-edit-message-send')));
-    await pumpUntil(tester, () => assistant.currentSessionId != originalId);
+    await pumpUntil(
+      tester,
+      () => assistant.currentSessionId != originalId && !assistant.isRunning,
+    );
     await tester.pumpAndSettle();
     expect(
       assistant.transcript
@@ -2940,8 +2950,9 @@ void main() {
     await pumpUntil(
       tester,
       () =>
-          assistant.transcript.whereType<AssistantMessage>().last.text ==
-          '重新生成',
+          !assistant.isRunning &&
+          assistant.transcript.whereType<AssistantMessage>().lastOrNull?.text ==
+              '重新生成',
     );
     await tester.pumpAndSettle();
     expect(

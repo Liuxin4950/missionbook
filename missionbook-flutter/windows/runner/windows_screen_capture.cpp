@@ -508,13 +508,28 @@ class WindowsScreenCapture::Session {
 
   // ---- Capsule Window ----
 
-  int CapsuleWidth() const {
-    return long_mode_ ? Dp(362) : Dp(264);
-  }
+  struct CapsuleGrid {
+    int pad;
+    int gap;
+    int cell_width;
+    int cell_height;
+
+    int width() const { return 2 * pad + 4 * cell_width + 3 * gap; }
+    int height() const { return 2 * pad + 2 * cell_height + gap; }
+
+    RECT cell(int column, int row, int span = 1) const {
+      return BoxAt(pad + column * (cell_width + gap),
+                   pad + row * (cell_height + gap),
+                   span * cell_width + (span - 1) * gap, cell_height);
+    }
+  };
+
+  CapsuleGrid Grid() const { return {Dp(8), Dp(6), Dp(54), Dp(36)}; }
+
+  int CapsuleWidth() const { return Grid().width(); }
 
   int CapsuleHeight() const {
-    const int base = long_mode_ ? Dp(52) : Dp(92);
-    return status_text_.empty() ? base : base + Dp(22);
+    return Grid().height() + (status_text_.empty() ? 0 : Dp(22));
   }
 
   RECT SafeCapsuleWork() const {
@@ -616,80 +631,40 @@ class WindowsScreenCapture::Session {
   }
 
   std::vector<CapsuleTool> CapsuleTools() const {
-    const int pad_x = Dp(8);
-    const int pad_y = Dp(8);
-    const int row_h = Dp(36);
-    const int gap = Dp(6);
-    const int handle_w = Dp(26);
-    std::vector<CapsuleTool> tools;
+    const auto grid = Grid();
+    std::vector<CapsuleTool> tools{
+        {grid.cell(0, 0), CapsuleAction::drag, L"⠿"}};
 
+    // Keep the drag handle and action row stationary when switching modes.
     if (long_mode_) {
-      int x = pad_x;
-      tools.push_back({BoxAt(x, pad_y, handle_w, row_h), CapsuleAction::drag,
-                       L"⠿", false, true});
-      x += handle_w + gap;
       const int frames = scroll_ ? scroll_->frames() : 1;
-      const int preview_w = Dp(68);
-      tools.push_back({BoxAt(x, pad_y, preview_w, row_h),
-                       CapsuleAction::preview_long,
-                       L"预览 " + std::to_wstring(frames), false, true});
-      x += preview_w + gap;
-      const int join_w = Dp(80);
-      tools.push_back({BoxAt(x, pad_y, join_w, row_h), CapsuleAction::join_next,
-                       L"接下一屏", true, frames < kMaxScrollFrames});
-      x += join_w + gap;
-      const int undo_w = Dp(50);
-      tools.push_back({BoxAt(x, pad_y, undo_w, row_h), CapsuleAction::undo_long,
-                       L"撤销", false, scroll_ && scroll_->CanUndo()});
-      x += undo_w + gap;
-      const int done_w = Dp(50);
-      tools.push_back({BoxAt(x, pad_y, done_w, row_h),
-                       CapsuleAction::finish_long, L"完成", false, true});
-      x += done_w + gap;
-      const int cancel_w = Dp(36);
-      tools.push_back({BoxAt(x, pad_y, cancel_w, row_h),
-                       CapsuleAction::cancel_long, L"×", false, true});
+      tools.push_back({grid.cell(1, 0, 3), CapsuleAction::join_next,
+                       L"接下一屏", false, frames < kMaxScrollFrames});
+      tools.push_back({grid.cell(0, 1), CapsuleAction::preview_long,
+                       std::to_wstring(frames) + L" 屏"});
+      tools.push_back({grid.cell(1, 1), CapsuleAction::undo_long, L"撤销",
+                       false, scroll_ && scroll_->CanUndo()});
+      tools.push_back({grid.cell(2, 1), CapsuleAction::finish_long, L"完成", true});
+      tools.push_back({grid.cell(3, 1), CapsuleAction::cancel_long, L"×"});
       return tools;
     }
 
     const bool can_add = static_cast<int>(batch_jpegs_.size()) < max_images_;
     const bool has_images = !batch_jpegs_.empty();
-
-    // Row 1: [⠿] [截图] [选区] [长图]
-    int x = pad_x;
-    tools.push_back({BoxAt(x, pad_y, handle_w, row_h), CapsuleAction::drag,
-                     L"⠿", false, true});
-    x += handle_w + gap;
-    const int btn_w = Dp(68);
-    tools.push_back({BoxAt(x, pad_y, btn_w, row_h), CapsuleAction::capture_full,
-                     L"截图", false, can_add});
-    x += btn_w + gap;
-    tools.push_back({BoxAt(x, pad_y, btn_w, row_h), CapsuleAction::select_area,
-                     L"选区", false, can_add});
-    x += btn_w + gap;
-    tools.push_back({BoxAt(x, pad_y, btn_w, row_h), CapsuleAction::start_long,
-                     L"长图", false, can_add});
-
-    // Row 2: [▧ N] [撤销] [完成] [×]
-    const int y2 = pad_y + row_h + Dp(4);
-    int x2 = pad_x;
-    const int count_w = Dp(84);
-    tools.push_back({BoxAt(x2, y2, count_w, row_h),
-                     CapsuleAction::preview_batch,
-                     L"▧ " + std::to_wstring(batch_jpegs_.size()), false,
+    tools.push_back({grid.cell(1, 0), CapsuleAction::capture_full, L"截图",
+                     false, can_add});
+    tools.push_back({grid.cell(2, 0), CapsuleAction::select_area, L"选区",
+                     false, can_add});
+    tools.push_back({grid.cell(3, 0), CapsuleAction::start_long, L"长图",
+                     false, can_add});
+    tools.push_back({grid.cell(0, 1), CapsuleAction::preview_batch,
+                     std::to_wstring(batch_jpegs_.size()) + L" 张", false,
                      has_images});
-    x2 += count_w + gap;
-    const int undo_w = Dp(54);
-    tools.push_back({BoxAt(x2, y2, undo_w, row_h), CapsuleAction::undo_batch,
-                     L"撤销", false, has_images});
-    x2 += undo_w + gap;
-    const int done_w = Dp(58);
-    tools.push_back({BoxAt(x2, y2, done_w, row_h), CapsuleAction::finish_batch,
-                     L"完成", true, has_images});
-    x2 += done_w + gap;
-    const int cancel_w = Dp(40);
-    tools.push_back({BoxAt(x2, y2, cancel_w, row_h),
-                     CapsuleAction::cancel_batch, L"×", false, true});
+    tools.push_back({grid.cell(1, 1), CapsuleAction::undo_batch, L"撤销",
+                     false, has_images});
+    tools.push_back({grid.cell(2, 1), CapsuleAction::finish_batch, L"完成",
+                     true, has_images});
+    tools.push_back({grid.cell(3, 1), CapsuleAction::cancel_batch, L"×"});
     return tools;
   }
 
@@ -921,7 +896,7 @@ class WindowsScreenCapture::Session {
               SetCapture(capsule_window_);
               return 0;
             }
-            if (tool.enabled || tool.action == CapsuleAction::finish_batch) {
+            if (tool.enabled) {
               pressed_action_ = tool.action;
               SetCapture(capsule_window_);
             }
@@ -980,7 +955,7 @@ class WindowsScreenCapture::Session {
               SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
               return TRUE;
             }
-            if (tool.enabled || tool.action == CapsuleAction::finish_batch) {
+            if (tool.enabled) {
               SetCursor(LoadCursorW(nullptr, IDC_HAND));
               return TRUE;
             }

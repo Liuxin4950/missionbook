@@ -94,19 +94,22 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await assistant.initialize();
     final sending = assistant.send('安排今天');
-    await tester.runAsync(() async {
-      for (
-        var i = 0;
-        i < 100 &&
-            !assistant.operations.any(
-              (item) =>
-                  item.status == AssistantOperationStatus.waitingConfirmation,
-            );
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
+    // Drift 与控制器分别使用真实 I/O 和测试时钟，等待期间两者都要推进。
+    Future<void> waitForController(bool Function() ready) async {
+      for (var i = 0; i < 200 && !ready(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
       }
-    });
+      expect(ready(), isTrue, reason: '未等到计划控制器更新');
+    }
+
+    await waitForController(
+      () => assistant.operations.any(
+        (item) => item.status == AssistantOperationStatus.waitingConfirmation,
+      ),
+    );
     expect(assistant.operations.single.planConflicts, hasLength(2));
     final screen = GlobalKey();
     Future<void> mount(double width, double scale) async {
@@ -243,10 +246,9 @@ void main() {
           .onPressed,
       isNotNull,
     );
-    await tester.runAsync(() async {
-      assistant.cancelProposal('plan-ui');
-      await sending;
-    });
+    assistant.cancelProposal('plan-ui');
+    await waitForController(() => !assistant.isRunning);
+    await sending;
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(assistant.close);
   });

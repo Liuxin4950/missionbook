@@ -13,7 +13,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /** 圆形动作层的动作身份；主层与“更多”层的顺序由各自常量唯一给出，几何与渲染共用。 */
 internal enum class QuickMenuAction(val label: String) {
@@ -273,7 +272,7 @@ internal class AssistantOverlayQuickMenu(
             QuickMenuAction.Back,
         )
 
-        /** 在球的内侧布置 `count` 个等角度动作；窗口不覆盖主球的触控区域。 */
+        /** 在球的内侧布置 `count` 个弧形动作；窗口不覆盖主球的触控区域。 */
         fun place(frame: OverlayPanelPlacement.Box, ball: OverlayPanelPlacement.Box,
                   count: Int = 4, dp: (Int) -> Int): Placement? {
             val anchorX = (ball.left + ball.right) / 2f
@@ -289,7 +288,9 @@ internal class AssistantOverlayQuickMenu(
             val angles = (0 until count.coerceAtLeast(2)).map { index ->
                 Math.toRadians(-60.0 + 120.0 * index / (count.coerceAtLeast(2) - 1))
             }
-            val offsetsY = angles.map { (sin(it) * radius).roundToInt() }
+            // 角度只决定横向弧度。五项时等角投影的首尾间隔仅 37dp，会让 50dp 按钮重叠。
+            val pitch = size + dp(AssistantNativeTheme.spaceXs)
+            val offsetsY = angles.indices.map { ((it - angles.lastIndex / 2f) * pitch).roundToInt() }
             val upper = frame.top + pad + size / 2 - offsetsY.first()
             val lower = frame.bottom - pad - (size - size / 2) - offsetsY.last()
             if (upper > lower) return null

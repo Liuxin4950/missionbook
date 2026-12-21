@@ -523,7 +523,7 @@ class AssistantOverlayService : Service() {
         if (shown && reopen) {
             (bubble?.layoutParams as? WindowManager.LayoutParams)?.let {
                 when {
-                    chatting -> showPanel(it, true)
+                    chatting -> showPanel(it)
                     else -> showMenu(it)
                 }
             }
@@ -555,7 +555,7 @@ class AssistantOverlayService : Service() {
             return Rect(bars.left, bars.top, metrics.bounds.width() - bars.right,
                 metrics.bounds.height() - maxOf(bars.bottom, keyboard)).also { frame ->
                 // 某些输入法只向获得焦点的窗口报告可视区域，而不是向 WindowContext 报告。
-                if (withIme) (menu ?: bubble)?.takeIf { it.isAttachedToWindow }?.let { view ->
+                if (withIme) (menu ?: requestBubble ?: bubble)?.takeIf { it.isAttachedToWindow }?.let { view ->
                     val visible = Rect().also(view::getWindowVisibleDisplayFrame)
                     if (!visible.isEmpty) frame.intersect(visible)
                 }
@@ -563,7 +563,7 @@ class AssistantOverlayService : Service() {
         }
         val real = android.util.DisplayMetrics().also { wm.defaultDisplay.getRealMetrics(it) }
         val bounds = Rect(0, 0, real.widthPixels, real.heightPixels)
-        val view = if (withIme) menu ?: bubble else bubble
+        val view = if (withIme) menu ?: requestBubble ?: bubble else bubble
         view?.takeIf { it.isAttachedToWindow }?.let {
             val visible = Rect().also(it::getWindowVisibleDisplayFrame)
             if (!visible.isEmpty) bounds.intersect(visible)
@@ -633,7 +633,7 @@ class AssistantOverlayService : Service() {
             ball,
             primaryCount,
             ::dp,
-        ) ?: return showPanel(bubbleLayout)
+        ) ?: return showPanel(bubbleLayout, toolsAvailable = false)
         val quick = AssistantOverlayQuickMenu(
             overlayContext,
             placement,
@@ -670,7 +670,7 @@ class AssistantOverlayService : Service() {
 
     private fun showPanel(
         bubbleLayout: WindowManager.LayoutParams,
-        conversation: Boolean = false,
+        toolsAvailable: Boolean = true,
         pendingOnly: Boolean = false,
         expectedDraftKey: String? = null,
         afterLoad: (() -> Unit)? = null,
@@ -703,8 +703,7 @@ class AssistantOverlayService : Service() {
             onVoice = ::openVoice,
             onOpen = { openAssistant() },
             onMission = ::openAssistant,
-            onClose = ::closeOverlay,
-            onUsageSettings = ::openUsageSettings,
+            onTools = if (toolsAvailable) ::returnToQuickMenu else null,
             onRecord = { id ->
                 try { startActivity(MainActivity.assistantIntent(this, recordId = id)); removeMenu() }
                 catch (_: Exception) { (menu as? AssistantOverlayPanel)?.showError("无法打开记录") }
@@ -755,27 +754,11 @@ class AssistantOverlayService : Service() {
             Toast.makeText(this, "原会话已切换，截图已保存在发起时的草稿", Toast.LENGTH_SHORT).show()
         }
         try {
-            if (conversation) panel.openConversation()
             if (!placePanel(panel, params, bubbleLayout)) return
             windowManager?.addView(panel, params)
             menu = panel
             menuParams = params
-            var queued = false
-            fun reposition() {
-                if (queued || menu !== panel) return
-                queued = true
-                panel.postOnAnimation {
-                    queued = false
-                    if (menu !== panel) return@postOnAnimation
-                    val oldX = params.x; val oldY = params.y; val oldWidth = params.width
-                    if (placePanel(panel, params, bubbleLayout) &&
-                        (params.x != oldX || params.y != oldY || params.width != oldWidth)) {
-                        windowManager?.updateViewLayout(panel, params)
-                    }
-                }
-            }
-            panel.viewTreeObserver.addOnGlobalLayoutListener { reposition() }
-            panel.setOnApplyWindowInsetsListener { view, insets -> reposition(); view.onApplyWindowInsets(insets) }
+            trackOverlayBounds(panel, params) { placePanel(panel, params, bubbleLayout) }
             animatePanelIn(panel)
             pendingPanelAction = afterLoad
             loadPanel(panel)
@@ -785,8 +768,38 @@ class AssistantOverlayService : Service() {
         }
     }
 
+    /** 聊天与提问窗口都随内容、键盘和安全区变化重新定位，避免在测量回调中直接改窗口。 */
+    private fun trackOverlayBounds(view: View, params: WindowManager.LayoutParams, place: () -> Boolean) {
+        var queued = false
+        fun reposition() {
+            if (queued) return
+            queued = true
+            view.postOnAnimation {
+                queued = false
+                if (menu !== view && requestBubble !== view) return@postOnAnimation
+                val oldX = params.x
+                val oldY = params.y
+                val oldWidth = params.width
+                if (place() && (params.x != oldX || params.y != oldY || params.width != oldWidth)) {
+                    windowManager?.updateViewLayout(view, params)
+                }
+            }
+        }
+        view.viewTreeObserver.addOnGlobalLayoutListener { reposition() }
+        view.setOnApplyWindowInsetsListener { target, insets ->
+            reposition()
+            target.onApplyWindowInsets(insets)
+        }
+    }
+
+    private fun returnToQuickMenu() {
+        val layout = bubbleLayout() ?: return
+        removeMenu()
+        showMenu(layout)
+    }
+
     private fun openChat() {
-        (bubble?.layoutParams as? WindowManager.LayoutParams)?.let { showPanel(it, true) }
+        (bubble?.layoutParams as? WindowManager.LayoutParams)?.let { showPanel(it) }
     }
 
     private fun loadPanel(panel: AssistantOverlayPanel) {
@@ -992,7 +1005,6 @@ class AssistantOverlayService : Service() {
 
     private fun refreshUsageViews() {
         (menu as? AssistantOverlayQuickMenu)?.refresh()
-        (menu as? AssistantOverlayPanel)?.refreshUsageStatus()
     }
 
     private val captureActive: Boolean get() = captureTicket != null
@@ -1151,7 +1163,6 @@ class AssistantOverlayService : Service() {
                 count = captureFiles.size,
                 canUndo = captureFiles.isNotEmpty(),
                 remaining = captureRemaining,
-                longMode = false,
                 busy = captureBusy,
             )
         }
@@ -1595,7 +1606,7 @@ class AssistantOverlayService : Service() {
             }
             OverlayRestorePlan.QuickActions -> bubbleLayout()?.let(::showMenu)
             is OverlayRestorePlan.Conversation -> bubbleLayout()?.let { layout ->
-                showPanel(layout, conversation = true, expectedDraftKey = plan.draftKey)
+                showPanel(layout, expectedDraftKey = plan.draftKey)
             }
             is OverlayRestorePlan.Notice -> bubbleLayout()?.let(::showMenu)
         }
@@ -1786,6 +1797,7 @@ class AssistantOverlayService : Service() {
             animatePanelIn(view)
             requestBubble = view
             requestBubbleParams = params
+            trackOverlayBounds(view, params) { placeRequestBubble(view, params, ball) }
             presentedRequest = request
             return "shown"
         } catch (error: Exception) {
@@ -1838,13 +1850,14 @@ class AssistantOverlayService : Service() {
         params: WindowManager.LayoutParams,
         ball: WindowManager.LayoutParams,
     ): Boolean {
-        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
+        val frame = safeFrame(withIme = true).apply { inset(dp(8), dp(8)) }
         val safe = OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom)
         val box = OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height)
         val slot = OverlayPanelPlacement.choose(
-            safe, box, dp(320), dp(240), dp(10),
+            safe, box, dp(304), dp(240), dp(10),
         ) ?: return false
         val maxHeight = minOf(slot.height, dp(360))
+        view.setHeightLimit(maxHeight)
         view.measure(
             View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST),
@@ -1946,26 +1959,14 @@ class AssistantOverlayService : Service() {
         bubble?.takeIf { it.isLaidOut && it.width == ball.width && it.height == ball.height }
             ?.getLocationOnScreen(location)
         val (x, y) = location
-        val preferredWidthDp = when {
-            panel.inConversation -> 328
-            panel.showingPendingOnly -> 360
-            else -> 220
-        }
-        val minWidthDp = when {
-            panel.inConversation -> 256
-            panel.showingPendingOnly -> 240
-            else -> 172
-        }
+        val preferredWidthDp = if (panel.inConversation) 328 else 304
+        val minWidthDp = if (panel.inConversation) 256 else 240
         val slot = OverlayPanelPlacement.choose(
             OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
             OverlayPanelPlacement.Box(x, y, x + ball.width, y + ball.height),
             dp(preferredWidthDp), dp(minWidthDp), dp(10),
         ) ?: return false
-        val heightLimit = when {
-            panel.inConversation -> 384
-            panel.showingPendingOnly -> 360
-            else -> 316
-        }
+        val heightLimit = if (panel.inConversation) 384 else 360
         panel.limitHeight(minOf(slot.height, dp(heightLimit)))
         panel.measure(View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(slot.height, View.MeasureSpec.AT_MOST))

@@ -365,7 +365,15 @@ void main() {
     await tester.tap(find.byType(AssistantThinking));
     await tester.pump();
     model.gate.complete();
-    await tester.runAsync(() => run);
+    // 模型和发送任务在测试时钟中创建，等待结束时也需要推进该时钟。
+    for (var i = 0; i < 100 && assistant.isRunning; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(assistant.isRunning, isFalse);
+    await run;
     await tester.pumpAndSettle();
     final finishedThinking = tester.widget<AssistantThinking>(
       find.byType(AssistantThinking),
