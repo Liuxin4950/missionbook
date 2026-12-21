@@ -9,7 +9,7 @@ import '../../application/assistant/assistant_media.dart';
 import '../../application/assistant/pending_request_service.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/cloud/cloud_account_controller.dart';
-import '../../application/cloud/mission_sync_service.dart';
+import '../../application/cloud/snapshot_sync_service.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/goals/goal_service.dart';
 import '../../application/missions/mission_service.dart';
@@ -54,7 +54,7 @@ class AppShell extends StatefulWidget {
     this.usage,
     this.releaseChecker,
     this.cloudAccount,
-    this.missionSync,
+    this.snapshotSync,
     this.proactiveOpenRequests = const Stream.empty(),
     this.pendingRequests,
     this.requestDelivery,
@@ -73,7 +73,7 @@ class AppShell extends StatefulWidget {
   final AppUsageService? usage;
   final ReleaseChecker? releaseChecker;
   final CloudAccountController? cloudAccount;
-  final MissionSyncService? missionSync;
+  final SnapshotSyncService? snapshotSync;
 
   final Stream<String> proactiveOpenRequests;
 
@@ -689,7 +689,7 @@ class _AppShellState extends State<AppShell> {
           usage: widget.usage,
           releaseChecker: widget.releaseChecker,
           cloudAccount: widget.cloudAccount,
-          missionSync: widget.missionSync,
+          snapshotSync: widget.snapshotSync,
           clock: widget.clock,
           active: _selectedIndex == 3,
         )

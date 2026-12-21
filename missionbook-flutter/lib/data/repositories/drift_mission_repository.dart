@@ -11,6 +11,7 @@ import 'drift_goal_repository.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
+import 'package:uuid/uuid.dart';
 import '../local/app_database.dart';
 import '../local/assistant_device_state.dart';
 import 'drift_mappers.dart';
@@ -77,6 +78,15 @@ abstract class _MissionStore implements MissionRepository {
   /// 与任何单任务的提交/执行串行，双方不会各按旧快照同时判定超时。
   Future<void> _acquireGlobalWrite() => _acquireWrite('');
 }
+
+/// 固定任务自动 START/STOP 的稳定命名空间：两台设备各自自动开始/停止时生成同一条事件。
+const _scheduledEventNamespace = '2d6f4e1a-8c3b-4f5e-9a7d-1b2c3d4e5f60';
+
+String _scheduledEventId(String missionId, String scheduleId, String action) =>
+    const Uuid().v5(
+      _scheduledEventNamespace,
+      '$missionId|$scheduleId|$action',
+    );
 
 const _unstartedFixed = '''
 FROM missions m JOIN mission_schedule_revisions r ON r.mission_id=m.id

@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/cloud_account_models.dart';
-import '../../application/cloud/mission_sync_service.dart';
+import '../../application/cloud/snapshot_sync_service.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/goals/goal_service.dart';
 import '../../application/missions/mission_service.dart';
@@ -73,7 +73,7 @@ class MePage extends StatefulWidget {
     this.usage,
     this.releaseChecker,
     this.cloudAccount,
-    this.missionSync,
+    this.snapshotSync,
     this.active = true,
     this.clock = DateTime.now,
   });
@@ -85,7 +85,7 @@ class MePage extends StatefulWidget {
   final AppUsageService? usage;
   final ReleaseChecker? releaseChecker;
   final CloudAccountController? cloudAccount;
-  final MissionSyncService? missionSync;
+  final SnapshotSyncService? snapshotSync;
   final bool active;
   final DateTime Function() clock;
 
@@ -264,7 +264,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       notifications: widget.notifications,
       releaseChecker: widget.releaseChecker,
       cloudAccount: widget.cloudAccount,
-      missionSync: widget.missionSync,
+      snapshotSync: widget.snapshotSync,
     ),
   );
 
@@ -275,7 +275,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       label: '云端账号与设备',
       builder: (_) => CloudAccountPage(
         account: account,
-        missionSync: widget.missionSync,
+        snapshotSync: widget.snapshotSync,
       ),
     );
   }
@@ -300,7 +300,9 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            enabled ? '已开启云端同步，仅同步待开始的独立自选任务' : '已切换为仅本机使用，云端同步已关闭',
+            enabled
+                ? '已开启云端同步，将同步完整业务数据、助手会话与正式附件'
+                : '已切换为仅本机使用，云端同步已关闭',
           ),
         ),
       );
@@ -510,7 +512,8 @@ class _AppUsageCard extends StatelessWidget {
   }
 }
 
-const _cloudSyncHelp = '数据始终保存在本机；云端同步仅同步待开始的独立自选任务，执行记录与附件不参与。';
+const _cloudSyncHelp =
+    '数据始终保存在本机；云端同步同步完整业务数据、助手会话与正式附件（资料库原件、模型密钥与本机偏好不参与）。';
 
 /// 顶部身份卡：云端模式下以账号文字展示身份，已登录时右侧显示编辑与胶囊；
 /// 纯本机模式只展示本机资料与设置，不提供资料编辑。登录状态与同步授权仍由 controller 持有。

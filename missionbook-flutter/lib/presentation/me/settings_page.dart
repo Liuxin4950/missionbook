@@ -9,15 +9,16 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../application/cloud/cloud_account_controller.dart';
-import '../../application/cloud/mission_sync_service.dart';
+import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/release_check.dart';
+import '../../application/cloud/snapshot_sync_service.dart';
 import '../../application/notifications/app_notification_service.dart';
 import '../widgets/app_sheets.dart';
 import '../widgets/app_chrome.dart';
 import '../widgets/app_settings_widgets.dart';
 import 'cloud_account_page.dart';
 import 'data_backup_page.dart';
-import 'mission_sync_sheet.dart';
+import 'sync_center_page.dart';
 import 'appearance_preferences_sheets.dart';
 import 'widget_appearance_editor.dart';
 import 'about_page.dart';
@@ -44,14 +45,14 @@ class SettingsPage extends StatefulWidget {
     this.notifications,
     this.releaseChecker,
     this.cloudAccount,
-    this.missionSync,
+    this.snapshotSync,
   });
   final AppDevice device;
   final BackupExporter backup;
   final AppNotificationService? notifications;
   final ReleaseChecker? releaseChecker;
   final CloudAccountController? cloudAccount;
-  final MissionSyncService? missionSync;
+  final SnapshotSyncService? snapshotSync;
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -269,7 +270,7 @@ class _SettingsPageState extends State<SettingsPage>
   Widget _buildAssistantAndDataSection(BuildContext context) {
     final scope = AssistantScope.maybeOf(context);
     final cloudAccount = widget.cloudAccount;
-    final missionSync = widget.missionSync;
+    final snapshotSync = widget.snapshotSync;
     return AppSettingsSection(
       title: '助手与数据',
       padding: EdgeInsets.zero,
@@ -318,32 +319,24 @@ class _SettingsPageState extends State<SettingsPage>
                   label: '云端账号与设备',
                   builder: (_) => CloudAccountPage(
                     account: cloudAccount,
-                    missionSync: missionSync,
+                    snapshotSync: snapshotSync,
                   ),
                 ),
               ),
             ),
-          if (cloudAccount != null && missionSync != null)
+          if (cloudAccount != null && snapshotSync != null)
             AppSettingsRow(
-              key: const Key('settings-mission-sync-entry'),
+              key: const Key('settings-sync-center-entry'),
               icon: Icons.cloud_sync_outlined,
-              title: '任务同步',
-              help: '手动上传并拉取待开始的独立自选任务',
-              onTap: () => showAdaptiveSheet<void>(
-                context: context,
-                isDismissible: false,
-                enableDrag: false,
-                builder: (_) => MissionSyncSheet(
-                  service: missionSync,
+              title: '云端同步',
+              help: '手动同步、冲突处理与同步前快照还原',
+              onTap: () => openDetailPane<void>(
+                context,
+                label: '云端同步',
+                maxWidth: AppLayout.settingsFormMaxWidth,
+                builder: (_) => SyncCenterPage(
+                  service: snapshotSync,
                   account: cloudAccount,
-                  onOpenAccount: () => openDetailPane<void>(
-                    context,
-                    label: '云端账号与设备',
-                    builder: (_) => CloudAccountPage(
-                      account: cloudAccount,
-                      missionSync: missionSync,
-                    ),
-                  ),
                 ),
               ),
             ),
@@ -778,7 +771,7 @@ class _SettingsPageState extends State<SettingsPage>
       if (result.update != null && checker is ReleaseManager && checker.store != null) {
         await showReleaseDialog(context, checker, result.update!);
       }
-    } on MissionSyncException catch (error) {
+    } on CloudServiceException catch (error) {
       if (mounted) setState(() => _updateStatus = error.message);
     } catch (_) {
       if (mounted) setState(() => _updateStatus = '暂时无法检查更新，请重试');

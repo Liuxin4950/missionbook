@@ -94,11 +94,14 @@ import 'data/goal_import/goal_file_picker.dart' as goal_file_platform;
 import 'application/backup/backup_service.dart';
 import 'application/backup/backup_models.dart' hide AssistantScope;
 import 'application/cloud/cloud_account_controller.dart';
-import 'application/cloud/mission_sync_service.dart';
+import 'application/cloud/snapshot_sync_ports.dart';
+import 'application/cloud/snapshot_sync_service.dart';
 import 'data/backup/development_backup.dart';
-import 'data/cloud/drift_mission_sync_replica.dart';
 import 'application/cloud/release_check.dart';
+import 'data/cloud/drift_snapshot_sync_store.dart';
 import 'data/cloud/missionbook_api.dart';
+import 'data/cloud/sync_aggregate_catalog.dart';
+import 'data/cloud/sync_snapshot_storage.dart';
 import 'data/cloud/release_store_stub.dart'
     if (dart.library.io) 'data/cloud/release_store_native.dart';
 import 'data/cloud/secure_cloud_session_store.dart';
@@ -375,9 +378,12 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   static const _deviceEventChannel = MethodChannel('mission_book/device');
   static const _launchHold = Duration(milliseconds: 2600);
 
-  bool get _restoring => _restore != null;
+  bool get _restoring => _restore != null || _syncApply != null;
+  String get _syncApplyOverlayText =>
+      _syncApply != null ? '正在应用同步结果，请稍候…' : '正在恢复数据，请稍候…';
   Future<void>? _notificationInitialization;
   Future<BackupRestoreResult>? _restore;
+  Future<void>? _syncApply;
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   final _navigator = GlobalKey<NavigatorState>();
   bool _launchComplete = false; // 应用启动完成标志
@@ -426,6 +432,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     super.initState();
     _deviceEventChannel.setMethodCallHandler(_handleDeviceEvent);
     widget.services.closeFrontend = _closeFrontend;
+    widget.services.syncApplyRunner = _runSyncApply;
+    widget.services.syncReloadRequester = _requestSyncReload;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     widget.services.setAppForeground(
       lifecycle == AppLifecycleState.resumed ||
@@ -720,6 +728,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     if (state == AppLifecycleState.detached) {
       _assistant.setForeground(false);
       if (widget.services._overlay == null) _assistant.stop();
+      widget.services._snapshotSync?.onAppBackgrounded();
     }
     if (state == AppLifecycleState.resumed) {
       _assistant.setForeground(true);
@@ -728,9 +737,11 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       unawaited(widget.services._proactiveOrchestrator.onForegroundResumed());
       unawaited(widget.services._planningSchedules.checkDueTasks());
       unawaited(widget.services._deviceCapabilities.refresh());
+      widget.services._snapshotSync?.onAppResumed();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _development.setForeground(false);
+      widget.services._snapshotSync?.onAppBackgrounded();
     }
     final foreground =
         state == AppLifecycleState.resumed ||
@@ -1010,8 +1021,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   Future<BackupRestoreResult> _runRestore(
     Future<BackupRestoreResult> Function() restore,
   ) async {
-    if (widget.services._missionSync?.busy == true) {
-      throw StateError('请等待任务同步结束后恢复备份');
+    if (widget.services._snapshotSync?.busy == true) {
+      throw StateError('请等待云端同步结束后恢复备份');
     }
     if (_restoring || _assistant.isBusy || _goalService.packages.busy) {
       throw StateError('请先结束助手或目标导入操作，再恢复备份');
@@ -1060,8 +1071,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         close: () async => widget.services._planningSchedules.dispose(),
       ),
       (
-        name: 'mission sync',
-        close: () async => widget.services._missionSync?.close(),
+        name: 'snapshot sync',
+        close: () async => widget.services._snapshotSync?.close(),
       ),
       (
         name: 'today widget',
@@ -1094,6 +1105,80 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
 
   void _logCloseFailure(String name, Object error, StackTrace stack) =>
       debugPrint('资源释放失败 [$name]：${error.runtimeType}\n$stack');
+
+  Future<T> _runSyncApply<T>(Future<T> Function() apply) async {
+    // 本次同步已停止后台服务时，409/指纹重试的再次应用直接在当前停服状态下执行。
+    if (_syncApply != null) {
+      try {
+        await _syncApply;
+      } catch (_) {
+        rethrow;
+      }
+      return apply();
+    }
+    if (_restoring || _assistant.isBusy || _goalService.packages.busy) {
+      throw const SnapshotSyncDeferredException('当前有正在进行的操作，稍后重试同步');
+    }
+    final stopping = _stopForSyncApply();
+    setState(() => _syncApply = stopping);
+    try {
+      await stopping;
+    } catch (_) {
+      if (mounted) setState(() => _syncApply = null);
+      rethrow;
+    }
+    return apply();
+  }
+
+  void _requestSyncReload(String notice) {
+    if (!mounted) return;
+    widget.onRestoreFinished(notice);
+  }
+
+  /// 应用同步结果前停止旧工作区（与恢复流程一致），但保留同步服务自身与数据库连接，
+  /// 等整次同步结束后由 runtime.reload() 重建工作区。
+  Future<void> _stopForSyncApply() async {
+    _plannedBridge?.dispose();
+    await widget.services._overlay?.resetObservation();
+    await widget.services.closeRequestDelivery();
+    widget.services.stopExternalEntry();
+    final stopped = await closeResources([
+      (
+        name: 'proactive orchestrator',
+        close: widget.services._proactiveOrchestrator.dispose,
+      ),
+      (
+        name: 'planning schedules',
+        close: () async => widget.services._planningSchedules.dispose(),
+      ),
+      (
+        name: 'today widget',
+        close: () async => widget.services._todayWidget?.close(),
+      ),
+      (name: 'voice', close: _assistantVoice.cancel),
+      (name: 'assistant', close: _assistant.close),
+      (name: 'analysis', close: _analysis.dispose),
+      (
+        name: 'notification initialization',
+        close: () async => _notificationInitialization,
+      ),
+      (name: 'notification retry', close: () async => _notificationRetry),
+      (name: 'deadlines', close: () async => _evidenceDeadlines?.dispose()),
+      (
+        name: 'planned missions',
+        close: () async => _plannedMissions?.dispose(),
+      ),
+      (name: 'notifications', close: () async => _notifications?.dispose()),
+      (
+        name: 'system schedule',
+        close: () async {
+          await _plannedBridge?.beginSync();
+          await _plannedBridge?.schedule(null);
+        },
+      ),
+    ], onError: _logCloseFailure);
+    if (!stopped) throw StateError('后台服务未全部停止，未应用同步结果，请重试');
+  }
 
   Future<void> _closeFrontend() async {
     _frontendClosed = true;
@@ -1248,15 +1333,17 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                                 child: _buildAssistantRequestBubble(),
                               ),
                             if (_restoring)
-                              const Positioned.fill(
+                              Positioned.fill(
                                 child: Material(
                                   child: Center(
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        CircularProgressIndicator(),
-                                        SizedBox(height: AppMetrics.spaceLg),
-                                        Text('正在恢复数据，请稍候…'),
+                                        const CircularProgressIndicator(),
+                                        const SizedBox(
+                                          height: AppMetrics.spaceLg,
+                                        ),
+                                        Text(_syncApplyOverlayText),
                                       ],
                                     ),
                                   ),
@@ -1339,7 +1426,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                     usage: widget.services._usage,
                     releaseChecker: widget.services._releases,
                     cloudAccount: widget.services._cloudAccount,
-                    missionSync: widget.services._missionSync,
+                    snapshotSync: widget.services._snapshotSync,
                     proactiveOpenRequests:
                         widget.services.proactiveOpenRequests,
                     pendingRequests: widget.services.pendingRequests,

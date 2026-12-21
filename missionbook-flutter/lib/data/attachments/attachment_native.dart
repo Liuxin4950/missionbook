@@ -110,17 +110,27 @@ class NativeAttachmentStore implements AttachmentStore {
   @override
   Future<void> writeNew(String storageKey, Uint8List bytes) async {
     final file = await _file(storageKey, createDirectory: true);
-    // exclusive 拒绝已有同名文件，正式图片不会被后来的一次写入覆盖。
+    // 先以原子排他方式占住正式键，再写同目录临时文件并改名覆盖占位文件：
+    // 并发写同一键只有一个成功，半截内容也不会以正式键暴露。
     await file.create(exclusive: true);
+    final temp = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}.part',
+    );
     try {
-      await file.writeAsBytes(bytes, flush: true);
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(file.path);
     } catch (_) {
-      // 文件属于本次尚未返回的准备操作，失败只回收自己的不完整副本。
-      // 数据库引用在本次返回之后才写入，因此半截副本不会被任何事实引用。
       try {
-        await file.delete();
+        if (await temp.exists()) await temp.delete();
       } catch (_) {
-        /* 启动清理可再次回收。 */
+        // 临时文件由启动后的过期 .part 清理回收。
+      }
+      try {
+        if (await file.exists() && await file.length() == 0) {
+          await file.delete();
+        }
+      } catch (_) {
+        // 清理占位文件失败时保留原状，避免误删其他内容。
       }
       rethrow;
     }
@@ -147,9 +157,20 @@ class NativeAttachmentStore implements AttachmentStore {
     final root = await _root();
     if (!await root.exists()) return {};
     final keys = <String>{};
+    final staleParts = <File>[];
+    final cutoff = DateTime.now().subtract(const Duration(hours: 1));
     // 不跟随符号链接，也不递归删除目录；仅返回本应用生成的合法文件键。
     await for (final entry in root.list(recursive: true, followLinks: false)) {
       if (entry is! File) continue;
+      if (entry.path.endsWith('.part')) {
+        try {
+          final modified = await entry.lastModified();
+          if (modified.isBefore(cutoff)) staleParts.add(entry);
+        } catch (_) {
+          // 读取时间失败时不处理该文件。
+        }
+        continue;
+      }
       final relative = entry.path
           .substring(root.path.length + 1)
           .replaceAll('\\', '/');
@@ -159,6 +180,13 @@ class NativeAttachmentStore implements AttachmentStore {
         keys.add(key);
       } on ArgumentError {
         // 不认识的文件保留，避免清理意外扩展到其他内容。
+      }
+    }
+    for (final stale in staleParts) {
+      try {
+        await stale.delete();
+      } catch (_) {
+        // 过期临时文件删除失败不影响已识别键。
       }
     }
     return keys;

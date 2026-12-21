@@ -1,15 +1,22 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/cloud/cloud_account_controller.dart';
 import 'package:mission_book/application/cloud/cloud_account_models.dart';
 import 'package:mission_book/application/cloud/cloud_account_ports.dart';
-import 'package:mission_book/application/cloud/mission_sync_service.dart';
+import 'package:mission_book/application/cloud/snapshot_sync_ports.dart';
+import 'package:mission_book/application/cloud/snapshot_sync_service.dart';
+import 'package:mission_book/application/cloud/sync_snapshot.dart';
+import 'package:mission_book/application/cloud/three_way_merge.dart';
+import 'package:mission_book/data/cloud/sync_aggregate_catalog.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/presentation/me/cloud_account_page.dart';
-import 'package:mission_book/presentation/me/mission_sync_sheet.dart';
+import 'package:mission_book/presentation/me/sync_center_page.dart';
 
 void main() {
-  testWidgets('CloudAccountPage 完成登录、开启本机同步授权并直接触发同步（无需手输凭据）', (tester) async {
+  testWidgets('CloudAccountPage 完成登录、开启本机同步授权并打开同步中心与解除绑定', (tester) async {
     final remote = _WidgetFakeAuthRemote();
     final store = _WidgetMemoryStore();
     final controller = CloudAccountController(
@@ -19,23 +26,31 @@ void main() {
     );
     addTearDown(controller.dispose);
 
-    final syncRemote = _WidgetFakeSyncRemote();
-    final replica = _WidgetEmptyReplica();
-    final syncService = MissionSyncService(
-      syncRemote,
-      replica,
+    final syncStore = _WidgetFakeSyncStore();
+    final syncService = SnapshotSyncService(
+      remote: _WidgetFakeSnapshotRemote(),
+      store: syncStore,
+      catalog: syncAggregateCatalog,
+      serverUrl: 'https://sync.example.test',
+      currentAccountId: () => controller.currentUser?.id,
       runAuthorized: controller.withValidAccessToken,
+      clock: () => DateTime.utc(2026, 12, 20, 10),
+      pollInterval: const Duration(hours: 1),
+      retryDelay: const Duration(hours: 1),
     );
+    addTearDown(syncService.close);
 
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
-        home: CloudAccountPage(account: controller, missionSync: syncService),
+        home: CloudAccountPage(
+          account: controller,
+          snapshotSync: syncService,
+        ),
       ),
     );
     await tester.pumpAndSettle();
 
-    // 1. 登录表单可见
     await tester.enterText(
       find.byKey(const Key('cloud-auth-email')),
       'alice@example.com',
@@ -47,30 +62,28 @@ void main() {
     await tester.tap(find.byKey(const Key('cloud-auth-submit')));
     await tester.pumpAndSettle();
 
-    // 2. 登录后默认未开启本机同步（红线）
     expect(find.text('alice@example.com'), findsOneWidget);
     final switchWidget = tester.widget<Switch>(
       find.byKey(const Key('cloud-current-device-sync-switch')),
     );
     expect(switchWidget.value, isFalse);
 
-    // 3. 开启本机云端同步开关
     await tester.tap(find.byKey(const Key('cloud-current-device-sync-switch')));
     await tester.pumpAndSettle();
     expect(controller.syncEnabledForCurrentDevice, isTrue);
 
-    // 4. 点击「立即同步任务」打开新版同步弹层，无需手输凭据直接同步
+    await tester.ensureVisible(find.byKey(const Key('cloud-run-sync-row')));
     await tester.tap(find.byKey(const Key('cloud-run-sync-row')));
     await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(SyncCenterPage), findsOneWidget);
+    expect(find.text('云端同步'), findsWidgets);
+    expect(find.byKey(const Key('sync-center-now')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('sync-missions-now')));
+    await tester.tap(find.byTooltip('返回').last);
     await tester.pumpAndSettle();
-    expect(syncRemote.listCalls, 1);
-    expect(find.textContaining('已上传 0 项'), findsOneWidget);
-
-    // 5. 关闭弹层后重置本机同步绑定，清空旧账号绑定与本地同步进度
-    await tester.tap(find.byTooltip('关闭'));
+    ScaffoldMessenger.of(
+      tester.element(find.byType(CloudAccountPage)),
+    ).clearSnackBars();
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('cloud-reset-sync-binding')));
     await tester.tap(find.byKey(const Key('cloud-reset-sync-binding')));
@@ -79,73 +92,11 @@ void main() {
       find.byKey(const Key('cloud-reset-sync-binding-confirm')),
     );
     await tester.pumpAndSettle();
-    expect(replica.unbound, isTrue);
-    // 之前登录与开启同步的提示仍在队列中，推进时间让「重置绑定」提示上屏。
+    expect(syncStore.unbound, isTrue);
+    expect(find.textContaining('已解除同步绑定'), findsOneWidget);
+    unawaited(syncService.close());
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('已重置本机同步绑定'), findsOneWidget);
-  });
-
-  testWidgets('MissionSyncSheet 未登录时引导前往登录', (tester) async {
-    final controller = CloudAccountController(
-      remote: _WidgetFakeAuthRemote(),
-      store: _WidgetMemoryStore(),
-      clock: () => DateTime.utc(2026, 12, 20, 10),
-    );
-    addTearDown(controller.dispose);
-    final service = MissionSyncService(
-      _WidgetFakeSyncRemote(),
-      _WidgetEmptyReplica(),
-      runAuthorized: controller.withValidAccessToken,
-    );
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: Scaffold(
-          body: MissionSyncSheet(service: service, account: controller),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('尚未登录云端账号'), findsOneWidget);
-    expect(find.byKey(const Key('sync-open-account')), findsOneWidget);
-    expect(find.byKey(const Key('sync-missions-now')), findsNothing);
-  });
-
-  testWidgets('MissionSyncSheet 本机未授权时可直接开启并进入就绪态', (tester) async {
-    final controller = CloudAccountController(
-      remote: _WidgetFakeAuthRemote(),
-      store: _WidgetMemoryStore(),
-      clock: () => DateTime.utc(2026, 12, 20, 10),
-    );
-    addTearDown(controller.dispose);
-    await controller.login(email: 'alice@example.com', password: 'Password123');
-    final service = MissionSyncService(
-      _WidgetFakeSyncRemote(),
-      _WidgetEmptyReplica(),
-      runAuthorized: controller.withValidAccessToken,
-    );
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light,
-        home: Scaffold(
-          body: MissionSyncSheet(service: service, account: controller),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('本机尚未开启云端同步'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('sync-enable-device-now')));
-    await tester.pumpAndSettle();
-    expect(controller.syncEnabledForCurrentDevice, isTrue);
-    expect(find.text('本机同步已就绪'), findsOneWidget);
-    expect(find.byKey(const Key('sync-missions-now')), findsOneWidget);
   });
 }
 
@@ -253,47 +204,104 @@ class _WidgetFakeAuthRemote implements CloudAuthRemote {
   Future<void> revokeDevice(String accessToken, String deviceId) async {}
 }
 
-class _WidgetFakeSyncRemote implements MissionSyncRemote {
-  int listCalls = 0;
-
+class _WidgetFakeSnapshotRemote implements SnapshotSyncRemote {
   @override
-  Future<MissionSyncPage> listMissions(String accessToken, {String? after}) async {
-    listCalls++;
-    return (account: 'user-1', missions: const <RemoteMissionSnapshot>[], nextAfter: null);
-  }
-
+  Future<RemoteSnapshotHead?> headSnapshot(String accessToken) async => null;
   @override
-  Future<RemoteMissionSnapshot?> writeMission(
+  Future<Uint8List> downloadSnapshot(String accessToken, int version) =>
+      throw UnimplementedError();
+  @override
+  Future<RemoteSnapshotHead?> uploadSnapshot(
+    String accessToken, {
+    required int baseVersion,
+    required String uploadId,
+    required String deviceId,
+    required Uint8List bytes,
+    required SyncSnapshot snapshot,
+  }) => throw UnimplementedError();
+  @override
+  Future<bool> hasFile(String accessToken, String sha256) async => false;
+  @override
+  Future<Uint8List> downloadFile(String accessToken, String sha256) =>
+      throw UnimplementedError();
+  @override
+  Future<void> uploadFile(
     String accessToken,
-    String id,
-    int baseRevision,
-    task,
-  ) async => null;
+    String sha256,
+    Uint8List bytes,
+  ) async {}
 }
 
-class _WidgetEmptyReplica implements MissionSyncReplica {
+class _WidgetFakeSyncStore implements SnapshotSyncStore {
   bool unbound = false;
 
   @override
-  Future<void> acknowledge(RemoteMissionSnapshot snapshot) async {}
+  Stream<void> get localChanges => const Stream<void>.empty();
   @override
-  Future<bool> apply(
-    RemoteMissionSnapshot snapshot,
-    LocalMissionSyncState expected,
-  ) async => false;
+  Future<void> initialize() async {}
   @override
-  Future<void> bind(String account) async {}
+  Future<SyncBinding?> readBinding() async => null;
+  @override
+  Future<void> bind(String server, String account) async {}
   @override
   Future<void> unbind() async => unbound = true;
   @override
-  Future<Set<String>> localIds() async => {};
+  Future<int?> readLastSuccessAt() async => null;
   @override
-  Future<bool> markPending(
-    String id,
-    int baseRevision,
-    LocalMissionSyncState expected,
-  ) async => false;
+  Future<void> writeLastSuccessAt(DateTime at) async {}
   @override
-  Future<Map<String, LocalMissionSyncState>> readBatch(List<String> ids) async =>
-      {};
+  Future<int> readPendingConflictCount() async => 0;
+  @override
+  Future<void> writePendingConflictCount(int count) async {}
+  @override
+  Future<StoredBaseline?> readBaseline() async => null;
+  @override
+  Future<void> saveBaseline(StoredBaseline baseline) async {}
+  @override
+  Future<void> clearBaseline() async {}
+  @override
+  Future<List<PreSyncSnapshotInfo>> listPreSyncSnapshots() async => const [];
+  @override
+  Future<SyncSnapshot> readPreSyncSnapshot(String name) =>
+      throw UnimplementedError();
+  @override
+  Future<String> savePreSyncSnapshot(SyncSnapshot snapshot) =>
+      throw UnimplementedError();
+  @override
+  Future<CapturedLocalSnapshot> captureLocalSnapshot() =>
+      throw UnimplementedError();
+  @override
+  Future<bool> hasLocalChanges(SyncSnapshot baseline) async => false;
+  @override
+  Future<String> localContentDigest() async => 'digest';
+  @override
+  Future<String> localFingerprint() async => 'fingerprint';
+  @override
+  Future<MergeResult> validateMerge(
+    MergeResult merge, {
+    required List<SnapshotAttachment> attachments,
+  }) => throw UnimplementedError();
+  @override
+  Future<ApplySyncResult> applyMerged(
+    MergeResult merge, {
+    required String expectedLocalFingerprint,
+    required SyncSnapshot preSyncSnapshot,
+  }) => throw UnimplementedError();
+  @override
+  Future<void> restorePreSyncSnapshot(SyncSnapshot snapshot) async {}
+  @override
+  Future<bool> hasAttachment(String key) async => false;
+  @override
+  Future<Uint8List> readAttachment(String key) => throw UnimplementedError();
+  @override
+  Future<void> writeAttachment(
+    SnapshotAttachment attachment,
+    Uint8List bytes,
+  ) async {}
+  @override
+  Future<Set<String>> preservedAttachmentKeys() async => const {};
+  @override
+  Future<PendingUpload?> readPendingUpload() async => null;
+  @override
+  Future<void> savePendingUpload(PendingUpload? upload) async {}
 }

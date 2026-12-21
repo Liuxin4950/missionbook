@@ -1,0 +1,78 @@
+import 'dart:convert';
+
+/// 同步聚合类型：合并、校验与冲突选择都以聚合为单位。
+enum SyncAggregateKind {
+  mission,
+  goal,
+  record,
+  session,
+  memoryItem,
+  memoryTopic,
+  analysis,
+  receipt,
+  setting,
+}
+
+/// 会话文件夹设置键前缀；这些键按会话聚合随会话元数据一起同步。
+const sessionFolderSettingPrefix = 'assistant.sessionFolder.';
+
+/// 单张表在同步聚合中的元信息（唯一映射由数据层 `SyncAggregateCatalog` 提供）。
+class SyncTableSpec {
+  const SyncTableSpec({
+    required this.table,
+    required this.kind,
+    required this.primaryKey,
+    required this.groupColumns,
+  });
+
+  final String table;
+  final SyncAggregateKind kind;
+
+  /// 行身份主键列（按顺序拼接为稳定 rowKey）。
+  final List<String> primaryKey;
+
+  /// 聚合归属列：同一组值的行属于同一个聚合实例。
+  final List<String> groupColumns;
+
+  String rowKey(Map<String, Object?> row) =>
+      jsonEncode([for (final column in primaryKey) row[column]]);
+
+  String groupKey(Map<String, Object?> row) =>
+      jsonEncode([for (final column in groupColumns) row[column]]);
+}
+
+/// 表到聚合的映射及明确不参与同步的表名单；由 `SyncAggregateCatalog` 构造。
+class SyncCatalog {
+  const SyncCatalog({required this.tables, required this.excludedTables});
+
+  final Map<String, SyncTableSpec> tables;
+  final Set<String> excludedTables;
+
+  Iterable<SyncTableSpec> tablesOf(SyncAggregateKind kind) =>
+      tables.values.where((spec) => spec.kind == kind);
+
+  /// 业务设置与会话文件夹键之外的行不属于同步范围。
+  SettingKeyClassification classifySettingKey(Object? key) {
+    if (key is! String) return SettingKeyClassification.excluded;
+    if (key.startsWith(sessionFolderSettingPrefix)) {
+      return SettingKeyClassification.sessionFolder;
+    }
+    if (key.startsWith('assistant_') ||
+        key.startsWith('assistant.recentBrief.') ||
+        key.startsWith('assistant_device:') ||
+        key.startsWith('assistant_development_') ||
+        key == 'pending_requests_v1' ||
+        key.startsWith('cloud.missionSync.v1.') ||
+        key.startsWith('cloud.snapshotSync.')) {
+      return SettingKeyClassification.excluded;
+    }
+    return SettingKeyClassification.business;
+  }
+}
+
+enum SettingKeyClassification { business, sessionFolder, excluded }
+
+String syncAggregateId(SyncAggregateKind kind, String groupKey) =>
+    '${kind.name}:$groupKey';
+
+String settingRowAggregateKey(String key) => jsonEncode([key]);

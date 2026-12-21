@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/cloud/cloud_account_controller.dart';
 import 'package:mission_book/application/cloud/cloud_account_models.dart';
 import 'package:mission_book/application/cloud/cloud_account_ports.dart';
-import 'package:mission_book/application/cloud/mission_sync_service.dart';
 
 void main() {
   test('注册后自动登录保存会话且新设备默认不开启云端同步', () async {
@@ -86,7 +85,7 @@ void main() {
     expect(store.savedSession, isNull);
   });
 
-  test('开启本机同步授权后更新当前设备状态；同步遇 403 翻译为清晰红线提示', () async {
+  test('开启本机同步授权后更新当前设备状态', () async {
     final store = _MemorySessionStore(
       initial: _session(
         accessToken: 'access-valid',
@@ -102,22 +101,6 @@ void main() {
     );
     addTearDown(controller.dispose);
     await controller.initialize();
-
-    final syncService = MissionSyncService(
-      _ForbiddenSyncRemote(),
-      _UnusedReplica(),
-      runAuthorized: controller.withValidAccessToken,
-    );
-    await expectLater(
-      syncService.sync(),
-      throwsA(
-        isA<MissionSyncException>().having(
-          (e) => e.message,
-          'message',
-          contains('尚未开启云端同步'),
-        ),
-      ),
-    );
 
     await controller.setDeviceSyncEnabled('dev-1', true);
     expect(controller.syncEnabledForCurrentDevice, isTrue);
@@ -552,41 +535,4 @@ class _FakeCloudAuthRemote implements CloudAuthRemote {
   Future<void> revokeDevice(String accessToken, String deviceId) async {}
 }
 
-class _ForbiddenSyncRemote implements MissionSyncRemote {
-  @override
-  Future<MissionSyncPage> listMissions(String accessToken, {String? after}) =>
-      throw const CloudApiException('无权执行此操作', statusCode: 403, code: 'FORBIDDEN');
 
-  @override
-  Future<RemoteMissionSnapshot?> writeMission(
-    String accessToken,
-    String id,
-    int baseRevision,
-    task,
-  ) => throw UnimplementedError();
-}
-
-class _UnusedReplica implements MissionSyncReplica {
-  @override
-  Future<void> acknowledge(RemoteMissionSnapshot snapshot) async {}
-  @override
-  Future<bool> apply(
-    RemoteMissionSnapshot snapshot,
-    LocalMissionSyncState expected,
-  ) async => false;
-  @override
-  Future<void> bind(String account) async {}
-  @override
-  Future<void> unbind() async {}
-  @override
-  Future<Set<String>> localIds() async => {};
-  @override
-  Future<bool> markPending(
-    String id,
-    int baseRevision,
-    LocalMissionSyncState expected,
-  ) async => false;
-  @override
-  Future<Map<String, LocalMissionSyncState>> readBatch(List<String> ids) async =>
-      {};
-}

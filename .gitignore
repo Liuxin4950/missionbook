@@ -52,11 +52,13 @@ build/
 .security
 .arts
 .resultverify
+.workbuddy-ai
 ### Android 签名与本地配置（公开仓库禁止提交） ###
 key.properties
 *.jks
 *.keystore
 local.properties
+
 
 ### 本地私有技能（含服务器凭据，禁止提交） ###
 /.agents/skills/liuxin-deplay/

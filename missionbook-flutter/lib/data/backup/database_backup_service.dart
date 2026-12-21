@@ -12,12 +12,13 @@ import '../../application/attachments/attachment_coordinator.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../assistant/drift_session_store.dart';
-import '../cloud/drift_mission_sync_replica.dart';
+import '../cloud/sync_local_settings.dart';
 import '../local/app_database.dart';
 import '../local/database_schema_helpers.dart';
 import '../repositories/drift_mission_repository.dart';
 import 'backup_manifest.dart';
 import 'backup_schema.dart';
+import 'database_row_capture.dart';
 import 'backup_writer.dart';
 import 'backup_zip.dart' hide backupManifestEntry;
 import 'development_backup.dart';
@@ -137,13 +138,17 @@ class DatabaseBackupService implements BackupExporter {
     return database.transaction(() async {
       final assistant = scope.assistant;
       // 会话、设置各读一次。只对入选会话批量读取正文，避免加载无关日志。
-      final tables = <String, List<Map<String, Object?>>>{};
-      for (final table in database.allTables) {
-        final name = table.actualTableName;
-        if (name == recordTable || name == proactiveInboxTableName) continue;
-        final rows = await database.customSelect('SELECT * FROM "$name"').get();
-        tables[name] = [for (final row in rows) row.data];
-      }
+      final tableNames = {
+        for (final table in database.allTables)
+          if (table.actualTableName != recordTable &&
+              table.actualTableName != proactiveInboxTableName)
+            table.actualTableName,
+      };
+      final captured = await captureDatabaseRows(
+        database,
+        tables: tableNames,
+      );
+      final tables = captured.tables;
       final settings = tables[database.appSettings.actualTableName]!;
       final sessions = tables[sessionTable]!;
       if (assistant.mode != AssistantScopeMode.all) {
@@ -177,8 +182,8 @@ class DatabaseBackupService implements BackupExporter {
             for (final row in tables[recordTable]!)
               if (sessionFileReference(row) case final file?) file.key,
         },
-        fingerprint: await schemaFingerprint(database),
-        capturedAt: DateTime.now().toUtc(),
+        fingerprint: captured.fingerprint,
+        capturedAt: captured.capturedAt,
       );
     });
   }
@@ -419,7 +424,7 @@ class DatabaseBackupService implements BackupExporter {
   bool _keepSetting(Object? key, Set<String> sessionIds) {
     if (key is! String) return true;
     if (DriftSessionStore.isDerivedSetting(key) || isLocalAssistantSetting(key)) return false;
-    if (DriftMissionSyncReplica.isLocalSetting(key)) return false;
+    if (isCloudSyncLocalSetting(key)) return false;
     if (key.startsWith(_developmentSettingPrefix)) return false;
     if (key.startsWith(_folderKeyPrefix)) {
       return sessionIds.contains(key.substring(_folderKeyPrefix.length));

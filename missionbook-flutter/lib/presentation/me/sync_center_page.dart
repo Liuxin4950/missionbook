@@ -1,0 +1,402 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../application/cloud/cloud_account_controller.dart';
+import '../../application/cloud/snapshot_sync_ports.dart';
+import '../../application/cloud/snapshot_sync_service.dart';
+import '../../core/layout/app_layout.dart';
+import '../../core/theme/app_tokens.dart';
+import '../../core/theme/colors.dart';
+import '../widgets/app_chrome.dart';
+import '../widgets/app_top_bar.dart';
+import '../widgets/detail_pane.dart';
+import 'sync_conflict_page.dart';
+
+/// 同步中心：手动同步、最近成功时间、待处理冲突、同步前快照还原与解除绑定。
+class SyncCenterPage extends StatefulWidget {
+  const SyncCenterPage({super.key, required this.service, this.account});
+
+  final SnapshotSyncService service;
+  final CloudAccountController? account;
+
+  @override
+  State<SyncCenterPage> createState() => _SyncCenterPageState();
+}
+
+class _SyncCenterPageState extends State<SyncCenterPage> {
+  List<PreSyncSnapshotInfo> _snapshots = const [];
+  bool _loadingSnapshots = true;
+  bool _working = false;
+  String? _message;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_initialize());
+  }
+
+  Future<void> _initialize() async {
+    await widget.service.initialize();
+    if (widget.account != null && !widget.account!.initialized) {
+      await widget.account!.initialize();
+    }
+    await _loadSnapshots();
+  }
+
+  Future<void> _loadSnapshots() async {
+    try {
+      final snapshots = await widget.service.listPreSyncSnapshots();
+      if (!mounted) return;
+      setState(() {
+        _snapshots = snapshots;
+        _loadingSnapshots = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingSnapshots = false);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    if (_working || widget.service.busy) return;
+    setState(() {
+      _working = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      final result = await widget.service.syncNow(manual: true);
+      if (!mounted) return;
+      setState(() {
+        if (result.conflicts > 0) {
+          _message = '有 ${result.conflicts} 项需要你选择';
+        } else {
+          _message = '已同步（新增 ${result.added} / 更新 ${result.updated}）';
+        }
+      });
+      await _loadSnapshots();
+    } on SnapshotSyncException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = '同步未完成，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _openConflicts() async {
+    await openDetailPane<void>(
+      context,
+      label: '处理同步冲突',
+      maxWidth: AppLayout.settingsMaxWidth,
+      builder: (_) => SyncConflictPage(service: widget.service),
+    );
+    if (mounted) {
+      await _loadSnapshots();
+      setState(() {
+        if (widget.service.conflictCount == 0 && _error == null) {
+          _message = '冲突已处理';
+        }
+      });
+    }
+  }
+
+  Future<void> _restoreSnapshot(PreSyncSnapshotInfo info) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('还原同步前快照？'),
+        content: Text(
+          '将把本机业务数据还原到 ${_formatTime(info.savedAt.toLocal())} 的同步前状态，'
+          '并清空本机同步基线。附件原件不会被删除。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const Key('sync-center-restore-confirm'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认还原'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (_working || widget.service.busy) return;
+    setState(() {
+      _working = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      await widget.service.restorePreSyncSnapshot(info.name);
+      if (mounted) setState(() => _message = '已还原同步前快照');
+    } on SnapshotSyncException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = '还原未完成，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _unbind() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('解除同步绑定？'),
+        content: const Text(
+          '将解除本机与当前同步账号的绑定并清空本地同步基线；本机任务、记录、会话与附件不会删除。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const Key('sync-center-unbind-confirm'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认解除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (_working || widget.service.busy) return;
+    setState(() {
+      _working = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      await widget.service.unbind();
+      if (mounted) {
+        setState(() {
+          _message = '已解除同步绑定，本机数据未删除';
+          _snapshots = _snapshots;
+        });
+      }
+    } on SnapshotSyncException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = '解除绑定失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final account = widget.account;
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.service, ?account]),
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final colors = context.appColors;
+        final text = theme.textTheme;
+        final busy = _working || widget.service.busy;
+        final lastSuccess = widget.service.lastSuccessAt;
+        final conflicts = widget.service.conflictCount;
+        return Scaffold(
+          appBar: const AppTopBar(
+            title: '云端同步',
+            maxContentWidth: AppLayout.settingsFormMaxWidth,
+          ),
+          body: PageContentFrame(
+            maxWidth: AppLayout.settingsFormMaxWidth,
+            child: ListView(
+              padding: AppLayout.pagePadding(context),
+              children: [
+                _StatusCard(
+                  icon: widget.service.signedIn
+                      ? Icons.cloud_sync_outlined
+                      : Icons.account_circle_outlined,
+                  title: widget.service.signedIn
+                      ? '本机云端同步'
+                      : '尚未登录云端账号',
+                  subtitle: account != null && account.isSignedIn
+                      ? '账号：${account.currentUser?.email ?? ''} · 设备：${account.currentDevice?.deviceName ?? '当前设备'}'
+                            '${account.syncEnabledForCurrentDevice ? '' : '\n请先在「云端账号与设备」开启本机同步授权'}'
+                      : '请先在「云端账号与设备」登录并开启本机同步授权，登录不会自动上传本机数据。',
+                ),
+                const SizedBox(height: AppMetrics.spaceLg),
+                _StatusCard(
+                  icon: Icons.history_rounded,
+                  title: '最近成功同步',
+                  subtitle: lastSuccess == null
+                      ? '尚未成功同步'
+                      : _formatTime(lastSuccess.toLocal()),
+                ),
+                const SizedBox(height: AppMetrics.spaceMd),
+                _StatusCard(
+                  icon: conflicts > 0
+                      ? Icons.warning_amber_rounded
+                      : Icons.check_circle_outline_rounded,
+                  title: conflicts > 0
+                      ? '有 $conflicts 项需要你选择'
+                      : '没有待处理冲突',
+                  subtitle: conflicts > 0
+                      ? '冲突未处理期间不会自动应用远端内容，也不会自动上传；再次打开会按最新本机状态重新合并。'
+                      : '两端修改不同任务或字段会自动合并，无需操作。',
+                  trailing: conflicts > 0
+                      ? FilledButton.tonal(
+                          key: const Key('sync-center-conflicts'),
+                          onPressed: busy ? null : _openConflicts,
+                          child: const Text('处理冲突'),
+                        )
+                      : null,
+                ),
+                if (_error != null || _message != null) ...[
+                  const SizedBox(height: AppMetrics.spaceMd),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _error ?? _message!,
+                      style: text.bodyMedium?.copyWith(
+                        color: _error != null ? colors.error : colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: AppMetrics.spaceLg),
+                Wrap(
+                  spacing: AppMetrics.spaceMd,
+                  runSpacing: AppMetrics.spaceSm,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('sync-center-now'),
+                      onPressed: busy ? null : _syncNow,
+                      icon: const Icon(Icons.sync_rounded),
+                      label: Text(busy ? '正在同步…' : '立即同步'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('sync-center-unbind'),
+                      onPressed: busy ? null : _unbind,
+                      icon: const Icon(Icons.link_off_rounded),
+                      label: const Text('解除绑定'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppMetrics.spaceXxl),
+                const AppSectionHeader('同步前快照（最近 5 份）'),
+                const SizedBox(height: AppMetrics.spaceSm),
+                if (_loadingSnapshots)
+                  const Center(child: CircularProgressIndicator())
+                else if (_snapshots.isEmpty)
+                  AppSectionCard(
+                    child: Text(
+                      '暂无同步前快照。每次自动应用云端或合并结果前会在本机保存一份，最多保留 5 份。',
+                      style: text.bodyMedium?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  )
+                else
+                  AppSectionCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppMetrics.spaceMd,
+                      vertical: AppMetrics.spaceSm,
+                    ),
+                    child: Column(
+                      children: [
+                        for (var index = 0; index < _snapshots.length; index++) ...[
+                          if (index > 0) const Divider(height: 1),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: AppMetrics.spaceSm,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.history_toggle_off_rounded,
+                                  size: AppMetrics.iconMd,
+                                ),
+                                const SizedBox(width: AppMetrics.spaceMd),
+                                Expanded(
+                                  child: Text(
+                                    _formatTime(_snapshots[index].savedAt.toLocal()),
+                                    style: text.bodyMedium,
+                                  ),
+                                ),
+                                TextButton(
+                                  key: ValueKey(
+                                    'sync-center-restore-${_snapshots[index].name}',
+                                  ),
+                                  onPressed: busy
+                                      ? null
+                                      : () => _restoreSnapshot(_snapshots[index]),
+                                  child: const Text('还原'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _StatusCard extends StatelessWidget {
+  const _StatusCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final text = Theme.of(context).textTheme;
+    return AppSectionCard(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(icon, size: AppMetrics.iconLg, color: colors.primary),
+          const SizedBox(width: AppMetrics.spaceMd),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: text.titleSmall),
+                const SizedBox(height: AppMetrics.spaceXs),
+                Text(
+                  subtitle,
+                  style: text.bodySmall?.copyWith(color: colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          if (trailing != null) ...[
+            const SizedBox(width: AppMetrics.spaceSm),
+            trailing!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+String _formatTime(DateTime value) {
+  final month = value.month.toString().padLeft(2, '0');
+  final day = value.day.toString().padLeft(2, '0');
+  final hour = value.hour.toString().padLeft(2, '0');
+  final minute = value.minute.toString().padLeft(2, '0');
+  return '${value.year}-$month-$day $hour:$minute';
+}

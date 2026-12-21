@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/cloud_account_models.dart';
-import '../../application/cloud/mission_sync_service.dart';
+import '../../application/cloud/snapshot_sync_ports.dart';
+import '../../application/cloud/snapshot_sync_service.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
@@ -12,18 +13,19 @@ import '../widgets/app_chrome.dart';
 import '../widgets/app_settings_widgets.dart';
 import '../widgets/app_sheets.dart';
 import '../widgets/app_top_bar.dart';
-import 'mission_sync_sheet.dart';
+import '../widgets/detail_pane.dart';
+import 'sync_center_page.dart';
 
 /// 云端账号、登录注册、个人资料改密与多设备同步授权管理页。
 class CloudAccountPage extends StatefulWidget {
   const CloudAccountPage({
     super.key,
     required this.account,
-    this.missionSync,
+    this.snapshotSync,
   });
 
   final CloudAccountController account;
-  final MissionSyncService? missionSync;
+  final SnapshotSyncService? snapshotSync;
 
   @override
   State<CloudAccountPage> createState() => _CloudAccountPageState();
@@ -326,15 +328,15 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
     }
   }
 
-  Future<void> _resetSyncBinding() async {
-    final sync = widget.missionSync;
+  Future<void> _unbindSync() async {
+    final sync = widget.snapshotSync;
     if (sync == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('重置本机同步绑定？'),
+        title: const Text('解除本机同步绑定？'),
         content: const Text(
-          '将解除本机与旧同步账号的绑定，并清空本地版本基线与未确认写入。任务本身不会删除，下次同步会按当前登录账号重新比对。',
+          '将解除本机与旧同步账号的绑定，并清空本地同步基线与待处理冲突；任务、记录、会话与附件不会删除，下次同步会按当前登录账号重新比对。',
         ),
         actions: [
           TextButton(
@@ -344,31 +346,28 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
           FilledButton(
             key: const Key('cloud-reset-sync-binding-confirm'),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确认重置'),
+            child: const Text('确认解除'),
           ),
         ],
       ),
     );
     if (confirmed != true || !mounted) return;
     try {
-      await sync.resetBinding();
-      _showSnack('已重置本机同步绑定，下次同步将重新绑定当前账号');
-    } on MissionSyncException catch (error) {
+      await sync.unbind();
+      _showSnack('已解除同步绑定，本机数据未删除');
+    } on SnapshotSyncException catch (error) {
       _showSnack(error.message);
     }
   }
 
-  void _openSyncSheet() {
-    final sync = widget.missionSync;
+  Future<void> _openSyncCenter() async {
+    final sync = widget.snapshotSync;
     if (sync == null) return;
-    showAdaptiveSheet<void>(
-      context: context,
-      isDismissible: false,
-      enableDrag: false,
-      builder: (_) => MissionSyncSheet(
-        service: sync,
-        account: widget.account,
-      ),
+    await openDetailPane<void>(
+      context,
+      label: '云端同步',
+      maxWidth: AppLayout.settingsFormMaxWidth,
+      builder: (_) => SyncCenterPage(service: sync, account: widget.account),
     );
   }
 
@@ -583,7 +582,7 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                     ? Icons.cloud_done_outlined
                     : Icons.cloud_off_outlined,
                 title: '允许本机云端同步',
-                help: '仅同步待开始的独立自选任务；新设备默认关闭',
+                help: '同步完整业务数据、助手会话与正式附件；新设备默认关闭',
                 enabled: !busy,
                 trailing: Switch(
                   key: const Key('cloud-current-device-sync-switch'),
@@ -599,24 +598,22 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                         !currentDevice.syncEnabled,
                       ),
               ),
-              if (widget.missionSync != null) ...[
+              if (widget.snapshotSync != null) ...[
                 AppSettingsRow(
                   key: const Key('cloud-run-sync-row'),
                   icon: Icons.cloud_sync_outlined,
-                  title: '立即同步任务',
-                  help: currentDevice.syncEnabled
-                      ? '手动比对并同步自选任务'
-                      : '需先开启上方的本机云端同步开关',
-                  enabled: !busy && currentDevice.syncEnabled,
-                  onTap: _openSyncSheet,
+                  title: '打开同步中心',
+                  help: '手动同步、处理冲突与还原同步前快照',
+                  enabled: !busy,
+                  onTap: _openSyncCenter,
                 ),
                 AppSettingsRow(
                   key: const Key('cloud-reset-sync-binding'),
                   icon: Icons.link_off_rounded,
-                  title: '重置本机同步绑定',
-                  help: '解除与旧同步账号的绑定并清空本地同步进度',
+                  title: '解除本机同步绑定',
+                  help: '解除与旧同步账号的绑定并清空本地同步基线',
                   enabled: !busy,
-                  onTap: _resetSyncBinding,
+                  onTap: _unbindSync,
                 ),
               ],
             ],

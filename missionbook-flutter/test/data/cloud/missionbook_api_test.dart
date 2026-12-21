@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mission_book/application/cloud/cloud_account_models.dart';
+import 'package:mission_book/application/cloud/sync_snapshot.dart';
 import 'package:mission_book/application/settings/device_settings_ports.dart';
 import 'package:mission_book/data/cloud/missionbook_api.dart';
 
@@ -129,36 +131,60 @@ void main() {
     expect(session.device.syncEnabled, isFalse);
   });
 
-  test('MissionBookApi 同步接口 403/401 保留结构化 CloudApiException 且 PUT 409 返回 null', () async {
+  test('MissionBookApi 快照接口 403 保留结构化 CloudApiException，409 返回 null，空 head 返回 null', () async {
     final api = MissionBookApi(
       baseUri,
       channel: 'stable',
       client: () => MockClient((request) async {
-        if (request.method == 'GET') {
-          return http.Response(
-            jsonEncode({'code': 'FORBIDDEN', 'message': '无权执行此操作'}),
-            403,
-            headers: {'content-type': 'application/json'},
-          );
+        if (request.url.path == '/api/v1/sync/snapshots/head' &&
+            request.method == 'GET') {
+          return http.Response('', 204);
         }
-        if (request.method == 'PUT') {
+        if (request.url.path == '/api/v1/sync/snapshots' &&
+            request.method == 'PUT') {
           return http.Response(
             jsonEncode({'code': 'CONFLICT', 'message': '冲突'}),
             409,
             headers: {'content-type': 'application/json'},
           );
         }
-        return http.Response('', 500);
+        if (request.url.path.startsWith('/api/v1/sync/files/') &&
+            request.method == 'HEAD') {
+          return http.Response('', 404);
+        }
+        return http.Response(
+          jsonEncode({'code': 'FORBIDDEN', 'message': '无权执行此操作'}),
+          403,
+          headers: {'content-type': 'application/json'},
+        );
       }),
     );
 
+    expect(await api.headSnapshot('jwt.access.token'), isNull);
+    final snapshot = SyncSnapshot(
+      schemaVersion: 21,
+      schemaFingerprint: 'a' * 64,
+      deviceId: 'dev-1',
+      createdAt: DateTime.utc(2026, 12, 20),
+      tables: const {},
+      attachments: const [],
+    );
+    expect(
+      await api.uploadSnapshot(
+        'jwt.access.token',
+        baseVersion: 0,
+        uploadId: 'upload-1',
+        deviceId: 'dev-1',
+        bytes: Uint8List.fromList([1, 2, 3]),
+        snapshot: snapshot,
+      ),
+      isNull,
+    );
+    expect(await api.hasFile('jwt.access.token', 'a' * 64), isFalse);
     await expectLater(
-      api.listMissions('jwt.access.token'),
+      api.downloadSnapshot('jwt.access.token', 1),
       throwsA(isA<CloudApiException>().having((e) => e.isForbidden, '403', isTrue)),
     );
-
-    final conflictResult = await api.writeMission('jwt.access.token', 'm-1', 1, null);
-    expect(conflictResult, isNull);
   });
 
   test('MissionBookApi 仅允许 HTTPS 或本机回环 HTTP 服务地址', () {
@@ -231,13 +257,21 @@ void main() {
     );
   });
 
-  test('MissionBookApi 同步分页响应结构非法时抛出 FormatException', () async {
+  test('MissionBookApi 快照 head 字段类型错误时抛出 FormatException 而非 TypeError', () async {
     final api = MissionBookApi(
       baseUri,
       channel: 'stable',
       client: () => MockClient(
         (request) async => http.Response(
-          jsonEncode({'account': 123, 'missions': 'oops'}),
+          jsonEncode({
+            'version': '1',
+            'sha256': 'a' * 64,
+            'size': 100,
+            'schemaVersion': 21,
+            'schemaFingerprint': 'a' * 64,
+            'deviceId': 'dev-1',
+            'createdAt': '2026-12-20T10:00:00Z',
+          }),
           200,
           headers: {'content-type': 'application/json'},
         ),
@@ -245,61 +279,7 @@ void main() {
     );
 
     await expectLater(
-      api.listMissions('jwt.access.token'),
-      throwsA(isA<FormatException>()),
-    );
-  });
-
-  test('MissionBookApi 快照与发布清单字段类型错误时抛出 FormatException 而非 TypeError', () async {
-    final api = MissionBookApi(
-      baseUri,
-      channel: 'stable',
-      client: () => MockClient((request) async {
-        if (request.method == 'GET' &&
-            request.url.path == '/api/v1/sync/missions') {
-          return http.Response(
-            jsonEncode({
-              'account': 'user-1',
-              'missions': [
-                {'id': 123, 'revision': 1, 'task': null},
-              ],
-              'nextAfter': null,
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.method == 'PUT' &&
-            request.url.path == '/api/v1/sync/missions/m-1') {
-          return http.Response(
-            jsonEncode({
-              'id': 'm-1',
-              'revision': 2,
-              'task': {
-                'title': 123,
-                'verificationPolicy': 'SELF_REPORT',
-                'scheduledDate': '2026-12-21',
-                'timeZone': 'Asia/Shanghai',
-                'plannedDurationMinutes': 30,
-                'objective': '目标',
-                'steps': ['步骤'],
-                'createdAt': 1766200000000,
-              },
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        return http.Response('', 404);
-      }),
-    );
-
-    await expectLater(
-      api.listMissions('jwt.access.token'),
-      throwsA(isA<FormatException>()),
-    );
-    await expectLater(
-      api.writeMission('jwt.access.token', 'm-1', 1, null),
+      api.headSnapshot('jwt.access.token'),
       throwsA(isA<FormatException>()),
     );
   });

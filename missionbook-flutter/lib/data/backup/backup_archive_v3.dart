@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../application/backup/backup_service.dart';
 import '../assistant/drift_session_store.dart';
-import '../cloud/drift_mission_sync_replica.dart';
+import '../cloud/sync_local_settings.dart';
 import '../local/app_database.dart';
 import '../local/database_schema_helpers.dart';
 
@@ -85,13 +85,21 @@ Future<({String fingerprint, Map<String, int> counts})> restoreSnapshot(
     }
     final rows = await database.customSelect('SELECT * FROM "$name"').get();
     counts[name] = rows.length;
-    final encoded = rows.map((row) {
-      if (name != 'assistant_sessions') return jsonEncode(row.data);
-      final value = Map<String, Object?>.of(row.data)
-        ..remove('writer_token')
-        ..remove('writer_lease_until');
-      return jsonEncode(value);
-    }).toList()..sort();
+    final encoded = rows
+        .where(
+          (row) =>
+              name != 'app_settings' ||
+              !isCloudSyncLocalSetting(row.data['key']),
+        )
+        .map((row) {
+          if (name != 'assistant_sessions') return jsonEncode(row.data);
+          final value = Map<String, Object?>.of(row.data)
+            ..remove('writer_token')
+            ..remove('writer_lease_until');
+          return jsonEncode(value);
+        })
+        .toList()
+      ..sort();
     digests[name] = sha256.convert(utf8.encode(jsonEncode(encoded))).toString();
   }
   return (
@@ -477,7 +485,7 @@ Future<PreparedBackup> prepareBackupArchive({
     (row) =>
         isLocalAssistantSetting(row['key']) ||
         DriftSessionStore.isDerivedSetting(row['key']) ||
-        DriftMissionSyncReplica.isLocalSetting(row['key']),
+        isCloudSyncLocalSetting(row['key']),
   );
   final names = database.allTables
       .map((table) => table.actualTableName)

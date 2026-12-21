@@ -345,7 +345,11 @@ ORDER BY r.fixed_start_at,m.id LIMIT 1
         try {
           await _execute(
             ExecutionCommand(
-              id: 'scheduled-start-${detail.schedule.id}',
+              id: _scheduledEventId(
+                detail.mission.id,
+                detail.schedule.id,
+                'START',
+              ),
               missionId: detail.mission.id,
               expectedSequence: 0,
               type: ExecutionEventType.start,
@@ -378,7 +382,11 @@ ORDER BY r.fixed_start_at,m.id LIMIT 1
           : end;
       await _execute(
         ExecutionCommand(
-          id: 'scheduled-stop-${detail.events.first.id}',
+          id: _scheduledEventId(
+            detail.mission.id,
+            detail.schedule.id,
+            'STOP',
+          ),
           missionId: detail.mission.id,
           expectedSequence: detail.lastSequence,
           type: ExecutionEventType.stop,

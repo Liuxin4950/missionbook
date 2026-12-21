@@ -18,45 +18,83 @@ class _AppServices {
     // 平台能力只在 App 装配；业务服务依赖可注入接口，不反向引用 data 实现。
     _attachmentStore = attachment_platform.createImageStore();
     _attachments = AttachmentCoordinator(
-      referencedKeys: repository.referencedAttachmentKeys,
+      referencedKeys: () async {
+        final referenced = await repository.referencedAttachmentKeys();
+        final syncStore = _snapshotSyncStore;
+        if (syncStore == null) return referenced;
+        final protected = {...referenced, ...syncStore.pendingAttachmentKeys};
+        try {
+          protected.addAll(await syncStore.preservedAttachmentKeys());
+        } catch (_) {
+          // 同步前快照读取失败时至少保留数据库引用与待应用附件键。
+        }
+        return protected;
+      },
       files: AttachmentFileService(
         store: _attachmentStore,
         picker: attachment_platform.createImagePicker(),
         filePicker: attachment_platform.createFilePicker(),
       ),
     );
-    _missionService = MissionService(repository, attachments: _attachments);
     final api = MissionBookApi.configured();
     _releases = api == null
         ? null
         : ReleaseManager(api, createReleaseStore(api.baseUrl, api.channel));
+    CloudAccountController? account;
     if (api == null) {
       _cloudAccount = null;
-      _missionSync = null;
+      _snapshotSync = null;
+      _snapshotSyncStore = null;
     } else {
-      final account = CloudAccountController(
+      account = CloudAccountController(
         remote: api,
         store: SecureCloudSessionStore(serverBaseUrl: api.baseUrl),
       );
-      unawaited(account.initialize());
       _cloudAccount = account;
-      _missionSync = MissionSyncService(
-        api,
-        DriftMissionSyncReplica(
-          repository,
-          server: api.baseUrl,
-          onCommitted: _missionService.refreshAfterExternalCommit,
-        ),
+      final syncStore = DriftSnapshotSyncStore(
+        database: _database,
+        attachmentStore: _attachmentStore,
+        fileStorage: createSnapshotSyncFileStorage(),
+        deviceId: () => account?.currentDevice?.deviceId ?? 'device',
+        attachmentGuard: _withAttachmentLock,
+      );
+      _snapshotSyncStore = syncStore;
+      _snapshotSync = SnapshotSyncService(
+        remote: api,
+        store: syncStore,
+        catalog: syncAggregateCatalog,
+        serverUrl: api.baseUrl.toString(),
+        currentAccountId: () => account?.currentUser?.id,
         runAuthorized: account.withValidAccessToken,
+        applyGuard: _applySyncAction,
+        onReloadRequested: (notice) => syncReloadRequester?.call(notice),
       );
     }
-    // 启动即回收无引用原件：崩溃或取消留下的副本不必等用户下次打开编辑器才清理。
-    // 协调器只执行一次并与提交互斥；失败只记录，不影响启动和后续准备。
+    _missionService = MissionService(repository, attachments: _attachments);
+    // 启动顺序：先清理无引用附件（与同步下载共用互斥队列，避免误删刚下载的附件），
+    // 再恢复账号会话并按当前前后台状态触发同步。
     unawaited(() async {
       try {
         await _attachments.initialize();
       } catch (error) {
         debugPrint('启动清理无引用附件失败：$error');
+      }
+      final cloudAccount = account;
+      if (cloudAccount == null) return;
+      try {
+        await cloudAccount.initialize();
+        final sync = _snapshotSync;
+        if (sync != null) {
+          await sync.initialize();
+          final lifecycle = WidgetsBinding.instance.lifecycleState;
+          final foreground =
+              lifecycle == null ||
+              lifecycle == AppLifecycleState.resumed ||
+              lifecycle == AppLifecycleState.inactive;
+          sync.onAppStarted(foreground: foreground);
+        }
+      } catch (error) {
+        debugPrint('云端同步初始化失败：$error');
       }
     }());
     final packages = GoalPackageImportService(
@@ -328,7 +366,18 @@ class _AppServices {
   late final MissionService _missionService;
   late final ReleaseManager? _releases;
   late final CloudAccountController? _cloudAccount;
-  late final MissionSyncService? _missionSync;
+  late final SnapshotSyncService? _snapshotSync;
+  late final DriftSnapshotSyncStore? _snapshotSyncStore;
+  Future<T> Function<T>(Future<T> Function() action)? syncApplyRunner;
+  void Function(String notice)? syncReloadRequester;
+
+  Future<T> _applySyncAction<T>(Future<T> Function() action) {
+    final runner = syncApplyRunner;
+    return runner == null ? action() : runner(action);
+  }
+
+  Future<T> _withAttachmentLock<T>(Future<T> Function() action) =>
+      _attachments.synchronized(action);
   late final GoalService _goalService;
   late final MemoryRepository _memory;
   late final AppUsageService _usage;
@@ -505,7 +554,7 @@ class _AppServices {
           close: () => _development.setBridgeEnabled(false),
         ),
         (name: 'frontend', close: () async => closeFrontend?.call()),
-        (name: 'mission sync', close: () async => _missionSync?.close()),
+        (name: 'snapshot sync', close: () async => _snapshotSync?.close()),
         (name: 'cloud account', close: () async => _cloudAccount?.dispose()),
         (name: 'today widget', close: () async => _todayWidget?.close()),
         (name: 'voice', close: _assistantVoice.close),

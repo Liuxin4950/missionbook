@@ -18,7 +18,8 @@ import 'package:mission_book/presentation/widgets/app_inputs.dart';
 import '../../support/me_fakes.dart';
 import '../../support/service_fixtures.dart';
 
-const _syncHelp = '数据始终保存在本机；云端同步仅同步待开始的独立自选任务，执行记录与附件不参与。';
+const _syncHelp =
+    '数据始终保存在本机；云端同步同步完整业务数据、助手会话与正式附件（资料库原件、模型密钥与本机偏好不参与）。';
 
 void main() {
   late AppDatabase db;

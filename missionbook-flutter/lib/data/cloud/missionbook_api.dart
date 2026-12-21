@@ -2,19 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/cloud_account_ports.dart';
-import '../../application/cloud/mission_sync_service.dart';
-import '../../application/cloud/mission_sync_task.dart';
 import '../../application/cloud/release_check.dart';
+import '../../application/cloud/snapshot_sync_ports.dart';
+import '../../application/cloud/sync_snapshot.dart';
 import '../../application/settings/device_settings_ports.dart';
 
-/// MissionBook 远端服务统一 HTTP 客户端：同时实现更新检查、账号认证/设备管理与任务同步。
-class MissionBookApi
-    implements ReleaseSource, CloudAuthRemote, MissionSyncRemote {
+/// MissionBook 远端服务统一 HTTP 客户端：同时实现更新检查、账号认证/设备管理与整库快照同步。
+class MissionBookApi implements ReleaseSource, CloudAuthRemote, SnapshotSyncRemote {
   static final _validChannel = RegExp(r'^[a-z0-9][a-z0-9_-]{0,31}$');
   static const _timeout = Duration(seconds: 18);
   static const _errorMaxBytes = 64 * 1024;
@@ -82,7 +82,7 @@ class MissionBookApi
         build < 1 ||
         arch == null ||
         device.platform == DevicePlatform.other) {
-      throw const MissionSyncException('当前客户端缺少可比较的版本信息');
+      throw const CloudServiceException('当前客户端缺少可比较的版本信息');
     }
     final platform = device.platform.name;
     final response = await _requestJsonObject(
@@ -328,100 +328,203 @@ class MissionBookApi
       );
 
   // ---------------------------------------------------------------------------
-  // 3. 任务快照同步（MissionSyncRemote）
+  // 3. 整库快照与内容寻址附件（SnapshotSyncRemote）
   // ---------------------------------------------------------------------------
 
+  static const _binaryTimeout = Duration(seconds: 120);
+  static const _maxSnapshotBytes = 64 * 1024 * 1024;
+  static const _maxFileBytes = 20 * 1024 * 1024;
+
   @override
-  Future<MissionSyncPage> listMissions(
-    String accessToken, {
-    String? after,
-  }) async {
-    final json = await _requestJsonObject(
+  Future<RemoteSnapshotHead?> headSnapshot(String accessToken) async {
+    final bytes = await _binaryRequest(
       'GET',
-      _uri(['sync', 'missions'], {'after': ?after}),
+      _uri(['sync', 'snapshots', 'head']),
       token: accessToken,
-      maxBytes: 25 * 1024 * 1024,
+      emptyOn204: true,
+      maxBytes: 256 * 1024,
     );
-    final rawAccount = json['account'];
-    final rawNext = json['nextAfter'];
-    final rawMissions = json['missions'];
-    if (rawAccount is! String || rawMissions is! List) {
-      throw const FormatException('同步分页格式无效');
+    if (bytes == null || bytes.isEmpty) return null;
+    final decoded = jsonDecode(utf8.decode(bytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('快照元数据格式无效');
     }
-    if (rawNext != null && rawNext is! String) {
-      throw const FormatException('同步分页格式无效');
-    }
-    final account = rawAccount;
-    final next = rawNext is String ? rawNext : null;
-    final missions = <RemoteMissionSnapshot>[];
-    for (final item in rawMissions) {
-      if (item is! Map<String, dynamic>) {
-        throw const FormatException('同步任务快照格式无效');
-      }
-      missions.add(_snapshot(item));
-    }
-    var last = after ?? '';
-    for (final mission in missions) {
-      if (mission.id.compareTo(last) <= 0) {
-        throw const FormatException('同步任务顺序无效');
-      }
-      last = mission.id;
-    }
-    if (!MissionSyncTask.validId(account) ||
-        (next != null && (missions.isEmpty || next != last))) {
-      throw const FormatException('同步分页格式无效');
-    }
-    return (account: account, missions: missions, nextAfter: next);
+    return _parseSnapshotHead(decoded);
   }
 
   @override
-  Future<RemoteMissionSnapshot?> writeMission(
-    String accessToken,
-    String id,
-    int baseRevision,
-    MissionSyncTask? task,
-  ) async {
-    final raw = await _requestJson(
-      'PUT',
-      _uri(['sync', 'missions', id]),
+  Future<Uint8List> downloadSnapshot(String accessToken, int version) async {
+    final bytes = await _binaryRequest(
+      'GET',
+      _uri(['sync', 'snapshots', '$version']),
       token: accessToken,
-      body: {'baseRevision': baseRevision, 'task': task?.toJson()},
-      allowConflictAsNull: true,
-      maxBytes: 25 * 1024 * 1024,
+      maxBytes: _maxSnapshotBytes,
+      timeout: _binaryTimeout,
     );
-    if (raw == null) return null;
-    if (raw is! Map<String, dynamic>) {
-      throw const FormatException('同步写入回执格式无效');
-    }
-    final snapshot = _snapshot(raw);
-    if (snapshot.id != id ||
-        snapshot.revision < baseRevision ||
-        snapshot.fingerprint != task?.fingerprint) {
-      throw const FormatException('同步写入回执无效');
-    }
-    return snapshot;
+    if (bytes == null) throw const FormatException('快照响应为空');
+    return bytes;
   }
 
-  RemoteMissionSnapshot _snapshot(Object? raw) {
-    if (raw is! Map<String, dynamic>) {
-      throw const FormatException('任务同步响应缺少必要字段');
-    }
-    final id = raw['id'];
-    final revision = raw['revision'];
-    final task = raw['task'];
-    if (id is! String ||
-        revision is! int ||
-        revision < 1 ||
-        task is! Map<String, dynamic>? ||
-        !raw.containsKey('task') ||
-        !MissionSyncTask.validId(id)) {
-      throw const FormatException('任务同步响应缺少必要字段');
-    }
-    return RemoteMissionSnapshot(
-      id,
-      revision,
-      task == null ? null : MissionSyncTask.fromJson(task),
+  @override
+  Future<RemoteSnapshotHead?> uploadSnapshot(
+    String accessToken, {
+    required int baseVersion,
+    required String uploadId,
+    required String deviceId,
+    required Uint8List bytes,
+    required SyncSnapshot snapshot,
+  }) async {
+    final digest = sha256.convert(bytes).toString();
+    final response = await _binaryRequest(
+      'PUT',
+      _uri(['sync', 'snapshots']),
+      token: accessToken,
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Base-Version': '$baseVersion',
+        'X-Upload-Id': uploadId,
+        'X-Device-Id': deviceId,
+        'X-Schema-Version': '${snapshot.schemaVersion}',
+        'X-Schema-Fingerprint': snapshot.schemaFingerprint,
+        'X-Snapshot-Sha256': digest,
+      },
+      body: bytes,
+      conflictAsNull: true,
+      maxBytes: 256 * 1024,
+      timeout: _binaryTimeout,
     );
+    if (response == null) return null;
+    if (response.isEmpty) throw const FormatException('快照上传响应为空');
+    final decoded = jsonDecode(utf8.decode(response));
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('快照上传回执格式无效');
+    }
+    return _parseSnapshotHead(decoded);
+  }
+
+  @override
+  Future<bool> hasFile(String accessToken, String sha256) async {
+    final bytes = await _binaryRequest(
+      'HEAD',
+      _uri(['sync', 'files', sha256]),
+      token: accessToken,
+      notFoundAsNull: true,
+      maxBytes: 1024,
+    );
+    return bytes != null;
+  }
+
+  @override
+  Future<Uint8List> downloadFile(String accessToken, String sha256) async {
+    final bytes = await _binaryRequest(
+      'GET',
+      _uri(['sync', 'files', sha256]),
+      token: accessToken,
+      maxBytes: _maxFileBytes,
+      timeout: _binaryTimeout,
+    );
+    if (bytes == null) throw const FormatException('附件响应为空');
+    return bytes;
+  }
+
+  @override
+  Future<void> uploadFile(
+    String accessToken,
+    String sha256,
+    Uint8List bytes,
+  ) async {
+    await _binaryRequest(
+      'PUT',
+      _uri(['sync', 'files', sha256]),
+      token: accessToken,
+      headers: {'Content-Type': 'application/octet-stream'},
+      body: bytes,
+      maxBytes: 256 * 1024,
+      timeout: _binaryTimeout,
+    );
+  }
+
+  RemoteSnapshotHead _parseSnapshotHead(Map<String, dynamic> json) {
+    final version = json['version'];
+    final sha = json['sha256'];
+    final size = json['size'];
+    final schemaVersion = json['schemaVersion'];
+    final schemaFingerprint = json['schemaFingerprint'];
+    final deviceId = json['deviceId'];
+    final createdAtRaw = json['createdAt'];
+    final createdAt = createdAtRaw is String
+        ? DateTime.tryParse(createdAtRaw)?.toUtc()
+        : null;
+    if (version is! int ||
+        version < 1 ||
+        sha is! String ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha) ||
+        size is! int ||
+        size < 1 ||
+        schemaVersion is! int ||
+        schemaVersion < 1 ||
+        schemaFingerprint is! String ||
+        schemaFingerprint.isEmpty ||
+        deviceId is! String ||
+        deviceId.isEmpty ||
+        createdAt == null) {
+      throw const FormatException('快照元数据字段无效');
+    }
+    return RemoteSnapshotHead(
+      version: version,
+      sha256: sha,
+      size: size,
+      schemaVersion: schemaVersion,
+      schemaFingerprint: schemaFingerprint,
+      deviceId: deviceId,
+      createdAt: createdAt,
+    );
+  }
+
+  Future<Uint8List?> _binaryRequest(
+    String method,
+    Uri uri, {
+    required String token,
+    Map<String, String> headers = const {},
+    List<int>? body,
+    Set<int> expectedStatuses = const {200},
+    bool emptyOn204 = false,
+    bool conflictAsNull = false,
+    bool notFoundAsNull = false,
+    int maxBytes = 2 * 1024 * 1024,
+    Duration timeout = _timeout,
+  }) async {
+    final client = _client();
+    try {
+      return await (() async {
+        final request = http.Request(method, uri)..followRedirects = false;
+        request.headers['Accept'] = 'application/json';
+        request.headers['Authorization'] = 'Bearer $token';
+        request.headers.addAll(headers);
+        if (body != null) request.bodyBytes = body;
+        final response = await client.send(request);
+        if (response.statusCode == 204 && emptyOn204) return null;
+        if (conflictAsNull && response.statusCode == 409) return null;
+        if (notFoundAsNull && response.statusCode == 404) return null;
+        if (!expectedStatuses.contains(response.statusCode)) {
+          throw await _decodeApiError(response);
+        }
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in response.stream) {
+          if (builder.length + chunk.length > maxBytes) {
+            throw const FormatException('服务响应过大');
+          }
+          builder.add(chunk);
+        }
+        return builder.takeBytes();
+      })().timeout(timeout);
+    } on TimeoutException {
+      throw const CloudApiException('连接服务超时，请稍后重试');
+    } on http.ClientException {
+      throw const CloudApiException('无法连接服务，请检查网络或服务地址');
+    } finally {
+      client.close();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -520,7 +623,7 @@ class MissionBookApi
             notFoundMessage: notFoundMessage,
           );
           if (wrapAsSyncException) {
-            throw MissionSyncException(error.displayMessage);
+            throw CloudServiceException(error.displayMessage);
           }
           throw error;
         }
@@ -532,12 +635,12 @@ class MissionBookApi
       })().timeout(_timeout);
     } on TimeoutException {
       if (wrapAsSyncException) {
-        throw const MissionSyncException('连接服务超时，可以重试');
+        throw const CloudServiceException('连接服务超时，可以重试');
       }
       throw const CloudApiException('连接服务超时，请稍后重试');
     } on http.ClientException {
       if (wrapAsSyncException) {
-        throw const MissionSyncException('无法连接服务，请检查网络或服务地址');
+        throw const CloudServiceException('无法连接服务，请检查网络或服务地址');
       }
       throw const CloudApiException('无法连接服务，请检查网络或服务地址');
     } finally {

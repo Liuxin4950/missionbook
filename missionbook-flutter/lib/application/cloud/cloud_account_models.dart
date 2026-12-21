@@ -1,3 +1,12 @@
+/// 更新检查等非账号云端服务使用的轻量异常。
+class CloudServiceException implements Exception {
+  const CloudServiceException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// 云端账号、设备与认证会话的纯应用层模型及统一协议解析（单一来源）。
 class CloudApiException implements Exception {
   const CloudApiException(

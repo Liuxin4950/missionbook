@@ -16,6 +16,8 @@ spring:
 missionbook:
   release:
     manifest: ${MISSIONBOOK_RELEASE_MANIFEST:}
+  sync:
+    storage-dir: ${MISSIONBOOK_SYNC_STORAGE_DIR:}
   auth:
     token-secret: ${MISSIONBOOK_AUTH_SECRET:}
     access-token-ttl: ${MISSIONBOOK_ACCESS_TOKEN_TTL:15m}

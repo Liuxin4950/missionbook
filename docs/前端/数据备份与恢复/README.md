@@ -30,6 +30,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | [database_backup_service.dart](../../../missionbook-flutter/lib/data/backup/database_backup_service.dart) | 导出：事务内捕获一致快照（行/会话/附件引用），附件逐项流式写入；内存路径编码 `database.json`、清单与 ZIP |
+| [database_row_capture.dart](../../../missionbook-flutter/lib/data/backup/database_row_capture.dart) | 共享行采集：调用方事务内按表集合读取全部行并计算 `schemaFingerprint`，备份与云端快照共用同一行格式 |
 | [database_backup_restorer.dart](../../../missionbook-flutter/lib/data/backup/database_backup_restorer.dart) | 恢复：隔离校验、目标快照指纹、附件换新键重映射、按分区事务替换 |
 | [backup_manifest.dart](../../../missionbook-flutter/lib/data/backup/backup_manifest.dart) | `BackupManifestV3`、包内条目白名单、单条目/总量大小与校验值约束 |
 | [backup_schema.dart](../../../missionbook-flutter/lib/data/backup/backup_schema.dart) | `schemaFingerprint` 当前结构指纹、`replaceBackupRows` 参数化写行 |
@@ -91,7 +92,8 @@
 ## 与云端的边界
 
 - 备份是纯本机 ZIP，不涉及任何远端上传或下载。
-- 导出与恢复都过滤本机同步状态（`app_settings` 中 `cloud.missionSync.v1.` 命名空间），恢复后由用户主动重新连接并比对版本，详见[远端服务](../远端服务/README.md)。
+- 导出与恢复都过滤本机同步元数据（`app_settings` 中 `cloud.snapshotSync.` 与旧 `cloud.missionSync.v1.` 命名空间）；恢复后由用户主动重新连接并比对版本，详见[远端服务](../远端服务/README.md)。
+- 备份恢复与云端快照应用共用按表写入、触发器暂停/恢复、外键检查与隔离校验路径：写入期间不触发 `analysis_*` 与 `analysis_conversation_memory`，不产生新的 `analysis_jobs`。同步应用额外检查“全局最多一个运行中任务”，并且只写变化行；同步前快照与恢复共用同一隔离校验与 `restoreSnapshot` 本机指纹口径。
 
 ## 个人资料库独立备份分区
 

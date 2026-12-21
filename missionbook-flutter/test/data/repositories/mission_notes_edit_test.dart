@@ -3,10 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/cloud/mission_sync_service.dart';
-import 'package:mission_book/application/cloud/mission_sync_task.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
-import 'package:mission_book/data/cloud/drift_mission_sync_replica.dart';
 import 'package:mission_book/data/local/app_database.dart';
 import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/domain/entities/execution_entities.dart';
@@ -161,31 +158,6 @@ void main() {
       expect(clear?.fingerprint, isNotEmpty);
       expect(keep?.fingerprint, isNot(clear?.fingerprint));
       expect((await current()).executionPlan.notes, isNull);
-    });
-
-    test('同步副本写回 notes=null 时清空本地备注', () async {
-      final replica = DriftMissionSyncReplica(
-        repository,
-        server: Uri.parse('https://missionbook.example.test'),
-        onCommitted: () {},
-      );
-      final state = (await replica.readBatch(['a']))['a']!;
-      final task = MissionSyncTask.tryFromDetail(original);
-      expect(task, isNotNull);
-      final json = task!.toJson()..['notes'] = null;
-      final applied = await replica.apply(
-        RemoteMissionSnapshot(
-          'a',
-          1,
-          MissionSyncTask.fromJson(Map<String, dynamic>.from(json)),
-        ),
-        state,
-      );
-
-      expect(applied, isTrue);
-      final saved = await current();
-      expect(saved.executionPlan.notes, isNull);
-      expect(saved.executionPlan.steps, original.executionPlan.steps);
     });
 
     test('仓储收到空串备注时落库为 null，重复保存不新增排期版本', () async {
