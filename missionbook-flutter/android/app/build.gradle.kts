@@ -16,6 +16,10 @@ android {
         jniLibs {
             // PRoot is executed from nativeLibraryDir and its loader resolves beside it.
             useLegacyPackaging = true
+            // 正式发布只分发 arm64；插件原生库默认携带全部 ABI，会额外增加约 65 MB。
+            if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
+                excludes += listOf("lib/x86_64/**", "lib/armeabi-v7a/**", "lib/x86/**")
+            }
         }
     }
 
