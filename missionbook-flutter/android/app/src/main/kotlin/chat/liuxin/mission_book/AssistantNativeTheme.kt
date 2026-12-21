@@ -2,6 +2,7 @@ package chat.liuxin.mission_book
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -82,7 +83,44 @@ internal object AssistantNativeTheme {
     private const val overlayIconDiameter = 30
     const val overlaySendDiameter = 32
     const val overlayMenuWidth = 160
+    const val overlayCallPanelWidth = 296
     const val overlayText = 13f
+
+    data class CallPalette(
+        val cardSurface: Int,
+        val surfaceMuted: Int,
+        val primary: Int,
+        val primarySoft: Int,
+        val textPrimary: Int,
+        val textSecondary: Int,
+        val hairline: Int,
+    )
+
+    /** Native call surfaces follow the same system light/dark selection as Flutter ThemeMode.system. */
+    fun callPalette(context: Context): CallPalette {
+        val nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return if (nightMode == Configuration.UI_MODE_NIGHT_YES) {
+            CallPalette(
+                cardSurface = 0xFF1B211D.toInt(),
+                surfaceMuted = 0xFF252B26.toInt(),
+                primary = 0xFFA8CFB8.toInt(),
+                primarySoft = 0xFF26332B.toInt(),
+                textPrimary = 0xFFE7EBE6.toInt(),
+                textSecondary = 0xFFA2AAA3.toInt(),
+                hairline = 0xFF333A34.toInt(),
+            )
+        } else {
+            CallPalette(
+                cardSurface = cardSurface,
+                surfaceMuted = surfaceMuted,
+                primary = primary,
+                primarySoft = primarySoft,
+                textPrimary = textPrimary,
+                textSecondary = textSecondary,
+                hairline = hairline,
+            )
+        }
+    }
 
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + .5f).toInt()

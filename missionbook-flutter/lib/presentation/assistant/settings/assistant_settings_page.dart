@@ -24,6 +24,7 @@ import 'planning_skills_page.dart';
 import 'assistant_settings_form.dart';
 import 'assistant_supervision_page.dart';
 import 'assistant_speech_settings_page.dart';
+import 'assistant_call_settings_page.dart';
 import 'assistant_planning_settings.dart';
 import 'assistant_permission_setting_tile.dart';
 import '../../../application/settings/device_capability_service.dart';
@@ -424,6 +425,22 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                                 ),
                               ),
                       ),
+                    ),
+                    appSettingsRowDivider,
+                    AppSettingsRow(
+                      key: const Key('assistant-call-settings-entry'),
+                      icon: Icons.phone_in_talk_outlined,
+                      title: '语音通话',
+                      help: '配置通话的停顿判停、插话打断、口语化回答与系统朗读',
+                      onTap: _saving || _controller.isBusy
+                          ? null
+                          : () => openDetailPane<void>(
+                              context,
+                              label: '语音通话',
+                              builder: (_) => AssistantCallSettingsPage(
+                                controller: _controller,
+                              ),
+                            ),
                     ),
                     if (records != null) ...[
                       appSettingsRowDivider,

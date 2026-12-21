@@ -30,6 +30,7 @@ class SecureAssistantSettingsStore
   static const _legacyCustomProfileKey = 'assistant_custom_profile';
   static const _permissionKey = 'assistant_permission_mode';
   static const _speechKey = 'assistant_speech_settings';
+  static const _callSettingsKey = 'assistant_call_settings';
   static const _personaKey = 'assistant_persona';
   static const _reasoningKey = 'assistant_reasoning_efforts';
   static const _recentSummariesKey = 'assistant_recent_conversation_summaries';
@@ -101,6 +102,9 @@ class SecureAssistantSettingsStore
         useTranscription: speech['useTranscription'] == true,
         endpoint: speech['endpoint'] as String? ?? '',
         model: speech['model'] as String? ?? '',
+      ),
+      callSettings: _decodeCallSettings(
+        await _storage.read(key: _callSettingsKey),
       ),
       permissionMode: switch (permission) {
         // 首装没有配置时沿用当前完整权限策略；已保存的损坏值不得静默变成完整权限。
@@ -250,6 +254,40 @@ class SecureAssistantSettingsStore
       }),
     );
   }
+
+  AssistantCallSettings _decodeCallSettings(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const AssistantCallSettings();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const AssistantCallSettings();
+      return AssistantCallSettings(
+        pause:
+            AssistantCallPause.values.asNameMap()[decoded['pause']] ??
+            AssistantCallPause.normal,
+        bargeIn: decoded['bargeIn'] is bool ? decoded['bargeIn'] as bool : true,
+        spoken: decoded['spoken'] is bool ? decoded['spoken'] as bool : true,
+        speaker: decoded['speaker'] is bool ? decoded['speaker'] as bool : true,
+        speechRate:
+            AssistantCallSpeechRate.values.asNameMap()[decoded['speechRate']] ??
+            AssistantCallSpeechRate.normal,
+      );
+    } on Object {
+      return const AssistantCallSettings();
+    }
+  }
+
+  @override
+  Future<void> saveCallSettings(AssistantCallSettings settings) =>
+      _storage.write(
+        key: _callSettingsKey,
+        value: jsonEncode({
+          'pause': settings.pause.name,
+          'bargeIn': settings.bargeIn,
+          'spoken': settings.spoken,
+          'speaker': settings.speaker,
+          'speechRate': settings.speechRate.name,
+        }),
+      );
 
   static const int maxPersonaHistory = 30;
 

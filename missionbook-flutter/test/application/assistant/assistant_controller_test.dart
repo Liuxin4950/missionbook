@@ -869,6 +869,68 @@ void main() {
     expect(model.requests.last.systemPrompt, contains('不能改变工具权限'));
   });
 
+  test('语音消息独立提交，不消费文字草稿或附件', () async {
+    final assistant = makeController(ScriptedModel([
+      (_) => textResponse('会话已建立'),
+      (_) => textResponse('收到语音'),
+    ]));
+    await assistant.initialize();
+    await assistant.send('建立会话');
+    final key = assistant.draftKey;
+    assistant.saveDraft(key, '未发送的文字');
+    assistant.saveAttachments(key, [
+      AssistantAttachment.fromBytes(
+        'draft.txt',
+        Uint8List.fromList(utf8.encode('未发送的附件')),
+      ),
+    ]);
+
+    await assistant.sendVoiceMessage('  语音内容  ');
+
+    expect(assistant.draftFor(key), '未发送的文字');
+    expect(assistant.attachmentsFor(key), hasLength(1));
+    final user = assistant.transcript.whereType<UserMessage>().last;
+    expect(user.text, '语音内容');
+    expect(user.text, isNot(contains('未发送的附件')));
+  });
+
+  test('运行中的语音消息遵守排队设置并保留草稿', () async {
+    final model = BackgroundModel();
+    final assistant = makeController(model);
+    await assistant.initialize();
+    final sending = assistant.send('正在处理');
+    while (model.calls == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    final key = assistant.draftKey;
+    assistant.saveDraft(key, '保留草稿');
+    await assistant.sendVoiceMessage('插入的语音');
+    expect(assistant.queuedMessages.single.text, '插入的语音');
+    expect(assistant.draftFor(key), '保留草稿');
+    model.first.complete(textResponse('第一轮完成'));
+    await sending;
+  });
+
+  test('运行中的语音消息遵守引导设置', () async {
+    final model = BackgroundModel();
+    final assistant = makeController(model);
+    await assistant.initialize();
+    await assistant.savePlanningMessageMode(PlanningMessageMode.steer);
+    final sending = assistant.send('正在处理');
+    while (model.calls == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    final key = assistant.draftKey;
+    assistant.saveDraft(key, '保留草稿');
+    String? forwarded;
+    assistant.onForwardSteering = (_, text) => forwarded = text;
+    await assistant.sendVoiceMessage('语音引导');
+    expect(forwarded, '语音引导');
+    expect(assistant.draftFor(key), '保留草稿');
+    model.first.complete(textResponse('第一轮完成'));
+    await sending;
+  });
+
   test('删除会话回收草稿；打开另一会话不沿用旧错误和迟到保存', () async {
     final model = ScriptedModel([
       (_) => throw StateError('模拟模型失败'),

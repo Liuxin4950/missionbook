@@ -515,6 +515,12 @@ extension AssistantConfiguration on AssistantController {
     await _reloadSettings();
   });
 
+  Future<void> saveCallSettings(AssistantCallSettings settings) =>
+      _updateConfiguration(() async {
+        await _settingsStore.saveCallSettings(settings);
+        await _reloadSettings();
+      });
+
   Future<T> _updateConfiguration<T>(Future<T> Function() update) async {
     if (!_initialized && _runtime == null) {
       await (_initializeFuture ??= _initialize());

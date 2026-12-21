@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
+import 'package:mission_book/application/assistant/assistant_speech.dart';
+import 'package:mission_book/application/assistant/assistant_voice_call.dart';
 import 'package:mission_book/application/assistant/pending_request_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
@@ -22,6 +25,67 @@ import '../../support/service_fixtures.dart';
 const _interaction = '''```missionbook-interaction
 {"kind":"single_choice","question":"先处理哪一项？","options":[{"label":"选项一"},{"label":"选项二"}]}
 ```''';
+
+class _CallAudio implements AssistantCallAudio {
+  // ignore: close_sinks
+  final frames = StreamController<Uint8List>.broadcast();
+  int started = 0;
+  int stopped = 0;
+  bool muted = false;
+  bool speaker = true;
+  double speechRate = 1.0;
+
+  @override
+  Stream<Uint8List> get audioFrames => frames.stream;
+  @override
+  Future<void> startCapture() async {
+    started++;
+  }
+
+  @override
+  Future<void> stopCapture() async {
+    stopped++;
+  }
+
+  @override
+  Future<void> setMuted(bool value) async {
+    muted = value;
+  }
+
+  @override
+  Future<void> setSpeaker(bool on) async {
+    speaker = on;
+  }
+
+  @override
+  Future<void> setSpeechRate(double rate) async {
+    speechRate = rate;
+  }
+
+  @override
+  Future<void> speak(String text) async {}
+  @override
+  Future<void> stopSpeaking() async {}
+}
+
+class _CallTranscriber implements AssistantCallTranscriber {
+  @override
+  Future<String> transcribe(Uint8List pcm) async => '';
+  @override
+  Future<void> cancel() async {}
+}
+
+class _BlockingModel implements AgentModel {
+  _BlockingModel(this.response);
+
+  final Completer<ModelResponse> response;
+
+  @override
+  Future<ModelResponse> complete(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) => response.future;
+}
 
 /// 只提供一条待处理请求，用来验证桥接对摘要的投影，不触发真实业务。
 class _FakePendingAdapter implements PendingRequestAdapter {
@@ -143,7 +207,7 @@ void main() {
     await database.close();
   });
 
-  Future<AssistantController> createController({ScriptedModel? model}) async {
+  Future<AssistantController> createController({AgentModel? model}) async {
     final controller = AssistantController(
       sessionStore: DriftSessionStore(database),
       settingsStore: settings,
@@ -190,6 +254,170 @@ void main() {
     }
     throw StateError('等待条件超时');
   }
+
+  test('通话桥按工作区代次控制开始、静音、状态投影和挂断', () async {
+    final controller = await createController();
+    final audio = _CallAudio();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    var ended = 0;
+    final states = <Map<Object?, Object?>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AssistantWorkspaceBridge.channel, (
+          event,
+        ) async {
+          if (event.method == 'callState') {
+            states.add(Map<Object?, Object?>.from(event.arguments! as Map));
+          }
+          return null;
+        });
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      onCallEnded: () async {
+        ended++;
+      },
+    )..install();
+
+    await expectLater(
+      dispatch('callStart', {'generation': bridge!.generation - 1}),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(audio.started, 0);
+    final started = snapshot(await dispatch('callStart', {}));
+    expect(started['status'], 'ok');
+    expect(audio.started, 1);
+    await dispatch('callSetMuted', {'muted': true});
+    final state = snapshot(await dispatch('getCallState', {}));
+    expect(state['generation'], bridge!.generation);
+    expect(state['phase'], 'listening');
+    expect(state['muted'], isTrue);
+    expect(audio.muted, isTrue);
+    await dispatch('callSetSpeaker', {'speaker': false});
+    final routed = snapshot(await dispatch('getCallState', {}));
+    expect(routed['speaker'], isFalse);
+    expect(routed['assistantName'], controller.persona.name);
+    expect(audio.speaker, isFalse);
+    await dispatch('callHangup', {});
+    expect(audio.stopped, 1);
+    expect(ended, 1);
+    expect(snapshot(await dispatch('getCallState', {}))['phase'], 'idle');
+    await waitFor(() => states.any((value) => value['muted'] == true));
+    expect(
+      states.every((value) => value['generation'] == bridge!.generation),
+      isTrue,
+    );
+    bridge!.detach();
+    bridge = null;
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('通知栏静音事件同步到通话状态', () async {
+    final controller = await createController();
+    final audio = _CallAudio();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    final muted = StreamController<bool>.broadcast(sync: true);
+    final states = <Map<Object?, Object?>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(AssistantWorkspaceBridge.channel, (
+          event,
+        ) async {
+          if (event.method == 'callState') {
+            states.add(Map<Object?, Object?>.from(event.arguments! as Map));
+          }
+          return null;
+        });
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      callMuted: muted.stream,
+    )..install();
+    await dispatch('callStart', {});
+    muted.add(true);
+    await waitFor(() => call.muted);
+    expect(audio.muted, isTrue);
+    await waitFor(() => states.any((value) => value['muted'] == true));
+    bridge!.detach();
+    bridge = null;
+    call.dispose();
+    await muted.close();
+    await audio.frames.close();
+  });
+
+  test('通知结束通话事件释放音频并回传结束回调', () async {
+    final controller = await createController();
+    final audio = _CallAudio();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    final notification = StreamController<void>.broadcast(sync: true);
+    var ended = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          AssistantWorkspaceBridge.channel,
+          (_) async => null,
+        );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      callEnded: notification.stream,
+      onCallEnded: () async {
+        ended++;
+      },
+    )..install();
+    await dispatch('callStart', {});
+    expect(call.active, isTrue);
+    notification.add(null);
+    await waitFor(() => ended == 1);
+    expect(call.active, isFalse);
+    expect(audio.stopped, 1);
+    bridge!.detach();
+    bridge = null;
+    call.dispose();
+    await notification.close();
+    await audio.frames.close();
+  });
+
+  test('助手运行时通话仍单独显示麦克风聆听阶段', () async {
+    final response = Completer<ModelResponse>();
+    final controller = await createController(model: _BlockingModel(response));
+    final audio = _CallAudio();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(controller, voiceCall: call)..install();
+
+    await dispatch('callStart', {});
+    final responsePending = controller.sendVoiceMessage('继续规划');
+    await waitFor(() => controller.isRunning);
+    final state = snapshot(await dispatch('getCallState', {}));
+    expect(state['phase'], 'listening');
+    expect(state['assistantRunning'], isTrue);
+    expect(state['messages'], isEmpty);
+
+    response.complete(textResponse('已收到，继续规划。'));
+    await responsePending;
+    bridge!.detach();
+    bridge = null;
+    call.dispose();
+    await audio.frames.close();
+  });
 
   test('空闲会话的快照 phase 为 idle 且 thinking 为空', () async {
     final controller = await createController();

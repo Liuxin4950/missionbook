@@ -111,6 +111,7 @@ class AssistantOverlayService : Service() {
     private var pendingRequests: List<Map<*, *>> = emptyList()
     private var pendingBadge: TextView? = null
     private var voiceStatus: OverlayVoiceStatus? = null
+    private var callState: Map<*, *>? = null
     private var menu: View? = null
     private var menuParams: WindowManager.LayoutParams? = null
     private var closingMenu: View? = null
@@ -196,6 +197,7 @@ class AssistantOverlayService : Service() {
             reportVoiceFeedback()
             (menu as? AssistantOverlayPanel)?.let(::loadPanel)
             requestVoiceState()
+            AssistantWorkspaceHost.call("getCallState", success = { applyCallState(it as? Map<*, *>) }, failure = {})
         }
         AssistantWorkspaceHost.onState = { state ->
             (menu as? AssistantOverlayPanel)?.render(state)
@@ -218,10 +220,12 @@ class AssistantOverlayService : Service() {
         AssistantWorkspaceHost.onVoiceState = { state ->
             mainHandler.post { applyVoiceState(state) }
         }
+        AssistantWorkspaceHost.onCallState = { state -> mainHandler.post { applyCallState(state) } }
         AssistantWorkspaceHost.onError = { (menu as? AssistantOverlayPanel)?.showError(it) }
         AssistantWorkspaceHost.onUnavailable = {
             abandonCaptureSession()
             voiceTicket = null
+            callState = null
             applyVoiceState(null)
             updateAttachmentIndicator(0)
             removeMenu()
@@ -639,7 +643,7 @@ class AssistantOverlayService : Service() {
             placement,
             menuMotionDuration(),
             onText = ::openChat,
-            onVoice = ::openVoice,
+            onCall = ::openCall,
             onCapture = { beginCaptureSession(CaptureOrigin.QuickActions) },
             onOpen = { openAssistant() },
             onUsage = ::toggleUsage,
@@ -838,6 +842,95 @@ class AssistantOverlayService : Service() {
             if (panel != null) panel.showError("无法打开录音，请使用文字输入")
             else Toast.makeText(this, "无法打开录音，请使用文字输入", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun applyCallState(state: Map<*, *>?) {
+        val previous = callState
+        callState = state
+        if (state == null) return
+        val phase = (state["phase"] as? String)?.lowercase()
+        val previousPhase = (previous?.get("phase") as? String)?.lowercase()
+        val ended = phase == "idle" || phase == "ended"
+        if (ended && menu is AssistantOverlayCallPanel &&
+            previousPhase != null && previousPhase != "idle" && previousPhase != "ended") {
+            removeMenu()
+            return
+        }
+        (menu as? AssistantOverlayCallPanel)?.render(state)
+    }
+
+    private fun openCall() {
+        val ball = bubble?.layoutParams as? WindowManager.LayoutParams ?: return
+        removeMenu()
+        val panel = AssistantOverlayCallPanel(
+            overlayContext,
+            onMute = { muted ->
+                AssistantWorkspaceHost.call("callSetMuted", mapOf("muted" to muted),
+                    failure = { showCallError(it) })
+            },
+            onSpeaker = { speaker ->
+                AssistantWorkspaceHost.call("callSetSpeaker", mapOf("speaker" to speaker),
+                    failure = { showCallError(it) })
+            },
+            onHangUp = {
+                AssistantWorkspaceHost.call("callHangup", failure = { showCallError(it) }) {
+                    removeMenu()
+                }
+            },
+            onResize = { menu?.post { repositionCallPanel() } },
+            onDismiss = { removeMenu() },
+        )
+        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
+        val slot = OverlayPanelPlacement.choose(
+            OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
+            OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height),
+            dp(AssistantNativeTheme.overlayCallPanelWidth), dp(240), dp(10),
+        ) ?: return
+        val params = WindowManager.LayoutParams(
+            slot.width, WindowManager.LayoutParams.WRAP_CONTENT, windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            useScreenCoordinates(this)
+            x = slot.x
+            y = slot.y(dp(180))
+        }
+        try {
+            windowManager?.addView(panel, params)
+            menu = panel
+            menuParams = params
+            callState?.let { panel.render(it) }
+            panel.post { repositionCallPanel() }
+            val phase = (callState?.get("phase") as? String)?.lowercase()
+            if (phase == null || phase in setOf("idle", "ended", "error", "failed")) {
+                startActivity(Intent(this, AssistantVoiceCallStartActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        } catch (error: Exception) {
+            reportOverlayFailure("无法启动语音通话", error)
+        }
+    }
+
+    private fun showCallError(message: String) {
+        applyCallState(mapOf("phase" to "error", "error" to message))
+    }
+
+    private fun repositionCallPanel() {
+        val panel = menu as? AssistantOverlayCallPanel ?: return
+        val params = menuParams ?: return
+        val ball = bubble?.layoutParams as? WindowManager.LayoutParams ?: return
+        val frame = safeFrame().apply { inset(dp(8), dp(8)) }
+        val slot = OverlayPanelPlacement.choose(
+            OverlayPanelPlacement.Box(frame.left, frame.top, frame.right, frame.bottom),
+            OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height),
+            dp(AssistantNativeTheme.overlayCallPanelWidth), dp(240), dp(10),
+        ) ?: return
+        panel.measure(View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(slot.height, View.MeasureSpec.AT_MOST))
+        params.width = slot.width
+        params.x = slot.x
+        params.y = slot.y(panel.measuredHeight)
+        runCatching { windowManager?.updateViewLayout(panel, params) }
     }
 
     /**
@@ -2089,6 +2182,7 @@ class AssistantOverlayService : Service() {
             AssistantWorkspaceHost.onClearPresentedRequest = null
             AssistantWorkspaceHost.onPendingSummary = null
             AssistantWorkspaceHost.onVoiceState = null
+            AssistantWorkspaceHost.onCallState = null
             AssistantWorkspaceHost.onUnavailable = null
             AssistantWorkspaceHost.onError = null
         }
@@ -2102,6 +2196,10 @@ class AssistantOverlayService : Service() {
 
     companion object {
         private var active: AssistantOverlayService? = null
+
+        internal fun callStartFailed(message: String) {
+            active?.mainHandler?.post { active?.showCallError(message) }
+        }
 
         internal fun refreshPermissionState() {
             active?.refreshUsageViews()

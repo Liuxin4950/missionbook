@@ -83,7 +83,7 @@ class OverlaySourceRestoreTest {
     @Test
     fun `primary and more action order is fixed`() {
         assertEquals(
-            listOf("文字", "语音", "截图", "更多"),
+            listOf("文字", "通话", "截图", "更多"),
             AssistantOverlayQuickMenu.primaryActions.map { it.label },
         )
         assertEquals(
@@ -101,7 +101,7 @@ class OverlaySourceRestoreTest {
         val ball = ballOf(944, 600)
         val placement = AssistantOverlayQuickMenu.place(frame, ball) { it }
         requireNotNull(placement)
-        assertEquals("主层始终四个动作", 4, placement.buttons.size)
+        assertEquals("四个动作的布置", 4, placement.buttons.size)
         for (button in placement.buttons) {
             assertTrue(
                 "动作必须完整落在可用区域内：$button",
@@ -125,8 +125,8 @@ class OverlaySourceRestoreTest {
     fun `pending action keeps the same round menu at either screen edge`() {
         val frame = boxOf(360, 720)
         for (ball in listOf(ballOf(0, 0), ballOf(304, 664))) {
-            val menu = requireNotNull(AssistantOverlayQuickMenu.place(frame, ball, 5) { it })
-            assertEquals(5, menu.buttons.size)
+            val menu = requireNotNull(AssistantOverlayQuickMenu.place(frame, ball, 6) { it })
+            assertEquals(6, menu.buttons.size)
             assertTrue(menu.buttons.zipWithNext().all { (a, b) -> a.bottom < b.top })
             assertTrue(menu.buttons.all {
                 it.top >= frame.top && it.bottom <= frame.bottom &&

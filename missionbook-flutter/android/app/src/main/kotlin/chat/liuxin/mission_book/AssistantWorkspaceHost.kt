@@ -40,6 +40,7 @@ internal object AssistantWorkspaceHost {
 
     /** 语音录入阶段；悬浮球据此在球旁展示录音/识别进度。 */
     var onVoiceState: ((Map<*, *>) -> Unit)? = null
+    var onCallState: ((Map<*, *>) -> Unit)? = null
 
     fun acquire(context: Context, owner: Any): FlutterEngine {
         val app = context.applicationContext
@@ -49,6 +50,7 @@ internal object AssistantWorkspaceHost {
         engine?.let { return it }
         val created = FlutterEngine(context.applicationContext)
         engine = created
+        AssistantVoiceCallAudio.attach(app, created.dartExecutor.binaryMessenger)
         BundledSpeechModel.attach(created, app)
         TodayWidgetChannel.attach(created, app)
         UsageWidgetChannel.attach(created, app)
@@ -102,6 +104,9 @@ internal object AssistantWorkspaceHost {
                     }
                     "voiceState" -> (call.arguments as? Map<*, *>)?.let {
                         if (it["generation"] == generation) onVoiceState?.invoke(it)
+                    }
+                    "callState" -> (call.arguments as? Map<*, *>)?.let {
+                        if (it["generation"] == generation) onCallState?.invoke(it)
                     }
                     "error" -> if (!closing) (call.arguments as? String)?.let { onError?.invoke(it) }
                     "verifyObservation" -> {
@@ -208,6 +213,7 @@ internal object AssistantWorkspaceHost {
             deviceFallback = null
             appContext = null
             engine = null
+            AssistantVoiceCallAudio.detach()
             // 不在 MethodChannel 当前回调栈内销毁引擎。
             handler.post { owner.destroy() }
         }

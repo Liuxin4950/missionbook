@@ -11,6 +11,8 @@ import '../../application/assistant/assistant_media.dart';
 
 import '../../application/assistant/assistant_schedule.dart';
 import '../../application/assistant/assistant_speech.dart';
+import '../../application/assistant/assistant_voice_call.dart';
+import '../../application/assistant/assistant_reply_voice_projector.dart';
 import '../../application/assistant/assistant_supervision.dart';
 import '../../application/assistant/assistant_tool_router.dart';
 import '../../application/assistant/pending_request_service.dart';
@@ -31,6 +33,10 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     this.speech,
     this.desktopVoice,
     AssistantVoiceController? appVoice,
+    this.voiceCall,
+    this.callEnded,
+    this.callMuted,
+    this.onCallEnded,
     this.supervision,
     this.pendingRequests,
     this.onOpenPendingRequest,
@@ -67,6 +73,17 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   final AssistantController assistant;
   final ConfiguredAssistantSpeech? speech;
   final AssistantVoiceController? desktopVoice;
+
+  /// The workspace owns the call and injects the same controller for every UI.
+  final AssistantVoiceCall? voiceCall;
+  final Stream<void>? callEnded;
+  final Stream<bool>? callMuted;
+  final Future<void> Function()? onCallEnded;
+  StreamSubscription<void>? _callEndedSubscription;
+  StreamSubscription<bool>? _callMutedSubscription;
+  String? _callSessionId;
+  AssistantReplyVoiceProjector? _callReplies;
+  Map<String, Object?>? _lastPublishedCallState;
   late final AssistantVoiceChannel _voice;
   late final AssistantOverlayVoice _overlayVoice;
 
@@ -78,7 +95,8 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
   /// 用户在悬浮窗点选待处理条目时，交给上层定位到完整审查位置。
   final void Function(String requestId)? onOpenPendingRequest;
   final VoidCallback? onDeliveryChanged;
-  final Future<PendingRequestActionResult?> Function(String, String?)? onNotificationAction;
+  final Future<PendingRequestActionResult?> Function(String, String?)?
+  onNotificationAction;
   final void Function(String id, String version)? onOverlayDismissed;
   final int generation = ++_serial;
   final _attachmentIds = Expando<String>();
@@ -106,6 +124,11 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     channel.setMethodCallHandler(_handle);
     assistant.addListener(_changed);
     assistant.liveActivity.addListener(_changed);
+    voiceCall?.addListener(_callChanged);
+    _callEndedSubscription = callEnded?.listen((_) => unawaited(_hangUpCall()));
+    _callMutedSubscription = callMuted?.listen((muted) {
+      if (_current) unawaited(voiceCall?.setMuted(muted));
+    });
     pendingRequests?.addListener(_pendingChanged);
     _overlayVoice.attach();
     if (desktopVoice == null) {
@@ -122,6 +145,12 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     // 只释放本桥接的悬浮票据；不取消 AssistantVoiceController 正在使用的录音会话。
     unawaited(_voice.release());
     _overlayVoice.detach();
+    voiceCall?.removeListener(_callChanged);
+    unawaited(_callEndedSubscription?.cancel());
+    _callEndedSubscription = null;
+    unawaited(_callMutedSubscription?.cancel());
+    _callMutedSubscription = null;
+    unawaited(_hangUpCall());
     _watching = false;
     _push?.cancel();
     _draftPush?.cancel();
@@ -171,18 +200,24 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     await _notifyHost('ready');
     _publishAttachmentState(force: true);
     unawaited(_publishVoiceState(force: true));
+    _callChanged();
     _pendingChanged();
     onDeliveryChanged?.call();
   }
 
-  Future<OverlayPresentation> presentRequest(PendingRequestSummary summary) async {
+  Future<OverlayPresentation> presentRequest(
+    PendingRequestSummary summary,
+  ) async {
     if (!_current || _appForeground) return OverlayPresentation.unavailable;
     try {
-      final response = await channel.invokeMethod<String>('presentPendingRequest', {
-        'generation': generation,
-        'request': summary.toJson(),
-      }).timeout(const Duration(seconds: 2));
-      return OverlayPresentation.values.asNameMap()[response] ?? OverlayPresentation.unavailable;
+      final response = await channel
+          .invokeMethod<String>('presentPendingRequest', {
+            'generation': generation,
+            'request': summary.toJson(),
+          })
+          .timeout(const Duration(seconds: 2));
+      return OverlayPresentation.values.asNameMap()[response] ??
+          OverlayPresentation.unavailable;
     } on Object {
       return OverlayPresentation.unavailable;
     }
@@ -245,6 +280,22 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       const <Map<String, Object?>>[];
 
   void _changed() {
+    final call = voiceCall;
+    if (call != null && call.active) {
+      call.updateSettings(assistant.callSettings);
+      final currentSession = assistant.currentSessionId;
+      if (_callSessionId != null && currentSession != _callSessionId) {
+        unawaited(_hangUpCall());
+      } else {
+        _callSessionId ??= currentSession;
+        _callReplies?.update(
+          sessionId: currentSession,
+          activity: assistant.liveActivity.value,
+          transcript: assistant.transcript,
+        );
+        _callChanged();
+      }
+    }
     _overlayVoice.checkDraft();
     _publishAttachmentState();
     if (!_watching || !_current || _push?.isActive == true) return;
@@ -253,6 +304,73 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         unawaited(_notifyHost('state', _snapshot(compact: _compact)));
       }
     });
+  }
+
+  Map<String, Object?> _callState() {
+    final call = voiceCall;
+    final phase = call?.phase;
+    return {
+      'generation': generation,
+      // Keep microphone state and assistant work independent: the listener
+      // stays live while a planning turn is running.
+      'phase': phase?.name ?? 'idle',
+      'assistantRunning': assistant.isRunning,
+      'assistantName': assistant.persona.name,
+      'muted': call?.muted ?? false,
+      'speaker': call?.speaker ?? true,
+      'transcript': call?.transcript ?? '',
+      'reply': call?.reply ?? '',
+      'messages':
+          call?.messages.map((message) => message.toState()).toList() ??
+          const <Map<String, Object?>>[],
+      'error': call?.error,
+    };
+  }
+
+  void _callChanged() {
+    if (!_current) return;
+    final state = _callState();
+    final last = _lastPublishedCallState;
+    if (last != null && _sameCallState(last, state)) return;
+    _lastPublishedCallState = state;
+    unawaited(_notifyHost('callState', state));
+  }
+
+  static bool _sameCallState(Map<String, Object?> a, Map<String, Object?> b) {
+    for (final key in const [
+      'phase',
+      'assistantRunning',
+      'assistantName',
+      'muted',
+      'speaker',
+      'transcript',
+      'reply',
+      'error',
+    ]) {
+      if (a[key] != b[key]) return false;
+    }
+    final left = a['messages'];
+    final right = b['messages'];
+    if (left is! List || right is! List || left.length != right.length) {
+      return false;
+    }
+    for (var i = 0; i < left.length; i++) {
+      final x = left[i];
+      final y = right[i];
+      if (x is! Map || y is! Map || x.length != y.length) return false;
+      for (final key in x.keys) {
+        if (!y.containsKey(key) || x[key] != y[key]) return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _hangUpCall() async {
+    _callSessionId = null;
+    _callReplies?.dispose();
+    _callReplies = null;
+    await voiceCall?.hangUp();
+    await onCallEnded?.call();
   }
 
   /// 附件草稿即使没有打开聊天面板也必须同步给原生悬浮球，
@@ -291,7 +409,9 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       ObservationController.instance.update(
         Map<String, Object?>.from(args)..remove('generation'),
       );
-      if (args['enabled'] == false || args['paused'] == true || args['granted'] == false) {
+      if (args['enabled'] == false ||
+          args['paused'] == true ||
+          args['granted'] == false) {
         supervision?.invalidate(clear: true);
       }
       return null;
@@ -330,6 +450,40 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         throw StateError('助手工作区已切换，请重试');
       }
       switch (call.method) {
+        case 'getCallState':
+          return _callState();
+        case 'callStart':
+          final voice = voiceCall;
+          if (voice == null) {
+            return {'status': 'error', 'message': '当前平台不支持语音通话'};
+          }
+          await assistant.prepareExternalEntry();
+          if (!_current) throw StateError('助手工作区已切换，请重试');
+          _callSessionId = assistant.currentSessionId;
+          _callReplies?.dispose();
+          _callReplies = AssistantReplyVoiceProjector(
+            sessionId: _callSessionId,
+            existingTranscript: assistant.transcript,
+            onReply: voice.updateReply,
+            onSessionChanged: () => unawaited(_hangUpCall()),
+          );
+          await voice.start();
+          if (!voice.active) {
+            _callReplies?.dispose();
+            _callReplies = null;
+            return {'status': 'error', 'message': voice.error ?? '无法开始通话'};
+          }
+          _changed();
+          return {'status': 'ok'};
+        case 'callSetMuted':
+          await voiceCall?.setMuted(args['muted'] == true);
+          return null;
+        case 'callSetSpeaker':
+          await voiceCall?.setSpeaker(args['speaker'] == true);
+          return null;
+        case 'callHangup':
+          await _hangUpCall();
+          return null;
         case 'voiceFeedback':
           _overlayVoice.setFeedbackVisible(args['visible'] == true);
           return null;
@@ -341,7 +495,10 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         case 'notificationAction':
           final payload = args['payload'];
           if (payload is! String) return null;
-          final result = await onNotificationAction?.call(payload, args['text'] as String?);
+          final result = await onNotificationAction?.call(
+            payload,
+            args['text'] as String?,
+          );
           return {'status': result?.status.name, 'message': result?.message};
         case 'presentedRequestClosed':
           final id = args['id'];
@@ -361,7 +518,12 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           final appKey = args['appKey'];
           final label = args['app'];
           final seconds = args['seconds'];
-          if (id is! String || appKey is! String || label is! String || seconds is! int) return null;
+          if (id is! String ||
+              appKey is! String ||
+              label is! String ||
+              seconds is! int) {
+            return null;
+          }
           final authorization = {
             'generation': generation,
             'revision': revision,
@@ -369,8 +531,13 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           };
           await service.observe(
             (id: id, appKey: appKey, label: label, seconds: seconds),
-            isCurrent: () async => _current &&
-                await channel.invokeMethod<bool>('verifyObservation', authorization) == true,
+            isCurrent: () async =>
+                _current &&
+                await channel.invokeMethod<bool>(
+                      'verifyObservation',
+                      authorization,
+                    ) ==
+                    true,
           );
           return null;
         case 'openPendingRequest':
@@ -436,7 +603,10 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
           }
           final key = assistant.draftKey;
           final files = assistant.attachmentsFor(key);
-          final bytes = files.fold<int>(0, (sum, file) => sum + file.bytes.length);
+          final bytes = files.fold<int>(
+            0,
+            (sum, file) => sum + file.bytes.length,
+          );
           final ticket = (id: const Uuid().v4(), draft: key);
           _capture = ticket;
           return {
@@ -660,9 +830,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
 
   Map<String, Object?> _snapshot({bool compact = false}) {
     final activity = assistant.activity;
-    final allMessages = compact
-        ? const <AgentMessage>[]
-        : assistant.transcript;
+    final allMessages = compact ? const <AgentMessage>[] : assistant.transcript;
     final recent = allMessages.reversed
         .where((message) {
           if (message is UserMessage) {
@@ -684,7 +852,9 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         .take(8)
         .toList()
         .reversed;
-    final deliveries = compact ? const <Map<String, Object?>>[] : _recentDeliveries(allMessages);
+    final deliveries = compact
+        ? const <Map<String, Object?>>[]
+        : _recentDeliveries(allMessages);
     final processOperations = compact
         ? const <Map<String, Object?>>[]
         : _currentTurnProcessOperations(allMessages);
@@ -854,10 +1024,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
               .where((s) => s.isNotEmpty)
               .join('\n');
     final compactPlan =
-        isPlan &&
-        rows.length <= 6 &&
-        rows.isNotEmpty &&
-        item.canConfirmPlan;
+        isPlan && rows.length <= 6 && rows.isNotEmpty && item.canConfirmPlan;
     return {
       'id': item.callId,
       // 统一请求中心用 sessionId+callId 的唯一身份；原始 callId 继续供工具操作使用。

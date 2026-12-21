@@ -211,6 +211,35 @@ void main() {
     expect(saved.profileHasCredential(saved.defaultProfileId), isFalse);
     expect(await store.resolveCredential('DEEPSEEK_API_KEY'), isNull);
   });
+
+  test('通话设置持久化并容忍缺失或损坏值', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const store = SecureAssistantSettingsStore();
+    expect((await store.load()).callSettings, const AssistantCallSettings());
+    const custom = AssistantCallSettings(
+      pause: AssistantCallPause.patient,
+      bargeIn: false,
+      spoken: false,
+      speaker: false,
+      speechRate: AssistantCallSpeechRate.fast,
+    );
+    await store.saveCallSettings(custom);
+    expect((await store.load()).callSettings, custom);
+    FlutterSecureStorage.setMockInitialValues({
+      'assistant_call_settings':
+          '{"pause":"unknown","bargeIn":"x","speechRate":"turbo"}',
+    });
+    final fallback = (await store.load()).callSettings;
+    expect(fallback.pause, AssistantCallPause.normal);
+    expect(fallback.bargeIn, isTrue);
+    expect(fallback.spoken, isTrue);
+    expect(fallback.speaker, isTrue);
+    expect(fallback.speechRate, AssistantCallSpeechRate.normal);
+    FlutterSecureStorage.setMockInitialValues({
+      'assistant_call_settings': 'not-json',
+    });
+    expect((await store.load()).callSettings, const AssistantCallSettings());
+  });
   test('服务目录、凭据引用与选择持久化，配置 JSON 不含 Key', () async {
     FlutterSecureStorage.setMockInitialValues({});
     const store = SecureAssistantSettingsStore();

@@ -43,7 +43,7 @@
 | [assistant_pending_adapters.dart](../../../missionbook-flutter/lib/application/assistant/assistant_pending_adapters.dart) | 聊天问题、工具操作、主动待办三类来源适配器 |
 | [development_pending_adapters.dart](../../../missionbook-flutter/lib/application/assistant/development_pending_adapters.dart) | DSH 审批/提问来源适配器与可区分提交结果映射 |
 | [assistant_ports.dart](../../../missionbook-flutter/lib/application/assistant/assistant_ports.dart) | 端口契约（会话/主动待办/统一读取）与主提示词 `buildAssistantSystemPrompt` |
-| [assistant_settings.dart](../../../missionbook-flutter/lib/application/assistant/assistant_settings.dart) | 工具权限、规划策略与授权、生成期间消息模式 `PlanningMessageMode`、角色/风格/画像 `AssistantPersona`、执行循环与压缩策略 `AssistantExecutionPolicy`、设置存取接口 |
+| [assistant_settings.dart](../../../missionbook-flutter/lib/application/assistant/assistant_settings.dart) | 工具权限、规划策略与授权、生成期间消息模式 `PlanningMessageMode`、角色/风格/画像 `AssistantPersona`、执行循环与压缩策略 `AssistantExecutionPolicy`、语音输入 `AssistantSpeechSettings`、通话行为 `AssistantCallSettings`（判停档位/插话/口语提示/免提/语速）、设置存取接口 |
 | [planning_queue.dart](../../../missionbook-flutter/lib/application/assistant/planning_queue.dart) | 规划模式双队列：轮中引导（steering）与后续排队（支持 `afterGoal` / `afterTurn` 时机切换、编辑、排序与转引导） |
 | [planning_goal.dart](../../../missionbook-flutter/lib/application/assistant/planning_goal.dart) | 规划对话持续目标（独立于个人 `Goal` 实体）：跨轮自动推进、真实文件与字数核验（`verifyPlanningGoal`）、自动返工与重启后未武装保护 |
 | [planning_html_preview.dart](../../../missionbook-flutter/lib/application/assistant/planning_html_preview.dart) / [本地预览服务](../../../missionbook-flutter/lib/data/assistant/local_html_preview_server_io.dart) | 规划资料库 HTML 沙箱预览：随机 loopback 令牌路由、CSP 响应头、安全交互/纯静态/源码三模式切换 |
@@ -53,6 +53,9 @@
 | [assistant_recent_conversations.dart](../../../missionbook-flutter/lib/application/assistant/assistant_recent_conversations.dart) | 「接续近期会话」摘要的采集、生成与失效清理 |
 | [assistant_media.dart](../../../missionbook-flutter/lib/application/assistant/assistant_media.dart) | 会话附件选择、压缩与头像缩略图 |
 | [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) | 语音转写，只产出文字交给控制器 |
+| [assistant_voice_call.dart](../../../missionbook-flutter/lib/application/assistant/assistant_voice_call.dart) | 通话状态、分段识别与分句播报：按设置判停/插话/免提/语速；首条消息附口语提示，接管时附打断说明，附词与停令不发送；插话停止播报且不停止规划任务 |
+| [assistant_call_words.dart](../../../missionbook-flutter/lib/application/assistant/assistant_call_words.dart) | 播报期间插话归类：附词/停令/接管，用于避免把「嗯」「好的」「停」当作新消息发送 |
+| [assistant_reply_voice_projector.dart](../../../missionbook-flutter/lib/application/assistant/assistant_reply_voice_projector.dart) | 将当前会话的流式回复和已完成消息去重后投影为可朗读文本 |
 | [assistant_supervision.dart](../../../missionbook-flutter/lib/application/assistant/assistant_supervision.dart) | 按前台使用与当前排期决定是否开口提醒（不写业务） |
 | [proactive_orchestrator.dart](../../../missionbook-flutter/lib/application/assistant/proactive_orchestrator.dart) | 主动待办入箱、串行消费、退避重试、孤儿/过期清理 |
 | [proactive_planner.dart](../../../missionbook-flutter/lib/application/assistant/proactive_planner.dart) | 只读事实驱动的 headless 建议/草案生成与严格 JSON 校验 |
@@ -115,7 +118,7 @@
 | [chat/](../../../missionbook-flutter/lib/presentation/assistant/chat/assistant_page.dart) | 主聊天页、输入区、上下文面板、消息气泡、开发模式视图、资料库交付卡与聊天内安全 HTML 预览 |
 | [entry/](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) | 助手入口与统一右栏路由 `AssistantScope` |
 | [operations/](../../../missionbook-flutter/lib/presentation/assistant/operations/assistant_operation_card.dart) | 工具操作卡、计划卡、大纲编辑器、提案编辑与结构化结果摘要 |
-| [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑（统一展示与能力控件 [assistant_model_presentation.dart](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_model_presentation.dart)）、规划策略与限时授权、语音、主动提醒、开发模式设置 |
+| [settings/](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_settings_page.dart) | 助手设置、模型/服务编辑（统一展示与能力控件 [assistant_model_presentation.dart](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_model_presentation.dart)）、规划策略与限时授权、语音输入、语音通话（[assistant_call_settings_page.dart](../../../missionbook-flutter/lib/presentation/assistant/settings/assistant_call_settings_page.dart)）、主动提醒、开发模式设置 |
 | [shared/](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_turn_content.dart) | Markdown/代码块/图表/流程图/公式/思考、聚合工具执行记录、资料库交付卡与结构化交互卡片 |
 | [planning_html_preview_page.dart](../../../missionbook-flutter/lib/presentation/assistant/chat/planning_html_preview_page.dart) | 共用的全屏与聊天内 HTML 沙箱预览、静态/交互/源码切换及平台回退 |
 | [assistant_interaction_card.dart](../../../missionbook-flutter/lib/presentation/assistant/shared/assistant_interaction_card.dart) | 普通与主动问题共用的选项、日期时间、时长与自由输入控件 |
@@ -138,6 +141,10 @@
   → UI 快照刷新（transcript / 操作卡 / 会话列表）
 ```
 聊天与悬浮助手共用 `AssistantController.sendDraft`。控制器按会话保存文字和不可变附件列表，发送失败且消息未出现在会话记录时恢复草稿，已有新输入时将原稿排队。页面管理焦点、光标和语音状态。聊天页面与桌面浮窗都从跟随状态和未读输出推导跳转按钮。
+
+悬浮通话的转写结果使用 `AssistantController.sendVoiceMessage` 独立提交，保留当前草稿与附件，并沿用规划会话的排队、引导和工具权限规则。通话设置（`AssistantCallSettings`，持久化在 `assistant_call_settings`）在开始通话时读取并在通话中随保存同步：判停档位决定静音多久算说完，插话开关决定播报期间是否打断，口语提示仅随首条语音消息发送，免提与朗读语速下发原生音频层，识别方式沿用「语音输入」的离线模型或转写服务。
+
+`AssistantVoiceCall` 同时维护麦克风阶段、独立的助手运行标志、免提/静音状态和本轮通话消息投影。每条识别结果和助手语音回复都有稳定编号、角色和流式完成状态；工作区桥只传递投影，不从原生端推断或拼接历史。播报期间插话先停止朗读，转写结果按 `assistant_call_words.dart` 归类：附词/停令不作为消息发送，接管才提交并附上被打断前完整播完的片段说明。Android 通话小窗分开展示阶段/处理提示、错误与左右角色消息，标题与角色名跟随助手人格，消息区支持折叠和滚动；对话记录只保留在当前通话对象中，开始新通话时重置。通话结束事件（通知栏挂断、划掉任务）由原生回流挂断并释放资源，续接中的通知栏静音同步到通话状态。
 
 助手设置、语音与模型管理共用加载器。设置读取成功才创建表单，服务模型在编辑期间按 profileId 保存初始和当前索引，提交时计算删除集合。
 

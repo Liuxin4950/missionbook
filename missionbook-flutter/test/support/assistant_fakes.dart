@@ -9,6 +9,7 @@ class MemoryAssistantSettingsStore
   final credentials = <String, String>{'DEEPSEEK_API_KEY': 'test-credential'};
   AssistantPermissionMode permissionMode = AssistantPermissionMode.relaxed;
   AssistantSpeechSettings speech = const AssistantSpeechSettings();
+  AssistantCallSettings callSettings = const AssistantCallSettings();
   String? transcriptionCredential;
   AssistantPersona persona = const AssistantPersona();
   final List<AssistantPersonaRevision> personaHistory = [];
@@ -71,6 +72,7 @@ class MemoryAssistantSettingsStore
       },
       permissionMode: permissionMode,
       speech: speech,
+      callSettings: callSettings,
       hasTranscriptionCredential: transcriptionCredential != null,
       persona: persona,
       reasoningEfforts: Map.unmodifiable(reasoningEfforts),
@@ -100,6 +102,10 @@ class MemoryAssistantSettingsStore
   @override
   Future<void> saveSpeechSettings(AssistantSpeechSettings settings) async =>
       speech = settings;
+
+  @override
+  Future<void> saveCallSettings(AssistantCallSettings settings) async =>
+      callSettings = settings;
 
   @override
   Future<List<AssistantPersonaRevision>> readPersonaHistory() async =>

@@ -1320,6 +1320,31 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
+  /// 提交通话识别结果，不读取或清除当前输入草稿及附件。
+  /// 运行中遵循与普通输入相同的排队或引导设置。
+  Future<void> sendVoiceMessage(
+    String text, {
+    bool confirmWrites = false,
+    AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    if (isRunning) {
+      switch (planningMessageMode) {
+        case PlanningMessageMode.queue:
+          await enqueueMessage(trimmed);
+        case PlanningMessageMode.steer:
+          await steerMessage(trimmed);
+      }
+      return;
+    }
+    await sendMessage(
+      UserMessage.withContent(content: [TextBlock(text: trimmed)]),
+      confirmWrites: confirmWrites,
+      entryPoint: entryPoint,
+    );
+  }
+
   /// 聊天与悬浮窗按消息编号核对入库结果，后续输入优先保留在编辑框。
   Future<void> sendDraft({
     bool confirmWrites = false,
@@ -1740,6 +1765,7 @@ class AssistantController extends ChangeNotifier {
   AssistantPermissionMode get permissionMode => _settings.permissionMode;
   AssistantExecutionPolicy get executionPolicy => _settings.executionPolicy;
   AssistantSpeechSettings get speechSettings => _settings.speech;
+  AssistantCallSettings get callSettings => _settings.callSettings;
   AssistantPersona get persona => _settings.persona;
   String get _effectiveSystemPrompt =>
       buildAssistantSystemPrompt(_sessions.requestPersona);

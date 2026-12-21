@@ -312,6 +312,83 @@ class AssistantSpeechSettings {
   }
 }
 
+/// 通话判停档位：静音多久算说完一句。
+enum AssistantCallPause {
+  quick('快', Duration(milliseconds: 450)),
+  normal('适中', Duration(milliseconds: 800)),
+  patient('耐心', Duration(milliseconds: 1500));
+
+  const AssistantCallPause(this.label, this.endSilence);
+
+  final String label;
+
+  /// 静音达到该时长后结束当前一句并送去识别；通话中修改从下一帧起生效。
+  final Duration endSilence;
+}
+
+/// 通话系统朗读语速。
+enum AssistantCallSpeechRate {
+  slow('慢速', 0.85),
+  normal('正常', 1.0),
+  fast('快速', 1.15);
+
+  const AssistantCallSpeechRate(this.label, this.rate);
+
+  final String label;
+  final double rate;
+}
+
+/// 语音通话行为设置；识别方式仍由 [AssistantSpeechSettings] 统一配置。
+class AssistantCallSettings {
+  const AssistantCallSettings({
+    this.pause = AssistantCallPause.normal,
+    this.bargeIn = true,
+    this.spoken = true,
+    this.speaker = true,
+    this.speechRate = AssistantCallSpeechRate.normal,
+  });
+
+  final AssistantCallPause pause;
+
+  /// 播报期间开口说话是否停止朗读并接管下一轮；关闭后播报期间的话被忽略。
+  final bool bargeIn;
+
+  /// 通话第一条语音消息附带提示，请助手简短口语回答。
+  final bool spoken;
+
+  /// 默认免提出声；连接耳机时优先耳机，通话中可随时切换。
+  final bool speaker;
+
+  final AssistantCallSpeechRate speechRate;
+
+  AssistantCallSettings copyWith({
+    AssistantCallPause? pause,
+    bool? bargeIn,
+    bool? spoken,
+    bool? speaker,
+    AssistantCallSpeechRate? speechRate,
+  }) => AssistantCallSettings(
+    pause: pause ?? this.pause,
+    bargeIn: bargeIn ?? this.bargeIn,
+    spoken: spoken ?? this.spoken,
+    speaker: speaker ?? this.speaker,
+    speechRate: speechRate ?? this.speechRate,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AssistantCallSettings &&
+          pause == other.pause &&
+          bargeIn == other.bargeIn &&
+          spoken == other.spoken &&
+          speaker == other.speaker &&
+          speechRate == other.speechRate;
+
+  @override
+  int get hashCode => Object.hash(pause, bargeIn, spoken, speaker, speechRate);
+}
+
 /// 主动规划策略：建议只出草案；协作需用户确认；自主管理在权限与授权交集内自动写入。
 enum AssistantPlanningStrategy {
   suggest('建议', '只提出可编辑建议，不自动写入任务'),
@@ -776,6 +853,7 @@ class AssistantSettings {
     this.configuredCredentials = const {},
     this.permissionMode = AssistantPermissionMode.relaxed,
     this.speech = const AssistantSpeechSettings(),
+    this.callSettings = const AssistantCallSettings(),
     this.hasTranscriptionCredential = false,
     this.persona = const AssistantPersona(),
     this.reasoningEfforts = const {},
@@ -793,6 +871,7 @@ class AssistantSettings {
   /// 已在安全存储中存在值的凭据引用；只保存引用，不保存 Key 明文。
   final Set<String> configuredCredentials;
   final AssistantSpeechSettings speech;
+  final AssistantCallSettings callSettings;
   final bool hasTranscriptionCredential;
   final AssistantPermissionMode permissionMode;
   final AssistantPersona persona;
@@ -808,6 +887,7 @@ class AssistantSettings {
 
   AssistantSettings copyWith({
     AssistantPermissionMode? permissionMode,
+    AssistantCallSettings? callSettings,
     AssistantPlanningStrategy? planningStrategy,
     PlanningMessageMode? planningMessageMode,
     AssistantPlanningAuthorization? planningAuthorization,
@@ -818,6 +898,7 @@ class AssistantSettings {
     configuredCredentials: configuredCredentials,
     permissionMode: permissionMode ?? this.permissionMode,
     speech: speech,
+    callSettings: callSettings ?? this.callSettings,
     hasTranscriptionCredential: hasTranscriptionCredential,
     persona: persona,
     reasoningEfforts: reasoningEfforts,
@@ -868,6 +949,7 @@ abstract interface class AssistantSettingsStore {
   Future<void> savePermissionMode(AssistantPermissionMode mode);
   Future<void> saveRecentConversationSummaries(bool enabled);
   Future<void> saveSpeechSettings(AssistantSpeechSettings settings);
+  Future<void> saveCallSettings(AssistantCallSettings settings);
   Future<void> savePersona(AssistantPersona persona, {String source = 'user'});
   Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy);
   Future<void> savePlanningMessageMode(PlanningMessageMode mode);

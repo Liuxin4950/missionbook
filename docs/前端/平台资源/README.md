@@ -74,12 +74,15 @@
 | **悬浮与语音** | |
 | [AssistantOverlayService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayService.kt) / [AssistantOverlayQuickMenu.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayQuickMenu.kt) / [AssistantOverlayPanel.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayPanel.kt) | Android 跨应用悬浮球、圆形动作层、紧凑输入、Markdown 聊天与可折叠工具记录 |
 | [AssistantOverlayVoiceActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayVoiceActivity.kt) | 票据化录音面板与 beginVoice/voice/cancelVoice 调用 |
+| [AssistantOverlayCallPanel.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantOverlayCallPanel.kt) / [AssistantVoiceCallStartActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantVoiceCallStartActivity.kt) | Android 通话面板（阶段/消息/静音/免提/挂断，标题与角色名跟随人格）及可见启动与录音授权 |
+| [AssistantVoiceCallAudio.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantVoiceCallAudio.kt) / [AssistantVoiceCallService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantVoiceCallService.kt) | Android 音频采集与通话音频路由（MODE_IN_COMMUNICATION、AudioFocus、免提/听筒）、系统 TTS（中文校验、语速、通话流）与麦克风前台服务（通知栏静音/挂断/打开应用、划掉任务挂断） |
 | [AssistantBubbleHint.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantBubbleHint.kt) / [OverlayGeometry.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/OverlayGeometry.kt) | 悬浮球旁唯一短时提示窗口（语音进度优先于截图提示）、`OverlayVoiceStatus` 投影与提示几何计算 |
 | [AssistantScreenCaptureService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantScreenCaptureService.kt) | 屏幕捕获与悬浮几何 |
 | [assistant_workspace_bridge.dart](../../../missionbook-flutter/lib/data/assistant/assistant_workspace_bridge.dart) / [AssistantWorkspaceHost.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantWorkspaceHost.kt) | 悬浮宿主通道：快照/待处理摘要/语音阶段推送与查询、代次校验 |
 | [AssistantNativeTheme.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantNativeTheme.kt) | 原生自绘表面共用的设计令牌 |
 | [MainActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/MainActivity.kt) | 系统桥、外部入口、设备能力、通道注册 |
 | [assistant_speech.dart](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) | 语音控制器：录音会话、超时、watchdog、generation 隔离 |
+| [assistant_voice_call.dart](../../../missionbook-flutter/lib/application/assistant/assistant_voice_call.dart) / [android_voice_call_audio.dart](../../../missionbook-flutter/lib/data/assistant/android_voice_call_audio.dart) / [assistant_call_transcriber.dart](../../../missionbook-flutter/lib/data/assistant/assistant_call_transcriber.dart) | 通话状态与音频端口、Android 音频桥及复用现有配置的转写适配 |
 | [speech_model_store.dart](../../../missionbook-flutter/lib/data/speech/speech_model_store.dart) / [local_speech_io.dart](../../../missionbook-flutter/lib/data/speech/local_speech_io.dart) / [sherpa_speech_engine.dart](../../../missionbook-flutter/lib/data/speech/sherpa_speech_engine.dart) | 模型安装/下载、离线后端、常驻 worker isolate |
 | [windows_assistant_overlay.cpp](../../../missionbook-flutter/windows/runner/windows_assistant_overlay.cpp) / [windows_system_tray.cpp](../../../missionbook-flutter/windows/runner/windows_system_tray.cpp) / [windows_usage_monitor.cpp](../../../missionbook-flutter/windows/runner/windows_usage_monitor.cpp) | Windows 悬浮窗、系统托盘、使用监控 |
 
@@ -98,6 +101,16 @@
 悬浮动作
   └→ AssistantOverlayService ── beginVoice/voice/cancelVoice ──→ ConfiguredAssistantSpeech（离线/远程）
 
+Android 悬浮通话
+  └→ AssistantVoiceCallStartActivity ── callStart ──→ AssistantVoiceCall
+       ├→ 设置（AssistantCallSettings）：停顿判停 / 插话打断 / 口语提示 / 默认免提 / 语速 / 附词停令词表
+       ├→ 前台服务/原生采集（VOICE_COMMUNICATION + AEC/NS、MODE_IN_COMMUNICATION、AudioFocus、免提/听筒路由）── PCM、能量判停 ──→ 既有语音转写 ──→ AssistantController.sendVoiceMessage
+       ├→ 助手正文分句 ──→ Android 系统 TTS（中文校验、语速、通话音频流）；插话停止播报，附词/停令不发送，接管附打断说明；规划任务继续
+       ├→ AssistantWorkspaceBridge ── phase / assistantRunning / assistantName / muted / speaker / messages ──→ AssistantOverlayCallPanel
+       └→ 通知栏静音/挂断/打开应用 + onTaskRemoved ── callMuted/callEnded ──→ Bridge ──→ AssistantVoiceCall / AssistantOverlayCallPanel
+
+悬浮快捷菜单保留「通话」入口；单次语音输入仍在文字聊天输入区。通话窗把麦克风阶段、助手处理状态、错误提示和带稳定编号的用户/助手消息分别呈现；消息按角色左右对齐、独立滚动，最近 40 条用于悬浮窗展示；通话结束（非面板挂断）自动收起面板。收起消息区不结束通话，关闭小窗也不挂断；挂断才释放麦克风与 TTS。底部静音、免提/听筒、挂断按钮图形保持紧凑，点击热区仍为至少 48dp。
+
 语音状态同步
   └→ AssistantVoicePhase 统一阶段 ── AssistantWorkspaceBridge 去重推送 voiceState(phase/seconds/managed/error) ──→ Android 悬浮球旁提示 / Windows 悬浮窗提示与面板；原生就绪经 getVoiceState 补查
 
@@ -106,6 +119,8 @@
 ```
 
 [AssistantVoiceAccess](../../../missionbook-flutter/lib/application/assistant/assistant_speech.dart) 在一个工作区内协调聊天、开发模式、语音试用和 Android 悬浮录音。Android 票据在预检前申请独占权，持有至转写完成、失败、取消或工作区释放。只有当前持有者可以归还，旧票据的回调不能解除新一轮占用。
+
+Android 通话期间同样通过 `AssistantVoiceAccess` 独占麦克风，挂断或异常时释放；通话代次用于隔离迟到回调。前台服务与通知支持通话在切换应用及锁屏期间继续，启动仍受 Android 录音权限与前台服务限制；通知提供静音/挂断/打开应用，划掉任务即挂断，静音状态与面板双向同步。采集期间切换通话音频模式并申请 AudioFocus，免提/听筒按设置与耳机优先路由，结束时恢复；不同设备的录音、回声和后台行为需真机验证。系统 TTS 使用通话音频流并校验中文可用性，语速来自通话设置，是否离线取决于引擎与音色；无清晰语音时只提示再说一次，不误导为设置错误。
 
 [AssistantOverlayVoice](../../../missionbook-flutter/lib/data/assistant/assistant_overlay_voice.dart) 结合应用前后台状态和原生 `voiceFeedback` 决定是否保留应用内录音。Android 上报悬浮球挂载和移除，Windows 上报窗口显示和隐藏。工作区默认无可见入口，后台失去入口即取消，前台关闭入口保留应用内录音。Linux/Web 切后台直接取消。语音试用和 Android 原生录音页按各自页面生命周期结束录音。
 

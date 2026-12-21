@@ -309,10 +309,26 @@ class _AppServices {
     );
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       _todayWidget = TodayWidgetBridge(_missionService);
+      final callAudio = AndroidVoiceCallAudio();
+      final call = AssistantVoiceCall(
+        audio: callAudio,
+        transcriber: ConfiguredAssistantCallTranscriber(speech),
+        access: _assistantVoice.access,
+        readSettings: () => _assistant.callSettings,
+        submit: (text) => _assistant.sendVoiceMessage(
+          text,
+          entryPoint: AssistantToolEntryPoint.overlay,
+        ),
+      );
+      _callAudio = callAudio;
+      _voiceCall = call;
       _overlay = AssistantWorkspaceBridge(
         _assistant,
         speech: speech,
         appVoice: _assistantVoice,
+        voiceCall: call,
+        callEnded: callAudio.callEnded,
+        callMuted: callAudio.muteRequested,
         supervision: _supervision,
         onDeliveryChanged: () => _requestDelivery.refresh(),
         onNotificationAction: (payload, text) =>
@@ -520,6 +536,8 @@ class _AppServices {
   late final DevelopmentModeController _development;
   late final AnalysisService _analysis;
   late final AssistantVoiceController _assistantVoice;
+  AssistantVoiceCall? _voiceCall;
+  AndroidVoiceCallAudio? _callAudio;
   late final AttachmentCoordinator _attachments;
   late final AttachmentStore _attachmentStore;
   AssistantWorkspaceBridge? _overlay;
@@ -557,6 +575,8 @@ class _AppServices {
         (name: 'snapshot sync', close: () async => _snapshotSync?.close()),
         (name: 'cloud account', close: () async => _cloudAccount?.dispose()),
         (name: 'today widget', close: () async => _todayWidget?.close()),
+        (name: 'voice call', close: () async => _voiceCall?.hangUp()),
+        (name: 'call audio', close: () async => _callAudio?.dispose()),
         (name: 'voice', close: _assistantVoice.close),
         // 待处理请求读取聊天/开发控制器，须在它们释放前停用。
         (
@@ -589,6 +609,7 @@ class _AppServices {
         (name: 'assistant listeners', close: _assistant.dispose),
         (name: 'proactive notifications', close: () => _proactiveOpen.close()),
         (name: 'voice listeners', close: _assistantVoice.dispose),
+        (name: 'call listeners', close: () => _voiceCall?.dispose()),
         (name: 'database', close: _database.close),
       ],
       onError: (name, error, stack) {

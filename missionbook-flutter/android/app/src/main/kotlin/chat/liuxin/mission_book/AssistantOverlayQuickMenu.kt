@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
 /** 圆形动作层的动作身份；主层与“更多”层的顺序由各自常量唯一给出，几何与渲染共用。 */
 internal enum class QuickMenuAction(val label: String) {
     Text("文字"),
-    Voice("语音"),
+    Call("通话"),
     Capture("截图"),
     More("更多"),
     Conversation("会话"),
@@ -41,7 +41,7 @@ internal class AssistantOverlayQuickMenu(
     private val placement: Placement,
     private val duration: Long,
     private val onText: () -> Unit,
-    private val onVoice: () -> Unit,
+    private val onCall: () -> Unit,
     private val onCapture: () -> Unit,
     private val onOpen: () -> Unit,
     private val onUsage: () -> Unit,
@@ -142,7 +142,7 @@ internal class AssistantOverlayQuickMenu(
 
     private fun iconFor(action: QuickMenuAction): Int = when (action) {
         QuickMenuAction.Text -> R.drawable.assistant_chat
-        QuickMenuAction.Voice -> R.drawable.assistant_mic
+        QuickMenuAction.Call -> R.drawable.assistant_call
         QuickMenuAction.Capture -> R.drawable.assistant_capture
         QuickMenuAction.More -> R.drawable.assistant_more
         QuickMenuAction.Conversation -> R.drawable.assistant_chat
@@ -154,7 +154,7 @@ internal class AssistantOverlayQuickMenu(
 
     private fun handlerFor(action: QuickMenuAction): () -> Unit = when (action) {
         QuickMenuAction.Text -> onText
-        QuickMenuAction.Voice -> onVoice
+        QuickMenuAction.Call -> onCall
         QuickMenuAction.Capture -> onCapture
         QuickMenuAction.More -> ({ showMoreActions() })
         QuickMenuAction.Conversation -> onOpen
@@ -256,10 +256,10 @@ internal class AssistantOverlayQuickMenu(
     )
 
     companion object {
-        /** 主层动作顺序：文字、语音、截图、更多。 */
+        /** 主层动作顺序：文字、通话、截图、更多。 */
         internal val primaryActions = listOf(
             QuickMenuAction.Text,
-            QuickMenuAction.Voice,
+            QuickMenuAction.Call,
             QuickMenuAction.Capture,
             QuickMenuAction.More,
         )
