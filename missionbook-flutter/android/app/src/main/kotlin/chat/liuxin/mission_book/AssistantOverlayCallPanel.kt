@@ -17,6 +17,7 @@ internal class AssistantOverlayCallPanel(
     context: Context,
     private val onMute: (Boolean) -> Unit,
     private val onSpeaker: (Boolean) -> Unit,
+    private val onStopReply: () -> Unit,
     private val onHangUp: () -> Unit,
     private val onResize: () -> Unit,
     private val onDismiss: () -> Unit,
@@ -100,6 +101,8 @@ internal class AssistantOverlayCallPanel(
     }
     private val hangUp = control("挂断", R.drawable.assistant_call_end,
         AssistantNativeTheme.error, AssistantNativeTheme.errorSoft, onHangUp)
+    private val stopReply = control("停止朗读", R.drawable.assistant_speaker,
+        palette.primary, palette.primarySoft, onStopReply).apply { visibility = GONE }
 
     init {
         orientation = VERTICAL
@@ -158,6 +161,7 @@ internal class AssistantOverlayCallPanel(
             topMargin = dp(AssistantNativeTheme.spaceXs)
         })
 
+        addView(stopReply, LayoutParams(LayoutParams.MATCH_PARENT, dp(AssistantNativeTheme.minTouchDp)))
         addView(LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -181,6 +185,7 @@ internal class AssistantOverlayCallPanel(
         val phase = (state["phase"] as? String)?.lowercase() ?: "idle"
         val error = (state["error"] as? String)?.takeIf(String::isNotBlank)
         val assistantRunning = state["assistantRunning"] == true
+        val canBargeIn = state["canBargeIn"] == true
         muted = state["muted"] == true
         speaker = state["speaker"] != false
         assistantName = (state["assistantName"] as? String)?.trim()?.takeIf(String::isNotEmpty) ?: "书祺"
@@ -201,6 +206,7 @@ internal class AssistantOverlayCallPanel(
         phaseLabel.text = phaseText
         statusDetail.text = when {
             assistantRunning && muted -> "规划任务仍在处理"
+            phase == "speaking" && !canBargeIn -> "回声消除未确认 · 可停止朗读后说话"
             assistantRunning && phase == "speaking" -> "回答生成中 · 你可以随时插话"
             assistantRunning -> "助手处理中 · 你仍可继续说话"
             muted -> "取消静音后继续对话"
@@ -220,6 +226,7 @@ internal class AssistantOverlayCallPanel(
             shape = GradientDrawable.OVAL
             setColor(dotColor)
         }
+        stopReply.visibility = if (phase == "speaking") VISIBLE else GONE
         errorBanner.text = error.orEmpty()
         errorBanner.visibility = if (error == null) GONE else VISIBLE
         if (error != null && error != lastExpandedError) {

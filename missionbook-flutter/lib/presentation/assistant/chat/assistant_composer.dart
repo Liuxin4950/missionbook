@@ -142,10 +142,6 @@ extension _AssistantComposer on _AssistantPageState {
                   },
                 ),
               ),
-            if (_recordingVoice && _voice != null) ...[
-              const SizedBox(height: AppMetrics.spaceSm),
-              AssistantVoiceStatus(voice: _voice!),
-            ],
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -158,52 +154,56 @@ extension _AssistantComposer on _AssistantPageState {
                     child: _GoalTag(onRemove: _cancelGoalMode),
                   ),
                 Expanded(
-                  child: TextField(
-                    key: const Key('assistant-input'),
-                    controller: _input,
-                    autofocus:
-                        widget.showBack &&
-                        AppLayout.windowClassOf(context) == WindowClass.compact,
-                    focusNode: _inputFocus,
-                    readOnly:
-                        (_voice?.listening ?? false) || (_voice?.busy ?? false),
-                    onChanged: (text) {
-                      _voiceInputError = null;
-                      if (_dismissedSlashText != null &&
-                          _dismissedSlashText != text) {
-                        _dismissedSlashText = null;
-                      }
-                      controller.saveDraft(_draftSession, text);
-                    },
-                    minLines: 1,
-                    maxLines: chatComposerMaxLines(context),
-                    textInputAction: desktopKeyboard
-                        ? TextInputAction.newline
-                        : TextInputAction.send,
-                    // 输入法「发送」动作默认会让输入框失焦，接管完成回调只清理组合态，
-                    // 发送后保持焦点，用户可以直接继续输入下一条。
-                    onEditingComplete: _input.clearComposing,
-                    onSubmitted: !desktopKeyboard && slashOpen
-                        ? (_) => _activateGoalMode(fromSlash: true)
-                        : !desktopKeyboard && canSubmit
-                        ? (_) => _send()
-                        : null,
-                    decoration: InputDecoration(
-                      hintText: goalMode
-                          ? '描述要持续推进的目标…'
-                          : canStop
-                          ? controller.planningMessageMode ==
-                                    PlanningMessageMode.queue
-                                ? '继续发消息，发送后自动排队…'
-                                : '继续发消息，引导当前轮…'
-                          : '发消息给${controller.persona.name}…',
-                      filled: false,
-                      contentPadding: chatComposerInputPadding(context),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                    ),
-                  ),
+                  child: _recordingVoice && _voice != null
+                      ? AssistantVoiceStatus(voice: _voice!, draft: _input.text)
+                      : TextField(
+                          key: const Key('assistant-input'),
+                          controller: _input,
+                          autofocus:
+                              widget.showBack &&
+                              AppLayout.windowClassOf(context) ==
+                                  WindowClass.compact,
+                          focusNode: _inputFocus,
+                          readOnly:
+                              (_voice?.listening ?? false) ||
+                              (_voice?.busy ?? false),
+                          onChanged: (text) {
+                            _voiceInputError = null;
+                            if (_dismissedSlashText != null &&
+                                _dismissedSlashText != text) {
+                              _dismissedSlashText = null;
+                            }
+                            controller.saveDraft(_draftSession, text);
+                          },
+                          minLines: 1,
+                          maxLines: chatComposerMaxLines(context),
+                          textInputAction: desktopKeyboard
+                              ? TextInputAction.newline
+                              : TextInputAction.send,
+                          // 输入法「发送」动作默认会让输入框失焦，接管完成回调只清理组合态，
+                          // 发送后保持焦点，用户可以直接继续输入下一条。
+                          onEditingComplete: _input.clearComposing,
+                          onSubmitted: !desktopKeyboard && slashOpen
+                              ? (_) => _activateGoalMode(fromSlash: true)
+                              : !desktopKeyboard && canSubmit
+                              ? (_) => _send()
+                              : null,
+                          decoration: InputDecoration(
+                            hintText: goalMode
+                                ? '描述要持续推进的目标…'
+                                : canStop
+                                ? controller.planningMessageMode ==
+                                          PlanningMessageMode.queue
+                                      ? '继续发消息，发送后自动排队…'
+                                      : '继续发消息，引导当前轮…'
+                                : '发消息给${controller.persona.name}…',
+                            filled: false,
+                            contentPadding: chatComposerInputPadding(context),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                          ),
+                        ),
                 ),
               ],
             ),
@@ -212,6 +212,13 @@ extension _AssistantComposer on _AssistantPageState {
                 error: _voiceInputError!,
                 onOpenSettings: _openSpeechSettings,
                 settingsKey: const Key('assistant-voice-open-settings'),
+              ),
+            if (_readAloud?.error case final error?)
+              Text(
+                error,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
               ),
             if (_recordingVoice)
               AssistantVoiceActions(
@@ -251,7 +258,8 @@ extension _AssistantComposer on _AssistantPageState {
     return LayoutBuilder(
       builder: (context, constraints) {
         // 窄屏优先保证附件、权限、语音与发送同排可点，用量入口提前收进菜单。
-        final slots = _voice == null ? 5 : 6;
+        final slots =
+            5 + (_voice == null ? 0 : 1) + (_readAloud == null ? 0 : 1);
         final usageInMenu =
             constraints.maxWidth < slots * AppMetrics.touchTargetMin;
         return ChatComposerTools(
@@ -263,6 +271,20 @@ extension _AssistantComposer on _AssistantPageState {
               showLabel: constraints.maxWidth >= 460,
             ),
             if (_voice != null) _voiceButton(controller),
+            if (_readAloud != null)
+              IconButton(
+                key: const Key('assistant-read-aloud'),
+                tooltip: _readAloud!.enabled ? '关闭语音朗读' : '开启语音朗读',
+                style: _toolStyle,
+                onPressed: () =>
+                    unawaited(_readAloud!.setEnabled(!_readAloud!.enabled)),
+                icon: Icon(
+                  _readAloud!.enabled
+                      ? Icons.volume_up_rounded
+                      : Icons.volume_off_rounded,
+                  size: AppMetrics.iconMd,
+                ),
+              ),
           ],
 
           trailing: [if (!usageInMenu) _contextIndicator(controller)],

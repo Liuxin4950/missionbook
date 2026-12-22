@@ -19,6 +19,8 @@ import 'package:mission_book/application/assistant/assistant_controller.dart';
 import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
+import 'package:mission_book/application/assistant/assistant_chat_read_aloud.dart';
+import 'package:mission_book/application/assistant/assistant_voice_call.dart';
 import 'package:mission_book/application/assistant/pending_request_service.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
@@ -136,6 +138,25 @@ class TestSpeech implements AssistantSpeech {
   Future<void> cancel() async {
     cancels++;
   }
+}
+
+class _TestSpeechOutput implements AssistantCallAudio {
+  @override
+  Stream<Uint8List> get audioFrames => const Stream.empty();
+  @override
+  Future<void> setMuted(bool muted) async {}
+  @override
+  Future<void> setSpeaker(bool on) async {}
+  @override
+  Future<void> setSpeechRate(double rate) async {}
+  @override
+  Future<void> speak(String text) async {}
+  @override
+  Future<void> startCapture() async {}
+  @override
+  Future<void> stopCapture() async {}
+  @override
+  Future<void> stopSpeaking() async {}
 }
 
 /// 用可控完成信号停在流式阶段，复用页面与内存数据库验证真实约束链。
@@ -323,6 +344,7 @@ void main() {
     DevelopmentModeController? development,
     PendingRequestService? pendingRequests,
     DeviceCapabilityService? deviceCapabilities,
+    bool readAloud = false,
   }) async {
     currentTextScale = textScale;
     final dev = development ?? DevelopmentModeController(supported: false);
@@ -342,6 +364,9 @@ void main() {
       modelCatalog: modelCatalog,
     );
     if (initializeAssistant) await assistant.initialize();
+    final reader = readAloud
+        ? AssistantChatReadAloud(assistant, _TestSpeechOutput())
+        : null;
     await tester.pumpWidget(
       MaterialApp(
         theme: _captureDir.isEmpty
@@ -406,6 +431,7 @@ void main() {
               controller: assistant,
               development: dev,
               voice: voice,
+              readAloud: reader,
               missions: missions,
               goals: goals,
               backup: TestBackup(),
@@ -879,6 +905,20 @@ void main() {
     await capture(tester, 'voice-review');
   });
 
+  assistantTest('聊天输入区可切换朗读', (tester) async {
+    await mount(tester, ScriptedModel([]), chatPage: true, readAloud: true);
+    expect(find.byTooltip('开启语音朗读'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('assistant-read-aloud')));
+    await tester.pump();
+    expect(find.byTooltip('关闭语音朗读'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('assistant-read-aloud')));
+    await tester.pump();
+    expect(find.byTooltip('开启语音朗读'), findsOneWidget);
+    final reader = AssistantScope.of(tester.element(find.byKey(const Key('assistant-read-aloud')))).readAloud!;
+    await tester.runAsync(reader.close);
+    reader.dispose();
+  });
+
   assistantTest('取消聊天录音恢复原稿与光标，并隔离迟到识别', (tester) async {
     await mount(tester, ScriptedModel([]), chatPage: true);
     final input = tester
@@ -895,6 +935,11 @@ void main() {
     await tester.pump();
     speech.emit!('临时识别');
     await tester.pump();
+    expect(find.text('保留临时识别这段文字'), findsOneWidget);
+    expect(
+      find.text(assistantVoicePhaseTitle(AssistantVoicePhase.listening)),
+      findsOneWidget,
+    );
     await capture(tester, 'voice-recording');
     expect(input.text, '保留临时识别这段文字');
     await tester.tap(find.byTooltip('取消本次语音').first);

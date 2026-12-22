@@ -17,6 +17,11 @@ class FakeAudio implements AssistantCallAudio {
   bool speaker = true;
   double speechRate = 1.0;
   Completer<void>? startGate;
+  Completer<void>? stopGate;
+  Completer<void>? muteGate;
+  Completer<void>? speakerGate;
+  final muteRequests = <bool>[];
+  final speakerRequests = <bool>[];
   @override
   Stream<Uint8List> get audioFrames => controller.stream;
   @override
@@ -31,11 +36,15 @@ class FakeAudio implements AssistantCallAudio {
 
   @override
   Future<void> setMuted(bool muted) async {
+    muteRequests.add(muted);
+    await muteGate?.future;
     this.muted = muted;
   }
 
   @override
   Future<void> setSpeaker(bool on) async {
+    speakerRequests.add(on);
+    await speakerGate?.future;
     speaker = on;
   }
 
@@ -54,6 +63,7 @@ class FakeAudio implements AssistantCallAudio {
   @override
   Future<void> stopSpeaking() async {
     stopCount++;
+    await stopGate?.future;
     if (failStopSpeaking) throw StateError('engine failure');
     final current = playback;
     if (current != null && !current.isCompleted) current.complete();
@@ -83,6 +93,169 @@ class FakeTranscriber implements AssistantCallTranscriber {
 }
 
 void main() {
+  test('快速切换出声方式按请求顺序同步原生状态', () async {
+    final audio = FakeAudio();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: FakeTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    await call.start();
+    audio.speakerRequests.clear();
+    audio.speakerGate = Completer<void>();
+    final earpiece = call.setSpeaker(false);
+    await Future<void>.delayed(Duration.zero);
+    final speaker = call.setSpeaker(true);
+    expect(audio.speakerRequests, [false]);
+    audio.speakerGate!.complete();
+    await Future.wait([earpiece, speaker]);
+    expect(audio.speakerRequests, [false, true]);
+    expect(call.speaker, isTrue);
+    expect(audio.speaker, isTrue);
+    await call.hangUp();
+    call.dispose();
+    await audio.controller.close();
+  });
+
+  test('快速切换静音按请求顺序同步原生状态', () async {
+    final audio = FakeAudio()..muteGate = Completer<void>();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: FakeTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    await call.start();
+    final mute = call.setMuted(true);
+    await Future<void>.delayed(Duration.zero);
+    final unmute = call.setMuted(false);
+    expect(audio.muteRequests, [true]);
+    audio.muteGate!.complete();
+    await Future.wait([mute, unmute]);
+    expect(audio.muteRequests, [true, false]);
+    expect(call.muted, isFalse);
+    expect(audio.muted, isFalse);
+    await call.hangUp();
+    call.dispose();
+    await audio.controller.close();
+  });
+
+  test('手动停止朗读期间不识别回声，完成后才恢复聆听', () async {
+    final audio = FakeAudio()..stopGate = Completer<void>();
+    final recognizer = FakeTranscriber();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: recognizer,
+      access: AssistantVoiceAccess(),
+      bargeInAvailable: false,
+      submit: (_) async {},
+    );
+    await call.start();
+    call.updateReply('reply', '回答。');
+    await Future<void>.delayed(Duration.zero);
+    final stopping = call.stopReply();
+    for (var i = 0; i < 15; i++) {
+      audio.frame(3000);
+    }
+    expect(call.phase, AssistantCallPhase.speaking);
+    expect(recognizer.calls, 0);
+    audio.stopGate!.complete();
+    await stopping;
+    expect(call.phase, AssistantCallPhase.listening);
+    await call.hangUp();
+    call.dispose();
+    await audio.controller.close();
+  });
+
+  test('手动停止朗读失败会结束通话，不把播放声当成用户语音', () async {
+    final audio = FakeAudio();
+    final recognizer = FakeTranscriber();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: recognizer,
+      access: AssistantVoiceAccess(),
+      bargeInAvailable: false,
+      submit: (_) async {},
+    );
+    await call.start();
+    call.updateReply('reply', '回答。');
+    await Future<void>.delayed(Duration.zero);
+    audio.failStopSpeaking = true;
+    await expectLater(call.stopReply(), throwsStateError);
+    while (call.phase != AssistantCallPhase.error) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(call.active, isFalse);
+    expect(call.phase, AssistantCallPhase.error);
+    expect(call.speechOutputReleased, isFalse);
+    expect(recognizer.calls, 0);
+    call.dispose();
+    await audio.controller.close();
+  });
+
+  test('挂断等待正在停止的朗读，避免迟到的停止影响下一通话', () async {
+    final audio = FakeAudio()..stopGate = Completer<void>();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: FakeTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    await call.start();
+    call.updateReply('reply', '回答。');
+    await Future<void>.delayed(Duration.zero);
+    final stopping = call.stopReply();
+    var ended = false;
+    final hangup = call.hangUp().then((_) => ended = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(ended, isFalse);
+    audio.stopGate!.complete();
+    await stopping;
+    await hangup;
+    expect(call.phase, AssistantCallPhase.idle);
+    expect(call.speechOutputReleased, isTrue);
+    call.dispose();
+    await audio.controller.close();
+  });
+
+  test(
+    'unverified echo suppression blocks barge-in and manual stop keeps the call active',
+    () async {
+      final audio = FakeAudio();
+      final recognizer = FakeTranscriber();
+      final submitted = <String>[];
+      final call = AssistantVoiceCall(
+        audio: audio,
+        transcriber: recognizer,
+        access: AssistantVoiceAccess(),
+        bargeInAvailable: false,
+        submit: (text) async => submitted.add(text),
+      );
+      await call.start();
+      call.updateReply('reply', '第一句话。');
+      await Future<void>.delayed(Duration.zero);
+      expect(call.phase, AssistantCallPhase.speaking);
+      expect(call.canBargeIn, isFalse);
+      for (var i = 0; i < 12; i++) {
+        audio.frame(3000);
+      }
+      expect(audio.stopCount, 0);
+      expect(recognizer.calls, 0);
+      await call.stopReply();
+      expect(call.active, isTrue);
+      expect(call.phase, AssistantCallPhase.listening);
+      expect(audio.stopCount, 1);
+      call.updateReply('reply', '第一句话。第二句话。', complete: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(audio.spoken, ['第一句话。']);
+      expect(submitted, isEmpty);
+      await call.hangUp();
+      call.dispose();
+      await audio.controller.close();
+    },
+  );
+
   test('recognizer displays only an approved actionable error', () async {
     final audio = FakeAudio();
     final recognizer = FakeTranscriber();

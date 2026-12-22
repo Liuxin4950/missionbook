@@ -872,6 +872,9 @@ class AssistantOverlayService : Service() {
                 AssistantWorkspaceHost.call("callSetSpeaker", mapOf("speaker" to speaker),
                     failure = { showCallError(it) })
             },
+            onStopReply = {
+                AssistantWorkspaceHost.call("callStopReply", failure = { showCallError(it) })
+            },
             onHangUp = {
                 AssistantWorkspaceHost.call("callHangup", failure = { showCallError(it) }) {
                     removeMenu()

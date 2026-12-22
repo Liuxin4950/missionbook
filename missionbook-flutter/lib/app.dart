@@ -70,6 +70,7 @@ import 'data/local/app_database.dart';
 import 'data/repositories/drift_mission_repository.dart';
 import 'presentation/shell/app_shell.dart';
 import 'application/assistant/assistant_controller.dart';
+import 'application/assistant/assistant_chat_read_aloud.dart';
 import 'application/assistant/assistant_pending_adapters.dart';
 import 'application/assistant/development_mode_controller.dart';
 import 'application/assistant/development_pending_adapters.dart';
@@ -1311,6 +1312,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                       controller: _assistant,
                       development: _development,
                       voice: _assistantVoice,
+                      readAloud: widget.services._readAloud,
                       missions: _missionService,
                       goals: _goalService,
                       backup: _backupService,

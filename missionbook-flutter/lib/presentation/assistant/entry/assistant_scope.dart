@@ -14,6 +14,7 @@ import '../../../application/assistant/pending_request_service.dart';
 import '../../../application/notifications/pending_request_notifications.dart';
 import '../../../application/usage/app_usage_service.dart';
 import '../../../application/assistant/assistant_speech.dart';
+import '../../../application/assistant/assistant_chat_read_aloud.dart';
 import '../../../application/settings/device_capability_service.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
@@ -31,6 +32,7 @@ class AssistantScope extends InheritedWidget {
     required this.controller,
     required this.development,
     required this.voice,
+    this.readAloud,
     required this.missions,
     required this.goals,
     this.backup,
@@ -49,6 +51,7 @@ class AssistantScope extends InheritedWidget {
 
   final DevelopmentModeController development;
   final AssistantVoiceController voice;
+  final AssistantChatReadAloud? readAloud;
   final MissionService missions;
   final GoalService goals;
   final BackupExporter? backup;
@@ -81,6 +84,7 @@ class AssistantScope extends InheritedWidget {
       controller != oldWidget.controller ||
       development != oldWidget.development ||
       voice != oldWidget.voice ||
+      readAloud != oldWidget.readAloud ||
       backup != oldWidget.backup ||
       device != oldWidget.device ||
       deviceCapabilities != oldWidget.deviceCapabilities ||

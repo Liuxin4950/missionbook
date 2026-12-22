@@ -142,7 +142,7 @@ class _CallSettingsFormState extends State<_CallSettingsForm> {
                   key: const Key('call-barge-in'),
                   icon: Icons.record_voice_over_outlined,
                   title: '插话打断',
-                  help: '播报回答时开口说话会停止朗读并接管下一轮；关闭后播报期间说的话会被忽略。',
+                  help: '播报期间开口可停止朗读并接管下一轮。回声消除效果未确认的设备会暂时关闭插话，可手动停止朗读。',
                   trailing: Switch(
                     value: _draft.bargeIn,
                     onChanged: enabled

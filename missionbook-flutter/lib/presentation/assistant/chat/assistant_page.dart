@@ -24,6 +24,7 @@ import '../../attachments/photo_capture_panel.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/desktop_drop_overlay.dart';
 import '../../../application/assistant/assistant_speech.dart';
+import '../../../application/assistant/assistant_chat_read_aloud.dart';
 import '../../../domain/entities/proactive_inbox.dart';
 import '../../../domain/rules/interaction_rules.dart';
 
@@ -126,6 +127,10 @@ class _AssistantPageState extends State<AssistantPage> {
   final _developmentAttachments = <DevelopmentPendingAttachment>[];
   bool _picking = false;
   AssistantVoiceController? _voice;
+  AssistantChatReadAloud? _readAloud;
+  void _readAloudChanged() {
+    if (mounted) setState(() {});
+  }
   bool _recordingVoice = false;
   String _voicePrefix = '';
   String _voiceSuffix = '';
@@ -276,6 +281,12 @@ class _AssistantPageState extends State<AssistantPage> {
       _conversationVisibilityCallback?.call(true);
     }
     final voice = scope?.voice;
+    final readAloud = scope?.readAloud;
+    if (_readAloud != readAloud) {
+      _readAloud?.removeListener(_readAloudChanged);
+      _readAloud = readAloud;
+      _readAloud?.addListener(_readAloudChanged);
+    }
     if (_voice != voice) {
       _voice?.removeListener(_voiceChanged);
       _voice = voice;
@@ -367,6 +378,7 @@ class _AssistantPageState extends State<AssistantPage> {
       _saveActiveVoiceDraft(_voiceDraftBefore!.text);
     }
     _voice?.removeListener(_voiceChanged);
+    _readAloud?.removeListener(_readAloudChanged);
     if (_recordingVoice) {
       unawaited(_voice?.cancel());
     }

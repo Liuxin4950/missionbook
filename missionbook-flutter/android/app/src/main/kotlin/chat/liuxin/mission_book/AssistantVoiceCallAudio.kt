@@ -43,6 +43,9 @@ internal object AssistantVoiceCallAudio {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsGeneration = 0
+    private var ttsInstanceGeneration = 0
+    private data class PendingSpeech(val text: String, val id: String, val generation: Int, val result: MethodChannel.Result)
+    private val pendingSpeech = mutableListOf<PendingSpeech>()
 
     fun attach(context: Context, messenger: BinaryMessenger) {
         detach()
@@ -74,7 +77,7 @@ internal object AssistantVoiceCallAudio {
                             result.error("capture_failed", message, null)
                         }, onStopRequested = {
                             stopCapture()
-                            ttsGeneration++; tts?.stop()
+                            stopSpeech()
                             emit(mapOf("type" to "callEnded"))
                         }, onToggleMute = {
                             val next = !muted
@@ -107,8 +110,11 @@ internal object AssistantVoiceCallAudio {
                         if (text.isBlank() || id.isBlank()) result.error("invalid_argument", "文字和语音段标识不能为空", null)
                         else speak(app, text, id, result)
                     }
-                    "stopSpeaking" -> { ttsGeneration++; tts?.stop(); result.success(null) }
-                    "dispose" -> { stopCapture(); ttsGeneration++; tts?.stop(); result.success(null) }
+                    "stopSpeaking" -> {
+                        if (stopSpeech()) result.success(null)
+                        else result.error("tts_stop_failed", "无法停止系统语音播放", null)
+                    }
+                    "dispose" -> { stopCapture(); stopSpeech(); result.success(null) }
                     else -> result.notImplemented()
                 }
             }
@@ -230,31 +236,23 @@ internal object AssistantVoiceCallAudio {
     }
 
     private fun speak(context: Context, text: String, id: String, result: MethodChannel.Result) {
-        val generation = ttsGeneration
-        fun enqueue() {
-            if (generation != ttsGeneration) { result.error("cancelled", "朗读已取消", null); return }
-            val engine = tts
-            val params = Bundle().apply {
-                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_VOICE_CALL)
-            }
-            if (!ttsReady || engine == null || engine.speak(text, TextToSpeech.QUEUE_ADD, params, id) == TextToSpeech.ERROR) {
-                result.error("tts_failed", "系统语音引擎不可用", null)
-            } else result.success(null)
-        }
-        if (ttsReady) { enqueue(); return }
-        if (tts != null) { result.error("tts_initializing", "系统语音引擎正在启动", null); return }
+        pendingSpeech.add(PendingSpeech(text, id, ttsGeneration, result))
+        if (ttsReady) { flushPendingSpeech(); return }
+        if (tts != null) return
+        val instance = ++ttsInstanceGeneration
         tts = TextToSpeech(context) { status ->
             main.post {
+                if (instance != ttsInstanceGeneration) return@post
                 if (methods == null || tts == null) {
-                    result.error("cancelled", "语音服务已关闭", null)
+                    failPendingSpeech("cancelled", "语音服务已关闭")
                 } else if (status != TextToSpeech.SUCCESS) {
                     tts?.shutdown(); tts = null
-                    result.error("tts_failed", "无法初始化系统语音引擎", null)
+                    failPendingSpeech("tts_failed", "无法初始化系统语音引擎")
                 } else {
                     val language = tts?.setLanguage(Locale.CHINESE) ?: TextToSpeech.LANG_NOT_SUPPORTED
                     if (language < TextToSpeech.LANG_AVAILABLE) {
                         tts?.shutdown(); tts = null
-                        result.error("tts_failed", "系统语音引擎不支持中文朗读", null)
+                        failPendingSpeech("tts_failed", "系统语音引擎不支持中文朗读")
                     } else {
                         tts?.setSpeechRate(speechRate)
                         ttsReady = true
@@ -264,11 +262,44 @@ internal object AssistantVoiceCallAudio {
                             @Deprecated("Deprecated in Android")
                             override fun onError(utteranceId: String) = postTts("ttsError", utteranceId)
                         })
-                        enqueue()
+                        flushPendingSpeech()
                     }
                 }
             }
         }
+    }
+
+    private fun flushPendingSpeech() {
+        val pending = pendingSpeech.toList()
+        pendingSpeech.clear()
+        for (request in pending) {
+            if (request.generation != ttsGeneration) {
+                request.result.error("cancelled", "朗读已取消", null)
+                continue
+            }
+            val params = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM,
+                    if (recorder != null) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC)
+            }
+            val accepted = runCatching {
+                ttsReady && tts?.speak(request.text, TextToSpeech.QUEUE_ADD, params, request.id) == TextToSpeech.SUCCESS
+            }.getOrDefault(false)
+            if (accepted) request.result.success(null)
+            else request.result.error("tts_failed", "系统语音引擎不可用", null)
+        }
+    }
+
+    private fun failPendingSpeech(code: String, message: String) {
+        val pending = pendingSpeech.toList()
+        pendingSpeech.clear()
+        pending.forEach { it.result.error(code, message, null) }
+    }
+
+    private fun stopSpeech(): Boolean {
+        ttsGeneration++
+        failPendingSpeech("cancelled", "朗读已取消")
+        if (!ttsReady) return true
+        return runCatching { tts?.stop() == TextToSpeech.SUCCESS }.getOrDefault(false)
     }
 
     private fun postTts(type: String, id: String) { main.post { emit(mapOf("type" to type, "utteranceId" to id)) } }
@@ -276,7 +307,8 @@ internal object AssistantVoiceCallAudio {
 
     fun detach() {
         stopCapture()
-        ttsGeneration++
+        stopSpeech()
+        ttsInstanceGeneration++
         tts?.stop(); tts?.shutdown(); tts = null; ttsReady = false
         methods?.setMethodCallHandler(null); methods = null
         events?.setStreamHandler(null); events = null; sink = null

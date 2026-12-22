@@ -105,9 +105,12 @@ Android 悬浮通话
   └→ AssistantVoiceCallStartActivity ── callStart ──→ AssistantVoiceCall
        ├→ 设置（AssistantCallSettings）：停顿判停 / 插话打断 / 口语提示 / 默认免提 / 语速 / 附词停令词表
        ├→ 前台服务/原生采集（VOICE_COMMUNICATION + AEC/NS、MODE_IN_COMMUNICATION、AudioFocus、免提/听筒路由）── PCM、能量判停 ──→ 既有语音转写 ──→ AssistantController.sendVoiceMessage
-       ├→ 助手正文分句 ──→ Android 系统 TTS（中文校验、语速、通话音频流）；插话停止播报，附词/停令不发送，接管附打断说明；规划任务继续
+       ├→ 助手正文分句 ──→ Android 系统 TTS（中文校验、语速、通话音频流）；回声消除效果未验证时暂停语音插话，用户可停止朗读，规划任务继续
+
        ├→ AssistantWorkspaceBridge ── phase / assistantRunning / assistantName / muted / speaker / messages ──→ AssistantOverlayCallPanel
        └→ 通知栏静音/挂断/打开应用 + onTaskRemoved ── callMuted/callEnded ──→ Bridge ──→ AssistantVoiceCall / AssistantOverlayCallPanel
+
+Android 普通聊天朗读由工作区级 `AssistantChatReadAloud` 订阅助手流式回复，复用通话分句规则与系统 TTS。通话准备时等待聊天朗读停止，并用代次隔离挂断后的迟到启动；通话结束后恢复开关。停止失败时禁止另一方接管，重新启用前需成功停止播放。当前仅 Android 装配，开关不跨工作区持久化。
 
 悬浮快捷菜单保留「通话」入口；单次语音输入仍在文字聊天输入区。通话窗把麦克风阶段、助手处理状态、错误提示和带稳定编号的用户/助手消息分别呈现；消息按角色左右对齐、独立滚动，最近 40 条用于悬浮窗展示；通话结束（非面板挂断）自动收起面板。收起消息区不结束通话，关闭小窗也不挂断；挂断才释放麦克风与 TTS。底部静音、免提/听筒、挂断按钮图形保持紧凑，点击热区仍为至少 48dp。
 

@@ -311,6 +311,7 @@ class _AppServices {
       _todayWidget = TodayWidgetBridge(_missionService);
       final callAudio = AndroidVoiceCallAudio();
       final call = AssistantVoiceCall(
+        bargeInAvailable: false,
         audio: callAudio,
         transcriber: ConfiguredAssistantCallTranscriber(speech),
         access: _assistantVoice.access,
@@ -322,11 +323,13 @@ class _AppServices {
       );
       _callAudio = callAudio;
       _voiceCall = call;
+      _readAloud = AssistantChatReadAloud(_assistant, callAudio);
       _overlay = AssistantWorkspaceBridge(
         _assistant,
         speech: speech,
         appVoice: _assistantVoice,
         voiceCall: call,
+        readAloud: _readAloud,
         callEnded: callAudio.callEnded,
         callMuted: callAudio.muteRequested,
         supervision: _supervision,
@@ -537,6 +540,7 @@ class _AppServices {
   late final AnalysisService _analysis;
   late final AssistantVoiceController _assistantVoice;
   AssistantVoiceCall? _voiceCall;
+  AssistantChatReadAloud? _readAloud;
   AndroidVoiceCallAudio? _callAudio;
   late final AttachmentCoordinator _attachments;
   late final AttachmentStore _attachmentStore;
@@ -576,6 +580,7 @@ class _AppServices {
         (name: 'cloud account', close: () async => _cloudAccount?.dispose()),
         (name: 'today widget', close: () async => _todayWidget?.close()),
         (name: 'voice call', close: () async => _voiceCall?.hangUp()),
+        (name: 'chat speech', close: () async => _readAloud?.close()),
         (name: 'call audio', close: () async => _callAudio?.dispose()),
         (name: 'voice', close: _assistantVoice.close),
         // 待处理请求读取聊天/开发控制器，须在它们释放前停用。
@@ -610,6 +615,7 @@ class _AppServices {
         (name: 'proactive notifications', close: () => _proactiveOpen.close()),
         (name: 'voice listeners', close: _assistantVoice.dispose),
         (name: 'call listeners', close: () => _voiceCall?.dispose()),
+        (name: 'chat speech listeners', close: () => _readAloud?.dispose()),
         (name: 'database', close: _database.close),
       ],
       onError: (name, error, stack) {

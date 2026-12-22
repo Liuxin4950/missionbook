@@ -532,9 +532,15 @@ AssistantVoicePhase? assistantVoicePhaseFromWire(Object? value) =>
     value is String ? AssistantVoicePhase.values.asNameMap()[value] : null;
 
 class AssistantVoiceStatus extends StatelessWidget {
-  const AssistantVoiceStatus({super.key, required this.voice, this.onCancel});
+  const AssistantVoiceStatus({
+    super.key,
+    required this.voice,
+    this.onCancel,
+    this.draft,
+  });
   final AssistantVoiceController voice;
   final VoidCallback? onCancel;
+  final String? draft;
 
   @override
   Widget build(BuildContext context) {
@@ -557,6 +563,7 @@ class AssistantVoiceStatus extends StatelessWidget {
     };
     final elapsed = assistantVoiceElapsedLabel(voice.elapsedSeconds);
     return Semantics(
+      label: title,
       liveRegion: !recording,
       child: Container(
         padding: const EdgeInsets.symmetric(
@@ -591,7 +598,15 @@ class AssistantVoiceStatus extends StatelessWidget {
               ),
             const SizedBox(width: AppMetrics.spaceSm),
             Expanded(
-              child: Text(title, style: Theme.of(context).textTheme.bodyMedium),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (draft?.trim().isNotEmpty == true)
+                    Text(draft!, style: Theme.of(context).textTheme.bodyMedium),
+                  Text(title, style: Theme.of(context).textTheme.labelMedium),
+                ],
+              ),
             ),
             if (recording)
               Text(

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
+import 'package:mission_book/application/assistant/assistant_chat_read_aloud.dart';
 import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/assistant_voice_call.dart';
 import 'package:mission_book/application/assistant/pending_request_service.dart';
@@ -34,6 +35,11 @@ class _CallAudio implements AssistantCallAudio {
   bool muted = false;
   bool speaker = true;
   double speechRate = 1.0;
+  final spoken = <String>[];
+  Completer<void>? stopSpeakingGate;
+  Completer<void>? stopCaptureGate;
+  int stopSpeakingCount = 0;
+  bool failStopSpeaking = false;
 
   @override
   Stream<Uint8List> get audioFrames => frames.stream;
@@ -45,6 +51,7 @@ class _CallAudio implements AssistantCallAudio {
   @override
   Future<void> stopCapture() async {
     stopped++;
+    await stopCaptureGate?.future;
   }
 
   @override
@@ -63,9 +70,32 @@ class _CallAudio implements AssistantCallAudio {
   }
 
   @override
-  Future<void> speak(String text) async {}
+  Future<void> speak(String text) async {
+    spoken.add(text);
+  }
+
   @override
-  Future<void> stopSpeaking() async {}
+  Future<void> stopSpeaking() async {
+    stopSpeakingCount++;
+    await stopSpeakingGate?.future;
+    if (failStopSpeaking) throw StateError('stop failed');
+  }
+}
+
+class _StreamingModel extends ScriptedModel implements StreamingAgentModel {
+  _StreamingModel() : super([]);
+  final finish = Completer<void>();
+
+  @override
+  Stream<ModelStreamEvent> stream(
+    ModelRequest request,
+    CancellationToken cancellation,
+  ) async* {
+    yield ModelTextDelta(0, '第一句。');
+    await cancellation.wait(finish.future);
+    yield ModelTextDelta(0, '第二句。');
+    yield ModelCompleted(textResponse('第一句。第二句。'));
+  }
 }
 
 class _CallTranscriber implements AssistantCallTranscriber {
@@ -255,9 +285,64 @@ void main() {
     throw StateError('等待条件超时');
   }
 
+  test('聊天朗读在生成中分句播放，通话接管后不重复朗读当前回答', () async {
+    final model = _StreamingModel();
+    final controller = await createController(model: model);
+    final audio = _CallAudio();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final send = controller.sendMessage(
+      UserMessage(text: '你好'),
+      confirmWrites: false,
+    );
+    await waitFor(() => audio.spoken.isNotEmpty);
+    expect(audio.spoken, ['第一句。']);
+    await reader.suspend();
+    model.finish.complete();
+    await send;
+    reader.resume();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(audio.spoken, ['第一句。']);
+    await reader.close();
+    reader.dispose();
+    await audio.frames.close();
+  });
+
+  test('聊天切换会话停止旧朗读并保留开关，新回复仍可朗读', () async {
+    final controller = await createController(
+      model: ScriptedModel([
+        (_) => textResponse('旧会话回答。'),
+        (_) => textResponse('新会话回答。'),
+      ]),
+    );
+    final audio = _CallAudio();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    await controller.sendMessage(
+      UserMessage(text: '第一条'),
+      confirmWrites: false,
+    );
+    await waitFor(() => audio.spoken.contains('旧会话回答。'));
+    await controller.startNewSession();
+    await waitFor(() => audio.stopSpeakingCount > 0);
+    await Future<void>.delayed(Duration.zero);
+    expect(reader.enabled, isTrue);
+    await controller.sendMessage(
+      UserMessage(text: '第二条'),
+      confirmWrites: false,
+    );
+    await waitFor(() => audio.spoken.contains('新会话回答。'));
+    expect(audio.spoken.where((text) => text == '旧会话回答。').length, 1);
+    await reader.close();
+    reader.dispose();
+    await audio.frames.close();
+  });
+
   test('通话桥按工作区代次控制开始、静音、状态投影和挂断', () async {
     final controller = await createController();
     final audio = _CallAudio();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
     final call = AssistantVoiceCall(
       audio: audio,
       transcriber: _CallTranscriber(),
@@ -278,6 +363,7 @@ void main() {
     bridge = AssistantWorkspaceBridge(
       controller,
       voiceCall: call,
+      readAloud: reader,
       onCallEnded: () async {
         ended++;
       },
@@ -291,6 +377,11 @@ void main() {
     final started = snapshot(await dispatch('callStart', {}));
     expect(started['status'], 'ok');
     expect(audio.started, 1);
+    expect(reader.suspended, isTrue);
+    final stopsBeforeToggle = audio.stopSpeakingCount;
+    await reader.setEnabled(false);
+    await reader.setEnabled(true);
+    expect(audio.stopSpeakingCount, stopsBeforeToggle);
     await dispatch('callSetMuted', {'muted': true});
     final state = snapshot(await dispatch('getCallState', {}));
     expect(state['generation'], bridge!.generation);
@@ -303,6 +394,8 @@ void main() {
     expect(routed['assistantName'], controller.persona.name);
     expect(audio.speaker, isFalse);
     await dispatch('callHangup', {});
+    expect(reader.suspended, isFalse);
+    expect(reader.enabled, isTrue);
     expect(audio.stopped, 1);
     expect(ended, 1);
     expect(snapshot(await dispatch('getCallState', {}))['phase'], 'idle');
@@ -313,6 +406,341 @@ void main() {
     );
     bridge!.detach();
     bridge = null;
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('并发开始通话等待同一次朗读停止后才接管音频', () async {
+    final controller = await createController();
+    final audio = _CallAudio()..stopSpeakingGate = Completer<void>();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    final first = dispatch('callStart', {});
+    await waitFor(() => audio.stopSpeakingCount == 1);
+    final second = dispatch('callStart', {});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(audio.started, 0);
+    audio.stopSpeakingGate!.complete();
+    expect(snapshot(await first)['status'], 'ok');
+    expect(snapshot(await second)['status'], 'ok');
+    expect(audio.started, 1);
+    await dispatch('callHangup', {});
+    bridge!.detach();
+    bridge = null;
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('通话准备时挂断不会被迟到的朗读停止回调重新启动', () async {
+    final controller = await createController();
+    final audio = _CallAudio()..stopSpeakingGate = Completer<void>();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    final start = dispatch('callStart', {});
+    await waitFor(() => audio.stopSpeakingCount == 1);
+    await dispatch('callHangup', {});
+    audio.stopSpeakingGate!.complete();
+    expect(snapshot(await start)['status'], 'error');
+    expect(audio.started, 0);
+    expect(call.active, isFalse);
+    expect(reader.suspended, isFalse);
+    bridge!.detach();
+    bridge = null;
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('工作区桥释放后迟到的朗读停止回调不会启动通话', () async {
+    final controller = await createController();
+    final audio = _CallAudio()..stopSpeakingGate = Completer<void>();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    final start = dispatch('callStart', {});
+    await waitFor(() => audio.stopSpeakingCount == 1);
+    bridge!.detach();
+    bridge = null;
+    audio.stopSpeakingGate!.complete();
+    expect(snapshot(await start)['status'], 'error');
+    expect(audio.started, 0);
+    expect(call.active, isFalse);
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('通话中切换会话会结束旧通话并恢复聊天朗读', () async {
+    final controller = await createController(
+      model: ScriptedModel([(_) => textResponse('已准备')]),
+    );
+    await controller.sendMessage(UserMessage(text: '开始'), confirmWrites: false);
+    expect(controller.currentSessionId, isNotNull);
+    final audio = _CallAudio();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    await dispatch('callStart', {});
+    await controller.startNewSession();
+    await waitFor(() => !call.active && !reader.suspended);
+    expect(call.phase, AssistantCallPhase.idle);
+    expect(reader.enabled, isTrue);
+    bridge!.detach();
+    bridge = null;
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('空白会话开始通话后打开旧会话会结束通话', () async {
+    final controller = await createController(
+      model: ScriptedModel([(_) => textResponse('已准备')]),
+    );
+    await controller.sendMessage(
+      UserMessage(text: '旧会话'),
+      confirmWrites: false,
+    );
+    final previous = controller.currentSessionId!;
+    await controller.startNewSession();
+    expect(controller.currentSessionId, isNull);
+    final audio = _CallAudio();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    await dispatch('callStart', {});
+    await controller.openConversation(previous);
+    await waitFor(() => !call.active && !reader.suspended);
+    expect(call.phase, AssistantCallPhase.idle);
+    bridge!.detach();
+    bridge = null;
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('空白会话通话中生成首条消息会绑定新会话并继续通话', () async {
+    final controller = await createController(
+      model: ScriptedModel([(_) => textResponse('已收到。')]),
+    );
+    expect(controller.currentSessionId, isNull);
+    final audio = _CallAudio();
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(controller, voiceCall: call)..install();
+    await dispatch('callStart', {});
+    await controller.sendMessage(
+      UserMessage(text: '第一句话'),
+      confirmWrites: false,
+    );
+    expect(controller.currentSessionId, isNotNull);
+    expect(call.active, isTrue);
+    await dispatch('callHangup', {});
+    bridge!.detach();
+    bridge = null;
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('录音异常结束通话后恢复聊天朗读', () async {
+    final controller = await createController();
+    final audio = _CallAudio();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    await dispatch('callStart', {});
+    expect(reader.suspended, isTrue);
+    audio.frames.addError(StateError('microphone lost'));
+    await waitFor(() => call.phase == AssistantCallPhase.error);
+    expect(call.active, isFalse);
+    expect(reader.suspended, isFalse);
+    expect(reader.enabled, isTrue);
+    bridge!.detach();
+    bridge = null;
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('挂断尚未释放音频时新通话等待完成，聊天朗读不抢占', () async {
+    final controller = await createController();
+    final audio = _CallAudio();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    await dispatch('callStart', {});
+    audio.stopCaptureGate = Completer<void>();
+    final hangup = dispatch('callHangup', {});
+    await waitFor(() => audio.stopped == 1);
+    final restart = dispatch('callStart', {});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(audio.started, 1);
+    expect(reader.suspended, isTrue);
+    audio.stopCaptureGate!.complete();
+    await hangup;
+    expect(snapshot(await restart)['status'], 'ok');
+    expect(audio.started, 2);
+    expect(call.active, isTrue);
+    expect(reader.suspended, isTrue);
+    await dispatch('callHangup', {});
+    expect(reader.suspended, isFalse);
+    bridge!.detach();
+    bridge = null;
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('无法停止聊天朗读时不接管麦克风并提示错误', () async {
+    final controller = await createController();
+    final audio = _CallAudio()..failStopSpeaking = true;
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    final result = snapshot(await dispatch('callStart', {}));
+    expect(result['status'], 'error');
+    expect(result['message'], contains('无法停止'));
+    expect(audio.started, 0);
+    expect(call.active, isFalse);
+    expect(reader.enabled, isFalse);
+    expect(reader.suspended, isFalse);
+    expect(reader.error, contains('无法停止'));
+    bridge!.detach();
+    bridge = null;
+    await reader.close();
+    reader.dispose();
+    call.dispose();
+    await audio.frames.close();
+  });
+
+  test('挂断时播放停止失败不恢复聊天朗读，成功停止后可重试', () async {
+    final controller = await createController();
+    final audio = _CallAudio();
+    final reader = AssistantChatReadAloud(controller, audio);
+    await reader.setEnabled(true);
+    final call = AssistantVoiceCall(
+      audio: audio,
+      transcriber: _CallTranscriber(),
+      access: AssistantVoiceAccess(),
+      submit: (_) async {},
+    );
+    bridge = AssistantWorkspaceBridge(
+      controller,
+      voiceCall: call,
+      readAloud: reader,
+    )..install();
+    await dispatch('callStart', {});
+    audio.failStopSpeaking = true;
+    await dispatch('callHangup', {});
+    expect(call.speechOutputReleased, isFalse);
+    expect(reader.enabled, isFalse);
+    expect(reader.suspended, isFalse);
+    expect(reader.error, contains('无法停止'));
+    await reader.setEnabled(true);
+    expect(reader.enabled, isFalse);
+    audio.failStopSpeaking = false;
+    await reader.setEnabled(true);
+    expect(reader.enabled, isTrue);
+    expect(reader.error, isNull);
+    bridge!.detach();
+    bridge = null;
+    await reader.close();
+    reader.dispose();
     call.dispose();
     await audio.frames.close();
   });

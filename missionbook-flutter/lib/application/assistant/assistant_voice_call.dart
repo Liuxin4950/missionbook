@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'assistant_call_words.dart';
 import 'assistant_settings.dart';
 import 'assistant_speech.dart';
+import 'assistant_spoken_chunk.dart';
 
 /// Platform audio and speech output. Audio is 16 kHz mono PCM16, little endian.
 abstract interface class AssistantCallAudio {
@@ -116,6 +117,7 @@ class AssistantVoiceCall extends ChangeNotifier {
     this.minimumSpeech = const Duration(milliseconds: 300),
     this.maxUtterance = const Duration(seconds: 25),
     this.startTimeout = const Duration(seconds: 15),
+    this.bargeInAvailable = true,
   });
 
   final AssistantCallAudio audio;
@@ -129,6 +131,10 @@ class AssistantVoiceCall extends ChangeNotifier {
   final Duration minimumSpeech;
   final Duration maxUtterance;
   final Duration startTimeout;
+
+  /// Only enable interruption where echo suppression has been verified.
+  final bool bargeInAvailable;
+  bool get canBargeIn => bargeInAvailable && _settings.bargeIn;
 
   AssistantCallSettings _settings = const AssistantCallSettings();
   double _appliedRate = 1.0;
@@ -152,11 +158,14 @@ class AssistantVoiceCall extends ChangeNotifier {
   bool _active = false;
   bool _disposed = false;
   bool _playing = false;
+  bool _speechOutputReleased = true;
+  bool get speechOutputReleased => _speechOutputReleased;
   int _generation = 0;
   int _speechGeneration = 0;
   StreamSubscription<Uint8List>? _frames;
   Future<void>? _captureStarting;
   Future<void>? _ending;
+  Future<void>? _replyStopping;
   final BytesBuilder _utterance = BytesBuilder(copy: false);
   final Queue<Uint8List> _preroll = Queue<Uint8List>();
   int _prerollBytes = 0;
@@ -168,6 +177,7 @@ class AssistantVoiceCall extends ChangeNotifier {
   int _pendingTranscriptions = 0;
   Future<void> _transcriptionQueue = Future<void>.value();
   Future<void> _speechQueue = Future<void>.value();
+  Future<void> _controlQueue = Future<void>.value();
   Object? _replyId;
   Object? _interruptedReplyId;
   String _spokenPrefix = '';
@@ -241,12 +251,18 @@ class AssistantVoiceCall extends ChangeNotifier {
 
   Future<void> _applyAudioPreferences() async {
     try {
-      await audio.setSpeaker(speaker);
+      await _queueControl(
+        (_) => audio.setSpeaker(speaker).timeout(const Duration(seconds: 5)),
+      );
     } catch (_) {
       // 路由失败不阻断通话，系统保持默认出声。
     }
     try {
-      await audio.setSpeechRate(_appliedRate);
+      await _queueControl(
+        (_) => audio
+            .setSpeechRate(_appliedRate)
+            .timeout(const Duration(seconds: 5)),
+      );
     } catch (_) {
       // 语速设置失败时沿用系统默认语速。
     }
@@ -260,25 +276,40 @@ class AssistantVoiceCall extends ChangeNotifier {
     final rate = value.speechRate.rate;
     if (rate != _appliedRate) {
       _appliedRate = rate;
-      unawaited(audio.setSpeechRate(rate).catchError((Object _) {}));
+      unawaited(
+        _queueControl(
+          (_) => audio.setSpeechRate(rate).timeout(const Duration(seconds: 5)),
+        ).catchError((Object _) {}),
+      );
     }
   }
 
-  Future<void> setSpeaker(bool value) async {
-    if (!_active || speaker == value) return;
-    await audio.setSpeaker(value);
-    if (!_active) return;
+  Future<void> setSpeaker(bool value) => _queueControl((generation) async {
+    if (speaker == value) return;
+    await audio.setSpeaker(value).timeout(const Duration(seconds: 5));
+    if (!_active || generation != _generation) return;
     speaker = value;
     _notify();
+  });
+
+  Future<void> _queueControl(Future<void> Function(int generation) action) {
+    if (!_active) return Future<void>.value();
+    final generation = _generation;
+    final operation = _controlQueue.then((_) async {
+      if (!_active || generation != _generation) return;
+      await action(generation);
+    });
+    _controlQueue = operation.catchError((Object _) {});
+    return operation;
   }
 
   /// Frames are segmented by a conservative energy gate. Thresholds are
   /// configurable so a platform VAD can replace this gate in future.
   void _onFrame(Uint8List frame) {
-    if (!_active || muted || frame.length < 2) return;
+    if (!_active || muted || _replyStopping != null || frame.length < 2) return;
     final settings = _settings;
     // 未开启插话时，播报期间的说话不收集也不打断。
-    if (_playing && !settings.bargeIn) return;
+    if (_playing && !canBargeIn) return;
     final data = ByteData.sublistView(frame);
     var sum = 0;
     final samples = frame.length ~/ 2;
@@ -311,7 +342,7 @@ class AssistantVoiceCall extends ChangeNotifier {
       _silenceBytes = 0;
       if (!_interrupted &&
           _playing &&
-          settings.bargeIn &&
+          canBargeIn &&
           _continuousSpeechBytes >= _bytes(minimumSpeech)) {
         _interrupted = true;
         _utteranceOverPlayback = true;
@@ -465,27 +496,18 @@ class AssistantVoiceCall extends ChangeNotifier {
       return;
     }
     final rest = text.substring(_spokenPrefix.length);
-    var split = -1;
-    for (var i = 0; i < rest.length; i++) {
-      if ('。！？.!?；;\n'.contains(rest[i])) split = i + 1;
-      if ('，,'.contains(rest[i]) && i >= 11) split = i + 1;
-    }
-    if (complete) split = rest.length;
-    if (split < 0 && rest.length >= 80) {
-      split = 80;
-      // Avoid splitting UTF-16 surrogate pairs when breaking a long clause.
-      if (split < rest.length &&
-          rest.codeUnitAt(split) >= 0xdc00 &&
-          rest.codeUnitAt(split) <= 0xdfff) {
-        split--;
-      }
-    }
+    final split = assistantSpokenChunkLength(rest, complete: complete);
     if (split <= 0) return;
     final sentence = rest.substring(0, split);
     _spokenPrefix += sentence;
     final callGeneration = _generation;
     final speechGeneration = _speechGeneration;
     _speechQueue = _speechQueue.then((_) async {
+      try {
+        await _replyStopping;
+      } catch (_) {
+        return;
+      }
       if (!_active ||
           callGeneration != _generation ||
           speechGeneration != _speechGeneration ||
@@ -518,12 +540,50 @@ class AssistantVoiceCall extends ChangeNotifier {
     });
   }
 
-  Future<void> setMuted(bool value) async {
-    if (!_active || muted == value) return;
-    await audio.setMuted(value);
-    if (!_active) return;
+  Future<void> setMuted(bool value) => _queueControl((generation) async {
+    if (muted == value) return;
+    await audio.setMuted(value).timeout(const Duration(seconds: 5));
+    if (!_active || generation != _generation) return;
     muted = value;
     if (value) _resetFrames();
+    _notify();
+  });
+
+  /// Stops the current reply without cancelling the assistant's running task.
+  Future<void> stopReply() {
+    final pending = _replyStopping;
+    if (pending != null) return pending;
+    if (!_active || (!_playing && _replyId == null)) {
+      return Future<void>.value();
+    }
+    late final Future<void> operation;
+    operation = _stopReply().whenComplete(() {
+      if (identical(_replyStopping, operation)) _replyStopping = null;
+    });
+    _replyStopping = operation;
+    return operation;
+  }
+
+  Future<void> _stopReply() async {
+    final generation = _generation;
+    _interruptedReplyId = _replyId;
+    _interruptedHeard = _heardSpoken;
+    ++_speechGeneration;
+    _resetFrames();
+    try {
+      await audio.stopSpeaking().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      if (_active && generation == _generation) {
+        error = '无法停止朗读，通话已结束，请检查语音引擎。';
+        unawaited(_end(failed: true));
+      }
+      rethrow;
+    }
+    if (!_active || generation != _generation) return;
+    _playing = false;
+    phase = _pendingTranscriptions > 0
+        ? AssistantCallPhase.transcribing
+        : AssistantCallPhase.listening;
     _notify();
   }
 
@@ -564,6 +624,7 @@ class AssistantVoiceCall extends ChangeNotifier {
       } catch (_) {
         error ??= '录音停止失败，请检查麦克风状态。';
       }
+      await _controlQueue;
       try {
         await _captureStarting?.timeout(const Duration(seconds: 5));
       } catch (_) {
@@ -582,9 +643,16 @@ class AssistantVoiceCall extends ChangeNotifier {
       }
       _frames = null;
       try {
-        await audio.stopSpeaking().timeout(const Duration(seconds: 5));
+        await _replyStopping?.timeout(const Duration(seconds: 5));
       } catch (_) {
-        error ??= '语音播放停止失败。';
+        // Retry stopping below before transferring ownership of the output.
+      }
+      try {
+        _speechOutputReleased = false;
+        await audio.stopSpeaking().timeout(const Duration(seconds: 5));
+        _speechOutputReleased = true;
+      } catch (_) {
+        error = '语音播放停止失败，请检查语音引擎。';
       }
     } finally {
       access.release(this);

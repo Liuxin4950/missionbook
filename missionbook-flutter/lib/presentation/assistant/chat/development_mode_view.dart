@@ -1091,7 +1091,8 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
           onTextChanged: _controller.saveDraft,
           overlayOpen: true,
           onMoveOverlay: (delta) => setState(
-            () => _mentionHighlight = (_mentionHighlight + delta + total) % total,
+            () =>
+                _mentionHighlight = (_mentionHighlight + delta + total) % total,
           ),
           onOverlayArrowRight: () {
             final idx = _mentionHighlight.clamp(0, total - 1);
@@ -1513,10 +1514,6 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
                   attachments: widget.attachments,
                   onRemoveAttachment: widget.onRemoveAttachment,
                 ),
-              if (widget.recordingVoice && widget.voice != null) ...[
-                const SizedBox(height: AppMetrics.spaceSm),
-                AssistantVoiceStatus(voice: widget.voice!),
-              ],
               if (_controller.planModeActive) _planModeBanner(context),
               if (activeSlashHint?.hint?.trim().isNotEmpty ?? false)
                 Padding(
@@ -1546,38 +1543,44 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
                   ),
                 ),
               if (running) _modeSelector(context),
-              TextField(
-                key: const Key('development-input'),
-                controller: widget.input,
-                focusNode: widget.focusNode,
-                readOnly: widget.voiceActive,
-                minLines: 1,
-                maxLines: chatComposerMaxLines(context),
-                textInputAction: desktopKeyboard
-                    ? TextInputAction.newline
-                    : TextInputAction.send,
-                // 输入法「发送」动作默认会让输入框失焦，接管完成回调只清理组合态，
-                // 发送后保持焦点，用户可以直接继续输入下一条。
-                onEditingComplete: widget.input.clearComposing,
-                onChanged: _controller.saveDraft,
-                onSubmitted: !desktopKeyboard && submitAction != null
-                    ? (_) => unawaited(submitAction())
-                    : null,
-                decoration: InputDecoration(
-                  hintText: !_controller.connected
-                      ? '先安装并启动本机开发环境'
-                      : running && _mode == DevelopmentSendMode.queue
-                      ? '输入下一条要排队发送的任务…'
-                      : running && _mode == DevelopmentSendMode.steer
-                      ? '输入要补充给当前轮次的指示…'
-                      : '描述要在项目中完成的工作，/ 调用指令，@ 文件或对话',
-                  filled: false,
-                  contentPadding: chatComposerInputPadding(context),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
+              if (widget.recordingVoice && widget.voice != null)
+                AssistantVoiceStatus(
+                  voice: widget.voice!,
+                  draft: widget.input.text,
+                )
+              else
+                TextField(
+                  key: const Key('development-input'),
+                  controller: widget.input,
+                  focusNode: widget.focusNode,
+                  readOnly: widget.voiceActive,
+                  minLines: 1,
+                  maxLines: chatComposerMaxLines(context),
+                  textInputAction: desktopKeyboard
+                      ? TextInputAction.newline
+                      : TextInputAction.send,
+                  // 输入法「发送」动作默认会让输入框失焦，接管完成回调只清理组合态，
+                  // 发送后保持焦点，用户可以直接继续输入下一条。
+                  onEditingComplete: widget.input.clearComposing,
+                  onChanged: _controller.saveDraft,
+                  onSubmitted: !desktopKeyboard && submitAction != null
+                      ? (_) => unawaited(submitAction())
+                      : null,
+                  decoration: InputDecoration(
+                    hintText: !_controller.connected
+                        ? '先安装并启动本机开发环境'
+                        : running && _mode == DevelopmentSendMode.queue
+                        ? '输入下一条要排队发送的任务…'
+                        : running && _mode == DevelopmentSendMode.steer
+                        ? '输入要补充给当前轮次的指示…'
+                        : '描述要在项目中完成的工作，/ 调用指令，@ 文件或对话',
+                    filled: false,
+                    contentPadding: chatComposerInputPadding(context),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                  ),
                 ),
-              ),
               if (widget.voiceError != null)
                 AssistantVoiceErrorNotice(
                   error: widget.voiceError!,

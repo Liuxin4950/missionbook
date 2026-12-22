@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../application/assistant/assistant_controller.dart';
+import '../../application/assistant/assistant_chat_read_aloud.dart';
 import '../../application/assistant/assistant_media.dart';
 
 import '../../application/assistant/assistant_schedule.dart';
@@ -34,6 +35,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     this.desktopVoice,
     AssistantVoiceController? appVoice,
     this.voiceCall,
+    this.readAloud,
     this.callEnded,
     this.callMuted,
     this.onCallEnded,
@@ -76,12 +78,19 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
 
   /// The workspace owns the call and injects the same controller for every UI.
   final AssistantVoiceCall? voiceCall;
+  final AssistantChatReadAloud? readAloud;
   final Stream<void>? callEnded;
   final Stream<bool>? callMuted;
   final Future<void> Function()? onCallEnded;
   StreamSubscription<void>? _callEndedSubscription;
   StreamSubscription<bool>? _callMutedSubscription;
   String? _callSessionId;
+  String? _callDraftKey;
+  Set<String> _callPriorSessionIds = {};
+  int _callRevision = 0;
+  int _callEndRevision = 0;
+  Future<Map<String, Object?>>? _callStarting;
+  Future<void>? _callEnding;
   AssistantReplyVoiceProjector? _callReplies;
   Map<String, Object?>? _lastPublishedCallState;
   late final AssistantVoiceChannel _voice;
@@ -284,7 +293,13 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     if (call != null && call.active) {
       call.updateSettings(assistant.callSettings);
       final currentSession = assistant.currentSessionId;
-      if (_callSessionId != null && currentSession != _callSessionId) {
+      final switchedFromDraft =
+          _callSessionId == null &&
+          ((currentSession != null &&
+                  _callPriorSessionIds.contains(currentSession)) ||
+              (currentSession == null && assistant.draftKey != _callDraftKey));
+      if (switchedFromDraft ||
+          (_callSessionId != null && currentSession != _callSessionId)) {
         unawaited(_hangUpCall());
       } else {
         _callSessionId ??= currentSession;
@@ -318,6 +333,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       'assistantName': assistant.persona.name,
       'muted': call?.muted ?? false,
       'speaker': call?.speaker ?? true,
+      'canBargeIn': call?.canBargeIn ?? false,
       'transcript': call?.transcript ?? '',
       'reply': call?.reply ?? '',
       'messages':
@@ -329,6 +345,14 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
 
   void _callChanged() {
     if (!_current) return;
+    if (_callEnding == null &&
+        _callStarting == null &&
+        voiceCall?.phase == AssistantCallPhase.error &&
+        voiceCall?.active == false) {
+      readAloud?.resume(
+        outputReleased: voiceCall?.speechOutputReleased ?? true,
+      );
+    }
     final state = _callState();
     final last = _lastPublishedCallState;
     if (last != null && _sameCallState(last, state)) return;
@@ -343,6 +367,7 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       'assistantName',
       'muted',
       'speaker',
+      'canBargeIn',
       'transcript',
       'reply',
       'error',
@@ -365,12 +390,85 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
     return true;
   }
 
-  Future<void> _hangUpCall() async {
+  Future<void> _hangUpCall() {
+    _callEndRevision = ++_callRevision;
+    final pending = _callEnding;
+    if (pending != null) return pending;
+    late final Future<void> operation;
+    operation = _endCall().whenComplete(() {
+      if (identical(_callEnding, operation)) _callEnding = null;
+    });
+    _callEnding = operation;
+    return operation;
+  }
+
+  Future<void> _endCall() async {
     _callSessionId = null;
+    _callDraftKey = null;
+    _callPriorSessionIds = {};
     _callReplies?.dispose();
     _callReplies = null;
     await voiceCall?.hangUp();
+    if (_current && _callRevision == _callEndRevision) {
+      readAloud?.resume(
+        outputReleased: voiceCall?.speechOutputReleased ?? true,
+      );
+    }
     await onCallEnded?.call();
+  }
+
+  Future<Map<String, Object?>> _startCall() {
+    final existing = _callStarting;
+    if (existing != null) return existing;
+    final revision = ++_callRevision;
+    late final Future<Map<String, Object?>> operation;
+    operation = _startCallAt(revision).whenComplete(() {
+      if (identical(_callStarting, operation)) _callStarting = null;
+    });
+    _callStarting = operation;
+    return operation;
+  }
+
+  Future<Map<String, Object?>> _startCallAt(int revision) async {
+    final voice = voiceCall;
+    if (voice == null) {
+      return {'status': 'error', 'message': '当前平台不支持语音通话'};
+    }
+    bool current() => _current && revision == _callRevision;
+    const cancelled = {'status': 'error', 'message': '通话已取消'};
+    await assistant.prepareExternalEntry();
+    if (!current()) return cancelled;
+    await _callEnding;
+    if (!current()) return cancelled;
+    if (voice.active) return {'status': 'ok'};
+    try {
+      await readAloud?.suspend();
+    } catch (_) {
+      return {'status': 'error', 'message': '无法停止聊天朗读，请检查语音引擎后重试'};
+    }
+    if (!current()) return cancelled;
+    _callSessionId = assistant.currentSessionId;
+    _callDraftKey = assistant.draftKey;
+    _callPriorSessionIds = assistant.conversations
+        .map((item) => item.id)
+        .toSet();
+    _callReplies?.dispose();
+    _callReplies = AssistantReplyVoiceProjector(
+      sessionId: _callSessionId,
+      existingTranscript: assistant.transcript,
+      onReply: voice.updateReply,
+      onSessionChanged: () => unawaited(_hangUpCall()),
+    );
+    await voice.start();
+    if (!current()) return cancelled;
+    if (!voice.active) {
+      _callReplies?.dispose();
+      _callReplies = null;
+      readAloud?.resume(outputReleased: voice.speechOutputReleased);
+      return {'status': 'error', 'message': voice.error ?? '无法开始通话'};
+    }
+    _changed();
+    return {'status': 'ok'};
   }
 
   /// 附件草稿即使没有打开聊天面板也必须同步给原生悬浮球，
@@ -453,33 +551,15 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         case 'getCallState':
           return _callState();
         case 'callStart':
-          final voice = voiceCall;
-          if (voice == null) {
-            return {'status': 'error', 'message': '当前平台不支持语音通话'};
-          }
-          await assistant.prepareExternalEntry();
-          if (!_current) throw StateError('助手工作区已切换，请重试');
-          _callSessionId = assistant.currentSessionId;
-          _callReplies?.dispose();
-          _callReplies = AssistantReplyVoiceProjector(
-            sessionId: _callSessionId,
-            existingTranscript: assistant.transcript,
-            onReply: voice.updateReply,
-            onSessionChanged: () => unawaited(_hangUpCall()),
-          );
-          await voice.start();
-          if (!voice.active) {
-            _callReplies?.dispose();
-            _callReplies = null;
-            return {'status': 'error', 'message': voice.error ?? '无法开始通话'};
-          }
-          _changed();
-          return {'status': 'ok'};
+          return await _startCall();
         case 'callSetMuted':
           await voiceCall?.setMuted(args['muted'] == true);
           return null;
         case 'callSetSpeaker':
           await voiceCall?.setSpeaker(args['speaker'] == true);
+          return null;
+        case 'callStopReply':
+          await voiceCall?.stopReply();
           return null;
         case 'callHangup':
           await _hangUpCall();
