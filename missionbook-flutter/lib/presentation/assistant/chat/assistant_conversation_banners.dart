@@ -65,7 +65,9 @@ class _ErrorBanner extends StatelessWidget {
   final VoidCallback onSettings;
   @override
   Widget build(BuildContext context) => Material(
-    color: context.appColors.errorSoft,
+    color: controller.recoveryPending
+        ? context.appColors.primarySoft
+        : context.appColors.errorSoft,
     borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
     child: Padding(
       padding: const EdgeInsets.symmetric(
@@ -80,23 +82,28 @@ class _ErrorBanner extends StatelessWidget {
               child: Text(
                 controller.errorMessage!,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: context.appColors.error,
+                  color: controller.recoveryPending
+                      ? context.appColors.primary
+                      : context.appColors.error,
                 ),
               ),
             ),
           ),
           if (!controller.hasCredential)
             TextButton(onPressed: onSettings, child: const Text('去设置')),
-          if (controller.canContinueInterrupted)
+          if (controller.recoveryPending)
+            TextButton(onPressed: controller.stop, child: const Text('停止续接'))
+          else if (controller.canContinueInterrupted)
             TextButton(
               onPressed: controller.continueInterrupted,
               child: const Text('继续本轮'),
             ),
-          IconButton(
-            tooltip: '关闭错误提示',
-            onPressed: controller.clearError,
-            icon: const Icon(Icons.close_rounded, size: AppMetrics.iconSm),
-          ),
+          if (!controller.recoveryPending)
+            IconButton(
+              tooltip: '关闭错误提示',
+              onPressed: controller.clearError,
+              icon: const Icon(Icons.close_rounded, size: AppMetrics.iconSm),
+            ),
         ],
       ),
     ),

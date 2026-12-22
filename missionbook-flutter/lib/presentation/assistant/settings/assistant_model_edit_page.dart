@@ -88,14 +88,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
   bool get _canChooseOutputField =>
       widget.protocol == ModelProtocol.chatCompletions;
 
-  /// 新模型首次打开思考时预选的档位：DeepSeek 适配用官方三档，其余用 OpenAI 常用三档。
-  Set<ReasoningEffort> get _presetLevels => widget.modelProvider == 'deepseek'
-      ? const {ReasoningEffort.low, ReasoningEffort.high, ReasoningEffort.max}
-      : const {
-          ReasoningEffort.low,
-          ReasoningEffort.medium,
-          ReasoningEffort.high,
-        };
+  late final _defaults = ProviderModel.creationDefaults(widget.modelProvider);
 
   @override
   void initState() {
@@ -105,12 +98,10 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     _modelId = TextEditingController(text: initial?.modelId ?? '');
     _label = TextEditingController(text: initial?.displayName ?? '');
     _contextWindow = TextEditingController(
-      text:
-          '${initial?.contextWindowTokens ?? ProviderModel.defaultContextWindowTokens}',
+      text: '${initial?.contextWindowTokens ?? _defaults.contextWindowTokens}',
     );
     _outputBudget = TextEditingController(
-      text:
-          '${initial?.maxOutputTokens ?? ProviderModel.defaultMaxOutputTokens}',
+      text: '${initial?.maxOutputTokens ?? _defaults.maxOutputTokens}',
     );
     _outputLimit = TextEditingController(
       text: initial?.outputTokenLimit?.toString() ?? '',
@@ -118,7 +109,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
     _temperature = TextEditingController(
       text: initial?.temperature?.toString() ?? '',
     );
-    _images = initial?.supportsImages ?? (widget.modelProvider == 'deepseek');
+    _images = initial?.supportsImages ?? _defaults.supportsImages;
     _outputLimitField = initial?.outputLimitField ?? OutputLimitField.maxTokens;
     // 新建时默认关闭；已有模型未声明档位时使用原有四档。
     _thinking = initial != null && (declared?.isNotEmpty ?? true);
@@ -206,7 +197,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
 
   void _setThinking(bool value) => _changeEfforts(() {
     _thinking = value;
-    if (value && _levels.isEmpty) _levels.addAll(_presetLevels);
+    if (value && _levels.isEmpty) _levels.addAll(_defaults.levels);
   });
 
   void _toggleLevel(ReasoningEffort effort) => _changeEfforts(() {
@@ -342,10 +333,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                 icon: Icons.psychology_outlined,
                 title: '推理等级（思考）',
                 help: _thinking ? '聊天输入区可以选择下列档位' : '该模型不思考，请求不带推理参数',
-                trailing: Switch(
-                  value: _thinking,
-                  onChanged: _setThinking,
-                ),
+                trailing: Switch(value: _thinking, onChanged: _setThinking),
                 onTap: () => _setThinking(!_thinking),
               ),
               if (_thinking) ...[
@@ -394,7 +382,8 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                   parsedOutput != null &&
                   parsedLimit != null &&
                   parsedOutput > parsedLimit;
-              final noInputSpace = availableInput != null && availableInput <= 0;
+              final noInputSpace =
+                  availableInput != null && availableInput <= 0;
               final summaryText = overLimit
                   ? '单次回复预算超过输出硬上限，请调小预算或清空硬上限。'
                   : noInputSpace
@@ -461,6 +450,7 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                             decoration: const InputDecoration(
                               labelText: '单次回复预算',
                               suffixText: 'token',
+                              helperText: '包含思考 token；长思考被截断时可调大，受输出硬上限约束',
                             ),
                           ),
                           const SizedBox(height: AppMetrics.spaceSm),
@@ -510,9 +500,9 @@ class _AssistantModelEditPageState extends State<AssistantModelEditPage> {
                   const SizedBox(height: AppMetrics.spaceSm),
                   Text(
                     summaryText,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: summaryColor,
-                    ),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: summaryColor),
                   ),
                 ],
               );

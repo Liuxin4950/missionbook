@@ -22,6 +22,7 @@ import 'package:mission_book/application/assistant/assistant_speech.dart';
 import 'package:mission_book/application/assistant/assistant_chat_read_aloud.dart';
 import 'package:mission_book/application/assistant/assistant_voice_call.dart';
 import 'package:mission_book/application/assistant/pending_request_service.dart';
+import 'package:mission_book/application/assistant/assistant_pending_adapters.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
@@ -235,6 +236,33 @@ class _UnavailableGoalRepository extends DriftGoalRepository {
   }
 }
 
+class _OutlineOnlyLibrary implements PlanningLibrary {
+  @override
+  Future<Map<String, Object?>> outline(
+    String id, {
+    int offset = 0,
+    int limit = 30,
+    int? maxResultBytes,
+    CancellationToken? token,
+  }) async => {
+    'fileId': id,
+    'name': '长文档.pdf',
+    'version': 'v1',
+    'kind': 'pdf',
+    'offset': offset,
+    'total': 80,
+    'returned': 30,
+    'items': [
+      {'title': '第一章', 'page': 1, 'depth': 0},
+    ],
+    'hasMore': true,
+    'nextOffset': offset + 30,
+  };
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   setUpAll(() => PlatformPortsScope.installFallback(buildTestPlatformPorts()));
   var currentTextScale = 1.0;
@@ -344,6 +372,7 @@ void main() {
     DevelopmentModeController? development,
     PendingRequestService? pendingRequests,
     DeviceCapabilityService? deviceCapabilities,
+    PlanningLibrary? library,
     bool readAloud = false,
   }) async {
     currentTextScale = textScale;
@@ -362,6 +391,7 @@ void main() {
       goals: goals,
       modelOverrides: {'deepseek-chat': model},
       modelCatalog: modelCatalog,
+      library: library,
     );
     if (initializeAssistant) await assistant.initialize();
     final reader = readAloud
@@ -914,7 +944,9 @@ void main() {
     await tester.tap(find.byKey(const Key('assistant-read-aloud')));
     await tester.pump();
     expect(find.byTooltip('开启语音朗读'), findsOneWidget);
-    final reader = AssistantScope.of(tester.element(find.byKey(const Key('assistant-read-aloud')))).readAloud!;
+    final reader = AssistantScope.of(
+      tester.element(find.byKey(const Key('assistant-read-aloud'))),
+    ).readAloud!;
     await tester.runAsync(reader.close);
     reader.dispose();
   });
@@ -1391,6 +1423,203 @@ void main() {
     await tester.pumpAndSettle();
     expect(edit, findsNothing);
     expect(find.text('已撤回'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('会话已打开时可从待处理卡和中心打开完整计划并确认', (tester) async {
+    final pending = PendingRequestService();
+    await pending.start();
+    addTearDown(pending.dispose);
+    await mount(
+      tester,
+      ScriptedModel([
+        (_) => toolResponse('review-plan', 'mission', {
+          'method': 'post',
+          'scope': 'plan',
+          'intent': 'PLAN',
+          'title': '周四年级会',
+          'items': [
+            {
+              'itemId': 'meeting',
+              'kind': 'CREATE',
+              'title': '年级大会',
+              'scheduledDate': '2026-10-30',
+              'plannedMinutes': 80,
+              'description': '15:50前到场',
+            },
+          ],
+        }),
+        (_) => textResponse('已保存。'),
+      ]),
+      width: 1200,
+      height: 900,
+      chatPage: true,
+      pendingRequests: pending,
+    );
+    pending.attach(AssistantOperationPendingAdapter(assistant));
+    final sending = assistant.send('先提出会议计划');
+    await pumpUntil(
+      tester,
+      () =>
+          assistant.operationFor('review-plan')?.status ==
+          AssistantOperationStatus.waitingConfirmation,
+    );
+    await pending.refresh();
+    await tester.pump(const Duration(milliseconds: 300));
+    final review = find.text('查看完整提案');
+    expect(review, findsWidgets);
+    await tester.tap(review.first);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('完整提案'), findsOneWidget);
+    expect(find.text('确认保存 1 项'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('查看').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('待处理中心'), findsOneWidget);
+    await tester.tap(find.text('查看完整提案').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('完整提案'), findsOneWidget);
+    expect(find.text('任务说明：15:50前到场'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('edit-plan-meeting')).last);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(
+      find.byKey(const Key('plan-item-description')),
+      '15:40到场签到',
+    );
+    await Scrollable.ensureVisible(
+      tester.element(find.text('更新预览')),
+      alignment: 0.5,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('更新预览').hitTestable());
+    await pumpUntil(
+      tester,
+      () => assistant.operationFor('review-plan')?.canConfirmPlan == true,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('任务说明：15:40到场签到'), findsOneWidget);
+    await tester.ensureVisible(find.text('确认保存 1 项'));
+    await tester.tap(find.text('确认保存 1 项'));
+    await pumpUntil(
+      tester,
+      () =>
+          assistant.operationFor('review-plan')?.status ==
+          AssistantOperationStatus.succeeded,
+    );
+    await sending;
+    final meeting = (await missions.reader.findAllDetails()).where(
+      (d) => d.mission.title == '年级大会',
+    );
+    expect(meeting, hasLength(1));
+    expect(meeting.single.mission.description, '15:40到场签到');
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('资料库目录结果卡按 outline 范围与默认 limit 继续浏览', (tester) async {
+    final model = ScriptedModel([
+      (_) => toolResponse('lib-outline', 'library', {
+        'method': 'get',
+        'scope': 'outline',
+        'fileId': 'f1',
+      }),
+      (_) => textResponse('目录已读取。'),
+      (_) => textResponse('已继续浏览。'),
+    ]);
+    await mount(
+      tester,
+      model,
+      width: 1200,
+      height: 900,
+      chatPage: true,
+      library: _OutlineOnlyLibrary(),
+    );
+    final sending = assistant.send('查看资料目录');
+    await pumpUntil(
+      tester,
+      () =>
+          assistant.operationFor('lib-outline')?.status ==
+              AssistantOperationStatus.succeeded &&
+          !assistant.isBusy,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await sending;
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.textContaining('处理过程'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('读取资料目录'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('读取下一段'), findsOneWidget);
+    await tester.ensureVisible(find.text('读取下一段'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('读取下一段').hitTestable());
+    await pumpUntil(tester, () => model.requests.length >= 3);
+    await tester.pump(const Duration(milliseconds: 300));
+    final prompt = model.requests.last.messages
+        .whereType<UserMessage>()
+        .last
+        .text;
+    expect(prompt, startsWith('继续浏览'));
+    expect(prompt, contains('"scope":"outline"'));
+    expect(prompt, contains('"limit":30'));
+    expect(prompt, contains('"offset":30'));
+    expect(prompt, contains('"fileId":"f1"'));
+    expect(tester.takeException(), isNull);
+  });
+
+  assistantTest('普通身份提问自动生成快捷回答并投影到统一待处理', (tester) async {
+    final pending = PendingRequestService();
+    await pending.start();
+    addTearDown(pending.dispose);
+    final model = ScriptedModel([
+      (_) => textResponse('报名单前，我想先确认一下：**你是班委吗？** 如果是，我会调整时间。'),
+      (_) => textResponse('收到，你不是班委。'),
+    ]);
+    await mount(
+      tester,
+      model,
+      width: 390,
+      height: 900,
+      pendingRequests: pending,
+    );
+    pending.attach(AssistantQuestionPendingAdapter(assistant));
+    final sending = assistant.send('安排年级会');
+    await pumpUntil(tester, () => model.requests.isNotEmpty);
+    await sending;
+    final message = assistant.transcript.whereType<AssistantMessage>().single;
+    final request = assistant.interactionsFor(message).single.request;
+    await pending.refresh();
+    expect(pending.summaries.single.summary, '你是班委吗？');
+    expect(
+      pending.summaries.single.actions.map((action) => action.label),
+      containsAll(['是', '不是']),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: assistant,
+            builder: (context, _) => AssistantInteractionCard(
+              controller: assistant,
+              view: assistant.interactionsFor(message).single,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(ValueKey('interaction-option-${request.id}-opt-2')),
+    );
+    await pumpUntil(
+      tester,
+      () => assistant.transcript.whereType<UserMessage>().length == 2,
+    );
+    expect(
+      assistant.transcript.whereType<UserMessage>().last.text,
+      contains('不是'),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -3151,7 +3380,9 @@ void main() {
     await tester.pumpAndSettle();
     // 新模型默认不思考；打开后预选 DeepSeek 适配的三档。
     final thinking = find.byKey(const Key('assistant-model-thinking'));
-    await tester.ensureVisible(thinking);
+    // 顶部有悬浮工具栏，滚到视口中央再点击，避免命中栏底。
+    await Scrollable.ensureVisible(tester.element(thinking), alignment: 0.5);
+    await tester.pumpAndSettle();
     await tester.tap(thinking);
     await tester.pumpAndSettle();
     // 档位整行点按即勾选或取消：加中档，去掉最高档。
@@ -3244,7 +3475,7 @@ void main() {
       'deepseek-budget',
     );
     await tester.pumpAndSettle();
-    // DeepSeek 服务下新建模型默认采用官方 8K 输出预算，而不是通用兜底 4096。
+    // 预设服务手动新增模型沿用目录的输出预算。
     final budget = tester.widget<TextField>(
       find.byKey(const Key('assistant-model-output-budget')),
     );

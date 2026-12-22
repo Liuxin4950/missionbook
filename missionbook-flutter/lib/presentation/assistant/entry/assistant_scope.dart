@@ -23,7 +23,10 @@ import '../../../application/settings/device_settings_ports.dart';
 import '../../goals/detail/goal_detail_page.dart';
 import '../../missions/detail/mission_detail_page.dart';
 import '../../widgets/detail_pane.dart';
+import '../../widgets/app_sheets.dart';
 import '../chat/assistant_page.dart';
+import '../operations/assistant_operation_card.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/layout/app_layout.dart';
 
 class AssistantScope extends InheritedWidget {
@@ -256,6 +259,81 @@ bool assistantConversationIsOpen(BuildContext context) {
   }
   return _conversationRoutes[Navigator.of(context, rootNavigator: true)] !=
       null;
+}
+
+/// 在当前窗口直接审查操作，复用会话中的计划检查、编辑和确认入口。
+Future<void> showAssistantOperationReview(
+  BuildContext context,
+  AssistantController controller,
+  String callId,
+) async {
+  if (controller.operationFor(callId) == null) {
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(const SnackBar(content: Text('这份提案已失效，请重新提出')));
+    return;
+  }
+  await showAdaptiveSheet<void>(
+    context: context,
+    builder: (sheetContext) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(sheetContext).height * .8,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(AppMetrics.spaceLg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '完整提案',
+                      style: Theme.of(sheetContext).textTheme.titleLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: AppMetrics.iconMd,
+                    ),
+                  ),
+                ],
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: ListenableBuilder(
+                    listenable: controller,
+                    builder: (_, _) {
+                      final operation = controller.operationFor(callId);
+                      if (operation == null) return const Text('这份提案已失效，请重新提出');
+                      return AssistantOperationCard(
+                        key: ValueKey('review-$callId'),
+                        controller: controller,
+                        operation: operation,
+                        initiallyExpanded: true,
+                        onOpenReference: (type, id) {
+                          if (type == 'goal') {
+                            unawaited(openAssistantGoal(context, id));
+                          } else {
+                            unawaited(openAssistantMission(context, id));
+                          }
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 Future<void> showAssistantConversation(

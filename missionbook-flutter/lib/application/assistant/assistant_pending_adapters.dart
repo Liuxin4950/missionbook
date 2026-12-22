@@ -61,8 +61,11 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
                         actionId: 'answer:${option.id}',
                         optionId: option.id,
                         label: option.label,
-                        requiresUi: !request.isChoice || request.kind == InteractionKind.multiChoice,
-                        fromNotification: request.kind == InteractionKind.quickReplies ||
+                        requiresUi:
+                            !request.isChoice ||
+                            request.kind == InteractionKind.multiChoice,
+                        fromNotification:
+                            request.kind == InteractionKind.quickReplies ||
                             request.kind == InteractionKind.singleChoice,
                       ),
                   if (request.allowFreeText)
@@ -127,7 +130,8 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
       if (sessionId != null && sessionId != controller.currentSessionId) {
         if (controller.isBusy || controller.needsOutcomeResolution) {
           return const PendingRequestActionResult(
-            PendingRequestActionResultStatus.retryable, message: '请先结束当前会话操作',
+            PendingRequestActionResultStatus.retryable,
+            message: '请先结束当前会话操作',
           );
         }
         await controller.openConversation(sessionId);
@@ -149,6 +153,48 @@ final class AssistantQuestionPendingAdapter implements PendingRequestAdapter {
       );
     }
   }
+}
+
+/// 会话、悬浮窗与待处理中心共用同一组操作与可用性。
+List<PendingRequestActionSpec> assistantOperationPendingActions(
+  AssistantOperation operation,
+) {
+  final canonical =
+      tryResolveToolCall(operation.toolName, operation.input)?.legacyName ??
+      operation.toolName;
+  final isPlan = canonical == 'planMissions';
+  final canConfirm = operation.canConfirmPlan;
+  return [
+    PendingRequestActionSpec(
+      action: PendingRequestAction.approve,
+      label: isPlan ? '保存计划' : '允许执行',
+      enabled: !isPlan || canConfirm,
+      reason: !isPlan || canConfirm ? null : '计划检查未完成或有冲突',
+      fromNotification: !isPlan && !operation.isWrite,
+    ),
+    const PendingRequestActionSpec(
+      action: PendingRequestAction.reject,
+      label: '拒绝',
+      fromNotification: true,
+    ),
+    if (isPlan)
+      const PendingRequestActionSpec(
+        action: PendingRequestAction.edit,
+        label: '调整内容',
+        requiresUi: true,
+      ),
+    if (isPlan || operation.planConflicts.isNotEmpty)
+      const PendingRequestActionSpec(
+        action: PendingRequestAction.openReview,
+        label: '查看完整提案',
+        requiresUi: true,
+      ),
+    if (operation.status == AssistantOperationStatus.unknown)
+      const PendingRequestActionSpec(
+        action: PendingRequestAction.checkOutcome,
+        label: '核对结果',
+      ),
+  ];
 }
 
 /// 把等待确认的工具提案（含规划提案）投影为待处理请求。
@@ -187,6 +233,7 @@ final class AssistantOperationPendingAdapter implements PendingRequestAdapter {
         final hasConflicts = operation.planConflicts.isNotEmpty;
         final canConfirm = operation.canConfirmPlan;
         final decisionId = operation.decisionOperationId;
+        final inputTitle = operation.input['title'];
         result.add(
           PendingRequest(
             header: PendingRequestHeader(
@@ -202,46 +249,29 @@ final class AssistantOperationPendingAdapter implements PendingRequestAdapter {
                   : PendingRequestKind.operationApproval,
               source: PendingRequestSource.chat,
               status: PendingRequestStatus.pending,
-              summary: operation.targetTitle ?? operation.toolName,
+              summary:
+                  operation.targetTitle ??
+                  (inputTitle is String && inputTitle.trim().isNotEmpty
+                      ? inputTitle.trim()
+                      : assistantToolActionLabel(
+                          operation.toolName,
+                          operation.input,
+                          isWrite: operation.isWrite,
+                        )),
               createdAt: createdAt,
-              blockingReason: operation.permissionMessage,
+              blockingReason: isPlan && !canConfirm
+                  ? (operation.planPreviewError ??
+                        (hasConflicts
+                            ? operation.planConflicts.first.message
+                            : '计划检查尚未完成'))
+                  : operation.permissionMessage,
 
               dedupeKey: isPlan
                   ? (decisionId is String && decisionId.trim().isNotEmpty
                         ? decisionId.trim()
                         : 'plan:${sessionId ?? ''}:${pendingRequestDigest(operation.input['items'])}')
                   : null,
-              actions: [
-                PendingRequestActionSpec(
-                  action: PendingRequestAction.approve,
-                  label: isPlan ? '保存计划' : '允许执行',
-                  enabled: !isPlan || canConfirm,
-                  reason: !isPlan || canConfirm ? null : '计划检查未完成或有冲突',
-                  fromNotification: !isPlan && !operation.isWrite,
-                ),
-                const PendingRequestActionSpec(
-                  action: PendingRequestAction.reject,
-                  label: '拒绝',
-                  fromNotification: true,
-                ),
-                if (isPlan && canConfirm)
-                  const PendingRequestActionSpec(
-                    action: PendingRequestAction.edit,
-                    label: '调整内容',
-                    requiresUi: true,
-                  ),
-                if (isPlan || itemCount > 6 || hasConflicts)
-                  const PendingRequestActionSpec(
-                    action: PendingRequestAction.openReview,
-                    label: '查看完整提案',
-                    requiresUi: true,
-                  ),
-                if (operation.status == AssistantOperationStatus.unknown)
-                  const PendingRequestActionSpec(
-                    action: PendingRequestAction.checkOutcome,
-                    label: '核对结果',
-                  ),
-              ],
+              actions: assistantOperationPendingActions(operation),
               target: PendingRequestTarget(
                 sessionId: sessionId,
                 operationId: operation.callId,

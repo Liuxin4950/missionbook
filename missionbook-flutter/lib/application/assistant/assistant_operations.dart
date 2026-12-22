@@ -24,7 +24,10 @@ class _AssistantOperations {
     }
     return _controller._sessions.active?.transcript
             .whereType<UserMessage>()
-            .any((message) => userTextWithoutAttachments(message).contains(statement)) ??
+            .any(
+              (message) =>
+                  userTextWithoutAttachments(message).contains(statement),
+            ) ??
         false;
   }
 
@@ -95,12 +98,12 @@ class _AssistantOperations {
       pending.prepared.input,
     );
     final resolvedNew = tryResolveToolCall(pending.operation.toolName, input);
-    final canonicalTool =
-        resolvedOld?.legacyName ?? pending.operation.toolName;
+    final canonicalTool = resolvedOld?.legacyName ?? pending.operation.toolName;
     final canonicalOld = resolvedOld?.input ?? pending.prepared.input;
     final canonicalNew = resolvedNew?.input ?? input;
 
-    if (canonicalTool == 'completeHistory' && !_hasHistorySource(canonicalNew)) {
+    if (canonicalTool == 'completeHistory' &&
+        !_hasHistorySource(canonicalNew)) {
       return '补记依据必须来自本会话的用户原话';
     }
     if (const {
@@ -431,7 +434,27 @@ class _AssistantOperations {
           planningScope: _controller.planningScope,
         );
       } on ToolRejected catch (error) {
-        return ToolDecision.deny(error.message, code: error.code);
+        return ToolDecision.deny(
+          error.message,
+          code: error.code,
+          details: error.details,
+        );
+      } on AgentCancelled {
+        rethrow;
+      } on AgentPersistenceException {
+        rethrow;
+      } on TimeoutException {
+        return const ToolDecision.deny(
+          '读取工具所需数据超时，未执行，可稍后重试',
+          code: 'preparation_timeout',
+          details: {'retryable': true},
+        );
+      } catch (error) {
+        debugPrint('工具准备异常（${tool.name}）：${error.runtimeType}');
+        return const ToolDecision.deny(
+          '工具准备失败，未执行。请检查数据来源，勿反复修改相同参数',
+          code: 'preparation_failed',
+        );
       }
     }
     cancellation.throwIfCancelled();
@@ -528,6 +551,7 @@ class _AssistantOperations {
       ..status = switch (code) {
         'outcome_unknown' => AssistantOperationStatus.unknown,
         'permission_denied' ||
+        'proposal_cancelled' ||
         'cancelled' => AssistantOperationStatus.cancelled,
         null when !isError && !blocked => AssistantOperationStatus.succeeded,
         _ => AssistantOperationStatus.failed,

@@ -17,7 +17,7 @@ enum OutputLimitField { maxTokens, maxCompletionTokens }
 abstract final class DeepSeekFlash {
   static const contextWindowTokens = 1048576; // 输入与输出共用 1 Mi token。
   static const outputTokenLimit = 393216; // 单次最大输出，包含思考。
-  static const defaultOutputTokens = 16384; // 日常回答采用 16 Ki，避免长文或带思考时被截断。
+  static const defaultOutputTokens = 65536; // 单次回复与思考共用预算，默认留足长思考空间。
   static const maxImageTokens = 1024;
   static const maxImageBytes = 32 * 1024 * 1024;
   static const maxRequestBytes = 48 * 1024 * 1024;

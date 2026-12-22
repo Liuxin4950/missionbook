@@ -608,7 +608,8 @@ class AssistantExecutionPolicy {
     this.autoCompactionEnabled = true,
     this.compactionTriggerRatio = 0.8,
     this.compactionTargetRatio = 0.5,
-    this.summaryMaxTokens = 4096,
+    this.summaryMaxTokens = 8192,
+    this.backgroundAnalysisMaxTokens = 8192,
     this.pruneToolResultChars = 12000,
     this.defaultMaxGoalRounds = 32,
     this.minimizeToTrayWhenActive = true,
@@ -627,7 +628,8 @@ class AssistantExecutionPolicy {
     autoCompactionEnabled: true,
     compactionTriggerRatio: 0.82,
     compactionTargetRatio: 0.5,
-    summaryMaxTokens: 6144,
+    summaryMaxTokens: 16384,
+    backgroundAnalysisMaxTokens: 16384,
     pruneToolResultChars: 12000,
     defaultMaxGoalRounds: 64,
   );
@@ -642,7 +644,8 @@ class AssistantExecutionPolicy {
     autoCompactionEnabled: true,
     compactionTriggerRatio: 0.78,
     compactionTargetRatio: 0.48,
-    summaryMaxTokens: 3072,
+    summaryMaxTokens: 4096,
+    backgroundAnalysisMaxTokens: 4096,
     pruneToolResultChars: 8192,
     defaultMaxGoalRounds: 16,
   );
@@ -671,8 +674,12 @@ class AssistantExecutionPolicy {
   /// 压缩后的目标水位比例，范围 0.25–0.85 且小于触发比例。
   final double compactionTargetRatio;
 
-  /// 摘要模型单次输出预算上限（tokens），范围 512–16384。
+  /// 摘要模型单次输出预算上限（tokens），范围 512–65536，受摘要模型单次回复预算约束。
   final int summaryMaxTokens;
+
+  /// 后台分析（分析、监督评估、会话摘要与连接检查）单次输出预算上限（tokens），
+  /// 范围 512–65536；与主回复预算独立，仍受各模型单次回复预算约束。
+  final int backgroundAnalysisMaxTokens;
 
   /// 历史工具输出无模型头尾裁剪字符阈值；0 表示关闭。
   final int pruneToolResultChars;
@@ -725,8 +732,12 @@ class AssistantExecutionPolicy {
         compactionTargetRatio >= compactionTriggerRatio) {
       throw ArgumentError('压缩目标比例需在 25% 以上且小于触发比例');
     }
-    if (summaryMaxTokens < 512 || summaryMaxTokens > 16384) {
-      throw ArgumentError('摘要输出预算需在 512–16384 之间');
+    if (summaryMaxTokens < 512 || summaryMaxTokens > 65536) {
+      throw ArgumentError('摘要输出预算需在 512–65536 之间');
+    }
+    if (backgroundAnalysisMaxTokens < 512 ||
+        backgroundAnalysisMaxTokens > 65536) {
+      throw ArgumentError('后台分析输出预算需在 512–65536 之间');
     }
     if (pruneToolResultChars < 0 || pruneToolResultChars > 100000) {
       throw ArgumentError('历史工具输出裁剪阈值无效');
@@ -748,6 +759,7 @@ class AssistantExecutionPolicy {
     double? compactionTriggerRatio,
     double? compactionTargetRatio,
     int? summaryMaxTokens,
+    int? backgroundAnalysisMaxTokens,
     int? pruneToolResultChars,
     int? defaultMaxGoalRounds,
     bool? minimizeToTrayWhenActive,
@@ -766,6 +778,8 @@ class AssistantExecutionPolicy {
         compactionTriggerRatio ?? this.compactionTriggerRatio,
     compactionTargetRatio: compactionTargetRatio ?? this.compactionTargetRatio,
     summaryMaxTokens: summaryMaxTokens ?? this.summaryMaxTokens,
+    backgroundAnalysisMaxTokens:
+        backgroundAnalysisMaxTokens ?? this.backgroundAnalysisMaxTokens,
     pruneToolResultChars: pruneToolResultChars ?? this.pruneToolResultChars,
     defaultMaxGoalRounds: defaultMaxGoalRounds ?? this.defaultMaxGoalRounds,
     minimizeToTrayWhenActive:
@@ -783,6 +797,7 @@ class AssistantExecutionPolicy {
     'compactionTriggerRatio': compactionTriggerRatio,
     'compactionTargetRatio': compactionTargetRatio,
     'summaryMaxTokens': summaryMaxTokens,
+    'backgroundAnalysisMaxTokens': backgroundAnalysisMaxTokens,
     'pruneToolResultChars': pruneToolResultChars,
     'defaultMaxGoalRounds': defaultMaxGoalRounds,
     'minimizeToTrayWhenActive': minimizeToTrayWhenActive,
@@ -827,7 +842,10 @@ class AssistantExecutionPolicy {
           : 0.5,
       summaryMaxTokens: map['summaryMaxTokens'] is int
           ? map['summaryMaxTokens']! as int
-          : 4096,
+          : 8192,
+      backgroundAnalysisMaxTokens: map['backgroundAnalysisMaxTokens'] is int
+          ? map['backgroundAnalysisMaxTokens']! as int
+          : 8192,
       pruneToolResultChars: map['pruneToolResultChars'] is int
           ? map['pruneToolResultChars']! as int
           : 12000,

@@ -111,6 +111,9 @@ class AssistantTools {
     }
   }
   final PlanningLibrary? library;
+  final _infoRequests =
+      <(String, CancellationToken), Future<Map<String, Object?>>>{};
+  ({String? session, String key, Stopwatch age})? _lastLibraryRequest;
   final Future<String> Function(Uint8List jpeg, String text, String question)?
   planningVision;
   final String Function()? planningVisionVersion;
@@ -339,6 +342,7 @@ class AssistantTools {
     Set<String> foldableInputKeys = const {},
     String? foldRecoveryHint,
     List<String> preservedOutputKeys = _defaultPreservedOutputKeys,
+    List<String> historyOutputKeys = const [],
   }) => AgentTool(
     definition: ToolDefinition(
       name: name,
@@ -352,6 +356,7 @@ class AssistantTools {
     foldableInputKeys: foldableInputKeys,
     foldRecoveryHint: foldRecoveryHint,
     preservedOutputKeys: preservedOutputKeys,
+    historyOutputKeys: historyOutputKeys,
   );
 
   static Map<String, Object?> _schema(

@@ -71,6 +71,7 @@ ParsedInteractionMessage parseAssistantInteractions({
   required String messageId,
   required String text,
   required bool hostAuthored,
+  bool inferSimpleQuestion = false,
 }) {
   final lines = text.split('\n');
   final kept = <String>[];
@@ -118,9 +119,58 @@ ParsedInteractionMessage parseAssistantInteractions({
     // 未闭合的流式片段或半包不能产生按钮，原文保留。
     kept.addAll(lines.sublist(fenceStart));
   }
+  if (inferSimpleQuestion && !hostAuthored && requests.isEmpty) {
+    final fallback = _simpleIdentityQuestion(
+      text,
+      requestId: _hostInteractionId(sessionId, messageId, 0),
+    );
+    if (fallback != null) requests.add(fallback);
+  }
   return ParsedInteractionMessage(
     requests: List.unmodifiable(requests),
     displayText: kept.join('\n').trim(),
+  );
+}
+
+/// 只为单个直接身份提问补充“是/不是”，不从代码、引用或多个问题推测答案。
+InteractionRequest? _simpleIdentityQuestion(
+  String text, {
+  required String requestId,
+}) {
+  if (text.contains('`') || RegExp(r'[？?]').allMatches(text).length != 1) {
+    return null;
+  }
+  final pattern = RegExp(
+    r'(^|[：:，,。！!\s*])((?:你|您)是([\u4e00-\u9fffA-Za-z0-9]{1,20})吗[？?])',
+  );
+  final candidates = <String>[];
+  for (final line in text.split('\n')) {
+    if (line.trimLeft().startsWith('>')) continue;
+    for (final match in pattern.allMatches(line)) {
+      final subject = match.group(3)!;
+      if (subject.startsWith('不') || subject.startsWith('没')) continue;
+      final prefix = line.substring(0, match.start + match.group(1)!.length);
+      if ('“'.allMatches(prefix).length != '”'.allMatches(prefix).length ||
+          '「'.allMatches(prefix).length != '」'.allMatches(prefix).length ||
+          '"'.allMatches(prefix).length.isOdd) {
+        continue;
+      }
+      candidates.add(match.group(2)!);
+    }
+  }
+  if (candidates.length != 1) return null;
+  return _parseRequest(
+    {
+      'kind': 'quick_replies',
+      'question': candidates.single,
+      'options': [
+        {'label': '是'},
+        {'label': '不是'},
+      ],
+      'allowFreeText': true,
+    },
+    hostAuthored: false,
+    requestId: requestId,
   );
 }
 

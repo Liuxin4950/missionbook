@@ -430,6 +430,7 @@ final class AgentSession {
         userMessage: input,
         history: transcript,
         contextHistory: contextMessages,
+        resumeReason: input == null ? _state.lastStopReason : null,
         executedCall: _state.executedCall,
         resolvedOutcome: _state.resolvedOutcome,
         takeSteering: takeSteering,

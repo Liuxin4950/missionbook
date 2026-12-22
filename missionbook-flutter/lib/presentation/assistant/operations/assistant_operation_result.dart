@@ -5,6 +5,7 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
     super.key,
     required this.controller,
     required this.input,
+    required this.scope,
     required this.receipt,
     this.onOpenLibraryFile,
     this.onExportLibraryFile,
@@ -12,6 +13,7 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
 
   final AssistantController controller;
   final Map<String, Object?> input;
+  final String? scope;
   final PlanningLibraryToolReceipt receipt;
   final void Function(String fileId, String name)? onOpenLibraryFile;
   final ValueChanged<String>? onExportLibraryFile;
@@ -21,8 +23,8 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
     final line = receipt.nextStartLine;
     final character = receipt.nextStartChar;
     final offset = receipt.nextOffset;
-    if (line != null) positions['startLine'] = line;
-    if (character != null) positions['startChar'] = character;
+    if (line != null) return {'startLine': line};
+    if (character != null) return {'startChar': character};
     if (offset != null) positions['offset'] = offset;
     return positions;
   }
@@ -30,14 +32,16 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
   Future<void> _continueRead(BuildContext context) async {
     final fileId = receipt.fileId;
     if (controller.isBusy) return;
-    final isList = input['scope'] == 'list';
+    final isList = scope == 'list';
     if (!isList && fileId == null) return;
-    final nextRead = isList
+    final outline = scope == 'outline';
+    final nextRead = isList || outline
         ? <String, Object?>{
             'method': 'get',
-            'scope': 'list',
+            'scope': outline ? 'outline' : 'list',
+            if (outline) 'fileId': fileId,
             'offset': receipt.nextOffset,
-            'limit': input['limit'] as int? ?? 12,
+            'limit': input['limit'] as int? ?? (outline ? 30 : 12),
             if (input['query'] case final String query) 'query': query,
           }
         : <String, Object?>{
@@ -50,18 +54,14 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
           };
     try {
       await controller.send(
-        '${isList ? '继续浏览' : '请继续读取资料库文件「${receipt.name ?? fileId}」的下一段，并在回答中接续前文。'}'
+        '${isList || outline ? '继续浏览' : '请继续读取资料库文件「${receipt.name ?? fileId}」的下一段，并在回答中接续前文。'}'
         '使用 library 工具，参数为 ${jsonEncode(nextRead)}。',
       );
     } on Object catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            userErrorMessage(error, fallback: '无法继续读取，请稍后重试'),
-          ),
+          content: Text(userErrorMessage(error, fallback: '无法继续读取，请稍后重试')),
         ),
       );
     }
@@ -169,7 +169,7 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
             title: Text('查看结果预览', style: textTheme.bodySmall),
             children: [SelectableText(text, style: textTheme.bodySmall)],
           ),
-        if (receipt.hasNext && (fileId != null || input['scope'] == 'list'))
+        if (receipt.hasNext && (fileId != null || scope == 'list'))
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: TextButton.icon(

@@ -43,7 +43,9 @@ Object _planningResultIdentity(ToolResultMessage result) {
   // 每次查询生成的新清单编号不是记忆内容的变化。
   if (result.toolName == 'memory' || result.toolName == 'getMemory') {
     data.remove('selectionId');
+    data.remove('asOf');
   }
+  if (result.toolName == 'library') data.remove('repeatHint');
   return data;
 }
 
@@ -358,7 +360,12 @@ class _AssistantSessions {
         await _refreshConversations();
       });
 
-  void _beginTurn({required AssistantToolEntryPoint entryPoint}) {
+  void _beginTurn({
+    required AssistantToolEntryPoint entryPoint,
+    bool automatic = false,
+  }) {
+    _controller._cancelRecovery();
+    if (!automatic) _controller._recoveryAttempts = 0;
     _turnPersona = _controller.persona;
     _controller._resumeWatchdog?.cancel();
     _sending = true;
@@ -375,20 +382,28 @@ class _AssistantSessions {
 
   Future<void> _finishTurn(AgentRunResult result) async {
     _errorMessage = _connectionInterrupted
-        ? (_controller._shouldAutoResumePlanningGoal(result)
-              ? null
-              : '连接中断已恢复，可以继续本轮或发送新消息')
+        ? '连接中断已恢复，可以继续本轮或发送新消息'
         : result.failure?.message;
-    await _refreshConversations();
+    try {
+      await _refreshConversations();
+    } catch (error) {
+      // 会话索引是辅助视图。主日志已经提交，不能因此丢弃完成事件。
+      debugPrint('会话列表刷新失败：${error.runtimeType}');
+      _errorMessage ??= '会话列表刷新失败，本轮记录已保留';
+    }
   }
 
-  Future<void> resume() async {
+  Future<void> resume({bool automatic = false}) async {
     final current = active;
-    if (current != null && !current.needsReopen) {
-      await _controller._applyNextTurnSettings(current);
-    }
-    _beginTurn(entryPoint: AssistantToolEntryPoint.chat);
+    _beginTurn(
+      entryPoint: automatic ? _toolEntryPoint : AssistantToolEntryPoint.chat,
+      automatic: automatic,
+    );
+    final generation = _controller._turnGeneration;
     try {
+      if (current != null && !current.needsReopen) {
+        await _controller._applyNextTurnSettings(current);
+      }
       final stale = active;
       if (stale != null && stale.needsReopen) {
         final id = stale.id;
@@ -397,13 +412,16 @@ class _AssistantSessions {
         await _controller._applyNextTurnSettings(_requireSession());
       }
       final session = _requireSession();
+      await _refreshMemoryContext(session, topic: _lastUserInput);
       await _removeStaleRecentContext(session);
       if (_sendCancelled) return;
       await session.replaceContext(
         source: 'mission_book_context',
         text: _contextText(),
       );
-      await session.replaceContext(source: 'mission_book_entry', text: null);
+      if (!automatic) {
+        await session.replaceContext(source: 'mission_book_entry', text: null);
+      }
       if (session.systemPrompt != _controller._effectiveSystemPrompt) {
         await session.setSystemPrompt(_controller._effectiveSystemPrompt);
       }
@@ -421,13 +439,21 @@ class _AssistantSessions {
       await _finishTurn(result);
       final resumedSessionId = session.id;
       scheduleMicrotask(
-        () =>
-            _controller._schedulePostTurnContinuation(resumedSessionId, result),
+        () => _controller._schedulePostTurnContinuation(
+          resumedSessionId,
+          result,
+          generation,
+        ),
       );
     } catch (error) {
-      _controller._setError(
-        userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
+      final message = userErrorMessage(
+        error,
+        fallback: '操作未完成，请重试；仍有问题时检查模型设置',
       );
+      _controller._setError(message);
+      if (automatic && current != null) {
+        await _controller._blockTurn(current.id, 'resume_failed', message);
+      }
     } finally {
       _sending = false;
       _refreshSnapshot();
@@ -478,11 +504,9 @@ class _AssistantSessions {
       return null;
     }
     final current = active;
-    if (current != null && !current.needsReopen) {
-      await _controller._applyNextTurnSettings(current);
-    }
     final originDraftKey = _controller.draftKey;
     _beginTurn(entryPoint: entryPoint);
+    final generation = _controller._turnGeneration;
     _lastUserInput = message.text;
     String? createdSessionId;
     String? goalSessionId;
@@ -490,6 +514,10 @@ class _AssistantSessions {
     var previousGoalArmed = false;
     var goalChanged = false;
     try {
+      if (current != null && !current.needsReopen) {
+        await _controller._applyNextTurnSettings(current);
+      }
+      if (_sendCancelled) return null;
       final stale = active;
       if (stale != null && stale.needsReopen) {
         final id = stale.id;
@@ -592,11 +620,20 @@ class _AssistantSessions {
         () => _controller._schedulePostTurnContinuation(
           completedSessionId,
           result,
+          generation,
         ),
       );
       return result;
     } catch (error) {
-      _controller._setError(userErrorMessage(error, fallback: '会话操作未完成，请重试'));
+      final reason = userErrorMessage(error, fallback: '会话操作未完成，请重试');
+      _controller._setError(reason);
+      final session = active;
+      if (session != null &&
+          generation == _controller._turnGeneration &&
+          (!goalChanged ||
+              session.transcript.any((item) => item.id == message.id))) {
+        await _controller._blockTurn(session.id, 'send_failed', reason);
+      }
       return null;
     } finally {
       final session = active;
@@ -652,6 +689,9 @@ class _AssistantSessions {
     required bool connectionInterrupted,
     required String pendingReason,
   }) {
+    if (!connectionInterrupted) {
+      _controller._cancelRecovery();
+    }
     _sendCancelled = true;
     _connectionInterrupted = connectionInterrupted;
     final currentId = active?.id;
@@ -1029,6 +1069,14 @@ class _AssistantSessions {
     }
   }
 
+  String? _memoryRevision;
+  static const _memoryTools = {
+    'memory',
+    'getMemory',
+    'saveMemory',
+    'manageMemory',
+  };
+
   Future<void> _refreshMemoryContext(
     AgentSession session, {
     String? topic,
@@ -1038,6 +1086,7 @@ class _AssistantSessions {
     if (assembler != null) {
       var memoryText = '';
       String? revision;
+      String? queryRevision;
       _memoryWarning = null;
       _summaryRequestRunning = false;
       List<Map<String, Object?>> injected = const [];
@@ -1048,6 +1097,10 @@ class _AssistantSessions {
         );
         injected = loaded.injected;
         revision = loaded.revision;
+        if (revision != null && _controller.toolFactory.hasContextTools) {
+          queryRevision =
+              '$revision:${await assembler.memory.selectionRevision()}';
+        }
         _memoryWarning = loaded.warning;
         if (!loaded.isEmpty) {
           memoryText =
@@ -1056,9 +1109,19 @@ class _AssistantSessions {
               '用户更正优先）：${loaded.text}';
         }
       } catch (_) {
+        revision = null;
+        injected = const [];
         debugPrint('记忆上下文读取失败，已跳过本轮记忆');
         _memoryWarning = MemoryContextAssembler.readWarning;
       }
+      if (_controller.toolFactory.hasContextTools &&
+          (queryRevision == null || queryRevision != _memoryRevision)) {
+        await session.invalidateToolResults(
+          toolNames: _memoryTools,
+          persist: false,
+        );
+      }
+      _memoryRevision = queryRevision;
       _lastMemoryInjection = const [];
       await session.replaceContext(
         source: 'mission_book_memory',
@@ -1088,15 +1151,14 @@ class _AssistantSessions {
 
   Future<void> _attachSession(AgentSession session) async {
     await _detachListeners();
+    // 旧会话没有可信的版本基线，首次接入时清理一次。后续依据事实版本失效。
+    _memoryRevision = null;
     await session.invalidateToolResults(
-      toolNames: const {
-        'memory',
-        'mission:operation',
-        'getMemory',
-        'saveMemory',
-        'manageMemory',
-        'getOperation',
-      },
+      toolNames: _memoryTools,
+      persist: false,
+    );
+    await session.invalidateToolResults(
+      toolNames: const {'mission:operation', 'getOperation'},
       replace: true,
     );
     if (session.systemPrompt != _controller._effectiveSystemPrompt) {
@@ -1144,6 +1206,12 @@ class _AssistantSessions {
   }
 
   Future<void> _closeSession() async {
+    if (_controller.recoveryPending) {
+      _controller._cancelRecovery();
+      if (active != null) {
+        _controller._disarmPlanningGoal(active!.id, pauseIfActive: true);
+      }
+    }
     _resetSchedule();
     await _detachListeners();
     for (final pending in _controller._pending.values) {

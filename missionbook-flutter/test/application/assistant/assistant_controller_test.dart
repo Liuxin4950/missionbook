@@ -749,6 +749,33 @@ void main() {
     expect(ai.isBusy, isFalse);
   });
 
+  test('输出预算截断展示提示并支持继续本轮', () async {
+    final model = ScriptedModel([
+      (_) => ModelResponse(
+        message: AssistantMessage(
+          provider: 'test',
+          model: 'scripted',
+          content: const [ThinkingBlock(text: '长时间思考')],
+        ),
+        stopReason: ModelStopReason.maxTokens,
+      ),
+      (_) => textResponse('继续完成'),
+    ]);
+    final ai = makeController(model);
+    await ai.initialize();
+
+    final first = await ai.send('制定复习计划');
+    expect(first?.reason, AgentStopReason.maxTokens);
+    expect(ai.errorMessage, contains('单次回复预算'));
+    expect(ai.canContinueInterrupted, isTrue);
+
+    await ai.continueInterrupted();
+    expect(ai.errorMessage, isNull);
+    expect(ai.canContinueInterrupted, isFalse);
+    expect(ai.transcript.whereType<UserMessage>(), hasLength(1));
+    expect(ai.transcript.whereType<AssistantMessage>().last.text, '继续完成');
+  });
+
   test('交互选项只发送一次类型化回答，保留草稿并在重开会话后恢复', () async {
     const interaction = '''```missionbook-interaction
 {"kind":"single_choice","question":"先处理哪一项？","options":[{"label":"只安排见面会"},{"label":"建立简历目标"}]}
@@ -870,10 +897,12 @@ void main() {
   });
 
   test('语音消息独立提交，不消费文字草稿或附件', () async {
-    final assistant = makeController(ScriptedModel([
-      (_) => textResponse('会话已建立'),
-      (_) => textResponse('收到语音'),
-    ]));
+    final assistant = makeController(
+      ScriptedModel([
+        (_) => textResponse('会话已建立'),
+        (_) => textResponse('收到语音'),
+      ]),
+    );
     await assistant.initialize();
     await assistant.send('建立会话');
     final key = assistant.draftKey;

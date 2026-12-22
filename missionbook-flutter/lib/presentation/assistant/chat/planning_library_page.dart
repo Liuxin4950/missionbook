@@ -471,7 +471,9 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
       if (file['bytes'] is int) formatPlanningBytes(file['bytes'] as int),
     ];
     if (file['pages'] != null && kind == 'pdf') {
-      parts.add('第 ${(file['position'] as int? ?? 0) + 1} / ${file['pages']} 页');
+      parts.add(
+        '第 ${(file['position'] as int? ?? 0) + 1} / ${file['pages']} 页',
+      );
     } else if (kind != 'pdf' && kind != 'image' && kind != 'binary') {
       if (file['lines'] is int) parts.add('${file['lines']} 行');
       if (file['characters'] is int &&
@@ -606,7 +608,8 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   Widget _buildFileCard(Map<String, Object?> file, AppColors appColors) {
     final missing = file['originalAvailable'] == false;
     final fileId = file['fileId'] as String?;
-    final selected = _selecting && fileId != null && _selectedIds.contains(fileId);
+    final selected =
+        _selecting && fileId != null && _selectedIds.contains(fileId);
     final iconColor = missing ? appColors.error : appColors.primary;
     final badgeColor = missing ? appColors.errorSoft : appColors.surfaceMuted;
     return Card(
@@ -656,9 +659,9 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
           _fileSubtitle(file),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: appColors.textSecondary,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: appColors.textSecondary),
         ),
         trailing: _selecting
             ? null
@@ -703,56 +706,56 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
     );
   }
 
-  Widget _buildFileList(List<Map<String, Object?>> visible, AppColors appColors) =>
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final columns = constraints.maxWidth >= 1280
-              ? 3
-              : constraints.maxWidth >= 800
-              ? 2
-              : 1;
-          if (columns > 1) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < visible.length; i += columns)
-                  Padding(
-                    padding: EdgeInsets.only(
-                      bottom: i + columns < visible.length
-                          ? AppMetrics.spaceSm
-                          : 0,
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (var col = 0; col < columns; col++) ...[
-                          if (col > 0) const SizedBox(width: AppMetrics.spaceSm),
-                          Expanded(
-                            child: i + col < visible.length
-                                ? _buildFileCard(visible[i + col], appColors)
-                                : const SizedBox.shrink(),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-              ],
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < visible.length; i++)
-                Padding(
-                  padding: EdgeInsets.only(
-                    bottom: i + 1 < visible.length ? AppMetrics.spaceSm : 0,
-                  ),
-                  child: _buildFileCard(visible[i], appColors),
+  Widget _buildFileList(
+    List<Map<String, Object?>> visible,
+    AppColors appColors,
+  ) => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = constraints.maxWidth >= 1280
+          ? 3
+          : constraints.maxWidth >= 800
+          ? 2
+          : 1;
+      if (columns > 1) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < visible.length; i += columns)
+              Padding(
+                padding: EdgeInsets.only(
+                  bottom: i + columns < visible.length ? AppMetrics.spaceSm : 0,
                 ),
-            ],
-          );
-        },
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var col = 0; col < columns; col++) ...[
+                      if (col > 0) const SizedBox(width: AppMetrics.spaceSm),
+                      Expanded(
+                        child: i + col < visible.length
+                            ? _buildFileCard(visible[i + col], appColors)
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < visible.length; i++)
+            Padding(
+              padding: EdgeInsets.only(
+                bottom: i + 1 < visible.length ? AppMetrics.spaceSm : 0,
+              ),
+              child: _buildFileCard(visible[i], appColors),
+            ),
+        ],
       );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -888,7 +891,9 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                     icon: const Icon(Icons.checklist_rounded),
                     label: const Text('多选'),
                   ),
-                if (PlatformPortsScope.maybeOf(context)?.desktopInput.supported ??
+                if (PlatformPortsScope.maybeOf(
+                      context,
+                    )?.desktopInput.supported ??
                     false)
                   Text(
                     '支持拖入任意格式文件 · 长按卡片可多选引用',
@@ -976,6 +981,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
   int _loadedStartLine = 1;
   int _loadedEndLine = 0;
   int? _nextStartLine;
+  int? _nextStartChar;
   bool _hasMoreText = false;
   List<Map<String, Object?>>? _matches;
   int? _searchTotal;
@@ -1069,12 +1075,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
   }
 
   Future<void> _loadPage(int position, {String? query}) async {
-    final part = await _library.read(
-      _id,
-      position,
-      query,
-      token: _running,
-    );
+    final part = await _library.read(_id, position, query, token: _running);
     if (part['found'] == false) {
       _message = part['message'] as String? ?? '没有找到匹配的文字';
       return;
@@ -1092,6 +1093,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
   }
 
   Future<void> _loadText({
+    int? startChar,
     int? startLine,
     int offset = 0,
     bool append = false,
@@ -1101,6 +1103,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       offset,
       null,
       startLine: startLine,
+      startChar: startChar,
       maxChars: _readerChunkChars,
       token: _running,
     );
@@ -1126,7 +1129,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
     final chunkStartLine = part['startLine'] as int? ?? startLine ?? 1;
     final chunkEndLine = part['endLine'] as int? ?? chunkStartLine;
     if (append && _continuousText.isNotEmpty) {
-      _continuousText = '$_continuousText\n$chunk';
+      _continuousText = startChar == null
+          ? '$_continuousText\n$chunk'
+          : '$_continuousText$chunk';
       _loadedEndLine = chunkEndLine;
     } else {
       _continuousText = chunk;
@@ -1135,10 +1140,17 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
     }
     _hasMoreText = part['hasMore'] == true;
     _nextStartLine = part['nextStartLine'] as int?;
+    _nextStartChar = _nextStartLine == null
+        ? part['nextStartChar'] as int?
+        : null;
     _position = _loadedStartLine > 0 ? _loadedStartLine - 1 : 0;
   }
 
-  Future<void> _runSearch(String query, {int offset = 0, bool append = false}) async {
+  Future<void> _runSearch(
+    String query, {
+    int offset = 0,
+    bool append = false,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       _clearSearch();
@@ -1307,9 +1319,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       ),
       child: Text(
         label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: appColors.textSecondary,
-        ),
+        style: Theme.of(
+          context,
+        ).textTheme.labelSmall?.copyWith(color: appColors.textSecondary),
       ),
     ),
   );
@@ -1325,12 +1337,16 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
     final barColor = depth == 0
         ? appColors.primary
         : (depth == 1 ? appColors.textSecondary : appColors.hairline);
-    final titleColor = depth <= 1 ? appColors.textPrimary : appColors.textSecondary;
+    final titleColor = depth <= 1
+        ? appColors.textPrimary
+        : appColors.textSecondary;
     final fontWeight = depth == 0
         ? FontWeight.w600
         : (depth == 1 ? FontWeight.w500 : FontWeight.w400);
     final baseStyle = _isCode
-        ? Theme.of(context).textTheme.bodySmall?.copyWith(fontFamily: 'monospace')
+        ? Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace')
         : Theme.of(context).textTheme.bodyMedium;
     final location = entry['page'] is int
         ? '第 ${entry['page']} 页'
@@ -1394,9 +1410,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       children: [
         Text(
           title,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(width: AppMetrics.spaceSm),
         _buildCountPill(outlineList.length, appColors),
@@ -1405,7 +1421,8 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
     final entries = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final entry in outlineList) _buildOutlineRow(entry, idle, appColors),
+        for (final entry in outlineList)
+          _buildOutlineRow(entry, idle, appColors),
       ],
     );
     return DecoratedBox(
@@ -1425,7 +1442,11 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                   ),
                   child: Row(
                     children: [
-                      Icon(icon, size: AppMetrics.iconSm, color: appColors.primary),
+                      Icon(
+                        icon,
+                        size: AppMetrics.iconSm,
+                        color: appColors.primary,
+                      ),
                       const SizedBox(width: AppMetrics.spaceSm),
                       Expanded(child: titleRow),
                     ],
@@ -1466,9 +1487,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       children: [
         Text(
           '书签',
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(width: AppMetrics.spaceSm),
         _buildCountPill(bookmarks.length, appColors),
@@ -1654,7 +1675,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
               borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
               border: ok
                   ? null
-                  : Border.all(color: appColors.warning.withValues(alpha: 0.35)),
+                  : Border.all(
+                      color: appColors.warning.withValues(alpha: 0.35),
+                    ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1740,7 +1763,10 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
           for (final p in (processed[k] as List? ?? const []))
             if (p is int) p,
       };
-      final unreadCount = (pageCount - processedUnion.length).clamp(0, pageCount);
+      final unreadCount = (pageCount - processedUnion.length).clamp(
+        0,
+        pageCount,
+      );
       items.add(
         Text(
           isImage
@@ -1749,9 +1775,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
               : '共 $pageCount 页 · 已阅读 $readCount 页 · 未处理 $unreadCount 页\n'
                     '文字层 $textCount 页 · OCR $ocrCount 页 · 视觉 $visionCount 页'
                     '${failedMap.isEmpty ? '' : ' · 失败 ${failedMap.length} 页'}',
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: appColors.textSecondary,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: appColors.textSecondary),
         ),
       );
       if (isImage) {
@@ -1884,9 +1910,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       items.add(
         Text(
           summary,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: appColors.textSecondary,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: appColors.textSecondary),
         ),
       );
     }
@@ -1928,10 +1954,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       FilledButton.icon(
         style: _uniformButtonStyle(),
         onPressed: idle
-            ? () => Navigator.pop(context, {
-                ..._info!,
-                'position': _position,
-              })
+            ? () => Navigator.pop(context, {..._info!, 'position': _position})
             : null,
         icon: const Icon(Icons.attach_file_rounded, size: AppMetrics.iconSm),
         label: const Text('引用到会话'),
@@ -1971,10 +1994,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
         OutlinedButton.icon(
           style: _uniformButtonStyle(),
           onPressed: () => _running?.cancel(),
-          icon: const Icon(
-            Icons.stop_circle_outlined,
-            size: AppMetrics.iconSm,
-          ),
+          icon: const Icon(Icons.stop_circle_outlined, size: AppMetrics.iconSm),
           label: const Text('停止处理'),
         ),
     ],
@@ -2008,9 +2028,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       if (_info != null && !original)
         Text(
           '原件缺失 · 已缓存的内容仍可浏览，请重新关联同版本文件后下载或更新',
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: appColors.warning,
-          ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: appColors.warning),
         ),
       if (!original && _info != null)
         Align(
@@ -2074,9 +2094,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
             subtitle: Text(
               '大小：${bytes != null ? formatPlanningBytes(bytes) : '未知'}\n'
               '原件已安全保存在个人资料库工作空间。点击「引用到会话」后，可让规划助手委派开发模式解析或转换此文件。',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: appColors.textSecondary,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: appColors.textSecondary),
             ),
           ),
         ),
@@ -2155,7 +2175,11 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
               Expanded(
                 child: Text(
                   '找到 ${searchTotal ?? matches.length} 处匹配'
-                  '${_searchMatchMode == 'all' ? '（全部命中）' : _searchMatchMode == 'partial' ? '（按命中词数优先）' : ''}'
+                  '${_searchMatchMode == 'all'
+                      ? '（全部命中）'
+                      : _searchMatchMode == 'partial'
+                      ? '（按命中词数优先）'
+                      : ''}'
                   '，展示 ${matches.length} 处',
                 ),
               ),
@@ -2291,9 +2315,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
           if (matches == null && _part?['message'] is String)
             Text(
               _part!['message'] as String,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: appColors.warning,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: appColors.warning),
             ),
           if (matches == null)
             LayoutBuilder(
@@ -2315,10 +2339,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                           child: InteractiveViewer(
                             minScale: 0.5,
                             maxScale: 4.0,
-                            child: Image.memory(
-                              _preview!,
-                              fit: BoxFit.contain,
-                            ),
+                            child: Image.memory(_preview!, fit: BoxFit.contain),
                           ),
                         ),
                       )
@@ -2440,7 +2461,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton(
-                onPressed: idle ? () => _work((_) => _loadText(startLine: 1)) : null,
+                onPressed: idle
+                    ? () => _work((_) => _loadText(startLine: 1))
+                    : null,
                 child: const Text('回到开头'),
               ),
             ),
@@ -2475,7 +2498,9 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
               endLine: _loadedEndLine > 0 ? _loadedEndLine : null,
               totalLines: lines,
             ),
-          if (_hasMoreText && !isLegacy && _nextStartLine != null)
+          if (_hasMoreText &&
+              !isLegacy &&
+              (_nextStartLine != null || _nextStartChar != null))
             Align(
               alignment: Alignment.center,
               child: OutlinedButton(
@@ -2484,6 +2509,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                     ? () => _work(
                         (_) => _loadText(
                           startLine: _nextStartLine,
+                          startChar: _nextStartChar,
                           append: true,
                         ),
                       )
@@ -2500,9 +2526,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
               child: OutlinedButton(
                 onPressed: idle
                     ? () => _work(
-                        (_) => _loadText(
-                          offset: _part!['nextOffset'] as int,
-                        ),
+                        (_) => _loadText(offset: _part!['nextOffset'] as int),
                       )
                     : null,
                 child: const Text('读取下一段'),

@@ -77,10 +77,23 @@ abstract interface class PlanningLibrary {
     int maxBytes = 20 * 1024 * 1024,
   });
   Future<String?> extractTextFromPath(String path, {int maxChars = 16000});
-  Future<Map<String, Object?>> list(int offset, {String? query, int limit = 12});
+  Future<Map<String, Object?>> list(
+    int offset, {
+    String? query,
+    int limit = 12,
+  });
   Future<Map<String, Object?>> describe(
     String id, {
     bool ensureIndex = false,
+    CancellationToken? token,
+  });
+
+  /// 返回完整目录中的一页，offset 为目录条目偏移，不是正文行号。
+  Future<Map<String, Object?>> outline(
+    String id, {
+    int offset = 0,
+    int limit = 30,
+    int? maxResultBytes,
     CancellationToken? token,
   });
   Future<Map<String, Object?>> read(
@@ -154,19 +167,7 @@ AssistantAttachment libraryReference(
   Uint8List.fromList(
     utf8.encode(
       '$libraryReferenceHint${jsonEncode({
-        for (final field in [
-          'fileId',
-          'name',
-          'version',
-          'position',
-          'pages',
-          'kind',
-          'bytes',
-          'parts',
-          'characters',
-          'lines',
-          'writable',
-        ])
+        for (final field in ['fileId', 'name', 'version', 'position', 'pages', 'kind', 'bytes', 'parts', 'characters', 'lines', 'writable'])
           if (info.containsKey(field)) field: info[field],
       })}',
     ),
@@ -358,21 +359,23 @@ bool isHtmlLibraryFile(String? extension, String name) {
   return resolved == 'html' || resolved == 'htm' || resolved == 'xhtml';
 }
 
-String planningFileKindLabel(String? kind, {String? extension}) => switch (kind) {
-  'pdf' => 'PDF',
-  'image' => '图片',
-  'office_docx' => 'Word 文档',
-  'office_xlsx' => 'Excel 表格',
-  'office_pptx' => 'PPT 演示',
-  'ebook_epub' => 'EPUB 电子书',
-  'text' => isHtmlLibraryFile(extension, '')
-      ? '网页 HTML'
-      : isPlanningCodeExtension(extension)
-      ? '代码'
-      : '文本',
-  'binary' => '通用文件',
-  _ => '文件',
-};
+String planningFileKindLabel(String? kind, {String? extension}) =>
+    switch (kind) {
+      'pdf' => 'PDF',
+      'image' => '图片',
+      'office_docx' => 'Word 文档',
+      'office_xlsx' => 'Excel 表格',
+      'office_pptx' => 'PPT 演示',
+      'ebook_epub' => 'EPUB 电子书',
+      'text' =>
+        isHtmlLibraryFile(extension, '')
+            ? '网页 HTML'
+            : isPlanningCodeExtension(extension)
+            ? '代码'
+            : '文本',
+      'binary' => '通用文件',
+      _ => '文件',
+    };
 
 String formatPlanningCharCount(int chars) {
   if (chars < 1000) return '$chars 字';

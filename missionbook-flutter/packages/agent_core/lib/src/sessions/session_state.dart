@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../agent_result.dart';
 import '../content_block.dart';
 import '../message.dart';
@@ -48,6 +50,7 @@ final class SessionState {
   Map<String, ToolCallBlock> get executedCalls =>
       Map.unmodifiable(_executedCalls);
   CowSet<String> _startedReadOnly = CowSet();
+  CowSet<String> _writeCalls = CowSet();
   CowSet<String> _usedCallIds = CowSet();
   CowMap<String, ToolResultMessage> _unknown = CowMap();
   CowMap<String, ToolOutput> _resolved = CowMap();
@@ -125,6 +128,7 @@ final class SessionState {
         _started.addAll(original._started);
         _executedCalls.addAll(original._executedCalls);
         _startedReadOnly.addAll(original._startedReadOnly);
+        _writeCalls.addAll(original._writeCalls);
         _usedCallIds.addAll(original._usedCallIds);
         _unknown.addAll(original._unknown);
         _resolved.addAll(original._resolved);
@@ -177,7 +181,11 @@ final class SessionState {
               ? proposed.input
               : readObject(data['input']),
         );
-        if (data['readOnly'] == true) _startedReadOnly.add(callId);
+        if (data['readOnly'] == true) {
+          _startedReadOnly.add(callId);
+        } else if (data['readOnly'] == false) {
+          _writeCalls.add(callId);
+        }
       case 'turn_ended':
         if (openTurnId == null ||
             readString(data, 'turnId') != openTurnId ||
@@ -260,8 +268,12 @@ final class SessionState {
           throw const FormatException('无效工具名称');
         }
         final nameSet = names.cast<String>().toSet();
-        final persist = data['persist'] is bool ? data['persist'] as bool : true;
-        final replace = data['replace'] is bool ? data['replace'] as bool : false;
+        final persist = data['persist'] is bool
+            ? data['persist'] as bool
+            : true;
+        final replace = data['replace'] is bool
+            ? data['replace'] as bool
+            : false;
         if (replace) {
           _refreshToolNames.clear();
         }
@@ -571,11 +583,24 @@ final class SessionState {
           )) {
         dependsOnResult = true;
         if (!_projectionOverrides.containsKey(message.id)) {
+          final wasWrite = _writeCalls.contains(message.toolCallId);
           replacements[message.id] = ToolResultMessage(
             id: message.id,
             toolCallId: message.toolCallId,
             toolName: message.toolName,
-            text: '[${message.toolName} 旧查询结果已失效；需要当前事实时请重新查询。]',
+            text: jsonEncode({
+              'status': 'stale',
+              'total': null,
+              'requiresRefresh': true,
+              if (wasWrite)
+                'writeOutcome': message.errorCode == 'outcome_unknown'
+                    ? 'unknown'
+                    : message.isError
+                    ? 'error'
+                    : 'success',
+              'reason': 'source_invalidated',
+              'message': '旧查询结果已失效；需要当前事实时请重新查询。不要重复执行已提交的写入。',
+            }),
             isError: message.isError,
             errorCode: message.errorCode,
           );
@@ -729,6 +754,7 @@ final class SessionState {
     .._started = _started.fork()
     .._executedCalls = _executedCalls.fork()
     .._startedReadOnly = _startedReadOnly.fork()
+    .._writeCalls = _writeCalls.fork()
     .._usedCallIds = _usedCallIds.fork()
     .._unknown = _unknown.fork()
     .._resolved = _resolved.fork()

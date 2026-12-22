@@ -396,6 +396,7 @@ String assistantToolLabel(String name, [Map<String, Object?>? input]) {
     'updateAssistantPersona' => '修改助手设定',
     'rollbackAssistantPersona' => '回滚助手设定',
     'listPlanningFiles' => '查看个人资料库',
+    'getPlanningOutline' => '读取资料目录',
     'createPlanningFile' => '新建资料文件',
     'appendPlanningFile' => '追加写入资料',
     'replacePlanningFile' => '编辑资料文件',

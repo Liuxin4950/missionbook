@@ -194,12 +194,16 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _consumeNewAssistantRequest() => _platformRead(() async {
-    final id = await _overlayChannel.invokeMethod<String>('consumeAssistantRequest');
+    final id = await _overlayChannel.invokeMethod<String>(
+      'consumeAssistantRequest',
+    );
     if (mounted && id != null) await _openPendingRequest(id);
   }, '无法打开助手提问');
 
   Future<void> _handleOverlayCall(MethodCall call) async {
-    if (call.method == 'pendingAssistantRequest') await _consumeNewAssistantRequest();
+    if (call.method == 'pendingAssistantRequest') {
+      await _consumeNewAssistantRequest();
+    }
     if (call.method == 'pendingOpen') await _consumePendingAssistantOpen();
     if (call.method == 'pendingMission') await _consumeAssistantMission();
     if (call.method == 'pendingRecord') await _consumeAssistantRecord();
@@ -226,7 +230,8 @@ class _AppShellState extends State<AppShell> {
       await openProactiveInboxUi(context, id);
       return;
     }
-    if (request.header.source == PendingRequestSource.supervision && target?.missionId != null) {
+    if (request.header.source == PendingRequestSource.supervision &&
+        target?.missionId != null) {
       await widget.assistant?.openMissionReference(target!.missionId!);
       if (mounted) await showAssistantConversation(context);
       return;
@@ -280,10 +285,11 @@ class _AppShellState extends State<AppShell> {
         await assistant.openConversation(sessionId);
       }
       if (!mounted) return;
-      await showAssistantConversation(
-        context,
-        initialOperationCallId: operationId,
-      );
+      if (operationId == null || operationId.isEmpty) {
+        _message('这份提案已失效，请重新提出');
+        return;
+      }
+      await showAssistantOperationReview(context, assistant, operationId);
     } catch (error, stack) {
       debugPrint('打开待处理审查失败：$error\n$stack');
       if (mounted) _message('无法打开待处理审查，请刷新后重试');

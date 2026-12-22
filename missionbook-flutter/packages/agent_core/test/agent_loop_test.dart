@@ -661,6 +661,8 @@ void main() {
     );
     final result = await agent.run(input: '操作');
     expect(result.reason, AgentStopReason.maxTokens);
+    expect(result.failure?.code, 'max_tokens');
+    expect(result.failure?.message, contains('继续本轮'));
     expect(result.answer, isNull);
     expect(writes, 0);
     expect(_errorCode(result.messages.last), 'not_executed');

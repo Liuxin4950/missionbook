@@ -88,7 +88,8 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
     final operation = widget.operation;
     final resolved = tryResolveToolCall(operation.toolName, operation.input);
     final canonicalName = resolved?.legacyName ?? operation.toolName;
-    final libraryReceipt = canonicalName == 'library' &&
+    final libraryReceipt =
+        libraryToolNames.contains(canonicalName) &&
             operation.status == AssistantOperationStatus.succeeded
         ? parsePlanningLibraryToolReceipt(operation.output)
         : null;
@@ -162,7 +163,8 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
           if (libraryReceipt != null)
             AssistantPlanningLibraryResultCard(
               controller: widget.controller,
-              input: resolved?.input ?? operation.input,
+              input: operation.input,
+              scope: planningLibraryScope(operation.toolName, operation.input),
               receipt: libraryReceipt,
               onOpenLibraryFile: widget.onOpenLibraryFile,
               onExportLibraryFile: widget.onExportLibraryFile,

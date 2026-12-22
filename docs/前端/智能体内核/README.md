@@ -26,7 +26,7 @@
 |---|---|
 | [agent_loop.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_loop.dart) | 一轮控制器：准备上下文（含视图层旧工具输出裁剪与锚定用量估算）→ 请求模型 → 执行工具 → 接收 `takeSteering` 轮中引导 → 3 阶段自动压缩与非致命预压缩降级 → 结算 |
 | [tool_progress.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool_progress.dart) | 分级无进展重复提醒（`reminderThresholds`）、可配置熔断阈值（`pauseThreshold` 可为空）与重复写入保护 |
-| [tool.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool.dart) | 工具协议：`AgentTool`（含 `maxOutputBytes`/`foldableInputKeys`/`foldRecoveryHint`/`preservedOutputKeys` 声明式扩展）、`ToolContext.maxOutputBytes` 本轮回执预算、`ToolDefinition`/`ToolOutput`（`bounded()` 截断）、Schema 校验与 `ToolAuthorizer` 授权 |
+| [tool.dart](../../../missionbook-flutter/packages/agent_core/lib/src/tool.dart) | 工具协议：`AgentTool`（含 `maxOutputBytes`/`foldableInputKeys`/`foldRecoveryHint`/`preservedOutputKeys`/`historyOutputKeys` 声明式扩展）、`ToolContext.maxOutputBytes` 本轮回执预算、`ToolDefinition`/`ToolOutput`（`bounded()` 截断）、Schema 校验与 `ToolAuthorizer` 授权 |
 | [agent_event.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_event.dart) / [agent_result.dart](../../../missionbook-flutter/packages/agent_core/lib/src/agent_result.dart) | 运行过程事件（含 `ContextCompactionFailed`、`ToolRepeatReminderIssued`）与一轮结果快照、停止原因、持久化异常 |
 | [cancellation.dart](../../../missionbook-flutter/packages/agent_core/lib/src/cancellation.dart) | 取消令牌与截止时间取消 |
 
@@ -119,6 +119,8 @@
 | [companion_host_tasks_api.dart](../../../missionbook-flutter/packages/dsh_client/lib/src/companion_host_tasks_api.dart) / [dsh_go_api.dart](../../../missionbook-flutter/packages/dsh_client/lib/src/dsh_go_api.dart) | Host 侧持久任务、dsh-go 桥接能力 |
 
 ## 数据流概览
+
+长 JSON 回执在历史请求中投影为 `contentState=evicted`，只保留状态与工具声明的定位字段，原日志不变。主动失效的结果使用 `status=stale` 并清理相关派生内容。模型请求重试只处理通信故障，轮次恢复由宿主按停止原因调度。续接时沿用历史和已提交写入的防重检查，未知结果必须先核对。
 
 ```text
 agent_core（本机助手）

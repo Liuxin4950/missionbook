@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-
 import '../../domain/entities/pending_request.dart';
 
 /// 来源适配器：只读取来源公开状态并把动作回投给来源业务入口。
@@ -44,9 +43,8 @@ final class PendingRequestService extends ChangeNotifier {
     PendingRequestStore? store,
     DateTime Function()? clock,
     this.openQuestionSession,
-  })
-    : _store = store ?? MemoryPendingRequestStore(),
-      _clock = clock ?? DateTime.now;
+  }) : _store = store ?? MemoryPendingRequestStore(),
+       _clock = clock ?? DateTime.now;
 
   final PendingRequestStore _store;
   final DateTime Function() _clock;
@@ -66,14 +64,17 @@ final class PendingRequestService extends ChangeNotifier {
   bool _loaded = false;
   Future<void>? _startFuture;
 
-  List<PendingRequest> get requests =>
-      [for (final request in _requests) _project(request)];
+  List<PendingRequest> get requests => [
+    for (final request in _requests) _project(request),
+  ];
 
-  List<PendingRequestSummary> get summaries =>
-      [for (final request in _requests) _project(request).header.toSummary()];
+  List<PendingRequestSummary> get summaries => [
+    for (final request in _requests) _project(request).header.toSummary(),
+  ];
 
-  int get pendingCount =>
-      _requests.where((request) => request.header.status == PendingRequestStatus.pending).length;
+  int get pendingCount => _requests
+      .where((request) => request.header.status == PendingRequestStatus.pending)
+      .length;
 
   PendingRequest? find(String id) {
     for (final request in _requests) {
@@ -134,7 +135,9 @@ final class PendingRequestService extends ChangeNotifier {
     }
     // 实时来源接管同一 id 后，旧快照不能在答复完成后重新进入列表。
     final liveIds = {for (final source in collected) source.request.header.id};
-    _recoveryRequests.removeWhere((id, _) => liveIds.contains(id) || _manualRequests.containsKey(id));
+    _recoveryRequests.removeWhere(
+      (id, _) => liveIds.contains(id) || _manualRequests.containsKey(id),
+    );
     for (final recovery in _recoveryRequests.values) {
       collected.add(_SourceRequest(recovery, null));
     }
@@ -187,14 +190,20 @@ final class PendingRequestService extends ChangeNotifier {
     await refresh();
     final request = find(id);
     if (request == null) {
-      return const PendingRequestActionResult(PendingRequestActionResultStatus.stale);
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.stale,
+      );
     }
     if (request.header.version != version) {
-      return const PendingRequestActionResult(PendingRequestActionResultStatus.stale);
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.stale,
+      );
     }
     if (request.header.expiresAt case final int at
         when at <= _clock().millisecondsSinceEpoch) {
-      return const PendingRequestActionResult(PendingRequestActionResultStatus.stale);
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.stale,
+      );
     }
     final spec = _specFor(request, action, actionId);
     if (spec == null || !spec.enabled) {
@@ -214,14 +223,20 @@ final class PendingRequestService extends ChangeNotifier {
         _recoveryRequests.remove(id);
         _manualRequests.remove(id);
         await refresh();
-        return const PendingRequestActionResult(PendingRequestActionResultStatus.handled);
+        return const PendingRequestActionResult(
+          PendingRequestActionResultStatus.handled,
+        );
       }
-      return const PendingRequestActionResult(PendingRequestActionResultStatus.stale);
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.stale,
+      );
     }
 
     final key = id;
     if (_inflight.contains(key)) {
-      return const PendingRequestActionResult(PendingRequestActionResultStatus.retryable);
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.retryable,
+      );
     }
     _inflight.add(key);
     _temporaryStatuses[id] = PendingRequestStatus.submitting;
@@ -288,7 +303,9 @@ final class PendingRequestService extends ChangeNotifier {
       ..addEntries(
         snapshots
             // 系统能力请求是平台实时状态，不能按业务请求恢复成失效快照。
-            .where((snapshot) => snapshot.kind != PendingRequestKind.capability.name)
+            .where(
+              (snapshot) => snapshot.kind != PendingRequestKind.capability.name,
+            )
             .map((snapshot) => MapEntry(snapshot.id, _recoveryFrom(snapshot))),
       );
   }
@@ -341,29 +358,34 @@ final class PendingRequestService extends ChangeNotifier {
       final groupKey = (dedupeKey != null && dedupeKey.isNotEmpty)
           ? 'dedupe:$dedupeKey'
           : 'single:${source.request.header.id}:${order.length}';
-      groups.putIfAbsent(groupKey, () {
-        order.add(groupKey);
-        return <_SourceRequest>[];
-      }).add(source);
+      groups
+          .putIfAbsent(groupKey, () {
+            order.add(groupKey);
+            return <_SourceRequest>[];
+          })
+          .add(source);
     }
 
     final requests = <PendingRequest>[];
-    final actionAdapters =
-        <String, Map<String, PendingRequestAdapter?>>{};
+    final actionAdapters = <String, Map<String, PendingRequestAdapter?>>{};
     for (final groupKey in order) {
       final members = groups[groupKey]!;
       final primary = _primary(members);
       final mergedActions = <PendingRequestActionSpec>[];
       final mergedSourceRefs = <String>[];
-      final seenActions = <String>{};
+      final actionIndexes = <String, int>{};
       final seenRefs = <String>{};
       final adaptersByAction = <String, PendingRequestAdapter?>{};
 
       for (final member in members) {
         for (final spec in member.request.header.actions) {
-          if (!spec.enabled) continue;
-          if (seenActions.add(spec.identity)) {
+          final index = actionIndexes[spec.identity];
+          if (index == null) {
+            actionIndexes[spec.identity] = mergedActions.length;
             mergedActions.add(spec);
+            adaptersByAction[spec.identity] = member.adapter;
+          } else if (!mergedActions[index].enabled && spec.enabled) {
+            mergedActions[index] = spec;
             adaptersByAction[spec.identity] = member.adapter;
           }
         }
@@ -373,7 +395,9 @@ final class PendingRequestService extends ChangeNotifier {
       }
 
       final header = primary.request.header.copyWith(
-        actions: mergedActions.isEmpty ? primary.request.header.actions : mergedActions,
+        actions: mergedActions.isEmpty
+            ? primary.request.header.actions
+            : mergedActions,
         sourceRefs: mergedSourceRefs.isEmpty
             ? primary.request.header.sourceRefs
             : mergedSourceRefs,

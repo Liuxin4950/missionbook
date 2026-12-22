@@ -148,6 +148,9 @@ typedef MemoryReview = ({
 abstract interface class MemoryRepository {
   /// 更正、墓碑与已到期条目的事实版本；使用统计与新增不会使旧回答失效。
   Future<String> contextRevision();
+
+  /// 查询快照还需要感知新增条目，避免将旧空结果当成当前事实。
+  Future<String> selectionRevision();
   Future<Map<String, Object?>> queryMemory({
     String? goalId,
     String? search,

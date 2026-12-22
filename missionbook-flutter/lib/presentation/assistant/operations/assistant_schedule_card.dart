@@ -1,4 +1,5 @@
 import '../../../domain/calendar_date.dart';
+import '../../../domain/entities/mission_entities.dart';
 import '../../../core/theme/app_tokens.dart';
 import 'dart:convert';
 
@@ -38,6 +39,7 @@ class AssistantScheduleCard extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 640),
         builder: (_) => _PlanItemEditor(
           row: row,
+          original: operation.planOriginals[row['itemId']],
           onSave: (updated) async {
             final items = AssistantScheduleService.rows(operation.input);
             final index = items.indexWhere(
@@ -345,6 +347,15 @@ class AssistantScheduleCard extends StatelessWidget {
           const SizedBox(height: AppMetrics.spaceXs),
           Text(objective, style: Theme.of(context).textTheme.bodySmall),
         ],
+        if (!isSkip && item['description'] is String) ...[
+          const SizedBox(height: AppMetrics.spaceXs),
+          Text(
+            (item['description'] as String).trim().isEmpty
+                ? '清空任务说明'
+                : '任务说明：${item['description']}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
       ],
     );
     return Container(
@@ -561,9 +572,14 @@ class AssistantScheduleCard extends StatelessWidget {
 }
 
 class _PlanItemEditor extends StatefulWidget {
-  const _PlanItemEditor({required this.row, required this.onSave});
+  const _PlanItemEditor({
+    required this.row,
+    required this.onSave,
+    this.original,
+  });
   final Map<String, Object?> row;
   final Future<String?> Function(Map<String, Object?>) onSave;
+  final MissionDetail? original;
   @override
   State<_PlanItemEditor> createState() => _PlanItemEditorState();
 }
@@ -575,6 +591,12 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
   );
   late final _objective = TextEditingController(
     text: widget.row['objective'] as String? ?? '',
+  );
+  late final _description = TextEditingController(
+    text:
+        widget.row['description'] as String? ??
+        widget.original?.mission.description ??
+        '',
   );
   late final _location = TextEditingController(
     text: widget.row['location'] as String? ?? '',
@@ -597,6 +619,7 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
     for (final controller in [
       _title,
       _objective,
+      _description,
       _location,
       _date,
       _minutes,
@@ -635,6 +658,18 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
       } else {
         input['location'] = _location.text;
       }
+    }
+    if (widget.row['kind'] == 'CREATE') {
+      if (_description.text.trim().isEmpty) {
+        input.remove('description');
+      } else {
+        input['description'] = _description.text;
+      }
+    } else if (widget.row['kind'] == 'UPDATE' &&
+        (widget.row.containsKey('description') ||
+            _description.text.trim() !=
+                (widget.original?.mission.description ?? '').trim())) {
+      input['description'] = _description.text;
     }
     if (_fixed) {
       input['fixedStartLocal'] = _time.text.trim();
@@ -688,6 +723,15 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
                   minLines: 1,
                   maxLines: 3,
                   decoration: const InputDecoration(labelText: '具体目标（可选）'),
+                ),
+                const SizedBox(height: AppMetrics.spaceMd),
+                TextFormField(
+                  key: const Key('plan-item-description'),
+                  controller: _description,
+                  enabled: !_saving,
+                  minLines: 1,
+                  maxLines: 4,
+                  decoration: const InputDecoration(labelText: '任务说明（可选）'),
                 ),
               ],
               if (widget.row['kind'] == 'CREATE') ...[

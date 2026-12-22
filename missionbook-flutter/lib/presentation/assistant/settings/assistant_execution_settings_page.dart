@@ -71,6 +71,12 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
   bool get _dirty =>
       jsonEncode(_draft.toJson()) != jsonEncode(_synced.toJson());
 
+  List<int> _tokenOptions(List<int> presets, int current) =>
+      presets.contains(current) ? presets : ([...presets, current]..sort());
+
+  String _tokenLabel(int tokens) =>
+      tokens % 1024 == 0 ? '${tokens ~/ 1024}k tokens' : '$tokens tokens';
+
   String? _validationError(AssistantExecutionPolicy policy) {
     try {
       policy.validate();
@@ -377,15 +383,22 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                     _SettingBlock(
                       icon: Icons.summarize_outlined,
                       label: '摘要输出预算',
-                      help: '摘要模型单次输出上限；遇到截断时自动放大重试。',
+                      help:
+                          '摘要模型的单次输出上限（含思考），与主回复预算独立；受摘要模型单次回复预算约束，遇到截断会自动放大重试。',
                       child: Wrap(
                         spacing: AppMetrics.spaceSm,
                         runSpacing: AppMetrics.spaceSm,
                         children: [
-                          for (final tokens in const [2048, 4096, 6144, 8192])
+                          for (final tokens in _tokenOptions(const [
+                            4096,
+                            8192,
+                            16384,
+                            32768,
+                            65536,
+                          ], _draft.summaryMaxTokens))
                             ChoiceChip(
                               key: Key('execution-summary-tokens-$tokens'),
-                              label: Text('${tokens ~/ 1024}k tokens'),
+                              label: Text(_tokenLabel(tokens)),
                               selected: _draft.summaryMaxTokens == tokens,
                               onSelected: enabled
                                   ? (_) => setState(
@@ -419,6 +432,49 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                                   ? (_) => setState(
                                       () => _draft = _draft.copyWith(
                                         pruneToolResultChars: chars,
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              AppSettingsSection(
+                title: '后台分析输出',
+                help: '独立于主回复的摘要、监督评估、连接检查与资料分析',
+                child: AppSettingsCardColumn(
+                  children: [
+                    _SettingBlock(
+                      icon: Icons.analytics_outlined,
+                      label: '后台分析输出预算',
+                      help:
+                          '后台分析、监督评估、会话摘要与连接检查的单次输出上限（含思考），与主回复预算独立；同时受各模型单次回复预算约束。',
+                      child: Wrap(
+                        spacing: AppMetrics.spaceSm,
+                        runSpacing: AppMetrics.spaceSm,
+                        children: [
+                          for (final tokens in _tokenOptions(const [
+                            2048,
+                            4096,
+                            8192,
+                            16384,
+                            32768,
+                            65536,
+                          ], _draft.backgroundAnalysisMaxTokens))
+                            ChoiceChip(
+                              key: Key(
+                                'execution-background-analysis-tokens-$tokens',
+                              ),
+                              label: Text(_tokenLabel(tokens)),
+                              selected:
+                                  _draft.backgroundAnalysisMaxTokens == tokens,
+                              onSelected: enabled
+                                  ? (_) => setState(
+                                      () => _draft = _draft.copyWith(
+                                        backgroundAnalysisMaxTokens: tokens,
                                       ),
                                     )
                                   : null,

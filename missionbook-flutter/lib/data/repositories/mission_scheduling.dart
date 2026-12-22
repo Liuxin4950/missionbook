@@ -191,6 +191,13 @@ mixin _MissionScheduling on _MissionStore, _MissionCommands, _MissionExecution {
                   'otherItemId': ?conflict.otherItemId,
                   'message': conflict.message,
                 },
+              for (final item in plan.items)
+                if (!conflicts.any((conflict) => conflict.itemId == item.id))
+                  {
+                    'code': 'batch_blocked',
+                    'itemId': item.id,
+                    'message': '同批次存在时间冲突，整份计划未保存',
+                  },
             ],
           });
           return _insertPlanReceipt(
@@ -382,11 +389,7 @@ ORDER BY r.fixed_start_at,m.id LIMIT 1
           : end;
       await _execute(
         ExecutionCommand(
-          id: _scheduledEventId(
-            detail.mission.id,
-            detail.schedule.id,
-            'STOP',
-          ),
+          id: _scheduledEventId(detail.mission.id, detail.schedule.id, 'STOP'),
           missionId: detail.mission.id,
           expectedSequence: detail.lastSequence,
           type: ExecutionEventType.stop,

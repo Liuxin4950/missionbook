@@ -586,6 +586,45 @@ void main() {
     await firstRuntime.close();
   });
 
+  test('maxTokens 截断保留思考并提示继续，恢复时不重复用户消息', () async {
+    var calls = 0;
+    final runtime = testRuntime(
+      main: (request, token) {
+        calls++;
+        if (calls == 1) {
+          return ModelResponse(
+            message: AssistantMessage(
+              provider: 'test',
+              model: 'test-model',
+              content: const [ThinkingBlock(text: '长时间思考')],
+            ),
+            stopReason: ModelStopReason.maxTokens,
+          );
+        }
+        return textReply('继续完成');
+      },
+    );
+    addTearDown(runtime.close);
+    final session = await runtime.createSession(id: 'max-tokens-resume');
+    final first = await session.send('制定复习计划');
+    expect(first.reason, AgentStopReason.maxTokens);
+    expect(first.failure?.code, 'max_tokens');
+    expect(first.failure?.message, contains('继续本轮'));
+    final ended = (await session.readRecords())
+        .where((record) => record.type == 'turn_ended')
+        .single;
+    expect(ended.data['reason'], 'maxTokens');
+    expect(ended.data['failureCode'], 'max_tokens');
+    expect(session.lastStopReason, AgentStopReason.maxTokens);
+
+    final resumed = await session.resume();
+    expect(resumed.reason, AgentStopReason.completed);
+    expect(resumed.answer, '继续完成');
+    expect(session.transcript.whereType<UserMessage>().map((m) => m.text), [
+      '制定复习计划',
+    ]);
+  });
+
   for (final started in [false, true]) {
     test('恢复${started ? '已开始' : '未开始'}工具：不自动重放，未知结果必须先核对', () async {
       final store = MemorySessionStore();

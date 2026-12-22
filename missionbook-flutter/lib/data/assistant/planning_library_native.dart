@@ -130,6 +130,7 @@ class NativePlanningLibrary implements PlanningLibrary {
 
   static const _parserVersion = 'v2';
   Future<void> _tail = Future.value();
+  ({String key, String json, Stopwatch age})? _lastRead;
   final _fileTails = <String, Future<void>>{};
   bool _swept = false;
 
@@ -142,7 +143,10 @@ class NativePlanningLibrary implements PlanningLibrary {
   Future<T> _lockedFor<T>(String key, Future<T> Function() action) {
     final prior = _fileTails[key] ?? Future.value();
     final result = prior.then((_) => action());
-    final done = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    final done = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
     _fileTails[key] = done;
     done.whenComplete(() {
       if (identical(_fileTails[key], done)) {
@@ -241,11 +245,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     final file = File(path);
     final name = _baseName(path);
     final length = await file.length();
-    return store((
-      name: name,
-      length: length,
-      openRead: () => file.openRead(),
-    ));
+    return store((name: name, length: length, openRead: () => file.openRead()));
   }
 
   @override
@@ -276,10 +276,11 @@ class NativePlanningLibrary implements PlanningLibrary {
           }
         }
       }
-      return _store(
-        (name: name, length: bytes.length, openRead: () => Stream.value(bytes)),
-        provenance: provenance,
-      );
+      return _store((
+        name: name,
+        length: bytes.length,
+        openRead: () => Stream.value(bytes),
+      ), provenance: provenance);
     });
   }
 
@@ -298,9 +299,10 @@ class NativePlanningLibrary implements PlanningLibrary {
       await staged.writeAsBytes(utf8.encode(content), flush: true);
       final size = await staged.length();
       final version = await _digest(staged);
-      final scanner = _TextMetadataScanner(
-        isCode: isPlanningCodeFile('text', ext, name),
-      )..add(content)..finish();
+      final scanner =
+          _TextMetadataScanner(isCode: isPlanningCodeFile('text', ext, name))
+            ..add(content)
+            ..finish();
       await staged.rename(_original(dir).path);
       final legacy = _index(dir);
       if (await legacy.exists()) await legacy.delete();
@@ -325,8 +327,7 @@ class NativePlanningLibrary implements PlanningLibrary {
         'updatedAt': DateTime.now().toUtc().toIso8601String(),
         if (scanner.outlineTruncated) 'outlineTruncated': true,
         'provenance': ?provenance,
-      }
-        ..remove('parts');
+      }..remove('parts');
       if (!scanner.outlineTruncated) updated.remove('outlineTruncated');
       await _saveInfo(dir, updated);
       return {
@@ -436,7 +437,9 @@ class NativePlanningLibrary implements PlanningLibrary {
       } else if (prevEndedNewline || insertedLeadingNewline) {
         nextLines = prevLines + lineDeltaScanner.lines;
       } else {
-        nextLines = prevLines + (lineDeltaScanner.lines > 0 ? lineDeltaScanner.lines - 1 : 0);
+        nextLines =
+            prevLines +
+            (lineDeltaScanner.lines > 0 ? lineDeltaScanner.lines - 1 : 0);
       }
       final existingOutline = [
         for (final entry in (info['outline'] as List? ?? const []))
@@ -445,7 +448,8 @@ class NativePlanningLibrary implements PlanningLibrary {
       final lineOffset = prevEndedNewline || insertedLeadingNewline
           ? prevLines
           : (prevLines > 0 ? prevLines - 1 : 0);
-      var truncated = info['outlineTruncated'] == true || lineDeltaScanner.outlineTruncated;
+      var truncated =
+          info['outlineTruncated'] == true || lineDeltaScanner.outlineTruncated;
       for (final heading in lineDeltaScanner.outline) {
         if (existingOutline.length >= _TextMetadataScanner._maxOutlineEntries) {
           truncated = true;
@@ -487,8 +491,7 @@ class NativePlanningLibrary implements PlanningLibrary {
       'outline': nextOutline,
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
       if (nextOutlineTruncated) 'outlineTruncated': true,
-    }
-      ..remove('parts');
+    }..remove('parts');
     if (!nextOutlineTruncated) updated.remove('outlineTruncated');
     await _saveInfo(dir, updated);
     return {
@@ -561,7 +564,9 @@ class NativePlanningLibrary implements PlanningLibrary {
       }
       final current = await original.readAsString();
       final usesCrlf = current.contains('\r\n');
-      final normalized = current.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+      final normalized = current
+          .replaceAll('\r\n', '\n')
+          .replaceAll('\r', '\n');
       final hasTrailingNewline = normalized.endsWith('\n');
       final rawRows = normalized.isEmpty ? <String>[] : normalized.split('\n');
       if (hasTrailingNewline && rawRows.isNotEmpty) {
@@ -596,7 +601,9 @@ class NativePlanningLibrary implements PlanningLibrary {
       nextText = content;
       mode = 'overwrite';
     } else {
-      throw const FormatException('replace 需要提供 content、oldText+newText 或 startLine');
+      throw const FormatException(
+        'replace 需要提供 content、oldText+newText 或 startLine',
+      );
     }
     final result = await _overwriteTextDir(dir, info, nextText);
     return {...result, 'mode': mode};
@@ -611,10 +618,7 @@ class NativePlanningLibrary implements PlanningLibrary {
       if (!await original.exists()) {
         throw const FormatException('原件缺失，无法下载；请先重新关联原件');
       }
-      return (
-        path: original.path,
-        name: info['name'] as String? ?? 'file.txt',
-      );
+      return (path: original.path, name: info['name'] as String? ?? 'file.txt');
     });
     return createPlatformFileExportPort().saveFilePath(
       target.path,
@@ -764,9 +768,7 @@ class NativePlanningLibrary implements PlanningLibrary {
       var end = sample.length;
       if (sample.length == 8 * 1024) {
         var back = 0;
-        while (back < 3 &&
-            end > 0 &&
-            (sample[end - 1] & 0xC0) == 0x80) {
+        while (back < 3 && end > 0 && (sample[end - 1] & 0xC0) == 0x80) {
           end--;
           back++;
         }
@@ -998,6 +1000,100 @@ class NativePlanningLibrary implements PlanningLibrary {
     return _describe(dir);
   });
 
+  // 只缓存一份有界的目录，过大时流式统计总数并仅保留所需页。
+  ({String key, List<Map<String, Object?>> entries})? _outlineCache;
+
+  @override
+  Future<Map<String, Object?>> outline(
+    String id, {
+    int offset = 0,
+    int limit = 30,
+    int? maxResultBytes,
+    CancellationToken? token,
+  }) => _lockedFor(id, () async {
+    if (offset < 0 || limit < 1 || limit > 50) {
+      throw const FormatException('目录 offset 从 0 开始，limit 为 1 到 50');
+    }
+    final active = token ?? CancellationToken();
+    active.throwIfCancelled();
+    final dir = await _directory(id);
+    await _ensureTextIndex(dir, await _info(dir), active);
+    final info = await _info(dir);
+    final base = _textBaseInfo(info);
+    final key = jsonEncode([
+      dir.path,
+      info['version'],
+      info['indexVersion'],
+      info['name'],
+    ]);
+    final cached = _outlineCache;
+    final page = <Map<String, Object?>>[];
+    var total = 0;
+    void collect(Map<String, Object?> entry) {
+      if (total >= offset && page.length < limit) page.add(entry);
+      total++;
+    }
+
+    if (info['outlineTruncated'] != true) {
+      for (final item in info['outline'] as List? ?? const []) {
+        collect(Map<String, Object?>.from(item as Map));
+      }
+    } else if (cached != null && cached.key == key && info['version'] != null) {
+      total = cached.entries.length;
+      page.addAll(cached.entries.skip(offset).take(limit));
+    } else {
+      final name = info['name'] as String;
+      final kind = info['kind'] as String? ?? _inferKindFromName(name);
+      final file = kind == 'text' && await _original(dir).exists()
+          ? _original(dir)
+          : _extractedText(dir);
+      if (!await file.exists()) {
+        throw const FormatException('目录预览不完整，需要原件重建完整目录');
+      }
+      const maxCached = 16384;
+      final entries = <Map<String, Object?>>[];
+      await _scanTextFile(
+        file,
+        isCode: isPlanningCodeFile(
+          kind,
+          info['extension'] as String? ?? _extension(name),
+          name,
+        ),
+        token: active,
+        onHeading: (entry) {
+          collect(entry);
+          if (entries.length < maxCached) entries.add(Map.unmodifiable(entry));
+        },
+      );
+      if (total <= maxCached) _outlineCache = (key: key, entries: entries);
+    }
+    final budget =
+        (maxResultBytes ?? ToolOutput.maxTextBytes) -
+        utf8.encode(jsonEncode(base)).length -
+        256;
+    var used = 0;
+    final items = <Map<String, Object?>>[];
+    for (final entry in page) {
+      used += utf8.encode(jsonEncode(entry)).length + 1;
+      if (used > budget) break;
+      items.add(Map.of(entry));
+    }
+    if (page.isNotEmpty && items.isEmpty) {
+      throw const FormatException('目录回执预算不足以返回一项');
+    }
+    final next = offset + items.length;
+    return {
+      ...base,
+      'status': 'ok',
+      'offset': offset,
+      'total': total,
+      'returned': items.length,
+      'items': items,
+      'hasMore': next < total,
+      if (next < total) 'nextOffset': next,
+    };
+  });
+
   /// 纯文本/代码直接扫描原件；Office/EPUB 将连续正文提取至 extracted.txt；分页资料和二进制文件不处理。
   Future<void> _ensureTextIndex(
     Directory dir,
@@ -1008,8 +1104,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     final kind = (info['kind'] as String?) ?? _inferKindFromName(name);
     if (info['pages'] != null || !_textKinds.contains(kind)) return;
     final readyFile = kind == 'text' ? _original(dir) : _extractedText(dir);
-    if (info['indexVersion'] == _textIndexVersion &&
-        await readyFile.exists()) {
+    if (info['indexVersion'] == _textIndexVersion && await readyFile.exists()) {
       return;
     }
     // 没有原件时保留已有 extracted.txt 或旧版 text.jsonl 做兼容读取；缺内容由 read 明确报错。
@@ -1031,7 +1126,8 @@ class NativePlanningLibrary implements PlanningLibrary {
         ).firstMatch(name);
         if (match != null) {
           final keyPart = match[3]!;
-          if (keyPart.startsWith('dv_') && !keyPart.startsWith('dv_${versionTag}_')) {
+          if (keyPart.startsWith('dv_') &&
+              !keyPart.startsWith('dv_${versionTag}_')) {
             continue;
           }
           final list = ready.putIfAbsent(match[1]!, () => []);
@@ -1167,15 +1263,21 @@ class NativePlanningLibrary implements PlanningLibrary {
           PlanningPageMethod.ocr,
           PlanningPageMethod.text,
         ]) {
-          final candidates = await _findCachedFilesForPage(dir, method, page, vTag);
+          final candidates = await _findCachedFilesForPage(
+            dir,
+            method,
+            page,
+            vTag,
+          );
           for (final cached in candidates) {
             final result = await _readJson(cached);
-            if (result['version'] != null && result['version'] != info['version']) {
+            if (result['version'] != null &&
+                result['version'] != info['version']) {
               continue;
             }
-            if ((result['text'] as String? ?? '')
-                .toLowerCase()
-                .contains(needle)) {
+            if ((result['text'] as String? ?? '').toLowerCase().contains(
+              needle,
+            )) {
               return _pageResult(info, page, method, result, query: needle);
             }
           }
@@ -1222,7 +1324,28 @@ class NativePlanningLibrary implements PlanningLibrary {
         ? (await originalFile.exists() ? originalFile : extractedFile)
         : extractedFile;
     if (await textFile.exists() && info['indexVersion'] == _textIndexVersion) {
-      return _readContinuousText(
+      final key = jsonEncode([
+        dir.path,
+        info['version'],
+        info['name'],
+        offset,
+        rawQuery,
+        startLine,
+        endLine,
+        startChar,
+        maxChars,
+        maxResultBytes,
+        limit,
+      ]);
+      final cached = _lastRead;
+      activeToken.throwIfCancelled();
+      if (info['version'] != null &&
+          cached != null &&
+          cached.key == key &&
+          cached.age.elapsed < const Duration(seconds: 30)) {
+        return (jsonDecode(cached.json) as Map).cast<String, Object?>();
+      }
+      final result = await _readContinuousText(
         textFile: textFile,
         info: info,
         offset: offset,
@@ -1236,6 +1359,14 @@ class NativePlanningLibrary implements PlanningLibrary {
         limit: limit,
         token: activeToken,
       );
+      if (info['version'] != null) {
+        _lastRead = (
+          key: key,
+          json: jsonEncode(result),
+          age: Stopwatch()..start(),
+        );
+      }
+      return result;
     }
     if (await _index(dir).exists()) {
       return _readLegacyText(
@@ -1341,7 +1472,12 @@ class NativePlanningLibrary implements PlanningLibrary {
       _minReadMaxChars,
       _maxReadMaxChars,
     );
-    if (startLine != null || endLine != null) {
+    final textBudget =
+        math.min(_maxReadResultBytes, maxResultBytes ?? _maxReadResultBytes) -
+        utf8.encode(jsonEncode(base)).length -
+        512;
+    if (textBudget < 8) throw const FormatException('回执预算不足以返回正文');
+    if (startChar == null && (startLine != null || endLine != null)) {
       return _readLineRange(
         textFile: textFile,
         info: info,
@@ -1349,7 +1485,7 @@ class NativePlanningLibrary implements PlanningLibrary {
         startLine: startLine ?? 1,
         endLine: endLine,
         maxChars: effectiveMaxChars,
-        budgetBytes: _readResultTextBudget(maxResultBytes),
+        budgetBytes: textBudget,
         token: token,
       );
     }
@@ -1361,22 +1497,27 @@ class NativePlanningLibrary implements PlanningLibrary {
       startChar: resolvedStartChar,
       maxChars: effectiveMaxChars,
       offset: offset,
-      budgetBytes: _readResultTextBudget(maxResultBytes),
+      budgetBytes: textBudget,
       token: token,
     );
   }
 
-  int _readResultTextBudget(int? maxResultBytes) =>
-      math.max(
-        0,
-        math.min(_maxReadResultBytes, maxResultBytes ?? _maxReadResultBytes) -
-            1024,
-      );
+  Stream<String> _streamLines(File file) =>
+      file.openRead().transform(utf8.decoder).transform(const LineSplitter());
 
-  Stream<String> _streamLines(File file) => file
-      .openRead()
-      .transform(utf8.decoder)
-      .transform(const LineSplitter());
+  /// Office 提取器会在最后段落末尾补换行；非纯文本读取不交付该尾部换行。
+  Future<bool> _endsWithLineBreak(File file) async {
+    final handle = await file.open();
+    try {
+      final length = await handle.length();
+      if (length == 0) return false;
+      await handle.setPosition(length - 1);
+      final last = await handle.readByte();
+      return last == 0x0A || last == 0x0D;
+    } finally {
+      await handle.close();
+    }
+  }
 
   Future<Map<String, Object?>> _readLineRange({
     required File textFile,
@@ -1389,7 +1530,6 @@ class NativePlanningLibrary implements PlanningLibrary {
     required CancellationToken token,
   }) async {
     final totalLines = info['lines'] as int? ?? 0;
-    final totalChars = info['characters'] as int? ?? 0;
     if (totalLines == 0) {
       return {
         ...base,
@@ -1474,14 +1614,10 @@ class NativePlanningLibrary implements PlanningLibrary {
       charCursor += lineRunes + 1;
     }
     if (!hasMore && collectedEnd < totalLines) hasMore = true;
-    final nextStartLine = hasMore
-        ? (midLineTruncated ? collectedEnd : collectedEnd + 1)
+    final nextStartLine = hasMore && !midLineTruncated
+        ? collectedEnd + 1
         : null;
-    final nextStartChar = hasMore
-        ? (midLineTruncated
-              ? charEnd
-              : (charEnd + 1 < totalChars ? charEnd + 1 : charEnd))
-        : null;
+    final nextStartChar = hasMore ? charEnd : null;
     return {
       ...base,
       'text': buffer.toString(),
@@ -1531,85 +1667,85 @@ class NativePlanningLibrary implements PlanningLibrary {
         'message': 'startChar 超出文件总字数（共 $totalChars 字）',
       };
     }
+    final kind = info['kind'] as String?;
+    // 非纯文本提取结果末尾的换行由提取器补出，不计入可交付正文。
+    final effectiveTotal = kind != 'text' && await _endsWithLineBreak(textFile)
+        ? totalChars - 1
+        : totalChars;
+    if (startChar >= effectiveTotal) {
+      return {
+        ...base,
+        'found': false,
+        'charStart': startChar,
+        'offset': offset,
+        'hasMore': false,
+        'message': 'startChar 已到达正文末尾（可读正文共 $effectiveTotal 字）',
+      };
+    }
+    // 字符游标按规范化换行后的 Unicode 码点计数，分页边界也不能丢换行。
     final buffer = StringBuffer();
+    var cursor = 0;
     var lineNo = 0;
-    var charCursor = 0;
-    var started = false;
-    var actualStartLine = 0;
-    var actualEndLine = 0;
-    var actualCharStart = startChar;
-    var actualCharEnd = startChar;
-    var escapedBytes = 0;
-    var collectedChars = 0;
-    var hasMore = false;
-    await for (final rawLine in _streamLines(textFile)) {
+    var firstLine = 0;
+    var lastLine = 0;
+    var count = 0;
+    var bytes = 0;
+    await for (final raw in _streamLines(textFile)) {
       token.throwIfCancelled();
       lineNo++;
-      final line = lineNo == 1 && rawLine.startsWith('\uFEFF')
-          ? rawLine.substring(1)
-          : rawLine;
-      final lineRunes = line.runes.length;
-      final lineEndChar = charCursor + lineRunes;
-      if (!started) {
-        if (lineEndChar < startChar) {
-          charCursor = lineEndChar + 1;
-          continue;
-        }
-        final skipRunes = startChar - charCursor;
-        final tail = skipRunes > 0
-            ? String.fromCharCodes(line.runes.skip(skipRunes))
-            : line;
-        final slice = _takePrefixWithinBudget(tail, maxChars, budgetBytes);
-        buffer.write(slice.text);
-        actualStartLine = lineNo;
-        actualEndLine = lineNo;
-        actualCharStart = startChar;
-        actualCharEnd = startChar + slice.runes;
-        collectedChars = slice.runes;
-        escapedBytes = slice.escapedBytes;
-        started = true;
-        if (skipRunes + slice.runes < lineRunes) {
-          hasMore = true;
-          break;
-        }
-        charCursor = lineEndChar + 1;
+      final line = lineNo == 1 && raw.startsWith('\uFEFF')
+          ? raw.substring(1)
+          : raw;
+      final end = cursor + line.runes.length;
+      // Office 提取器为最后一个段落补换行，保持既有正文视图。
+      final next = end < totalChars && (lineNo < totalLines || kind == 'text')
+          ? end + 1
+          : end;
+      if (next <= startChar) {
+        cursor = next;
         continue;
       }
-      final sepCost = 2;
-      final lineEscaped = _jsonEscapedBytes(line);
-      if (collectedChars + 1 + lineRunes > maxChars ||
-          escapedBytes + sepCost + lineEscaped > budgetBytes) {
-        hasMore = true;
-        break;
+      final skip = math.max(0, startChar - cursor);
+      final tail = skip == 0
+          ? line
+          : String.fromCharCodes(line.runes.skip(skip));
+      final slice = _takePrefixWithinBudget(
+        tail,
+        maxChars - count,
+        budgetBytes - bytes,
+      );
+      if (firstLine == 0) firstLine = lineNo;
+      if (slice.runes > 0) lastLine = lineNo;
+      buffer.write(slice.text);
+      count += slice.runes;
+      bytes += slice.escapedBytes;
+      if (slice.text.length < tail.length) break;
+      if (next > end) {
+        if (count >= maxChars || bytes + 2 > budgetBytes) break;
+        buffer.write('\n');
+        count++;
+        bytes += 2;
+        lastLine = lineNo;
       }
-      buffer.write('\n');
-      buffer.write(line);
-      collectedChars += 1 + lineRunes;
-      escapedBytes += sepCost + lineEscaped;
-      actualEndLine = lineNo;
-      actualCharEnd = lineEndChar;
-      charCursor = lineEndChar + 1;
+      cursor = next;
+      if (count >= maxChars || bytes >= budgetBytes) break;
     }
-    if (!hasMore && actualEndLine < totalLines) {
-      hasMore = true;
-    }
-    final resolvedNextChar = hasMore
-        ? (actualCharEnd < charCursor && charCursor <= totalChars
-              ? charCursor
-              : actualCharEnd)
-        : null;
+    if (count == 0) throw const FormatException('正文读取未取得进展，请检查文件版本和回执预算');
+    final deliveredEnd = startChar + count;
+    final hasMore = deliveredEnd < effectiveTotal;
     return {
       ...base,
       'text': buffer.toString(),
-      'startLine': actualStartLine,
-      'endLine': actualEndLine,
-      'charStart': actualCharStart,
-      'charEnd': actualCharEnd,
+      'startLine': firstLine,
+      'endLine': lastLine,
+      'charStart': startChar,
+      'charEnd': deliveredEnd,
       'hasMore': hasMore,
       'offset': offset,
-      if (hasMore) 'nextOffset': offset + 1,
-      if (hasMore) 'nextStartLine': actualEndLine + 1,
-      'nextStartChar': ?resolvedNextChar,
+      if (hasMore && deliveredEnd == (offset + 1) * maxChars)
+        'nextOffset': offset + 1,
+      if (hasMore) 'nextStartChar': deliveredEnd,
+      if (hasMore) 'truncatedByBudget': true,
     };
   }
 
@@ -1657,11 +1793,7 @@ class NativePlanningLibrary implements PlanningLibrary {
       runes = lastSentenceRunes;
       bytes = lastSentenceBytes;
     }
-    return (
-      text: line.substring(0, cursor),
-      runes: runes,
-      escapedBytes: bytes,
-    );
+    return (text: line.substring(0, cursor), runes: runes, escapedBytes: bytes);
   }
 
   /// 连续全文多关键词检索：
@@ -1822,20 +1954,16 @@ class NativePlanningLibrary implements PlanningLibrary {
       maxBytes: math.max(
         0,
         math.min(
-          _maxSearchResultBytes,
-          maxResultBytes ?? _maxSearchResultBytes,
-        ) -
+              _maxSearchResultBytes,
+              maxResultBytes ?? _maxSearchResultBytes,
+            ) -
             1024,
       ),
     );
   }
 
-  ({
-    List<String> matchedTerms,
-    int occurrences,
-    int anchor,
-    int anchorLength,
-  }) _matchLineTerms(String lower, List<String> terms) {
+  ({List<String> matchedTerms, int occurrences, int anchor, int anchorLength})
+  _matchLineTerms(String lower, List<String> terms) {
     final matchedTerms = <String>[];
     var occurrences = 0;
     var anchor = 0;
@@ -1880,7 +2008,10 @@ class NativePlanningLibrary implements PlanningLibrary {
 
   String _searchExcerpt(String text, int anchor, int termLength) {
     final start = math.max(0, anchor - _searchExcerptRadius);
-    final end = math.min(text.length, anchor + termLength + _searchExcerptRadius);
+    final end = math.min(
+      text.length,
+      anchor + termLength + _searchExcerptRadius,
+    );
     var safeStart = start.clamp(0, text.length);
     if (safeStart > 0 && safeStart < text.length) {
       final cu = text.codeUnitAt(safeStart);
@@ -1978,8 +2109,9 @@ class NativePlanningLibrary implements PlanningLibrary {
     File file, {
     required bool isCode,
     required CancellationToken token,
+    void Function(Map<String, Object?>)? onHeading,
   }) async {
-    final scanner = _TextMetadataScanner(isCode: isCode);
+    final scanner = _TextMetadataScanner(isCode: isCode, onHeading: onHeading);
     await for (final chunk in file.openRead().transform(utf8.decoder)) {
       token.throwIfCancelled();
       if (chunk.contains('\x00')) {
@@ -2016,10 +2148,7 @@ class NativePlanningLibrary implements PlanningLibrary {
       token.throwIfCancelled();
       final legacy = _index(dir);
       if (await legacy.exists()) await legacy.delete();
-      await _saveInfo(
-        dir,
-        _indexedInfo(info, scanner, kind: kind, ext: ext),
-      );
+      await _saveInfo(dir, _indexedInfo(info, scanner, kind: kind, ext: ext));
       return true;
     }
     final temp = await dir.createTemp('index-');
@@ -2064,20 +2193,14 @@ class NativePlanningLibrary implements PlanningLibrary {
       await extracted.rename(_extractedText(dir).path);
       final legacy = _index(dir);
       if (await legacy.exists()) await legacy.delete();
-      await _saveInfo(
-        dir,
-        _indexedInfo(info, scanner, kind: kind, ext: ext),
-      );
+      await _saveInfo(dir, _indexedInfo(info, scanner, kind: kind, ext: ext));
       return true;
     } finally {
       if (await temp.exists()) await temp.delete(recursive: true);
     }
   }
 
-  Future<void> _demoteToBinary(
-    Directory dir,
-    Map<String, Object?> info,
-  ) async {
+  Future<void> _demoteToBinary(Directory dir, Map<String, Object?> info) async {
     final cleaned = Map<String, Object?>.from(info);
     for (final field in _textIndexFields) {
       cleaned.remove(field);
@@ -2415,7 +2538,12 @@ class NativePlanningLibrary implements PlanningLibrary {
       final hash = sha256
           .convert(
             utf8.encode(
-              jsonEncode([_parserVersion, info['version'], visionVersion, question]),
+              jsonEncode([
+                _parserVersion,
+                info['version'],
+                visionVersion,
+                question,
+              ]),
             ),
           )
           .toString()
@@ -2429,14 +2557,17 @@ class NativePlanningLibrary implements PlanningLibrary {
   Future<PlanningOcrStatus> ocrStatus() async {
     if (Platform.isAndroid) {
       try {
-        final raw = await _ocrChannel.invokeMapMethod<String, Object?>('status');
+        final raw = await _ocrChannel.invokeMapMethod<String, Object?>(
+          'status',
+        );
         if (raw != null) {
           return (
             available: raw['available'] == true,
             offlineReady: raw['offlineReady'] == true,
             engine: raw['engine'] as String? ?? 'ML Kit 中文文字识别',
             languages: [
-              for (final lang in (raw['languages'] as List? ?? const [])) '$lang',
+              for (final lang in (raw['languages'] as List? ?? const []))
+                '$lang',
             ],
             sizeHint: raw['sizeHint'] as String? ?? '已内置（离线可用）',
             note: raw['note'] as String? ?? '识别在本地完成，不上传原页图片',
@@ -2513,10 +2644,12 @@ Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { $_.LanguageTag }
 $langs -join "`n"
 ''';
-      final result = await Process.run(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', script],
-      ).timeout(const Duration(seconds: 6));
+      final result = await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        script,
+      ]).timeout(const Duration(seconds: 6));
       if (result.exitCode != 0) return const [];
       return (result.stdout as String)
           .split(RegExp(r'\r?\n'))
@@ -2536,8 +2669,9 @@ $langs -join "`n"
         ? installed.path
         : 'tesseract.exe';
     try {
-      final result = await Process.run(executable, ['--list-langs'])
-          .timeout(const Duration(seconds: 5));
+      final result = await Process.run(executable, [
+        '--list-langs',
+      ]).timeout(const Duration(seconds: 5));
       if (result.exitCode != 0) return const [];
       return (result.stdout as String)
           .split(RegExp(r'\s+'))
@@ -2718,13 +2852,7 @@ $langs -join "`n"
     if (await file.exists()) {
       final cached = await _readJson(file);
       if (cached['version'] == null || cached['version'] == info['version']) {
-        return _pageResult(
-          info,
-          page,
-          method,
-          cached,
-          cacheHit: true,
-        );
+        return _pageResult(info, page, method, cached, cacheHit: true);
       }
     }
     final original = _original(dir);
@@ -2838,7 +2966,8 @@ $langs -join "`n"
     // WinRT StorageFile.GetFileFromPathAsync 严格要求使用反斜杠路径。
     final normalizedPath = imagePath.replaceAll('/', '\\');
     final escaped = normalizedPath.replaceAll("'", "''");
-    final script = '''
+    final script =
+        '''
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 \$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -2876,10 +3005,12 @@ if (\$ocr.Lines.Count -gt 0) {
 ''';
     Process? process;
     try {
-      process = await Process.start(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', script],
-      );
+      process = await Process.start('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        script,
+      ]);
       final stdout = process.stdout.transform(utf8.decoder).join();
       final stderr = process.stderr.transform(utf8.decoder).join();
       final code = await token.wait(process.exitCode);
@@ -2998,10 +3129,11 @@ if (\$ocr.Lines.Count -gt 0) {
   }
 
   @override
-  Future<Uint8List> previewPage(String id, int page) => _lockedFor(id, () async {
-    final dir = await _directory(id);
-    return _preview(dir, await _info(dir), page);
-  });
+  Future<Uint8List> previewPage(String id, int page) =>
+      _lockedFor(id, () async {
+        final dir = await _directory(id);
+        return _preview(dir, await _info(dir), page);
+      });
 
   Future<Uint8List> _preview(
     Directory dir,
@@ -3111,24 +3243,24 @@ if (\$ocr.Lines.Count -gt 0) {
     if (source == null) return false;
     try {
       return await _locked(() async {
-      final dir = await _directory(id);
-      final info = await _info(dir);
-      final version = info['version'] as String?;
-      if (version == null || info['bytes'] != source.length) {
-        throw const FormatException('文件版本或大小不一致，请选择原版本');
-      }
-      final work = await dir.createTemp('relink-');
-      try {
-        final staged = _original(work);
-        await _copy(source, staged);
-        if (await _digest(staged) != version) {
-          throw const FormatException('文件内容与原版本不同，请作为新资料导入');
+        final dir = await _directory(id);
+        final info = await _info(dir);
+        final version = info['version'] as String?;
+        if (version == null || info['bytes'] != source.length) {
+          throw const FormatException('文件版本或大小不一致，请选择原版本');
         }
-        await staged.rename(_original(dir).path);
-        return true;
-      } finally {
-        await work.delete(recursive: true);
-      }
+        final work = await dir.createTemp('relink-');
+        try {
+          final staged = _original(work);
+          await _copy(source, staged);
+          if (await _digest(staged) != version) {
+            throw const FormatException('文件内容与原版本不同，请作为新资料导入');
+          }
+          await staged.rename(_original(dir).path);
+          return true;
+        } finally {
+          await work.delete(recursive: true);
+        }
       });
     } finally {
       await releasePlatformFile(source);
@@ -3210,8 +3342,7 @@ int _jsonEscapedBytes(String text) {
   return total;
 }
 
-bool _isLowSurrogate(int codeUnit) =>
-    codeUnit >= 0xDC00 && codeUnit <= 0xDFFF;
+bool _isLowSurrogate(int codeUnit) => codeUnit >= 0xDC00 && codeUnit <= 0xDFFF;
 
 bool _isSentenceEnd(int rune) =>
     rune == 0x3002 ||
@@ -3240,7 +3371,8 @@ class _SearchCandidate {
 
 /// 流式扫描连续文本/代码的行数、字符数与标题/符号大纲，不切碎原文件。
 class _TextMetadataScanner {
-  _TextMetadataScanner({required this.isCode});
+  _TextMetadataScanner({required this.isCode, this.onHeading});
+  final void Function(Map<String, Object?> entry)? onHeading;
 
   final bool isCode;
 
@@ -3338,23 +3470,25 @@ class _TextMetadataScanner {
       if (title.isEmpty) return null;
       return (_truncateRunes(title, 120), markdown.group(1)!.length - 1);
     }
-    if (_chapterHeading.hasMatch(trimmed) || _specialHeading.hasMatch(trimmed)) {
+    if (_chapterHeading.hasMatch(trimmed) ||
+        _specialHeading.hasMatch(trimmed)) {
       return (_truncateRunes(trimmed, 120), 0);
     }
     return null;
   }
 
   void _addOutline(String title, int line, int depth) {
-    if (outline.length >= _maxOutlineEntries ||
-        _outlineBytes >= _maxOutlineBytes) {
-      outlineTruncated = true;
-      return;
-    }
     final entry = <String, Object?>{
       'title': title,
       'line': line,
       'depth': depth,
     };
+    onHeading?.call(entry);
+    if (outline.length >= _maxOutlineEntries ||
+        _outlineBytes >= _maxOutlineBytes) {
+      outlineTruncated = true;
+      return;
+    }
     final size = utf8.encode(jsonEncode(entry)).length;
     if (_outlineBytes + size > _maxOutlineBytes) {
       outlineTruncated = true;
@@ -3366,9 +3500,8 @@ class _TextMetadataScanner {
 }
 
 class _BoundedOutput extends OutputFileStream {
-  _BoundedOutput(String path, this.maximum) : super.withFileHandle(
-    FileHandle(path, mode: FileAccess.write),
-  );
+  _BoundedOutput(String path, this.maximum)
+    : super.withFileHandle(FileHandle(path, mode: FileAccess.write));
 
   final int maximum;
 

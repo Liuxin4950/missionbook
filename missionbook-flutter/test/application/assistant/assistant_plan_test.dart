@@ -92,6 +92,76 @@ void main() {
     throw StateError('等待计划预览超时');
   }
 
+  test('批量 UPDATE 说明与排期原子保存，省略保留，空字符串清空', () async {
+    final original = await seed('原任务');
+    Future<ScheduleProposal> update(String id, {String? description}) => build([
+      {
+        'itemId': 'edit',
+        'kind': 'UPDATE',
+        'missionId': original.mission.id,
+        'scheduledDate': '2026-10-30',
+        if (description != null) 'description': description,
+      },
+    ], id: id);
+    final changed = await update('description-set', description: '  到场前签到  ');
+    expect(
+      (await missions.findDetail(
+        missionId: original.mission.id,
+      ))!.mission.description,
+      isNull,
+    );
+    await missions.applyPlan(changed);
+    expect(
+      (await missions.findDetail(
+        missionId: original.mission.id,
+      ))!.mission.description,
+      '到场前签到',
+    );
+    expect(
+      (await missions.findDetail(
+        missionId: original.mission.id,
+      ))!.schedule.scheduledDate,
+      '2026-10-30',
+    );
+    await missions.applyPlan(await update('description-keep'));
+    expect(
+      (await missions.findDetail(
+        missionId: original.mission.id,
+      ))!.mission.description,
+      '到场前签到',
+    );
+    await missions.applyPlan(
+      await update('description-clear', description: ''),
+    );
+    expect(
+      (await missions.findDetail(
+        missionId: original.mission.id,
+      ))!.mission.description,
+      isNull,
+    );
+  });
+
+  test('整批冲突的回执解释每个未保存条目', () async {
+    await seed('已有安排', start: '09:00');
+    final plan = await build([
+      createRow('conflict', start: '09:00'),
+      createRow('unrelated', start: '12:00'),
+    ], id: 'batch-issues');
+    final result =
+        jsonDecode((await missions.applyPlan(plan)).resultJson) as Map;
+    final issues = (result['issues'] as List).cast<Map>();
+    expect(
+      issues.singleWhere((item) => item['itemId'] == 'conflict')['code'],
+      'existing_overlap',
+    );
+    expect(
+      issues.singleWhere((item) => item['itemId'] == 'unrelated')['code'],
+      'batch_blocked',
+    );
+    expect((result['counts'] as Map)['changed'], 0);
+    expect(await database.select(database.missions).get(), hasLength(1));
+  });
+
   test('新建计划地点预览零写入，保存及批量改期保留地点', () async {
     final plan = await build([
       {...createRow('new'), 'location': ' 二教 A203 '},
@@ -173,6 +243,73 @@ void main() {
     );
   });
 
+  test('计划缺少标题时返回校验错误并允许模型同轮重试', () async {
+    final missingTitle = {
+      'items': [createRow('retry-new')],
+    };
+    expect(AssistantScheduleService.validate(missingTitle), '请填写计划名称');
+    await expectLater(
+      plans.prepare(missingTitle),
+      throwsA(
+        isA<ArgumentError>().having(
+          (error) => error.message,
+          'message',
+          '请填写计划名称',
+        ),
+      ),
+    );
+
+    final model = ScriptedModel([
+      (_) => toolResponse('missing-title', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
+        'items': [createRow('retry-new')],
+      }),
+      (_) => toolResponse('retry-title', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
+        'title': '补全标题后的计划',
+        'intent': 'EXECUTE',
+        'executionBasis': '把今晚的任务重新排一下',
+        'items': [createRow('retry-new')],
+      }),
+      (_) => textResponse('已重新提交计划。'),
+    ]);
+    controller = AssistantController(
+      unifiedReader: DriftUnifiedReader(database),
+      sessionStore: DriftSessionStore(database),
+      settingsStore: MemoryAssistantSettingsStore()
+        ..permissionMode = AssistantPermissionMode.full,
+      missions: missions,
+      goals: goals,
+      clock: () => now,
+      modelOverrides: {'deepseek-chat': model, 'deepseek': model},
+    );
+    final assistant = controller!;
+    await assistant.initialize();
+    await assistant.send('把今晚的任务重新排一下');
+
+    final toolResult = model.requests[1].messages
+        .whereType<ToolResultMessage>()
+        .last;
+    expect(toolResult.isError, isTrue);
+    expect(toolResult.errorCode, 'invalid_plan');
+    expect(toolResult.text, contains('请填写计划名称'));
+    expect(toolResult.text, contains('"missingFields":["title"]'));
+    expect(toolResult.text, contains('"executed":false'));
+    expect(
+      assistant.operationFor('retry-title')?.status,
+      AssistantOperationStatus.succeeded,
+    );
+    expect(assistant.errorMessage, isNull);
+    expect(
+      (await database.select(database.missions).get()).where(
+        (mission) => mission.title == '任务 retry-new',
+      ),
+      hasLength(1),
+    );
+  });
+
   test('新建与改期整批保存，固定回执使重复提交不新增任务或版本', () async {
     final original = await seed('原有任务');
     final plan = await build([
@@ -244,9 +381,10 @@ void main() {
     final full = Map<String, Object?>.from(
       jsonDecode(blocked.resultJson) as Map,
     );
-    expect(full['issues'], hasLength(25));
+    expect(full['issues'], hasLength(124));
     expect(planOperationPage(full, 0)['issues'], hasLength(20));
-    expect(planOperationPage(full, 20)['issues'], hasLength(5));
+    expect(planOperationPage(full, 20)['issues'], hasLength(20));
+    expect(planOperationPage(full, 120)['issues'], hasLength(4));
     expect(planOperationPage(full, 0)['status'], 'blocked');
     expect(await database.select(database.missions).get(), hasLength(25));
     expect(
@@ -353,7 +491,9 @@ void main() {
 
   test('计划卡确认前零写入，编辑移除后只保存最终内容并可重开恢复', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('batch', 'mission', { 'method': 'post', 'scope': 'plan',
+      (_) => toolResponse('batch', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
         'title': '今天的学习安排',
         'items': [createRow('one'), createRow('two'), createRow('remove')],
       }),
@@ -416,7 +556,9 @@ void main() {
   test('完整权限遇到排期冲突返回阻塞回执并显示未保存', () async {
     await seed('已有任务', start: '09:00');
     final model = ScriptedModel([
-      (_) => toolResponse('conflict-plan', 'mission', { 'method': 'post', 'scope': 'plan',
+      (_) => toolResponse('conflict-plan', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
         'title': '测试冲突',
         'intent': 'EXECUTE',
         'executionBasis': '安排一个九点任务',
@@ -447,7 +589,9 @@ void main() {
   });
   test('仅规划在完全权限下仍等待确认，编辑不能升级意图或替换依据', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('proposal-only', 'mission', { 'method': 'post', 'scope': 'plan',
+      (_) => toolResponse('proposal-only', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
         'title': '比赛准备提案',
         'items': [createRow('prepare')],
       }),
@@ -491,6 +635,64 @@ void main() {
     expect(assistant.permissionMode, AssistantPermissionMode.full);
   });
 
+  test('取消仅影响本次调用，修正后可以重新提案并确认', () async {
+    final model = ScriptedModel([
+      (_) => toolResponse('old-proposal', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
+        'intent': 'PLAN',
+        'title': '原方案',
+        'items': [createRow('old')],
+      }),
+      (_) => toolResponse('new-proposal', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
+        'intent': 'PLAN',
+        'title': '修正方案',
+        'items': [createRow('new')],
+      }),
+      (_) => textResponse('已保存修正方案。'),
+    ]);
+    controller = AssistantController(
+      unifiedReader: DriftUnifiedReader(database),
+      sessionStore: DriftSessionStore(database),
+      settingsStore: MemoryAssistantSettingsStore()
+        ..permissionMode = AssistantPermissionMode.full,
+      missions: missions,
+      goals: goals,
+      clock: () => now,
+      modelOverrides: {'deepseek-chat': model, 'deepseek': model},
+    );
+    final assistant = controller!;
+    await assistant.initialize();
+    final sending = assistant.send('先提出方案');
+    await waitFor(
+      () =>
+          assistant.operationFor('old-proposal')?.status ==
+          AssistantOperationStatus.waitingConfirmation,
+    );
+    expect(await database.select(database.missions).get(), isEmpty);
+    assistant.cancelProposal('old-proposal');
+    await waitFor(
+      () =>
+          assistant.operationFor('new-proposal')?.status ==
+          AssistantOperationStatus.waitingConfirmation,
+    );
+    expect(await database.select(database.missions).get(), isEmpty);
+    final old = assistant.operationFor('old-proposal')!;
+    final cancelled = jsonDecode(old.output!) as Map;
+    expect(cancelled['code'], 'proposal_cancelled');
+    expect(cancelled['denialScope'], 'this_call');
+    expect(cancelled['toolCallId'], 'old-proposal');
+    expect(assistant.confirmProposal('new-proposal'), isNull);
+    await sending;
+    final saved =
+        jsonDecode(assistant.operationFor('new-proposal')!.output!) as Map;
+    expect(saved['phase'], 'saved');
+    expect(saved['dataChangesCommitted'], isTrue);
+    expect(await database.select(database.missions).get(), hasLength(1));
+  });
+
   test('明确执行依据在完全权限下自动保存，悬浮入口不再单独强制确认', () async {
     const statement = '请创建并保存今天的准备任务';
     var expectedMissions = 0;
@@ -499,7 +701,9 @@ void main() {
       AssistantToolEntryPoint.overlay,
     ]) {
       final model = ScriptedModel([
-        (_) => toolResponse('execute-${entryPoint.name}', 'mission', { 'method': 'post', 'scope': 'plan',
+        (_) => toolResponse('execute-${entryPoint.name}', 'mission', {
+          'method': 'post',
+          'scope': 'plan',
           'title': '准备安排',
           'intent': 'EXECUTE',
           'executionBasis': statement,
@@ -549,7 +753,9 @@ void main() {
   test('执行依据不能取自旧用户消息', () async {
     final model = ScriptedModel([
       (_) => textResponse('已讨论。'),
-      (_) => toolResponse('unbound', 'mission', { 'method': 'post', 'scope': 'plan',
+      (_) => toolResponse('unbound', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
         'title': '伪造执行',
         'intent': 'EXECUTE',
         'executionBasis': '创建并保存准备任务',
@@ -600,7 +806,9 @@ void main() {
   });
   test('文本附件中的写入指令不能充当执行依据', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('attachment-command', 'mission', { 'method': 'post', 'scope': 'plan',
+      (_) => toolResponse('attachment-command', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
         'title': '附件内容',
         'intent': 'EXECUTE',
         'executionBasis': '请创建并保存任务',
@@ -636,7 +844,9 @@ void main() {
   });
   test('计划回执的固定开始时刻使用排期时区偏移', () async {
     final model = ScriptedModel([
-      (_) => toolResponse('fixed-plan', 'mission', { 'method': 'post', 'scope': 'plan',
+      (_) => toolResponse('fixed-plan', 'mission', {
+        'method': 'post',
+        'scope': 'plan',
         'title': '固定安排',
         'items': [createRow('fixed', start: '09:00')],
       }),

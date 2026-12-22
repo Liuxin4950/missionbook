@@ -131,6 +131,7 @@ class _AssistantPageState extends State<AssistantPage> {
   void _readAloudChanged() {
     if (mounted) setState(() {});
   }
+
   bool _recordingVoice = false;
   String _voicePrefix = '';
   String _voiceSuffix = '';
@@ -398,144 +399,144 @@ class _AssistantPageState extends State<AssistantPage> {
         key: _scaffoldKey,
         drawerEnableOpenDragGesture: false,
         drawer: _buildSidebarDrawer(controller),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            key: const Key('assistant-page-content'),
-            constraints: BoxConstraints(maxWidth: _pageMaxWidth(context)),
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final webActive = _developmentWebViewActive;
-                final wide = webActive
-                    ? false
-                    : _developmentModeSelected
-                    ? _developmentSidebarFits(box.maxWidth)
-                    : _useSidebar(box.maxWidth);
-                final sidebarVisible = wide && !_sidebarCollapsed;
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (wide)
-                      AnimatedContainer(
-                        key: const Key('assistant-sidebar-pane'),
-                        duration: AppMotion.resolve(
-                          context,
-                          AppMotion.navigation,
+        body: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              key: const Key('assistant-page-content'),
+              constraints: BoxConstraints(maxWidth: _pageMaxWidth(context)),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final webActive = _developmentWebViewActive;
+                  final wide = webActive
+                      ? false
+                      : _developmentModeSelected
+                      ? _developmentSidebarFits(box.maxWidth)
+                      : _useSidebar(box.maxWidth);
+                  final sidebarVisible = wide && !_sidebarCollapsed;
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (wide)
+                        AnimatedContainer(
+                          key: const Key('assistant-sidebar-pane'),
+                          duration: AppMotion.resolve(
+                            context,
+                            AppMotion.navigation,
+                          ),
+                          curve: AppMotion.curve,
+                          width: sidebarVisible
+                              ? _sidebarWidth(box.maxWidth)
+                              : AppMetrics.touchTargetMin,
+                          child: sidebarVisible
+                              ? _buildSidebar(controller)
+                              : _buildCollapsedSidebar(),
                         ),
-                        curve: AppMotion.curve,
-                        width: sidebarVisible
-                            ? _sidebarWidth(box.maxWidth)
-                            : AppMetrics.touchTargetMin,
-                        child: sidebarVisible
-                            ? _buildSidebar(controller)
-                            : _buildCollapsedSidebar(),
-                      ),
-                    Expanded(
-                      child: Column(
-                        children: [
-                          if (!webActive)
-                            if (widget.showBack)
-                              _buildTopBar(
-                                wide: wide,
-                                compactActions: box.maxWidth < 520,
-                              )
-                            else
-                              Padding(
-                                padding: EdgeInsets.fromLTRB(
-                                  AppLayout.horizontalPadding(context),
-                                  AppLayout.horizontalPadding(context),
-                                  AppLayout.horizontalPadding(context),
-                                  0,
-                                ),
-                                child: LayoutBuilder(
-                                  builder: (context, headerBox) =>
-                                      AppPageHeader(
-                                        title: _librarySpaceSelected
-                                            ? '资料空间'
-                                            : _developmentModeSelected
-                                            ? '开发'
-                                            : controller.persona.name,
-                                        subtitle: _librarySpaceSelected
-                                            ? const Text(
-                                                '支持存储任意格式文件与文档',
-                                                maxLines: 1,
+                      Expanded(
+                        child: Column(
+                          children: [
+                            if (!webActive)
+                              if (widget.showBack)
+                                _buildTopBar(
+                                  wide: wide,
+                                  compactActions: box.maxWidth < 520,
+                                )
+                              else
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    AppLayout.horizontalPadding(context),
+                                    AppLayout.horizontalPadding(context),
+                                    AppLayout.horizontalPadding(context),
+                                    0,
+                                  ),
+                                  child: LayoutBuilder(
+                                    builder: (context, headerBox) =>
+                                        AppPageHeader(
+                                          title: _librarySpaceSelected
+                                              ? '资料空间'
+                                              : _developmentModeSelected
+                                              ? '开发'
+                                              : controller.persona.name,
+                                          subtitle: _librarySpaceSelected
+                                              ? const Text(
+                                                  '支持存储任意格式文件与文档',
+                                                  maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
-                                              )
-                                            : _pageSubtitle(controller),
-                                        action: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if (!wide)
-                                              _buildSidebarDrawerButton(),
-                                            if (!wide || _sidebarCollapsed)
-                                              _buildCompactModeMenu(),
-                                            ..._activeHeaderActions(
-                                              showNew:
-                                                  !wide || _sidebarCollapsed,
+                                                )
+                                              : _pageSubtitle(controller),
+                                          action: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              if (!wide)
+                                                _buildSidebarDrawerButton(),
+                                              if (!wide || _sidebarCollapsed)
+                                                _buildCompactModeMenu(),
+                                              ..._activeHeaderActions(
+                                                showNew:
+                                                    !wide || _sidebarCollapsed,
                                                 compact:
                                                     headerBox.maxWidth < 520,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                ),
-                              ),
-                          Expanded(
-                            child: SafeArea(
-                              top: webActive,
-                              left: false,
-                              right: false,
-                              bottom: false,
-                              child: Stack(
-                                children: [
-                                  Positioned.fill(
-                                    top:
-                                        webActive &&
-                                            developmentWebSurfaceUsesNativeWindow
-                                        ? 64
-                                        : 0,
-                                    child: _buildConversationSlot(controller),
-                                  ),
-                                  if (webActive)
-                                    Positioned(
-                                      top: AppMetrics.spaceSm,
-                                      left: AppMetrics.spaceSm,
-                                      right: AppMetrics.spaceSm,
-                                      child: Center(
-                                        child: DevelopmentWebPill(
-                                          onBack: widget.showBack
-                                              ? _handleBack
-                                              : null,
-                                          onSwitchToNative: () =>
-                                              _setDevelopmentViewMode(
-                                                DevelopmentViewMode.native,
                                               ),
+                                            ],
+                                          ),
+                                        ),
+                                  ),
+                                ),
+                            Expanded(
+                              child: SafeArea(
+                                top: webActive,
+                                left: false,
+                                right: false,
+                                bottom: false,
+                                child: Stack(
+                                  children: [
+                                    Positioned.fill(
+                                      top:
+                                          webActive &&
+                                              developmentWebSurfaceUsesNativeWindow
+                                          ? 64
+                                          : 0,
+                                      child: _buildConversationSlot(controller),
+                                    ),
+                                    if (webActive)
+                                      Positioned(
+                                        top: AppMetrics.spaceSm,
+                                        left: AppMetrics.spaceSm,
+                                        right: AppMetrics.spaceSm,
+                                        child: Center(
+                                          child: DevelopmentWebPill(
+                                            onBack: widget.showBack
+                                                ? _handleBack
+                                                : null,
+                                            onSwitchToNative: () =>
+                                                _setDevelopmentViewMode(
+                                                  DevelopmentViewMode.native,
+                                                ),
                                             onReload: _developmentWebController
                                                 .reload,
-                                          onOpenExternal: () => unawaited(
-                                            _openDevelopmentExternalBrowser(),
+                                            onOpenExternal: () => unawaited(
+                                              _openDevelopmentExternalBrowser(),
+                                            ),
+                                            onOpenSettings: _openSettings,
+                                            modeMenu: _buildCompactModeMenu(),
                                           ),
-                                          onOpenSettings: _openSettings,
-                                          modeMenu: _buildCompactModeMenu(),
                                         ),
                                       ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                );
-              },
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }
@@ -2133,9 +2134,10 @@ class _AssistantPageState extends State<AssistantPage> {
       return;
     }
     if (target?.operationId != null && target!.operationId!.isNotEmpty) {
-      await showAssistantConversation(
+      await showAssistantOperationReview(
         context,
-        initialOperationCallId: target.operationId,
+        widget.controller,
+        target.operationId!,
       );
       return;
     }

@@ -76,7 +76,9 @@ extension _AssistantToolPreparation on AssistantTools {
       if (revisionId.isEmpty) {
         throw const ToolRejected('invalid_input', '请先提供要回滚的版本编号 revisionId');
       }
-      final history = await (readPersonaHistory?.call() ?? Future.value(const <AssistantPersonaRevision>[]));
+      final history =
+          await (readPersonaHistory?.call() ??
+              Future.value(const <AssistantPersonaRevision>[]));
       final match = history.where((item) => item.id == revisionId).firstOrNull;
       if (match == null) {
         throw ToolRejected(
@@ -340,20 +342,40 @@ extension _AssistantToolPreparation on AssistantTools {
       );
     }
     if (toolName == 'planMissions') {
+      final required =
+          AssistantScheduleService.schema['required'] as List<String>;
+      final missing = required
+          .where(
+            (key) =>
+                input[key] == null ||
+                input[key] is String && (input[key] as String).trim().isEmpty,
+          )
+          .toList();
+      if (missing.isNotEmpty) {
+        throw ToolRejected(
+          'invalid_plan',
+          '缺少顶层参数 ${missing.join('、')}${missing.contains('title') ? '，请填写计划名称' : ''}',
+          details: {
+            'missingFields': missing,
+            'requiredFields': required,
+            'correctable': true,
+          },
+        );
+      }
       try {
         final draft = await _plans.prepare(input, scope: planningScope);
-          final checkedGoals = <String, Goal>{};
-          final checkedNodes = <String, Map<String, GoalNode>>{};
-          for (final item in AssistantScheduleService.rows(draft.input)) {
-            if (item['kind'] != 'CREATE') continue;
-            await _validateGoalOwnership(
-              owner: item['goalId'] as String?,
-              nodeId: item['goalNodeId'] as String?,
-              label: '条目 ${item['itemId']}「${item['title']}」',
-              checkedGoals: checkedGoals,
-              checkedNodes: checkedNodes,
-            );
-          }
+        final checkedGoals = <String, Goal>{};
+        final checkedNodes = <String, Map<String, GoalNode>>{};
+        for (final item in AssistantScheduleService.rows(draft.input)) {
+          if (item['kind'] != 'CREATE') continue;
+          await _validateGoalOwnership(
+            owner: item['goalId'] as String?,
+            nodeId: item['goalNodeId'] as String?,
+            label: '条目 ${item['itemId']}「${item['title']}」',
+            checkedGoals: checkedGoals,
+            checkedNodes: checkedNodes,
+          );
+        }
         PlanningBasis? basis;
         if (planningScope != null) {
           final raw = draft.input['basis'] as Map;
@@ -772,7 +794,7 @@ extension _AssistantToolPreparation on AssistantTools {
       throw ToolRejected(
         'invalid_goal_node',
         '$label 的节点「$nodeId」不属于目标「${goal.title}」（$owner），请使用真实 goalNodeId 而非大纲临时 key。'
-        '${available.isEmpty ? '请用 goal(method="get") 查询。' : '可用节点：$available。'}修正该条目后保留其他条目。',
+            '${available.isEmpty ? '请用 goal(method="get") 查询。' : '可用节点：$available。'}修正该条目后保留其他条目。',
       );
     }
     GoalNode? cursor = target;

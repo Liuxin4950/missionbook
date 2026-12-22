@@ -371,6 +371,7 @@ extension _AssistantToolExecution on AssistantTools {
       final output = ToolOutput.success(
         jsonEncode({
           ...page,
+          'intent': prepared.input['intent'] ?? 'PLAN',
           'planningBasis': ?prepared.planningBasis,
           if (scope != null)
             'planningWindow': {

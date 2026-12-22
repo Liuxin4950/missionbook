@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../../application/assistant/assistant_controller.dart';
 import '../../application/assistant/assistant_chat_read_aloud.dart';
 import '../../application/assistant/assistant_media.dart';
+import '../../application/assistant/assistant_pending_adapters.dart';
 
 import '../../application/assistant/assistant_schedule.dart';
 import '../../application/assistant/assistant_speech.dart';
@@ -1127,34 +1128,8 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       'reviewRequired': reviewRequired,
       'reviewReason': reviewReason,
       'actions': [
-        PendingRequestActionSpec(
-          action: PendingRequestAction.approve,
-          label: '确认',
-          enabled: !isPlan || item.canConfirmPlan,
-          fromNotification: !isPlan && !item.isWrite,
-        ).toJson(),
-        const PendingRequestActionSpec(
-          action: PendingRequestAction.reject,
-          label: '取消',
-          fromNotification: true,
-        ).toJson(),
-        if (isPlan && item.canConfirmPlan)
-          const PendingRequestActionSpec(
-            action: PendingRequestAction.edit,
-            label: '编辑后保存',
-            requiresUi: true,
-          ).toJson(),
-        if (reviewRequired)
-          const PendingRequestActionSpec(
-            action: PendingRequestAction.openReview,
-            label: '查看完整提案',
-            requiresUi: true,
-          ).toJson(),
-        if (item.status == AssistantOperationStatus.unknown)
-          const PendingRequestActionSpec(
-            action: PendingRequestAction.checkOutcome,
-            label: '检查结果',
-          ).toJson(),
+        for (final action in assistantOperationPendingActions(item))
+          action.toJson(),
       ],
       'detail':
           item.planPreviewError ??

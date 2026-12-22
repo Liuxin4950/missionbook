@@ -149,7 +149,8 @@ void main() {
       conversationProfile: testProfile('main', window: 12000),
       summaryProfile: testProfile('summary', window: 12000),
       summaryModel: CallbackModel(
-        (request, token) => throw const ModelException('server_error', '摘要临时失败'),
+        (request, token) =>
+            throw const ModelException('server_error', '摘要临时失败'),
       ),
     );
     final loop = AgentLoop(
@@ -233,7 +234,11 @@ void main() {
               provider: 'test',
               model: 'test-model',
               content: [
-                ToolCallBlock(id: 'c-$step', name: 'probe', input: const {'k': 1}),
+                ToolCallBlock(
+                  id: 'c-$step',
+                  name: 'probe',
+                  input: const {'k': 1},
+                ),
               ],
             ),
             stopReason: ModelStopReason.toolUse,
@@ -298,14 +303,21 @@ void main() {
     expect(usage.reasoningTokens, 50);
     expect(usage.outputTokens, 50);
 
-    final profile = testProfile('chat', protocol: ModelProtocol.chatCompletions);
+    final profile = testProfile(
+      'chat',
+      protocol: ModelProtocol.chatCompletions,
+    );
     final chatFrames = Stream.fromIterable([
       ServerSentEvent(
         null,
         jsonEncode({
           'model': 'test-model',
           'choices': [
-            {'index': 0, 'delta': {'content': '你好'}, 'finish_reason': 'stop'},
+            {
+              'index': 0,
+              'delta': {'content': '你好'},
+              'finish_reason': 'stop',
+            },
           ],
         }),
       ),
@@ -315,7 +327,11 @@ void main() {
           'model': 'test-model',
           'usage': {'prompt_tokens': 10, 'completion_tokens': 2},
           'choices': [
-            {'index': 0, 'delta': {'content': ''}, 'finish_reason': null},
+            {
+              'index': 0,
+              'delta': {'content': ''},
+              'finish_reason': null,
+            },
           ],
         }),
       ),
@@ -325,6 +341,29 @@ void main() {
     final completed = chatEvents.whereType<ModelCompleted>().single;
     expect(completed.response.message.text, '你好');
     expect(completed.response.usage.inputTokens, 10);
+  });
+
+  test('历史结构化回执保持 JSON 并移除不可用的正文和游标', () {
+    final old = ToolResultMessage(
+      toolCallId: 'r',
+      toolName: 'read',
+      text: jsonEncode({'id': 'r', 'body': '正文' * 7000, 'next': 7001}),
+    );
+    final result = foldHistoricalContextForRequest(
+      [
+        toolReply('r').message,
+        old,
+        textReply('a').message,
+        textReply('b').message,
+      ],
+      const {},
+      pruneToolResultChars: 8000,
+    );
+    final data = jsonDecode(result[1].text) as Map;
+    expect(data['id'], 'r');
+    expect(data['contentState'], 'evicted');
+    expect(data.containsKey('next'), false);
+    expect(old.text, contains('正文'));
   });
 
   test('历史超长工具输出视图裁剪保留 ID 与首尾，不改动原消息', () {

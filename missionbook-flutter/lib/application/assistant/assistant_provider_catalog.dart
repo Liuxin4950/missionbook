@@ -122,8 +122,37 @@ class ProviderConfig {
 /// 模型条目：`profileId` 是历史身份，`modelId` 才是发给供应商的编号。
 class ProviderModel {
   static const defaultContextWindowTokens = 64000;
-  static const defaultMaxOutputTokens = 16384;
+  static const defaultMaxOutputTokens = 32768;
   static const minContextHeadroomTokens = 512;
+
+  /// 手动新增模型使用供应商预设，编辑时已有模型的显式配置优先。
+  static ({
+    int contextWindowTokens,
+    int maxOutputTokens,
+    bool supportsImages,
+    Set<ReasoningEffort> levels,
+  })
+  creationDefaults(String provider) => provider == 'deepseek'
+      ? (
+          contextWindowTokens: DeepSeekFlash.contextWindowTokens,
+          maxOutputTokens: DeepSeekFlash.defaultOutputTokens,
+          supportsImages: true,
+          levels: const {
+            ReasoningEffort.low,
+            ReasoningEffort.high,
+            ReasoningEffort.max,
+          },
+        )
+      : (
+          contextWindowTokens: defaultContextWindowTokens,
+          maxOutputTokens: defaultMaxOutputTokens,
+          supportsImages: false,
+          levels: const {
+            ReasoningEffort.low,
+            ReasoningEffort.medium,
+            ReasoningEffort.high,
+          },
+        );
 
   ProviderModel({
     required this.profileId,
@@ -246,8 +275,8 @@ class ProviderModel {
     final desiredOutput = limit != null
         ? limit.clamp(1, defaultMaxOutputTokens * 2)
         : defaultMaxOutputTokens;
-    final rawContext = discoveredContextWindow != null &&
-            discoveredContextWindow > 0
+    final rawContext =
+        discoveredContextWindow != null && discoveredContextWindow > 0
         ? discoveredContextWindow
         : defaultContextWindowTokens;
     final maxOutput = rawContext > desiredOutput + minContextHeadroomTokens

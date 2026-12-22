@@ -122,7 +122,10 @@ class AssistantScheduleService {
               'maxLength': 300,
               'description': '仅 SKIP 可选：跳过或取消的原因说明（如已由刚完成任务覆盖）',
             },
-            'description': {'type': 'string'},
+            'description': {
+              'type': 'string',
+              'description': 'CREATE 或 UPDATE 的任务说明；UPDATE 省略则保留，空字符串清空',
+            },
             'location': {
               'type': 'string',
               'maxLength': 200,
@@ -153,7 +156,8 @@ class AssistantScheduleService {
     AssistantPlanningScope? scope,
     Map<String, MissionDetail> originals = const {},
   }) {
-    if ((input['title'] as String).trim().isEmpty) return '请填写计划名称';
+    final title = input['title'];
+    if (title is! String || title.trim().isEmpty) return '请填写计划名称';
     final basis = input['executionBasis'] as String?;
     if (input['intent'] == 'EXECUTE') {
       if (basis == null || basis.trim().isEmpty) {
@@ -165,7 +169,8 @@ class AssistantScheduleService {
     // 复盘/滚动规划入口必填 basis；首次新建目标（initial）尚无历史任务评价，允许省略。
     final planningBasis = input['basis'];
     if (scope != null &&
-        (scope.mode != AssistantPlanningMode.initial || planningBasis != null)) {
+        (scope.mode != AssistantPlanningMode.initial ||
+            planningBasis != null)) {
       if (planningBasis is! Map) {
         return '目标规划需要先填写 basis：goalId、reviewMissionIds 和 analysisVersions；请先调用 goal(method="get", scope="review")';
       }
@@ -213,8 +218,9 @@ class AssistantScheduleService {
       final rawDate = item['scheduledDate'];
       if (kind == 'SKIP') {
         if (rawDate != null) {
+          if (rawDate is! String) return at('日期“$rawDate”无效');
           try {
-            validateScheduledDate(rawDate as String);
+            validateScheduledDate(rawDate);
           } on ArgumentError {
             return at('日期“$rawDate”无效');
           }
@@ -293,9 +299,12 @@ class AssistantScheduleService {
               (item['title'] as String).trim().isEmpty) {
             return at('任务名称不能为空');
           }
+          if (item.containsKey('description') &&
+              item['description'] is! String) {
+            return at('任务说明必须是字符串');
+          }
           for (final field in [
             'reason',
-            'description',
             'location',
             'why',
             'goalId',
@@ -332,7 +341,7 @@ class AssistantScheduleService {
         return at('固定安排需要填写开始时间');
       }
       final time = item['fixedStartLocal'];
-      if (time != null && !validClock(time as String)) {
+      if (time != null && (time is! String || !validClock(time))) {
         return at('开始时间请使用 HH:mm，例如 09:30');
       }
       if (item['objective'] is String &&
@@ -679,6 +688,9 @@ class AssistantScheduleService {
         updatedTitle: (item['title'] as String?)?.trim(),
         updatedObjective: (item['objective'] as String?)?.trim(),
         updatedContent: contentEdit(item, original.executionPlan),
+        updatedDescription: item.containsKey('description')
+            ? SetValue(item['description'] as String)
+            : const KeepValue<String>(),
       );
     }
     return ScheduleProposalItem.reschedule(

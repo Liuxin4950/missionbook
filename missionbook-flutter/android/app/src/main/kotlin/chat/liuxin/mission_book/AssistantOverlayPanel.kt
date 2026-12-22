@@ -1010,6 +1010,9 @@ internal class AssistantOverlayPanel(
  * 不依赖 Android View，供面板、服务角标与 JVM 回归共用。
  */
 internal object AssistantOverlayPendingRules {
+    fun bubbleActions(request: Map<*, *>): List<Map<*, *>> =
+        (request["actions"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+
     const val MAX_VISIBLE = 8
 
     fun badgeLabel(count: Int): String? = when {

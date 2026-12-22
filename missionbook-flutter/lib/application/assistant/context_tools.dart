@@ -428,7 +428,7 @@ List<AgentTool> contextTools({
     ),
     tool(
       'memory',
-      '统一长期记忆工具。method=get 检索记忆；post/update 保存或更正（需逐字原话 basis）；delete 遗忘已查询清单（mode=forget）。详见 memory。',
+      '统一长期记忆工具。method=get 检索记忆；post 必填 content、layer、basis；update 必填 id、selectionId、itemId、content、basis（逐字原话），省略 layer 沿用原值；delete 遗忘已查询清单（mode=forget）。详见 memory。',
       {
         'method': {
           'type': 'string',
@@ -460,6 +460,7 @@ List<AgentTool> contextTools({
         },
         'topic': s('稳定主题名'),
         'aliases': {
+          'description': '同义说法数组，最多 10 项，例如 ["晨跑"]',
           'type': 'array',
           'items': {'type': 'string'},
           'maxItems': 10,
@@ -482,7 +483,7 @@ List<AgentTool> contextTools({
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
         'fullContent': flag,
       },
-      (raw, c) {
+      (raw, c) async {
         final resolved = resolveToolCall('memory', raw);
         final i = resolved.input;
         return _wrapContextCall(() async {
@@ -503,7 +504,14 @@ List<AgentTool> contextTools({
                 for (final item in page['items'] as List)
                   (item as Map)['id'] as String,
               ], injected: false);
-              return page;
+              final count = (page['items'] as List).length;
+              return {
+                ...page,
+                'status': 'ok',
+                'returned': count,
+                'total': page['total'] ?? count,
+                'hasMore': page['nextOffset'] != null,
+              };
             case 'saveMemory':
               final entryId = i['id'] as String?;
               if (entryId == null &&
@@ -513,7 +521,16 @@ List<AgentTool> contextTools({
                   '新增记忆不能带更正清单；如需更正，必须提供 id、selectionId 和 itemId',
                 );
               }
-              final layer = i['layer'] as String? ?? 'semantic';
+              final version =
+                  snapshot?.call(c.callId)['memoryVersion']
+                      as Map<String, Object?>?;
+              final layer = (i['layer'] ?? version?['layer']) as String?;
+              if (layer == null) {
+                throw ToolRejected(
+                  entryId != null ? 'stale_proposal' : 'invalid_input',
+                  entryId != null ? '缺少原记忆分层，请重新查询后再更正' : '新增记忆必须提供 layer',
+                );
+              }
               final certainty =
                   i['certainty'] as String? ??
                   (layer == 'observation' ? 'unverified' : 'stated');
@@ -531,9 +548,6 @@ List<AgentTool> contextTools({
                   '记忆更正必须引用 memory(get) 返回的 selectionId 和 itemId',
                 );
               }
-              final version =
-                  snapshot?.call(c.callId)['memoryVersion']
-                      as Map<String, Object?>?;
               if (entryId != null && version == null) {
                 throw const ToolRejected(
                   'stale_proposal',

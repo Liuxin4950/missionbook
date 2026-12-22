@@ -126,12 +126,15 @@ void main() {
       tools.singleWhere((t) => t.definition.name == name);
 
   test('任务上下文子处理器已挂载供统一 mission 工具复用', () {
-    expect(missionExtras.keys, containsAll([
-      'reportExecution',
-      'correctExecutionTime',
-      'startMakeup',
-      'getOperation',
-    ]));
+    expect(
+      missionExtras.keys,
+      containsAll([
+        'reportExecution',
+        'correctExecutionTime',
+        'startMakeup',
+        'getOperation',
+      ]),
+    );
   });
 
   for (final certainty in ['stated', 'inferred', 'unverified']) {
@@ -188,6 +191,26 @@ void main() {
       expect(memory.lastCorrection, false);
     });
   }
+
+  test('update 不得隐式新增，省略 layer 时使用读取版本', () async {
+    const input = {'method': 'update', 'content': '晨跑', 'basis': '我习惯早上跑步。'};
+    await expectLater(
+      tool('memory').execute(input, context('missing')),
+      throwsA(isA<ToolRejected>()),
+    );
+    expect(memory.writes, isEmpty);
+    await tool('memory').execute({
+      ...input,
+      'id': 'existing',
+      'selectionId': 's',
+      'itemId': '1',
+    }, context('edit'));
+    expect(memory.writes.single['layer'], 'semantic');
+    expect(
+      tool('memory').validateInput({...input, 'aliases': '晨跑'}),
+      contains('10'),
+    );
+  });
 
   test('AI明确更正传快照和explicitCorrection，不冒充用户手动编辑', () async {
     await tool('memory').execute({

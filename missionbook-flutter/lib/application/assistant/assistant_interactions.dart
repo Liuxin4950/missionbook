@@ -111,6 +111,7 @@ class _AssistantInteractions {
             hostAuthored:
                 message.provider == 'mission_book' &&
                 message.model == 'proactive',
+            inferSimpleQuestion: true,
           ),
         );
         if (parsed.requests.isNotEmpty) {

@@ -27,6 +27,24 @@ const routedToolNames = <String>{
   ...routedPlanningToolNames,
 };
 
+/// 资料库统一工具与历史旧工具名，供回执卡片等展示层统一识别资料库结果。
+const libraryToolNames = <String>{
+  'library',
+  'listPlanningFiles',
+  'listPlanningLibrary',
+  'getPlanningFile',
+  'getPlanningOutline',
+  'readPlanningFile',
+  'processPlanningPage',
+  'createPlanningFile',
+  'appendPlanningFile',
+  'replacePlanningFile',
+  'markPlanningFile',
+  'deletePlanningFile',
+  'inspectPlanningPage',
+  'delegatePlanningFile',
+};
+
 /// 含写操作或混合读写能力的统一资源工具名。
 const unifiedWriteResources = <String>{
   'goal',
@@ -82,6 +100,7 @@ const legacyReadTools = <String>{
   'getAssistantPersona',
   'listPlanningFiles',
   'getPlanningFile',
+  'getPlanningOutline',
   'readPlanningFile',
   'processPlanningPage',
   'getGoal',
@@ -132,6 +151,33 @@ ResolvedToolCall? tryResolveToolCall(
     return resolveToolCall(toolName, rawInput);
   } on ToolRejected {
     return null;
+  }
+}
+
+/// 从原始工具名与参数还原资料库读取范围；非列表/目录/正文读取操作返回 null。
+String? planningLibraryScope(String toolName, Map<String, Object?> input) {
+  switch (toolName) {
+    case 'listPlanningFiles':
+    case 'listPlanningLibrary':
+      return 'list';
+    case 'getPlanningOutline':
+      return 'outline';
+    case 'readPlanningFile':
+      return 'read';
+    case 'library':
+      final scope = input['scope'];
+      if (scope == 'list' || scope == 'outline' || scope == 'read') {
+        return scope as String;
+      }
+      if (scope == null &&
+          input['method'] == 'get' &&
+          input['fileId'] == null &&
+          input['id'] == null) {
+        return 'list';
+      }
+      return null;
+    default:
+      return null;
   }
 }
 
@@ -209,8 +255,9 @@ Map<String, Object?> _pick(
 void _require(
   Map<String, Object?> map,
   List<String> fields,
-  String contextLabel,
-) {
+  String contextLabel, {
+  String code = 'invalid_input',
+}) {
   final missing = <String>[
     for (final f in fields)
       if (!map.containsKey(f) ||
@@ -220,8 +267,13 @@ void _require(
   ];
   if (missing.isNotEmpty) {
     throw ToolRejected(
-      'invalid_input',
+      code,
       '$contextLabel 缺少必填参数：${missing.join('、')}',
+      details: {
+        'missingFields': missing,
+        'requiredFields': fields,
+        'correctable': true,
+      },
     );
   }
 }
@@ -900,7 +952,27 @@ ResolvedToolCall _resolveMemory(Map<String, Object?> raw) {
           'expiresAt',
         ],
       );
-      _require(input, ['content', 'layer'], 'memory($method)');
+      if (method == 'update') {
+        _require(
+          input,
+          ['id', 'selectionId', 'itemId'],
+          'memory(update)，请引用 memory(get) 读取清单',
+          code: input.containsKey('id')
+              ? 'stale_proposal'
+              : 'invalid_selection',
+        );
+        _require(input, ['content'], 'memory(update)');
+      } else {
+        if (input.containsKey('id') ||
+            input.containsKey('selectionId') ||
+            input.containsKey('itemId')) {
+          throw const ToolRejected(
+            'invalid_selection',
+            '新增记忆不能指定更正对象，请用 update 并提供 id、selectionId、itemId',
+          );
+        }
+        _require(input, ['content', 'layer'], 'memory(post)');
+      }
       return ResolvedToolCall(
         legacyName: 'saveMemory',
         input: input,
@@ -950,6 +1022,15 @@ ResolvedToolCall _resolveLibrary(Map<String, Object?> raw) {
         _require(input, ['fileId'], 'library(get, read)');
         return ResolvedToolCall(
           legacyName: 'readPlanningFile',
+          input: input,
+          readOnly: true,
+        );
+      }
+      if (scope == 'outline') {
+        final input = _pick(raw, {'fileId': fileId}, keys: ['offset', 'limit']);
+        _require(input, ['fileId'], 'library(get, outline)');
+        return ResolvedToolCall(
+          legacyName: 'getPlanningOutline',
           input: input,
           readOnly: true,
         );
@@ -1437,6 +1518,7 @@ String assistantToolActionLabel(
     'planMissions' => '安排日程',
     'listPlanningFiles' || 'listPlanningLibrary' => '浏览资料库',
     'getPlanningFile' => '查看资料信息',
+    'getPlanningOutline' => '读取资料目录',
     'readPlanningFile' => '读取资料',
     'searchPlanningLibrary' => '检索资料库',
     'createPlanningFile' => '新建资料文件',

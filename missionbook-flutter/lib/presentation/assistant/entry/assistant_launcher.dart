@@ -152,7 +152,8 @@ class _AssistantSurfaceState extends State<AssistantSurface> {
                     children: [
                       if (entry != null) Flexible(child: entry),
                       if (actions != null) ...[
-                        if (entry != null) const SizedBox(width: AppMetrics.spaceMd),
+                        if (entry != null)
+                          const SizedBox(width: AppMetrics.spaceMd),
                         Flexible(
                           child: Align(
                             alignment: AlignmentDirectional.centerEnd,
@@ -184,7 +185,10 @@ class _AssistantSurfaceState extends State<AssistantSurface> {
           child: ColoredBox(
             color: Theme.of(context).scaffoldBackgroundColor,
             child: Column(
-              children: [Expanded(child: widget.child), band],
+              children: [
+                Expanded(child: widget.child),
+                band,
+              ],
             ),
           ),
         );
@@ -210,9 +214,8 @@ class _MissionAssistantQuickAction extends StatelessWidget {
     avatar: const Icon(Icons.auto_awesome_outlined, size: AppMetrics.iconSm),
     label: Text(label),
     // 只预填草稿并打开会话，由用户确认后再发送。
-    onPressed: () => unawaited(
-      openAssistant(context, missionId: missionId, prompt: prompt),
-    ),
+    onPressed: () =>
+        unawaited(openAssistant(context, missionId: missionId, prompt: prompt)),
   );
 }
 
@@ -870,8 +873,13 @@ class AssistantLauncherState extends State<AssistantLauncher>
     PendingRequestSummary request,
     PendingRequestActionSpec spec,
   ) async {
-    await submitPendingRequest(context, service, request, spec,
-        () => unawaited(_openPendingTarget(context, request)));
+    await submitPendingRequest(
+      context,
+      service,
+      request,
+      spec,
+      () => unawaited(_openPendingTarget(context, request)),
+    );
   }
 
   Future<void> _openPendingTarget(
@@ -891,10 +899,14 @@ class AssistantLauncherState extends State<AssistantLauncher>
     }
     if (target?.operationId != null && target!.operationId!.isNotEmpty) {
       if (!context.mounted) return;
-      await showAssistantConversation(
-        context,
-        initialOperationCallId: target.operationId,
-      );
+      final controller = scope?.controller;
+      if (controller != null) {
+        await showAssistantOperationReview(
+          context,
+          controller,
+          target.operationId!,
+        );
+      }
       return;
     }
     if (request.kind == PendingRequestKind.dshApproval ||

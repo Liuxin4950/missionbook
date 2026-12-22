@@ -532,7 +532,10 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
     PendingRequestSummary request,
     PendingRequestActionSpec spec,
   ) => _perform(() async {
-    if (spec.requiresUi) {
+    if (spec.requiresUi ||
+        (spec.takesText && _text(_layout, 'presentedId').isNotEmpty)) {
+      await _saveDraft();
+      if (!mounted) return;
       await _workspace('openPendingRequest', {'requestId': request.id});
       return;
     }
@@ -767,40 +770,39 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
   Widget _pendingBadge() {
     final count = _pendingRequests.length;
     if (count <= 0) return const SizedBox.shrink();
-    return Tooltip(
-      message: '有 $count 项待处理，点击查看',
-      child: Material(
-        color: context.appColors.warningSoft,
+    // 原生窗口按各个悬浮控件裁剪，跨出徽标的 Tooltip 会被裁成碎片，
+    // 显示到悬浮球和菜单上。语义标签继续提供无障碍说明。
+    return Material(
+      color: context.appColors.warningSoft,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
+      child: InkWell(
         borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-          onTap: () => _mode('pending'),
-          child: Semantics(
-            button: true,
-            label: '有 $count 项待处理，点击查看',
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceSm,
-                vertical: AppMetrics.spaceXs,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.notification_important_outlined,
-                    size: AppMetrics.iconSm,
+        onTap: () => _mode('pending'),
+        child: Semantics(
+          button: true,
+          label: '有 $count 项待处理，点击查看',
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceSm,
+              vertical: AppMetrics.spaceXs,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.notification_important_outlined,
+                  size: AppMetrics.iconSm,
+                  color: context.appColors.warning,
+                ),
+                const SizedBox(width: AppMetrics.spaceXs),
+                Text(
+                  '待处理 $count',
+                  style: AppTypography.metadata.copyWith(
                     color: context.appColors.warning,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(width: AppMetrics.spaceXs),
-                  Text(
-                    '待处理 $count',
-                    style: AppTypography.metadata.copyWith(
-                      color: context.appColors.warning,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -810,6 +812,30 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
 
   Widget _pendingNoticeCard() {
     final requests = _pendingRequests;
+    final presentedId = _text(_layout, 'presentedId');
+    final presentedVersion = _text(_layout, 'presentedVersion');
+    final presented = requests
+        .where(
+          (request) =>
+              request.id == presentedId && request.version == presentedVersion,
+        )
+        .firstOrNull;
+    if (presented != null) {
+      return Material(
+        color: context.appColors.card,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+        clipBehavior: Clip.antiAlias,
+        child: SingleChildScrollView(
+          child: AssistantRequestBubble(
+            summary: presented,
+            assistantName: _personaName(),
+            onDismiss: () => unawaited(_mode('closed')),
+            onOpen: () => unawaited(_openPendingRequest(presented.id)),
+            onAct: (request, spec) => _actPendingRequest(request, spec),
+          ),
+        ),
+      );
+    }
     return AppSectionCard(
       padding: EdgeInsets.zero,
       shape: RoundedRectangleBorder(

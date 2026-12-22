@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'package:mission_book/application/assistant/assistant_controller.dart';
+import 'package:mission_book/data/assistant/drift_session_store.dart';
+import '../../support/assistant_fakes.dart';
 
 import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
@@ -134,6 +137,59 @@ void main() {
     return jsonDecode(output.text) as Map<String, Object?>;
   }
 
+  test('跨轮有效记忆清单保留，遗忘后失效且不向模型回流', () async {
+    await seed();
+    final model = ScriptedModel([
+      (_) => toolResponse('query', 'memory', {'method': 'get', 'search': '跑步'}),
+      (_) => textResponse('已读取'),
+      (_) => textResponse('沿用清单'),
+      (_) => textResponse('重新查询'),
+    ]);
+    final controller = AssistantController(
+      unifiedReader: DriftUnifiedReader(db),
+      sessionStore: DriftSessionStore(db),
+      settingsStore: MemoryAssistantSettingsStore(),
+      missions: missions,
+      goals: goals,
+      memory: memory,
+      records: RecordService(DriftRecordRepository(db), missions),
+      analysis: DriftAnalysisStore(db),
+      web: WebService(
+        settings: const SecureWebSettings(),
+        quota: DriftSearchQuota(db),
+        fetchClient: () => throw StateError('不得出网'),
+      ),
+      modelOverrides: {'deepseek-chat': model, 'deepseek': model},
+    );
+    try {
+      await controller.initialize();
+      await controller.send('查询跑步时间');
+      await controller.send('沿用刚才的清单');
+      final kept = model.requests.last.messages
+          .whereType<ToolResultMessage>()
+          .single;
+      expect(jsonDecode(kept.text)['status'], 'ok');
+      expect(kept.text, contains('晚上跑步'));
+      await memory.forgetMemory('mem-1');
+      await controller.send('还能看到吗');
+      final stale = model.requests.last.messages
+          .whereType<ToolResultMessage>()
+          .single;
+      expect(jsonDecode(stale.text)['status'], 'stale');
+      expect(jsonDecode(stale.text)['writeOutcome'], isNull);
+      expect(
+        model.requests.last.messages.map((m) => m.text).join(),
+        isNot(contains('晚上跑步')),
+      );
+      expect(
+        controller.transcript.whereType<ToolResultMessage>().single.text,
+        contains('晚上跑步'),
+      );
+    } finally {
+      await controller.close();
+    }
+  });
+
   test('更正固定读取时版本并成功写入', () async {
     await seed();
     final itemId = await selection('memory-selection:sel-1');
@@ -147,11 +203,7 @@ void main() {
       'certainty': 'stated',
       'basis': statement,
     };
-    final proposal = await tools.prepare(
-      'memory',
-      input,
-      sessionId: 'session',
-    );
+    final proposal = await tools.prepare('memory', input, sessionId: 'session');
     expect((proposal.snapshot['memoryVersion'] as Map)['content'], '我习惯晚上跑步');
     prepared['corr-1'] = proposal;
     final output = await tools.tools

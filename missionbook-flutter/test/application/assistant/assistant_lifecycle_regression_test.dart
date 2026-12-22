@@ -318,7 +318,10 @@ void main() {
         ),
       ),
     );
-    expect(model.requests.single.maxOutputTokens, 64);
+    expect(
+      model.requests.single.maxOutputTokens,
+      ai.executionPolicy.backgroundAnalysisMaxTokens,
+    );
     expect(model.requests.single.tools, isEmpty);
     expect(await db.select(db.assistantSessions).get(), isEmpty);
   });

@@ -16,6 +16,14 @@ import org.junit.Test
  */
 class AssistantOverlayPendingTest {
     @Test
+    fun `bubble retains disabled and review actions from the shared request`() {
+        val save = mapOf("action" to "approve", "label" to "保存计划", "enabled" to false)
+        val adjust = mapOf("action" to "edit", "label" to "调整内容", "requiresUi" to true)
+        val review = mapOf("action" to "openReview", "label" to "查看完整提案", "requiresUi" to true)
+        val request = mapOf("actions" to listOf(save, adjust, review))
+        assertEquals(listOf(save, adjust, review), AssistantOverlayPendingRules.bubbleActions(request))
+    }
+    @Test
     fun `badge is hidden when nothing is pending`() {
         assertNull(AssistantOverlayPendingRules.badgeLabel(0))
         assertNull("负数同样视为无待处理", AssistantOverlayPendingRules.badgeLabel(-3))

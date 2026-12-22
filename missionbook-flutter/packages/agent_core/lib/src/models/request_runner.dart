@@ -94,7 +94,22 @@ final class ModelRequestRunner {
           ),
         );
         rethrow;
-      } on ModelException catch (error) {
+      } catch (failure) {
+        // 部分适配器在建流或迭代期间抛出原生异常。只归类模型边界的已知失败。
+        final error = switch (failure) {
+          ModelException value => value,
+          TimeoutException() => const ModelException(
+            'timeout',
+            '等待模型响应超时',
+            retryable: true,
+          ),
+          FormatException() => const ModelException(
+            'invalid_response',
+            '模型返回内容格式无效',
+          ),
+          _ => null,
+        };
+        if (error == null) rethrow;
         final willRetry = error.retryable && attempt <= retry.maxRetries;
         var delay = Duration.zero;
         if (willRetry) {
@@ -115,7 +130,7 @@ final class ModelRequestRunner {
             purpose: request.purpose,
           ),
         );
-        if (!willRetry) rethrow;
+        if (!willRetry) throw error;
         await token.delay(delay);
       } finally {
         await publish(

@@ -68,6 +68,59 @@ final class _FakeAdapter implements PendingRequestAdapter {
 }
 
 void main() {
+  test('不可用动作仍展示，合并时优先使用可用的同名动作', () async {
+    final disabled = _FakeAdapter('disabled', [
+      _request(
+        id: 'plan',
+        version: '1',
+        dedupeKey: 'same',
+        actions: const [
+          PendingRequestActionSpec(
+            action: PendingRequestAction.approve,
+            label: '保存计划',
+            enabled: false,
+            reason: '存在冲突',
+          ),
+          PendingRequestActionSpec(
+            action: PendingRequestAction.reject,
+            label: '拒绝',
+          ),
+        ],
+      ),
+    ]);
+    final service = PendingRequestService()..attach(disabled);
+    await service.refresh();
+    expect(service.summaries.single.actions.map((a) => a.label), [
+      '保存计划',
+      '拒绝',
+    ]);
+    expect(service.summaries.single.actions.first.enabled, isFalse);
+    final enabled = _FakeAdapter('enabled', [
+      _request(
+        id: 'other',
+        version: '1',
+        dedupeKey: 'same',
+        actions: const [
+          PendingRequestActionSpec(
+            action: PendingRequestAction.approve,
+            label: '保存计划',
+            enabled: true,
+          ),
+        ],
+      ),
+    ]);
+    service.attach(enabled);
+    await service.refresh();
+    expect(service.summaries.single.actions.first.enabled, isTrue);
+    await service.act(
+      service.summaries.single.id,
+      '1',
+      PendingRequestAction.approve,
+    );
+    expect(enabled.actCalls, 1);
+    expect(disabled.actCalls, 0);
+    service.dispose();
+  });
   test('实时请求接管后旧版本快照不会在处理完毕后复活', () async {
     final store = MemoryPendingRequestStore();
     final initial = PendingRequestService(store: store)
@@ -159,9 +212,7 @@ void main() {
   });
 
   test('动作不可用返回 unsupported', () async {
-    final adapter = _FakeAdapter('a', [
-      _request(id: 'r1', version: 'v1'),
-    ]);
+    final adapter = _FakeAdapter('a', [_request(id: 'r1', version: 'v1')]);
     final service = PendingRequestService();
     service.attach(adapter);
     await service.refresh();
@@ -190,7 +241,11 @@ void main() {
     service.attach(adapter);
     await service.refresh();
 
-    final result = await service.act('r1', 'v1', PendingRequestAction.openReview);
+    final result = await service.act(
+      'r1',
+      'v1',
+      PendingRequestAction.openReview,
+    );
     expect(result.status, PendingRequestActionResultStatus.opened);
     expect(adapter.actCalls, 0);
     service.dispose();

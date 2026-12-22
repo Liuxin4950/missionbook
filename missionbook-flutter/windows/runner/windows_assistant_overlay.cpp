@@ -51,6 +51,7 @@ constexpr int kChatPanelMinWidthDp = 280;
 constexpr int kChatPanelMinHeightDp = 230;
 constexpr int kPendingMaxWidthDp = 360;
 constexpr int kPendingMaxHeightDp = 360;
+constexpr int kPendingBubbleHeightDp = 250;
 constexpr int kDockHandleWidthDp = 4;
 constexpr int kDockHandleHeightDp = 42;
 constexpr int kImageBadgeWidthDp = 36;
@@ -1051,9 +1052,13 @@ class WindowsAssistantOverlay::Host {
         static_cast<LONG>(Dp(kPendingMaxWidthDp)),
         static_cast<LONG>(Width(slot)));
     const LONG height = std::min(
-        static_cast<LONG>(Dp(kPendingMaxHeightDp)),
+        static_cast<LONG>(Dp(presented_id_.empty() ? kPendingMaxHeightDp : kPendingBubbleHeightDp)),
         static_cast<LONG>(Height(slot)));
-    return Box(slot.left, slot.top, width, height);
+    const LONG x = slot.right <= ball.left ? slot.right - width : slot.left;
+    const LONG y = slot.bottom <= ball.top ? slot.bottom - height
+        : slot.top >= ball.bottom ? slot.top
+        : Clamp(ball.top, safe.top, safe.bottom - height);
+    return Box(x, y, width, height);
   }
 
   void Layout() {
@@ -1185,7 +1190,9 @@ class WindowsAssistantOverlay::Host {
     Publish("layout", Value(Map{{Value("revision"), Value(layout_revision_)},
         {Value("parts"), Value(std::move(shapes))},
         {Value("w"), Value(Width(bounds))}, {Value("h"), Value(Height(bounds))},
-        {Value("dock"), Value(dock_)}, {Value("usage"), Value(usage_)}}));
+        {Value("dock"), Value(dock_)}, {Value("usage"), Value(usage_)},
+        {Value("presentedId"), Value(presented_id_)},
+        {Value("presentedVersion"), Value(presented_version_)}}));
     Trace("Layout published");
     if (client_painted_) RevealOverlay();
     Trace("Layout done");

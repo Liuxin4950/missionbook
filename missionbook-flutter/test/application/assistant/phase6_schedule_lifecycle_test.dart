@@ -64,93 +64,99 @@ void main() {
   });
 
   group('PlanningScheduleService', () {
-    test('coalesces missed recurring runs and disables one-shot after firing', () async {
-      var now = DateTime.utc(2026, 6, 15, 8, 0);
-      final delivered = <String>[];
-      final store = MemoryPlanningScheduleStore();
-      final service = PlanningScheduleService(
-        store: store,
-        clock: () => now,
-        onDeliver: (task) async {
-          delivered.add(task.title);
-        },
-      );
-      addTearDown(service.dispose);
-      await service.start();
+    test(
+      'coalesces missed recurring runs and disables one-shot after firing',
+      () async {
+        var now = DateTime.utc(2026, 6, 15, 8, 0);
+        final delivered = <String>[];
+        final store = MemoryPlanningScheduleStore();
+        final service = PlanningScheduleService(
+          store: store,
+          clock: () => now,
+          onDeliver: (task) async {
+            delivered.add(task.title);
+          },
+        );
+        addTearDown(service.dispose);
+        await service.start();
 
-      final recurring = await service.create(
-        sessionId: 'sess-1',
-        title: '每小时检查',
-        prompt: '检查进度',
-        kind: PlanningScheduleKind.every,
-        intervalMinutes: 60,
-      );
-      final oneShot = await service.create(
-        sessionId: 'sess-1',
-        title: '半小时后提醒',
-        prompt: '收尾',
-        kind: PlanningScheduleKind.after,
-        intervalMinutes: 30,
-      );
-      expect(service.hasEnabledTasks, isTrue);
+        final recurring = await service.create(
+          sessionId: 'sess-1',
+          title: '每小时检查',
+          prompt: '检查进度',
+          kind: PlanningScheduleKind.every,
+          intervalMinutes: 60,
+        );
+        final oneShot = await service.create(
+          sessionId: 'sess-1',
+          title: '半小时后提醒',
+          prompt: '收尾',
+          kind: PlanningScheduleKind.after,
+          intervalMinutes: 30,
+        );
+        expect(service.hasEnabledTasks, isTrue);
 
-      // Simulate app asleep for 5 hours: recurring must coalesce into ONE run
-      // and advance to a future slot (> now).
-      now = now.add(const Duration(hours: 5));
-      await service.checkDueTasks();
+        // Simulate app asleep for 5 hours: recurring must coalesce into ONE run
+        // and advance to a future slot (> now).
+        now = now.add(const Duration(hours: 5));
+        await service.checkDueTasks();
 
-      expect(delivered, containsAll(['每小时检查', '半小时后提醒']));
-      expect(delivered.where((t) => t == '每小时检查').length, 1);
+        expect(delivered, containsAll(['每小时检查', '半小时后提醒']));
+        expect(delivered.where((t) => t == '每小时检查').length, 1);
 
-      final refreshedRecurring = service.tasks.firstWhere(
-        (t) => t.id == recurring.id,
-      );
-      expect(refreshedRecurring.enabled, isTrue);
-      expect(refreshedRecurring.nextRunAt!.isAfter(now), isTrue);
-      expect(refreshedRecurring.history, hasLength(1));
-      expect(refreshedRecurring.history.single.succeeded, isTrue);
+        final refreshedRecurring = service.tasks.firstWhere(
+          (t) => t.id == recurring.id,
+        );
+        expect(refreshedRecurring.enabled, isTrue);
+        expect(refreshedRecurring.nextRunAt!.isAfter(now), isTrue);
+        expect(refreshedRecurring.history, hasLength(1));
+        expect(refreshedRecurring.history.single.succeeded, isTrue);
 
-      final refreshedOneShot = service.tasks.firstWhere(
-        (t) => t.id == oneShot.id,
-      );
-      expect(refreshedOneShot.enabled, isFalse);
-      expect(refreshedOneShot.nextRunAt, isNull);
-    });
+        final refreshedOneShot = service.tasks.firstWhere(
+          (t) => t.id == oneShot.id,
+        );
+        expect(refreshedOneShot.enabled, isFalse);
+        expect(refreshedOneShot.nextRunAt, isNull);
+      },
+    );
 
-    test('supports runNow, toggle, delete and caps delivery history at 50', () async {
-      var now = DateTime.utc(2026, 6, 15, 8, 0);
-      final service = PlanningScheduleService(
-        store: MemoryPlanningScheduleStore(),
-        clock: () => now,
-        onDeliver: (_) async {},
-      );
-      addTearDown(service.dispose);
-      await service.start();
+    test(
+      'supports runNow, toggle, delete and caps delivery history at 50',
+      () async {
+        var now = DateTime.utc(2026, 6, 15, 8, 0);
+        final service = PlanningScheduleService(
+          store: MemoryPlanningScheduleStore(),
+          clock: () => now,
+          onDeliver: (_) async {},
+        );
+        addTearDown(service.dispose);
+        await service.start();
 
-      final task = await service.create(
-        sessionId: 'sess-1',
-        title: '定时巡检',
-        prompt: '巡检',
-        kind: PlanningScheduleKind.every,
-        intervalMinutes: 120,
-      );
+        final task = await service.create(
+          sessionId: 'sess-1',
+          title: '定时巡检',
+          prompt: '巡检',
+          kind: PlanningScheduleKind.every,
+          intervalMinutes: 120,
+        );
 
-      for (var i = 0; i < 55; i++) {
-        now = now.add(const Duration(seconds: 1));
-        await service.runNow(task.id);
-      }
-      expect(service.tasks.single.history.length, 50);
+        for (var i = 0; i < 55; i++) {
+          now = now.add(const Duration(seconds: 1));
+          await service.runNow(task.id);
+        }
+        expect(service.tasks.single.history.length, 50);
 
-      await service.setEnabled(task.id, false);
-      expect(service.tasks.single.enabled, isFalse);
-      expect(service.hasEnabledTasks, isFalse);
+        await service.setEnabled(task.id, false);
+        expect(service.tasks.single.enabled, isFalse);
+        expect(service.hasEnabledTasks, isFalse);
 
-      await service.setEnabled(task.id, true);
-      expect(service.tasks.single.enabled, isTrue);
+        await service.setEnabled(task.id, true);
+        expect(service.tasks.single.enabled, isTrue);
 
-      await service.delete(task.id);
-      expect(service.tasks, isEmpty);
-    });
+        await service.delete(task.id);
+        expect(service.tasks, isEmpty);
+      },
+    );
   });
 
   group('planningSchedule router & tray policy', () {
@@ -170,11 +176,12 @@ void main() {
         'createPlanningSchedule',
       );
       expect(
-        assistantToolActionLabel(
-          'planningSchedule',
-          {'method': 'post', 'title': '日报', 'prompt': '汇总', 'kind': 'daily'},
-          isWrite: true,
-        ),
+        assistantToolActionLabel('planningSchedule', {
+          'method': 'post',
+          'title': '日报',
+          'prompt': '汇总',
+          'kind': 'daily',
+        }, isWrite: true),
         '创建定时任务',
       );
     });
@@ -186,6 +193,31 @@ void main() {
       final custom = defaults.copyWith(minimizeToTrayWhenActive: false);
       final restored = AssistantExecutionPolicy.fromJson(custom.toJson());
       expect(restored.minimizeToTrayWhenActive, isFalse);
+    });
+
+    test('AssistantExecutionPolicy persists larger configurable budgets', () {
+      const defaults = AssistantExecutionPolicy();
+      expect(defaults.summaryMaxTokens, 8192);
+      expect(defaults.backgroundAnalysisMaxTokens, 8192);
+
+      final custom = defaults.copyWith(
+        summaryMaxTokens: 32768,
+        backgroundAnalysisMaxTokens: 16384,
+      );
+      final restored = AssistantExecutionPolicy.fromJson(custom.toJson());
+      expect(restored.summaryMaxTokens, 32768);
+      expect(restored.backgroundAnalysisMaxTokens, 16384);
+      expect(
+        () => const AssistantExecutionPolicy(
+          backgroundAnalysisMaxTokens: 100,
+        ).validate(),
+        throwsArgumentError,
+      );
+      expect(
+        () =>
+            const AssistantExecutionPolicy(summaryMaxTokens: 100000).validate(),
+        throwsArgumentError,
+      );
     });
   });
 }

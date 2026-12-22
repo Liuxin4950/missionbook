@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:mission_book/application/assistant/assistant_tools.dart'
+    show PreparedToolCall;
 
 import 'package:agent_core/agent_core.dart';
 import 'package:drift/native.dart';
@@ -60,42 +62,112 @@ void main() {
       userMessageId: () => null,
       analyze: (_, {imageKey, mime, json = false}) async => '',
     );
-    final skills = planningSkills(hasContextTools: true, personal: () => '# 技能');
+    final skills = planningSkills(
+      hasContextTools: true,
+      personal: () => '# 技能',
+    );
     final allTools = [...bound.tools, ...skills.tools];
     final names = allTools.map((t) => t.definition.name).toSet();
 
     expect(allTools, hasLength(9));
     expect(names, equals(unifiedToolNames));
 
-    final schemaBytes = utf8.encode(
-      jsonEncode([
-        for (final t in allTools)
-          {
-            'name': t.definition.name,
-            'description': t.definition.description,
-            'inputSchema': t.definition.inputSchema,
-          },
-      ]),
-    ).length;
+    final schemaBytes = utf8
+        .encode(
+          jsonEncode([
+            for (final t in allTools)
+              {
+                'name': t.definition.name,
+                'description': t.definition.description,
+                'inputSchema': t.definition.inputSchema,
+              },
+          ]),
+        )
+        .length;
     expect(schemaBytes, lessThan(25000));
 
     // 动态只读与写入判定
     expect(bound.isWriteTool('goal', {'method': 'get'}), isFalse);
     expect(bound.isWriteTool('goal', {'method': 'post', 'title': 'x'}), isTrue);
-    expect(bound.isWriteTool('goal', {'method': 'delete', 'goalId': 'g1'}), isTrue);
-    expect(bound.isWriteTool('mission', {'method': 'get', 'scope': 'schedule'}), isFalse);
-    expect(bound.isWriteTool('mission', {'method': 'post', 'scope': 'plan', 'items': []}), isTrue);
+    expect(
+      bound.isWriteTool('goal', {'method': 'delete', 'goalId': 'g1'}),
+      isTrue,
+    );
+    expect(
+      bound.isWriteTool('mission', {'method': 'get', 'scope': 'schedule'}),
+      isFalse,
+    );
+    expect(
+      bound.isWriteTool('mission', {
+        'method': 'post',
+        'scope': 'plan',
+        'items': [],
+      }),
+      isTrue,
+    );
     expect(bound.isWriteTool('record', {'method': 'get'}), isFalse);
-    expect(bound.isWriteTool('record', {'method': 'delete', 'recordId': 'r1'}), isTrue);
+    expect(
+      bound.isWriteTool('record', {'method': 'delete', 'recordId': 'r1'}),
+      isTrue,
+    );
     expect(bound.isWriteTool('memory', {'method': 'get'}), isFalse);
-    expect(bound.isWriteTool('memory', {'method': 'post', 'layer': 'semantic', 'content': 'a', 'basis': 'a'}), isTrue);
-    expect(bound.isWriteTool('library', {'method': 'get', 'scope': 'list'}), isFalse);
-    expect(bound.isWriteTool('library', {'method': 'post', 'scope': 'processPage', 'fileId': 'f1', 'page': 1}), isFalse);
-    expect(bound.isWriteTool('library', {'method': 'post', 'scope': 'inspectPage', 'fileId': 'f1', 'page': 1, 'question': 'q', 'executionBasis': 'b'}), isTrue);
-    expect(bound.isWriteTool('library', {'method': 'post', 'scope': 'delegate', 'fileId': 'f1', 'offset': 0, 'request': 'r', 'executionBasis': 'b'}), isTrue);
-    expect(bound.isWriteTool('library', {'method': 'delete', 'fileId': 'f1', 'name': 'a.pdf'}), isTrue);
+    expect(
+      bound.isWriteTool('memory', {
+        'method': 'post',
+        'layer': 'semantic',
+        'content': 'a',
+        'basis': 'a',
+      }),
+      isTrue,
+    );
+    expect(
+      bound.isWriteTool('library', {'method': 'get', 'scope': 'list'}),
+      isFalse,
+    );
+    expect(
+      bound.isWriteTool('library', {
+        'method': 'post',
+        'scope': 'processPage',
+        'fileId': 'f1',
+        'page': 1,
+      }),
+      isFalse,
+    );
+    expect(
+      bound.isWriteTool('library', {
+        'method': 'post',
+        'scope': 'inspectPage',
+        'fileId': 'f1',
+        'page': 1,
+        'question': 'q',
+        'executionBasis': 'b',
+      }),
+      isTrue,
+    );
+    expect(
+      bound.isWriteTool('library', {
+        'method': 'post',
+        'scope': 'delegate',
+        'fileId': 'f1',
+        'offset': 0,
+        'request': 'r',
+        'executionBasis': 'b',
+      }),
+      isTrue,
+    );
+    expect(
+      bound.isWriteTool('library', {
+        'method': 'delete',
+        'fileId': 'f1',
+        'name': 'a.pdf',
+      }),
+      isTrue,
+    );
     expect(bound.isWriteTool('persona', {'method': 'get'}), isFalse);
-    expect(bound.isWriteTool('persona', {'method': 'update', 'name': '新名'}), isTrue);
+    expect(
+      bound.isWriteTool('persona', {'method': 'update', 'name': '新名'}),
+      isTrue,
+    );
     expect(bound.isWriteTool('web', {'method': 'get', 'query': 'q'}), isFalse);
     expect(bound.isWriteTool('usage', {'method': 'get'}), isFalse);
   });
@@ -125,22 +197,55 @@ void main() {
       persona: () => const AssistantPersona(),
       readPersonaHistory: () async => const [],
       savePersona: (_, {source = 'settings'}) async {},
-      resolveCall: (_) => throw StateError('unused'),
+      resolveCall: (_) => PreparedToolCall({}),
       userStatement: () => '',
       userMessageId: () => null,
       analyze: (_, {imageKey, mime, json = false}) async => '',
     );
     final tool = bound.tools.firstWhere((t) => t.definition.name == 'library');
     final token = CancellationToken();
-    final output = await tool.execute(
-      {'method': 'get', 'scope': 'info', 'fileId': 'f1'},
-      ToolContext(callId: 'c1', sessionId: 's1', cancellation: token),
-    );
+    final output = await tool.execute({
+      'method': 'get',
+      'scope': 'info',
+      'fileId': 'f1',
+    }, ToolContext(callId: 'c1', sessionId: 's1', cancellation: token));
     expect(output.isError, isFalse);
     expect(output.text, contains('"parts":2'));
     expect(library.ensureIndex, isTrue);
     expect(library.token, same(token));
     expect(tool.maxOutputBytes, 512 * 1024);
+    expect(jsonDecode(output.text), isNot(contains('outline')));
+    final results = await Future.wait([
+      for (final call in ['c2', 'c3'])
+        Future.sync(
+          () => tool.execute({
+            'method': 'get',
+            'scope': 'info',
+            'fileId': 'f1',
+          }, ToolContext(callId: call, sessionId: 's1', cancellation: token)),
+        ),
+    ]);
+    expect(library.calls, 2);
+    expect(results.last.text, contains('repeatHint'));
+    final outline = resolveToolCall('library', {
+      'method': 'get',
+      'scope': 'outline',
+      'fileId': 'f1',
+      'offset': 200,
+      'limit': 25,
+    });
+    expect(outline.readOnly, true);
+    expect(outline.input['offset'], 200);
+    final persona = bound.tools.firstWhere(
+      (t) => t.definition.name == 'persona',
+    );
+    final saved = await persona.execute({
+      'method': 'update',
+      'rolePrompt': '认真校对文字',
+    }, ToolContext(callId: 'role', sessionId: 's1', cancellation: token));
+    final receipt = jsonDecode(saved.text);
+    expect(receipt['values'], {'rolePrompt': '认真校对文字'});
+    expect(receipt['effective'], 'next_turn');
   });
 
   test('library 新增 append/replace/read 自主读量参数路由与三档权限边界', () {
@@ -254,21 +359,41 @@ void main() {
 
     // standard 询问档：读也确认
     expect(
-      decide('goal', {'method': 'get'}, mode: AssistantPermissionMode.standard, isWrite: false).outcome,
+      decide(
+        'goal',
+        {'method': 'get'},
+        mode: AssistantPermissionMode.standard,
+        isWrite: false,
+      ).outcome,
       AssistantPermissionOutcome.confirm,
     );
     // relaxed 自动档：读放行、写确认
     expect(
-      decide('goal', {'method': 'get'}, mode: AssistantPermissionMode.relaxed, isWrite: false).outcome,
+      decide(
+        'goal',
+        {'method': 'get'},
+        mode: AssistantPermissionMode.relaxed,
+        isWrite: false,
+      ).outcome,
       AssistantPermissionOutcome.allow,
     );
     expect(
-      decide('goal', {'method': 'post', 'title': 'A'}, mode: AssistantPermissionMode.relaxed, isWrite: true).outcome,
+      decide(
+        'goal',
+        {'method': 'post', 'title': 'A'},
+        mode: AssistantPermissionMode.relaxed,
+        isWrite: true,
+      ).outcome,
       AssistantPermissionOutcome.confirm,
     );
     // full 完全档：常规写直接放行
     expect(
-      decide('record', {'method': 'delete', 'recordId': 'r1'}, mode: AssistantPermissionMode.full, isWrite: true).outcome,
+      decide(
+        'record',
+        {'method': 'delete', 'recordId': 'r1'},
+        mode: AssistantPermissionMode.full,
+        isWrite: true,
+      ).outcome,
       AssistantPermissionOutcome.allow,
     );
     // library(post, create) 为写操作，遵循三档权限；library(get, list, query) 为只读
@@ -291,7 +416,12 @@ void main() {
     expect(
       decide(
         'library',
-        {'method': 'post', 'scope': 'create', 'name': 'note.md', 'content': 'a'},
+        {
+          'method': 'post',
+          'scope': 'create',
+          'name': 'note.md',
+          'content': 'a',
+        },
         mode: AssistantPermissionMode.relaxed,
         isWrite: true,
       ).outcome,
@@ -300,7 +430,12 @@ void main() {
     expect(
       decide(
         'library',
-        {'method': 'post', 'scope': 'create', 'name': 'note.md', 'content': 'a'},
+        {
+          'method': 'post',
+          'scope': 'create',
+          'name': 'note.md',
+          'content': 'a',
+        },
         mode: AssistantPermissionMode.full,
         isWrite: true,
       ).outcome,
@@ -319,7 +454,13 @@ void main() {
     expect(
       decide(
         'mission',
-        {'method': 'post', 'scope': 'plan', 'intent': 'EXECUTE', 'executionBasis': '帮我直接保存', 'items': []},
+        {
+          'method': 'post',
+          'scope': 'plan',
+          'intent': 'EXECUTE',
+          'executionBasis': '帮我直接保存',
+          'items': [],
+        },
         mode: AssistantPermissionMode.full,
         isWrite: true,
         userText: '请你帮我直接保存这份安排',
@@ -330,7 +471,14 @@ void main() {
     expect(
       decide(
         'library',
-        {'method': 'post', 'scope': 'inspectPage', 'fileId': 'f1', 'page': 1, 'question': '看图', 'executionBasis': '不存在'},
+        {
+          'method': 'post',
+          'scope': 'inspectPage',
+          'fileId': 'f1',
+          'page': 1,
+          'question': '看图',
+          'executionBasis': '不存在',
+        },
         mode: AssistantPermissionMode.full,
         isWrite: true,
         userText: '看看本机文字',
@@ -340,12 +488,38 @@ void main() {
   });
 
   test('统一工具与历史旧工具名在 UI 标签、可编辑字段和路由中均兼容', () {
-    expect(assistantToolLabel('goal', {'method': 'post', 'scope': 'outline', 'title': 'T', 'nodes': []}), '创建目标与分层大纲');
+    expect(
+      assistantToolLabel('goal', {
+        'method': 'post',
+        'scope': 'outline',
+        'title': 'T',
+        'nodes': [],
+      }),
+      '创建目标与分层大纲',
+    );
     expect(assistantToolLabel('createGoalOutline'), '创建目标与分层大纲');
-    expect(assistantToolLabel('mission', {'method': 'post', 'scope': 'plan', 'items': []}), '批量安排任务');
+    expect(
+      assistantToolLabel('mission', {
+        'method': 'post',
+        'scope': 'plan',
+        'items': [],
+      }),
+      '批量安排任务',
+    );
     expect(assistantToolLabel('planMissions'), '批量安排任务');
-    expect(assistantToolLabel('library', {'method': 'post', 'scope': 'processPage', 'fileId': 'f1', 'page': 1}), '解析或识别资料页面');
-    expect(assistantToolLabel('persona', {'method': 'update', 'revisionId': 'r1'}), '回滚助手设定');
+    expect(
+      assistantToolLabel('library', {
+        'method': 'post',
+        'scope': 'processPage',
+        'fileId': 'f1',
+        'page': 1,
+      }),
+      '解析或识别资料页面',
+    );
+    expect(
+      assistantToolLabel('persona', {'method': 'update', 'revisionId': 'r1'}),
+      '回滚助手设定',
+    );
 
     final unifiedRecord = AssistantOperation(
       callId: 'c1',
@@ -374,73 +548,111 @@ void main() {
     );
   });
 
-  test('修复 library limit/delete scope、goal outline goalId 校验与 mission 单任务 mode', () {
-    final listWithLimit = resolveToolCall('library', {
-      'method': 'get',
-      'scope': 'list',
-      'limit': 10,
-    });
-    expect(listWithLimit.legacyName, 'listPlanningFiles');
-    expect(listWithLimit.input['limit'], 10);
+  test(
+    '修复 library limit/delete scope、goal outline goalId 校验与 mission 单任务 mode',
+    () {
+      final listWithLimit = resolveToolCall('library', {
+        'method': 'get',
+        'scope': 'list',
+        'limit': 10,
+      });
+      expect(listWithLimit.legacyName, 'listPlanningFiles');
+      expect(listWithLimit.input['limit'], 10);
 
-    final deleteWithScope = resolveToolCall('library', {
-      'method': 'delete',
-      'scope': 'delete',
-      'fileId': 'f1',
-      'name': 'note.md',
-    });
-    expect(deleteWithScope.legacyName, 'deletePlanningFile');
-    expect(deleteWithScope.readOnly, isFalse);
-
-    final deleteWithFileScope = resolveToolCall('library', {
-      'method': 'delete',
-      'scope': 'file',
-      'fileId': 'f1',
-      'name': 'note.md',
-    });
-    expect(deleteWithFileScope.legacyName, 'deletePlanningFile');
-
-    expect(
-      () => resolveToolCall('library', {
+      final deleteWithScope = resolveToolCall('library', {
         'method': 'delete',
-        'scope': 'unknown',
+        'scope': 'delete',
         'fileId': 'f1',
         'name': 'note.md',
+      });
+      expect(deleteWithScope.legacyName, 'deletePlanningFile');
+      expect(deleteWithScope.readOnly, isFalse);
+
+      final deleteWithFileScope = resolveToolCall('library', {
+        'method': 'delete',
+        'scope': 'file',
+        'fileId': 'f1',
+        'name': 'note.md',
+      });
+      expect(deleteWithFileScope.legacyName, 'deletePlanningFile');
+
+      expect(
+        () => resolveToolCall('library', {
+          'method': 'delete',
+          'scope': 'unknown',
+          'fileId': 'f1',
+          'name': 'note.md',
+        }),
+        throwsA(
+          isA<ToolRejected>().having((e) => e.code, 'code', 'invalid_input'),
+        ),
+      );
+
+      final outlineAppend = resolveToolCall('goal', {
+        'method': 'post',
+        'scope': 'outline',
+        'goalId': 'g1',
+        'parentNodeId': 'p1',
+        'nodes': [
+          {'key': 'n1', 'title': '节点一'},
+        ],
+      });
+      expect(outlineAppend.legacyName, 'createGoalOutline');
+      expect(outlineAppend.input['goalId'], 'g1');
+      expect(outlineAppend.input['parentNodeId'], 'p1');
+      expect(outlineAppend.input.containsKey('title'), isFalse);
+
+      final singleDelete = resolveToolCall('mission', {
+        'method': 'delete',
+        'missionId': 'm1',
+        'mode': 'delete',
+      });
+      expect(singleDelete.legacyName, 'manageMissions');
+      expect(singleDelete.input['action'], 'delete');
+      expect(singleDelete.input['missionIds'], ['m1']);
+
+      final singleReset = resolveToolCall('mission', {
+        'method': 'delete',
+        'missionId': 'm2',
+        'mode': 'reset',
+      });
+      expect(singleReset.legacyName, 'manageMissions');
+      expect(singleReset.input['action'], 'reset');
+      expect(singleReset.input['missionIds'], ['m2']);
+    },
+  );
+
+  test('资料库续读范围按统一工具与历史工具名归一化', () {
+    expect(
+      planningLibraryScope('library', {
+        'method': 'get',
+        'scope': 'outline',
+        'fileId': 'f1',
       }),
-      throwsA(isA<ToolRejected>().having((e) => e.code, 'code', 'invalid_input')),
+      'outline',
     );
-
-    final outlineAppend = resolveToolCall('goal', {
-      'method': 'post',
-      'scope': 'outline',
-      'goalId': 'g1',
-      'parentNodeId': 'p1',
-      'nodes': [
-        {'key': 'n1', 'title': '节点一'},
-      ],
-    });
-    expect(outlineAppend.legacyName, 'createGoalOutline');
-    expect(outlineAppend.input['goalId'], 'g1');
-    expect(outlineAppend.input['parentNodeId'], 'p1');
-    expect(outlineAppend.input.containsKey('title'), isFalse);
-
-    final singleDelete = resolveToolCall('mission', {
-      'method': 'delete',
-      'missionId': 'm1',
-      'mode': 'delete',
-    });
-    expect(singleDelete.legacyName, 'manageMissions');
-    expect(singleDelete.input['action'], 'delete');
-    expect(singleDelete.input['missionIds'], ['m1']);
-
-    final singleReset = resolveToolCall('mission', {
-      'method': 'delete',
-      'missionId': 'm2',
-      'mode': 'reset',
-    });
-    expect(singleReset.legacyName, 'manageMissions');
-    expect(singleReset.input['action'], 'reset');
-    expect(singleReset.input['missionIds'], ['m2']);
+    expect(
+      planningLibraryScope('library', {'method': 'get', 'scope': 'list'}),
+      'list',
+    );
+    expect(planningLibraryScope('library', {'method': 'get'}), 'list');
+    expect(
+      planningLibraryScope('library', {'method': 'get', 'fileId': 'f1'}),
+      isNull,
+    );
+    expect(planningLibraryScope('library', {'method': 'post'}), isNull);
+    expect(planningLibraryScope('listPlanningFiles', {}), 'list');
+    expect(planningLibraryScope('getPlanningOutline', {}), 'outline');
+    expect(planningLibraryScope('readPlanningFile', {}), 'read');
+    expect(
+      libraryToolNames,
+      containsAll([
+        'library',
+        'listPlanningFiles',
+        'getPlanningOutline',
+        'readPlanningFile',
+      ]),
+    );
   });
 
   test('goal(post, scope=outline) 传 goalId 端到端追加到已有目标且幂等', () async {
@@ -483,7 +695,9 @@ void main() {
       userMessageId: () => 'u1',
       analyze: (_, {imageKey, mime, json = false}) async => '',
     );
-    final goalTool = bound.tools.singleWhere((t) => t.definition.name == 'goal');
+    final goalTool = bound.tools.singleWhere(
+      (t) => t.definition.name == 'goal',
+    );
     final payload = <String, Object?>{
       'method': 'post',
       'scope': 'outline',
@@ -536,6 +750,7 @@ class _FakeLibrary implements PlanningLibrary {
 }
 
 class _RecordingLibrary implements PlanningLibrary {
+  int calls = 0;
   bool? ensureIndex;
   CancellationToken? token;
 
@@ -545,12 +760,14 @@ class _RecordingLibrary implements PlanningLibrary {
     bool ensureIndex = false,
     CancellationToken? token,
   }) async {
+    calls++;
     this.ensureIndex = ensureIndex;
     this.token = token;
     return {
       'fileId': id,
       'name': 'notes.txt',
       'kind': 'text',
+      'version': 'v1',
       'parts': 2,
       'characters': 100,
       'lines': 5,

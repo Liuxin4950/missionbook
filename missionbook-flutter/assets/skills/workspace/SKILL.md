@@ -9,13 +9,14 @@ description: 资料空间大文件高效阅读、代码查看与超长文档/小
 
 ## 一、大文件与代码高效阅读 SOP
 
-1. **先看体量与大纲**：调用 `library(method="get", scope="info", fileId=...)`，获取 `lines`（总行数）、`characters`（总字数）、`bytes`、`writable` 与 `outline`（Markdown 标题、中文章节或代码类/函数行号）。
+1. **先看体量与大纲**：调用 `library(method="get", scope="info", fileId=...)`，获取 `lines`（总行数）、`characters`（总字数）、`bytes`、`writable` 与 `outlineAvailable`。用 `library(method="get", scope="outline", fileId=..., offset=0, limit=30)` 按 nextOffset 翻页读取完整目录，line 表示标题或代码符号的起始行。
 2. **自主选择读量（禁止百轮盲读）**：
-   - 中小文件（如代码脚本、笔记，通常 `< 60,000` 字）：直接传 `maxChars: 60000`（或 `120000`）**1 次读完**。
+   - 中小文件（如代码脚本、笔记，通常 `< 60,000` 字）：直接传 `maxChars: 60000`（或 `120000`），以实际回执范围为准。
    - 超大文件（如 1 MB 文本，约 35–50 万字）：
      - 若需通读：传 `maxChars: 90000`–`120000`，配合 `nextStartChar` / `nextStartLine` 顺序推进，**几轮即可读完**，不要用默认小值跑上百轮！
      - 若需查找具体情节/配置/函数：用空格分隔多个关键词做 `library(method="get", scope="read", fileId=..., query="关键词1 关键词2", limit=15)`。命中结果会**优先全部命中，无全命中时按命中词数降序、出现次数降序排列**；再用命中的 `line` 调用 `startLine` + `endLine` 读取完整上下文。
-3. **只读范围坦诚说明**：回答时引用文件名和行号（或 PDF 页码），说明已读范围，不要把局部片段声称为全文。
+3. 续读只传一种游标。有 nextStartLine 时按行续读，长行只有 nextStartChar 时改传 startChar。历史回执标注 contentState=evicted 表示当前上下文已无正文，需要细节时按原范围重读。版本变化后重新定位。
+4. **只读范围坦诚说明**：回答时引用文件名和行号（或 PDF 页码），说明已读范围，不要把局部片段声称为全文。
 
 ## 二、超长文档 / 小说持续创作 SOP（如 20 万字长篇）
 

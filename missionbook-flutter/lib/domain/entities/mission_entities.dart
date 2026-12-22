@@ -695,6 +695,7 @@ class ScheduleProposalItem {
        updatedTitle = null,
        updatedObjective = null,
        updatedContent = null,
+       updatedDescription = const KeepValue<String>(),
        skipReason = null;
 
   const ScheduleProposalItem.reschedule({
@@ -708,6 +709,7 @@ class ScheduleProposalItem {
        updatedTitle = null,
        updatedObjective = null,
        updatedContent = null,
+       updatedDescription = const KeepValue<String>(),
        skipReason = null;
 
   const ScheduleProposalItem.update({
@@ -717,6 +719,7 @@ class ScheduleProposalItem {
     this.updatedTitle,
     this.updatedObjective,
     this.updatedContent,
+    this.updatedDescription = const KeepValue<String>(),
   }) : kind = ScheduleProposalItemKind.update,
        original = before,
        _schedule = schedule,
@@ -733,7 +736,8 @@ class ScheduleProposalItem {
        creation = null,
        updatedTitle = null,
        updatedObjective = null,
-       updatedContent = null;
+       updatedContent = null,
+       updatedDescription = const KeepValue<String>();
 
   final String id; // 预览中稳定的条目编号，删除或排序后仍保持不变。
   final ScheduleProposalItemKind kind;
@@ -743,6 +747,7 @@ class ScheduleProposalItem {
   final String? updatedTitle;
   final String? updatedObjective;
   final ExecutionPlanContent? updatedContent;
+  final EditValue<String> updatedDescription;
   final String? skipReason;
 
   bool get isCreation => kind == ScheduleProposalItemKind.create;

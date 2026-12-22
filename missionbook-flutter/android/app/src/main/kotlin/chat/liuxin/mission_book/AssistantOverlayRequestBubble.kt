@@ -31,11 +31,8 @@ internal class AssistantOverlayRequestBubble(
     private val onAct: (action: String, actionId: String?, optionId: String?, text: String?) -> Unit,
     private val enableIme: () -> Unit,
 ) : LinearLayout(context) {
-    private val actions = (request["actions"] as? List<*>)
-        ?.filterIsInstance<Map<*, *>>()
-        ?.filter { it["enabled"] != false }
-        .orEmpty()
-    private val inputs = mutableListOf<View>()
+    private val actions = AssistantOverlayPendingRules.bubbleActions(request)
+    private val inputs = mutableMapOf<View, Boolean>()
     private val status = textView("", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
         visibility = GONE
     }
@@ -80,21 +77,29 @@ internal class AssistantOverlayRequestBubble(
                 LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
         }
 
-        val quick = actions.filter {
-            it["takesText"] != true && it["requiresUi"] != true &&
-                it["action"] != "openReview"
-        }
+        val quick = actions.filter { it["takesText"] != true }
         val choices = AssistantRequestActions(context)
         for (spec in quick) {
-            val button = actionButton((spec["label"] as? String) ?: "回答", spec["action"] as? String ?: "answer") {
-                submit(spec, text = null)
+            val action = spec["action"] as? String ?: continue
+            val enabled = spec["enabled"] != false
+            val needsUi = spec["requiresUi"] == true || action == "openReview"
+            val button = actionButton((spec["label"] as? String) ?: "回答", action, enabled) {
+                if (needsUi) {
+                    if (!busy) onOpen()
+                } else {
+                    submit(spec, text = null)
+                }
             }
             choices.addView(button)
         }
-        choices.addView(actionButton("打开", "openReview") { if (!busy) onOpen() })
+        if (quick.none { it["requiresUi"] == true || it["action"] == "openReview" }) {
+            choices.addView(actionButton("打开", "openReview") { if (!busy) onOpen() })
+        }
         body.addView(choices, LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
 
-        val textSpec = actions.firstOrNull { it["takesText"] == true && it["requiresUi"] != true }
+        val textSpec = actions.firstOrNull {
+            it["takesText"] == true && it["requiresUi"] != true && it["enabled"] != false
+        }
         if (textSpec != null) {
             val input = EditText(context).apply {
                 hint = "补充情况…"
@@ -138,7 +143,7 @@ internal class AssistantOverlayRequestBubble(
                 addView(input, LayoutParams(0, -2, 1f))
                 addView(send, LayoutParams(-2, -2).apply { marginStart = dp(AssistantNativeTheme.spaceSm) })
             }
-            inputs.add(input)
+            inputs[input] = true
             body.addView(row, LayoutParams(-1, -2))
         }
 
@@ -175,14 +180,14 @@ internal class AssistantOverlayRequestBubble(
         }, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)))
     }
 
-    private fun actionButton(label: String, action: String, onClick: () -> Unit): TextView =
+    private fun actionButton(label: String, action: String, enabled: Boolean = true, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = label
-            AssistantNativeTheme.styleAction(this, action)
-            isFocusable = true
+            AssistantNativeTheme.styleAction(this, action, enabled)
+            isFocusable = enabled
             contentDescription = label
-            setOnClickListener { onClick() }
-        }.also { inputs.add(it) }
+            setOnClickListener { if (enabled && !busy) onClick() }
+        }.also { inputs[it] = enabled }
 
     private fun textView(text: String, size: Float, color: Int): TextView =
         TextView(context).apply {
@@ -193,7 +198,7 @@ internal class AssistantOverlayRequestBubble(
         }
 
     private fun submit(spec: Map<*, *>, text: String?) {
-        if (busy) return
+        if (busy || spec["enabled"] == false) return
         val action = spec["action"] as? String ?: return
         val optionId = spec["optionId"] as? String
         val actionId = (spec["actionId"] as? String)
@@ -208,7 +213,10 @@ internal class AssistantOverlayRequestBubble(
 
     fun setBusy(value: Boolean, message: String? = null) {
         busy = value
-        inputs.forEach { it.isEnabled = !value; it.alpha = if (value) .5f else 1f }
+        inputs.forEach { (view, enabled) ->
+            view.isEnabled = enabled && !value
+            view.alpha = if (value) .5f else 1f
+        }
         if (message != null) {
             status.text = message
             status.setTextColor(AssistantNativeTheme.textSecondary)

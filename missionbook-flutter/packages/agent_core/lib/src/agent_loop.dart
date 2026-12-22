@@ -73,6 +73,7 @@ final class AgentLoop {
     UserMessage? userMessage,
     List<AgentMessage> history = const [],
     List<AgentMessage>? contextHistory,
+    AgentStopReason? resumeReason,
     ToolCallBlock? Function(String)? executedCall,
     ToolOutput? Function(String)? resolvedOutcome,
     FutureOr<List<UserMessage>> Function()? takeSteering,
@@ -104,7 +105,12 @@ final class AgentLoop {
     var compactions = 0;
     var usage = const TokenUsage();
     var usageIncomplete = false;
-    final stepNotices = <String>[];
+    final stepNotices = <String>[
+      if (resumeReason == AgentStopReason.maxTokens)
+        '上次输出达到预算。接续已输出的正文，优先交付可用内容，缩短思考。截断时标为未执行的工具需要补齐参数后重新请求，不要重复已成功的操作。',
+      if (resumeReason == AgentStopReason.maxSteps)
+        '上次达到步数上限。根据已有回执继续处理未完成部分，已成功操作不要重复。',
+    ];
     int? pendingEstimatedTokens;
     int? lastReportedInputTokens;
     int? lastReportedEstimatedTokens;
@@ -272,10 +278,7 @@ final class AgentLoop {
           if (await consumeSteering()) {
             supersededBySteering = true;
             requestToken.cancel();
-            await requestFuture.then<void>(
-              (_) {},
-              onError: (_, _) {},
-            );
+            await requestFuture.then<void>((_) {}, onError: (_, _) {});
             return null;
           }
 
@@ -303,10 +306,7 @@ final class AgentLoop {
           if (await consumeSteering()) {
             supersededBySteering = true;
             requestToken.cancel();
-            await requestFuture.then<void>(
-              (_) {},
-              onError: (_, _) {},
-            );
+            await requestFuture.then<void>((_) {}, onError: (_, _) {});
             return null;
           }
           // The queued steering item may have been removed before it was
@@ -503,7 +503,15 @@ final class AgentLoop {
           pending.addAll(calls);
           if (response.stopReason == ModelStopReason.maxTokens) {
             await settlePending('not_executed', '模型输出被截断，未执行其中的工具调用');
-            return await finish(AgentStopReason.maxTokens);
+            return await finish(
+              AgentStopReason.maxTokens,
+              AgentFailure(
+                'max_tokens',
+                response.message.text.trim().isEmpty
+                    ? '模型在思考中耗尽了单次回复预算，尚未生成正文；可继续本轮，或在模型设置中调大单次回复预算'
+                    : '模型输出达到单次回复预算，回答未完整生成；可继续本轮，或在模型设置中调大单次回复预算',
+              ),
+            );
           }
           if (response.stopReason == ModelStopReason.refused) {
             await settlePending('not_executed', '模型拒绝了请求，未执行工具');
@@ -516,7 +524,10 @@ final class AgentLoop {
           }
           if (step == maxSteps) {
             await settlePending('step_limit', '请求次数已到上限，未执行本批工具');
-            return await finish(AgentStopReason.maxSteps);
+            return await finish(
+              AgentStopReason.maxSteps,
+              const AgentFailure('step_limit', '本轮已达到步数上限，可继续本轮'),
+            );
           }
           for (final call in calls) {
             token.throwIfCancelled();
@@ -728,7 +739,16 @@ final class AgentLoop {
     }
     final inputError = tool.validateInput(call.input);
     if (inputError != null) {
-      return ToolOutput.failure('invalid_arguments', inputError);
+      final properties = tool.definition.inputSchema['properties'];
+      return ToolOutput.failure(
+        'invalid_arguments',
+        inputError,
+        details: {
+          'executed': false,
+          'correctable': true,
+          if (properties is Map) 'allowedFields': properties.keys.toList(),
+        },
+      );
     }
     final decision = await token.wait(
       Future.sync(() => authorize(tool.definition, call, token)),
@@ -741,6 +761,7 @@ final class AgentLoop {
       return ToolOutput.failure(
         decision.code ?? 'permission_denied',
         decision.reason,
+        details: {...decision.details, 'executed': false},
       );
     }
     final executionCall = decision.input == null
@@ -775,7 +796,11 @@ final class AgentLoop {
         ),
       ).timeout(remaining);
     } on ToolRejected catch (error) {
-      return ToolOutput.failure(error.code, error.message);
+      return ToolOutput.failure(
+        error.code,
+        error.message,
+        details: error.details,
+      );
     } on AgentCancelled {
       if (isReadOnly) return ToolOutput.failure('cancelled', '只读操作已取消');
       throw _ToolOutcomeUnknown(
@@ -870,6 +895,34 @@ const _foldExcerptChars = 120;
 const _pruneToolHeadChars = 4096;
 const _pruneToolTailChars = 1024;
 
+String? _foldStructuredOutput(ToolResultMessage message, AgentTool? tool) {
+  final text = message.text.trimLeft();
+  if (!text.startsWith('{') && !text.startsWith('[')) return null;
+  try {
+    final data = jsonDecode(text);
+    final metadata = <String, Object?>{
+      'ok': !message.isError,
+      'contentState': 'evicted',
+      'contentAvailable': false,
+      'message': '历史回执正文已退出当前上下文。需要细节时按原范围重新查询，不要重复已提交的写入。',
+    };
+    if (data is Map<String, Object?>) {
+      for (final key in {
+        ...ToolOutput.defaultPreservedKeys,
+        ...?tool?.historyOutputKeys,
+      }) {
+        final value = data[key];
+        if (value != null && jsonEncode(value).length <= 256) {
+          metadata[key] = value;
+        }
+      }
+    }
+    return jsonEncode(metadata);
+  } on FormatException {
+    return null;
+  }
+}
+
 /// 生成轻量化上下文视图：
 /// 1. 折叠早于最近 2 条助手消息、且已成功落盘的大段写入参数（字段与回看提示由各 [AgentTool] 声明）；
 /// 2. 当 [pruneToolResultChars] > 0 时，对早于最近 2 条助手消息的超长工具返回做头尾保留裁剪。
@@ -903,6 +956,10 @@ List<AgentMessage> foldHistoricalContextForRequest(
       final runes = message.text.runes.toList(growable: false);
       if (runes.length > pruneToolResultChars &&
           runes.length > _pruneToolHeadChars + _pruneToolTailChars + 64) {
+        final structured = _foldStructuredOutput(
+          message,
+          tools[message.toolName],
+        );
         final head = String.fromCharCodes(runes.take(_pruneToolHeadChars));
         final tail = String.fromCharCodes(
           runes.sublist(runes.length - _pruneToolTailChars),
@@ -914,6 +971,7 @@ List<AgentMessage> foldHistoricalContextForRequest(
           toolCallId: message.toolCallId,
           toolName: message.toolName,
           text:
+              structured ??
               '$head\n\n[... 历史工具输出过长，已裁剪中间 $omitted 字以节省上下文；原记录仍完整保留，如需细节请重新读取 ...]\n\n$tail',
           isError: message.isError,
           errorCode: message.errorCode,

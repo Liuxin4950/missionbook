@@ -83,10 +83,7 @@ abstract class _MissionStore implements MissionRepository {
 const _scheduledEventNamespace = '2d6f4e1a-8c3b-4f5e-9a7d-1b2c3d4e5f60';
 
 String _scheduledEventId(String missionId, String scheduleId, String action) =>
-    const Uuid().v5(
-      _scheduledEventNamespace,
-      '$missionId|$scheduleId|$action',
-    );
+    const Uuid().v5(_scheduledEventNamespace, '$missionId|$scheduleId|$action');
 
 const _unstartedFixed = '''
 FROM missions m JOIN mission_schedule_revisions r ON r.mission_id=m.id
@@ -107,6 +104,8 @@ String _planFingerprint(ScheduleProposal plan) {
           'updatedObjective': item.updatedObjective,
           'updatedSteps': item.updatedContent?.steps,
           'updatedNotes': item.updatedContent?.notes,
+          if (item.updatedDescription is! KeepValue<String>)
+            'updatedDescription': item.updatedDescription.resolve(null),
         },
         if (item.isSkip) 'skipReason': item.skipReason,
         'date': item.schedule.scheduledDate,

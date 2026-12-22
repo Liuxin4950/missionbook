@@ -73,6 +73,49 @@ void main() {
     );
   });
 
+  test('Office 提取文本尾部空行不产生无法推进的字符续读游标', () async {
+    final paragraph = '字' * 1200;
+    final zip = Archive()
+      ..addFile(
+        ArchiveFile.string(
+          'word/document.xml',
+          '<w:document xmlns:w="urn:word"><w:p><w:r><w:t>$paragraph</w:t><w:br/></w:r></w:p></w:document>',
+        ),
+      );
+    final info = await store('tail-blank.docx', ZipEncoder().encode(zip));
+    final id = info['fileId'] as String;
+    final described = await files.describe(id, ensureIndex: true);
+    expect(described['lines'], 2);
+    expect(described['characters'], 1202);
+
+    final full = await files.read(id, 0, null);
+    expect(full['text'], '$paragraph\n');
+    expect(full['hasMore'], isFalse);
+    expect(full['nextStartChar'], isNull);
+
+    // 预算恰好停在第 1 行末尾时，尾部空行不能伪装成可续读内容。
+    final boundary = await files.read(id, 0, null, maxChars: 1201);
+    expect(boundary['text'], '$paragraph\n');
+    expect(boundary['hasMore'], isFalse);
+    expect(boundary['nextStartChar'], isNull);
+
+    // 跨页逐字符续读可完整拼回正文，不抛“未取得进展”。
+    var page = await files.read(id, 0, null, maxChars: 500);
+    final text = StringBuffer(page['text'] as String);
+    while (page['hasMore'] == true) {
+      final next = page['nextStartChar'] as int;
+      expect(next, greaterThan(page['charStart'] as int));
+      page = await files.read(id, 0, null, startChar: next, maxChars: 500);
+      text.write(page['text'] as String);
+    }
+    expect(text.toString(), '$paragraph\n');
+
+    // 旧游标指向不可交付的尾部换行时安全收尾，不再抛异常。
+    final stale = await files.read(id, 0, null, startChar: 1201);
+    expect(stale['found'], isFalse);
+    expect(stale['hasMore'], isFalse);
+  });
+
   test('PDF 提取页码、文字层、渲染原页 JPEG 与全书处理缓存命中', () async {
     final info = await store('book.pdf', samplePdf);
     final id = info['fileId'] as String;
@@ -116,13 +159,19 @@ void main() {
   });
 
   test('路径穿越/空文件名被拒绝，无扩展名与二进制文件可正常存储并优雅降级', () async {
-    await expectLater(store('../evil.txt', utf8.encode('x')), throwsFormatException);
+    await expectLater(
+      store('../evil.txt', utf8.encode('x')),
+      throwsFormatException,
+    );
     await expectLater(store('   ', utf8.encode('x')), throwsFormatException);
 
     // 无扩展名纯文本可自动探测为 text 并读取
     final plain = await store('README', utf8.encode('纯文本说明'));
     expect(plain['kind'], 'text');
-    expect((await files.read(plain['fileId'] as String, 0, null))['text'], '纯文本说明');
+    expect(
+      (await files.read(plain['fileId'] as String, 0, null))['text'],
+      '纯文本说明',
+    );
 
     // 二进制文件完整保存，read() 返回 readableLocally: false
     final bin = await store('data.bin', [0x00, 0x01, 0xFF, 0x80]);
@@ -130,7 +179,12 @@ void main() {
     final binRead = await files.read(bin['fileId'] as String, 0, null);
     expect(binRead['readableLocally'], isFalse);
     expect(binRead['originalAvailable'], isTrue);
-    expect(await files.readOriginalBytes(bin['fileId'] as String), [0x00, 0x01, 0xFF, 0x80]);
+    expect(await files.readOriginalBytes(bin['fileId'] as String), [
+      0x00,
+      0x01,
+      0xFF,
+      0x80,
+    ]);
 
     // 同名不同版本独立编号且不复用旧缓存
     final v1 = await store('教材.txt', utf8.encode('第一版内容'));
@@ -151,8 +205,14 @@ void main() {
     expect(note['kind'], 'text');
     final filtered = await files.list(0, query: 'summary-plan');
     expect((filtered['files'] as List).length, 1);
-    expect(((filtered['files'] as List).first as Map)['name'], 'summary-plan.md');
-    expect(parseLibraryReference(libraryReference(note))?['fileId'], note['fileId']);
+    expect(
+      ((filtered['files'] as List).first as Map)['name'],
+      'summary-plan.md',
+    );
+    expect(
+      parseLibraryReference(libraryReference(note))?['fileId'],
+      note['fileId'],
+    );
   });
 
   test('XLSX / PPTX / EPUB 原生提取与 extractTextFromPath', () async {
@@ -171,7 +231,9 @@ void main() {
       );
     final xlsxInfo = await store('plan.xlsx', ZipEncoder().encode(xlsx));
     expect(xlsxInfo['kind'], 'office_xlsx');
-    final xlsxText = (await files.read(xlsxInfo['fileId'] as String, 0, null))['text'] as String;
+    final xlsxText =
+        (await files.read(xlsxInfo['fileId'] as String, 0, null))['text']
+            as String;
     expect(xlsxText, contains('科目\t进度'));
     expect(xlsxText, contains('数学\t80'));
 
@@ -216,15 +278,18 @@ void main() {
     expect(described['references'], [
       {'position': 0, 'label': '重点', 'sessionId': 'sess-1'},
     ]);
-    final metaOnly = await files.backup.estimate(
-      (originals: false, results: false),
-    );
-    final withOrig = await files.backup.estimate(
-      (originals: true, results: false),
-    );
-    final withBoth = await files.backup.estimate(
-      (originals: true, results: true),
-    );
+    final metaOnly = await files.backup.estimate((
+      originals: false,
+      results: false,
+    ));
+    final withOrig = await files.backup.estimate((
+      originals: true,
+      results: false,
+    ));
+    final withBoth = await files.backup.estimate((
+      originals: true,
+      results: true,
+    ));
     expect(metaOnly, greaterThan(0));
     expect(withOrig, greaterThan(metaOnly));
     expect(withBoth, greaterThanOrEqualTo(withOrig));
@@ -242,11 +307,10 @@ void main() {
     ]) {
       final zipPath = '${deviceDir.path}/bk-$originals-$results.zip';
       final fakeDevice = _FakeBackupDevice(zipPath);
-      final saved = await files.backup.export(
-        fakeDevice,
-        (originals: originals, results: results),
-        CancellationToken(),
-      );
+      final saved = await files.backup.export(fakeDevice, (
+        originals: originals,
+        results: results,
+      ), CancellationToken());
       expect(saved, zipPath);
 
       final targetRoot = await Directory.systemTemp.createTemp('planning-dst-');
@@ -326,6 +390,15 @@ void main() {
     final firstOutline = outline.first as Map;
     expect(firstOutline['title'], contains('第1章'));
     expect(firstOutline['line'], 1);
+    final latePage = await files.outline(id, offset: 3950, limit: 25);
+    expect(latePage['total'], 4000);
+    expect(latePage['nextOffset'], 3975);
+    final last = await files.outline(id, offset: 3975, limit: 25);
+    expect(last['hasMore'], false);
+    expect(((last['items'] as List).last as Map)['title'], contains('第4000章'));
+    final bounded = await files.outline(id, limit: 50, maxResultBytes: 2048);
+    expect(utf8.encode(jsonEncode(bounded)).length, lessThanOrEqualTo(2048));
+    expect(bounded['nextOffset'], bounded['returned']);
 
     // 自主调大 maxChars=90000，1MB 中文文本几轮即可读完（无需 100 轮）。
     var startLine = 1;
@@ -339,7 +412,10 @@ void main() {
         startLine: startLine,
         maxChars: 90000,
       );
-      expect(utf8.encode(jsonEncode(chunk)).length, lessThanOrEqualTo(512 * 1024));
+      expect(
+        utf8.encode(jsonEncode(chunk)).length,
+        lessThanOrEqualTo(512 * 1024),
+      );
       expect(chunk['startLine'], startLine);
       collectedLines +=
           (chunk['endLine'] as int) - (chunk['startLine'] as int) + 1;
@@ -368,8 +444,8 @@ void main() {
       limit: 5,
     );
     expect(continued['found'], isTrue);
-    final continuedMatches =
-        (continued['matches'] as List).cast<Map<String, Object?>>();
+    final continuedMatches = (continued['matches'] as List)
+        .cast<Map<String, Object?>>();
     expect(
       continuedMatches.first['line'] as int,
       greaterThan(matches.last['line'] as int),
@@ -379,6 +455,29 @@ void main() {
     expect(none['found'], isFalse);
     expect(none['matches'], isEmpty);
     expect(none['message'], isNotNull);
+  });
+
+  test('跨超长行和换行逐字符续读，无空洞或重复，版本修改后丢弃旧缓存', () async {
+    final source = '第一章 标题\n${'甲😀中。' * 420}\n\n结尾\n';
+    final info = await store('test.txt', utf8.encode(source));
+    final id = info['fileId'] as String;
+    var page = await files.read(id, 0, null, startLine: 2, maxChars: 500);
+    expect(page['nextStartLine'], isNull);
+    var text = page['text'] as String;
+    while (page['hasMore'] == true) {
+      final next = page['nextStartChar'] as int;
+      expect(next, greaterThan(page['charStart'] as int));
+      page = await files.read(id, 0, null, startChar: next, maxChars: 500);
+      text += page['text'] as String;
+    }
+    expect(text, source.substring(source.indexOf('\n') + 1));
+    await files.read(id, 0, null, startLine: 1);
+    await files.appendTextFile(id, '第二章 新内容');
+    expect(
+      (await files.read(id, 0, null, startLine: 1))['text'],
+      contains('新内容'),
+    );
+    expect((await files.outline(id))['total'], 2);
   });
 
   test('资料库按工具回执预算读取并从实际送达位置续读', () async {
@@ -396,7 +495,10 @@ void main() {
     );
     final firstText = first['text'] as String;
     final nextStartChar = first['nextStartChar'] as int;
-    expect(utf8.encode(jsonEncode(first)).length, lessThanOrEqualTo(maxResultBytes));
+    expect(
+      utf8.encode(jsonEncode(first)).length,
+      lessThanOrEqualTo(maxResultBytes),
+    );
     expect(first['hasMore'], isTrue);
     expect(nextStartChar, firstText.runes.length);
 
@@ -413,7 +515,10 @@ void main() {
       secondText,
       source.substring(nextStartChar, nextStartChar + secondText.length),
     );
-    expect(utf8.encode(jsonEncode(second)).length, lessThanOrEqualTo(maxResultBytes));
+    expect(
+      utf8.encode(jsonEncode(second)).length,
+      lessThanOrEqualTo(maxResultBytes),
+    );
   });
 
   test('多关键词无全命中时真正按命中词数降序排列', () async {
@@ -460,11 +565,7 @@ async def fetch_remote(url):
   });
 
   test('连续多轮 append 写出 20 万字长文并支持 replace 精确与行范围修订', () async {
-    final created = await files.saveTextFile(
-      '星海纪元.txt',
-      '',
-      overwrite: true,
-    );
+    final created = await files.saveTextFile('星海纪元.txt', '', overwrite: true);
     final id = created['fileId'] as String;
     expect(created['bytes'], 0);
 
@@ -510,9 +611,10 @@ async def fetch_remote(url):
     final info = await store('old-book.txt', utf8.encode(sourceText));
     final id = info['fileId'] as String;
     final dir = Directory('${root.path}/planning_library/$id');
-    ioFile(dir, 'text.jsonl').writeAsStringSync(
-      jsonEncode({'offset': 0, 'text': '旧版内容'}),
-    );
+    ioFile(
+      dir,
+      'text.jsonl',
+    ).writeAsStringSync(jsonEncode({'offset': 0, 'text': '旧版内容'}));
     final legacyInfo = Map<String, Object?>.from(info)
       ..remove('indexVersion')
       ..['parts'] = 5
@@ -529,9 +631,10 @@ async def fetch_remote(url):
     final info2 = await store('old-only.txt', utf8.encode('第一章 旧内容\n索引词'));
     final id2 = info2['fileId'] as String;
     final dir2 = Directory('${root.path}/planning_library/$id2');
-    ioFile(dir2, 'text.jsonl').writeAsStringSync(
-      jsonEncode({'offset': 0, 'text': '第一章 旧内容\n索引词'}),
-    );
+    ioFile(
+      dir2,
+      'text.jsonl',
+    ).writeAsStringSync(jsonEncode({'offset': 0, 'text': '第一章 旧内容\n索引词'}));
     final info2Legacy = Map<String, Object?>.from(info2)
       ..remove('indexVersion')
       ..['parts'] = 1;
@@ -561,7 +664,9 @@ async def fetch_remote(url):
 
   test('CRLF、BOM、空行、章节目录与空文本文件处理', () async {
     final bytes = <int>[
-      0xEF, 0xBB, 0xBF,
+      0xEF,
+      0xBB,
+      0xBF,
       ...utf8.encode('第一章 标题\r\n\r\n正文第一段\r\n正文第二段'),
     ];
     final info = await store('crlf.txt', bytes);

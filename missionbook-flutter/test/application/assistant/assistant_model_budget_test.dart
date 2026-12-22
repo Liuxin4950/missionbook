@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/analysis/analysis_service.dart';
 import 'package:mission_book/application/assistant/assistant_controller.dart';
+import 'package:mission_book/application/assistant/assistant_settings.dart';
 import 'package:mission_book/application/attachments/attachment_coordinator.dart';
 import 'package:mission_book/application/attachments/attachment_file_service.dart';
 import 'package:mission_book/application/goals/goal_service.dart';
@@ -393,7 +394,7 @@ void main() {
         );
         expect(await ai.analyzeOnDemand('text source'), 'text analysis');
         final imageRequest = main.requests.last;
-        expect(imageRequest.maxOutputTokens, 2000);
+        expect(imageRequest.maxOutputTokens, 2048);
         expect(
           imageRequest.messages.single.content
               .whereType<ImageBlock>()
@@ -411,14 +412,14 @@ void main() {
     },
   );
 
-  for (final cap in [16, 2000, 4096]) {
+  for (final cap in [16, 2048, 8192, 16384]) {
     test('analysis clamps output for a profile cap of $cap', () async {
       final model = _Model((_) => textResponse('analysis'));
       final ai = await create(model, profile: _profile(output: cap));
 
       expect(await ai.analyze('source', json: true), 'analysis');
       final request = model.requests.single;
-      expect(request.maxOutputTokens, cap > 2000 ? 2000 : cap);
+      expect(request.maxOutputTokens, cap > 8192 ? 8192 : cap);
       expect(request.jsonOutput, isTrue);
       expect(request.purpose, ModelRequestPurpose.summary);
       expect(request.tools, isEmpty);
@@ -427,6 +428,20 @@ void main() {
       expect(await sessions.listSessionIds(), isEmpty);
     });
   }
+
+  test('后台分析输出预算随执行策略配置生效', () async {
+    settings.executionPolicy = const AssistantExecutionPolicy(
+      backgroundAnalysisMaxTokens: 4096,
+      summaryMaxTokens: 32768,
+    );
+    final model = _Model((_) => textResponse('analysis'));
+    final ai = await create(model, profile: _profile(output: 16384));
+
+    expect(await ai.analyze('source'), 'analysis');
+    expect(model.requests.single.maxOutputTokens, 4096);
+    expect(ai.executionPolicy.summaryMaxTokens, 32768);
+    expect(ai.executionPolicy.backgroundAnalysisMaxTokens, 4096);
+  });
 
   test(
     'analysis remains isolated from existing conversation and memory context',
@@ -593,13 +608,13 @@ void main() {
 
   for (final cap in [16, 128]) {
     test(
-      'connection clamps 64 by profile cap $cap and returns completion',
+      'connection clamps background output budget by profile cap $cap and returns completion',
       () async {
         final model = _Model((_) => textResponse('  连接正常  '));
         final ai = await create(model, profile: _profile(output: cap));
 
         expect(await ai.testConnection(), '连接正常');
-        expect(model.requests.single.maxOutputTokens, cap < 64 ? cap : 64);
+        expect(model.requests.single.maxOutputTokens, cap);
         expect(model.requests.single.tools, isEmpty);
         expect(await sessions.listSessionIds(), isEmpty);
       },

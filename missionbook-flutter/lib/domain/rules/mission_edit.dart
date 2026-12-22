@@ -199,7 +199,7 @@ extension PlannedMission on ScheduleProposalItem {
       criteria: old.criteria,
       ownership: old.ownership,
       policy: old.policy,
-      description: old.description,
+      description: missionText(updatedDescription.resolve(old.description)),
       location: old.location,
       why: old.why,
     );

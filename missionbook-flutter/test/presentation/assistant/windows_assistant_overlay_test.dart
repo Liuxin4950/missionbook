@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -336,6 +338,64 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('悬浮徽标悬停不会把提示裁到头像和菜单上', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final themeSettings = ThemeSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    Future<void> publish(String method, Object arguments) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await publish('layout', {
+      'w': 240,
+      'h': 130,
+      'dock': 0,
+      'parts': [
+        {'id': 'pendingBadge', 'x': 10, 'y': 10, 'w': 140, 'h': 35},
+        {'id': 'ball', 'x': 170, 'y': 60, 'w': 56, 'h': 56},
+      ],
+    });
+    await publish('pendingSummary', {
+      'generation': 1,
+      'pendingCount': 1,
+      'pendingRequests': [
+        {
+          'id': 'question',
+          'version': '1',
+          'kind': 'question',
+          'source': 'chat',
+          'status': 'pending',
+          'summary': '你是班委吗？',
+          'createdAt': 1,
+          'actions': [],
+        },
+      ],
+    });
+    final badge = find.text('待处理 1');
+    expect(badge, findsOneWidget);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(badge));
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(Tooltip), findsNothing);
+    expect(find.textContaining('点击查看'), findsNothing);
+    await mouse.removePointer();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Windows 悬浮待处理气泡直接提交带版本的快捷动作', (tester) async {
     const channel = MethodChannel('mission_book/windows_overlay');
     final calls = <MethodCall>[];
@@ -370,11 +430,13 @@ void main() {
     await tester.pumpAndSettle();
     await publish('layout', {
       'w': 360,
-      'h': 400,
+      'h': 270,
       'dock': 0,
+      'presentedId': 'operation:s1:call-1',
+      'presentedVersion': 'v3',
       'parts': [
-        {'id': 'pending', 'x': 0, 'y': 0, 'w': 340, 'h': 380},
-        {'id': 'ball', 'x': 304, 'y': 344, 'w': 56, 'h': 56},
+        {'id': 'pending', 'x': 0, 'y': 0, 'w': 300, 'h': 250},
+        {'id': 'ball', 'x': 304, 'y': 214, 'w': 56, 'h': 56},
       ],
     });
     await publish('state', {
@@ -416,6 +478,7 @@ void main() {
       ],
     });
 
+    expect(find.byKey(const Key('assistant-request-bubble')), findsOneWidget);
     expect(find.text('创建「复盘计划」'), findsOneWidget);
     await tester.tap(find.text('允许创建'));
     await tester.pumpAndSettle();
@@ -645,12 +708,7 @@ void main() {
       calls.add(call);
       if (call.method == 'workspace' &&
           (call.arguments as Map)['method'] == 'send') {
-        return {
-          'key': 'draft:1',
-          'generation': 7,
-          'revision': 2,
-          'draft': '',
-        };
+        return {'key': 'draft:1', 'generation': 7, 'revision': 2, 'draft': ''};
       }
       return null;
     });
@@ -722,9 +780,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('小窗无重复转圈、展示过程与文件交付卡片、且菜单不溢出到悬浮球', (
-    tester,
-  ) async {
+  testWidgets('小窗无重复转圈、展示过程与文件交付卡片、且菜单不溢出到悬浮球', (tester) async {
     const channel = MethodChannel('mission_book/windows_overlay');
     final calls = <MethodCall>[];
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -790,9 +846,15 @@ void main() {
       ],
     });
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.byKey(const Key('windows-overlay-process-summary')), findsOneWidget);
+    expect(
+      find.byKey(const Key('windows-overlay-process-summary')),
+      findsOneWidget,
+    );
     expect(find.text('正在处理 · 1 项操作'), findsOneWidget);
-    expect(find.byKey(const Key('windows-overlay-delivery-f-novel')), findsOneWidget);
+    expect(
+      find.byKey(const Key('windows-overlay-delivery-f-novel')),
+      findsOneWidget,
+    );
 
     // 点击文件交付卡片直接打开完整会话。
     calls.clear();

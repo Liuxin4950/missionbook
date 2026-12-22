@@ -40,6 +40,7 @@ final class ToolOutput {
        text = jsonEncode({
          ...details,
          'ok': false,
+         'status': 'error',
          'code': code,
          'message': message,
        });
@@ -132,7 +133,8 @@ final class ToolContext {
 
 /// 工具明确保证本次没有提交副作用时，可用它报告业务拒绝或已确认的回滚。
 final class ToolRejected implements Exception {
-  const ToolRejected(this.code, this.message);
+  const ToolRejected(this.code, this.message, {this.details = const {}});
+  final Map<String, Object?> details;
   final String code;
   final String message;
 }
@@ -154,6 +156,7 @@ final class AgentTool {
     this.foldableInputKeys = const {},
     this.foldRecoveryHint,
     this.preservedOutputKeys = const [],
+    this.historyOutputKeys = const [],
   }) : _schema = JsonSchema.create(definition.inputSchema);
 
   final ToolDefinition definition;
@@ -164,6 +167,8 @@ final class AgentTool {
   final Set<String> foldableInputKeys; // 历史已成功调用中可折叠的大文本输入字段名。
   final String? foldRecoveryHint; // 折叠占位中附带的回看提示，由业务侧声明。
   final List<String> preservedOutputKeys; // 结果超长截断时额外保留的业务主键字段。
+  /// 历史结构化回执退出上下文后仍可保留的定位信息，不能包含续读游标。
+  final List<String> historyOutputKeys;
   final JsonSchema _schema;
 
   /// 按本次调用参数动态判断只读性，未提供 `readOnlyWhen` 时回退静态 `readOnly`。
@@ -193,6 +198,7 @@ final class ToolDecision {
   const ToolDecision.allow()
     : allowed = true,
       reason = '',
+      details = const {},
       code = null,
       input = null,
       confirmedByUser = false;
@@ -203,15 +209,17 @@ final class ToolDecision {
     this.confirmedByUser = false,
   }) : allowed = true,
        reason = '',
+       details = const {},
        code = null,
        input = freezeJsonObject(value);
 
   /// [code] 保留拒绝原因的分类；省略时按权限不足处理。
-  const ToolDecision.deny(this.reason, {this.code})
+  const ToolDecision.deny(this.reason, {this.code, this.details = const {}})
     : allowed = false,
       input = null,
       confirmedByUser = false;
 
+  final Map<String, Object?> details;
   final bool allowed;
   final bool confirmedByUser;
   final String reason;
@@ -263,7 +271,10 @@ String _describeValidationError(
   }
   if (message.startsWith('uniqueItems violated')) return '$prefix 不能有重复项';
   final type = RegExp(r'^type: wanted \[(.+)\] got (.*)$').firstMatch(message);
-  if (type != null) return '$prefix 类型应为 ${type[1]}';
+  if (type != null) {
+    final maxItems = _subSchema(schema, path)?['maxItems'];
+    return '$prefix 类型应为 ${type[1]}${maxItems == null ? '' : '（最多 $maxItems 项）'}';
+  }
   final enumerated = RegExp(r'^enum violated (.+)$').firstMatch(message);
   if (enumerated != null) {
     final allowed = _subSchema(schema, path)?['enum'];

@@ -70,6 +70,7 @@ export 'assistant_provider_catalog.dart'
         isAssistantCredentialRef;
 
 part 'assistant_sessions.dart';
+part 'assistant_recovery.dart';
 part 'assistant_configuration.dart';
 part 'assistant_operations.dart';
 part 'assistant_interactions.dart';
@@ -198,7 +199,17 @@ class _PendingAuthorization {
   void deny(String reason) {
     if (decided) return;
     operation.status = AssistantOperationStatus.cancelled;
-    completer.complete(ToolDecision.deny(reason));
+    completer.complete(
+      ToolDecision.deny(
+        reason,
+        code: 'proposal_cancelled',
+        details: {
+          'denialScope': 'this_call',
+          'toolCallId': operation.callId,
+          'canSubmitNewProposal': true,
+        },
+      ),
+    );
   }
 }
 
@@ -676,6 +687,7 @@ class AssistantController extends ChangeNotifier {
   final Set<String> _armedGoalSessions = {};
   final PlanningMessageQueue _messageQueue = PlanningMessageQueue();
   bool _drainingQueue = false;
+  int? _queuedDrainGeneration;
   void Function(String sessionId, String text)? onForwardSteering;
 
   String get _queueSessionKey => currentSessionId ?? draftKey;
@@ -699,8 +711,13 @@ class AssistantController extends ChangeNotifier {
   bool get hasActiveArmedPlanningGoal => activePlanningGoalArmed;
 
   Future<void> _loadPlanningGoalForSession(String sessionId) async {
+    final initial = _planningGoals[sessionId];
     final loaded = await _planningGoalStore.load(sessionId);
-    if (_closed || _disposed) return;
+    if (_closed ||
+        _disposed ||
+        !identical(initial, _planningGoals[sessionId])) {
+      return;
+    }
     if (loaded == null) {
       _planningGoals.remove(sessionId);
       _armedGoalSessions.remove(sessionId);
@@ -723,7 +740,13 @@ class AssistantController extends ChangeNotifier {
         phase: PlanningGoalPhase.paused,
       );
       _planningGoals[sessionId] = paused;
-      unawaited(_planningGoalStore.save(paused));
+      unawaited(
+        _planningGoalStore.save(paused).catchError((Object error) {
+          if (!_closed && !_disposed && currentSessionId == sessionId) {
+            _setError('目标已在本机暂停，但状态未保存，请检查本地存储');
+          }
+        }),
+      );
     }
   }
 
@@ -799,6 +822,7 @@ class AssistantController extends ChangeNotifier {
       await _sessions._createSession();
     }
     final sessionId = _sessions.active!.id;
+    if (recoveryPending) _cancelRecovery();
     final budget = (maxGoalRounds ?? executionPolicy.defaultMaxGoalRounds)
         .clamp(1, 512);
     final goal = PlanningGoalSnapshot(
@@ -847,6 +871,7 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<void> pausePlanningGoal() async {
+    _cancelRecovery();
     final sessionId = currentSessionId;
     if (sessionId == null) return;
     final current = _planningGoals[sessionId];
@@ -891,6 +916,7 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<void> clearPlanningGoal() async {
+    _cancelRecovery();
     final sessionId = currentSessionId;
     if (sessionId == null) return;
     _armedGoalSessions.remove(sessionId);
@@ -1078,6 +1104,18 @@ class AssistantController extends ChangeNotifier {
   );
 
   Future<void> _advancePlanningGoal(String sessionId) async {
+    try {
+      await _startGoalRound(sessionId);
+    } catch (error) {
+      await _blockTurn(
+        sessionId,
+        'continuation_failed',
+        userErrorMessage(error, fallback: '持续目标续轮失败，请检查本地存储'),
+      );
+    }
+  }
+
+  Future<void> _startGoalRound(String sessionId) async {
     if (_closed ||
         _disposed ||
         isBusy ||
@@ -1102,6 +1140,7 @@ class AssistantController extends ChangeNotifier {
         updatedAt: _clock(),
       );
       await _planningGoalStore.save(blocked);
+      if (!identical(_planningGoals[sessionId], goal)) return;
       _planningGoals[sessionId] = blocked;
       _armedGoalSessions.remove(sessionId);
       _notifyListeners();
@@ -1112,12 +1151,25 @@ class AssistantController extends ChangeNotifier {
       roundsStarted: goal.roundsStarted + 1,
       updatedAt: _clock(),
     );
+    final generation = _turnGeneration;
     await _planningGoalStore.save(nextGoal);
+    if (_closed || _disposed || !identical(_planningGoals[sessionId], goal)) {
+      return;
+    }
     _planningGoals[sessionId] = nextGoal;
     _notifyListeners();
-    await sendMessage(
+    if (currentSessionId != sessionId ||
+        generation != _turnGeneration ||
+        !hasActiveArmedPlanningGoal ||
+        isBusy) {
+      return;
+    }
+    final sent = await sendMessage(
       UserMessage(text: buildPlanningGoalContinuationPrompt(nextGoal)),
     );
+    if (sent == null && identical(_planningGoals[sessionId], nextGoal)) {
+      await _blockTurn(sessionId, 'send_failed', errorMessage ?? '持续目标消息未能发送');
+    }
   }
 
   List<PlanningQueuedMessage> get steeringMessages =>
@@ -1268,50 +1320,6 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  /// 连接看门狗中断导致本轮取消时，若存在活跃且已武装的持续目标，自动续跑本轮。
-  bool _shouldAutoResumePlanningGoal(AgentRunResult result) =>
-      result.reason == AgentStopReason.cancelled &&
-      _sessions._connectionInterrupted &&
-      hasActiveArmedPlanningGoal &&
-      isProfileSelectable(modelProfileId) &&
-      !needsOutcomeResolution;
-
-  void _schedulePostTurnContinuation(String sessionId, AgentRunResult result) {
-    if (_closed || _disposed || currentSessionId != sessionId) {
-      return;
-    }
-    if (_shouldAutoResumePlanningGoal(result)) {
-      scheduleMicrotask(
-        () => unawaited(_resumeGoalAfterInterruption(sessionId)),
-      );
-      return;
-    }
-    if (_drainingQueue ||
-        result.reason != AgentStopReason.completed ||
-        _sessions._sendCancelled) {
-      return;
-    }
-    scheduleMicrotask(() => unawaited(_drainAfterTurn(sessionId)));
-  }
-
-  Future<void> _resumeGoalAfterInterruption(String sessionId) async {
-    if (_closed ||
-        _disposed ||
-        currentSessionId != sessionId ||
-        !_sessions._connectionInterrupted ||
-        !hasActiveArmedPlanningGoal ||
-        !canContinueInterrupted) {
-      return;
-    }
-    try {
-      await _sessions.resume();
-    } catch (error) {
-      if (!_closed && !_disposed) {
-        _setError(userErrorMessage(error, fallback: '自动继续本轮失败，请手动点击继续本轮'));
-      }
-    }
-  }
-
   Future<void> _drainAfterTurn(String sessionId) async {
     if (_closed ||
         _disposed ||
@@ -1351,8 +1359,23 @@ class AssistantController extends ChangeNotifier {
         _notifyListeners();
         await sendMessage(afterGoalQueued.toUserMessage());
       }
+    } catch (error) {
+      await _blockTurn(
+        sessionId,
+        'continuation_failed',
+        userErrorMessage(error, fallback: '持续目标续轮失败，请检查本地存储'),
+      );
     } finally {
       _drainingQueue = false;
+      final pending = _queuedDrainGeneration;
+      _queuedDrainGeneration = null;
+      if (pending != null &&
+          pending == _turnGeneration &&
+          currentSessionId == sessionId) {
+        scheduleMicrotask(() {
+          if (pending == _turnGeneration) unawaited(_drainAfterTurn(sessionId));
+        });
+      }
     }
   }
 
@@ -1559,6 +1582,10 @@ class AssistantController extends ChangeNotifier {
   bool _backgrounded = false;
 
   Timer? _resumeWatchdog;
+  Timer? _recoveryTimer;
+  int _turnGeneration = 0;
+  int _recoveryAttempts = 0;
+  bool get recoveryPending => _recoveryTimer != null;
 
   String get _progressFingerprint =>
       '${_sessions._transcript.length}:${_sessions._transcript.lastOrNull?.id}:${activity.requestSerial}:${activity.modelRequestRunning}:${activity.attempt}:${activity.toolName}:${activity.text}:${activity.thinking}';
@@ -1611,6 +1638,8 @@ class AssistantController extends ChangeNotifier {
         AgentStopReason.cancelled,
         AgentStopReason.interrupted,
         AgentStopReason.failed,
+        AgentStopReason.maxTokens,
+        AgentStopReason.maxSteps,
       ].contains(_sessions.active?.lastStopReason);
 
   Future<void> continueInterrupted() async {
