@@ -17,7 +17,7 @@
 | `kChatPanelMinWidthDp` / `kChatPanelMinHeightDp` | 280 / 230 | 展开最小阈值 |
 | `kOverlaySafeInsetDp` | 10 | 安全区内缩 |
 | `kDockHandleWidthDp` / `kDockHandleHeightDp` | 4 / 42 | 贴边把手 |
-| `kChatPanelCornerRadiusDp` | 22 | 面板圆角 |
+| `kImageBadgeCornerRadiusDp` / `kVoiceHintCornerRadiusDp` / `kDockHandleCornerRadiusDp` / `kOverlayToolCornerRadiusDp` | 20 / 16 / 4 / 10 | 附件徽标 / 语音提示 / 贴边把手 / 工具球圆角（聊天面板圆角不由本文件常量定义） |
 
 - 开关 `SetEnabled(bool)`：读/写本机偏好 `AssistantOverlay`；关闭时先保存本机开关，再隐藏窗口、取消监听与录音。下次启动保持关闭，可在助手设置重新开启。
 - `closeOverlay` 由主引擎调用，等价 `SetEnabled(false)`；点头像或 Esc 只收起菜单/聊天，贴边只收起头像，均不改变开关。

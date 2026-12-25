@@ -31,7 +31,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tool/windows/build_windows_i
 
 程序运行时显示系统托盘图标（可能在隐藏图标区）；单击恢复主窗口，右键可选“打开主窗口”或“退出 MissionBook”。最小化继续运行，标题栏关闭仍正常退出。更新前通过托盘菜单退出，或关闭主窗口；旧版没有托盘入口时用 Alt+Tab 切回后 Alt+F4 关闭。
 
-固定 Inno AppId 用于识别已有安装；退出应用后运行新版可覆盖更新。不要把旧包覆盖到新版上。卸载通过 Windows 设置的应用列表执行，移除已安装程序文件和快捷方式；用户 AppData 不在安装/卸载文件表中。
+固定 Inno AppId 用于识别已有安装；退出应用后运行新版可覆盖更新。不要把旧包覆盖到新版上。卸载通过 Windows 设置的应用列表执行，移除已安装程序文件和快捷方式；用户 AppData 不在安装/卸载文件表中，因此卸载程序确认卸载后会额外询问是否同时删除本机历史数据：默认保留（静默卸载同样默认保留），选择删除会清理 `%APPDATA%\chat.liuxin\Mission Book`、`%APPDATA%\MissionBook`、`%LOCALAPPDATA%\MissionBook` 与 `HKCU\Software\MissionBook`，不触碰同级的其他目录（例如用户手工备份）。静默卸载可传 `/DELETEDATA=1` 删除、`/DELETEDATA=0` 强制保留。
 
 **数据升级限制：** 真实数据位于 `%APPDATA%\chat.liuxin\Mission Book`，不随安装目录变化。本轮保留现有 Runner 产品身份和数据路径。当前 `lib/data/local/app_database.dart` 的 `onUpgrade` 在 schema 升级时会删表重建，这是现有开发阶段策略；“卸载保留目录”不代表“新版应用保留旧 schema 数据”。退出程序并备份整个数据目录后再升级，重要数据用户应等迁移方案完善。本轮没有更改数据库行为。
 
@@ -45,7 +45,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tool/windows/build_windows_i
 powershell -NoProfile -ExecutionPolicy Bypass -File tool/windows/test_windows_installer.ps1 -CompilerPath '.cache/inno-setup-6.7.4/compiler/ISCC.exe'
 ```
 
-脚本以独立测试 AppId、安装目录、快捷方式名和卸载名构造两份安装器元数据，验证全新安装、覆盖升级、载荷哈希、快捷方式和卸载/保留未登记文件。测试关闭自动关程序与安装后启动，不打开真实应用或数据库，不注册生产通知身份；模拟前版使用同一份当前载荷，仅验证安装器更新流程，不代表历史应用数据库迁移通过。日志与结果放在 `build/windows-installer/smoke/`。
+脚本以独立测试 AppId、安装目录、快捷方式名、卸载名和隔离的测试数据目录构造两份安装器元数据，验证全新安装、覆盖升级、载荷哈希、快捷方式、静默卸载默认保留历史数据与未登记文件，以及重新安装后通过 `/DELETEDATA=1` 删除隔离的历史数据和注册表项；同时确认真实用户数据目录状态未被改动。测试关闭自动关程序与安装后启动，不打开真实应用或数据库，不注册生产通知身份；模拟前版使用同一份当前载荷，仅验证安装器更新流程，不代表历史应用数据库迁移通过。日志与结果放在 `build/windows-installer/smoke/`。
 
 Windows 11 开发机验证不能代替无开发环境的目标机测试。正式外发前还需在干净 Windows 10/11 x64 设备体验首次启动、导入/导出、截图和录音等功能。
 

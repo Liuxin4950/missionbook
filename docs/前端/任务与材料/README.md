@@ -76,6 +76,7 @@ MissionDetail.phase = deriveMissionPhase(mission, events, failures, evidence, sc
 
 附件：AttachmentCoordinator 串行化准备/提交/清理，引用集合 = records ∪ evidence_records ∪ 撤销归档
 ```
+
 ## 任务读取与写入
 
 固定开始与材料截止共用 [时分输入](../../../missionbook-flutter/lib/presentation/missions/form/mission_schedule_fields.dart)，保存时与助手单任务、整份计划共用 `missionInstant`，拒绝不存在的本地时刻，编辑时钟面未变则保留原秒数与时区偏移。表单重试复用一份 `MissionCreation`，同步和计划提交使用同一个仓储入口。编辑先解析保留、清空和替换意图，再在写锁内检查操作回执、当前阶段与旧快照。相同毫秒内的修改仍需比较实际字段。

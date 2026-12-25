@@ -56,7 +56,7 @@
 | [application/platform/backup_file_picker.dart](../../../missionbook-flutter/lib/application/platform/backup_file_picker.dart) | `BackupFileSource` 别名与 `BackupFilePicker` 抽象端口 |
 | [application/platform/speech_model_store.dart](../../../missionbook-flutter/lib/application/platform/speech_model_store.dart) | `SpeechModelStore`/`LocalSpeechBackend` 等纯契约（含 `pcm16ToFloat32`、`senseVoiceFiles`） |
 | [data/assistant/assistant_attachment_picker.dart](../../../missionbook-flutter/lib/data/assistant/assistant_attachment_picker.dart) | `PlatformAssistantAttachmentPicker`：按扩展名/MIME 与大小上限校验 |
-| [data/backup/backup_file_picker.dart](../../../missionbook-flutter/lib/data/backup/backup_file_picker.dart) | `PlatformBackupFilePicker`：选 ZIP 并校验 ≤256 MiB |
+| [data/backup/backup_file_picker.dart](../../../missionbook-flutter/lib/data/backup/backup_file_picker.dart) | `PlatformBackupFilePicker`：选 ZIP 并校验 ≤ `maxBackupBytes`（与 `maxBackupArchiveBytes` 同源，原生 4 GiB） |
 | [data/speech/speech_model_store.dart](../../../missionbook-flutter/lib/data/speech/speech_model_store.dart) | 条件导入 native/stub 的 `createSpeechModelStore`/`createLocalSpeechBackend` 工厂 |
 | [file_picker.dart](../../../missionbook-flutter/lib/data/platform/file_picker.dart) | `pickPlatformFiles`/`pickPlatformFile`、`readPickedFileBytes` 按上限读并抛 `FormatException`，转出 `PickedFileSource` |
 | [file_picker_native.dart](../../../missionbook-flutter/lib/data/platform/file_picker_native.dart) | `FileSelectorPlatform.openFile/openFiles` 实现 |
