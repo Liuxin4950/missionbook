@@ -49,8 +49,39 @@ class _WebSettings implements WebSettingsStore {
   }
 }
 
+class _CountingMemory extends DriftMemoryRepository {
+  _CountingMemory(super.db, {super.clock});
+  int queryCount = 0;
+
+  @override
+  Future<Map<String, Object?>> queryMemory({
+    String? goalId,
+    String? search,
+    int offset = 0,
+    int limit = 20,
+    bool includeSourceText = true,
+    bool includeExpired = false,
+    String? layer,
+    String? certainty,
+    int? candidateLimit,
+  }) async {
+    queryCount++;
+    return super.queryMemory(
+      goalId: goalId,
+      search: search,
+      offset: offset,
+      limit: limit,
+      includeSourceText: includeSourceText,
+      includeExpired: includeExpired,
+      layer: layer,
+      certainty: certainty,
+      candidateLimit: candidateLimit,
+    );
+  }
+}
+
 /// 记录页与日记本共用同一个记忆仓储；这里只在写入口注入受控失败。
-class _FailingMemory extends DriftMemoryRepository {
+class _FailingMemory extends _CountingMemory {
   _FailingMemory(super.db, {super.clock});
   int saveFailures = 0;
   int forgetFailures = 0;
@@ -97,7 +128,7 @@ void main() {
   late AppDatabase db;
   late MissionService missions;
   late RecordService records;
-  late DriftMemoryRepository memory;
+  late _CountingMemory memory;
   late AnalysisService analysis;
   late _Preferences preferences;
   late _WebSettings settings;
@@ -108,7 +139,7 @@ void main() {
     db = AppDatabase(executor: NativeDatabase.memory());
     missions = MissionService(DriftMissionRepository(db));
     records = RecordService(DriftRecordRepository(db), missions);
-    memory = DriftMemoryRepository(db, clock: () => testNow);
+    memory = _CountingMemory(db, clock: () => testNow);
     preferences = _Preferences();
     analysis = AnalysisService(
       store: DriftAnalysisStore(db),
@@ -175,6 +206,24 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   }
+
+  testWidgets('日记本只响应记忆域变更并合并连续刷新', (tester) async {
+    await open(tester, const MemoryPage());
+    final baseline = memory.queryCount;
+    await analysis.saveAutomaticScopes({AnalysisScope.mission});
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(memory.queryCount, baseline);
+
+    await analysis.saveMemoryExtractionEnabled(false);
+    await analysis.saveMemoryExtractionEnabled(true);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(memory.queryCount, baseline + 1);
+    await analysis.dispose();
+    analysisDisposed = true;
+    await close(tester);
+  });
 
   testWidgets('日记空态有统一返回和新增入口，无空分页和裸文本按钮', (tester) async {
     await open(tester, const MemoryPage());

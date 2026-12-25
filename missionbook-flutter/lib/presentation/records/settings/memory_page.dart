@@ -49,6 +49,7 @@ class _MemoryPageState extends State<MemoryPage> {
   final _search = TextEditingController();
   StreamSubscription<void>? _changes;
   StreamSubscription<void>? _goalChanges;
+  Timer? _reloadTimer;
   Future<List<Goal>>? _goalChoices;
   GoalService? _goals;
   int _offset = 0;
@@ -89,12 +90,21 @@ class _MemoryPageState extends State<MemoryPage> {
     }
     if (_data == null) {
       load();
-      _changes = scope.analysis.changes.listen((_) => load());
+      _changes = scope.analysis.memoryChanges.listen((_) => _scheduleReload());
     }
+  }
+
+  void _scheduleReload() {
+    _reloadTimer?.cancel();
+    _reloadTimer = Timer(const Duration(milliseconds: 200), () {
+      _reloadTimer = null;
+      load();
+    });
   }
 
   @override
   void dispose() {
+    _reloadTimer?.cancel();
     _changes?.cancel();
     _goalChanges?.cancel();
     _search.dispose();

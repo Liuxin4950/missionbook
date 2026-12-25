@@ -41,6 +41,7 @@ internal object DevelopmentRuntime {
     private const val INSTALL_MARGIN_BYTES = 96L * 1024 * 1024
     private const val CHROOT_MARKER = "missionbook-chroot"
     private const val LOG_TAG = "DevelopmentRuntime"
+    private const val PROGRESS_INTERVAL_MS = 100L
 
     /** 安装包内置资产的 assets 目录；存在时安装与更新检查不再依赖远端。 */
     private const val BUNDLED_ASSET_DIR = "development_runtime"
@@ -55,6 +56,7 @@ internal object DevelopmentRuntime {
     @Volatile private var installCancelled = false
     @Volatile private var installInProgress = false
     @Volatile private var activeDownload: HttpURLConnection? = null
+    @Volatile private var activePreflight: Process? = null
     @Volatile private var activeExtract: Process? = null
 
     private data class Manifest(
@@ -278,9 +280,7 @@ internal object DevelopmentRuntime {
                 deleteRecursively()
                 mkdirs()
             }
-            // 解压前先校验归档条目契约，避免在非法归档上产生部分结果；返回是否以 ./ 锚定。
-            val rooted = preflightArchive(completeArchive)
-            ensureNotCancelled()
+            // 预检与解压共享“正在解压安装”阶段，避免校验期间进度停在下载 100%。
             onProgress(
                 mapOf(
                     "phase" to "extracting",
@@ -288,6 +288,9 @@ internal object DevelopmentRuntime {
                     "total" to manifest.bytes,
                 ),
             )
+            // 解压前先校验归档条目契约，避免在非法归档上产生部分结果；返回是否以 ./ 锚定。
+            val rooted = preflightArchive(completeArchive)
+            ensureNotCancelled()
             // toybox --restrict 把首个条目当作解压锚点：仅 ./ 锚定归档可启用；
             // 线上 rootfs 首条目为 bin，此时条目校验已通过，改用普通模式解压。
             val extractCommand = mutableListOf(
@@ -361,17 +364,19 @@ internal object DevelopmentRuntime {
             throw error
         } finally {
             activeDownload = null
+            activePreflight = null
             activeExtract = null
         }
     }
 
-    /** 从 UI 线程直接调用；让阻塞中的下载/解包尽快退出。 */
+    /** 从 UI 线程直接调用；让阻塞中的下载/校验/解包尽快退出。 */
     fun cancelInstall() {
         synchronized(this) {
             if (!installInProgress) return
             installCancelled = true
         }
         runCatching { activeDownload?.disconnect() }
+        runCatching { activePreflight?.destroyForcibly() }
         runCatching { activeExtract?.destroyForcibly() }
     }
 
@@ -979,6 +984,7 @@ internal object DevelopmentRuntime {
 
     /** 用 toybox 读取归档条目并校验路径与链接逃逸；返回值表示归档是否以 ./ 锚定（可启用 --restrict）。 */
     private fun preflightArchive(archive: File): Boolean {
+        ensureNotCancelled()
         val process = runCatching {
             ProcessBuilder("/system/bin/toybox", "tar", "-tvzf", archive.absolutePath)
                 .redirectErrorStream(true)
@@ -986,6 +992,8 @@ internal object DevelopmentRuntime {
         }.getOrElse {
             throw IllegalStateException("运行环境归档不兼容：无法启动归档检查", it)
         }
+        activePreflight = process
+        if (installCancelled) runCatching { process.destroyForcibly() }
         val output = StringBuilder()
         val reader = Thread {
             runCatching {
@@ -996,23 +1004,30 @@ internal object DevelopmentRuntime {
                 }
             }
         }.apply { name = "missionbook-runtime-preflight"; isDaemon = true; start() }
-        // 312 MiB 归档解压后约 955 MiB，平板上列表耗时可达数十秒，不能用 15 秒这类短预算。
-        val finished = runCatching { process.waitFor(90, TimeUnit.SECONDS) }.getOrDefault(false)
-        if (!finished) {
-            process.destroyForcibly()
-            runCatching { reader.join(500) }
-            throw IllegalStateException("运行环境归档不兼容：读取归档目录超时")
+        try {
+            // 312 MiB 归档解压后约 955 MiB，平板上列表耗时可达数十秒，不能用 15 秒这类短预算。
+            val finished = runCatching { process.waitFor(90, TimeUnit.SECONDS) }.getOrDefault(false)
+            if (installCancelled) throw CancellationException("安装已取消")
+            if (!finished) {
+                process.destroyForcibly()
+                runCatching { reader.join(500) }
+                throw IllegalStateException("运行环境归档不兼容：读取归档目录超时")
+            }
+            runCatching { reader.join(1_000) }
+            ensureNotCancelled()
+            if (runCatching { process.exitValue() }.getOrDefault(-1) != 0) {
+                throw IllegalStateException("运行环境归档不兼容：无法读取归档目录")
+            }
+            val entries = DevelopmentArchivePolicy.parseListing(synchronized(output) { output.toString() })
+            val reason = DevelopmentArchivePolicy.validate(entries)
+            if (reason != null) {
+                throw IllegalStateException("运行环境归档不兼容：$reason")
+            }
+            return DevelopmentArchivePolicy.isRootAnchored(entries)
+        } finally {
+            if (activePreflight === process) activePreflight = null
+            if (process.isAlive) runCatching { process.destroyForcibly() }
         }
-        runCatching { reader.join(1_000) }
-        if (runCatching { process.exitValue() }.getOrDefault(-1) != 0) {
-            throw IllegalStateException("运行环境归档不兼容：无法读取归档目录")
-        }
-        val entries = DevelopmentArchivePolicy.parseListing(synchronized(output) { output.toString() })
-        val reason = DevelopmentArchivePolicy.validate(entries)
-        if (reason != null) {
-            throw IllegalStateException("运行环境归档不兼容：$reason")
-        }
-        return DevelopmentArchivePolicy.isRootAnchored(entries)
     }
 
     private fun downloadJson(url: String): JSONObject {
@@ -1057,6 +1072,15 @@ internal object DevelopmentRuntime {
     ) {
         partial.delete()
         var received = 0L
+        var lastReportedAt = 0L
+        fun reportProgress(force: Boolean = false) {
+            val now = System.nanoTime() / 1_000_000L
+            if (!force && lastReportedAt != 0L && now - lastReportedAt < PROGRESS_INTERVAL_MS) return
+            lastReportedAt = now
+            onProgress(
+                mapOf("phase" to "downloading", "received" to received, "total" to manifest.bytes),
+            )
+        }
         context.assets.open(bundledArchivePath(manifest.archive)).use { input ->
             FileOutputStream(partial).buffered().use { output ->
                 val buffer = ByteArray(512 * 1024)
@@ -1066,13 +1090,12 @@ internal object DevelopmentRuntime {
                     if (count < 0) break
                     output.write(buffer, 0, count)
                     received += count
-                    onProgress(
-                        mapOf("phase" to "downloading", "received" to received, "total" to manifest.bytes),
-                    )
+                    reportProgress()
                 }
             }
         }
         ensureNotCancelled()
+        reportProgress(force = true)
         check(received == manifest.bytes) { "内置运行环境不完整，文件大小不匹配" }
         check(sha256(partial) == manifest.sha256) { "运行环境校验失败，文件摘要不匹配" }
         complete.delete()
@@ -1105,6 +1128,15 @@ internal object DevelopmentRuntime {
                 existing = 0
             }
             var received = existing
+            var lastReportedAt = 0L
+            fun reportProgress(force: Boolean = false) {
+                val now = System.nanoTime() / 1_000_000L
+                if (!force && lastReportedAt != 0L && now - lastReportedAt < PROGRESS_INTERVAL_MS) return
+                lastReportedAt = now
+                onProgress(
+                    mapOf("phase" to "downloading", "received" to received, "total" to manifest.bytes),
+                )
+            }
             connection.inputStream.use { input ->
                 FileOutputStream(partial, existing > 0).buffered().use { output ->
                     val buffer = ByteArray(512 * 1024)
@@ -1114,13 +1146,12 @@ internal object DevelopmentRuntime {
                         if (count < 0) break
                         output.write(buffer, 0, count)
                         received += count
-                        onProgress(
-                            mapOf("phase" to "downloading", "received" to received, "total" to manifest.bytes),
-                        )
+                        reportProgress()
                     }
                 }
             }
             ensureNotCancelled()
+            reportProgress(force = true)
             check(received == manifest.bytes) { "运行环境下载不完整，文件大小不匹配" }
             val actual = sha256(partial)
             check(actual == manifest.sha256) { "运行环境校验失败，文件摘要不匹配" }

@@ -11,6 +11,7 @@ class FlakyStartupStore implements AnalysisStore {
   int ensureCalls = 0;
   int recoverCalls = 0;
   int claimCalls = 0;
+  final queued = <AnalysisWork>[];
 
   @override
   Future<void> ensureReflectionJob() async {
@@ -30,7 +31,7 @@ class FlakyStartupStore implements AnalysisStore {
   @override
   Future<AnalysisWork?> claim({Set<AnalysisScope>? automaticScopes}) async {
     claimCalls++;
-    return null;
+    return queued.isEmpty ? null : queued.removeAt(0);
   }
 
   @override
@@ -164,5 +165,57 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 700));
 
     expect(store.claimCalls, baseline);
+  });
+
+  test('任务变更只通知全局流，不触发记忆页刷新', () async {
+    final store = FlakyStartupStore()..failEnsure = false;
+    final changes = StreamController<void>.broadcast();
+    addTearDown(changes.close);
+    final service = makeService(store, missionChanges: changes.stream);
+    addTearDown(service.dispose);
+    var global = 0, memory = 0;
+    final globalSub = service.changes.listen((_) => global++);
+    final memorySub = service.memoryChanges.listen((_) => memory++);
+    addTearDown(globalSub.cancel);
+    addTearDown(memorySub.cancel);
+
+    await service.start();
+    global = 0;
+    memory = 0;
+    changes.add(null);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(global, 1);
+    expect(memory, 0);
+  });
+
+  test('记忆与反思任务变化通知 memoryChanges，普通总结不通知', () async {
+    final store = FlakyStartupStore()
+      ..failEnsure = false
+      ..queued.add(
+        const AnalysisWork(AnalysisScope.memory, 'memory-1', 1, false),
+      );
+    final service = makeService(store, mainBusy: () => false);
+    addTearDown(service.dispose);
+    var memory = 0;
+    final memorySub = service.memoryChanges.listen((_) => memory++);
+    addTearDown(memorySub.cancel);
+
+    await service.start();
+    memory = 0;
+    await service.drain();
+    expect(memory, 2);
+
+    store.queued.add(
+      const AnalysisWork(AnalysisScope.mission, 'mission-1', 1, false),
+    );
+    memory = 0;
+    await service.drain();
+    expect(memory, 0);
+
+    memory = 0;
+    await service.saveMemoryExtractionEnabled(false);
+    await Future<void>.delayed(Duration.zero);
+    expect(memory, 1);
   });
 }

@@ -55,6 +55,46 @@ class DriftRepositorySupport {
     });
   }
 
+  static String _fingerprint(Map<String, Object?> input) =>
+      sha256.convert(utf8.encode(jsonEncode(input))).toString();
+
+  Future<OperationReceipt?> _findReceipt(String id) => (db.select(
+    db.operationReceipts,
+  )..where((t) => t.id.equals(id))).getSingleOrNull();
+
+  Map<String, Object?> _receiptResult(
+    OperationReceipt saved,
+    String kind,
+    String fingerprint,
+    String entityId,
+  ) {
+    if (saved.kind != kind ||
+        saved.fingerprint != fingerprint ||
+        saved.entityId != entityId) {
+      throw const EvidenceConflict('操作编号已用于不同请求');
+    }
+    return Map<String, Object?>.from(jsonDecode(saved.resultJson) as Map);
+  }
+
+  Future<void> _insertReceipt({
+    required String id,
+    required String kind,
+    required String fingerprint,
+    required String entityId,
+    required String resultJson,
+  }) => db
+      .into(db.operationReceipts)
+      .insert(
+        OperationReceiptsCompanion.insert(
+          id: id,
+          kind: kind,
+          fingerprint: fingerprint,
+          entityId: entityId,
+          resultJson: resultJson,
+          createdAt: clock().millisecondsSinceEpoch,
+        ),
+      );
+
   /// 在同一事务中保存真实执行结果，重试时返回原回执。
   Future<Map<String, Object?>> commandResult(
     String? operationId,
@@ -64,22 +104,13 @@ class DriftRepositorySupport {
     Future<Map<String, Object?>> Function() write, [
     bool includeResultId = false,
   ]) async {
-    final fingerprint = sha256
-        .convert(utf8.encode(jsonEncode(input)))
-        .toString();
+    final fingerprint = _fingerprint(input);
     return db.transaction(() async {
       await lock();
       if (operationId != null) {
-        final saved = await (db.select(
-          db.operationReceipts,
-        )..where((t) => t.id.equals(operationId))).getSingleOrNull();
+        final saved = await _findReceipt(operationId);
         if (saved != null) {
-          if (saved.kind != kind ||
-              saved.fingerprint != fingerprint ||
-              saved.entityId != entityId) {
-            throw const EvidenceConflict('操作编号已用于不同请求');
-          }
-          return Map<String, Object?>.from(jsonDecode(saved.resultJson) as Map);
+          return _receiptResult(saved, kind, fingerprint, entityId);
         }
       }
       final written = await write();
@@ -90,21 +121,48 @@ class DriftRepositorySupport {
             }
           : written;
       if (operationId != null) {
-        await db
-            .into(db.operationReceipts)
-            .insert(
-              OperationReceiptsCompanion.insert(
-                id: operationId,
-                kind: kind,
-                fingerprint: fingerprint,
-                entityId: entityId,
-                resultJson: jsonEncode(result),
-                createdAt: clock().millisecondsSinceEpoch,
-              ),
-            );
+        await _insertReceipt(
+          id: operationId,
+          kind: kind,
+          fingerprint: fingerprint,
+          entityId: entityId,
+          resultJson: jsonEncode(result),
+        );
       }
       return result;
     });
+  }
+
+  /// 只读命令先读取结果，再用短事务写入幂等回执，避免查询期间占用 SQLite 写锁。
+  Future<Map<String, Object?>> readCommandResult(
+    String operationId,
+    String kind,
+    String entityId,
+    Map<String, Object?> input,
+    Future<Map<String, Object?>> Function() read,
+  ) async {
+    final fingerprint = _fingerprint(input);
+    final saved = await _findReceipt(operationId);
+    if (saved != null) {
+      return _receiptResult(saved, kind, fingerprint, entityId);
+    }
+    final result = await read();
+    final raced = await db.transaction<OperationReceipt?>(() async {
+      await lock();
+      final existing = await _findReceipt(operationId);
+      if (existing != null) return existing;
+      await _insertReceipt(
+        id: operationId,
+        kind: kind,
+        fingerprint: fingerprint,
+        entityId: entityId,
+        resultJson: jsonEncode(result),
+      );
+      return null;
+    });
+    return raced == null
+        ? result
+        : _receiptResult(raced, kind, fingerprint, entityId);
   }
 
   static Map<String, Object?> page(

@@ -14,16 +14,37 @@ class DriftMemoryRepository extends DriftRepositorySupport
   DriftMemoryRepository(super.db, {super.clock});
   // 只缓存有界候选；数据库写入、外部连接提交或排名边界失效都会重新查询。
   final _candidateCache = <String, _MemoryCandidates>{};
+  ({String stamp, int computedAtMs, int? nextExpiryMs, String revision})?
+  _revisionCache;
   @override
   Future<String> contextRevision() async {
+    final nowMs = clock().millisecondsSinceEpoch;
+    final stamp = await _databaseStamp();
+    final cached = _revisionCache;
+    if (cached != null &&
+        cached.stamp == stamp &&
+        nowMs >= cached.computedAtMs) {
+      final nextExpiryMs = cached.nextExpiryMs;
+      if (nextExpiryMs == null || nowMs < nextExpiryMs) return cached.revision;
+    }
     // 彻底清除会删除该条目的版本行，因此遗忘本身改为统计 forgotten 行。
     final row = (await rows(
       "SELECT (SELECT COUNT(*) FROM memory_versions WHERE change_kind='update') changes, "
       '(SELECT COUNT(*) FROM memory_items WHERE forgotten=1) forgotten, '
-      '(SELECT COUNT(*) FROM memory_items WHERE expires_at IS NOT NULL AND expires_at<=?) expired',
-      [clock().millisecondsSinceEpoch],
+      'COALESCE(e.expired, 0) expired, e.next_expiry '
+      'FROM (SELECT SUM(CASE WHEN expires_at<=? THEN 1 ELSE 0 END) expired, '
+      'MIN(CASE WHEN expires_at>? THEN expires_at ELSE NULL END) next_expiry '
+      'FROM memory_items WHERE expires_at IS NOT NULL) e',
+      [nowMs, nowMs],
     )).single;
-    return '${row['changes']}:${row['forgotten']}:${row['expired']}';
+    final revision = '${row['changes']}:${row['forgotten']}:${row['expired']}';
+    _revisionCache = (
+      stamp: stamp,
+      computedAtMs: nowMs,
+      nextExpiryMs: (row['next_expiry'] as num?)?.toInt(),
+      revision: revision,
+    );
+    return revision;
   }
 
   @override
@@ -80,7 +101,7 @@ class DriftMemoryRepository extends DriftRepositorySupport
     String? layer,
   }) async {
     if (fullContent && limit != 1) throw ArgumentError('读取完整记忆正文时每页只能读取1条');
-    final saved = await commandResult(
+    final saved = await readCommandResult(
       selectionId,
       'memory_selection',
       sessionId,
@@ -391,13 +412,14 @@ class DriftMemoryRepository extends DriftRepositorySupport
     }
     final clause = where.join(' AND ');
     final boundedCandidateLimit = candidateLimit?.clamp(1, 300);
-    // 多取一条边界候选，用于证明缓存期间衰减不会把界外条目推入前列。
-    final candidateSql = boundedCandidateLimit == null
-        ? ''
+    final unbounded = boundedCandidateLimit == null;
+    // 有界候选多取一条边界证明缓存有效；无界分页只在 SQL 内排序并截取当前页。
+    final candidateSql = unbounded
+        ? ' LIMIT $limit OFFSET $offset'
         : ' LIMIT ${boundedCandidateLimit + 1}';
     final relevanceSql = _relevanceSql(keyword);
     final scoreSql = _scoreSql(goalId: goalId, keyword: keyword, nowMs: nowMs);
-    // 先按完整分数截断，再装配别名与目标标题；只把有界候选传入 Dart。
+    // 先按完整分数排序截取，再装配别名与目标标题；只把当前窗口传入 Dart。
     final candidateSqlQuery =
         'SELECT ranked.* FROM ('
         'SELECT mi.*, t.canonical_name AS topic_name, t.kind AS topic_kind, '
@@ -477,43 +499,29 @@ class DriftMemoryRepository extends DriftRepositorySupport
         ),
       );
     }
-    final candidates = boundedCandidateLimit == null
-        ? matched
-        : matched.take(boundedCandidateLimit).toList();
-    final result = DriftRepositorySupport.page(
-      candidates.skip(offset).take(limit).toList(),
-      candidates.length,
-      offset,
-    );
+    late final Map<String, Object?> result;
+    if (unbounded) {
+      final total =
+          (await rows(
+                'SELECT COUNT(*) AS n FROM memory_items mi WHERE $clause',
+                List<Object>.from(sqlArgs),
+              )).single['n']
+              as int;
+      result = DriftRepositorySupport.page(matched, total, offset);
+    } else {
+      final candidates = matched.take(boundedCandidateLimit).toList();
+      result = DriftRepositorySupport.page(
+        candidates.skip(offset).take(limit).toList(),
+        candidates.length,
+        offset,
+      );
+    }
     // 有界上下文候选只需要事实，不读取日记本的原话与后台整理状态。
-    if (boundedCandidateLimit != null && !includeSourceText) return result;
+    if (!unbounded && !includeSourceText) return result;
     if (includeSourceText) {
-      for (final entry in result['items'] as List<Map<String, Object?>>) {
-        final parts = (entry['source_ref'] as String? ?? '').split(':');
-        if (parts.length != 3 ||
-            parts.first != 'conversation' ||
-            int.tryParse(parts.last) == null) {
-          continue;
-        }
-        final source = await rows(
-          'SELECT data FROM assistant_session_records WHERE session_id=? AND sequence=?',
-          [parts[1], int.parse(parts.last)],
-        );
-        if (source.isEmpty) continue;
-        final message =
-            (jsonDecode(source.single['data'] as String)
-                as Map<String, dynamic>)['message'];
-        if (message is Map<String, dynamic> && message['role'] == 'user') {
-          final text = (message['content'] as List<dynamic>)
-              .whereType<Map<String, dynamic>>()
-              .where((b) => b['type'] == 'text')
-              .map((b) => b['text'])
-              .join()
-              .split('MissionBook 文本附件')
-              .first;
-          entry['sourceText'] = String.fromCharCodes(text.runes.take(300));
-        }
-      }
+      await _attachSourceTexts(
+        (result['items'] as List).cast<Map<String, Object?>>(),
+      );
     }
     final jobs = await rows(
       "SELECT target_id,status,error FROM analysis_jobs WHERE scope='memory' AND status IN ('failed','blocked','manual_failed','manual_blocked') ORDER BY available_at LIMIT 20",
@@ -523,6 +531,51 @@ class DriftMemoryRepository extends DriftRepositorySupport
     )).single['n'];
     result['extraction'] = {'pending': pending, 'retriable': jobs};
     return result;
+  }
+
+  Future<void> _attachSourceTexts(List<Map<String, Object?>> entries) async {
+    final groups = <String, Map<int, List<Map<String, Object?>>>>{};
+    for (final entry in entries) {
+      final parts = (entry['source_ref'] as String? ?? '').split(':');
+      if (parts.length != 3 || parts.first != 'conversation') continue;
+      final sequence = int.tryParse(parts.last);
+      if (sequence == null) continue;
+      final bySequence = groups.putIfAbsent(parts[1], () => {});
+      bySequence.putIfAbsent(sequence, () => []).add(entry);
+    }
+    for (final group in groups.entries) {
+      final sequences = group.value.keys.toList();
+      final placeholders = List.filled(sequences.length, '?').join(',');
+      final sourceRows = await rows(
+        'SELECT sequence, data FROM assistant_session_records '
+        'WHERE session_id=? AND sequence IN ($placeholders)',
+        [group.key, ...sequences],
+      );
+      final texts = <int, String>{};
+      for (final source in sourceRows) {
+        final sequence = source['sequence'] as int;
+        final message =
+            (jsonDecode(source['data'] as String)
+                as Map<String, dynamic>)['message'];
+        if (message is Map<String, dynamic> && message['role'] == 'user') {
+          final text = (message['content'] as List<dynamic>)
+              .whereType<Map<String, dynamic>>()
+              .where((b) => b['type'] == 'text')
+              .map((b) => b['text'])
+              .join()
+              .split('MissionBook 文本附件')
+              .first;
+          texts[sequence] = String.fromCharCodes(text.runes.take(300));
+        }
+      }
+      for (final root in group.value.entries) {
+        final text = texts[root.key];
+        if (text == null) continue;
+        for (final entry in root.value) {
+          entry['sourceText'] = text;
+        }
+      }
+    }
   }
 
   // ignore: invalid_use_of_internal_member

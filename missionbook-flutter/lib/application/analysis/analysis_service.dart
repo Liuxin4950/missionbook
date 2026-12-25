@@ -130,12 +130,12 @@ class AnalysisService {
       }
       _preferencesError = null;
       await _readMemorySettings();
-      if (!_changes.isClosed) _changes.add(null);
+      _emitChange();
     } catch (_) {
       // 暂停后台取任务，但保留上次设置；不能把读取错误冒充用户关闭了开关。
       _preferencesError = '自动总结设置读取失败，后台总结暂缓，请重试';
       _preferenceLoad = null;
-      if (!_changes.isClosed) _changes.add(null);
+      _emitChange();
       rethrow;
     }
   }
@@ -158,7 +158,7 @@ class AnalysisService {
     await memorySettings?.saveExtractionEnabled(enabled);
     _memorySettingsRevision++;
     _memoryExtractionEnabled = enabled;
-    if (!_changes.isClosed) _changes.add(null);
+    _emitChange(memory: true);
     wake();
   }
 
@@ -167,7 +167,7 @@ class AnalysisService {
     if (!summaryScopes.containsAll(scopes)) throw ArgumentError('自动总结层级无效');
     await preferencesStore?.save(scopes);
     _automaticScopes = Set.of(scopes);
-    if (!_changes.isClosed) _changes.add(null);
+    _emitChange();
     wake();
   }
 
@@ -178,14 +178,14 @@ class AnalysisService {
     bool closing = false,
   }) async {
     await store.retry(scope, id, closing: closing);
-    if (!_changes.isClosed) _changes.add(null);
+    _emitChange(memory: _touchesMemory(scope));
     _scheduleImmediateDrain();
   }
 
   /// 模型或凭据恢复后解除 blocked 状态，并立即通知页面与唤醒队列。
   Future<void> resumeBlocked() async {
     await store.resumeBlocked();
-    if (!_changes.isClosed) _changes.add(null);
+    _emitChange(memory: true);
     _scheduleImmediateDrain();
   }
 
@@ -197,7 +197,20 @@ class AnalysisService {
   Completer<void>? _idle;
   Future<void>? _disposeFuture;
   final _changes = StreamController<void>.broadcast();
+  final _memoryChanges = StreamController<void>.broadcast();
   Stream<void> get changes => _changes.stream;
+
+  /// 只覆盖记忆事实或记忆/反思任务队列变化，供记忆页按需刷新。
+  Stream<void> get memoryChanges => _memoryChanges.stream;
+
+  static bool _touchesMemory(AnalysisScope scope) =>
+      scope == AnalysisScope.memory || scope == AnalysisScope.reflection;
+
+  void _emitChange({bool memory = false}) {
+    if (!_changes.isClosed) _changes.add(null);
+    if (memory && !_memoryChanges.isClosed) _memoryChanges.add(null);
+  }
+
   String? _startupError;
 
   /// 最近一次启动装配失败的提示；成功启动后清空。
@@ -208,11 +221,11 @@ class AnalysisService {
 
   Future<void> start() async {
     _missionChanges ??= missionChanges?.listen((_) {
-      if (!_changes.isClosed) _changes.add(null);
+      _emitChange();
       _scheduleImmediateDrain();
     });
     _goalChanges ??= goalChanges?.listen((_) {
-      if (!_changes.isClosed) _changes.add(null);
+      _emitChange();
       _scheduleImmediateDrain();
     });
     try {
@@ -227,7 +240,7 @@ class AnalysisService {
     } catch (error, stack) {
       debugPrint('分析服务启动失败：${error.runtimeType}\n$stack');
       _startupError = '自动总结启动失败，请重试';
-      if (!_changes.isClosed) _changes.add(null);
+      _emitChange(memory: true);
       return;
     }
     wake();
@@ -281,7 +294,8 @@ class AnalysisService {
               : {if (_memoryExtractionEnabled) AnalysisScope.reflection},
         );
         if (job == null) break;
-        if (!_changes.isClosed) _changes.add(null);
+        final memoryJob = _touchesMemory(job.scope);
+        _emitChange(memory: memoryJob);
         try {
           _checkAutomatic(job);
           final input = await store.input(job);
@@ -405,7 +419,7 @@ class AnalysisService {
           debugPrint('分析请求失败 [${job.scope.name}]：${error.runtimeType}\n$stack');
           await store.fail(job, '网络或模型配置异常');
         } finally {
-          if (!_changes.isClosed) _changes.add(null);
+          _emitChange(memory: memoryJob);
         }
       }
     } finally {
@@ -618,6 +632,7 @@ ${jsonEncode(sanitized)}''';
     await _goalChanges?.cancel();
     await _idle?.future;
     await _changes.close();
+    await _memoryChanges.close();
   }
 }
 

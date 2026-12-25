@@ -99,6 +99,23 @@ New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $releaseDir 'mission_book.exe') -Destination $stagingDir
 Get-ChildItem -LiteralPath $releaseDir -Filter '*.dll' -File | Copy-Item -Destination $stagingDir
 Copy-Item -LiteralPath (Join-Path $releaseDir 'data') -Destination $stagingDir -Recurse
+# Flutter 会把依赖包的平台排除资产一并复制到构建输出；只分发 AssetManifest 实际引用的包资产。
+$stagedAssets = Join-Path $stagingDir 'data\flutter_assets'
+$manifestText = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $stagedAssets 'AssetManifest.bin')))
+$packagesDir = Join-Path $stagedAssets 'packages'
+if (Test-Path -LiteralPath $packagesDir) {
+    foreach ($file in @(Get-ChildItem -LiteralPath $packagesDir -Recurse -File)) {
+        $relative = $file.FullName.Substring($stagedAssets.Length + 1).Replace('\', '/')
+        if (-not $manifestText.Contains($relative)) {
+            Remove-Item -LiteralPath $file.FullName -Force
+        }
+    }
+    foreach ($dir in @(Get-ChildItem -LiteralPath $packagesDir -Recurse -Directory | Sort-Object FullName -Descending)) {
+        if (@(Get-ChildItem -LiteralPath $dir.FullName -Force).Count -eq 0) {
+            Remove-Item -LiteralPath $dir.FullName -Force
+        }
+    }
+}
 if ($env:MISSIONBOOK_OFFLINE_ASSETS) {
     $speech = Join-Path $env:MISSIONBOOK_OFFLINE_ASSETS 'speech/sensevoice'
     $target = Join-Path $stagingDir 'data/speech/sensevoice'

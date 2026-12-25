@@ -406,7 +406,18 @@ void main() {
           ),
         )
         .length;
+    int activitySummaryQueries() => fixture.queries.statements
+        .where(
+          (sql) =>
+              sql.contains('SELECT m.id, m.title FROM missions m WHERE') &&
+              sql.contains(
+                "EXISTS (SELECT 1 FROM execution_events e "
+                "WHERE e.mission_id = m.id AND e.type = 'END')",
+              ),
+        )
+        .length;
     final initial = finishedQueries();
+    final initialActivity = activitySummaryQueries();
     final initialRows = fixture.queries.returnedRows;
     fixture.queries.reset();
     fixture.missions.refreshAfterExternalCommit();
@@ -416,11 +427,13 @@ void main() {
     emitPerformanceSample('hidden_pages', {
       'history_records': 100,
       'initial_finished_queries': initial,
+      'initial_activity_queries': initialActivity,
       'initial_returned_rows': initialRows,
       'finished_queries_after_change': finishedQueries(),
       'returned_rows_after_change': fixture.queries.returnedRows,
     });
     expect(initial, 0);
+    expect(initialActivity, 0);
     expect(finishedQueries(), 0);
     fixture.queries.reset();
     await tester.tap(find.byKey(const ValueKey('navigation-icon-2')));
@@ -443,7 +456,8 @@ void main() {
     await tester.pump();
     await flushRealAsync(tester);
     await pumpUntilIdle(tester, reason: '我的页面切换未稳定');
-    expect(finishedQueries(), 1);
+    expect(finishedQueries(), 0);
+    expect(activitySummaryQueries(), 1);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(fixture.dispose);
