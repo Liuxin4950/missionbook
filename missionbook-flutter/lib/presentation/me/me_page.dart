@@ -301,7 +301,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
         SnackBar(
           content: Text(
             enabled
-                ? '已开启云端同步，将同步完整业务数据、助手会话与正式附件'
+                ? '已开启云端同步，可在同步中心选择同步设置'
                 : '已切换为仅本机使用，云端同步已关闭',
           ),
         ),
@@ -513,7 +513,7 @@ class _AppUsageCard extends StatelessWidget {
 }
 
 const _cloudSyncHelp =
-    '数据始终保存在本机；云端同步同步完整业务数据、助手会话与正式附件（资料库原件、模型密钥与本机偏好不参与）。';
+    '数据始终保存在本机；云端同步包含业务数据、助手会话与正式附件，模型配置和密钥可单独选择同步（资料库原件与本机偏好不参与）。';
 
 /// 顶部身份卡：云端模式下以账号文字展示身份，已登录时右侧显示编辑与胶囊；
 /// 纯本机模式只展示本机资料与设置，不提供资料编辑。登录状态与同步授权仍由 controller 持有。

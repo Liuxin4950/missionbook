@@ -65,6 +65,15 @@ class _AppServices {
         catalog: syncAggregateCatalog,
         serverUrl: api.baseUrl.toString(),
         currentAccountId: () => account?.currentUser?.id,
+        modelConfig: ModelConfigSyncService(
+          remote: api,
+          local: SecureModelConfigSyncStore(),
+          authorized: account.withValidAccessToken,
+          server: api.baseUrl.toString(),
+          accountId: () => account?.currentUser?.id,
+          applyGuard: _applyModelConfig,
+          onApplied: () => syncReloadRequester?.call('模型配置已更新，请重新检查服务状态'),
+        ),
         runAuthorized: account.withValidAccessToken,
         applyGuard: _applySyncAction,
         onReloadRequested: (notice) => syncReloadRequester?.call(notice),
@@ -390,9 +399,25 @@ class _AppServices {
   Future<T> Function<T>(Future<T> Function() action)? syncApplyRunner;
   void Function(String notice)? syncReloadRequester;
 
-  Future<T> _applySyncAction<T>(Future<T> Function() action) {
-    final runner = syncApplyRunner;
-    return runner == null ? action() : runner(action);
+  Future<T> _applyModelConfig<T>(
+    String accountId,
+    Future<T> Function() action,
+  ) {
+    final account = _cloudAccount;
+    if (account == null) throw StateError('未配置云端账号');
+    return account.withStableSession(
+      accountId,
+      () => _applySyncAction(action),
+    );
+  }
+
+  final _syncApplyQueue = SyncApplyQueue();
+
+  Future<T> _applySyncAction<T>(Future<T> Function() action) async {
+    return _syncApplyQueue.run(() {
+      final runner = syncApplyRunner;
+      return runner == null ? action() : runner(action);
+    });
   }
 
   Future<T> _withAttachmentLock<T>(Future<T> Function() action) =>

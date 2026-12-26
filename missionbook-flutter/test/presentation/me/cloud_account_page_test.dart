@@ -8,6 +8,7 @@ import 'package:mission_book/application/cloud/cloud_account_models.dart';
 import 'package:mission_book/application/cloud/cloud_account_ports.dart';
 import 'package:mission_book/application/cloud/snapshot_sync_ports.dart';
 import 'package:mission_book/application/cloud/snapshot_sync_service.dart';
+import 'package:mission_book/application/cloud/sync_preferences.dart';
 import 'package:mission_book/application/cloud/sync_snapshot.dart';
 import 'package:mission_book/application/cloud/three_way_merge.dart';
 import 'package:mission_book/data/cloud/sync_aggregate_catalog.dart';
@@ -78,6 +79,15 @@ void main() {
     expect(find.byType(SyncCenterPage), findsOneWidget);
     expect(find.text('云端同步'), findsWidgets);
     expect(find.byKey(const Key('sync-center-now')), findsOneWidget);
+    final automaticSwitch = find.byKey(
+      const Key('sync-center-automatic-switch'),
+    );
+    expect(tester.widget<Switch>(automaticSwitch).value, isTrue);
+    await tester.tap(automaticSwitch);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(automaticSwitch).value, isFalse);
+    expect(syncService.preferences.automatic, isFalse);
+    expect(syncStore.preferences.automatic, isFalse);
 
     await tester.tap(find.byTooltip('返回').last);
     await tester.pumpAndSettle();
@@ -232,8 +242,17 @@ class _WidgetFakeSnapshotRemote implements SnapshotSyncRemote {
   ) async {}
 }
 
-class _WidgetFakeSyncStore implements SnapshotSyncStore {
+class _WidgetFakeSyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   bool unbound = false;
+  SyncPreferences preferences = const SyncPreferences();
+
+  @override
+  Future<SyncPreferences> readSyncPreferences() async => preferences;
+
+  @override
+  Future<void> writeSyncPreferences(SyncPreferences value) async {
+    preferences = value;
+  }
 
   @override
   Stream<void> get localChanges => const Stream<void>.empty();

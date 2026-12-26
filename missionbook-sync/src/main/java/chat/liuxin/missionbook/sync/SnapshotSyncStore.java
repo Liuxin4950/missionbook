@@ -22,8 +22,10 @@ import java.nio.file.StandardCopyOption;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -110,7 +112,7 @@ public class SnapshotSyncStore {
             String schemaFingerprint,
             String sha256,
             byte[] bytes,
-            Set<String> attachmentHashes) {
+            Map<String, Long> attachmentSizes) {
         if (bytes.length == 0 || bytes.length > MAX_SNAPSHOT_BYTES) {
             throw new ApiException(ApiErrorCode.PAYLOAD_TOO_LARGE);
         }
@@ -118,7 +120,7 @@ public class SnapshotSyncStore {
         LockedUpload locked;
         try {
             locked = transactions.execute(status -> uploadLocked(account, baseVersion, uploadId,
-                    deviceId, schemaVersion, schemaFingerprint, sha256, bytes, attachmentHashes, writtenTarget));
+                    deviceId, schemaVersion, schemaFingerprint, sha256, bytes, attachmentSizes, writtenTarget));
         } catch (RuntimeException exception) {
             // 事务回滚时回收本次新写入的快照文件，避免留下无数据库行的孤儿文件。
             Path target = writtenTarget.get();
@@ -142,7 +144,7 @@ public class SnapshotSyncStore {
             String schemaFingerprint,
             String sha256,
             byte[] bytes,
-            Set<String> attachmentHashes,
+            Map<String, Long> attachmentSizes,
             AtomicReference<Path> writtenTarget) {
         lockAccount(account);
         // 幂等：同一客户端上传编号已经提交过（哪怕响应丢失后重试），直接返回原版本。
@@ -169,16 +171,21 @@ public class SnapshotSyncStore {
             throw new ApiException(ApiErrorCode.CONFLICT);
         }
         long nextVersion = currentVersion + 1;
-        if (!attachmentHashes.isEmpty()) {
-            List<String> present = jdbc.query("""
-                    SELECT sha256
+        if (!attachmentSizes.isEmpty()) {
+            List<FileRow> files = jdbc.query("""
+                    SELECT sha256, size, storage_path, created_at
                     FROM sync_files
                     WHERE account_id = ?
-                    """, (result, index) -> result.getString("sha256").trim(), account);
-            Set<String> available = new HashSet<>(present);
-            for (String hash : attachmentHashes) {
-                if (!available.contains(hash)) {
+                    """, fileMapper(), account);
+            Map<String, FileRow> available = new HashMap<>();
+            for (FileRow file : files) available.put(file.sha256(), file);
+            for (Map.Entry<String, Long> entry : attachmentSizes.entrySet()) {
+                FileRow file = available.get(entry.getKey());
+                if (file == null || file.size() != entry.getValue()) {
                     throw new ApiException(ApiErrorCode.BAD_REQUEST);
+                }
+                if (needsRepair(resolve(file.storagePath()), file.size())) {
+                    throw new ApiException(ApiErrorCode.SERVICE_UNAVAILABLE);
                 }
             }
         }

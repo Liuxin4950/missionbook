@@ -8,13 +8,19 @@ import 'package:http/http.dart' as http;
 
 import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/cloud_account_ports.dart';
+import '../../application/cloud/model_config_sync_ports.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/sync_snapshot.dart';
 import '../../application/settings/device_settings_ports.dart';
 
 /// MissionBook 远端服务统一 HTTP 客户端：同时实现更新检查、账号认证/设备管理与整库快照同步。
-class MissionBookApi implements ReleaseSource, CloudAuthRemote, SnapshotSyncRemote {
+class MissionBookApi
+    implements
+        ReleaseSource,
+        CloudAuthRemote,
+        SnapshotSyncRemote,
+        ModelConfigRemote {
   static final _validChannel = RegExp(r'^[a-z0-9][a-z0-9_-]{0,31}$');
   static const _timeout = Duration(seconds: 18);
   static const _errorMaxBytes = 64 * 1024;
@@ -479,6 +485,92 @@ class MissionBookApi implements ReleaseSource, CloudAuthRemote, SnapshotSyncRemo
       deviceId: deviceId,
       createdAt: createdAt,
     );
+  }
+
+  @override
+  Future<ModelConfigRemoteState> getModelConfig(String accessToken) =>
+      _modelConfigRequest('GET', ['sync', 'model-config'], accessToken);
+
+  @override
+  Future<ModelConfigRemoteState> setModelConfigEnabled(
+    String accessToken,
+    bool enabled,
+  ) => _modelConfigRequest(
+    'PATCH',
+    ['sync', 'model-config', 'settings'],
+    accessToken,
+    body: {'enabled': enabled},
+  );
+
+  @override
+  Future<ModelConfigRemoteState> putModelConfig(
+    String accessToken,
+    int baseVersion,
+    Map<String, Object?> payload,
+  ) => _modelConfigRequest(
+    'PUT',
+    ['sync', 'model-config'],
+    accessToken,
+    body: {'baseVersion': baseVersion, 'payload': payload},
+  );
+
+  Future<ModelConfigRemoteState> _modelConfigRequest(
+    String method,
+    List<String> path,
+    String token, {
+    Map<String, Object?>? body,
+  }) async {
+    try {
+      final json = await _requestJsonObject(
+        method,
+        _uri(path),
+        token: token,
+        body: body,
+        maxBytes: 2 * 1024 * 1024,
+      );
+      final enabled = json['enabled'];
+      final version = json['version'];
+      final payload = json['payload'];
+      if (enabled is! bool ||
+          version is! int ||
+          version < 0 ||
+          (payload != null && payload is! Map<String, dynamic>) ||
+          (!enabled && payload != null)) {
+        throw const FormatException('模型配置响应格式无效');
+      }
+      return ModelConfigRemoteState(
+        enabled: enabled,
+        version: version,
+        payload: payload == null
+            ? null
+            : Map<String, Object?>.from(payload as Map<String, dynamic>),
+      );
+    } on CloudApiException catch (error) {
+      // 不能透传服务端错误正文，错误信息可能回显包含 API Key 的请求体。
+      throw CloudApiException(
+        switch (error.statusCode) {
+          401 => '请先登录，或重新登录后再同步模型配置',
+          403 => '当前设备无权同步模型配置，或云端已关闭模型配置同步',
+          409 => '云端模型配置已变化，请重新获取后处理冲突',
+          413 => '模型配置过大，无法同步',
+          _ => '模型配置同步失败，请稍后重试',
+        },
+        statusCode: error.statusCode,
+        code:
+            const {
+              'UNAUTHENTICATED',
+              'SYNC_NOT_AUTHORIZED',
+              'FORBIDDEN',
+              'CONFLICT',
+              'PAYLOAD_TOO_LARGE',
+            }.contains(error.code)
+            ? error.code
+            : null,
+      );
+    } on FormatException {
+      // jsonDecode 的异常可能附带原始响应，避免把凭据带入日志。
+      throw const FormatException('模型配置响应格式无效');
+    }
   }
 
   Future<Uint8List?> _binaryRequest(

@@ -98,8 +98,10 @@ import 'data/goal_import/goal_file_picker.dart' as goal_file_platform;
 import 'application/backup/backup_service.dart';
 import 'application/backup/backup_models.dart' hide AssistantScope;
 import 'application/cloud/cloud_account_controller.dart';
+import 'application/cloud/model_config_sync_service.dart';
 import 'application/cloud/snapshot_sync_ports.dart';
 import 'application/cloud/snapshot_sync_service.dart';
+import 'application/cloud/sync_apply_queue.dart';
 import 'data/backup/development_backup.dart';
 import 'application/cloud/release_check.dart';
 import 'data/cloud/drift_snapshot_sync_store.dart';
@@ -109,6 +111,7 @@ import 'data/cloud/sync_snapshot_storage.dart';
 import 'data/cloud/release_store_stub.dart'
     if (dart.library.io) 'data/cloud/release_store_native.dart';
 import 'data/cloud/secure_cloud_session_store.dart';
+import 'data/cloud/secure_model_config_sync_store.dart';
 import 'data/backup/database_backup_service.dart';
 import 'data/backup/database_backup_restorer.dart';
 import 'data/backup/local_resources.dart';
@@ -1129,6 +1132,8 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       await stopping;
     } catch (_) {
       if (mounted) setState(() => _syncApply = null);
+      // 可能已有部分后台服务停止，必须重建工作区才能恢复其生命周期。
+      _requestSyncReload('同步准备未完成，正在恢复工作区');
       rethrow;
     }
     return apply();

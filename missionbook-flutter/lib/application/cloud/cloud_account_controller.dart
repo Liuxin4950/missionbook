@@ -27,6 +27,8 @@ class CloudAccountController extends ChangeNotifier {
   String? _error;
   Future<void>? _initFuture;
   Future<CloudAuthSession>? _refreshFuture;
+  int _sessionEpoch = 0;
+  Completer<void>? _stableSession;
 
   bool get initialized => _initialized;
   bool get busy => _busy;
@@ -46,6 +48,7 @@ class CloudAccountController extends ChangeNotifier {
       final restored = await _store.readSession();
       if (_disposed) return;
       _session = restored;
+      if (restored != null) _sessionEpoch++;
       if (restored != null) {
         _devices = [restored.device];
       }
@@ -78,16 +81,52 @@ class CloudAccountController extends ChangeNotifier {
       );
     }
 
+    final epoch = _sessionEpoch;
+    void requireSameSession() {
+      if (_sessionEpoch != epoch) {
+        throw const CloudApiException(
+          '登录状态已变化，请重新操作',
+          statusCode: 401,
+          code: 'UNAUTHENTICATED',
+        );
+      }
+    }
+
     if (current.isAccessTokenExpiringSoon(_clock())) {
       current = await _refreshSessionSingleFlight();
     }
 
     try {
-      return await action(current.accessToken);
+      requireSameSession();
+      final result = await action(current.accessToken);
+      requireSameSession();
+      return result;
     } on CloudApiException catch (error) {
       if (!error.isUnauthenticated) rethrow;
+      requireSameSession();
       final refreshed = await _refreshSessionSingleFlight();
-      return await action(refreshed.accessToken);
+      requireSameSession();
+      final result = await action(refreshed.accessToken);
+      requireSameSession();
+      return result;
+    }
+  }
+
+  /// 同步应用期间禁止切换会话，令牌刷新等到本机写入结束后再更新会话。
+  Future<T> withStableSession<T>(
+    String accountId,
+    Future<T> Function() action,
+  ) async {
+    if (_busy || _stableSession != null || _session?.user.id != accountId) {
+      throw const CloudApiException('账号状态正在变化，请稍后重试');
+    }
+    final guard = Completer<void>();
+    _stableSession = guard;
+    try {
+      return await action();
+    } finally {
+      _stableSession = null;
+      guard.complete();
     }
   }
 
@@ -123,7 +162,7 @@ class CloudAccountController extends ChangeNotifier {
       if (error.isUnauthenticated || error.isForbidden) {
         // 仅当会话仍是发起刷新时的那个会话才清理，避免旧刷新失败误删刚登录的新账号。
         if (identical(_session, current)) {
-          await _clearLocalSession();
+          await _clearLocalSession(expected: current);
         }
         throw CloudApiException(
           error.isForbidden ? '当前账号已被停用，请联系管理员' : '登录状态已失效，请重新登录',
@@ -141,7 +180,7 @@ class CloudAccountController extends ChangeNotifier {
         code: 'UNAUTHENTICATED',
       );
     }
-    await _persistSession(refreshed);
+    await _persistSession(refreshed, expected: current);
     return refreshed;
   }
 
@@ -165,37 +204,35 @@ class CloudAccountController extends ChangeNotifier {
         device: identity,
       );
       _refreshFuture = null;
-      await _persistSession(created);
+      await _persistSession(created, newSession: true);
       _devices = [created.device];
       _notify();
     }
   });
 
-  Future<void> login({
-    required String email,
-    required String password,
-  }) => _runBusy(() async {
-    await initialize();
-    final identity = await _store.readOrCreateDeviceIdentity();
-    final created = await _remote.login(
-      email: email,
-      password: password,
-      device: identity,
-    );
-    _refreshFuture = null;
-    await _persistSession(created);
-    _devices = [created.device];
-    _notify();
-    try {
-      final allDevices = await _remote.listDevices(created.accessToken);
-      if (!_disposed && _session?.user.id == created.user.id) {
-        _devices = allDevices;
+  Future<void> login({required String email, required String password}) =>
+      _runBusy(() async {
+        await initialize();
+        final identity = await _store.readOrCreateDeviceIdentity();
+        final created = await _remote.login(
+          email: email,
+          password: password,
+          device: identity,
+        );
+        _refreshFuture = null;
+        await _persistSession(created, newSession: true);
+        _devices = [created.device];
         _notify();
-      }
-    } catch (_) {
-      // 设备列表刷新失败不影响登录成功。
-    }
-  });
+        try {
+          final allDevices = await _remote.listDevices(created.accessToken);
+          if (!_disposed && _session?.user.id == created.user.id) {
+            _devices = allDevices;
+            _notify();
+          }
+        } catch (_) {
+          // 设备列表刷新失败不影响登录成功。
+        }
+      });
 
   Future<void> refreshAccountState() => _runBusy(() async {
     final (profile, deviceList) = await withValidAccessToken((token) async {
@@ -256,11 +293,8 @@ class CloudAccountController extends ChangeNotifier {
   Future<CloudDevice> setDeviceSyncEnabled(String deviceId, bool enabled) =>
       _runBusy(() async {
         final updated = await withValidAccessToken(
-          (token) => _remote.updateDeviceSync(
-            token,
-            deviceId,
-            syncEnabled: enabled,
-          ),
+          (token) =>
+              _remote.updateDeviceSync(token, deviceId, syncEnabled: enabled),
         );
         if (_disposed) return updated;
         _devices = [
@@ -270,16 +304,19 @@ class CloudAccountController extends ChangeNotifier {
         if (!_devices.any((d) => d.deviceId == updated.deviceId)) {
           _devices = [..._devices, updated];
         }
-        await _updateSession((current) =>
-            current.device.deviceId == updated.deviceId
-                ? current.copyWith(device: updated)
-                : null);
+        await _updateSession(
+          (current) => current.device.deviceId == updated.deviceId
+              ? current.copyWith(device: updated)
+              : null,
+        );
         _notify();
         return updated;
       });
 
   Future<void> revokeDevice(String deviceId) => _runBusy(() async {
-    await withValidAccessToken((token) => _remote.revokeDevice(token, deviceId));
+    await withValidAccessToken(
+      (token) => _remote.revokeDevice(token, deviceId),
+    );
     if (_disposed) return;
     if (_session?.device.deviceId == deviceId) {
       await _clearLocalSession();
@@ -320,7 +357,7 @@ class CloudAccountController extends ChangeNotifier {
   });
 
   Future<T> _runBusy<T>(Future<T> Function() action) async {
-    if (_busy) {
+    if (_busy || _stableSession != null) {
       throw const CloudApiException('正在处理上一项账号操作，请稍候');
     }
     _busy = true;
@@ -342,7 +379,22 @@ class CloudAccountController extends ChangeNotifier {
     }
   }
 
-  Future<void> _persistSession(CloudAuthSession next) async {
+  Future<void> _persistSession(
+    CloudAuthSession next, {
+    CloudAuthSession? expected,
+    bool newSession = false,
+  }) async {
+    while (_stableSession != null) {
+      await _stableSession!.future;
+    }
+    if (expected != null && !identical(_session, expected)) {
+      throw const CloudApiException(
+        '登录状态已变化，请重新登录',
+        statusCode: 401,
+        code: 'UNAUTHENTICATED',
+      );
+    }
+    if (newSession || _session?.user.id != next.user.id) _sessionEpoch++;
     _session = next;
     await _store.saveSession(next);
   }
@@ -358,7 +410,12 @@ class CloudAccountController extends ChangeNotifier {
     await _persistSession(next);
   }
 
-  Future<void> _clearLocalSession() async {
+  Future<void> _clearLocalSession({CloudAuthSession? expected}) async {
+    while (_stableSession != null) {
+      await _stableSession!.future;
+    }
+    if (expected != null && !identical(_session, expected)) return;
+    _sessionEpoch++;
     _session = null;
     _devices = const [];
     _error = null;

@@ -582,7 +582,7 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                     ? Icons.cloud_done_outlined
                     : Icons.cloud_off_outlined,
                 title: '允许本机云端同步',
-                help: '同步完整业务数据、助手会话与正式附件；新设备默认关闭',
+                help: '允许本机按同步中心的设置同步数据；新设备默认关闭',
                 enabled: !busy,
                 trailing: Switch(
                   key: const Key('cloud-current-device-sync-switch'),

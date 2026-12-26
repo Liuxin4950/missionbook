@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import '../../application/attachments/attachment_file_service.dart';
 import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/sync_catalog.dart';
+import '../../application/cloud/sync_preferences.dart';
 import '../../application/cloud/sync_snapshot.dart';
 import '../../application/cloud/three_way_merge.dart';
 import '../../domain/entities/mission_entities.dart';
@@ -20,7 +21,8 @@ import 'sync_local_settings.dart';
 import 'sync_snapshot_storage.dart';
 
 /// Drift 本机存储：快照采集、基线/同步前快照文件、隔离校验、按聚合增量应用与附件稳定键存储。
-class DriftSnapshotSyncStore implements SnapshotSyncStore {
+class DriftSnapshotSyncStore
+    implements SnapshotSyncStore, SyncPreferencesStore {
   DriftSnapshotSyncStore({
     required this.database,
     required this.attachmentStore,
@@ -50,7 +52,17 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
 
   static const _bindingKey = '${snapshotSyncSettingPrefix}binding';
   static const _lastSuccessKey = '${snapshotSyncSettingPrefix}lastSuccessAt';
-  static const _conflictCountKey = '${snapshotSyncSettingPrefix}pendingConflicts';
+  static const _conflictCountKey =
+      '${snapshotSyncSettingPrefix}pendingConflicts';
+  static const _automaticKey = '${snapshotSyncSettingPrefix}automatic';
+
+  @override
+  Future<SyncPreferences> readSyncPreferences() async =>
+      SyncPreferences(automatic: await _readSetting(_automaticKey) != 'false');
+
+  @override
+  Future<void> writeSyncPreferences(SyncPreferences preferences) =>
+      _writeSetting(_automaticKey, preferences.automatic.toString());
 
   late final Stream<void> _localChanges = database
       .tableUpdates(
@@ -64,9 +76,9 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
 
   @override
   Future<void> initialize() async {
-    await (database.delete(database.appSettings)
-          ..where((table) => table.key.like('$legacyMissionSyncPrefix%')))
-        .go();
+    await (database.delete(
+      database.appSettings,
+    )..where((table) => table.key.like('$legacyMissionSyncPrefix%'))).go();
   }
 
   @override
@@ -90,27 +102,28 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
   }
 
   @override
-  Future<void> bind(String server, String account) => database.transaction(
-    () async {
-      await _lock();
-      final expected = jsonEncode({'server': server, 'account': account});
-      final existing = await _readSetting(_bindingKey);
-      if (existing == null) {
-        await _writeSetting(_bindingKey, expected);
-      } else if (existing != expected) {
-        throw const SnapshotSyncBindingConflictException(
-          '此工作区已关联其他同步账号，请在同步中心解除绑定后再同步',
-        );
-      }
-    },
-  );
+  Future<void> bind(String server, String account) =>
+      database.transaction(() async {
+        await _lock();
+        final expected = jsonEncode({'server': server, 'account': account});
+        final existing = await _readSetting(_bindingKey);
+        if (existing == null) {
+          await _writeSetting(_bindingKey, expected);
+        } else if (existing != expected) {
+          throw const SnapshotSyncBindingConflictException(
+            '此工作区已关联其他同步账号，请在同步中心解除绑定后再同步',
+          );
+        }
+      });
 
   @override
   Future<void> unbind() async {
     await database.transaction(() async {
       await _lock();
       await (database.delete(database.appSettings)..where(
-            (table) => table.key.like('$snapshotSyncSettingPrefix%'),
+            (table) =>
+                table.key.like('$snapshotSyncSettingPrefix%') &
+                table.key.isNotValue(_automaticKey),
           ))
           .go();
     });
@@ -204,7 +217,8 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
       syncAggregateCatalog,
       baseline,
     );
-    return current != datasetAggregateDigest(syncAggregateCatalog, baselineData);
+    return current !=
+        datasetAggregateDigest(syncAggregateCatalog, baselineData);
   }
 
   @override
@@ -271,7 +285,10 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
       units.add(
         _ChangeUnit(
           conflictTargetId: outcome.aggregateId,
-          outcomes: [outcome, ...?syntheticByOrigin.remove(outcome.aggregateId)],
+          outcomes: [
+            outcome,
+            ...?syntheticByOrigin.remove(outcome.aggregateId),
+          ],
         ),
       );
     }
@@ -352,7 +369,9 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
         throw const SnapshotSyncLocalChangedException('本机数据已变化，请重新同步');
       }
       final triggers = await database
-          .customSelect("SELECT name,sql FROM sqlite_master WHERE type='trigger'")
+          .customSelect(
+            "SELECT name,sql FROM sqlite_master WHERE type='trigger'",
+          )
           .get();
       await database.customStatement('PRAGMA defer_foreign_keys=ON');
       for (final trigger in triggers) {
@@ -372,7 +391,8 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
         for (final table in tables) {
           final spec = syncAggregateCatalog.tables[table];
           if (spec == null) continue;
-          final localRows = outcome.localTables[table] ?? const <String, SyncRow>{};
+          final localRows =
+              outcome.localTables[table] ?? const <String, SyncRow>{};
           final mergedRows =
               outcome.mergedTables[table] ?? const <String, SyncRow>{};
           final keys = <String>{...localRows.keys, ...mergedRows.keys};
@@ -410,13 +430,12 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
   });
 
   @override
-  Future<void> restorePreSyncSnapshot(SyncSnapshot snapshot) =>
-      _withAttachmentGuard(() async {
+  Future<void> restorePreSyncSnapshot(
+    SyncSnapshot snapshot,
+  ) => _withAttachmentGuard(() async {
     if (snapshot.schemaVersion != database.schemaVersion ||
         snapshot.schemaFingerprint != await schemaFingerprint(database)) {
-      throw const SnapshotSyncSchemaMismatchException(
-        '同步前快照与当前数据库版本不一致，无法还原',
-      );
+      throw const SnapshotSyncSchemaMismatchException('同步前快照与当前数据库版本不一致，无法还原');
     }
     final dataset = SyncDataset.fromSnapshot(
       syncAggregateCatalog,
@@ -433,7 +452,9 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
         'UPDATE missions SET updated_at=updated_at WHERE 0',
       );
       final triggers = await database
-          .customSelect("SELECT name,sql FROM sqlite_master WHERE type='trigger'")
+          .customSelect(
+            "SELECT name,sql FROM sqlite_master WHERE type='trigger'",
+          )
           .get();
       await database.customStatement('PRAGMA defer_foreign_keys=ON');
       for (final trigger in triggers) {
@@ -516,9 +537,7 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
           sha256Hex(existing) == attachment.sha256) {
         return;
       }
-      throw SnapshotSyncException(
-        '本机附件 ${attachment.key} 与云端同键内容不同，已保留本机附件',
-      );
+      throw SnapshotSyncException('本机附件 ${attachment.key} 与云端同键内容不同，已保留本机附件');
     }
     await attachmentStore.writeNew(attachment.key, bytes);
     _pendingAttachmentKeys.add(attachment.key);
@@ -563,8 +582,7 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
     final sessionRows =
         rows['assistant_sessions'] ?? const <Map<String, Object?>>[];
     final sessionIds = {for (final row in sessionRows) row['id'] as String};
-    final settingsRows =
-        rows['app_settings'] ?? const <Map<String, Object?>>[];
+    final settingsRows = rows['app_settings'] ?? const <Map<String, Object?>>[];
     rows['app_settings'] = [
       for (final row in settingsRows)
         if (syncAggregateCatalog.classifySettingKey(row['key']) !=
@@ -597,10 +615,7 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
     Map<String, Map<String, SyncRow>> remove,
     Map<String, Map<String, SyncRow>> add,
   ) {
-    final tables = {
-      ...remove.keys,
-      ...add.keys,
-    };
+    final tables = {...remove.keys, ...add.keys};
     for (final table in tables) {
       final map = target.tables[table] ??= <String, SyncRow>{};
       for (final key in remove[table]?.keys ?? const <String>[]) {
@@ -645,7 +660,9 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
       final repository = DriftMissionRepository(stage);
       final details = await repository.findAllDetails();
       if (details.length != (rows['missions']?.length ?? 0)) return false;
-      if (details.where((detail) => detail.phase == MissionPhase.running).length >
+      if (details
+              .where((detail) => detail.phase == MissionPhase.running)
+              .length >
           1) {
         return false;
       }
@@ -670,7 +687,9 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
     for (final table in database.allTables) {
       final name = table.actualTableName;
       if (!syncAggregateCatalog.tables.containsKey(name)) continue;
-      expectedColumns[name] = {for (final column in table.$columns) column.$name};
+      expectedColumns[name] = {
+        for (final column in table.$columns) column.$name,
+      };
     }
     for (final entry in rows.entries) {
       final expected = expectedColumns[entry.key];
@@ -723,9 +742,7 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
     return true;
   }
 
-  void _validateSessionSequences(
-    Map<String, List<Map<String, Object?>>> rows,
-  ) {
+  void _validateSessionSequences(Map<String, List<Map<String, Object?>>> rows) {
     final recordRows = rows['assistant_session_records'];
     if (recordRows == null) return;
     final sequences = <String, List<int>>{};
@@ -772,14 +789,13 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
     'UPDATE analysis_jobs SET source_version=source_version WHERE 0',
   );
 
-  Future<String?> _readSetting(String key) async =>
-      (await (database.select(
-        database.appSettings,
-      )..where((row) => row.key.equals(key))).getSingleOrNull())
-          ?.value;
+  Future<String?> _readSetting(String key) async => (await (database.select(
+    database.appSettings,
+  )..where((row) => row.key.equals(key))).getSingleOrNull())?.value;
 
-  Future<void> _writeSetting(String key, String value) =>
-      database.into(database.appSettings).insertOnConflictUpdate(
+  Future<void> _writeSetting(String key, String value) => database
+      .into(database.appSettings)
+      .insertOnConflictUpdate(
         AppSettingsCompanion.insert(
           key: key,
           value: value,
@@ -789,10 +805,7 @@ class DriftSnapshotSyncStore implements SnapshotSyncStore {
 }
 
 class _ChangeUnit {
-  const _ChangeUnit({
-    required this.conflictTargetId,
-    required this.outcomes,
-  });
+  const _ChangeUnit({required this.conflictTargetId, required this.outcomes});
 
   final String conflictTargetId;
   final List<AggregateMergeOutcome> outcomes;

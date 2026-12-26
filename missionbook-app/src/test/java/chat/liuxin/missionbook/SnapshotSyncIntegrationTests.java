@@ -145,6 +145,33 @@ class SnapshotSyncIntegrationTests {
                         missingAttachment, 21, SCHEMA_FINGERPRINT, deviceA))
                 .andExpect(status().isBadRequest());
 
+        // 已上传附件的清单大小必须准确；磁盘文件损坏时不得接受无法恢复的快照。
+        byte[] wrongSize = snapshotBytes(List.of(attachment(fileSha, fileBytes.length + 1)),
+                21, SCHEMA_FINGERPRINT, deviceA);
+        mockMvc.perform(uploadSnapshot(tokenA, 0, "upload-size-" + UUID.randomUUID(),
+                        wrongSize, 21, SCHEMA_FINGERPRINT, deviceA))
+                .andExpect(status().isBadRequest());
+        String originalPath = jdbcClient.sql("""
+                        SELECT storage_path FROM sync_files
+                        WHERE account_id = (SELECT id::text FROM users WHERE email = :email) AND sha256 = :sha
+                        """)
+                .param("email", emailA).param("sha", fileSha).query(String.class).single();
+        jdbcClient.sql("""
+                        UPDATE sync_files SET storage_path = :path
+                        WHERE account_id = (SELECT id::text FROM users WHERE email = :email) AND sha256 = :sha
+                        """)
+                .param("path", originalPath + ".missing").param("email", emailA).param("sha", fileSha).update();
+        byte[] validManifest = snapshotBytes(List.of(attachment(fileSha, fileBytes.length)),
+                21, SCHEMA_FINGERPRINT, deviceA);
+        mockMvc.perform(uploadSnapshot(tokenA, 0, "upload-unavailable-" + UUID.randomUUID(),
+                        validManifest, 21, SCHEMA_FINGERPRINT, deviceA))
+                .andExpect(status().isServiceUnavailable());
+        jdbcClient.sql("""
+                        UPDATE sync_files SET storage_path = :path
+                        WHERE account_id = (SELECT id::text FROM users WHERE email = :email) AND sha256 = :sha
+                        """)
+                .param("path", originalPath).param("email", emailA).param("sha", fileSha).update();
+
         // 快照 sha256 不符 -> 400
         byte[] snapshot = snapshotBytes(List.of(attachment(fileSha, fileBytes.length)), 21,
                 SCHEMA_FINGERPRINT, deviceA);

@@ -37,7 +37,8 @@ void main() {
         accessExpiresAt: DateTime.utc(2026, 12, 20, 10, 15, 0),
       ),
     );
-    final remote = _FakeCloudAuthRemote()..refreshDelay = const Duration(milliseconds: 20);
+    final remote = _FakeCloudAuthRemote()
+      ..refreshDelay = const Duration(milliseconds: 20);
     final controller = CloudAccountController(
       remote: remote,
       store: store,
@@ -52,7 +53,11 @@ void main() {
     ]);
 
     expect(remote.refreshCalls, 1);
-    expect(tokens, ['access-refreshed-1', 'access-refreshed-1', 'access-refreshed-1']);
+    expect(tokens, [
+      'access-refreshed-1',
+      'access-refreshed-1',
+      'access-refreshed-1',
+    ]);
     expect(store.savedSession?.refreshToken, 'refresh-refreshed-1');
   });
 
@@ -79,7 +84,13 @@ void main() {
 
     await expectLater(
       controller.withValidAccessToken((token) async => token),
-      throwsA(isA<CloudApiException>().having((e) => e.isUnauthenticated, '401', isTrue)),
+      throwsA(
+        isA<CloudApiException>().having(
+          (e) => e.isUnauthenticated,
+          '401',
+          isTrue,
+        ),
+      ),
     );
     expect(controller.isSignedIn, isFalse);
     expect(store.savedSession, isNull);
@@ -322,6 +333,116 @@ void main() {
     expect(store.savedSession, isNull);
   });
 
+  test('请求 401 期间账号 A 切到 B 再切回 A，不会用新会话重试旧请求', () async {
+    final sessionA = _session(
+      accessToken: 'access-a-old',
+      refreshToken: 'refresh-a-old',
+      accessExpiresAt: DateTime.utc(2026, 12, 20, 12),
+    );
+    final store = _MemorySessionStore(initial: sessionA);
+    final remote = _FakeCloudAuthRemote();
+    final controller = CloudAccountController(
+      remote: remote,
+      store: store,
+      clock: () => DateTime.utc(2026, 12, 20, 10),
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+
+    final started = Completer<void>();
+    final responseGate = Completer<void>();
+    final observedTokens = <String>[];
+    final request = controller.withValidAccessToken((token) async {
+      observedTokens.add(token);
+      if (!started.isCompleted) started.complete();
+      await responseGate.future;
+      throw const CloudApiException('expired', statusCode: 401);
+    });
+    await started.future;
+    remote.loginSession = _session(
+      accessToken: 'access-b',
+      refreshToken: 'refresh-b',
+      accessExpiresAt: DateTime.utc(2026, 12, 20, 12),
+      userId: 'user-2',
+      email: 'bob@example.com',
+    );
+    await controller.login(email: 'bob@example.com', password: 'password');
+    remote.loginSession = _session(
+      accessToken: 'access-a-new',
+      refreshToken: 'refresh-a-new',
+      accessExpiresAt: DateTime.utc(2026, 12, 20, 12),
+    );
+    await controller.login(email: 'alice@example.com', password: 'password');
+    final rejected = expectLater(request, throwsA(isA<CloudApiException>()));
+    responseGate.complete();
+    await rejected;
+    expect(observedTokens, ['access-a-old']);
+    expect(remote.refreshCalls, 0);
+    expect(controller.session?.accessToken, 'access-a-new');
+    expect(store.savedSession?.refreshToken, 'refresh-a-new');
+  });
+
+  test('稳定会话期间拒绝登出并延迟进行中刷新写回', () async {
+    final oldSession = _session(
+      accessToken: 'access-old',
+      refreshToken: 'refresh-old',
+      accessExpiresAt: DateTime.utc(2026, 12, 20, 12),
+    );
+    final store = _MemorySessionStore(initial: oldSession);
+    final remote = _FakeCloudAuthRemote();
+    final controller = CloudAccountController(
+      remote: remote,
+      store: store,
+      clock: () => DateTime.utc(2026, 12, 20, 10),
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+
+    final stableEntered = Completer<void>();
+    final stableRelease = Completer<void>();
+    final stable = controller.withStableSession('user-1', () async {
+      stableEntered.complete();
+      await stableRelease.future;
+    });
+    await stableEntered.future;
+    await expectLater(
+      controller.logoutCurrentDevice(),
+      throwsA(isA<CloudApiException>()),
+    );
+
+    final refreshStarted = Completer<void>();
+    final refreshReturned = Completer<void>();
+    remote.refreshStartedNotifier = refreshStarted;
+    remote.refreshHandler = () async {
+      refreshReturned.complete();
+      return _session(
+        accessToken: 'access-new',
+        refreshToken: 'refresh-new',
+        accessExpiresAt: DateTime.utc(2026, 12, 20, 12),
+      );
+    };
+    var actionCalls = 0;
+    final request = controller.withValidAccessToken((token) async {
+      actionCalls++;
+      if (actionCalls == 1) {
+        throw const CloudApiException('expired', statusCode: 401);
+      }
+      return token;
+    });
+    await refreshStarted.future;
+    await refreshReturned.future;
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.session?.accessToken, 'access-old');
+    expect(store.savedSession?.refreshToken, 'refresh-old');
+    expect(actionCalls, 1);
+    stableRelease.complete();
+    await stable;
+    expect(await request, 'access-new');
+    expect(controller.session?.accessToken, 'access-new');
+    expect(store.savedSession?.refreshToken, 'refresh-new');
+    expect(actionCalls, 2);
+  });
+
   test('全端登出远端失败时仍清理本地会话', () async {
     final store = _MemorySessionStore(
       initial: _session(
@@ -534,5 +655,3 @@ class _FakeCloudAuthRemote implements CloudAuthRemote {
   @override
   Future<void> revokeDevice(String accessToken, String deviceId) async {}
 }
-
-

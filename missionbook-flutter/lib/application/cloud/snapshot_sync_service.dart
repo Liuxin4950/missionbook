@@ -4,17 +4,18 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import 'cloud_account_models.dart';
+import 'model_config_sync_service.dart';
 import 'snapshot_sync_ports.dart';
 import 'sync_catalog.dart';
 import 'sync_conflict_view.dart';
+import 'sync_preferences.dart';
 import 'sync_snapshot.dart';
 import 'three_way_merge.dart';
 
 typedef CloudAuthorizedRunner =
     Future<T> Function<T>(Future<T> Function(String accessToken) action);
 
-typedef SnapshotApplyGuard =
-    Future<T> Function<T>(Future<T> Function() action);
+typedef SnapshotApplyGuard = Future<T> Function<T>(Future<T> Function() action);
 
 class SyncRunResult {
   const SyncRunResult({
@@ -80,6 +81,7 @@ class SnapshotSyncService extends ChangeNotifier {
     required this.catalog,
     required this.serverUrl,
     required this.currentAccountId,
+    this.modelConfig,
     CloudAuthorizedRunner? runAuthorized,
     SnapshotApplyGuard? applyGuard,
     void Function(String notice)? onReloadRequested,
@@ -102,6 +104,7 @@ class SnapshotSyncService extends ChangeNotifier {
   final SyncCatalog catalog;
   final String serverUrl;
   final String? Function() currentAccountId;
+  final ModelConfigSyncService? modelConfig;
   final CloudAuthorizedRunner? _runAuthorized;
   final SnapshotApplyGuard? _applyGuard;
   final void Function(String notice)? _onReloadRequested;
@@ -119,7 +122,9 @@ class SnapshotSyncService extends ChangeNotifier {
   String? _lastLocalDigest;
   _MergeAttempt? _pendingConflictAttempt;
   bool _initialized = false;
-  bool _initializing = false;
+  SyncPreferences _preferences = const SyncPreferences();
+  bool _updatingPreferences = false;
+  Future<void>? _initialization;
   bool _busy = false;
   bool _closed = false;
   bool _disposed = false;
@@ -137,6 +142,41 @@ class SnapshotSyncService extends ChangeNotifier {
   DateTime? get lastSuccessAt => _lastSuccessAt;
   String? get lastError => _lastError;
   bool get signedIn => _accountId != null;
+  SyncPreferences get preferences => _preferences;
+
+  Future<void> updatePreferences(SyncPreferences value) async {
+    await initialize();
+    if (_busy || _active != null || _updatingPreferences) {
+      throw const SnapshotSyncException('正在同步中，请稍候再更改设置');
+    }
+    _updatingPreferences = true;
+    try {
+      final preferenceStore = store;
+      if (preferenceStore is SyncPreferencesStore) {
+        await (preferenceStore as SyncPreferencesStore).writeSyncPreferences(
+          value,
+        );
+      } else {
+        throw const SnapshotSyncException('当前设备不支持保存同步设置');
+      }
+      _preferences = value;
+      if (!value.automatic) {
+        _quietUploadPending = false;
+        _localChangeRecheckPending = false;
+        _stopPolling();
+        _quietTimer?.cancel();
+        _quietTimer = null;
+        _retryTimer?.cancel();
+        _retryTimer = null;
+      } else if (_foreground) {
+        _startPolling();
+        unawaited(_pull());
+      }
+      _notify();
+    } finally {
+      _updatingPreferences = false;
+    }
+  }
 
   String? get _accountId {
     final id = currentAccountId()?.trim();
@@ -157,11 +197,19 @@ class SnapshotSyncService extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> initialize() async {
-    if (_initialized || _initializing || _closed) return;
-    _initializing = true;
+  Future<void> initialize() {
+    if (_initialized || _closed) return Future.value();
+    return _initialization ??= _initialize();
+  }
+
+  Future<void> _initialize() async {
     try {
       await store.initialize();
+      final preferenceStore = store;
+      if (preferenceStore is SyncPreferencesStore) {
+        _preferences = await (preferenceStore as SyncPreferencesStore)
+            .readSyncPreferences();
+      }
       if (_closed) return;
       final lastSuccess = await store.readLastSuccessAt();
       final conflicts = await store.readPendingConflictCount();
@@ -170,12 +218,14 @@ class SnapshotSyncService extends ChangeNotifier {
       _conflictCount = conflicts;
       _lastLocalDigest ??= await store.localContentDigest();
       if (_closed) return;
-      _changeSubscription ??= store.localChanges.listen((_) => _onLocalChange());
-      if (_foreground) _startPolling();
+      _changeSubscription ??= store.localChanges.listen(
+        (_) => _onLocalChange(),
+      );
+      if (_foreground && _preferences.automatic) _startPolling();
       _initialized = true;
       _notify();
     } finally {
-      _initializing = false;
+      _initialization = null;
     }
   }
 
@@ -206,7 +256,9 @@ class SnapshotSyncService extends ChangeNotifier {
     }
   }
 
-  Future<T> _remoteCall<T>(Future<T> Function(String accessToken) action) async {
+  Future<T> _remoteCall<T>(
+    Future<T> Function(String accessToken) action,
+  ) async {
     final runner = _runAuthorized;
     if (runner == null) {
       throw const SnapshotSyncException('尚未配置账号认证会话，无法发起同步');
@@ -285,8 +337,7 @@ class SnapshotSyncService extends ChangeNotifier {
         throw const SnapshotSyncException('云端快照格式无效');
       }
       if (remoteSnapshot.schemaVersion != localSnapshot.schemaVersion ||
-          remoteSnapshot.schemaFingerprint !=
-              localSnapshot.schemaFingerprint) {
+          remoteSnapshot.schemaFingerprint != localSnapshot.schemaFingerprint) {
         throw const SnapshotSyncSchemaMismatchException(
           '两台设备应用版本不一致，请先把两台设备升级到同一版本',
         );
@@ -296,9 +347,7 @@ class SnapshotSyncService extends ChangeNotifier {
         remoteSnapshot,
       ).retainCatalog(catalog);
     }
-    final baseForMerge = remoteHead == null
-        ? SyncDataset.empty()
-        : baseDataset;
+    final baseForMerge = remoteHead == null ? SyncDataset.empty() : baseDataset;
     final merged = threeWayMerge(
       catalog: catalog,
       base: baseForMerge,
@@ -411,11 +460,12 @@ class SnapshotSyncService extends ChangeNotifier {
     _lastError = null;
     _pendingConflictAttempt = null;
     try {
+      // 先记录观察摘要，再比较基线。若两次读取之间有本机修改，
+      // 基线比较会安排上传；若修改更晚发生，后续摘要检查会发现它。
+      _lastLocalDigest = await store.localContentDigest();
       final baseline = await store.readBaseline();
       final hasChangesAfterCapture =
-          baseline != null &&
-          await store.hasLocalChanges(baseline.snapshot);
-      _lastLocalDigest = await store.localContentDigest();
+          baseline != null && await store.hasLocalChanges(baseline.snapshot);
       if (hasChangesAfterCapture) _scheduleQuietUpload();
     } catch (_) {
       _lastLocalDigest = null;
@@ -424,7 +474,11 @@ class SnapshotSyncService extends ChangeNotifier {
   }
 
   void _scheduleQuietUpload() {
-    if (_closed || !_foreground || _conflictCount > 0 || _accountId == null) {
+    if (!_preferences.automatic ||
+        _closed ||
+        !_foreground ||
+        _conflictCount > 0 ||
+        _accountId == null) {
       return;
     }
     _quietTimer?.cancel();
@@ -463,12 +517,12 @@ class SnapshotSyncService extends ChangeNotifier {
     if (_closed) {
       return Future.error(const SnapshotSyncException('工作区已关闭'));
     }
+    if (_updatingPreferences) {
+      return Future.error(const SnapshotSyncException('正在保存同步设置，请稍候'));
+    }
     final active = _active;
     if (active != null) return active;
-    final future = _runSync(
-      () => _performSync(manual: manual),
-      manual: manual,
-    );
+    final future = _runSync(() => _performSync(manual: manual), manual: manual);
     _active = future;
     future.whenComplete(() {
       if (identical(_active, future)) _active = null;
@@ -564,7 +618,10 @@ class SnapshotSyncService extends ChangeNotifier {
           }
           await _markSuccess();
           if (appliedLocal) {
-            reloadNotice = _notice(mergeResult.addedCount, mergeResult.updatedCount);
+            reloadNotice = _notice(
+              mergeResult.addedCount,
+              mergeResult.updatedCount,
+            );
           }
           return SyncRunResult(
             added: mergeResult.addedCount,
@@ -752,9 +809,7 @@ class SnapshotSyncService extends ChangeNotifier {
       if (binding == null ||
           binding.server != serverUrl ||
           binding.account != _accountId) {
-        throw const SnapshotSyncBindingConflictException(
-          '同步绑定已变化，请返回同步中心重新同步',
-        );
+        throw const SnapshotSyncBindingConflictException('同步绑定已变化，请返回同步中心重新同步');
       }
       final attempt = _pendingConflictAttempt;
       if (attempt == null) {
@@ -806,8 +861,7 @@ class SnapshotSyncService extends ChangeNotifier {
           !_datasetsEqual(validated.merged, attempt.remoteDataset);
       final mergedSnapshot = SyncSnapshot(
         schemaVersion: attempt.localCaptured.snapshot.schemaVersion,
-        schemaFingerprint:
-            attempt.localCaptured.snapshot.schemaFingerprint,
+        schemaFingerprint: attempt.localCaptured.snapshot.schemaFingerprint,
         deviceId: attempt.localCaptured.snapshot.deviceId,
         createdAt: _clock().toUtc(),
         tables: validated.merged.toRows(),
@@ -958,14 +1012,14 @@ class SnapshotSyncService extends ChangeNotifier {
       _retryTimer = null;
       return;
     }
-    _startPolling();
+    if (_initialized && _preferences.automatic) _startPolling();
     unawaited(_pull());
   }
 
   /// 回到前台触发拉取。
   void onAppResumed() {
     _foreground = true;
-    _startPolling();
+    if (_initialized && _preferences.automatic) _startPolling();
     unawaited(_pull());
   }
 
@@ -980,11 +1034,19 @@ class SnapshotSyncService extends ChangeNotifier {
     _retryTimer?.cancel();
     _retryTimer = null;
     if (!wasForeground) return;
-    if (_closed || _accountId == null || _conflictCount > 0 || _busy) return;
+    if (!_initialized ||
+        !_preferences.automatic ||
+        _closed ||
+        _accountId == null ||
+        _conflictCount > 0 ||
+        _busy) {
+      return;
+    }
     unawaited(_bestEffortBackgroundUpload());
   }
 
   void _startPolling() {
+    if (!_preferences.automatic) return;
     _pollTimer ??= Timer.periodic(
       _pollInterval,
       (_) => unawaited(_checkLocalChanges()),
@@ -998,6 +1060,7 @@ class SnapshotSyncService extends ChangeNotifier {
 
   Future<void> _bestEffortBackgroundUpload() async {
     try {
+      if (!_preferences.automatic) return;
       await syncNow();
     } catch (_) {
       // 后台尽力而为，失败不打扰用户。
@@ -1010,7 +1073,12 @@ class SnapshotSyncService extends ChangeNotifier {
 
   /// 不埋点：用当前聚合摘要与上次观察值比较，静默 90 秒后再上传。
   Future<void> _checkLocalChanges() async {
-    if (_closed || !_foreground || _conflictCount > 0 || _accountId == null) {
+    if (!_initialized ||
+        !_preferences.automatic ||
+        _closed ||
+        !_foreground ||
+        _conflictCount > 0 ||
+        _accountId == null) {
       return;
     }
     if (_busy) {
@@ -1019,7 +1087,7 @@ class SnapshotSyncService extends ChangeNotifier {
     }
     try {
       final digest = await store.localContentDigest();
-      if (_closed || !_foreground) return;
+      if (!_preferences.automatic || _closed || !_foreground) return;
       if (_busy) {
         // 摘要读取期间同步开始：等同步结束后再比较，避免并发事务竞争。
         _localChangeRecheckPending = true;
@@ -1038,7 +1106,12 @@ class SnapshotSyncService extends ChangeNotifier {
   }
 
   Future<void> _uploadAfterQuiet() async {
-    if (_closed || !_foreground || _conflictCount > 0) return;
+    if (!_preferences.automatic ||
+        _closed ||
+        !_foreground ||
+        _conflictCount > 0) {
+      return;
+    }
     if (_accountId == null) return;
     if (_busy) {
       _quietUploadPending = true;
@@ -1046,13 +1119,13 @@ class SnapshotSyncService extends ChangeNotifier {
     }
     try {
       await initialize();
+      if (!_preferences.automatic) return;
       if (_busy) {
         _quietUploadPending = true;
         return;
       }
       final baseline = await store.readBaseline();
-      if (baseline != null &&
-          !await store.hasLocalChanges(baseline.snapshot)) {
+      if (baseline != null && !await store.hasLocalChanges(baseline.snapshot)) {
         return;
       }
       await _pull();
@@ -1064,6 +1137,9 @@ class SnapshotSyncService extends ChangeNotifier {
   Future<void> _pull() async {
     if (_closed || !_foreground || _busy || _conflictCount > 0) return;
     await initialize();
+    if (!_initialized || !_preferences.automatic || _updatingPreferences) {
+      return;
+    }
     if (_accountId == null) return;
     try {
       await syncNow();
@@ -1080,7 +1156,12 @@ class SnapshotSyncService extends ChangeNotifier {
   }
 
   void _scheduleRetry() {
-    if (_closed || !_foreground || _retryTimer != null) return;
+    if (!_preferences.automatic ||
+        _closed ||
+        !_foreground ||
+        _retryTimer != null) {
+      return;
+    }
     if (_accountId == null || _conflictCount > 0) return;
     _retryTimer = Timer(_retryDelay, () {
       _retryTimer = null;
@@ -1103,5 +1184,6 @@ class SnapshotSyncService extends ChangeNotifier {
     } catch (_) {
       // 进行中的操作异常由调用页面呈现。
     }
+    await modelConfig?.close();
   }
 }

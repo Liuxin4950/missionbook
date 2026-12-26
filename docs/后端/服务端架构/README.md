@@ -9,7 +9,7 @@
 | [用户认证与设备.md](用户认证与设备.md) | 注册登录、HS256 Access Token、Refresh Token 轮换与重放检测、资料改密、设备与同步授权契约 |
 | [版本发布.md](版本发布.md) | `ReleaseController` 的 `/api/v1/releases/check` 契约、清单校验与查询逻辑、测试覆盖 |
 | [任务同步.md](任务同步.md) | 保留的 v1 `MissionSyncController`/`MissionSyncStore`/`MissionSyncTask` 真实链路、`mission_sync_v1` 表结构与幂等/冲突策略 |
-| [快照同步.md](快照同步.md) | `SnapshotSyncController`/`SnapshotSyncStore` 的整库快照版本链、内容寻址附件、并发锁、幂等、保留 20 版本与集成测试 |
+| [快照同步.md](快照同步.md) | 整库快照版本链、内容寻址附件、独立模型配置同步、并发锁与验证 |
 
 ## 模块职责
 
@@ -22,7 +22,7 @@ app 负责启动与打包，common 提供错误契约，user 基于 PostgreSQL +
 | [missionbook-app](../../../missionbook-app/pom.xml) | `chat.liuxin.missionbook` | 唯一启动入口、`ApiExceptionHandler`、`RequestTraceIdFilter`、`application.yaml`、可执行 Jar | 已实现 |
 | [missionbook-common](../../../missionbook-common/pom.xml) | `chat.liuxin.missionbook.common` | `ApiErrorCode` / `ApiErrorResponse` / `ApiException` 错误契约，纯 Java 无 Spring 依赖 | 已实现 |
 | [missionbook-release](../../../missionbook-release/pom.xml) | `chat.liuxin.missionbook.release` | `GET /api/v1/releases/check` 查询平台/架构/渠道的最新构建 | 已实现 |
-| [missionbook-sync](../../../missionbook-sync/pom.xml) | `chat.liuxin.missionbook.sync` | `/api/v1/sync/snapshots/**` 与 `/api/v1/sync/files/{sha256}` 整库快照/附件同步；保留 v1 `/api/v1/sync/missions` | 已实现 |
+| [missionbook-sync](../../../missionbook-sync/pom.xml) | `chat.liuxin.missionbook.sync` | 整库快照、附件与独立模型配置同步；保留 v1 `/api/v1/sync/missions` | 已实现 |
 | [missionbook-storage](../../../missionbook-storage/pom.xml) | `chat.liuxin.missionbook.storage` | 规划：文件与对象存储上传/读取/删除/临时授权，供应商未接入 | 骨架 |
 | [missionbook-user](../../../missionbook-user/pom.xml) | `chat.liuxin.missionbook.user` | `/api/v1/auth/**` 与 `/api/v1/users/me/**` 注册登录、双 Token 会话、资料与设备同步授权 | 已实现 |
 | [missionbook-site](../../../missionbook-site/pom.xml) | `chat.liuxin.missionbook.site` | 规划：官网配置、产品介绍、帮助页、FAQ | 骨架 |
@@ -69,6 +69,7 @@ missionbook-common  ──► （无依赖）
 | [V2__init_mission_sync_table.sql](../../../missionbook-app/src/main/resources/db/migration/V2__init_mission_sync_table.sql) | Flyway V2 迁移：`mission_sync_v1` 建表 |
 | [V3__bind_tokens_to_session.sql](../../../missionbook-app/src/main/resources/db/migration/V3__bind_tokens_to_session.sql) | Flyway V3 迁移：`refresh_tokens` 增加 `session_id` 与活跃会话部分索引 |
 | [V4__init_sync_snapshots.sql](../../../missionbook-app/src/main/resources/db/migration/V4__init_sync_snapshots.sql) | Flyway V4 迁移：`sync_snapshots` 版本链与 `sync_files` 内容寻址附件表 |
+| [V5__init_sync_model_config.sql](../../../missionbook-app/src/main/resources/db/migration/V5__init_sync_model_config.sql) | Flyway V5 迁移：账号级模型配置当前值、开关和版本 |
 
 ### 统一错误与追踪
 
@@ -90,6 +91,7 @@ missionbook-common  ──► （无依赖）
 | [MissionSyncTask.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/MissionSyncTask.java) | v1 任务快照 record 与字段级校验（长度、日期、时区、时间戳） |
 | [SnapshotSyncController.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/SnapshotSyncController.java) | 快照 head/下载/上传与附件 HEAD/PUT/GET 端点、鉴权、头部与 gzip JSON/附件清单校验 |
 | [SnapshotSyncStore.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/SnapshotSyncStore.java) | 账号锁与 head 行锁、uploadId 幂等、临时文件原子写、保留 20 版本与无引用附件清理 |
+| [ModelConfigSyncController.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/ModelConfigSyncController.java) / [ModelConfigSyncStore.java](../../../missionbook-sync/src/main/java/chat/liuxin/missionbook/sync/ModelConfigSyncStore.java) | 模型目录与凭据的独立账号资源、版本检查与关闭后删除当前值 |
 | [AuthController.java](../../../missionbook-user/src/main/java/chat/liuxin/missionbook/user/controller/AuthController.java) | `/api/v1/auth/{register,login,refresh,logout,logout-all}` 认证与会话端点 |
 | [UserController.java](../../../missionbook-user/src/main/java/chat/liuxin/missionbook/user/controller/UserController.java) | `/api/v1/users/me` 资料查询/更新与 `/me/password` 改密端点 |
 | [UserDeviceController.java](../../../missionbook-user/src/main/java/chat/liuxin/missionbook/user/controller/UserDeviceController.java) | `/api/v1/users/me/devices` 设备列表、同步开关与远程吊销端点 |
@@ -173,7 +175,7 @@ missionbook-common  ──► （无依赖）
 | `missionbook.release.manifest` | `ReleaseController` | 空 → 清单视作空数组，一律返回 `updateAvailable=false` |
 | `missionbook.sync.storage-dir` | `SnapshotSyncStore`（`MISSIONBOOK_SYNC_STORAGE_DIR`） | 空 → `~/.missionbook-sync`，快照与附件字节按账号存于该目录 |
 
-Flyway 目录 `classpath:db/migration` 当前包含 [V1__init_user_tables.sql](../../../missionbook-app/src/main/resources/db/migration/V1__init_user_tables.sql)、[V2__init_mission_sync_table.sql](../../../missionbook-app/src/main/resources/db/migration/V2__init_mission_sync_table.sql)、[V3__bind_tokens_to_session.sql](../../../missionbook-app/src/main/resources/db/migration/V3__bind_tokens_to_session.sql) 与 [V4__init_sync_snapshots.sql](../../../missionbook-app/src/main/resources/db/migration/V4__init_sync_snapshots.sql)，应用启动时会自动维护全部已实现模块的数据库表结构。
+Flyway 目录 `classpath:db/migration` 当前包含 V1–V5 迁移；应用启动时自动维护已实现模块的数据库表结构。
 
 ## 构建与测试
 

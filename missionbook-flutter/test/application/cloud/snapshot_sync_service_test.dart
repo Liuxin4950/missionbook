@@ -9,6 +9,7 @@ import 'package:mission_book/application/attachments/attachment_file_service.dar
 import 'package:mission_book/application/cloud/cloud_account_models.dart';
 import 'package:mission_book/application/cloud/snapshot_sync_ports.dart';
 import 'package:mission_book/application/cloud/snapshot_sync_service.dart';
+import 'package:mission_book/application/cloud/sync_preferences.dart';
 import 'package:mission_book/application/cloud/sync_snapshot.dart';
 import 'package:mission_book/application/cloud/three_way_merge.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
@@ -48,6 +49,29 @@ class _MemoryAttachmentStore implements AttachmentStore {
   Future<Set<String>> listKeys() async => values.keys.toSet();
 }
 
+class _HookedSnapshotStore extends DriftSnapshotSyncStore {
+  _HookedSnapshotStore({
+    required super.database,
+    required super.attachmentStore,
+    required super.fileStorage,
+    required super.deviceId,
+    super.clock,
+  });
+
+  Future<void> Function()? afterHasLocalChanges;
+
+  @override
+  Future<bool> hasLocalChanges(SyncSnapshot baseline) async {
+    final result = await super.hasLocalChanges(baseline);
+    final hook = afterHasLocalChanges;
+    if (hook != null) {
+      afterHasLocalChanges = null;
+      await hook();
+    }
+    return result;
+  }
+}
+
 class _StoredSnapshot {
   _StoredSnapshot(this.head, this.bytes, this.snapshot);
   RemoteSnapshotHead head;
@@ -64,18 +88,25 @@ class _TestServer implements SnapshotSyncRemote {
   Future<void> Function()? beforeUpload;
   bool loseNextUploadResponse = false;
   bool failNextUploadNetwork = false;
+  int headCalls = 0;
 
   int get version => snapshots.isEmpty ? 0 : snapshots.last.head.version;
 
   @override
-  Future<RemoteSnapshotHead?> headSnapshot(String accessToken) async =>
-      snapshots.isEmpty ? null : snapshots.last.head;
+  Future<RemoteSnapshotHead?> headSnapshot(String accessToken) async {
+    headCalls++;
+    return snapshots.isEmpty ? null : snapshots.last.head;
+  }
 
   @override
   Future<Uint8List> downloadSnapshot(String accessToken, int version) async {
     final item = snapshots.where((e) => e.head.version == version).firstOrNull;
     if (item == null) {
-      throw const CloudApiException('快照不存在', statusCode: 404, code: 'NOT_FOUND');
+      throw const CloudApiException(
+        '快照不存在',
+        statusCode: 404,
+        code: 'NOT_FOUND',
+      );
     }
     return item.bytes;
   }
@@ -107,7 +138,11 @@ class _TestServer implements SnapshotSyncRemote {
     }
     for (final attachment in snapshot.attachments) {
       if (!files.containsKey(attachment.sha256)) {
-        throw const CloudApiException('附件缺失', statusCode: 400, code: 'BAD_REQUEST');
+        throw const CloudApiException(
+          '附件缺失',
+          statusCode: 400,
+          code: 'BAD_REQUEST',
+        );
       }
     }
     final next = version + 1;
@@ -144,11 +179,7 @@ class _TestServer implements SnapshotSyncRemote {
     if (snapshots.isEmpty) {
       snapshots.add(_StoredSnapshot(head, bytes, snapshot));
     } else {
-      snapshots[snapshots.length - 1] = _StoredSnapshot(
-        head,
-        bytes,
-        snapshot,
-      );
+      snapshots[snapshots.length - 1] = _StoredSnapshot(head, bytes, snapshot);
     }
   }
 
@@ -160,7 +191,11 @@ class _TestServer implements SnapshotSyncRemote {
   Future<Uint8List> downloadFile(String accessToken, String sha256) async {
     final bytes = files[sha256];
     if (bytes == null) {
-      throw const CloudApiException('附件不存在', statusCode: 404, code: 'NOT_FOUND');
+      throw const CloudApiException(
+        '附件不存在',
+        statusCode: 404,
+        code: 'NOT_FOUND',
+      );
     }
     return bytes;
   }
@@ -172,7 +207,11 @@ class _TestServer implements SnapshotSyncRemote {
     Uint8List bytes,
   ) async {
     if (sha256Hex(bytes) != sha256) {
-      throw const CloudApiException('附件校验失败', statusCode: 400, code: 'BAD_REQUEST');
+      throw const CloudApiException(
+        '附件校验失败',
+        statusCode: 400,
+        code: 'BAD_REQUEST',
+      );
     }
     files[sha256] = Uint8List.fromList(bytes);
   }
@@ -207,13 +246,14 @@ class _Device {
     String accountId = 'account-1',
     Duration quietDelay = const Duration(hours: 1),
     Duration pollInterval = const Duration(hours: 1),
+    Duration retryDelay = const Duration(hours: 1),
     DateTime Function()? clock,
   }) async {
     final effectiveClock = clock ?? (() => now);
     final tempDir = await Directory.systemTemp.createTemp('snapshot-service-');
     final database = AppDatabase(executor: NativeDatabase.memory());
     final attachments = _MemoryAttachmentStore();
-    final store = DriftSnapshotSyncStore(
+    final store = _HookedSnapshotStore(
       database: database,
       attachmentStore: attachments,
       fileStorage: IoSnapshotSyncFileStorage(
@@ -241,7 +281,7 @@ class _Device {
         onReloadRequested: reloadNotices.add,
         clock: effectiveClock,
         quietDelay: quietDelay,
-        retryDelay: const Duration(hours: 1),
+        retryDelay: retryDelay,
         pollInterval: pollInterval,
       ),
       reloadNotices,
@@ -292,10 +332,9 @@ class _Device {
   }
 
   Future<String> missionTitle(String missionId) async =>
-      (await (database.select(database.missions)
-                ..where((table) => table.id.equals(missionId)))
-              .getSingle())
-          .title;
+      (await (database.select(
+        database.missions,
+      )..where((table) => table.id.equals(missionId))).getSingle()).title;
 
   Future<void> renameMission(String missionId, String title) =>
       database.customStatement(
@@ -314,6 +353,88 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026, 12, 21, 8);
   final imageBytes = Uint8List.fromList(utf8.encode('image-bytes'));
+
+  test('关闭自动同步后启动、前后台和本机变动不触发同步，手动仍可同步', () async {
+    final server = _TestServer(now);
+    final device = await _Device.open(
+      server,
+      'manual-device',
+      now,
+      quietDelay: const Duration(milliseconds: 30),
+      pollInterval: const Duration(milliseconds: 20),
+    );
+    addTearDown(device.close);
+    await device.store.writeSyncPreferences(
+      const SyncPreferences(automatic: false),
+    );
+    await device.service.initialize();
+    expect(device.service.preferences.automatic, isFalse);
+    device.service.onAppStarted();
+    device.service.onAppResumed();
+    await device.seedMission('仅手动同步', now: now);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    device.service.onAppBackgrounded();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(server.headCalls, 0);
+    expect(server.snapshots, isEmpty);
+    expect((await device.service.syncNow(manual: true)).uploaded, isTrue);
+    expect(server.snapshots, hasLength(1));
+    await device.store.unbind();
+    expect((await device.store.readSyncPreferences()).automatic, isFalse);
+  });
+
+  test('关闭自动同步取消已安排的网络重试，重新开启后恢复自动同步', () async {
+    final server = _TestServer(now)..failNextUploadNetwork = true;
+    final device = await _Device.open(
+      server,
+      'retry-device',
+      now,
+      retryDelay: const Duration(milliseconds: 120),
+    );
+    addTearDown(device.close);
+    await device.seedMission('等待重试', now: now);
+    await expectLater(
+      device.service.syncNow(manual: true),
+      throwsA(isA<SnapshotSyncException>()),
+    );
+    final callsAfterFailure = server.headCalls;
+    await device.service.updatePreferences(
+      const SyncPreferences(automatic: false),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(server.headCalls, callsAfterFailure);
+    expect(server.snapshots, isEmpty);
+    await device.service.updatePreferences(
+      const SyncPreferences(automatic: true),
+    );
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (server.snapshots.isEmpty && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    expect(server.snapshots, hasLength(1));
+  });
+
+  test('正在同步时不能更改自动同步设置', () async {
+    final server = _TestServer(now);
+    final device = await _Device.open(server, 'busy-device', now);
+    addTearDown(device.close);
+    await device.seedMission('正在上传', now: now);
+    final reachedUpload = Completer<void>();
+    final releaseUpload = Completer<void>();
+    server.beforeUpload = () async {
+      reachedUpload.complete();
+      await releaseUpload.future;
+    };
+    final syncing = device.service.syncNow(manual: true);
+    await reachedUpload.future;
+    await expectLater(
+      device.service.updatePreferences(const SyncPreferences(automatic: false)),
+      throwsA(isA<SnapshotSyncException>()),
+    );
+    expect(device.service.preferences.automatic, isTrue);
+    releaseUpload.complete();
+    await syncing;
+  });
 
   test('空设备首次同步得到与手机一致的数据与图片', () async {
     final server = _TestServer(now);
@@ -545,13 +666,49 @@ void main() {
     final id = await device.seedMission('自动上传任务', now: now);
     await device.service.syncNow();
     expect(server.snapshots, hasLength(1));
-    await device.renameMission(id, '静默修改');
-    final deadline = DateTime.now().add(const Duration(seconds: 3));
-    while (server.snapshots.length < 2 && DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+    final completed = Completer<void>();
+    void onSyncStateChanged() {
+      if (!device.service.busy &&
+          server.snapshots.length >= 2 &&
+          !completed.isCompleted) {
+        completed.complete();
+      }
     }
+
+    device.service.addListener(onSyncStateChanged);
+    addTearDown(() => device.service.removeListener(onSyncStateChanged));
+    await device.renameMission(id, '静默修改');
+    await completed.future.timeout(const Duration(seconds: 15));
     expect(server.snapshots.length, 2);
     expect((await device.store.readBaseline())!.version, 2);
+  });
+
+  test('同步结束检查基线期间的本机修改仍会触发下一次上传', () async {
+    final server = _TestServer(now);
+    final device = await _Device.open(
+      server,
+      'racing-device',
+      now,
+      quietDelay: const Duration(milliseconds: 30),
+      pollInterval: const Duration(milliseconds: 30),
+    );
+    addTearDown(device.close);
+    final id = await device.seedMission('第一次上传', now: now);
+    (device.store as _HookedSnapshotStore).afterHasLocalChanges = () =>
+        device.renameMission(id, '同步期间修改');
+    final completed = Completer<void>();
+    void onSyncStateChanged() {
+      if (!device.service.busy && server.snapshots.length >= 2 && !completed.isCompleted) {
+        completed.complete();
+      }
+    }
+
+    device.service.addListener(onSyncStateChanged);
+    addTearDown(() => device.service.removeListener(onSyncStateChanged));
+    await device.service.syncNow(manual: true);
+    await completed.future.timeout(const Duration(seconds: 15));
+    final mission = server.snapshots.last.snapshot.tables['missions']!.single;
+    expect(mission['title'], '同步期间修改');
   });
 
   test('真实时钟推进下冲突选择仍可应用（同步元数据不计入本机指纹）', () async {

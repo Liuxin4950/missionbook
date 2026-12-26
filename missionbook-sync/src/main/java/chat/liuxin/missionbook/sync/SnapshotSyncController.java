@@ -26,6 +26,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Map;
@@ -126,10 +127,10 @@ public class SnapshotSyncController {
             if (!digest.equals(snapshotSha256)) {
                 throw new ApiException(ApiErrorCode.BAD_REQUEST);
             }
-            Set<String> attachmentHashes = validateSnapshot(
+            Map<String, Long> attachmentSizes = validateSnapshot(
                     bytes, schemaVersion, fingerprint, deviceId);
             SnapshotSyncStore.Upload uploaded = store.upload(account, baseVersion, uploadId,
-                    deviceId, schemaVersion, fingerprint, digest, bytes, attachmentHashes);
+                    deviceId, schemaVersion, fingerprint, digest, bytes, attachmentSizes);
             return ResponseEntity.ok()
                     .cacheControl(CacheControl.noStore())
                     .body(HeadResponse.from(uploaded.head()));
@@ -200,8 +201,8 @@ public class SnapshotSyncController {
         }
     }
 
-    /** 校验快照 JSON 结构并返回清单中引用的附件哈希集合。 */
-    private Set<String> validateSnapshot(
+    /** 校验快照 JSON 结构并返回清单中引用的附件哈希和大小。 */
+    private Map<String, Long> validateSnapshot(
             byte[] compressed, int schemaVersion, String fingerprint, String deviceId) {
         try {
             byte[] uncompressed = SnapshotSyncStore.gunzip(compressed);
@@ -245,7 +246,7 @@ public class SnapshotSyncController {
             JsonNode attachments = root.get("attachments");
             if (attachments == null || !attachments.isArray()) badRequest();
             Set<String> keys = new HashSet<>();
-            Set<String> hashes = new HashSet<>();
+            Map<String, Long> sizes = new HashMap<>();
             for (JsonNode item : attachments) {
                 if (item == null || !item.isObject()) badRequest();
                 JsonNode key = item.get("key");
@@ -253,14 +254,16 @@ public class SnapshotSyncController {
                 JsonNode sha = item.get("sha256");
                 if (key == null || !key.isString() || key.asString().isEmpty()
                         || !keys.add(key.asString())
-                        || bytes == null || !bytes.isIntegralNumber() || bytes.asLong() < 0
+                        || bytes == null || !bytes.isIntegralNumber() || bytes.asLong() <= 0
+                        || bytes.asLong() > SnapshotSyncStore.MAX_FILE_BYTES
                         || sha == null || !sha.isString()
                         || !SHA256.matcher(sha.asString()).matches()) {
                     badRequest();
                 }
-                hashes.add(sha.asString());
+                Long previousSize = sizes.putIfAbsent(sha.asString(), bytes.asLong());
+                if (previousSize != null && previousSize.longValue() != bytes.asLong()) badRequest();
             }
-            return hashes;
+            return sizes;
         } catch (IOException | RuntimeException exception) {
             if (exception instanceof ApiException api) throw api;
             throw new ApiException(ApiErrorCode.BAD_REQUEST);

@@ -5,13 +5,16 @@ import 'package:flutter/material.dart';
 import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
+import '../../application/cloud/sync_preferences.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_chrome.dart';
+import '../widgets/app_settings_widgets.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
 import 'sync_conflict_page.dart';
+import 'sync_model_config_card.dart';
 
 /// 同步中心：手动同步、最近成功时间、待处理冲突、同步前快照还原与解除绑定。
 class SyncCenterPage extends StatefulWidget {
@@ -28,13 +31,32 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
   List<PreSyncSnapshotInfo> _snapshots = const [];
   bool _loadingSnapshots = true;
   bool _working = false;
+  bool _savingPreferences = false;
   String? _message;
   String? _error;
+  String? _modelAccount;
 
   @override
   void initState() {
     super.initState();
+    widget.account?.addListener(_accountChanged);
     unawaited(_initialize());
+  }
+
+  void _accountChanged() {
+    final account = widget.account;
+    final id = account?.syncEnabledForCurrentDevice == true
+        ? account?.currentUser?.id
+        : null;
+    if (id == _modelAccount) return;
+    _modelAccount = id;
+    if (id != null) unawaited(widget.service.modelConfig?.refresh());
+  }
+
+  @override
+  void dispose() {
+    widget.account?.removeListener(_accountChanged);
+    super.dispose();
   }
 
   Future<void> _initialize() async {
@@ -42,6 +64,7 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
     if (widget.account != null && !widget.account!.initialized) {
       await widget.account!.initialize();
     }
+    _accountChanged();
     await _loadSnapshots();
   }
 
@@ -83,6 +106,22 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
       if (mounted) setState(() => _error = '同步未完成，请稍后重试');
     } finally {
       if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _savePreferences(SyncPreferences value) async {
+    if (_savingPreferences || _working || widget.service.busy) return;
+    setState(() {
+      _savingPreferences = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      await widget.service.updatePreferences(value);
+    } catch (_) {
+      if (mounted) setState(() => _error = '同步设置保存失败，请重试');
+    } finally {
+      if (mounted) setState(() => _savingPreferences = false);
     }
   }
 
@@ -149,9 +188,7 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('解除同步绑定？'),
-        content: const Text(
-          '将解除本机与当前同步账号的绑定并清空本地同步基线；本机任务、记录、会话与附件不会删除。',
-        ),
+        content: const Text('将解除本机与当前同步账号的绑定并清空本地同步基线；本机任务、记录、会话与附件不会删除。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -193,12 +230,17 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
   Widget build(BuildContext context) {
     final account = widget.account;
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.service, ?account]),
+      listenable: Listenable.merge([
+        widget.service,
+        ?account,
+        ?widget.service.modelConfig,
+      ]),
       builder: (context, _) {
         final theme = Theme.of(context);
         final colors = context.appColors;
         final text = theme.textTheme;
-        final busy = _working || widget.service.busy;
+        final busy = _working || _savingPreferences || widget.service.busy;
+        final preferences = widget.service.preferences;
         final lastSuccess = widget.service.lastSuccessAt;
         final conflicts = widget.service.conflictCount;
         return Scaffold(
@@ -215,15 +257,66 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                   icon: widget.service.signedIn
                       ? Icons.cloud_sync_outlined
                       : Icons.account_circle_outlined,
-                  title: widget.service.signedIn
-                      ? '本机云端同步'
-                      : '尚未登录云端账号',
+                  title: widget.service.signedIn ? '本机云端同步' : '尚未登录云端账号',
                   subtitle: account != null && account.isSignedIn
                       ? '账号：${account.currentUser?.email ?? ''} · 设备：${account.currentDevice?.deviceName ?? '当前设备'}'
                             '${account.syncEnabledForCurrentDevice ? '' : '\n请先在「云端账号与设备」开启本机同步授权'}'
                       : '请先在「云端账号与设备」登录并开启本机同步授权，登录不会自动上传本机数据。',
                 ),
                 const SizedBox(height: AppMetrics.spaceLg),
+                AppSettingsSection(
+                  title: '同步设置',
+                  padding: EdgeInsets.zero,
+                  child: AppSettingsCardColumn(
+                    children: [
+                      AppSettingsRow(
+                        icon: Icons.sync_rounded,
+                        title: '自动同步',
+                        help: '启动或回前台时检查云端，本机更改静默约 90 秒后自动同步；关闭后仍可手动同步。',
+                        enabled: !busy && widget.service.initialized,
+                        onTap: busy || !widget.service.initialized
+                            ? null
+                            : () => _savePreferences(
+                                preferences.copyWith(
+                                  automatic: !preferences.automatic,
+                                ),
+                              ),
+                        trailing: Switch(
+                          key: const Key('sync-center-automatic-switch'),
+                          value: preferences.automatic,
+                          onChanged: busy || !widget.service.initialized
+                              ? null
+                              : (value) => _savePreferences(
+                                  preferences.copyWith(automatic: value),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppMetrics.spaceLg),
+                if (widget.service.modelConfig case final model?) ...[
+                  SyncModelConfigCard(
+                    enabled: model.loadedFor(_modelAccount) && model.enabled,
+                    busy: model.busy,
+                    available:
+                        !busy &&
+                        model.loadedFor(_modelAccount) &&
+                        account?.syncEnabledForCurrentDevice == true,
+                    conflict: model.loadedFor(_modelAccount) && model.conflict,
+                    error: model.error,
+                    onSetEnabled: model.setEnabled,
+                    onSync: model.sync,
+                    onResolve: model.resolve,
+                  ),
+                  if (!model.loadedFor(_modelAccount) &&
+                      account?.syncEnabledForCurrentDevice == true)
+                    TextButton(
+                      onPressed: model.busy ? null : model.refresh,
+                      child: const Text('重新读取模型同步状态'),
+                    ),
+                  const SizedBox(height: AppMetrics.spaceLg),
+                ],
                 _StatusCard(
                   icon: Icons.history_rounded,
                   title: '最近成功同步',
@@ -236,9 +329,7 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                   icon: conflicts > 0
                       ? Icons.warning_amber_rounded
                       : Icons.check_circle_outline_rounded,
-                  title: conflicts > 0
-                      ? '有 $conflicts 项需要你选择'
-                      : '没有待处理冲突',
+                  title: conflicts > 0 ? '有 $conflicts 项需要你选择' : '没有待处理冲突',
                   subtitle: conflicts > 0
                       ? '冲突未处理期间不会自动应用远端内容，也不会自动上传；再次打开会按最新本机状态重新合并。'
                       : '两端修改不同任务或字段会自动合并，无需操作。',
@@ -257,7 +348,9 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                     child: Text(
                       _error ?? _message!,
                       style: text.bodyMedium?.copyWith(
-                        color: _error != null ? colors.error : colors.textPrimary,
+                        color: _error != null
+                            ? colors.error
+                            : colors.textPrimary,
                       ),
                     ),
                   ),
@@ -303,7 +396,11 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                     ),
                     child: Column(
                       children: [
-                        for (var index = 0; index < _snapshots.length; index++) ...[
+                        for (
+                          var index = 0;
+                          index < _snapshots.length;
+                          index++
+                        ) ...[
                           if (index > 0) const Divider(height: 1),
                           Padding(
                             padding: const EdgeInsets.symmetric(
@@ -318,7 +415,9 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                                 const SizedBox(width: AppMetrics.spaceMd),
                                 Expanded(
                                   child: Text(
-                                    _formatTime(_snapshots[index].savedAt.toLocal()),
+                                    _formatTime(
+                                      _snapshots[index].savedAt.toLocal(),
+                                    ),
                                     style: text.bodyMedium,
                                   ),
                                 ),
@@ -328,7 +427,8 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                                   ),
                                   onPressed: busy
                                       ? null
-                                      : () => _restoreSnapshot(_snapshots[index]),
+                                      : () =>
+                                            _restoreSnapshot(_snapshots[index]),
                                   child: const Text('还原'),
                                 ),
                               ],

@@ -3,7 +3,7 @@ description: "AI-assisted planning, execution, evidence, evaluation, and replann
 publish_to: 'none'
 
 # 应用与 Windows 安装包共用版本，发布时一并递增 build。
-version: 4.2.2+2047
+version: 4.2.2+2048
 
 environment:
   sdk: ^3.11.0
