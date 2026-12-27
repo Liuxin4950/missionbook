@@ -22,6 +22,7 @@ import '../../../application/assistant/assistant_media.dart';
 import '../../../application/platform/desktop_input.dart';
 import '../../attachments/photo_capture_panel.dart';
 import '../../widgets/app_sheets.dart';
+import '../../widgets/app_menu.dart';
 import '../../widgets/desktop_drop_overlay.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/assistant/assistant_chat_read_aloud.dart';
@@ -128,10 +129,6 @@ class _AssistantPageState extends State<AssistantPage> {
   bool _picking = false;
   AssistantVoiceController? _voice;
   AssistantChatReadAloud? _readAloud;
-  void _readAloudChanged() {
-    if (mounted) setState(() {});
-  }
-
   bool _recordingVoice = false;
   String _voicePrefix = '';
   String _voiceSuffix = '';
@@ -282,12 +279,7 @@ class _AssistantPageState extends State<AssistantPage> {
       _conversationVisibilityCallback?.call(true);
     }
     final voice = scope?.voice;
-    final readAloud = scope?.readAloud;
-    if (_readAloud != readAloud) {
-      _readAloud?.removeListener(_readAloudChanged);
-      _readAloud = readAloud;
-      _readAloud?.addListener(_readAloudChanged);
-    }
+    _readAloud = scope?.readAloud;
     if (_voice != voice) {
       _voice?.removeListener(_voiceChanged);
       _voice = voice;
@@ -379,7 +371,6 @@ class _AssistantPageState extends State<AssistantPage> {
       _saveActiveVoiceDraft(_voiceDraftBefore!.text);
     }
     _voice?.removeListener(_voiceChanged);
-    _readAloud?.removeListener(_readAloudChanged);
     if (_recordingVoice) {
       unawaited(_voice?.cancel());
     }
@@ -436,7 +427,7 @@ class _AssistantPageState extends State<AssistantPage> {
                         child: Column(
                           children: [
                             if (!webActive)
-                              if (widget.showBack)
+                              if (widget.showBack || !wide)
                                 _buildTopBar(
                                   wide: wide,
                                   compactActions: box.maxWidth < 520,
@@ -467,18 +458,10 @@ class _AssistantPageState extends State<AssistantPage> {
                                               : _pageSubtitle(controller),
                                           action: Row(
                                             mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              if (!wide)
-                                                _buildSidebarDrawerButton(),
-                                              if (!wide || _sidebarCollapsed)
-                                                _buildCompactModeMenu(),
-                                              ..._activeHeaderActions(
-                                                showNew:
-                                                    !wide || _sidebarCollapsed,
-                                                compact:
-                                                    headerBox.maxWidth < 520,
-                                              ),
-                                            ],
+                                            children: _activeHeaderActions(
+                                              showNew: _sidebarCollapsed,
+                                              compact: headerBox.maxWidth < 520,
+                                            ),
                                           ),
                                         ),
                                   ),
@@ -542,20 +525,27 @@ class _AssistantPageState extends State<AssistantPage> {
   }
 
   Widget _buildTopBar({required bool wide, required bool compactActions}) {
+    final title = _librarySpaceSelected
+        ? '资料空间'
+        : _developmentModeSelected
+        ? (_development.currentSessionTitle ?? '开发')
+        : widget.controller.currentSessionId == null
+        ? widget.controller.persona.name
+        : widget.controller.sessionTitle;
     return AppTopBar(
-      title: _librarySpaceSelected
-          ? '资料空间'
-          : _developmentModeSelected
-          ? (_development.currentSessionTitle ?? '开发')
-          : widget.controller.currentSessionId == null
-          ? widget.controller.persona.name
-          : widget.controller.sessionTitle,
-      showBackButton: !wide,
+      title: title,
+      titleWidget: wide
+          ? null
+          : Row(
+              children: [
+                _buildSidebarDrawerButton(),
+                Expanded(child: _buildCompactModeMenu(title: title)),
+              ],
+            ),
+      showBackButton: widget.showBack && !wide,
       onBack: _handleBack,
       maxContentWidth: _pageMaxWidth(context),
       actions: [
-        if (!wide) _buildSidebarDrawerButton(),
-        if (!wide || _sidebarCollapsed) _buildCompactModeMenu(),
         ..._activeHeaderActions(
           showNew: !wide || _sidebarCollapsed,
           compact: compactActions,
@@ -827,7 +817,7 @@ class _AssistantPageState extends State<AssistantPage> {
     required bool compact,
   }) => _developmentModeSelected
       ? _developmentHeaderActions(showNew, compact)
-      : _headerActions(showNew);
+      : _headerActions(showNew, compact);
 
   Widget _buildSidebar(AssistantController controller) {
     final appColors = context.appColors;
@@ -888,7 +878,7 @@ class _AssistantPageState extends State<AssistantPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
-          height: 40,
+          height: AppMetrics.touchTargetMin,
           child: Row(
             children: [
               if (!inDrawer && widget.showBack)
@@ -902,6 +892,8 @@ class _AssistantPageState extends State<AssistantPage> {
                   ),
                 ),
               const Spacer(),
+              if (inDrawer && !_developmentModeSelected && _readAloud != null)
+                _assistantSettingsButton(inDrawer: true),
               IconButton(
                 key: Key(
                   inDrawer
@@ -984,17 +976,20 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
+  static const _modeLabels = {false: '规划', true: '开发'};
+  static const _modeIcons = {
+    false: Icons.event_note_rounded,
+    true: Icons.code_rounded,
+  };
+
   Widget _buildModePill() {
     return SizedBox(
       height: AppMetrics.touchTargetMin,
       child: AppSegmentedControl<bool>(
         key: const Key('assistant-mode-switch'),
         pill: true,
-        options: const {false: '规划', true: '开发'},
-        icons: const {
-          false: Icons.event_note_rounded,
-          true: Icons.code_rounded,
-        },
+        options: _modeLabels,
+        icons: _modeIcons,
         selected: _developmentModeSelected,
         onSelected: _selectMode,
       ),
@@ -1005,44 +1000,105 @@ class _AssistantPageState extends State<AssistantPage> {
     Key? key,
     ButtonStyle? style,
     double? iconSize,
-  }) => PopupMenuButton<bool>(
-    key: key ?? const Key('assistant-mode-switch-compact'),
-    tooltip: _developmentModeSelected ? '当前模式：开发' : '当前模式：规划',
-    onSelected: _selectMode,
-    itemBuilder: (context) => [
-      PopupMenuItem<bool>(
-        value: false,
-        child: Row(
-          children: [
-            const Icon(Icons.route_outlined),
-            const SizedBox(width: AppMetrics.spaceSm),
-            const Expanded(child: Text('规划')),
-            if (!_developmentModeSelected) const Icon(Icons.check_rounded),
-          ],
-        ),
-      ),
-      PopupMenuItem<bool>(
-        value: true,
-        child: Row(
-          children: [
-            const Icon(Icons.code_rounded),
-            const SizedBox(width: AppMetrics.spaceSm),
-            const Expanded(child: Text('开发')),
-            if (_developmentModeSelected) const Icon(Icons.check_rounded),
-          ],
-        ),
-      ),
-    ],
-    style:
-        style ??
-        IconButton.styleFrom(
-          minimumSize: const Size.square(AppMetrics.touchTargetMin),
-        ),
-    icon: Icon(
-      _developmentModeSelected ? Icons.code_rounded : Icons.route_outlined,
-      size: iconSize,
-    ),
-  );
+    String? title,
+  }) {
+    final selected = _developmentModeSelected;
+    final label = _modeLabels[selected]!;
+    final theme = Theme.of(context);
+    return PopupMenuButton<bool>(
+      key: key ?? const Key('assistant-mode-switch-compact'),
+      tooltip: '当前模式：$label',
+      popUpAnimationStyle: AppMotion.overlayStyle(context),
+      onSelected: _selectMode,
+      itemBuilder: (context) => [
+        for (final entry in _modeLabels.entries)
+          PopupMenuItem<bool>(
+            value: entry.key,
+            padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceXs),
+            child: Semantics(
+              selected: selected == entry.key,
+              inMutuallyExclusiveGroup: true,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: selected == entry.key
+                      ? context.appColors.primarySoft
+                      : null,
+                  borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: AppMetrics.touchTargetMin,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppMetrics.rowHorizontalInset,
+                    ),
+                    child: AppMenuLabel(
+                      label: entry.value,
+                      icon: _modeIcons[entry.key],
+                      selected: selected == entry.key,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+      style:
+          style ??
+          IconButton.styleFrom(
+            minimumSize: const Size.square(AppMetrics.touchTargetMin),
+          ),
+      icon: title == null ? Icon(_modeIcons[selected], size: iconSize) : null,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      child: title == null
+          ? null
+          : SizedBox(
+              height: AppMetrics.topBarHeight,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppMetrics.spaceXs,
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.titleMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              label,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: context.appColors.primary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Icon(
+                            Icons.expand_more_rounded,
+                            size: AppMetrics.iconSm,
+                            color: context.appColors.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
 
   Widget _buildLibrarySpaceNavItem({required bool closeDrawer}) {
     final appColors = context.appColors;
@@ -1465,7 +1521,7 @@ class _AssistantPageState extends State<AssistantPage> {
     firstSlice: first,
     lastSlice: last,
     onShowActions: last && !widget.controller.isBusy
-        ? () => _showMessageActions(message)
+        ? (anchor) => _showMessageActions(anchor, message)
         : null,
     onDownloadText: last
         ? (value) => unawaited(_downloadTextAsFile(value, extension: 'txt'))
@@ -1484,7 +1540,10 @@ class _AssistantPageState extends State<AssistantPage> {
       .firstOrNull
       ?.id;
 
-  Future<void> _showMessageActions(AgentMessage message) async {
+  Future<void> _showMessageActions(
+    BuildContext anchor,
+    AgentMessage message,
+  ) async {
     final controller = widget.controller;
     if (controller.isBusy) {
       return;
@@ -1492,59 +1551,47 @@ class _AssistantPageState extends State<AssistantPage> {
     final isUser = message is UserMessage;
     final isLatestAssistant =
         message is AssistantMessage && message.id == _latestAssistantId;
-    final choice = await showAdaptiveSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                key: const Key('assistant-copy-message'),
-                leading: const Icon(Icons.copy_rounded),
-                title: const Text('复制内容'),
-                onTap: () => Navigator.of(context).pop('copy'),
-              ),
-              ListTile(
-                key: const Key('assistant-download-txt'),
-                leading: const Icon(Icons.download_outlined),
-                title: const Text('下载为文本 (.txt)'),
-                onTap: () => Navigator.of(context).pop('download_txt'),
-              ),
-              ListTile(
-                key: const Key('assistant-download-md'),
-                leading: const Icon(Icons.article_outlined),
-                title: const Text('下载为 Markdown (.md)'),
-                onTap: () => Navigator.of(context).pop('download_md'),
-              ),
-              if (isUser)
-                ListTile(
-                  key: const Key('assistant-edit-resend'),
-                  leading: const Icon(Icons.edit_outlined),
-                  title: const Text('编辑后重发'),
-                  onTap: () => Navigator.of(context).pop('edit'),
-                ),
-              if (isLatestAssistant)
-                ListTile(
-                  key: const Key('assistant-regenerate'),
-                  leading: const Icon(Icons.refresh),
-                  title: const Text('重新回答'),
-                  onTap: () => Navigator.of(context).pop('regenerate'),
-                ),
-              ListTile(
-                key: const Key('assistant-branch-message'),
-                leading: const Icon(Icons.call_split),
-                title: const Text('从这里分支'),
-                subtitle: const Text('保留原会话'),
-                onTap: () => Navigator.of(context).pop('branch'),
-              ),
-            ],
-          ),
-        ),
+    final choice = await showAppActions<String>(anchor, [
+      const AppMenuAction(
+        'copy',
+        '复制内容',
+        Icons.copy_rounded,
+        key: Key('assistant-copy-message'),
       ),
-    );
+      const AppMenuAction(
+        'download_txt',
+        '下载为文本 (.txt)',
+        Icons.download_outlined,
+        key: Key('assistant-download-txt'),
+      ),
+      const AppMenuAction(
+        'download_md',
+        '下载为 Markdown (.md)',
+        Icons.article_outlined,
+        key: Key('assistant-download-md'),
+      ),
+      if (isUser)
+        const AppMenuAction(
+          'edit',
+          '编辑后重发',
+          Icons.edit_outlined,
+          key: Key('assistant-edit-resend'),
+        ),
+      if (isLatestAssistant)
+        const AppMenuAction(
+          'regenerate',
+          '重新回答',
+          Icons.refresh,
+          key: Key('assistant-regenerate'),
+        ),
+      const AppMenuAction(
+        'branch',
+        '从这里分支',
+        Icons.call_split,
+        key: Key('assistant-branch-message'),
+        subtitle: '保留原会话',
+      ),
+    ]);
     if (!mounted || choice == null) {
       return;
     }
@@ -1769,7 +1816,18 @@ class _AssistantPageState extends State<AssistantPage> {
     }
   }
 
-  List<Widget> _headerActions(bool showNew) {
+  Widget _assistantSettingsButton({bool inDrawer = false}) => IconButton(
+    key: Key(inDrawer ? 'assistant-drawer-settings' : 'assistant-settings'),
+    tooltip: '助手设置',
+    onPressed: () {
+      if (inDrawer) _closeSidebarDrawer();
+      _openSettings();
+    },
+    icon: const Icon(Icons.settings_outlined),
+  );
+
+  List<Widget> _headerActions(bool showNew, bool compact) {
+    final reader = _librarySpaceSelected ? null : _readAloud;
     return [
       if (showNew)
         IconButton(
@@ -1778,12 +1836,20 @@ class _AssistantPageState extends State<AssistantPage> {
           onPressed: widget.controller.isBusy ? null : _newSession,
           icon: const Icon(Icons.add_comment_outlined),
         ),
-      IconButton(
-        key: const Key('assistant-settings'),
-        tooltip: '助手设置',
-        onPressed: _openSettings,
-        icon: const Icon(Icons.tune_outlined),
-      ),
+      if (reader == null || !compact) _assistantSettingsButton(),
+      if (reader != null)
+        ListenableBuilder(
+          listenable: reader,
+          builder: (context, _) => IconButton(
+            key: const Key('assistant-read-aloud'),
+            tooltip: reader.enabled ? '关闭语音朗读' : '开启语音朗读',
+            isSelected: reader.enabled,
+            color: reader.enabled ? context.appColors.primary : null,
+            onPressed: () => unawaited(reader.setEnabled(!reader.enabled)),
+            selectedIcon: const Icon(Icons.volume_up_rounded),
+            icon: const Icon(Icons.volume_off_rounded),
+          ),
+        ),
     ];
   }
 
@@ -1822,7 +1888,7 @@ class _AssistantPageState extends State<AssistantPage> {
               isUser: true,
               onShowActions: controller.isBusy
                   ? null
-                  : () => _showMessageActions(prompt),
+                  : (anchor) => _showMessageActions(anchor, prompt),
               onOpenLibraryFile: controller.library != null
                   ? _openLibraryFile
                   : null,

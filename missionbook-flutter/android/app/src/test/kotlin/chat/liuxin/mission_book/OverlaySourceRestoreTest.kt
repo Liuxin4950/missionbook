@@ -155,6 +155,32 @@ class OverlaySourceRestoreTest {
     }
 
     @Test
+    fun `middle pair has the same visible gap as its neighbours`() {
+        for (scale in listOf(1f, 2.625f, 3f)) {
+            val dp = { n: Int -> (n * scale + .5f).toInt() }
+            val frame = boxOf(dp(360), dp(720))
+            for (left in listOf(0, 304)) for (top in listOf(0, 300, 664)) {
+                val ball = OverlayPanelPlacement.Box(dp(left), dp(top), dp(left+56), dp(top+56))
+                for (count in 4..6) {
+                    val menu = requireNotNull(AssistantOverlayQuickMenu.place(frame, ball, count, dp))
+                    val gaps = menu.buttons.zipWithNext().map { (a,b) ->
+                        assertTrue(a.bottom < b.top)
+                        kotlin.math.hypot((a.left-b.left).toDouble(),(a.top-b.top).toDouble()) - a.width
+                    }
+                    assertTrue("unexpected gaps: $gaps", gaps.all { kotlin.math.abs(it - dp(16)) <= 1 })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `short landscape uses compact pitch without overlapping targets`() {
+        val menu = requireNotNull(AssistantOverlayQuickMenu.place(boxOf(720, 280), ballOf(0, 130), 5) { it })
+        assertTrue(menu.buttons.zipWithNext().all { (a,b) -> a.bottom + 4 <= b.top })
+        assertTrue(menu.window.top >= 0 && menu.window.bottom <= 280)
+    }
+
+    @Test
     fun `menu placement refuses frames that cannot hold the arc`() {
         // 可用宽度连一个动作球加半径都放不下时，必须拒绝而不是画出残缺菜单。
         val narrow = boxOf(120, 400)

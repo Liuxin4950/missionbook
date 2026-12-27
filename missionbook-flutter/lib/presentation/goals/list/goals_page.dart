@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../widgets/app_menu.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/adaptive_columns.dart';
@@ -225,32 +226,23 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                             const PopupMenuItem(
                               key: Key('goal-import-menu'),
                               value: 'import',
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.upload_file_outlined,
-                                    size: AppMetrics.iconMd,
-                                  ),
-                                  SizedBox(width: AppMetrics.spaceMd),
-                                  Text('导入目标大纲'),
-                                ],
+                              child: AppMenuLabel(
+                                label: '导入目标大纲',
+                                icon: Icons.upload_file_outlined,
                               ),
                             ),
                           const PopupMenuItem(
                             value: 'archived',
-                            child: Text('已归档的目标'),
+                            child: AppMenuLabel(
+                              label: '已归档的目标',
+                              icon: Icons.archive_outlined,
+                            ),
                           ),
                           const PopupMenuItem(
                             value: 'dropped',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.archive_outlined,
-                                  size: AppMetrics.iconMd,
-                                ),
-                                SizedBox(width: AppMetrics.spaceMd),
-                                Text('已放弃的目标'),
-                              ],
+                            child: AppMenuLabel(
+                              label: '已放弃的目标',
+                              icon: Icons.cancel_outlined,
                             ),
                           ),
                         ],

@@ -105,6 +105,8 @@
 
 聊天与悬浮助手共用 `AssistantController.sendDraft`；悬浮通话转写经 `sendVoiceMessage` 独立提交，保留当前草稿与附件并沿用规划会话的排队、引导与工具权限规则。会话生命周期、提交持久化与失败恢复细节见[执行工具与会话提交](执行工具与会话提交.md)；上下文预算与模型目录见[上下文与工具预算](上下文与工具预算.md)。
 
+窄窗标题下方显示当前模式，点击标题区切换。Android 朗读开关在右上角，窄屏设置入口在会话侧栏，麦克风仍用于输入。开发会话按视口构建历史行，复用未变化的分组前缀。流式 Markdown 只复用空行确认的独立普通段落，复杂语法沿用完整解析，改写时重算。
+
 ## 统一人格、工具权限与待处理请求
 
 - **统一人格与技能**：主会话、悬浮入口、自动总结（`AnalysisService`）、执行监督（`AssistantSupervision`）、主动规划（`ProactivePlanner`/`ProactiveOrchestrator`）和开发模式委托共用 `assistantRoleContext(persona)`。预设角色正文自包含并融入「角色定位」`customRole`（上限 3500 字），移除独立 `customMode`/`roleMarkdown` 双轨开关，旧版 JSON 读取时自动迁入。`SKILLS.md` 独立非空生效（经 `AgentSkill.isAvailable` 动态可见）；`persona` 工具直接读写 `rolePrompt`/`replyStylePrompt`/`skillsMarkdown` 并兼容旧参数名；变更保留最多 30 条带来源（`user`/`assistant`/`rollback`）的历史版本，支持行级差异预览与回滚，修改或回滚后清理过期工具投影。

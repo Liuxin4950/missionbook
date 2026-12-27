@@ -246,12 +246,30 @@ abstract final class AppTheme {
           ),
         ),
       ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(palette.card),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shadowColor: WidgetStatePropertyAll(palette.shadow),
+          elevation: const WidgetStatePropertyAll(2),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+              side: BorderSide(color: palette.hairline),
+            ),
+          ),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.all(AppMetrics.spaceSm),
+          ),
+        ),
+      ),
       popupMenuTheme: PopupMenuThemeData(
         color: palette.card,
         surfaceTintColor: Colors.transparent,
         elevation: 2,
         shadowColor: palette.shadow,
-        menuPadding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
+        menuPadding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceXs),
+        position: PopupMenuPosition.under,
         textStyle: textTheme.bodyMedium,
         // Material 3 实际读取 labelTextStyle；仅设置 textStyle 会回退到较粗的 labelLarge。
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
@@ -263,6 +281,7 @@ abstract final class AppTheme {
         }),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+          side: BorderSide(color: palette.hairline),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(

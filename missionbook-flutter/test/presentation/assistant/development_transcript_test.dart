@@ -42,6 +42,30 @@ NoticeChatItem notice(int seq, String kind, String text) =>
     NoticeChatItem(seq: seq, kind: kind, text: text);
 
 void main() {
+  test('流式更新复用完整轮，修改历史会重新解析，末轮仍可改判为过程', () {
+    final cache = DevelopmentRowCache();
+    final past = [user(1, '问题'), assistant(id: 'a', text: '回答')];
+    final prompt = user(2, '继续');
+    final partial = assistant(id: 'draft', text: '先看一下');
+    final a = cache.resolve([...past, prompt, partial]);
+    final b = cache.resolve([
+      ...past,
+      prompt,
+      partial,
+      assistant(id: 'final', text: '完成', isFinalAnswer: true),
+    ]);
+    expect(b[1], same(a[1]));
+    expect(b[3], isA<DevelopmentProcessRow>());
+    expect(b[4], isA<DevelopmentFinalAnswerRow>());
+    final edited = cache.resolve([
+      past.first,
+      assistant(id: 'a', text: '更正'),
+      prompt,
+    ]);
+    expect((edited[1] as DevelopmentFinalAnswerRow).item.text, '更正');
+    expect(cache.resolve([]), isEmpty);
+  });
+
   group('开发消息分组', () {
     test('思考和工具进入过程，标记的最终回复裸排', () {
       final rows = groupDevelopmentChatItems([

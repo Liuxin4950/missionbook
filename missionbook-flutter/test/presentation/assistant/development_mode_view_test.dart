@@ -135,7 +135,9 @@ void main() {
     // 取消不写入：打开弹层后点外部关闭，档位保持不变。
     await tester.tap(control);
     await tester.pumpAndSettle();
-    await tester.tapAt(const Offset(8, 380));
+    final sheet = tester.getRect(find.byType(BottomSheet));
+    expect(sheet.top, greaterThan(0));
+    await tester.tapAt(Offset(sheet.center.dx, sheet.top / 2));
     await tester.pumpAndSettle();
     expect(find.byType(Slider), findsNothing);
     expect(controller.selectedReasoningEffort, 'low');

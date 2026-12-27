@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
+import 'app_menu.dart';
 
 /// 自适应弹层：手机从底部升起（现行稿），平板/桌面居中为对话框。
 /// 两种形态共用同一份内容构建器；离开确认等关闭逻辑仍由调用方掌控，
@@ -11,13 +12,18 @@ Future<T?> showAdaptiveSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool isScrollControlled = true,
+  bool adaptToPlatform = false,
   bool showDragHandle = false,
   bool isDismissible = true,
   bool enableDrag = true,
   BoxConstraints? constraints,
   Color? backgroundColor,
 }) {
-  if (AppLayout.windowClassOf(context) == WindowClass.compact) {
+  // 操作与设置面板按平台，编辑表单继续按可用宽度选择并保留退出保护。
+  final bottom = adaptToPlatform
+      ? !usesDesktopMenus
+      : AppLayout.windowClassOf(context) == WindowClass.compact;
+  if (bottom) {
     return showModalBottomSheet<T>(
       context: context,
       sheetAnimationStyle: AppMotion.overlayStyle(context),
@@ -59,6 +65,7 @@ Future<void> showAppInfoSheet(
   String title,
   String message,
 ) => showAdaptiveSheet<void>(
+  adaptToPlatform: true,
   context: context,
   builder: (context) => SafeArea(
     top: false,

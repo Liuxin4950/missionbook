@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** 圆形动作层的动作身份；主层与“更多”层的顺序由各自常量唯一给出，几何与渲染共用。 */
 internal enum class QuickMenuAction(val label: String) {
@@ -284,23 +285,35 @@ internal class AssistantOverlayQuickMenu(
             val pad = dp(5)
             val radius = minOf(dp(101).toFloat(), (available - size / 2f - pad) / .95f)
             if (radius <= size) return null
-            // 四按钮时恰好是 -60/-20/20/60；有额外待处理入口时在其间均分，首尾角度不变。
-            val angles = (0 until count.coerceAtLeast(2)).map { index ->
-                Math.toRadians(-60.0 + 120.0 * index / (count.coerceAtLeast(2) - 1))
-            }
-            // 角度只决定横向弧度。五项时等角投影的首尾间隔仅 37dp，会让 50dp 按钮重叠。
-            val pitch = size + dp(AssistantNativeTheme.spaceXs)
-            val offsetsY = angles.indices.map { ((it - angles.lastIndex / 2f) * pitch).roundToInt() }
-            val upper = frame.top + pad + size / 2 - offsetsY.first()
-            val lower = frame.bottom - pad - (size - size / 2) - offsetsY.last()
-            if (upper > lower) return null
-            val centerY = anchorY.roundToInt().coerceIn(upper, lower)
+            if (count < 2) return null
             val direction = if (opensLeft) -1 else 1
-            val limit = ((if (opensLeft) anchorX - edge else edge - anchorX) + size / 2f + pad).roundToInt()
-            val buttons = angles.mapIndexed { index, angle ->
-                val dx = (cos(angle) * radius).roundToInt().coerceAtLeast(limit)
+            val limit = (kotlin.math.abs(anchorX - edge) + size / 2f + pad).roundToInt()
+            val offsetsX = List(count) { index ->
+                val angle = Math.toRadians(-60.0 + 120.0 * index / (count - 1))
+                (cos(angle) * radius).roundToInt().coerceAtLeast(limit)
+            }
+            // 相邻圆心保持等距。外侧球已有横向位移，中间一对需要更多纵向空间。
+            // 矮屏逐级收紧；即使退到最小间隔，也不能让方形点击区相交。
+            val minPitch = size + dp(AssistantNativeTheme.spaceXs)
+            val span = frame.height - 2 * pad - size
+            if (span < (count - 1) * minPitch) return null
+            val offsetsY = IntArray(count)
+            for (gap in AssistantNativeTheme.spaceLg downTo AssistantNativeTheme.spaceXs) {
+                val distance = (size + dp(gap)).toDouble()
+                for (index in 1 until count) {
+                    val dx = (offsetsX[index] - offsetsX[index - 1]).toDouble()
+                    val dy = sqrt((distance * distance - dx * dx).coerceAtLeast(0.0))
+                    offsetsY[index] = offsetsY[index - 1] + maxOf(minPitch, dy.roundToInt())
+                }
+                if (offsetsY.last() <= span) break
+            }
+            val upper = frame.top + pad
+            val lower = frame.bottom - pad - size - offsetsY.last()
+            if (upper > lower) return null
+            val start = (anchorY - (offsetsY.last() + size) / 2f).roundToInt().coerceIn(upper, lower)
+            val buttons = offsetsX.mapIndexed { index, dx ->
                 val left = (anchorX + direction * dx).roundToInt() - size / 2
-                val top = centerY + offsetsY[index] - size / 2
+                val top = start + offsetsY[index]
                 OverlayPanelPlacement.Box(left, top, left + size, top + size)
             }
             if (buttons.any { !frame.containsBox(it) } || buttons.indices.any { i ->

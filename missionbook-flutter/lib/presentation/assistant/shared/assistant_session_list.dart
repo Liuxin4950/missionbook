@@ -5,6 +5,7 @@ import '../../../application/assistant/assistant_ports.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_menu.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_inputs.dart';
 
@@ -286,6 +287,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
             if (hasMenu)
               PopupMenuButton<String>(
                 key: ValueKey('${widget.itemKeyPrefix}-menu-${entry.id}'),
+                popUpAnimationStyle: AppMotion.overlayStyle(context),
                 tooltip: '会话操作',
                 padding: EdgeInsets.zero,
                 iconSize: AppMetrics.iconSm,
@@ -309,11 +311,30 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                 },
                 itemBuilder: (_) => [
                   if (entry.onMove != null)
-                    const PopupMenuItem(value: 'move', child: Text('移动到文件夹')),
+                    const PopupMenuItem(
+                      value: 'move',
+                      child: AppMenuLabel(
+                        label: '移动到文件夹',
+                        icon: Icons.drive_file_move_outline,
+                      ),
+                    ),
                   if (entry.onRename != null)
-                    const PopupMenuItem(value: 'rename', child: Text('重命名')),
+                    const PopupMenuItem(
+                      value: 'rename',
+                      child: AppMenuLabel(
+                        label: '重命名',
+                        icon: Icons.edit_outlined,
+                      ),
+                    ),
                   if (entry.onDelete != null)
-                    const PopupMenuItem(value: 'delete', child: Text('删除')),
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: AppMenuLabel(
+                        label: '删除',
+                        icon: Icons.delete_outline_rounded,
+                        destructive: true,
+                      ),
+                    ),
                 ],
               ),
           ],

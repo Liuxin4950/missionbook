@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -44,7 +45,8 @@ class AssistantMarkdown extends StatefulWidget {
 final _assistantMarkdownAstCache = AssistantMarkdownAstCache();
 
 class _AssistantMarkdownState extends State<AssistantMarkdown> {
-  List<md.Node>? _nodes;
+  StreamingMarkdownParser? _stream;
+  List<_AssistantMarkdownBlock> _blocks = const [];
   MarkdownStyleSheet? _styleSheet;
   String? _renderedText;
   bool? _renderedCompact;
@@ -61,7 +63,8 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text ||
         oldWidget.compact != widget.compact ||
-        oldWidget.slice != widget.slice) {
+        oldWidget.slice != widget.slice ||
+        oldWidget.streaming != widget.streaming) {
       if (oldWidget.compact != widget.compact) {
         _styleSheet = null;
       }
@@ -76,33 +79,42 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
 
   @override
   Widget build(BuildContext context) {
-    if (_nodes == null ||
-        _renderedText != widget.text ||
-        _renderedCompact != widget.compact) {
+    if (_renderedText != widget.text || _renderedCompact != widget.compact) {
+      if (!widget.streaming || widget.slice != null) _stream = null;
       final parsed =
           widget.slice?.nodes ??
-          _assistantMarkdownAstCache.parse(
-            widget.text,
-            retain: !widget.streaming,
-          );
-      final previous = _nodes;
-      _nodes = [
-        for (var index = 0; index < parsed.length; index++)
-          if (previous != null &&
-              index < previous.length &&
-              _nodeIdentity(previous[index]) == _nodeIdentity(parsed[index]))
-            previous[index]
-          else
-            parsed[index],
-      ];
+          (widget.streaming
+              ? (_stream ??= StreamingMarkdownParser(
+                  _assistantMarkdownAstCache,
+                )).parse(widget.text)
+              : _assistantMarkdownAstCache.parse(widget.text));
       _styleSheet ??= _createStyleSheet(context);
+      final style = _styleSheet!;
+      _blocks = [
+        for (var i = 0; i < parsed.length; i++)
+          if (i < _blocks.length &&
+              identical(_blocks[i].styleSheet, style) &&
+              _sameNode(_blocks[i].node, parsed[i]))
+            _blocks[i]
+          else
+            _AssistantMarkdownBlock(
+              key: ValueKey('markdown-block-$i'),
+              node: parsed[i],
+              styleSheet: style,
+              openLink: _openLink,
+            ),
+      ];
       _renderedText = widget.text;
       _renderedCompact = widget.compact;
     }
 
-    final nodes = _nodes!;
-    final styleSheet = _styleSheet!;
-    final markdown = _buildBody(nodes, styleSheet);
+    final markdown = _blocks.length == 1
+        ? _blocks.single
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: _blocks,
+          );
     return RepaintBoundary(child: markdown);
   }
 
@@ -134,31 +146,26 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
     );
   }
 
-  String _nodeIdentity(md.Node node) => node is md.Element
-      ? '${node.tag}:${node.attributes}:${[for (final child in node.children ?? <md.Node>[]) _nodeIdentity(child)]}'
-      : node.textContent;
-
-  Widget _buildBody(List<md.Node> nodes, MarkdownStyleSheet styleSheet) {
-    if (nodes.length == 1) {
-      return _block(nodes.single, styleSheet, 0);
+  bool _sameNode(md.Node a, md.Node b) {
+    if (identical(a, b)) return true;
+    if (a is! md.Element || b is! md.Element) {
+      return a.runtimeType == b.runtimeType && a.textContent == b.textContent;
     }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var index = 0; index < nodes.length; index++)
-          _block(nodes[index], styleSheet, index),
-      ],
-    );
+    if (a.tag != b.tag ||
+        a.generatedId != b.generatedId ||
+        a.footnoteLabel != b.footnoteLabel ||
+        !mapEquals(a.attributes, b.attributes)) {
+      return false;
+    }
+    final left = a.children;
+    final right = b.children;
+    if (left == null || right == null) return left == right;
+    if (left.length != right.length) return false;
+    for (var i = 0; i < left.length; i++) {
+      if (!_sameNode(left[i], right[i])) return false;
+    }
+    return true;
   }
-
-  Widget _block(md.Node node, MarkdownStyleSheet styleSheet, int index) =>
-      _AssistantMarkdownBlock(
-        key: ValueKey('markdown-block-$index'),
-        node: node,
-        styleSheet: styleSheet,
-        openLink: _openLink,
-      );
 
   Future<void> _openLink(BuildContext context, String value) async {
     if (widget.onLinkTap != null && await widget.onLinkTap!(value)) {

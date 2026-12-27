@@ -1,5 +1,6 @@
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../widgets/app_menu.dart';
 import '../../widgets/app_sheets.dart';
 import '../../attachments/attachment_image_widgets.dart';
 
@@ -522,19 +523,45 @@ class _MissionDetailPageState extends State<MissionDetailPage>
               icon: const Icon(Icons.more_horiz, size: AppMetrics.iconLg),
               enabled: !_busy && _loading == null && _action?.pending == null,
               itemBuilder: (_) => [
-                const PopupMenuItem(value: 'refresh', child: Text('刷新任务')),
-                const PopupMenuItem(value: 'delete', child: Text('永久删除任务')),
-                const PopupMenuItem(value: 'archives', child: Text('查看撤销历史')),
+                const PopupMenuItem(
+                  value: 'refresh',
+                  child: AppMenuLabel(
+                    label: '刷新任务',
+                    icon: Icons.refresh_rounded,
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'archives',
+                  child: AppMenuLabel(
+                    label: '查看撤销历史',
+                    icon: Icons.history_rounded,
+                  ),
+                ),
                 if (_action?.detail.endEvent != null) ...[
                   const PopupMenuItem(
                     value: 'reset',
-                    child: Text('撤销执行结果并重新安排'),
+                    child: AppMenuLabel(
+                      label: '撤销执行结果并重新安排',
+                      icon: Icons.restore_rounded,
+                    ),
                   ),
                   const PopupMenuItem(
                     value: 'time',
-                    child: Text('更正实际日期 / 时段'),
+                    child: AppMenuLabel(
+                      label: '更正实际日期 / 时段',
+                      icon: Icons.edit_calendar_outlined,
+                    ),
                   ),
                 ],
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: AppMenuLabel(
+                    label: '永久删除任务',
+                    icon: Icons.delete_forever_outlined,
+                    destructive: true,
+                  ),
+                ),
               ],
               onSelected: (action) {
                 final detail = _action?.detail;

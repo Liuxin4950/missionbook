@@ -889,6 +889,7 @@ class AssistantOverlayService : Service() {
             OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height),
             dp(AssistantNativeTheme.overlayCallPanelWidth), dp(240), dp(10),
         ) ?: return
+        panel.availableHeight = slot.height
         val params = WindowManager.LayoutParams(
             slot.width, WindowManager.LayoutParams.WRAP_CONTENT, windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -928,6 +929,7 @@ class AssistantOverlayService : Service() {
             OverlayPanelPlacement.Box(ball.x, ball.y, ball.x + ball.width, ball.y + ball.height),
             dp(AssistantNativeTheme.overlayCallPanelWidth), dp(240), dp(10),
         ) ?: return
+        panel.availableHeight = slot.height
         panel.measure(View.MeasureSpec.makeMeasureSpec(slot.width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(slot.height, View.MeasureSpec.AT_MOST))
         params.width = slot.width

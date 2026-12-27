@@ -173,6 +173,7 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
           ? null
           : [
               PopupMenuButton<bool>(
+                popUpAnimationStyle: AppMotion.overlayStyle(context),
                 key: const Key('assistant-provider-archive-menu'),
                 enabled: !_busy,
                 tooltip: '服务操作',
@@ -361,7 +362,10 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
                               value: 'deepseek',
                               child: Text('DeepSeek'),
                             ),
-                            if (!['custom', 'deepseek'].contains(_modelProvider))
+                            if (![
+                              'custom',
+                              'deepseek',
+                            ].contains(_modelProvider))
                               DropdownMenuItem(
                                 value: _modelProvider,
                                 child: Text(_modelProvider),
@@ -377,7 +381,9 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
                         Text(
                           'DeepSeek 适配会启用官方思考参数与图片限制规则；其他兼容服务请保持「通用协议」。',
                           style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: context.appColors.textSecondary),
+                              ?.copyWith(
+                                color: context.appColors.textSecondary,
+                              ),
                         ),
                       ],
                     ),

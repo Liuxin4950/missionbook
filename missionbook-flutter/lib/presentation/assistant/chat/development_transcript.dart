@@ -344,7 +344,7 @@ String _firstLine(String text) {
   return (newline == -1 ? trimmed : trimmed.substring(0, newline)).trim();
 }
 
-class DevelopmentTranscript extends StatelessWidget {
+class DevelopmentTranscript extends StatefulWidget {
   const DevelopmentTranscript({
     super.key,
     required this.items,
@@ -359,31 +359,88 @@ class DevelopmentTranscript extends StatelessWidget {
   final VoidCallback? onOpenSettings;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      for (final row in groupDevelopmentChatItems(items))
-        _ReadingRow(
+  State<DevelopmentTranscript> createState() => _DevelopmentTranscriptState();
+}
+
+/// 同一轮的工具、思考和最终回答会相互改变分组。只复用已结束的前缀，
+/// 编辑历史、重连换源时重新分组，避免把旧的最终回答留在过程行里。
+class DevelopmentRowCache {
+  List<ChatItem>? _source;
+  int _cut = 0;
+  List<DevelopmentTranscriptRow> _prefix = const [];
+  List<DevelopmentTranscriptRow> _rows = const [];
+
+  List<DevelopmentTranscriptRow> resolve(List<ChatItem> items) {
+    final old = _source;
+    if (identical(items, old)) return _rows;
+    final durable = items is LiveChatItems ? items.durableLength : items.length;
+    final shared =
+        items is LiveChatItems &&
+        old is LiveChatItems &&
+        items.sharesDurablePrefix(old);
+    if (!shared) {
+      var cut = durable;
+      while (cut > 0 && items[cut - 1] is! UserChatItem) {
+        cut--;
+      }
+      // 保留末轮用户行，与后续草稿一起重新判断。
+      if (cut > 0) cut--;
+      if (cut != _cut || old == null || !_samePrefix(items, old, cut)) {
+        _prefix = groupDevelopmentChatItems(items.sublist(0, cut));
+      }
+      _cut = cut;
+    }
+    _source = items;
+    return _rows = [
+      ..._prefix,
+      ...groupDevelopmentChatItems(items.sublist(_cut)),
+    ];
+  }
+
+  bool _samePrefix(List<ChatItem> a, List<ChatItem> b, int length) {
+    for (var i = 0; i < length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
+}
+
+class _DevelopmentTranscriptState extends State<DevelopmentTranscript> {
+  final _cache = DevelopmentRowCache();
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _cache.resolve(widget.items);
+    final indices = {
+      for (var i = 0; i < rows.length; i++) ValueKey(rows[i].key): i,
+    };
+    return SliverList.builder(
+      itemCount: rows.length,
+      findChildIndexCallback: (key) => indices[key],
+      itemBuilder: (context, index) {
+        final row = rows[index];
+        return _ReadingRow(
+          key: ValueKey(row.key),
           child: switch (row) {
             DevelopmentUserRow() => DevelopmentUserBubble(item: row.item),
             DevelopmentProcessRow() => DevelopmentProcessView(
               key: ValueKey('development-process-state-${row.key}'),
               row: row,
-              running: running,
+              running: widget.running,
             ),
             DevelopmentFinalAnswerRow() => DevelopmentFinalAnswer(
               item: row.item,
             ),
             DevelopmentNoticeRow() => DevelopmentNoticeRowView(
               item: row.item,
-              onRetry: onRetry,
-              onOpenSettings: onOpenSettings,
+              onRetry: widget.onRetry,
+              onOpenSettings: widget.onOpenSettings,
             ),
           },
-        ),
-    ],
-  );
+        );
+      },
+    );
+  }
 }
 
 class DevelopmentUserBubble extends StatelessWidget {
@@ -1250,7 +1307,7 @@ class DevelopmentApprovalCard extends StatelessWidget {
 }
 
 class _ReadingRow extends StatelessWidget {
-  const _ReadingRow({required this.child});
+  const _ReadingRow({super.key, required this.child});
   final Widget child;
 
   @override

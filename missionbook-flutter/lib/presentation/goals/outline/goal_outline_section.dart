@@ -1,3 +1,4 @@
+import '../../widgets/app_menu.dart';
 import '../../widgets/app_chrome.dart';
 import '../../../domain/entities/record_entities.dart';
 import '../../records/list/records_page.dart';
@@ -514,48 +515,12 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
     final searching = _searchController.text.trim().isNotEmpty;
     final collapsed = !searching && _collapsed.contains(node.id);
     final indent = entry.depth * step;
-    Widget menuLabel(
-      IconData icon,
-      String label, {
-      bool destructive = false,
-      bool enabled = true,
-    }) => Row(
-      children: [
-        Icon(
-          icon,
-          size: AppMetrics.iconSm,
-          color: !enabled
-              ? context.appColors.onDisabled
-              : destructive
-              ? context.appColors.error
-              : context.appColors.textSecondary,
-        ),
-        const SizedBox(width: AppMetrics.spaceMd),
-        Flexible(
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: !enabled
-                  ? context.appColors.onDisabled
-                  : destructive
-                  ? context.appColors.error
-                  : context.appColors.textPrimary,
-            ),
-          ),
-        ),
-      ],
-    );
     final menu = Tooltip(
       key: Key('node-menu-tooltip-${node.id}'),
       message: '节点操作',
       preferBelow: false,
       child: PopupMenuButton<_NodeAction>(
         popUpAnimationStyle: AppMotion.overlayStyle(context),
-        color: context.appColors.card,
-        elevation: 2,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-        ),
         key: Key('node-menu-${node.id}'),
         tooltip: '',
         enabled: !_busy,
@@ -566,8 +531,12 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                   value: _NodeAction.restore,
                   enabled:
                       node.parentNodeId == null || parent?.archivedAt == null,
-                  child: Text(
-                    node.parentNodeId != null && parent?.archivedAt != null
+                  child: AppMenuLabel(
+                    icon: Icons.unarchive_outlined,
+                    enabled:
+                        node.parentNodeId == null || parent?.archivedAt == null,
+                    label:
+                        node.parentNodeId != null && parent?.archivedAt != null
                         ? '请先恢复父节点'
                         : '恢复节点及子节点',
                   ),
@@ -579,52 +548,67 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                   PopupMenuItem(
                     key: Key('node-create-mission-menu-${node.id}'),
                     value: _NodeAction.createMission,
-                    child: menuLabel(Icons.add_task_outlined, '建任务'),
+                    child: AppMenuLabel(
+                      icon: Icons.add_task_outlined,
+                      label: '建任务',
+                    ),
                   ),
                 PopupMenuItem(
                   value: _NodeAction.add,
-                  child: menuLabel(Icons.subdirectory_arrow_right, '添加子节点'),
+                  child: AppMenuLabel(
+                    icon: Icons.subdirectory_arrow_right,
+                    label: '添加子节点',
+                  ),
                 ),
                 PopupMenuItem(
                   value: _NodeAction.edit,
-                  child: menuLabel(Icons.edit_outlined, '编辑名称与说明'),
+                  child: AppMenuLabel(
+                    icon: Icons.edit_outlined,
+                    label: '编辑名称与说明',
+                  ),
                 ),
                 if (RecordScope.maybeOf(context) != null)
                   PopupMenuItem(
                     value: _NodeAction.summary,
-                    child: menuLabel(Icons.auto_awesome_outlined, '节点摘要'),
+                    child: AppMenuLabel(
+                      icon: Icons.auto_awesome_outlined,
+                      label: '节点摘要',
+                    ),
                   ),
                 PopupMenuItem(
                   value: _NodeAction.up,
                   enabled: position > 0,
-                  child: menuLabel(
-                    Icons.arrow_upward,
-                    '上移',
+                  child: AppMenuLabel(
+                    icon: Icons.arrow_upward,
+                    label: '上移',
                     enabled: position > 0,
                   ),
                 ),
                 PopupMenuItem(
                   value: _NodeAction.down,
                   enabled: canMoveDown,
-                  child: menuLabel(
-                    Icons.arrow_downward,
-                    '下移',
+                  child: AppMenuLabel(
+                    icon: Icons.arrow_downward,
+                    label: '下移',
                     enabled: canMoveDown,
                   ),
                 ),
                 const PopupMenuDivider(),
                 PopupMenuItem(
                   value: _NodeAction.archive,
-                  child: menuLabel(
-                    Icons.archive_outlined,
-                    '归档节点及子节点',
+                  child: AppMenuLabel(
+                    icon: Icons.archive_outlined,
+                    label: '归档节点及子节点',
                     destructive: true,
                   ),
                 ),
                 if (AssistantEntryScope.maybeOf(context) != null)
                   PopupMenuItem(
                     value: _NodeAction.assistant,
-                    child: menuLabel(Icons.auto_awesome_outlined, '安排下一步'),
+                    child: AppMenuLabel(
+                      icon: Icons.auto_awesome_outlined,
+                      label: '安排下一步',
+                    ),
                   ),
               ],
         onSelected: (action) {

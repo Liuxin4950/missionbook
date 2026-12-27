@@ -68,9 +68,13 @@ Future<void> pumpTranscript(
       ),
       home: Scaffold(
         body: SelectionArea(
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [DevelopmentTranscript(items: items, running: running)],
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.all(16),
+                sliver: DevelopmentTranscript(items: items, running: running),
+              ),
+            ],
           ),
         ),
       ),
@@ -84,6 +88,37 @@ Future<void> pumpTranscript(
 }
 
 void main() {
+  testWidgets('长会话只挂载视口附近的历史行，滚动到末尾仍可阅读最终回复', (tester) async {
+    await pumpTranscript(
+      tester,
+      size: const Size(390, 780),
+      items: [
+        for (var i = 0; i < 200; i++) ...[
+          user(i, '问题$i'),
+          assistant(id: 'a$i', text: '回答$i'),
+        ],
+      ],
+    );
+    expect(find.byType(DevelopmentUserBubble).evaluate().length, lessThan(30));
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('development-final-answer-a199')),
+      540,
+      scrollable: find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+      maxScrolls: 150,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('development-final-answer-a199')),
+      findsOneWidget,
+    );
+    expect(find.byType(DevelopmentUserBubble).evaluate().length, lessThan(30));
+  });
+
   testWidgets('回复栏按单条消息显示时间、总量与缓存命中率', (tester) async {
     Future<void> show(TokenUsage? usage, {DateTime? time}) => pumpTranscript(
       tester,
@@ -444,8 +479,8 @@ void main() {
       MaterialApp(
         theme: AppTheme.light,
         home: Scaffold(
-          body: ListView(
-            children: [
+          body: CustomScrollView(
+            slivers: [
               DevelopmentTranscript(
                 items: items,
                 running: false,

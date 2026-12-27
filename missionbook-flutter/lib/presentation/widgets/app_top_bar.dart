@@ -13,6 +13,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   const AppTopBar({
     super.key,
     required this.title,
+    this.titleWidget,
     this.onBack,
     this.canGoBack = true,
     this.actions,
@@ -23,6 +24,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
 
   /// 页面提供的标题，例如“新建任务”或“任务详情”。
   final String title;
+  final Widget? titleWidget;
 
   /// 点击返回时调用的方法；为空时采用普通路由返回。
   final VoidCallback? onBack;
@@ -62,8 +64,12 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
           toolbarHeight: preferredSize.height,
           centerTitle: false,
           automaticallyImplyLeading: false,
-          titleSpacing: showBackButton ? AppMetrics.spaceMd : inset,
-          title: Text(title),
+          titleSpacing: showBackButton
+              ? (titleWidget == null ? AppMetrics.spaceMd : AppMetrics.spaceXs)
+              : inset,
+          title:
+              titleWidget ??
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           titleTextStyle: theme.textTheme.titleMedium,
           actions: [
             if (restorePane)

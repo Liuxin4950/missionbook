@@ -171,51 +171,76 @@ class _DevelopmentConversation extends StatelessWidget {
                   onPickWorkspace: onPickWorkspace,
                 )
               : SelectionArea(
-                  child: ListView(
+                  child: CustomScrollView(
                     key: const Key('development-conversation-list'),
                     controller: scrollController,
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: EdgeInsets.fromLTRB(padding, 16, padding, 20),
-                    children: [
-                      DevelopmentTranscript(
-                        items: items,
-                        running: controller.isRunning,
-                        onRetry: () => unawaited(controller.restart()),
-                        onOpenSettings: onOpenSettings,
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          padding,
+                          AppMetrics.spaceLg,
+                          padding,
+                          0,
+                        ),
+                        sliver: DevelopmentTranscript(
+                          items: items,
+                          running: controller.isRunning,
+                          onRetry: () => unawaited(controller.restart()),
+                          onOpenSettings: onOpenSettings,
+                        ),
                       ),
-                      for (final approval in approvals)
-                        _readingColumn(
-                          DevelopmentApprovalCard(
-                            request: approval,
-                            answering: controller.isAnsweringApproval(
-                              approval.eventId,
-                            ),
-                            onDecision: (decision) => unawaited(
-                              controller.answerApproval(approval, decision),
-                            ),
-                          ),
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          padding,
+                          0,
+                          padding,
+                          AppMetrics.spaceXl,
                         ),
-                      for (final question in questions)
-                        Padding(
-                          padding: const EdgeInsets.only(
-                            top: AppMetrics.spaceSm,
-                          ),
-                          child: _readingColumn(
-                            DevelopmentQuestionCard(
-                              request: question,
-                              answering: controller.isAnsweringQuestion(
-                                question.eventId,
+                        sliver: SliverList.list(
+                          children: [
+                            for (final approval in approvals)
+                              _readingColumn(
+                                DevelopmentApprovalCard(
+                                  request: approval,
+                                  answering: controller.isAnsweringApproval(
+                                    approval.eventId,
+                                  ),
+                                  onDecision: (decision) => unawaited(
+                                    controller.answerApproval(
+                                      approval,
+                                      decision,
+                                    ),
+                                  ),
+                                ),
                               ),
-                              onSubmit: (answers) => unawaited(
-                                controller.answerQuestion(question, answers),
+                            for (final question in questions)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: AppMetrics.spaceSm,
+                                ),
+                                child: _readingColumn(
+                                  DevelopmentQuestionCard(
+                                    request: question,
+                                    answering: controller.isAnsweringQuestion(
+                                      question.eventId,
+                                    ),
+                                    onSubmit: (answers) => unawaited(
+                                      controller.answerQuestion(
+                                        question,
+                                        answers,
+                                      ),
+                                    ),
+                                    onReject: () => unawaited(
+                                      controller.rejectQuestion(question),
+                                    ),
+                                  ),
+                                ),
                               ),
-                              onReject: () => unawaited(
-                                controller.rejectQuestion(question),
-                              ),
-                            ),
-                          ),
+                          ],
                         ),
+                      ),
                     ],
                   ),
                 ),
@@ -850,7 +875,7 @@ class DevelopmentComposer extends StatefulWidget {
 }
 
 class _DevelopmentComposerState extends State<DevelopmentComposer> {
-  final _modelMenu = MenuController();
+  final _modelMenu = GlobalKey<ChatModelControlState>();
   final _permissionMenu = MenuController();
 
   DevelopmentSendMode _mode = DevelopmentSendMode.steer;
@@ -1224,10 +1249,8 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
   }
 
   void _openModelSelector() {
-    if (_modelMenu.isOpen) {
-      _modelMenu.close();
-    } else if (_reasoningEfforts().length > 1) {
-      _modelMenu.open();
+    if (_reasoningEfforts().length > 1) {
+      _modelMenu.currentState?.toggleMenu();
     } else {
       widget.onOpenSettings();
     }
@@ -1727,12 +1750,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
       trailing: [?contextUsageButton],
       model: _controller.connected
           ? ChatModelControl(
-              key: ValueKey((
-                'development',
-                _controller.currentSessionId,
-                _controller.selectedProfileId,
-              )),
-              menuController: _modelMenu,
+              key: _modelMenu,
               modelName: _controller.modelDisplayName,
               efforts: _reasoningEfforts(),
               current: _reasoningEffort(),

@@ -14,6 +14,7 @@ import '../../application/cloud/release_check.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
 import '../../application/notifications/app_notification_service.dart';
 import '../widgets/app_sheets.dart';
+import '../widgets/app_menu.dart';
 import '../widgets/app_chrome.dart';
 import '../widgets/app_settings_widgets.dart';
 import 'cloud_account_page.dart';
@@ -160,6 +161,7 @@ class _SettingsPageState extends State<SettingsPage>
     final service = widget.notifications;
     if (service == null || _savingScheduleSettings) return;
     final minutes = await showAdaptiveSheet<int>(
+      adaptToPlatform: true,
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
@@ -174,11 +176,11 @@ class _SettingsPageState extends State<SettingsPage>
               for (final value in [-1, 0, 5, 10, 15, 30, 60])
                 ListTile(
                   key: Key('reminder-minutes-$value'),
-                  title: Text(_reminderLabel(value)),
+                  title: AppMenuLabel(
+                    label: _reminderLabel(value),
+                    selected: service.reminderLeadMinutes == value,
+                  ),
                   selected: service.reminderLeadMinutes == value,
-                  trailing: service.reminderLeadMinutes == value
-                      ? const Icon(Icons.check)
-                      : null,
                   onTap: () => Navigator.pop(sheetContext, value),
                 ),
             ],
@@ -411,6 +413,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   Future<void> _chooseUiScale(UiScaleSettingsScope scope) =>
       showAdaptiveSheet<void>(
+        adaptToPlatform: true,
         context: context,
         builder: (_) => UiScalePreferencesSheet(settings: scope.settings),
       );
@@ -436,6 +439,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   Future<void> _chooseTheme(ThemeSettingsScope scope) =>
       showAdaptiveSheet<void>(
+        adaptToPlatform: true,
         context: context,
         builder: (_) => ThemePreferencesSheet(settings: scope.settings),
       );
@@ -464,6 +468,7 @@ class _SettingsPageState extends State<SettingsPage>
         value: MotionStyleSheet.label(settings.pageStyle),
         enabled: !settings.saving,
         onTap: () => showAdaptiveSheet<void>(
+          adaptToPlatform: true,
           context: context,
           builder: (_) => MotionStyleSheet(settings: settings),
         ),
@@ -515,6 +520,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   Future<void> _chooseMotion(MotionSettingsScope scope) =>
       showAdaptiveSheet<void>(
+        adaptToPlatform: true,
         context: context,
         builder: (_) => MotionPreferencesSheet(settings: scope.settings),
       );
@@ -768,7 +774,9 @@ class _SettingsPageState extends State<SettingsPage>
             ? '当前已是可用的最新版本'
             : '当前平台和渠道暂无发布记录';
       });
-      if (result.update != null && checker is ReleaseManager && checker.store != null) {
+      if (result.update != null &&
+          checker is ReleaseManager &&
+          checker.store != null) {
         await showReleaseDialog(context, checker, result.update!);
       }
     } on CloudServiceException catch (error) {
@@ -876,7 +884,13 @@ class _SettingsPageState extends State<SettingsPage>
                         alignment: Alignment.centerLeft,
                         child: OutlinedButton(
                           onPressed: () => _openRelease(release),
-                          child: Text(inApp ? '查看更新' : kIsWeb ? '打开新版网页' : '打开下载链接'),
+                          child: Text(
+                            inApp
+                                ? '查看更新'
+                                : kIsWeb
+                                ? '打开新版网页'
+                                : '打开下载链接',
+                          ),
                         ),
                       ),
                     ],
@@ -890,7 +904,10 @@ class _SettingsPageState extends State<SettingsPage>
                 title: '更新日志',
                 onTap: () => showDialog<void>(
                   context: context,
-                  builder: (_) => ReleaseHistoryDialog(source: checker, device: widget.device),
+                  builder: (_) => ReleaseHistoryDialog(
+                    source: checker,
+                    device: widget.device,
+                  ),
                 ),
               ),
             ],

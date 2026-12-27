@@ -1086,8 +1086,37 @@ void main() {
     expect(store.profileId, defaultBefore);
   });
 
+  assistantTest('桌面模型面板接管回车，Esc 只收起面板并保留中文草稿', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await mount(
+        tester,
+        ScriptedModel([]),
+        settingsStore: MemoryAssistantSettingsStore(),
+      );
+      final field = find.byType(TextField).last;
+      await tester.enterText(field, '保留这段草稿');
+      await tester.pump();
+      await tester.tap(find.byTooltip('模型与思考程度'));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('chat-reasoning-card'));
+      expect(card, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(card, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+      expect(tester.widget<TextField>(field).controller!.text, '保留这段草稿');
+      expect(tester.takeException(), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   assistantTest('模型列表在上方独立浮层反复展开收起不崩溃，下方滑杆卡片尺寸与位置不变', (tester) async {
     final semantics = tester.ensureSemantics();
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       final store = MemoryAssistantSettingsStore();
       await mount(tester, ScriptedModel([]), settingsStore: store);
@@ -1150,6 +1179,7 @@ void main() {
       expect(tester.takeException(), isNull);
     } finally {
       semantics.dispose();
+      debugDefaultTargetPlatformOverride = null;
     }
   });
 
@@ -1198,8 +1228,8 @@ void main() {
       );
       expect(tester.takeException(), isNull);
 
-      // 点击触发器收起弹层，为下一组视口尺寸做准备。
-      await tester.tap(find.byTooltip('模型与思考程度'));
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(reasoningCard, findsNothing);
     }

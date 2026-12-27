@@ -4,6 +4,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_menu.dart';
 
 ButtonStyle chatComposerToolStyle(
   BuildContext context, {
@@ -78,7 +79,13 @@ class ChatComposerMenu<T> extends StatelessWidget {
     final resolvedWidth = available.clamp(0.0, width).toDouble();
     final totalMenuWidth = resolvedWidth + AppMetrics.spaceSm * 2;
     final alignmentOffset = alignRight
-        ? Offset(-(totalMenuWidth - AppMetrics.touchTargetMin).clamp(0.0, totalMenuWidth), 4)
+        ? Offset(
+            -(totalMenuWidth - AppMetrics.touchTargetMin).clamp(
+              0.0,
+              totalMenuWidth,
+            ),
+            4,
+          )
         : Offset.zero;
 
     return MenuAnchor(
@@ -86,21 +93,6 @@ class ChatComposerMenu<T> extends StatelessWidget {
       consumeOutsideTap: true,
       alignmentOffset: alignmentOffset,
       animated: !MediaQuery.disableAnimationsOf(context),
-      style: MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(colors.card),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        shadowColor: WidgetStatePropertyAll(colors.shadow),
-        elevation: const WidgetStatePropertyAll(4),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
-            side: BorderSide(color: colors.hairline),
-          ),
-        ),
-        padding: const WidgetStatePropertyAll(
-          EdgeInsets.all(AppMetrics.spaceSm),
-        ),
-      ),
       menuChildren: [
         for (final item in items)
           Builder(
@@ -114,7 +106,7 @@ class ChatComposerMenu<T> extends StatelessWidget {
                   MenuController.maybeOf(context)!.close();
                   onSelected(item.value);
                 },
-                child: ChatComposerOptionLabel(
+                child: AppMenuLabel(
                   label: item.label,
                   icon: item.icon,
                   subtitle: item.subtitle,
@@ -202,74 +194,12 @@ class ChatComposerOption extends StatelessWidget {
   Widget build(BuildContext context) => AppInteractiveSurface(
     selected: selected,
     enabled: enabled,
-    minHeight: 40,
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    minHeight: AppMetrics.touchTargetMin,
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppMetrics.rowHorizontalInset,
+      vertical: AppMetrics.spaceXs,
+    ),
     onTap: onTap,
     child: child,
   );
-}
-
-class ChatComposerOptionLabel extends StatelessWidget {
-  const ChatComposerOptionLabel({
-    super.key,
-    required this.label,
-    this.icon,
-    this.subtitle,
-    required this.selected,
-    this.enabled = true,
-  });
-  final String label;
-  final IconData? icon;
-  final String? subtitle;
-  final bool selected;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final text = Theme.of(context).textTheme;
-    final color = !enabled
-        ? colors.onDisabled
-        : selected
-        ? colors.primary
-        : colors.textPrimary;
-    return Row(
-      children: [
-        if (icon != null) ...[
-          Icon(icon, size: AppMetrics.iconSm, color: color),
-          const SizedBox(width: AppMetrics.spaceSm),
-        ],
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: text.bodyMedium?.copyWith(
-                  color: color,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                ),
-              ),
-              if (subtitle != null)
-                Text(
-                  subtitle!,
-                  style: text.bodySmall?.copyWith(color: colors.textSecondary),
-                ),
-            ],
-          ),
-        ),
-        if (selected) ...[
-          const SizedBox(width: AppMetrics.spaceSm),
-          Icon(
-            Icons.check_rounded,
-            size: AppMetrics.iconSm,
-            color: colors.primary,
-          ),
-        ],
-      ],
-    );
-  }
 }

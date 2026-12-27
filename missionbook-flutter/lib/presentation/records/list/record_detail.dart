@@ -142,7 +142,10 @@ class _RecordDetailState extends State<RecordDetail> {
             tooltip: '更多记录操作',
             onSelected: (_) => _setRecordOwnership(scope.service),
             itemBuilder: (context) => [
-              const PopupMenuItem(value: 'ownership', child: Text('设置记录归属')),
+              const PopupMenuItem(
+                value: 'ownership',
+                child: AppMenuLabel(label: '设置记录归属', icon: Icons.link_rounded),
+              ),
             ],
           ),
         ],

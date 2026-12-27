@@ -1,5 +1,6 @@
 import '../../../domain/calendar_date.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../widgets/app_menu.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/app_date_picker.dart';
 import '../../../domain/entities/mission_entities.dart';
@@ -236,11 +237,18 @@ class _AllMissionsPageState extends State<AllMissionsPage>
         itemBuilder: (_) => const [
           PopupMenuItem(
             value: MissionMaintenanceAction.cancel,
-            child: Text('批量取消未开始任务'),
+            child: AppMenuLabel(
+              label: '批量取消未开始任务',
+              icon: Icons.cancel_outlined,
+            ),
           ),
           PopupMenuItem(
             value: MissionMaintenanceAction.delete,
-            child: Text('永久删除筛选结果'),
+            child: AppMenuLabel(
+              label: '永久删除筛选结果',
+              icon: Icons.delete_forever_outlined,
+              destructive: true,
+            ),
           ),
         ],
       );

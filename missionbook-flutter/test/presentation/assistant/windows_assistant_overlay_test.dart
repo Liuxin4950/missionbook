@@ -381,7 +381,7 @@ void main() {
           'status': 'pending',
           'summary': '你是班委吗？',
           'createdAt': 1,
-          'actions': [],
+          'actions': <String>[],
         },
       ],
     });

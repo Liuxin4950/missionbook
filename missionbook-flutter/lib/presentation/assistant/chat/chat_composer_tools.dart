@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:agent_core/agent_core.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,11 +10,9 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../shared/assistant_display_widgets.dart';
 import 'chat_composer_controls.dart';
+import '../../widgets/app_menu.dart';
 
-bool get isDesktopKeyboardPlatform =>
-    defaultTargetPlatform == TargetPlatform.windows ||
-    defaultTargetPlatform == TargetPlatform.macOS ||
-    defaultTargetPlatform == TargetPlatform.linux;
+bool get isDesktopKeyboardPlatform => usesDesktopMenus;
 
 class ChatComposerSurface extends StatelessWidget {
   const ChatComposerSurface({
@@ -47,7 +44,8 @@ class ChatComposerSurface extends StatelessWidget {
         side: BorderSide(color: context.appColors.hairline),
       ),
       child: Padding(
-        padding: contentPadding ??
+        padding:
+            contentPadding ??
             EdgeInsets.fromLTRB(
               AppMetrics.spaceMd * factor,
               AppMetrics.spaceXs * factor,
@@ -176,7 +174,6 @@ class ChatModelControl extends StatefulWidget {
     this.modelOptions = const [],
     this.selectedProfileId,
     this.onSelectModel,
-    this.menuController,
   });
 
   final String modelName;
@@ -188,15 +185,71 @@ class ChatModelControl extends StatefulWidget {
   final List<ChatModelOption> modelOptions;
   final String? selectedProfileId;
   final ValueChanged<String>? onSelectModel;
-  final MenuController? menuController;
 
   @override
-  State<ChatModelControl> createState() => _ChatModelControlState();
+  State<ChatModelControl> createState() => ChatModelControlState();
 }
 
-class _ChatModelControlState extends State<ChatModelControl> {
-  late final MenuController _ownMenu = MenuController();
-  MenuController get _menu => widget.menuController ?? _ownMenu;
+class ChatModelControlState extends State<ChatModelControl> {
+  final _menu = MenuController();
+
+  void toggleMenu() {
+    if (_menu.isOpen) {
+      _menu.close();
+    } else if (usesDesktopMenus) {
+      _menu.open();
+    } else {
+      final control = widget;
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        sheetAnimationStyle: AppMotion.overlayStyle(context),
+        builder: (sheet) => SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(sheet).bottom,
+            ),
+            child: LayoutBuilder(
+              builder: (context, box) => SingleChildScrollView(
+                padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                child: _panel(
+                  control,
+                  null,
+                  box.maxHeight - 2 * AppMetrics.spaceMd,
+                  () => Navigator.of(sheet).pop(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  static Widget _panel(
+    ChatModelControl widget,
+    Object? group,
+    double available,
+    VoidCallback close,
+  ) {
+    final current = widget.current;
+    return _ChatModelPopover(
+      tapRegionGroupId: group,
+      availableAbove: available,
+      modelName: widget.modelName,
+      efforts: widget.efforts,
+      selectedEffort: widget.efforts.contains(current) ? current : null,
+      onSelectEffort: widget.onSelect,
+      modelOptions: widget.modelOptions,
+      selectedProfileId: widget.selectedProfileId,
+      onSelectModel: widget.onSelectModel,
+      onPickModel: widget.onPickModel,
+      onClose: close,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -232,18 +285,25 @@ class _ChatModelControlState extends State<ChatModelControl> {
             safeTop: safeTop,
             safeBottom: safeBottom,
           ),
-          child: _ChatModelPopover(
-            tapRegionGroupId: info.tapRegionGroupId,
-            availableAbove: availableAbove,
-            modelName: widget.modelName,
-            efforts: choices,
-            selectedEffort: selected,
-            onSelectEffort: widget.onSelect,
-            modelOptions: widget.modelOptions,
-            selectedProfileId: widget.selectedProfileId,
-            onSelectModel: widget.onSelectModel,
-            onPickModel: widget.onPickModel,
-            onClose: _menu.close,
+          child: FocusScope(
+            autofocus: true,
+            onKeyEvent: (_, event) {
+              if (event is KeyDownEvent &&
+                  event.logicalKey == LogicalKeyboardKey.escape) {
+                _menu.close();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: SingleChildScrollView(
+              primary: false,
+              child: _panel(
+                widget,
+                info.tapRegionGroupId,
+                availableAbove,
+                _menu.close,
+              ),
+            ),
           ),
         );
       },
@@ -266,13 +326,7 @@ class _ChatModelControlState extends State<ChatModelControl> {
                     ? null
                     : !canOpenPopover
                     ? widget.onPickModel
-                    : () {
-                        if (menu.isOpen) {
-                          menu.close();
-                        } else {
-                          menu.open();
-                        }
-                      },
+                    : toggleMenu,
                 style: chatComposerToolStyle(
                   context,
                   active: menu.isOpen,
@@ -291,7 +345,10 @@ class _ChatModelControlState extends State<ChatModelControl> {
                             ),
                           ),
                           if (enabled)
-                  const Icon(Icons.expand_more, size: AppMetrics.iconXs),
+                            const Icon(
+                              Icons.expand_more,
+                              size: AppMetrics.iconXs,
+                            ),
                         ],
                       ),
               ),
@@ -375,7 +432,7 @@ class _ChatModelPopover extends StatefulWidget {
     required this.onClose,
   });
 
-  final Object tapRegionGroupId;
+  final Object? tapRegionGroupId;
   final double availableAbove;
   final String modelName;
   final List<ReasoningEffort> efforts;
@@ -460,11 +517,14 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
 
     return TapRegion(
       groupId: widget.tapRegionGroupId,
+      enabled: widget.tapRegionGroupId != null,
       consumeOutsideTaps: true,
       onTapOutside: (_) => widget.onClose(),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final popoverWidth = math.min(desiredWidth, constraints.maxWidth);
+          final popoverWidth = widget.tapRegionGroupId == null
+              ? constraints.maxWidth
+              : math.min(desiredWidth, constraints.maxWidth);
           final maxHeightBudget = math.min(
             widget.availableAbove > 0
                 ? widget.availableAbove
@@ -566,7 +626,7 @@ class _ChatModelPopoverState extends State<_ChatModelPopover> {
                                                 option.profileId,
                                               );
                                             },
-                                            child: ChatComposerOptionLabel(
+                                            child: AppMenuLabel(
                                               label: option.label,
                                               selected:
                                                   option.profileId ==

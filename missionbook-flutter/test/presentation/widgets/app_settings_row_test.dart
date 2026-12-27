@@ -174,9 +174,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('AssistantSettingsPage 权限组聚合在同一卡片，设备与开发聚合为设备与扩展', (
-    tester,
-  ) async {
+  testWidgets('AssistantSettingsPage 权限组聚合在同一卡片，设备与开发聚合为设备与扩展', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -232,7 +230,7 @@ void main() {
     );
     expect(permissionSection, findsOneWidget);
 
-    // All permission/planning/supervision rows share ONE AppSectionCard.
+    // 操作权限、规划策略、生成期间消息模式、排期授权与主动监督共用一张卡片。
     final permissionCard = find.descendant(
       of: permissionSection,
       matching: find.byType(AppSectionCard),
@@ -243,8 +241,14 @@ void main() {
         of: permissionCard,
         matching: find.byType(AssistantPermissionSettingTile),
       ),
-      findsNWidgets(3),
+      findsNWidgets(4),
     );
+    for (final label in ['操作权限', '规划策略', '生成期间消息模式', '排期授权']) {
+      expect(
+        find.descendant(of: permissionCard, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
     expect(
       find.descendant(
         of: permissionCard,

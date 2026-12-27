@@ -15,6 +15,7 @@ Future<void> showAnalysisSummary(
   required String id,
   required String title,
 }) => showAdaptiveSheet<void>(
+  adaptToPlatform: true,
   context: context,
   builder: (context) => SafeArea(
     child: SingleChildScrollView(
@@ -243,12 +244,7 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
             !(state == 'pending' && !automatic && rawError.contains('自动总结已关闭'));
         final items = <Widget>[
           if (running) const LinearProgressIndicator(),
-          if (stale)
-            _statusNotice(
-              context,
-              '以下是上次总结，尚未包含最新变化',
-              isError: false,
-            ),
+          if (stale) _statusNotice(context, '以下是上次总结，尚未包含最新变化', isError: false),
           if (scope.analysis.startupError case final startupError?)
             Row(
               children: [
@@ -274,8 +270,7 @@ class _AnalysisPanelState extends State<AnalysisPanel> {
             ),
           if (s.hasError)
             TextButton(onPressed: load, child: const Text('摘要读取失败，点击重试')),
-          if (a?['content'] != null)
-            _SummaryContent(a!['content'] as String),
+          if (a?['content'] != null) _SummaryContent(a!['content'] as String),
           if (showErrorNotice)
             _statusNotice(
               context,

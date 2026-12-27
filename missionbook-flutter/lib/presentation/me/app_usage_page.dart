@@ -228,7 +228,10 @@ class _AppUsagePageState extends State<AppUsagePage>
       IconButton(
         tooltip: '清除使用记录',
         onPressed: status == null ? null : _clear,
-        icon: const Icon(Icons.delete_outline),
+        icon: Icon(
+          Icons.delete_outline_rounded,
+          color: status == null ? null : context.appColors.error,
+        ),
       ),
     ];
   }
@@ -245,10 +248,7 @@ class _AppUsagePageState extends State<AppUsagePage>
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: pageContentMaxWidth(
-              context,
-              AppLayout.settingsMaxWidth,
-            ),
+            maxWidth: pageContentMaxWidth(context, AppLayout.settingsMaxWidth),
           ),
           child: RefreshIndicator(
             onRefresh: _load,
@@ -861,9 +861,7 @@ class _AppUsagePageState extends State<AppUsagePage>
               alignment: Alignment.centerRight,
               child: TextButton(
                 onPressed: () => setState(() => _showAllApps = !_showAllApps),
-                child: Text(
-                  _showAllApps ? '收起' : '展开全部 ${items.length} 项',
-                ),
+                child: Text(_showAllApps ? '收起' : '展开全部 ${items.length} 项'),
               ),
             ),
           ],

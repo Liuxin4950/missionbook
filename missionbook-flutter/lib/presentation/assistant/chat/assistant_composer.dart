@@ -213,12 +213,17 @@ extension _AssistantComposer on _AssistantPageState {
                 onOpenSettings: _openSpeechSettings,
                 settingsKey: const Key('assistant-voice-open-settings'),
               ),
-            if (_readAloud?.error case final error?)
-              Text(
-                error,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: context.appColors.error),
+            if (_readAloud case final reader?)
+              ListenableBuilder(
+                listenable: reader,
+                builder: (context, _) => reader.error == null
+                    ? const SizedBox.shrink()
+                    : Text(
+                        reader.error!,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: context.appColors.error,
+                        ),
+                      ),
               ),
             if (_recordingVoice)
               AssistantVoiceActions(
@@ -258,8 +263,7 @@ extension _AssistantComposer on _AssistantPageState {
     return LayoutBuilder(
       builder: (context, constraints) {
         // 窄屏优先保证附件、权限、语音与发送同排可点，用量入口提前收进菜单。
-        final slots =
-            5 + (_voice == null ? 0 : 1) + (_readAloud == null ? 0 : 1);
+        final slots = 5 + (_voice == null ? 0 : 1);
         final usageInMenu =
             constraints.maxWidth < slots * AppMetrics.touchTargetMin;
         return ChatComposerTools(
@@ -271,20 +275,6 @@ extension _AssistantComposer on _AssistantPageState {
               showLabel: constraints.maxWidth >= 460,
             ),
             if (_voice != null) _voiceButton(controller),
-            if (_readAloud != null)
-              IconButton(
-                key: const Key('assistant-read-aloud'),
-                tooltip: _readAloud!.enabled ? '关闭语音朗读' : '开启语音朗读',
-                style: _toolStyle,
-                onPressed: () =>
-                    unawaited(_readAloud!.setEnabled(!_readAloud!.enabled)),
-                icon: Icon(
-                  _readAloud!.enabled
-                      ? Icons.volume_up_rounded
-                      : Icons.volume_off_rounded,
-                  size: AppMetrics.iconMd,
-                ),
-              ),
           ],
 
           trailing: [if (!usageInMenu) _contextIndicator(controller)],
@@ -1218,7 +1208,7 @@ class _PlanningSlashPalette extends StatelessWidget {
           key: const Key('planning-slash-item-goal'),
           selected: true,
           onTap: onSelectGoal,
-          child: const ChatComposerOptionLabel(
+          child: const AppMenuLabel(
             label: '目标  /goal',
             icon: Icons.track_changes_rounded,
             subtitle: '把这条消息设为持续目标，自动跨轮推进',

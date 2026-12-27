@@ -73,11 +73,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       _ingestDevelopmentFilePaths(paths, pasteTextIntoInput: pasteAsText),
     ),
     onDropText: (text) {
-      insertTextAtCursor(
-        _input,
-        text,
-        onChanged: _development.saveDraft,
-      );
+      insertTextAtCursor(_input, text, onChanged: _development.saveDraft);
       _inputFocus.requestFocus();
     },
     child: Column(
@@ -152,9 +148,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     ),
   );
 
-  Future<void> _handleDevelopmentSmartPaste({
-    required bool pasteAsText,
-  }) async {
+  Future<void> _handleDevelopmentSmartPaste({required bool pasteAsText}) async {
     final input = PlatformPortsScope.maybeOf(context)?.desktopInput;
     final clip = await input?.readClipboard();
     if (!mounted) return;
@@ -187,11 +181,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         final data = await Clipboard.getData(Clipboard.kTextPlain);
         final text = data?.text;
         if (mounted && text != null && text.isNotEmpty) {
-          insertTextAtCursor(
-            _input,
-            text,
-            onChanged: _development.saveDraft,
-          );
+          insertTextAtCursor(_input, text, onChanged: _development.saveDraft);
         }
     }
   }
@@ -219,8 +209,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         releaseSource: fileSources.release,
       );
       if (result.extractedTexts.isNotEmpty && mounted) {
-        final prefix =
-            _input.text.isNotEmpty && !_input.text.endsWith('\n') ? '\n' : '';
+        final prefix = _input.text.isNotEmpty && !_input.text.endsWith('\n')
+            ? '\n'
+            : '';
         insertTextAtCursor(
           _input,
           '$prefix${result.extractedTexts.join('\n\n')}',
@@ -253,8 +244,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         if (result.extractedTexts.isNotEmpty)
           '已提取 ${result.extractedTexts.length} 个文件的文字到输入框',
         if (result.files.isNotEmpty) '已添加 ${result.files.length} 个文件到开发对话',
-        if (result.skippedCount > 0)
-          '超出单条消息上限，已跳过 ${result.skippedCount} 个文件',
+        if (result.skippedCount > 0) '超出单条消息上限，已跳过 ${result.skippedCount} 个文件',
         if (result.skippedNonFileCount > 0)
           '暂不支持拖入文件夹，已跳过 ${result.skippedNonFileCount} 项',
       ];
@@ -298,6 +288,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     if ((connected || webReady) && compact) {
       return [
         PopupMenuButton<VoidCallback>(
+          popUpAnimationStyle: AppMotion.overlayStyle(context),
           tooltip: '更多开发操作',
           icon: const Icon(Icons.more_horiz_rounded),
           onSelected: (action) => action(),
@@ -305,20 +296,36 @@ extension _AssistantPageDevelopment on _AssistantPageState {
             if (webReady)
               PopupMenuItem(
                 value: () => _setDevelopmentViewMode(DevelopmentViewMode.web),
-                child: const Text('切换到完整 DSH'),
+                child: const AppMenuLabel(
+                  label: '切换到完整 DSH',
+                  icon: Icons.web_asset_rounded,
+                ),
               ),
             if (idle && showNew)
               PopupMenuItem(
                 enabled: canStartNew,
                 value: _newDevelopmentSession,
-                child: Text(opening ? '正在新建会话…' : '新会话'),
+                child: AppMenuLabel(
+                  label: opening ? '正在新建会话…' : '新会话',
+                  icon: Icons.add_comment_outlined,
+                  enabled: canStartNew,
+                ),
               ),
             if (connected)
               PopupMenuItem(
                 value: _openDevelopmentWorkbench,
-                child: const Text('开发工作台'),
+                child: const AppMenuLabel(
+                  label: '开发工作台',
+                  icon: Icons.widgets_outlined,
+                ),
               ),
-            PopupMenuItem(value: _openSettings, child: const Text('开发模式设置')),
+            PopupMenuItem(
+              value: _openSettings,
+              child: const AppMenuLabel(
+                label: '开发模式设置',
+                icon: Icons.settings_outlined,
+              ),
+            ),
           ],
         ),
       ];
@@ -355,7 +362,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         key: const Key('assistant-settings'),
         tooltip: '开发模式设置',
         onPressed: _openSettings,
-        icon: const Icon(Icons.tune_outlined),
+        icon: const Icon(Icons.settings_outlined),
       ),
     ];
   }

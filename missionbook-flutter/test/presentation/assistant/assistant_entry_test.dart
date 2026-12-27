@@ -935,8 +935,46 @@ void main() {
     await capture(tester, 'voice-review');
   });
 
-  assistantTest('聊天输入区可切换朗读', (tester) async {
+  assistantTest('窄屏朗读在顶栏右端，输入区保留麦克风，设置可从侧栏打开', (tester) async {
     await mount(tester, ScriptedModel([]), chatPage: true, readAloud: true);
+    final speaker = find.byKey(const Key('assistant-read-aloud'));
+    final composer = find.byKey(const Key('assistant-composer'));
+    expect(find.descendant(of: composer, matching: speaker), findsNothing);
+    expect(
+      find.descendant(
+        of: composer,
+        matching: find.byKey(const Key('assistant-composer-voice')),
+      ),
+      findsOneWidget,
+    );
+    for (final width in [320.0, 390.0]) {
+      tester.view.physicalSize = Size(width, 844);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(speaker).dx,
+        greaterThan(
+          tester.getCenter(find.byKey(const Key('assistant-new-session'))).dx,
+        ),
+      );
+      expect(
+        tester.getRect(speaker).bottom,
+        lessThan(tester.getRect(composer).top),
+      );
+      expect(
+        tester.getSize(speaker).width,
+        greaterThanOrEqualTo(AppMetrics.touchTargetMin),
+      );
+      expect(tester.takeException(), isNull);
+    }
+    await capture(tester, 'assistant-reader-header');
+    await tester.tap(find.byKey(const Key('assistant-sidebar-open')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('assistant-drawer-settings')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('assistant-sidebar-drawer-close')));
+    await tester.pumpAndSettle();
     expect(find.byTooltip('开启语音朗读'), findsOneWidget);
     await tester.tap(find.byKey(const Key('assistant-read-aloud')));
     await tester.pump();

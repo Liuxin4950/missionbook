@@ -6,6 +6,31 @@ import 'package:mission_book/presentation/assistant/shared/assistant_thinking.da
 import 'package:mission_book/presentation/assistant/shared/assistant_markdown_cache.dart';
 
 void main() {
+  test('流式段落只复用确认边界，引用、围栏、列表和改写保持完整解析语义', () {
+    final cache = AssistantMarkdownAstCache();
+    final parser = StreamingMarkdownParser(cache);
+    const first = '**本周** 目标。\n\n';
+    final stable = parser.parse(first).single;
+    expect(parser.parse('$first未').first, same(stable));
+    for (final tail in [
+      '未完',
+      '[说明][a]\n\n[a]: https://example.com',
+      '- 列表\n\n  继续',
+      '~~~dart\n\nvalue\n~~~',
+      '| a | b |\n|---|---|\n|1|2|',
+    ]) {
+      final text = first + tail;
+      final nodes = parser.parse(text);
+      expect(
+        nodes.map((n) => n.textContent),
+        cache.parse(text).map((n) => n.textContent),
+      );
+      expect(parser.parse('$text。').first, same(nodes.first));
+    }
+    expect(parser.parse('更正\n\n下一段').first, isNot(same(stable)));
+    expect(parser.parse('更正\n\n下一段').first.textContent, '更正');
+  });
+
   test('Markdown AST 缓存按最近使用顺序淘汰并限制容量', () {
     final cache = AssistantMarkdownAstCache(
       maxEntries: 2,

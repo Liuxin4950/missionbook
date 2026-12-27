@@ -39,8 +39,9 @@ class AssistantMarkdownAstCache {
       inlineSyntaxes: [_mathSyntax],
     ).parseLines(const LineSplitter().convert(source));
     final nodes = _promoteBlocks(parsed);
+    if (!retain || source.length > maxSourceLength) return nodes;
     final weight = source.length + _countNodes(nodes) * 48;
-    if (!retain || source.length > maxSourceLength || weight > maxWeight) {
+    if (weight > maxWeight) {
       return nodes;
     }
 
@@ -136,4 +137,52 @@ class _CachedAst {
 
   final List<md.Node> nodes;
   final int weight;
+}
+
+/// 仅冻结空行结束、独占一行的普通段落。引用定义、列表、围栏等
+/// 可能跨段影响语义，遇到它们后将剩余文本交回同一份完整解析器。
+class StreamingMarkdownParser {
+  StreamingMarkdownParser(this.cache);
+  final AssistantMarkdownAstCache cache;
+  String _source = '';
+  int _offset = 0;
+  final _prefix = <md.Node>[];
+
+  // 排除块级语法、HTML、链接引用和缩进续行。保留普通强调文本。
+  static final _unsafe = RegExp(
+    r'^[\s#>+~=_\x60|-]|^\*(?:\s|$)|^\d+[.)]|[\[\]<\r\n$]',
+  );
+
+  List<md.Node> parse(String source) {
+    if (!source.startsWith(_source)) {
+      _prefix.clear();
+      _offset = 0;
+    }
+    _source = source;
+    final boundary = source.lastIndexOf('\n\n');
+    if (boundary >= _offset) {
+      var end = _offset;
+      while (end <= boundary) {
+        final next = source.indexOf('\n\n', end);
+        if (next < 0 ||
+            next == end ||
+            _unsafe.hasMatch(source.substring(end, next))) {
+          break;
+        }
+        end = next + 2;
+      }
+      if (end > _offset) {
+        _prefix.addAll(
+          cache.parse(source.substring(_offset, end), retain: false),
+        );
+        _offset = end;
+      }
+    }
+    if (_offset == 0) return cache.parse(source, retain: false);
+    return [
+      ..._prefix,
+      if (_offset < source.length)
+        ...cache.parse(source.substring(_offset), retain: false),
+    ];
+  }
 }

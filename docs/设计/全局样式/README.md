@@ -78,6 +78,7 @@
 | [app_motion_widgets.dart](../../../missionbook-flutter/lib/presentation/motion/app_motion_widgets.dart) | `MotionSettingsHost` / `MotionSettingsScope` / `AppPageMotion` / `AppContentTransition` / `AppPageTransitionsBuilder` |
 | [adaptive_columns.dart](../../../missionbook-flutter/lib/presentation/widgets/adaptive_columns.dart) | `AdaptiveColumns` 与 `AdaptiveColumnsFlow`（rows / masonry） |
 | [app_settings_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_settings_widgets.dart) | `AppSettingsGrid` 等响应式设置分区容器 |
+| [app_menu.dart](../../../missionbook-flutter/lib/presentation/widgets/app_menu.dart) / [app_sheets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_sheets.dart) | AppMenuLabel 统一图标、文字、勾选和危险操作配色。短菜单就近弹出，showAppActions 在桌面锚定按钮、手机使用底部面板。复杂表单按需启用 adaptToPlatform，保留关闭限制。 |
 | [app_chrome.dart](../../../missionbook-flutter/lib/presentation/widgets/app_chrome.dart) | `pageContentMaxWidth` 限宽解析、`PageFooterBar`、`PageSurfaceScope` |
 
 ## 数据流概览

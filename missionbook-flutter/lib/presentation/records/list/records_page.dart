@@ -12,6 +12,7 @@ import '../../../core/theme/colors.dart';
 import '../../attachments/photo_capture_panel.dart';
 import '../../attachments/attachment_image_widgets.dart';
 import '../../assistant/entry/assistant_launcher.dart';
+import '../../widgets/app_menu.dart';
 import '../../widgets/adaptive_columns.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_inputs.dart';
@@ -417,7 +418,14 @@ class _RecordTile extends StatelessWidget {
                 tooltip: '记录操作',
                 onSelected: (_) => onDelete(),
                 itemBuilder: (_) => [
-                  const PopupMenuItem(value: 'delete', child: Text('删除记录')),
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: AppMenuLabel(
+                      label: '删除记录',
+                      icon: Icons.delete_outline_rounded,
+                      destructive: true,
+                    ),
+                  ),
                 ],
                 icon: const Icon(Icons.more_horiz, size: AppMetrics.iconMd),
               ),

@@ -63,6 +63,8 @@
 | [AssistantBubbleHint.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantBubbleHint.kt) / [OverlayGeometry.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/OverlayGeometry.kt) / [AssistantScreenCaptureService.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantScreenCaptureService.kt) / [AssistantNativeTheme.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/AssistantNativeTheme.kt) / [MainActivity.kt](../../../missionbook-flutter/android/app/src/main/kotlin/chat/liuxin/mission_book/MainActivity.kt) | 悬浮球旁唯一短时提示窗口与 `OverlayVoiceStatus` 投影、提示几何；屏幕捕获与悬浮几何；原生自绘表面共用设计令牌；系统桥、外部入口、设备能力与通道注册 |
 | [windows_assistant_overlay.cpp](../../../missionbook-flutter/windows/runner/windows_assistant_overlay.cpp) / [windows_system_tray.cpp](../../../missionbook-flutter/windows/runner/windows_system_tray.cpp) / [windows_usage_monitor.cpp](../../../missionbook-flutter/windows/runner/windows_usage_monitor.cpp) | Windows 悬浮窗、系统托盘与使用监控 |
 
+悬浮球动作按相邻圆心距离排布，矮屏收紧间距时仍需避免热区重叠。通话窗折叠时只显示最新消息预览，展开时复用消息行。停止朗读随通话状态显示，最小化与挂断独立。
+
 ## 数据流概览
 
 ```text

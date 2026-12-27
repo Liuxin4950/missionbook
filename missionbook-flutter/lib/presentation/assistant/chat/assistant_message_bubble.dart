@@ -27,7 +27,7 @@ class _MessageBubble extends StatelessWidget {
   final bool firstSlice;
   final bool lastSlice;
 
-  final VoidCallback? onShowActions;
+  final ValueChanged<BuildContext>? onShowActions;
   final ValueChanged<String>? onDownloadText;
   final Future<bool> Function(String href)? onLinkTap;
   final void Function(String fileId, String name)? onOpenLibraryFile;
@@ -140,7 +140,9 @@ class _MessageBubble extends StatelessWidget {
                                       : colors.onSurface,
                                   title: Text(
                                     file.name,
-                                    style: Theme.of(context).textTheme.titleSmall
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
                                         ?.copyWith(
                                           color: isUser
                                               ? colors.onPrimaryContainer
@@ -189,19 +191,21 @@ class _MessageBubble extends StatelessWidget {
                   child: Wrap(
                     spacing: AppMetrics.spaceXs,
                     children: [
-                      IconButton(
-                        key: isUser
-                            ? const Key('assistant-user-message-actions')
-                            : const Key('assistant-message-actions'),
-                        tooltip: '消息操作',
-                        constraints: const BoxConstraints.tightFor(
-                          width: AppMetrics.touchTargetMin,
-                          height: AppMetrics.touchTargetMin,
-                        ),
-                        onPressed: onShowActions,
-                        icon: const Icon(
-                          Icons.more_horiz,
-                          size: AppMetrics.iconMd,
+                      Builder(
+                        builder: (anchor) => IconButton(
+                          key: isUser
+                              ? const Key('assistant-user-message-actions')
+                              : const Key('assistant-message-actions'),
+                          tooltip: '消息操作',
+                          constraints: const BoxConstraints.tightFor(
+                            width: AppMetrics.touchTargetMin,
+                            height: AppMetrics.touchTargetMin,
+                          ),
+                          onPressed: () => onShowActions!(anchor),
+                          icon: const Icon(
+                            Icons.more_horiz,
+                            size: AppMetrics.iconMd,
+                          ),
                         ),
                       ),
                       if (!isUser && text.isNotEmpty)
@@ -358,7 +362,11 @@ class _LibraryReferenceBubbleCard extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.description_outlined, color: fg, size: AppMetrics.iconMd),
+            Icon(
+              Icons.description_outlined,
+              color: fg,
+              size: AppMetrics.iconMd,
+            ),
             const SizedBox(width: AppMetrics.spaceSm),
             Flexible(
               child: Column(
@@ -368,9 +376,9 @@ class _LibraryReferenceBubbleCard extends StatelessWidget {
                     name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: fg,
-                    ),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleSmall?.copyWith(color: fg),
                   ),
                   if (subtitle.isNotEmpty)
                     Text(
