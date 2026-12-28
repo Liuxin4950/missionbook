@@ -31,9 +31,10 @@ internal class AssistantOverlayRequestBubble(
     private val onAct: (action: String, actionId: String?, optionId: String?, text: String?) -> Unit,
     private val enableIme: () -> Unit,
 ) : LinearLayout(context) {
+    private val p = AssistantNativeTheme.palette(context)
     private val actions = AssistantOverlayPendingRules.bubbleActions(request)
     private val inputs = mutableMapOf<View, Boolean>()
-    private val status = textView("", AssistantNativeTheme.textCaption, AssistantNativeTheme.textSecondary).apply {
+    private val status = textView("", AssistantNativeTheme.textCaption, p.textSecondary).apply {
         visibility = GONE
     }
     private var busy = false
@@ -58,22 +59,22 @@ internal class AssistantOverlayRequestBubble(
         setPadding(dp(AssistantNativeTheme.spaceMd), 0,
             dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm))
         background = AssistantNativeTheme.surface(
-            context, AssistantNativeTheme.cardSurface,
-            AssistantNativeTheme.radiusLg, AssistantNativeTheme.hairline, 1f,
+            context, p.cardSurface,
+            AssistantNativeTheme.radiusLg, p.hairline, 1f,
         )
         elevation = dp(6).toFloat()
         addView(header(AssistantOverlayPendingRules.kindLabel(request["kind"] as? String)), LayoutParams(-1, -2))
         val body = LinearLayout(context).apply { orientation = VERTICAL }
         addView(ScrollView(context).apply { addView(body) }, LayoutParams(-1, -2, 1f))
         val summary = (request["summary"] as? String).orEmpty().trim().ifBlank { "助手有新消息" }
-        body.addView(textView(summary, AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
+        body.addView(textView(summary, AssistantNativeTheme.textBody, p.textPrimary).apply {
             setLineSpacing(0f, 1.15f)
             setTypeface(null, Typeface.BOLD)
             setOnClickListener { if (!busy) onOpen() }
         }, LayoutParams(-1, -2))
         val reason = (request["blockingReason"] as? String).orEmpty().trim()
         if (reason.isNotEmpty()) {
-            body.addView(textView(reason, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textSecondary),
+            body.addView(textView(reason, AssistantNativeTheme.textMetadata, p.textSecondary),
                 LayoutParams(-1, -2).apply { topMargin = dp(AssistantNativeTheme.spaceXs) })
         }
 
@@ -114,8 +115,8 @@ internal class AssistantOverlayRequestBubble(
                 background = InsetDrawable(AssistantNativeTheme.inputSurface(context), 0, inset, 0, inset)
                 setPadding(dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm),
                     dp(AssistantNativeTheme.spaceMd), dp(AssistantNativeTheme.spaceSm))
-                setTextColor(AssistantNativeTheme.textPrimary)
-                setHintTextColor(AssistantNativeTheme.textSecondary)
+                setTextColor(p.textPrimary)
+                setHintTextColor(p.textSecondary)
                 setOnTouchListener { _, event ->
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                         enableIme()
@@ -157,25 +158,25 @@ internal class AssistantOverlayRequestBubble(
         gravity = Gravity.CENTER_VERTICAL
         addView(android.widget.ImageView(context).apply {
             setImageResource(R.drawable.assistant_book)
-            imageTintList = ColorStateList.valueOf(AssistantNativeTheme.primary)
+            imageTintList = ColorStateList.valueOf(p.primary)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LayoutParams(dp(AssistantNativeTheme.overlayIcon), dp(AssistantNativeTheme.overlayIcon)))
-        addView(textView(assistantName, AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary).apply {
+        addView(textView(assistantName, AssistantNativeTheme.textBody, p.textPrimary).apply {
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(AssistantNativeTheme.spaceXs), 0, 0, 0)
         }, LayoutParams(0, -2, 1f))
-        addView(textView(kind, AssistantNativeTheme.textCaption, AssistantNativeTheme.primary).apply {
-            background = AssistantNativeTheme.surface(context, AssistantNativeTheme.primarySoft, AssistantNativeTheme.radiusXxl)
+        addView(textView(kind, AssistantNativeTheme.textCaption, p.primary).apply {
+            background = AssistantNativeTheme.surface(context, p.primarySoft, AssistantNativeTheme.radiusXxl)
             setPadding(dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs),
                 dp(AssistantNativeTheme.spaceSm), dp(AssistantNativeTheme.spaceXs))
         }, LayoutParams(-2, -2))
         addView(android.widget.ImageButton(context).apply {
             setImageResource(R.drawable.assistant_close)
-            imageTintList = ColorStateList.valueOf(AssistantNativeTheme.textSecondary)
+            imageTintList = ColorStateList.valueOf(p.textSecondary)
             contentDescription = "收起提醒"
-            AssistantNativeTheme.styleOverlayIcon(this, AssistantNativeTheme.cardSurface)
+            AssistantNativeTheme.styleOverlayIcon(this, p.cardSurface)
             setOnClickListener { if (!busy) onDismiss() }
         }, LayoutParams(dp(AssistantNativeTheme.minTouchDp), dp(AssistantNativeTheme.minTouchDp)))
     }
@@ -219,7 +220,7 @@ internal class AssistantOverlayRequestBubble(
         }
         if (message != null) {
             status.text = message
-            status.setTextColor(AssistantNativeTheme.textSecondary)
+            status.setTextColor(p.textSecondary)
             status.visibility = VISIBLE
         } else {
             status.visibility = GONE
@@ -229,7 +230,7 @@ internal class AssistantOverlayRequestBubble(
     fun showError(message: String) {
         setBusy(false)
         status.text = message
-        status.setTextColor(AssistantNativeTheme.error)
+        status.setTextColor(p.error)
         status.visibility = VISIBLE
     }
 

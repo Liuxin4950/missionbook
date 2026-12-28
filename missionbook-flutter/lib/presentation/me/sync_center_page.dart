@@ -17,6 +17,7 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_chrome.dart';
 import '../widgets/app_settings_widgets.dart';
+import '../widgets/app_sheets.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
 import 'cloud_account_page.dart';
@@ -89,7 +90,8 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
     }
     _accountChanged();
     if (widget.service.signedIn &&
-        (widget.account == null || widget.account!.syncEnabledForCurrentDevice)) {
+        (widget.account == null ||
+            widget.account!.syncEnabledForCurrentDevice)) {
       unawaited(widget.service.refreshHead());
     }
     await Future.wait([_loadSnapshots(), _loadBinding()]);
@@ -172,7 +174,8 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
         snapshotSync: widget.service,
         backup: widget.backup,
         device: widget.device,
-        initialLocation: widget.service.signedIn &&
+        initialLocation:
+            widget.service.signedIn &&
                 (widget.account == null ||
                     widget.account!.syncEnabledForCurrentDevice)
             ? DataLocation.cloud
@@ -181,7 +184,8 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
     );
     if (!mounted) return;
     if (widget.service.signedIn &&
-        (widget.account == null || widget.account!.syncEnabledForCurrentDevice)) {
+        (widget.account == null ||
+            widget.account!.syncEnabledForCurrentDevice)) {
       unawaited(widget.service.refreshHead());
     }
     await _loadSnapshots();
@@ -250,28 +254,17 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
   }
 
   Future<void> _restoreSnapshot(PreSyncSnapshotInfo info) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('还原同步前快照？'),
-        content: Text(
+      title: '还原同步前快照？',
+      message:
           '将把本机业务数据还原到 ${_formatTime(info.savedAt.toLocal())} 的同步前状态，'
           '并清空本机同步基线。附件原件不会被删除。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            key: const Key('sync-center-restore-confirm'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确认还原'),
-          ),
-        ],
-      ),
+      confirmText: '确认还原',
+      confirmKey: const Key('sync-center-restore-confirm'),
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     if (_working || widget.service.busy) return;
     setState(() {
       _working = true;
@@ -291,25 +284,15 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
   }
 
   Future<void> _unbind() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('解除同步绑定？'),
-        content: const Text('将解除本机与当前同步账号的绑定并清空本地同步基线；本机任务、记录、会话与附件不会删除。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            key: const Key('sync-center-unbind-confirm'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确认解除'),
-          ),
-        ],
-      ),
+      title: '解除同步绑定？',
+      message: '将解除本机与当前同步账号的绑定并清空本地同步基线；本机任务、记录、会话与附件不会删除。',
+      confirmText: '确认解除',
+      confirmKey: const Key('sync-center-unbind-confirm'),
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     if (_working || widget.service.busy) return;
     setState(() {
       _working = true;
@@ -358,7 +341,8 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
         final signedIn = widget.service.signedIn;
         final deviceAuthorized =
             account == null || account.syncEnabledForCurrentDevice;
-        final canSync = signedIn && deviceAuthorized && preferences.scope.isNotEmpty;
+        final canSync =
+            signedIn && deviceAuthorized && preferences.scope.isNotEmpty;
         final currentAccountId = account?.currentUser?.id;
         final bindingMismatch =
             currentAccountId != null &&
@@ -374,7 +358,9 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
               if (signedIn && deviceAuthorized)
                 IconButton(
                   tooltip: '刷新云端状态',
-                  onPressed: busy ? null : () => unawaited(widget.service.refreshHead()),
+                  onPressed: busy
+                      ? null
+                      : () => unawaited(widget.service.refreshHead()),
                   icon: const Icon(Icons.refresh_rounded),
                 ),
             ],
@@ -403,27 +389,17 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                   padding: EdgeInsets.zero,
                   child: AppSettingsCardColumn(
                     children: [
-                      AppSettingsRow(
+                      AppSettingsRow.toggle(
                         icon: Icons.sync_rounded,
                         title: '自动同步',
                         help: '启动或回前台时检查云端，本机更改静默约 90 秒后自动同步；关闭后仍可手动同步。',
-                        enabled: !busy && widget.service.initialized,
-                        onTap: busy || !widget.service.initialized
+                        switchKey: const Key('sync-center-automatic-switch'),
+                        checked: preferences.automatic,
+                        onChanged: busy || !widget.service.initialized
                             ? null
-                            : () => _savePreferences(
-                                preferences.copyWith(
-                                  automatic: !preferences.automatic,
-                                ),
+                            : (value) => _savePreferences(
+                                preferences.copyWith(automatic: value),
                               ),
-                        trailing: Switch(
-                          key: const Key('sync-center-automatic-switch'),
-                          value: preferences.automatic,
-                          onChanged: busy || !widget.service.initialized
-                              ? null
-                              : (value) => _savePreferences(
-                                  preferences.copyWith(automatic: value),
-                                ),
-                        ),
                       ),
                       if (widget.dataManagement != null)
                         AppSettingsRow(
@@ -496,7 +472,9 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                         color: _error != null
                             ? colors.errorSoft
                             : colors.primarySoft,
-                        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                        borderRadius: BorderRadius.circular(
+                          AppMetrics.radiusMd,
+                        ),
                       ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -779,7 +757,9 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                   const SizedBox(height: AppMetrics.spaceXs),
                   Text(
                     '继续同步前请先解除旧绑定（仅清理同步基线，不会删除本机任何任务或记录）。',
-                    style: text.bodySmall?.copyWith(color: colors.textSecondary),
+                    style: text.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                    ),
                   ),
                   const SizedBox(height: AppMetrics.spaceSm),
                   FilledButton.tonal(
@@ -885,7 +865,7 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
           AppSettingsCardColumn(
             children: [
               for (final category in SyncScopeCategory.values)
-                AppSettingsRow(
+                AppSettingsRow.toggle(
                   icon: _scopeCategoryIcon(category),
                   title: category.label,
                   value: _scopeCategoryStatus(
@@ -899,23 +879,12 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                     scope: scope,
                     hasDependents: hasDependents,
                   ),
-                  enabled: enabled,
-                  onTap: enabled
-                      ? () => applyScope(
-                          scope.withCategory(
-                            category,
-                            !scope.contains(category),
-                          ),
-                        )
+                  switchKey: Key('sync-scope-switch-${category.name}'),
+                  checked: scope.contains(category),
+                  onChanged: enabled
+                      ? (value) =>
+                            applyScope(scope.withCategory(category, value))
                       : null,
-                  trailing: Switch(
-                    key: Key('sync-scope-switch-${category.name}'),
-                    value: scope.contains(category),
-                    onChanged: enabled
-                        ? (value) =>
-                              applyScope(scope.withCategory(category, value))
-                        : null,
-                  ),
                 ),
             ],
           ),

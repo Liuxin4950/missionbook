@@ -258,20 +258,18 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                         ],
                       ),
                     ),
-                    AppSettingsRow(
+                    AppSettingsRow.toggle(
                       icon: Icons.block_outlined,
                       title: '拦截重复写入',
                       help: '同一轮重复提交完全相同的写入参数时保护；长文循环追加场景可关闭。',
-                      trailing: Switch(
-                        value: _draft.pauseOnDuplicateWrite,
-                        onChanged: enabled
-                            ? (value) => setState(
-                                () => _draft = _draft.copyWith(
-                                  pauseOnDuplicateWrite: value,
-                                ),
-                              )
-                            : null,
-                      ),
+                      checked: _draft.pauseOnDuplicateWrite,
+                      onChanged: enabled
+                          ? (value) => setState(
+                              () => _draft = _draft.copyWith(
+                                pauseOnDuplicateWrite: value,
+                              ),
+                            )
+                          : null,
                     ),
                     _SliderSetting(
                       icon: Icons.flag_outlined,
@@ -291,21 +289,19 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                     ),
                     if (!kIsWeb &&
                         defaultTargetPlatform == TargetPlatform.windows)
-                      AppSettingsRow(
+                      AppSettingsRow.toggle(
                         key: const Key('execution-minimize-to-tray'),
                         icon: Icons.minimize_rounded,
                         title: '关闭时最小化到托盘',
                         help: '有活动任务或已启用定时任务时，关闭窗口隐藏到托盘；托盘菜单可彻底退出。',
-                        trailing: Switch(
-                          value: _draft.minimizeToTrayWhenActive,
-                          onChanged: enabled
-                              ? (value) => setState(
-                                  () => _draft = _draft.copyWith(
-                                    minimizeToTrayWhenActive: value,
-                                  ),
-                                )
-                              : null,
-                        ),
+                        checked: _draft.minimizeToTrayWhenActive,
+                        onChanged: enabled
+                            ? (value) => setState(
+                                () => _draft = _draft.copyWith(
+                                  minimizeToTrayWhenActive: value,
+                                ),
+                              )
+                            : null,
                       ),
                   ],
                 ),
@@ -315,20 +311,18 @@ class _ExecutionSettingsFormState extends State<_ExecutionSettingsForm> {
                 help: '上下文接近窗口上限时自动压缩历史',
                 child: AppSettingsCardColumn(
                   children: [
-                    AppSettingsRow(
+                    AppSettingsRow.toggle(
                       icon: Icons.compress_outlined,
                       title: '自动压缩历史上下文',
                       help: '优先裁剪历史超长工具输出，再生成摘要；失败时不中断未溢出的对话。',
-                      trailing: Switch(
-                        value: _draft.autoCompactionEnabled,
-                        onChanged: enabled
-                            ? (value) => setState(
-                                () => _draft = _draft.copyWith(
-                                  autoCompactionEnabled: value,
-                                ),
-                              )
-                            : null,
-                      ),
+                      checked: _draft.autoCompactionEnabled,
+                      onChanged: enabled
+                          ? (value) => setState(
+                              () => _draft = _draft.copyWith(
+                                autoCompactionEnabled: value,
+                              ),
+                            )
+                          : null,
                     ),
                     _SliderSetting(
                       icon: Icons.water_drop_outlined,

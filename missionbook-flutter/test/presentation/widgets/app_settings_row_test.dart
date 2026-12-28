@@ -122,7 +122,7 @@ void main() {
     expect(find.text('组合行详细说明'), findsOneWidget);
   });
 
-  testWidgets('SettingsPage 宽屏双列瀑布流并聚合助手与数据分组', (tester) async {
+  testWidgets('SettingsPage 宽屏双列分开展示应用偏好和账号与数据', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -155,21 +155,21 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('助手与数据'), findsOneWidget);
-    expect(find.text('界面'), findsOneWidget);
+    expect(find.text('应用偏好'), findsOneWidget);
+    expect(find.text('账号与数据'), findsOneWidget);
     expect(find.text('提醒与权限'), findsOneWidget);
-    expect(find.text('更多'), findsOneWidget);
+    expect(find.text('帮助与关于'), findsOneWidget);
     expect(find.text('助手'), findsNothing);
     expect(find.text('数据'), findsNothing);
 
     // Verify 2-column masonry on wide screen.
     expect(
-      tester.getTopLeft(find.text('助手与数据')).dx,
-      lessThan(tester.getTopLeft(find.text('界面')).dx),
+      tester.getTopLeft(find.text('应用偏好')).dx,
+      lessThan(tester.getTopLeft(find.text('账号与数据')).dx),
     );
     expect(
-      tester.getTopLeft(find.text('助手与数据')).dy,
-      closeTo(tester.getTopLeft(find.text('界面')).dy, 1),
+      tester.getTopLeft(find.text('应用偏好')).dy,
+      closeTo(tester.getTopLeft(find.text('账号与数据')).dy, 1),
     );
     expect(tester.takeException(), isNull);
   });

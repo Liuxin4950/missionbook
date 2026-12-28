@@ -1,10 +1,10 @@
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../shared/assistant_markdown.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_expansion.dart';
@@ -242,7 +242,6 @@ class _SkillBodyState extends State<_SkillBody> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return FutureBuilder<String>(
       future: _document,
       builder: (_, snapshot) {
@@ -256,13 +255,11 @@ class _SkillBodyState extends State<_SkillBody> {
           );
         }
         if (!snapshot.hasData) return const LinearProgressIndicator();
-        return MarkdownBody(
-          data: snapshot.data!.replaceFirst(
+        return AssistantMarkdown(
+          text: snapshot.data!.replaceFirst(
             RegExp(r'^---[\s\S]*?\n---\s*'),
             '',
           ),
-          selectable: true,
-          styleSheet: MarkdownStyleSheet.fromTheme(theme),
         );
       },
     );

@@ -10,6 +10,7 @@ export 'src/companion_recall_api.dart';
 export 'src/companion_signals.dart';
 export 'src/companion_signals_api.dart';
 export 'src/companion_local_store.dart';
-export 'src/companion_memory_store.dart';
+export 'src/companion_memory_store_web.dart'
+    if (dart.library.io) 'src/companion_memory_store.dart';
 export 'src/companion_memory_rules.dart';
 export 'src/errors.dart' show DshRemoteException;

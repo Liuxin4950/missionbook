@@ -217,7 +217,8 @@ final class AssistantOperationPendingAdapter implements PendingRequestAdapter {
       final createdAt = DateTime.now().millisecondsSinceEpoch;
       final result = <PendingRequest>[];
       for (final operation in controller.operations) {
-        if (operation.status != AssistantOperationStatus.waitingConfirmation) {
+        if (operation.status != AssistantOperationStatus.waitingConfirmation &&
+            operation.status != AssistantOperationStatus.unknown) {
           continue;
         }
         final isPlan =

@@ -23,11 +23,21 @@ enum AppSettingEntryId {
   appearance,
   uiScale,
   motion,
+  motionCurve,
+  pageStyle,
+  openSubpagesInPane,
   todayWidget,
   usageWidget,
   permissions,
   about,
+  onboarding,
+  checkUpdate,
+  releaseHistory;
+
+  AppSettingEntry get entry => _settingsById[this]!;
 }
+
+final _settingsById = {for (final entry in appSettingsCatalog) entry.id: entry};
 
 class AppSettingEntry {
   const AppSettingEntry({
@@ -72,7 +82,7 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.cloudSync,
     title: '云端同步',
-    group: '助手与数据',
+    group: '账号与数据',
     subtitle: '细分同步任务与 AI 会话、冲突处理、模型同步与快照还原',
     keywords: [
       'sync',
@@ -92,7 +102,7 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.cloudAccount,
     title: '云端账号与设备',
-    group: '助手与数据',
+    group: '账号与数据',
     subtitle: '登录注册、昵称密码、设备列表与本机同步授权',
     keywords: ['account', 'login', 'device', '账号', '登录', '设备', '授权', '密码'],
     requiresCloud: true,
@@ -101,15 +111,25 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.dataBackup,
     title: '数据备份',
-    group: '助手与数据',
+    group: '账号与数据',
     subtitle: '本地导出或恢复业务数据、会话、资料库与离线语音模型',
-    keywords: ['backup', 'restore', 'export', 'import', '备份', '恢复', '导出', '导入', 'zip'],
+    keywords: [
+      'backup',
+      'restore',
+      'export',
+      'import',
+      '备份',
+      '恢复',
+      '导出',
+      '导入',
+      'zip',
+    ],
     frequencyBonus: 5,
   ),
   AppSettingEntry(
     id: AppSettingEntryId.dataManagement,
     title: '数据管理',
-    group: '助手与数据',
+    group: '账号与数据',
     subtitle: '查看本机与云端存储占用，按类别精准清理数据',
     keywords: ['storage', 'cleanup', 'delete', '数据管理', '占用', '空间', '清理', '删除'],
     requiresDataManagement: true,
@@ -118,16 +138,30 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.assistantGeneral,
     title: 'AI 助手设置',
-    group: '助手与数据',
+    group: '应用偏好',
     subtitle: '角色人格、权限模式、主动规划与桌面悬浮入口',
-    keywords: ['assistant', 'ai', 'persona', '角色', '人格', '书祺', '权限', '悬浮窗'],
+    keywords: [
+      'assistant',
+      'ai',
+      'persona',
+      '角色',
+      '人格',
+      '书祺',
+      '权限',
+      '悬浮窗',
+      '规划策略',
+      '排期授权',
+      '生成期间消息模式',
+      '排队',
+      '引导当前轮',
+    ],
     requiresAssistant: true,
     frequencyBonus: 5,
   ),
   AppSettingEntry(
     id: AppSettingEntryId.assistantModels,
-    title: 'AI 模型与服务',
-    group: 'AI 助手',
+    title: 'AI 模型',
+    group: '模型与工具',
     subtitle: '管理模型供应商、API Key、默认模型与摘要模型',
     keywords: [
       'model',
@@ -145,9 +179,9 @@ const appSettingsCatalog = <AppSettingEntry>[
   ),
   AppSettingEntry(
     id: AppSettingEntryId.assistantVoiceOutput,
-    title: '朗读与音色（TTS）',
-    group: 'AI 助手',
-    subtitle: '配置系统语音、DeepSeek、小米 MiMo、OpenAI、硅基流动、阿里云百炼与自定义音色',
+    title: '朗读与音色',
+    group: '语音',
+    subtitle: '设置系统语音、在线合成与自定义音色',
     keywords: [
       'tts',
       'voice',
@@ -157,6 +191,11 @@ const appSettingsCatalog = <AppSettingEntry>[
       'cosyvoice',
       'qwen',
       'deepseek',
+      'openai',
+      '小米',
+      '硅基流动',
+      '阿里云',
+      '百炼',
       '音色',
       '朗读',
       '语音合成',
@@ -172,16 +211,26 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.assistantVoiceCall,
     title: '语音通话',
-    group: 'AI 助手',
+    group: '语音',
     subtitle: '停顿判停、插话打断、口语化回答、语速与免提设置',
-    keywords: ['call', 'phone', 'bargein', '通话', '语音通话', '插话', '打断', '语速', '免提'],
+    keywords: [
+      'call',
+      'phone',
+      'bargein',
+      '通话',
+      '语音通话',
+      '插话',
+      '打断',
+      '语速',
+      '免提',
+    ],
     requiresAssistant: true,
     frequencyBonus: 4,
   ),
   AppSettingEntry(
     id: AppSettingEntryId.assistantSpeechInput,
-    title: '语音输入与转写',
-    group: 'AI 助手',
+    title: '语音输入',
+    group: '语音',
     subtitle: '离线 SenseVoice 识别模型或在线录音转写服务',
     keywords: ['asr', 'stt', 'mic', 'sensevoice', '语音输入', '麦克风', '转写', '离线语音'],
     requiresAssistant: true,
@@ -190,7 +239,7 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.assistantExecution,
     title: '执行循环与上下文',
-    group: 'AI 助手',
+    group: '模型与工具',
     subtitle: '单轮步数、重复保护、自动压缩水位与持续目标续轮预算',
     keywords: ['loop', 'context', 'compact', '上下文', '压缩', '步数', '熔断', '托盘'],
     requiresAssistant: true,
@@ -199,7 +248,7 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.assistantSkills,
     title: '规划技能',
-    group: 'AI 助手',
+    group: '模型与工具',
     subtitle: '查看内置技能与自定义 SKILLS.md 操作指南',
     keywords: ['skill', 'skills', '技能', '指南', '提示词'],
     requiresAssistant: true,
@@ -208,17 +257,17 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.assistantSchedules,
     title: '定时任务',
-    group: 'AI 助手',
-    subtitle: '管理自动触发的定时提醒与规划投递任务',
+    group: '记忆与自动化',
+    subtitle: '管理规划和开发模式的定时任务与投递历史',
     keywords: ['schedule', 'cron', 'timer', '定时', '定时任务', '周期'],
     requiresAssistant: true,
     frequencyBonus: 2,
   ),
   AppSettingEntry(
     id: AppSettingEntryId.assistantMemory,
-    title: 'AI 日记本（长期记忆）',
-    group: 'AI 助手',
-    subtitle: '查看、编辑、忘却长期记忆与自动抽取开关',
+    title: 'AI 日记本',
+    group: '记忆与自动化',
+    subtitle: '查看、编辑或忘记已保存的偏好与事实',
     keywords: ['memory', 'diary', '记忆', '日记本', '偏好'],
     requiresAssistant: true,
     frequencyBonus: 3,
@@ -226,7 +275,7 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.assistantWebSearch,
     title: '联网搜索',
-    group: 'AI 助手',
+    group: '模型与工具',
     subtitle: '配置 Tavily 搜索密钥与每月本地额度上限',
     keywords: ['web', 'search', 'tavily', '联网', '搜索', '额度'],
     requiresAssistant: true,
@@ -235,25 +284,45 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.assistantAutoAnalysis,
     title: '自动总结',
-    group: 'AI 助手',
-    subtitle: '配置任务、节点与目标的分层自动复盘范围',
-    keywords: ['analysis', 'summary', 'review', '总结', '复盘', '分析'],
+    group: '记忆与自动化',
+    subtitle: '设置任务、节点、目标的复盘范围和自动整理对话记忆',
+    keywords: [
+      'analysis',
+      'summary',
+      'review',
+      '总结',
+      '复盘',
+      '分析',
+      '记忆抽取',
+      '自动提取',
+    ],
     requiresAssistant: true,
     frequencyBonus: 2,
   ),
   AppSettingEntry(
     id: AppSettingEntryId.assistantSupervision,
     title: '主动监督',
-    group: 'AI 助手',
-    subtitle: '应用使用记录、智能督促、静默时段与免提醒名单',
-    keywords: ['supervision', 'proactive', 'usage', '监督', '主动提醒', '免打扰', '应用使用'],
+    group: '权限',
+    subtitle: '应用使用记录、智能监督、提醒频率、安静时段与免提醒应用',
+    keywords: [
+      'supervision',
+      'proactive',
+      'usage',
+      '监督',
+      '主动提醒',
+      '免打扰',
+      '应用使用',
+      '静默时段',
+      '白名单',
+      '应用感知',
+    ],
     requiresAssistant: true,
     frequencyBonus: 3,
   ),
   AppSettingEntry(
     id: AppSettingEntryId.assistantDevelopment,
-    title: '开发模式（DSH）',
-    group: 'AI 助手',
+    title: '开发模式',
+    group: '设备与扩展',
     subtitle: '管理本机 DSH 开发环境、运行方式与模型同步',
     keywords: ['dev', 'dsh', 'code', '开发模式', '开发环境', '代码'],
     requiresAssistant: true,
@@ -262,7 +331,7 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.appearance,
     title: '外观',
-    group: '界面',
+    group: '应用偏好',
     subtitle: '跟随系统、浅色或深色主题',
     keywords: ['theme', 'dark', 'light', '外观', '深色', '浅色', '暗黑', '主题'],
     frequencyBonus: 4,
@@ -270,23 +339,44 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.uiScale,
     title: '界面比例',
-    group: '界面',
+    group: '应用偏好',
     subtitle: '调整全局文字与控件紧凑度',
     keywords: ['scale', 'font', 'size', '缩放', '字号', '字体', '比例'],
     frequencyBonus: 3,
   ),
   AppSettingEntry(
     id: AppSettingEntryId.motion,
-    title: '动效与分页',
-    group: '界面',
-    subtitle: '动效强度、页面切换风格与宽屏右侧工作区',
-    keywords: ['motion', 'animation', 'pane', '动效', '动画', '切换', '分页', '双栏'],
-    frequencyBonus: 2,
+    title: '动效',
+    group: '应用偏好',
+    subtitle: '跟随系统、开启动效或减少动效',
+    keywords: ['motion', 'animation', '动效', '动画', '强度', '预览'],
+    frequencyBonus: 3,
+  ),
+  AppSettingEntry(
+    id: AppSettingEntryId.motionCurve,
+    title: '动画曲线',
+    group: '应用偏好',
+    subtitle: '调整动效的节奏与手感',
+    keywords: ['curve', 'spring', '曲线', '柔和顺滑', '弹性灵动', '轻快利落', '舒缓沉稳'],
+  ),
+  AppSettingEntry(
+    id: AppSettingEntryId.pageStyle,
+    title: '页面切换',
+    group: '应用偏好',
+    subtitle: '预览页面进入和返回的动效',
+    keywords: ['transition', '转场', '过渡', '淡入', '滑动', '缩放', '共轴'],
+  ),
+  AppSettingEntry(
+    id: AppSettingEntryId.openSubpagesInPane,
+    title: '以分页打开子页面',
+    group: '应用偏好',
+    subtitle: '平板与大屏使用可调的右侧工作区',
+    keywords: ['pane', '分页', '分屏', '双栏', '分栏', '侧栏', '宽屏'],
   ),
   AppSettingEntry(
     id: AppSettingEntryId.todayWidget,
     title: '今日任务小组件',
-    group: '界面',
+    group: '桌面小组件',
     subtitle: '配置 Android 桌面 2×1 / 2×2 / 4×2 任务小组件外观',
     keywords: ['widget', 'today', '小组件', '桌面组件', '今日任务'],
     androidOnly: true,
@@ -295,7 +385,7 @@ const appSettingsCatalog = <AppSettingEntry>[
   AppSettingEntry(
     id: AppSettingEntryId.usageWidget,
     title: '使用统计小组件',
-    group: '界面',
+    group: '桌面小组件',
     subtitle: '配置 Android 桌面亮屏与前台应用统计小组件',
     keywords: ['widget', 'usage', '小组件', '使用统计', '屏幕时间'],
     androidOnly: true,
@@ -311,10 +401,31 @@ const appSettingsCatalog = <AppSettingEntry>[
   ),
   AppSettingEntry(
     id: AppSettingEntryId.about,
-    title: '关于与检查更新',
-    group: '关于',
-    subtitle: '查看版本号、检查客户端更新、查看引导与开源说明',
-    keywords: ['about', 'update', 'version', '关于', '更新', '版本', '引导'],
+    title: '关于 MissionBook',
+    group: '帮助与关于',
+    subtitle: '查看版本号、隐私与开源说明',
+    keywords: ['about', 'version', '关于', '版本'],
+  ),
+  AppSettingEntry(
+    id: AppSettingEntryId.onboarding,
+    title: '使用引导',
+    group: '帮助与关于',
+    subtitle: '重新查看入门介绍和操作示例',
+    keywords: ['onboarding', '入门', '教程', '新手'],
+  ),
+  AppSettingEntry(
+    id: AppSettingEntryId.releaseHistory,
+    title: '更新日志',
+    group: '帮助与关于',
+    subtitle: '查看历史版本的发布内容',
+    keywords: ['changelog', '历史版本', '更新记录'],
+  ),
+  AppSettingEntry(
+    id: AppSettingEntryId.checkUpdate,
+    title: '检查更新',
+    group: '帮助与关于',
+    subtitle: '检查客户端新版本与下载安装包',
+    keywords: ['update', '升级', '下载', '新版'],
     frequencyBonus: 2,
   ),
 ];
@@ -340,12 +451,14 @@ List<AppSettingSearchHit> searchAppSettings(
   required bool hasCloud,
   required bool hasDataManagement,
   required bool isAndroid,
+  Set<AppSettingEntryId>? available,
   int limit = 12,
 }) {
   final q = normalizeSettingsQuery(query);
   if (q.isEmpty) return const [];
   final hits = <AppSettingSearchHit>[];
   for (final entry in appSettingsCatalog) {
+    if (available != null && !available.contains(entry.id)) continue;
     if (entry.requiresAssistant && !hasAssistant) continue;
     if (entry.requiresCloud && !hasCloud) continue;
     if (entry.requiresDataManagement && !hasDataManagement) continue;
@@ -401,6 +514,11 @@ List<AppSettingSearchHit> searchAppSettings(
       );
     }
   }
-  hits.sort((a, b) => b.score.compareTo(a.score));
+  hits.sort((a, b) {
+    final byScore = b.score.compareTo(a.score);
+    return byScore != 0
+        ? byScore
+        : a.entry.id.index.compareTo(b.entry.id.index);
+  });
   return hits.take(limit).toList(growable: false);
 }

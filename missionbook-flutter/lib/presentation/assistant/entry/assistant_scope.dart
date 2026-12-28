@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:agent_core/agent_core.dart';
@@ -14,6 +15,7 @@ import '../../../application/assistant/pending_request_service.dart';
 import '../../../application/notifications/pending_request_notifications.dart';
 import '../../../application/usage/app_usage_service.dart';
 import '../../../application/assistant/assistant_speech.dart';
+import '../../../application/assistant/assistant_voice_call.dart';
 import '../../../application/assistant/assistant_chat_read_aloud.dart';
 import '../../../application/assistant/assistant_tts_engine.dart';
 import '../../../application/settings/device_capability_service.dart';
@@ -38,6 +40,7 @@ class AssistantScope extends InheritedWidget {
     required this.voice,
     this.readAloud,
     this.voiceOutput,
+    this.voiceCall,
     required this.missions,
     required this.goals,
     this.backup,
@@ -58,6 +61,7 @@ class AssistantScope extends InheritedWidget {
   final AssistantVoiceController voice;
   final AssistantChatReadAloud? readAloud;
   final ConfiguredAssistantVoiceOutput? voiceOutput;
+  final AssistantVoiceCall? voiceCall;
   final MissionService missions;
   final GoalService goals;
   final BackupExporter? backup;
@@ -92,6 +96,7 @@ class AssistantScope extends InheritedWidget {
       voice != oldWidget.voice ||
       readAloud != oldWidget.readAloud ||
       voiceOutput != oldWidget.voiceOutput ||
+      voiceCall != oldWidget.voiceCall ||
       backup != oldWidget.backup ||
       device != oldWidget.device ||
       deviceCapabilities != oldWidget.deviceCapabilities ||
@@ -163,18 +168,12 @@ Future<void> openAssistant(
       }
     }
     if (refusal != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(refusal)));
+      showAppNotice(context, refusal);
     }
     await showAssistantConversation(context);
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(userErrorMessage(error, fallback: '暂时无法打开助手，请重试')),
-        ),
-      );
+      showAppNotice(context, userErrorMessage(error, fallback: '暂时无法打开助手，请重试'));
     }
   }
 }
@@ -203,9 +202,7 @@ Future<void> openProactiveInboxUi(
       );
       if (!context.mounted) return;
       if (answerResult.message != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(answerResult.message!)));
+        showAppNotice(context, answerResult.message!);
       }
       if (answerResult.isSuccess) {
         if (option.id != 'undo' && option.id != 'dismiss') {
@@ -223,11 +220,7 @@ Future<void> openProactiveInboxUi(
     if (!context.mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(userErrorMessage(error, fallback: '无法打开主动建议，请稍后重试')),
-      ),
-    );
+    showAppNotice(context, userErrorMessage(error, fallback: '无法打开主动建议，请稍后重试'));
     return;
   }
   if (!context.mounted) {
@@ -235,9 +228,7 @@ Future<void> openProactiveInboxUi(
   }
   final message = result.message;
   if (message != null) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    showAppNotice(context, message);
   }
   if (result.status == ProactiveOpenStatus.opened) {
     await showAssistantConversation(context);
@@ -272,9 +263,7 @@ Future<void> showAssistantOperationReview(
   String callId,
 ) async {
   if (controller.operationFor(callId) == null) {
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(const SnackBar(content: Text('这份提案已失效，请重新提出')));
+    showAppNotice(context, '这份提案已失效，请重新提出');
     return;
   }
   await showAdaptiveSheet<void>(
@@ -385,9 +374,7 @@ Future<void> showAssistantConversation(
       return false;
     });
     if (protectedEditor) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('内容已保留在聊天草稿，完成当前编辑后可返回聊天')));
+      showAppNotice(context, '内容已保留在聊天草稿，完成当前编辑后可返回聊天');
     }
     if (initialOperationCallId != null) {
       existing.focusOperation.value = initialOperationCallId;

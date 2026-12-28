@@ -579,9 +579,7 @@ class DetailPaneHost extends StatelessWidget {
         // 只有并排右栏保留各页自己的阅读/表单限宽。
         final fullWidth =
             controller.isPaneFullScreen ||
-            !AppLayout.canShowSplitPaneForWindow(
-              MediaQuery.sizeOf(context).width,
-            );
+            !AppLayout.canShowSplitPaneForSize(MediaQuery.sizeOf(context));
         final pane = PageSurfaceScope(
           fullWidth: fullWidth,
           child: Offstage(
@@ -775,7 +773,7 @@ class _PaneSplitDoorState extends State<PaneSplitDoor> {
                               context,
                               AppMotion.quick,
                             ),
-                            curve: AppMotion.curve,
+                            curve: AppMotion.curveOf(context),
                             decoration: BoxDecoration(
                               // 闲置时退成低对比发丝线，不再像一根绿色墙；
                               // 只有悬停、聚焦或拖动时才强调为森林绿门轨。

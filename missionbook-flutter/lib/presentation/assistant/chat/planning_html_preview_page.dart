@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -11,6 +12,7 @@ import '../../../application/platform/platform_ports.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import 'development_web_surface.dart';
 import 'planning_library_preview.dart';
@@ -32,7 +34,7 @@ Future<void> openPlanningHtmlPreview(
   );
   if (isWide) {
     final size = MediaQuery.sizeOf(context);
-    return showDialog<void>(
+    return showAppDialog<void>(
       context: context,
       builder: (_) => Dialog(
         insetPadding: const EdgeInsets.all(AppMetrics.spaceXl),
@@ -89,12 +91,14 @@ class PlanningHtmlPreviewPanel extends StatefulWidget {
     required this.library,
     required this.fileId,
     required this.title,
+    this.revision,
     this.initialMode = PlanningHtmlPreviewMode.interactive,
   });
 
   final PlanningLibrary library;
   final String fileId;
   final String title;
+  final String? revision;
   final PlanningHtmlPreviewMode initialMode;
 
   @override
@@ -102,18 +106,20 @@ class PlanningHtmlPreviewPanel extends StatefulWidget {
       _PlanningHtmlPreviewPanelState();
 }
 
-/// 内嵌聊天的网页预览框；沿用同一 CSP、平台 WebView 和源码回退。
+/// 内嵌聊天的网页预览框；沿用同一 CSP、隔离沙箱 WebView 和源码回退。
 class PlanningHtmlInlinePreview extends StatelessWidget {
   const PlanningHtmlInlinePreview({
     super.key,
     required this.library,
     required this.fileId,
     required this.title,
+    this.revision,
   });
 
   final PlanningLibrary library;
   final String fileId;
   final String title;
+  final String? revision;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -129,6 +135,7 @@ class PlanningHtmlInlinePreview extends StatelessWidget {
         library: library,
         fileId: fileId,
         title: title,
+        revision: revision,
       ),
     ),
   );
@@ -143,6 +150,7 @@ class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
   PlanningHtmlPreviewHandle? _handle;
   String? _html;
   String? _error;
+  Uri? _blockedUri;
   bool _loading = true;
   bool _loadedOnce = false;
   int _loadGeneration = 0;
@@ -169,12 +177,14 @@ class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.library == widget.library &&
         oldWidget.fileId == widget.fileId &&
+        oldWidget.revision == widget.revision &&
         oldWidget.initialMode == widget.initialMode) {
       return;
     }
     _handle?.dispose();
     _handle = null;
     _html = null;
+    _blockedUri = null;
     _mode = widget.initialMode;
     _tab = _PreviewViewTab.rendered;
     _loadedOnce = true;
@@ -236,11 +246,13 @@ class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
     }
   }
 
-  Future<void> _openExternal() async {
-    final url = _handle?.url;
-    if (url == null) return;
-    final uri = Uri.tryParse(url);
+  Future<void> _openExternal([Uri? explicitUri]) async {
+    final handle = _handle;
+    final uri = explicitUri ?? Uri.tryParse(handle?.url ?? '');
     if (uri == null) return;
+    if (explicitUri == null) {
+      handle?.retainForExternalOpen();
+    }
     try {
       await url_launcher.launchUrl(
         uri,
@@ -248,9 +260,7 @@ class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
       );
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('无法调用系统浏览器打开')));
+      showAppNotice(context, '无法调用系统浏览器打开');
     }
   }
 
@@ -347,8 +357,22 @@ class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
                       key: const Key('html-preview-open-external'),
                       tooltip: '在系统浏览器打开',
                       icon: const Icon(Icons.open_in_browser_outlined),
-                      onPressed: _openExternal,
+                      onPressed: () => unawaited(_openExternal()),
                     ),
+                  IconButton(
+                    key: const Key('html-preview-expand'),
+                    tooltip: '全屏预览',
+                    icon: const Icon(Icons.open_in_full_rounded),
+                    onPressed: () => unawaited(
+                      openPlanningHtmlPreview(
+                        context,
+                        library: widget.library,
+                        fileId: widget.fileId,
+                        title: widget.title,
+                        initialMode: _mode,
+                      ),
+                    ),
+                  ),
                 ],
               ),
               Text(
@@ -374,6 +398,45 @@ class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
             child: Text(
               _error!,
               style: textTheme.bodySmall?.copyWith(color: colors.warning),
+            ),
+          ),
+        if (_blockedUri case final blocked?)
+          Container(
+            key: const Key('html-preview-blocked-banner'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceMd,
+              vertical: AppMetrics.spaceXs,
+            ),
+            color: colors.warningSoft,
+            child: Row(
+              children: [
+                Icon(
+                  Icons.shield_outlined,
+                  size: AppMetrics.iconSm,
+                  color: colors.warning,
+                ),
+                const SizedBox(width: AppMetrics.spaceSm),
+                Expanded(
+                  child: Text(
+                    '已拦截外域跳转：${blocked.host.isEmpty ? blocked.toString() : blocked.host}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(color: colors.warning),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => unawaited(_openExternal(blocked)),
+                  child: const Text('在浏览器打开'),
+                ),
+                IconButton(
+                  tooltip: '忽略',
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    size: AppMetrics.iconSm,
+                  ),
+                  onPressed: () => setState(() => _blockedUri = null),
+                ),
+              ],
             ),
           ),
         Expanded(
@@ -417,7 +480,16 @@ class _PlanningHtmlPreviewPanelState extends State<PlanningHtmlPreviewPanel> {
                   key: ValueKey('${handle.url}:${handle.mode.name}'),
                   launchUrl: handle.url,
                   controller: _webController,
-                  onOpenExternal: _openExternal,
+                  sandboxed: true,
+                  loadingLabel: '正在准备隔离网页预览…',
+                  errorTitle: '网页预览加载失败',
+                  errorHint: '隔离网页预览未能加载，可重试、切换纯静态或查看源码。',
+                  switchActionLabel: '查看源码',
+                  onBlockedNavigation: (uri) {
+                    if (!mounted) return;
+                    setState(() => _blockedUri = uri);
+                  },
+                  onOpenExternal: () => unawaited(_openExternal()),
                   onSwitchToNative: () =>
                       setState(() => _tab = _PreviewViewTab.source),
                 ),

@@ -51,6 +51,7 @@ internal class AssistantOverlayQuickMenu(
     private val pendingCount: () -> Int,
     private val onPending: () -> Unit,
 ) : FrameLayout(context) {
+    private val p = AssistantNativeTheme.palette(context)
     private var showingMore = false
     private var dismissing = false
 
@@ -178,10 +179,10 @@ internal class AssistantOverlayQuickMenu(
             contentDescription = description
             if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = description
             background = RippleDrawable(
-                ColorStateList.valueOf(AssistantNativeTheme.ripple),
+                ColorStateList.valueOf(p.ripple),
                 oval(if (icon == R.drawable.assistant_compass && usageTitle() == "监督中")
-                    AssistantNativeTheme.primarySoft else AssistantNativeTheme.cardSurface),
-                oval(AssistantNativeTheme.cardSurface),
+                    p.primarySoft else p.cardSurface),
+                oval(p.cardSurface),
             )
             elevation = dp(5).toFloat()
             setOnClickListener { action() }
@@ -233,17 +234,17 @@ internal class AssistantOverlayQuickMenu(
             intArrayOf(),
         ),
         intArrayOf(
-            AssistantNativeTheme.primaryPressed,
-            AssistantNativeTheme.primaryPressed,
-            AssistantNativeTheme.onDisabled,
-            AssistantNativeTheme.primary,
+            p.primaryPressed,
+            p.primaryPressed,
+            p.onDisabled,
+            p.primary,
         ),
     )
 
     private fun oval(color: Int, strokeColor: Int? = null) = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(color)
-        setStroke(dp(1), strokeColor ?: AssistantNativeTheme.hairline)
+        setStroke(dp(1), strokeColor ?: p.hairline)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + .5f).toInt()

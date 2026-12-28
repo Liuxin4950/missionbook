@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/pending_request.dart';
 import '../../widgets/app_chrome.dart';
+import '../../widgets/app_sheets.dart';
 import '../chat/chat_composer_controls.dart';
 
 /// 待处理动作分发回调：由调用方接入具体来源与路由。
@@ -465,39 +467,19 @@ Future<void> submitPendingRequest(
         _ => null,
       };
   if (message != null) {
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(SnackBar(content: Text(message)));
+    showAppNotice(context, message);
   }
 }
 
 Future<String?> requestSupplement(BuildContext context) {
-  var text = '';
-  return showDialog<String>(
+  return showAppTextInputDialog(
     context: context,
-    builder: (_) => StatefulBuilder(
-      builder: (context, update) => AlertDialog(
-        title: const Text('补充情况'),
-        content: TextField(
-          autofocus: true,
-          minLines: 2,
-          maxLines: 4,
-          maxLength: 1000,
-          decoration: const InputDecoration(hintText: '告诉助手实际情况'),
-          onChanged: (value) => update(() => text = value.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: text.isEmpty ? null : () => Navigator.pop(context, text),
-            child: const Text('提交'),
-          ),
-        ],
-      ),
-    ),
+    title: '补充情况',
+    hint: '告诉助手实际情况',
+    minLines: 2,
+    maxLines: 4,
+    maxLength: 1000,
+    confirmText: '提交',
   );
 }
 

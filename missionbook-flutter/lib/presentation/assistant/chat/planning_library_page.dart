@@ -1,4 +1,6 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +14,7 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_expansion.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/desktop_drop_overlay.dart';
@@ -24,17 +27,15 @@ Future<void> exportLibraryFileWithFeedback(
   PlanningLibrary library,
   String fileId,
 ) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final messenger = AppNotice.maybeOf(context);
   try {
     final result = await library.exportFile(fileId);
     if (result != null && messenger != null) {
-      messenger.showSnackBar(SnackBar(content: Text(result)));
+      messenger.show(result);
     }
   } catch (error) {
     if (messenger != null) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(userErrorMessage(error, fallback: '导出失败，请重试'))),
-      );
+      messenger.show(userErrorMessage(error, fallback: '导出失败，请重试'));
     }
   }
 }
@@ -111,6 +112,9 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   Timer? _searchDebounce;
   String _query = '';
   _LibraryCategory _category = _LibraryCategory.all;
+  String _sort = 'updated_desc';
+  int _totalCount = 0;
+  int _totalBytes = 0;
   int? _next = 0;
   bool _busy = false;
   String? _failure;
@@ -183,28 +187,14 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   Future<void> _confirmBatchDelete() async {
     final chosen = _selectedFiles;
     if (chosen.isEmpty) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('批量删除资料库副本'),
-        content: Text('将删除已选的 ${chosen.length} 个资料副本、解析结果和阅读位置。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      title: '批量删除资料库副本',
+      message: '将删除已选的 ${chosen.length} 个资料副本、解析结果和阅读位置。',
+      confirmText: '删除',
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     await _run(() async {
       for (final file in chosen) {
         final id = file['fileId'] as String?;
@@ -256,12 +246,16 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
       final page = await widget.library.list(
         offset,
         query: _query.isEmpty ? null : _query,
+        category: _category == _LibraryCategory.all ? null : _category.name,
+        sort: _sort,
       );
       if (!mounted) return;
       setState(() {
         if (first) _files.clear();
         _files.addAll((page['files'] as List).cast<Map<String, Object?>>());
         _next = page['nextOffset'] as int?;
+        _totalCount = page['total'] as int? ?? _files.length;
+        _totalBytes = page['totalBytes'] as int? ?? _totalBytes;
       });
     });
   }
@@ -292,7 +286,7 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   }
 
   Future<void> _createNote() async {
-    final saved = await showDialog<({String name, String content})>(
+    final saved = await showAppDialog<({String name, String content})>(
       context: context,
       builder: (_) => const _CreateNoteDialog(),
     );
@@ -301,9 +295,7 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
       await widget.library.saveTextFile(saved.name, saved.content);
     });
     if (mounted && _failure == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已保存「${saved.name}」到资料空间')));
+      showAppNotice(context, '已保存「${saved.name}」到资料空间');
       await _load(first: true);
     }
   }
@@ -333,9 +325,7 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
         if (skipped > 0) '跳过 $skipped 个非普通文件/文件夹',
       ];
       if (parts.isNotEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(parts.join('；'))));
+        showAppNotice(context, parts.join('；'));
       }
       if (imported > 0) await _load(first: true);
     }
@@ -379,28 +369,14 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
   Future<void> _confirmDelete(Map<String, Object?> file) async {
     final name = file['name'] as String;
     final id = file['fileId'] as String;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('删除资料库副本'),
-        content: Text('将删除「$name」的副本、解析结果和阅读位置。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      title: '删除资料库副本',
+      message: '将删除「$name」的副本、解析结果和阅读位置。',
+      confirmText: '删除',
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     await _run(() async {
       await widget.library.delete(id, name);
     });
@@ -423,6 +399,12 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
               title: const Text('打开查看'),
               onTap: () => Navigator.of(context).pop('open'),
             ),
+            if (file['originalAvailable'] != false)
+              ListTile(
+                leading: const Icon(Icons.drive_file_rename_outline),
+                title: const Text('重命名'),
+                onTap: () => Navigator.of(context).pop('rename'),
+              ),
             if (file['originalAvailable'] != false)
               ListTile(
                 leading: const Icon(Icons.download_outlined),
@@ -454,12 +436,38 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
     switch (choice) {
       case 'open':
         await _open(file);
+      case 'rename':
+        await _rename(file);
       case 'export':
         await _export(file);
       case 'reference':
         widget.onReferenceFile?.call(file);
       case 'delete':
         await _confirmDelete(file);
+    }
+  }
+
+  Future<void> _rename(Map<String, Object?> file) async {
+    final id = file['fileId'] as String?;
+    final currentName = file['name'] as String? ?? '';
+    if (id == null) return;
+    final nextName = await showAppTextInputDialog(
+      context: context,
+      title: '重命名资料',
+      label: '文件名',
+      initialValue: currentName,
+      confirmText: '保存',
+      fieldKey: const Key('library-rename-input'),
+      confirmKey: const Key('library-rename-confirm'),
+    );
+    if (!mounted || nextName == null) return;
+    final trimmed = nextName.trim();
+    if (trimmed.isEmpty || trimmed == currentName) return;
+    await _run(() async {
+      await widget.library.renameFile(id, trimmed);
+    });
+    if (mounted && _failure == null) {
+      await _load(first: true);
     }
   }
 
@@ -488,48 +496,21 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
     return parts.join(' · ');
   }
 
-  Widget _buildSearchField() => TextField(
-    key: const Key('library-search-input'),
+  Widget _buildSearchField() => AppSearchField(
+    fieldKey: const Key('library-search-input'),
     controller: _search,
-    decoration: InputDecoration(
-      isDense: true,
-      prefixIcon: const Icon(Icons.search_rounded, size: AppMetrics.iconSm),
-      hintText: '搜索文件名或格式',
-      filled: true,
-      fillColor: context.appColors.surfaceMuted,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-        borderSide: BorderSide.none,
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppMetrics.radiusPill),
-        borderSide: BorderSide(color: context.appColors.primary),
-      ),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.spaceMd,
-        vertical: AppMetrics.spaceSm,
-      ),
-      suffixIcon: _search.text.isEmpty
-          ? null
-          : IconButton(
-              tooltip: '清空搜索',
-              icon: const Icon(Icons.close_rounded, size: AppMetrics.iconSm),
-              onPressed: () {
-                _search.clear();
-                _query = '';
-                setState(() {});
-                unawaited(_load(first: true));
-              },
-            ),
-    ),
+    dense: false,
+    hintText: '搜索文件名或格式',
     onChanged: _onSearchChanged,
     onSubmitted: (value) {
       _searchDebounce?.cancel();
       _query = value.trim();
+      unawaited(_load(first: true));
+    },
+    onClear: () {
+      _search.clear();
+      _query = '';
+      setState(() {});
       unawaited(_load(first: true));
     },
   );
@@ -596,12 +577,79 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
                       : FontWeight.w500,
                 ),
                 shape: const StadiumBorder(),
-                onSelected: (_) => setState(() => _category = category),
+                onSelected: (_) {
+                  if (_category == category) return;
+                  setState(() => _category = category);
+                  unawaited(_load(first: true));
+                },
               ),
             ),
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildSummaryAndSortRow() {
+    final appColors = context.appColors;
+    const sortLabels = {
+      'updated_desc': '最近更新',
+      'name_asc': '名称',
+      'size_desc': '大小',
+    };
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            '共 $_totalCount 份${_totalBytes > 0 ? ' · ${formatPlanningBytes(_totalBytes)}' : ''}',
+            key: const Key('library-storage-summary'),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: appColors.textSecondary),
+          ),
+        ),
+        PopupMenuButton<String>(
+          key: const Key('library-sort-menu'),
+          tooltip: '排序方式',
+          initialValue: _sort,
+          onSelected: (value) {
+            if (_sort == value) return;
+            setState(() => _sort = value);
+            unawaited(_load(first: true));
+          },
+          itemBuilder: (_) => [
+            for (final entry in sortLabels.entries)
+              PopupMenuItem<String>(
+                key: Key('library-sort-${entry.key}'),
+                value: entry.key,
+                child: Text(entry.value),
+              ),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppMetrics.spaceSm,
+              vertical: AppMetrics.spaceXs,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.sort_rounded,
+                  size: AppMetrics.iconSm,
+                  color: appColors.textSecondary,
+                ),
+                const SizedBox(width: AppMetrics.spaceXs),
+                Text(
+                  sortLabels[_sort] ?? '最近更新',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: appColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -770,6 +818,7 @@ class _PlanningLibraryWorkspaceState extends State<PlanningLibraryWorkspace> {
         children: [
           _buildHeader(),
           _buildCategoryBar(),
+          _buildSummaryAndSortRow(),
           if (_selecting)
             DecoratedBox(
               key: const Key('library-batch-bar'),
@@ -962,10 +1011,16 @@ class PlanningLibraryReaderPage extends StatefulWidget {
     required this.library,
     required this.id,
     required this.title,
+    this.initialPage,
+    this.initialLine,
+    this.onInspectPage,
   });
   final PlanningLibrary library;
   final String id;
   final String title;
+  final int? initialPage;
+  final int? initialLine;
+  final PlanningVision? onInspectPage;
 
   @override
   State<PlanningLibraryReaderPage> createState() =>
@@ -996,6 +1051,8 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
   CancellationToken? _running;
   Uint8List? _preview;
   final _query = TextEditingController();
+  bool _editingText = false;
+  TextEditingController? _editController;
 
   PlanningLibrary get _library => widget.library;
   String get _id => widget.id;
@@ -1030,14 +1087,22 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
           _info!['parts'] != null ||
           (_info!['processedPages'] as Map).isNotEmpty) {
         if (_isPaged) {
-          await _loadPage(_position);
+          final totalPages = _pages ?? 1;
+          final targetPage = widget.initialPage != null && totalPages > 0
+              ? (widget.initialPage! - 1).clamp(0, totalPages - 1)
+              : _position;
+          await _loadPage(targetPage);
           if (kind == 'image' && _info!['originalAvailable'] == true) {
             try {
               _preview = await _library.previewPage(_id, _position + 1);
             } catch (_) {}
           }
         } else if (kind != 'binary') {
-          await _loadText(startLine: 1);
+          final targetLine =
+              widget.initialLine != null && widget.initialLine! >= 1
+              ? widget.initialLine!
+              : 1;
+          await _loadText(startLine: targetLine);
         }
       }
     });
@@ -1047,7 +1112,67 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
   void dispose() {
     _running?.cancel();
     _query.dispose();
+    _editController?.dispose();
     super.dispose();
+  }
+
+  Future<void> _jumpToTarget() async {
+    final isPaged = _isPaged;
+    final raw = await showAppTextInputDialog(
+      context: context,
+      title: isPaged ? '跳转页码' : '跳转行号',
+      label: isPaged ? '页码（1–${_pages ?? 1}）' : '行号（>= 1）',
+      initialValue: isPaged ? '${_position + 1}' : '$_loadedStartLine',
+      keyboardType: TextInputType.number,
+      confirmText: '跳转',
+      fieldKey: const Key('library-reader-jump-input'),
+      confirmKey: const Key('library-reader-jump-confirm'),
+    );
+    if (!mounted || raw == null) return;
+    final target = int.tryParse(raw.trim());
+    if (target == null || target < 1) {
+      setState(() => _message = isPaged ? '请输入有效页码' : '请输入有效行号');
+      return;
+    }
+    if (isPaged) {
+      final total = _pages ?? 1;
+      final clamped = total > 0 ? (target - 1).clamp(0, total - 1) : 0;
+      await _work((_) => _loadPage(clamped));
+    } else {
+      await _work((_) => _loadText(startLine: target));
+    }
+  }
+
+  Future<void> _beginEdit() async {
+    await _work((_) async {
+      final bytes = await _library.readOriginalBytes(_id);
+      final initial = bytes != null
+          ? utf8.decode(bytes, allowMalformed: true)
+          : _continuousText;
+      _editController?.dispose();
+      _editController = TextEditingController(text: initial);
+      _editingText = true;
+    });
+  }
+
+  Future<void> _saveEdit() async {
+    final controller = _editController;
+    if (controller == null) return;
+    final content = controller.text;
+    await _work((token) async {
+      await _library.replaceTextFile(_id, content: content);
+      _info = await _library.describe(_id, ensureIndex: true, token: token);
+      _editingText = false;
+      controller.dispose();
+      _editController = null;
+      await _loadText(startLine: _loadedStartLine < 1 ? 1 : _loadedStartLine);
+    });
+  }
+
+  void _cancelEdit() {
+    _editController?.dispose();
+    _editController = null;
+    setState(() => _editingText = false);
   }
 
   Future<void> _work(Future<void> Function(CancellationToken) action) async {
@@ -1259,28 +1384,14 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
   }
 
   Future<void> _delete() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('删除资料库副本'),
-        content: Text('将删除「${widget.title}」的副本、解析结果和阅读位置。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      title: '删除资料库副本',
+      message: '将删除「${widget.title}」的副本、解析结果和阅读位置。',
+      confirmText: '删除',
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     await _work((_) async {
       await _library.delete(_id, widget.title);
       if (mounted) Navigator.pop(context);
@@ -1594,14 +1705,11 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       final status = await _library.ocrStatus();
       if (!mounted) return;
       setState(() => _ocr = status);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text(
-            status.available
-                ? '已检测到 ${status.engine}（离线可用）'
-                : '暂未检测到可用离线 OCR：${status.note}',
-          ),
-        ),
+      showAppNotice(
+        context,
+        status.available
+            ? '已检测到 ${status.engine}（离线可用）'
+            : '暂未检测到可用离线 OCR：${status.note}',
       );
     } catch (_) {}
   }
@@ -1611,15 +1719,11 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
     try {
       final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!ok && mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('请手动打开「Windows 设置 → 时间和语言 → 语言和区域」')),
-        );
+        showAppNotice(context, '请手动打开「Windows 设置 → 时间和语言 → 语言和区域」');
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('请手动打开「Windows 设置 → 时间和语言 → 语言和区域」')),
-        );
+        showAppNotice(context, '请手动打开「Windows 设置 → 时间和语言 → 语言和区域」');
       }
     }
   }
@@ -2102,71 +2206,47 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
         ),
       if (_info != null && _info!['kind'] != 'binary') ...[
         if (_info!['kind'] != 'image')
-          TextField(
+          AppSearchField(
             controller: _query,
             enabled: idle,
-            decoration: InputDecoration(
-              isDense: true,
-              prefixIcon: const Icon(
-                Icons.search_rounded,
-                size: AppMetrics.iconSm,
-              ),
-              hintText: pageCount == null ? '查找正文（空格分隔多个关键词）' : '检索已处理页',
-              filled: true,
-              fillColor: appColors.card,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                borderSide: BorderSide(color: appColors.hairline),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                borderSide: BorderSide(color: appColors.hairline),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-                borderSide: BorderSide(color: appColors.primary),
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceMd,
-                vertical: AppMetrics.spaceSm + 2,
-              ),
-              suffixIcon: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_query.text.isNotEmpty)
-                    IconButton(
-                      tooltip: '清空',
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        size: AppMetrics.iconSm,
-                      ),
-                      onPressed: idle
-                          ? () {
-                              _query.clear();
-                              setState(_clearSearch);
-                            }
-                          : null,
-                    ),
-                  IconButton(
-                    tooltip: '查找',
-                    icon: const Icon(
-                      Icons.arrow_forward_rounded,
-                      size: AppMetrics.iconSm,
-                    ),
-                    onPressed: idle
-                        ? () => _work(
-                            (_) => _isPaged
-                                ? _loadPage(0, query: _query.text)
-                                : _runSearch(_query.text),
-                          )
-                        : null,
-                  ),
-                ],
-              ),
-            ),
+            dense: false,
+            hintText: pageCount == null ? '查找正文（空格分隔多个关键词）' : '检索已处理页',
             onChanged: (_) => setState(() {}),
             onSubmitted: (text) => _work(
               (_) => _isPaged ? _loadPage(0, query: text) : _runSearch(text),
+            ),
+            trailingAction: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_query.text.isNotEmpty)
+                  IconButton(
+                    tooltip: '清空',
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: AppMetrics.iconSm,
+                    ),
+                    onPressed: idle
+                        ? () {
+                            _query.clear();
+                            setState(_clearSearch);
+                          }
+                        : null,
+                  ),
+                IconButton(
+                  tooltip: '查找',
+                  icon: const Icon(
+                    Icons.arrow_forward_rounded,
+                    size: AppMetrics.iconSm,
+                  ),
+                  onPressed: idle
+                      ? () => _work(
+                          (_) => _isPaged
+                              ? _loadPage(0, query: _query.text)
+                              : _runSearch(_query.text),
+                        )
+                      : null,
+                ),
+              ],
             ),
           ),
         if (matches != null) ...[
@@ -2298,9 +2378,7 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                             ClipboardData(text: pagedText),
                           );
                           if (!context.mounted) return;
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            const SnackBar(content: Text('已复制本页文字')),
-                          );
+                          showAppNotice(context, '已复制本页文字');
                         },
                         icon: const Icon(
                           Icons.copy_rounded,
@@ -2488,7 +2566,54 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
                 label: const Text('预览网页效果'),
               ),
             ),
-          if (_part != null)
+          if (_editingText && _editController != null)
+            Card(
+              margin: EdgeInsets.zero,
+              elevation: 0,
+              color: appColors.card,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                side: BorderSide(color: appColors.hairline),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(AppMetrics.spaceMd),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      key: const Key('library-reader-edit-field'),
+                      controller: _editController,
+                      minLines: 12,
+                      maxLines: 30,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodyMedium?.copyWith(fontFamily: 'monospace'),
+                      decoration: const InputDecoration(
+                        labelText: '编辑文本内容',
+                        alignLabelWithHint: true,
+                      ),
+                    ),
+                    const SizedBox(height: AppMetrics.spaceSm),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: idle ? _cancelEdit : null,
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: AppMetrics.spaceSm),
+                        FilledButton(
+                          key: const Key('library-reader-edit-save'),
+                          onPressed: idle ? () => unawaited(_saveEdit()) : null,
+                          child: const Text('保存'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (_part != null)
             LibraryTextPreviewCard(
               text: _continuousText,
               title: widget.title,
@@ -2540,6 +2665,38 @@ class _PlanningLibraryReaderPageState extends State<PlanningLibraryReaderPage> {
       appBar: AppTopBar(
         title: widget.title,
         actions: [
+          if (_info != null && _info!['kind'] != 'binary')
+            IconButton(
+              key: const Key('library-reader-jump'),
+              tooltip: _isPaged ? '跳转页码' : '跳转行号',
+              icon: const Icon(Icons.my_location_outlined),
+              onPressed: idle ? () => unawaited(_jumpToTarget()) : null,
+            ),
+          if (_isPaged && widget.onInspectPage != null && original)
+            IconButton(
+              key: const Key('library-reader-vision'),
+              tooltip: '视觉解读当前页',
+              icon: const Icon(Icons.visibility_outlined),
+              onPressed: idle
+                  ? () => _work((token) async {
+                      await _library.processPage(
+                        _id,
+                        _position + 1,
+                        PlanningPageMethod.vision,
+                        token,
+                        vision: widget.onInspectPage,
+                      );
+                      await _loadPage(_position);
+                    })
+                  : null,
+            ),
+          if (original && _info?['writable'] == true && !_editingText)
+            IconButton(
+              key: const Key('library-reader-edit'),
+              tooltip: '编辑全文',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: idle ? () => unawaited(_beginEdit()) : null,
+            ),
           if (original &&
               isHtmlLibraryFile(_info?['extension'] as String?, widget.title))
             IconButton(

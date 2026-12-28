@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/record_entities.dart';
 import '../../records/analysis/analysis_panel.dart';
@@ -121,17 +122,11 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
       }
       await widget.service.setGoalStatus(goal, status);
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('目标已${goalStatusLabel(status)}')));
+      showAppNotice(context, '目标已${goalStatusLabel(status)}');
     } catch (error) {
       if (!mounted) return;
       _refresh();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error.toString().replaceFirst('Bad state: ', '')),
-        ),
-      );
+      showAppNotice(context, error.toString().replaceFirst('Bad state: ', ''));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -165,9 +160,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
         final notice = pending.isEmpty
             ? '已${goalMaintenanceLabel(action)}'
             : '已${goalMaintenanceLabel(action)}（${pending.join('、')}）';
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(notice)));
+        showAppNotice(context, notice);
         if (action == GoalMaintenanceAction.detach ||
             action == GoalMaintenanceAction.deleteFuture ||
             action == GoalMaintenanceAction.purge) {
@@ -176,10 +169,9 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error.toString().replaceFirst('Bad state: ', '')),
-          ),
+        showAppNotice(
+          context,
+          error.toString().replaceFirst('Bad state: ', ''),
         );
       }
     } finally {

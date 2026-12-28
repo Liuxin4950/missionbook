@@ -3,7 +3,224 @@ import 'package:flutter/material.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
+import 'app_inputs.dart';
 import 'app_menu.dart';
+
+/// 统一对话框入口：强制遵循全局动效时长、曲线与减少动效设置。
+Future<T?> showAppDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  Color? barrierColor,
+  String? barrierLabel,
+  bool useSafeArea = true,
+  bool useRootNavigator = true,
+  RouteSettings? routeSettings,
+  Offset? anchorPoint,
+  TraversalEdgeBehavior? traversalEdgeBehavior,
+}) => showDialog<T>(
+  context: context,
+  builder: builder,
+  barrierDismissible: barrierDismissible,
+  barrierColor: barrierColor,
+  barrierLabel: barrierLabel,
+  useSafeArea: useSafeArea,
+  useRootNavigator: useRootNavigator,
+  routeSettings: routeSettings,
+  anchorPoint: anchorPoint,
+  traversalEdgeBehavior: traversalEdgeBehavior,
+  animationStyle: AppMotion.overlayStyle(context),
+);
+
+/// 统一底部弹层入口：强制遵循全局动效时长、曲线、安全区与减少动效设置。
+Future<T?> showAppBottomSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  Color? backgroundColor,
+  String? barrierLabel,
+  double? elevation,
+  ShapeBorder? shape,
+  Clip? clipBehavior,
+  BoxConstraints? constraints,
+  Color? barrierColor,
+  bool isScrollControlled = true,
+  bool useRootNavigator = false,
+  bool isDismissible = true,
+  bool enableDrag = true,
+  bool showDragHandle = false,
+  bool useSafeArea = true,
+  RouteSettings? routeSettings,
+  Offset? anchorPoint,
+}) => showModalBottomSheet<T>(
+  context: context,
+  builder: builder,
+  backgroundColor: backgroundColor,
+  barrierLabel: barrierLabel,
+  elevation: elevation,
+  shape: shape,
+  clipBehavior: clipBehavior,
+  constraints: constraints,
+  barrierColor: barrierColor,
+  isScrollControlled: isScrollControlled,
+  useRootNavigator: useRootNavigator,
+  isDismissible: isDismissible,
+  enableDrag: enableDrag,
+  showDragHandle: showDragHandle,
+  useSafeArea: useSafeArea,
+  routeSettings: routeSettings,
+  anchorPoint: anchorPoint,
+  sheetAnimationStyle: AppMotion.overlayStyle(context),
+);
+
+/// 统一单输入弹窗：共享对话框样式、校验与回车提交。
+Future<String?> showAppTextInputDialog({
+  required BuildContext context,
+  required String title,
+  String? message,
+  String label = '',
+  String hint = '',
+  String initialValue = '',
+  String cancelText = '取消',
+  String confirmText = '确定',
+  int minLines = 1,
+  int maxLines = 1,
+  int? maxLength,
+  bool allowEmpty = false,
+  TextInputType? keyboardType,
+  String? Function(String value)? validator,
+  Key? fieldKey,
+  Key? confirmKey,
+}) => showAppDialog<String>(
+  context: context,
+  builder: (dialogContext) => _AppTextInputDialog(
+    title: title,
+    message: message,
+    label: label,
+    hint: hint,
+    initialValue: initialValue,
+    cancelText: cancelText,
+    confirmText: confirmText,
+    minLines: minLines,
+    maxLines: maxLines,
+    maxLength: maxLength,
+    allowEmpty: allowEmpty,
+    keyboardType: keyboardType,
+    validator: validator,
+    fieldKey: fieldKey,
+    confirmKey: confirmKey,
+  ),
+);
+
+class _AppTextInputDialog extends StatefulWidget {
+  const _AppTextInputDialog({
+    required this.title,
+    this.message,
+    required this.label,
+    required this.hint,
+    required this.initialValue,
+    required this.cancelText,
+    required this.confirmText,
+    required this.minLines,
+    required this.maxLines,
+    this.maxLength,
+    required this.allowEmpty,
+    this.keyboardType,
+    this.validator,
+    this.fieldKey,
+    this.confirmKey,
+  });
+
+  final String title;
+  final String? message;
+  final String label;
+  final String hint;
+  final String initialValue;
+  final String cancelText;
+  final String confirmText;
+  final int minLines;
+  final int maxLines;
+  final int? maxLength;
+  final bool allowEmpty;
+  final TextInputType? keyboardType;
+  final String? Function(String value)? validator;
+  final Key? fieldKey;
+  final Key? confirmKey;
+
+  @override
+  State<_AppTextInputDialog> createState() => _AppTextInputDialogState();
+}
+
+class _AppTextInputDialogState extends State<_AppTextInputDialog> {
+  late final _controller = TextEditingController(text: widget.initialValue);
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = _controller.text.trim();
+    if (!widget.allowEmpty && value.isEmpty) {
+      setState(() => _error = '内容不能为空');
+      return;
+    }
+    final validationError = widget.validator?.call(value);
+    if (validationError != null) {
+      setState(() => _error = validationError);
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.message case final message?) ...[
+            Text(message),
+            const SizedBox(height: AppMetrics.spaceMd),
+          ],
+          AppTextField(
+            fieldKey: widget.fieldKey,
+            label: widget.label,
+            hint: widget.hint,
+            controller: _controller,
+            autofocus: true,
+            minLines: widget.minLines,
+            maxLines: widget.maxLines,
+            maxLength: widget.maxLength,
+            keyboardType: widget.keyboardType,
+            errorText: _error,
+            textInputAction: widget.maxLines == 1
+                ? TextInputAction.done
+                : TextInputAction.newline,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            onSubmitted: widget.maxLines == 1 ? (_) => _submit() : null,
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: Text(widget.cancelText),
+      ),
+      FilledButton(
+        key: widget.confirmKey,
+        onPressed: _submit,
+        child: Text(widget.confirmText),
+      ),
+    ],
+  );
+}
 
 /// 自适应弹层：手机从底部升起（现行稿），平板/桌面居中为对话框。
 /// 两种形态共用同一份内容构建器；离开确认等关闭逻辑仍由调用方掌控，
@@ -24,9 +241,8 @@ Future<T?> showAdaptiveSheet<T>({
       ? !usesDesktopMenus
       : AppLayout.windowClassOf(context) == WindowClass.compact;
   if (bottom) {
-    return showModalBottomSheet<T>(
+    return showAppBottomSheet<T>(
       context: context,
-      sheetAnimationStyle: AppMotion.overlayStyle(context),
       builder: builder,
       isScrollControlled: isScrollControlled,
       showDragHandle: showDragHandle,
@@ -40,9 +256,8 @@ Future<T?> showAdaptiveSheet<T>({
   }
   // 宽屏：居中对话框。高度封顶九成屏高、宽度封顶 detailPaneMaxWidth；
   // 内容自带的高度/滚动约束（FractionallySizedBox、ListView 等）照常生效。
-  return showDialog<T>(
+  return showAppDialog<T>(
     context: context,
-    animationStyle: AppMotion.overlayStyle(context),
     barrierDismissible: isDismissible,
     builder: (dialogContext) => Dialog(
       backgroundColor: backgroundColor ?? context.appColors.background,
@@ -97,12 +312,16 @@ class AppConfirmDialog extends StatelessWidget {
     required this.message,
     this.cancelText = '取消',
     this.confirmText = '确定',
+    this.destructive = false,
+    this.confirmKey,
   });
 
   final String title;
   final String message;
   final String cancelText;
   final String confirmText;
+  final bool destructive;
+  final Key? confirmKey;
 
   /// 页面 await 此方法取得选择：确认返回 true，其余关闭方式统一返回 false。
   static Future<bool> show({
@@ -111,15 +330,18 @@ class AppConfirmDialog extends StatelessWidget {
     required String message,
     String cancelText = '取消',
     String confirmText = '确定',
+    bool destructive = false,
+    Key? confirmKey,
   }) async {
-    final result = await showDialog<bool>(
+    final result = await showAppDialog<bool>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       builder: (dialogContext) => AppConfirmDialog(
         title: title,
         message: message,
         cancelText: cancelText,
         confirmText: confirmText,
+        destructive: destructive,
+        confirmKey: confirmKey,
       ),
     );
     // 点击遮罩或按系统返回可能没有结果，不能当作已经确认。
@@ -130,6 +352,7 @@ class AppConfirmDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final palette = context.appColors;
     final buttonStyle = theme.textTheme.labelLarge;
     final buttonShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
@@ -185,11 +408,18 @@ class AppConfirmDialog extends StatelessWidget {
                   ),
                   child: Text(cancelText, textAlign: TextAlign.center),
                 );
+                final confirmColor = destructive
+                    ? palette.error
+                    : colors.primary;
+                final confirmBorder = destructive
+                    ? palette.error
+                    : colors.outline;
                 final confirmButton = OutlinedButton(
+                  key: confirmKey,
                   onPressed: () => Navigator.of(context).pop(true),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: colors.primary,
-                    side: BorderSide(color: colors.outline),
+                    foregroundColor: confirmColor,
+                    side: BorderSide(color: confirmBorder),
                     minimumSize: const Size(0, AppMetrics.touchTargetMin),
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppMetrics.spaceLg,

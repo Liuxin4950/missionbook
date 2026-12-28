@@ -55,7 +55,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| [context/context_compactor.dart](../../../missionbook-flutter/packages/agent_core/lib/src/context/context_compactor.dart) | 3 阶段弹性摘要压缩：关闭摘要推理（`ReasoningEffort.off`）、`maxTokens` 截断加倍重试、大窗口 15% 安全余量与超大单组副本缩容、溢出时本地兜底摘要；保留原始记录，仅替换模型投影 |
+| [context/context_compactor.dart](../../../missionbook-flutter/packages/agent_core/lib/src/context/context_compactor.dart) | 3 阶段弹性摘要压缩：关闭摘要推理（`ReasoningEffort.off`）、`maxTokens` 截断加倍重试、大窗口 15% 安全余量与超大单组副本缩容、溢出时本地兜底摘要；自动压缩返回 `null` 时清理已报告 token 计数防止死循环，`AgentSession.compact()` 先执行 `foldHistoricalContextForRequest` 再压缩 |
 | [context/token_estimator.dart](../../../missionbook-flutter/packages/agent_core/lib/src/context/token_estimator.dart) | 本地 token 估算（覆盖 Chat/Messages 与 Responses `instructions`/`input`，配合服务端 `observedTokens` 锚定） |
 | [io/file_session_store.dart](../../../missionbook-flutter/packages/agent_core/lib/src/io/file_session_store.dart) | JSONL 日志会话存储，SQLite 负责跨进程写租约，尾帧修复与校验 |
 | [io/configuration_file.dart](../../../missionbook-flutter/packages/agent_core/lib/src/io/configuration_file.dart) | 配置文件读写（原子改名落盘） |

@@ -11,10 +11,12 @@ import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/assistant/pending_request_service.dart';
 import '../../../application/assistant/planning_library.dart';
 import '../../../application/settings/appearance_settings.dart';
+import '../../../core/layout/ui_scale_scope.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/pending_request.dart';
+import '../../motion/app_motion_widgets.dart';
 import '../../theme/app_settings_scopes.dart';
 import '../chat/chat_composer_controls.dart';
 import '../chat/chat_composer_tools.dart';
@@ -25,26 +27,184 @@ import '../../widgets/app_chrome.dart';
 
 part 'windows_overlay_chat.dart';
 
-class WindowsAssistantOverlayApp extends StatelessWidget {
-  const WindowsAssistantOverlayApp({super.key, required this.themeSettings});
+class _WindowsOverlayAppearance extends ChangeNotifier {
+  ThemePreference? themeOverride;
+  UiScalePreference? uiScaleOverride;
+  MotionPreference? motionOverride;
+  MotionCurveStyle? curveOverride;
+
+  void updateTheme(String? raw) {
+    final next = ThemePreference.values.firstWhere(
+      (item) => item.name == raw?.trim().toLowerCase(),
+      orElse: () => ThemePreference.system,
+    );
+    if (themeOverride == next) return;
+    themeOverride = next;
+    notifyListeners();
+  }
+
+  void updateUiScale(String? raw) {
+    final next = UiScalePreference.parse(raw);
+    if (uiScaleOverride == next) return;
+    uiScaleOverride = next;
+    notifyListeners();
+  }
+
+  void updateMotion(Object? raw) {
+    MotionPreference nextPreference;
+    MotionCurveStyle? nextCurve;
+    if (raw is Map) {
+      final prefName = raw['preference'] as String?;
+      nextPreference = MotionPreference.values.firstWhere(
+        (item) => item.name == prefName,
+        orElse: () => MotionPreference.system,
+      );
+      final curveName = raw['curveStyle'] as String?;
+      nextCurve = curveName == null
+          ? curveOverride
+          : MotionCurveStyle.values.firstWhere(
+              (item) => item.name == curveName,
+              orElse: () => MotionCurveStyle.standard,
+            );
+    } else if (raw is String) {
+      nextPreference = MotionPreference.values.firstWhere(
+        (item) => item.name == raw,
+        orElse: () => MotionPreference.system,
+      );
+      nextCurve = curveOverride;
+    } else {
+      nextPreference = MotionPreference.system;
+      nextCurve = curveOverride;
+    }
+    if (motionOverride == nextPreference && curveOverride == nextCurve) return;
+    motionOverride = nextPreference;
+    curveOverride = nextCurve;
+    notifyListeners();
+  }
+}
+
+class WindowsAssistantOverlayApp extends StatefulWidget {
+  const WindowsAssistantOverlayApp({
+    super.key,
+    required this.themeSettings,
+    this.uiScaleSettings,
+    this.motionSettings,
+  });
+
   final ThemeSettings themeSettings;
+  final UiScaleSettings? uiScaleSettings;
+  final MotionSettings? motionSettings;
+
+  @override
+  State<WindowsAssistantOverlayApp> createState() =>
+      _WindowsAssistantOverlayAppState();
+}
+
+class _WindowsAssistantOverlayAppState
+    extends State<WindowsAssistantOverlayApp> {
+  final _appearance = _WindowsOverlayAppearance();
+  late final Listenable _listenables = Listenable.merge([
+    widget.themeSettings,
+    ?widget.uiScaleSettings,
+    ?widget.motionSettings,
+    _appearance,
+  ]);
+
+  @override
+  void dispose() {
+    _appearance.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: themeSettings,
-    builder: (_, _) => MaterialApp(
-      debugShowCheckedModeBanner: false,
-      scrollBehavior: const MaterialScrollBehavior().copyWith(
-        scrollbars: false,
-      ),
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
-      themeMode: themeSettings.preference.themeMode,
-      locale: const Locale('zh', 'CN'),
-      supportedLocales: const [Locale('zh', 'CN')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      home: const _WindowsOverlay(),
-    ),
+    listenable: _listenables,
+    builder: (_, _) {
+      final themePreference =
+          _appearance.themeOverride ?? widget.themeSettings.preference;
+      final uiScalePreference =
+          _appearance.uiScaleOverride ??
+          widget.uiScaleSettings?.preference ??
+          UiScalePreference.medium;
+      final motionPreference =
+          _appearance.motionOverride ??
+          widget.motionSettings?.preference ??
+          MotionPreference.system;
+      final curveStyle =
+          _appearance.curveOverride ??
+          widget.motionSettings?.curveStyle ??
+          MotionCurveStyle.standard;
+      final spec = curveStyle.spec;
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        scrollBehavior: const MaterialScrollBehavior().copyWith(
+          scrollbars: false,
+        ),
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        themeMode: themePreference.themeMode,
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [Locale('zh', 'CN')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        builder: (context, child) {
+          final media = MediaQuery.of(context);
+          final reduced = switch (motionPreference) {
+            MotionPreference.system => media.disableAnimations,
+            MotionPreference.full => false,
+            MotionPreference.reduced => true,
+          };
+          final factor = uiScalePreference.factor;
+          final baseTheme = Theme.of(context);
+          final feedbackDuration = reduced
+              ? Duration.zero
+              : spec.scaleDuration(AppMotion.quick);
+          return MediaQuery(
+            data: media.copyWith(
+              disableAnimations: reduced,
+              textScaler: factor == 1.0
+                  ? media.textScaler
+                  : AppScaledTextScaler(base: media.textScaler, factor: factor),
+            ),
+            child: UiScaleScope(
+              factor: factor,
+              child: Theme(
+                data: baseTheme.copyWith(
+                  extensions: [
+                    for (final extension in baseTheme.extensions.values)
+                      if (extension is! AppMotionSpec) extension,
+                    spec,
+                  ],
+                  filledButtonTheme: FilledButtonThemeData(
+                    style:
+                        (baseTheme.filledButtonTheme.style ??
+                                const ButtonStyle())
+                            .copyWith(animationDuration: feedbackDuration),
+                  ),
+                  outlinedButtonTheme: OutlinedButtonThemeData(
+                    style:
+                        (baseTheme.outlinedButtonTheme.style ??
+                                const ButtonStyle())
+                            .copyWith(animationDuration: feedbackDuration),
+                  ),
+                  textButtonTheme: TextButtonThemeData(
+                    style:
+                        (baseTheme.textButtonTheme.style ?? const ButtonStyle())
+                            .copyWith(animationDuration: feedbackDuration),
+                  ),
+                  iconButtonTheme: IconButtonThemeData(
+                    style:
+                        (baseTheme.iconButtonTheme.style ?? const ButtonStyle())
+                            .copyWith(animationDuration: feedbackDuration),
+                  ),
+                ),
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
+          );
+        },
+        home: _WindowsOverlay(appearance: _appearance),
+      );
+    },
   );
 }
 
@@ -62,7 +222,8 @@ String _text(_Fields fields, String key) => fields[key] as String? ?? '';
 int _number(_Fields fields, String key) => fields[key] as int? ?? 0;
 
 class _WindowsOverlay extends StatefulWidget {
-  const _WindowsOverlay();
+  const _WindowsOverlay({required this.appearance});
+  final _WindowsOverlayAppearance appearance;
 
   @override
   State<_WindowsOverlay> createState() => _WindowsOverlayState();
@@ -84,7 +245,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
   _Fields _voiceState = {};
   _Fields _persona = {};
   _Fields _notice = {};
-  String _motion = 'system';
   String _syncedDraft = '';
   String? _error;
   bool _working = false;
@@ -114,9 +274,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
     return '';
   }
 
-  bool get _reduced =>
-      _motion == 'reduced' ||
-      (_motion == 'system' && MediaQuery.disableAnimationsOf(context));
+  bool get _reduced => MediaQuery.disableAnimationsOf(context);
 
   Future<void> _startMotion(String id, {required bool closing}) {
     _closing = closing;
@@ -126,11 +284,12 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
       return Future.value();
     }
     final panel = _panels.contains(id);
-    _motionController.duration = Duration(
+    final base = Duration(
       milliseconds: panel
           ? (closing ? 144 : 180)
           : (closing ? 153 + 3 * 18 : 220 + 3 * 22),
     );
+    _motionController.duration = AppMotion.resolve(context, base);
     final animation = _motionController.forward(from: 0);
     return closing ? animation.orCancel : animation;
   }
@@ -147,6 +306,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
   bool get _busy => _snapshot['busy'] == true;
   bool get _running => _snapshot['running'] == true;
   List<_Fields> get _images => _items(_snapshot['images']);
+  List<_Fields> get _attachments => _items(_snapshot['attachments']);
   bool get _hasChat =>
       _items(_layout['parts']).any((part) => part['id'] == 'chat');
 
@@ -219,8 +379,12 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
         });
       case 'persona':
         setState(() => _persona = data);
+      case 'theme':
+        widget.appearance.updateTheme(call.arguments as String?);
+      case 'uiScale':
+        widget.appearance.updateUiScale(call.arguments as String?);
       case 'motion':
-        setState(() => _motion = call.arguments as String? ?? 'system');
+        widget.appearance.updateMotion(call.arguments);
       case 'notice':
         setState(() => _notice = data);
       case 'error':
@@ -415,10 +579,18 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
     await _call('mode', {'value': mode, 'focus': focus});
   }
 
-  Future<void> _openMain({String? missionId, String? recordId}) async {
+  Future<void> _openMain({
+    String? missionId,
+    String? recordId,
+    String? route,
+  }) async {
     await _saveDraft();
     if (mounted) {
-      await _call('openMain', {'missionId': missionId, 'recordId': recordId});
+      await _call('openMain', {
+        'missionId': missionId,
+        'recordId': recordId,
+        'route': route,
+      });
     }
   }
 
@@ -532,8 +704,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
     PendingRequestSummary request,
     PendingRequestActionSpec spec,
   ) => _perform(() async {
-    if (spec.requiresUi ||
-        (spec.takesText && _text(_layout, 'presentedId').isNotEmpty)) {
+    if (spec.requiresUi) {
       await _saveDraft();
       if (!mounted) return;
       await _workspace('openPendingRequest', {'requestId': request.id});
@@ -1165,13 +1336,16 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
           final elapsed = t * (_closing ? 207 : 286);
           t = ((elapsed - delay) / (_closing ? 153 : 220)).clamp(0.0, 1.0);
         }
+        final spec = AppMotion.specOf(context);
+        final progress = _closing
+            ? (1 - spec.exitCurve.transform(t)).clamp(0.0, 1.0)
+            : (panel ? spec.curve : spec.spatialCurve).transform(t);
         opacity = _closing
-            ? 1 - const Cubic(.4, 0, .78, .25).transform(t)
-            : (panel ? AppMotion.curve : const Cubic(.22, .75, .25, 1))
-                  .transform(t);
-        scale = panel ? .96 + .04 * opacity : .55 + .45 * opacity;
+            ? progress
+            : (panel ? spec.curve : spec.curve).transform(t).clamp(0.0, 1.0);
+        scale = panel ? .96 + .04 * progress : .55 + .45 * progress;
         if (!panel && anchor != null) {
-          center = Offset.lerp(anchor, target.center, opacity)!;
+          center = Offset.lerp(anchor, target.center, progress)!;
         }
       }
       final rect = opacity == 0
@@ -1198,7 +1372,7 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
             ignoring: (panel || index >= 0) && (_closing || opacity < .5),
             child: Transform.scale(
               scale: scale,
-              child: Opacity(opacity: opacity, child: content[i]),
+              child: Opacity(opacity: opacity.clamp(0.0, 1.0), child: content[i]),
             ),
           ),
         ),
@@ -1216,8 +1390,6 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final reduced = _reduced;
     if (_hasChat &&
         _startVoiceWhenReady &&
         _key.isNotEmpty &&
@@ -1227,45 +1399,42 @@ class _WindowsOverlayState extends State<_WindowsOverlay>
         if (mounted && _hasChat) unawaited(_startVoice());
       });
     }
-    return MediaQuery(
-      data: media.copyWith(disableAnimations: reduced),
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): () {
-            if (_preview != null) {
-              setState(() => _preview = null);
-            } else {
-              unawaited(_mode('closed'));
-            }
-          },
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_preview != null) {
+            setState(() => _preview = null);
+          } else {
+            unawaited(_mode('closed'));
+          }
         },
-        child: Focus(
-          autofocus: true,
-          child: Scaffold(
-            // Flutter paints the control surfaces; Win32 clips the space between them.
-            backgroundColor: _number(_layout, 'dock') == 0
-                ? context.appColors.card
-                : Colors.transparent,
-            body: LayoutBuilder(
-              builder: (context, box) {
-                final nativeWidth = _number(_layout, 'w');
-                final nativeHeight = _number(_layout, 'h');
-                if (nativeWidth <= 0 || nativeHeight <= 0) {
-                  return const SizedBox.shrink();
-                }
-                final xScale = box.maxWidth / nativeWidth;
-                final yScale = box.maxHeight / nativeHeight;
-                final parts = _items(_layout['parts']);
-                final content = [
-                  for (final part in parts) _part(_text(part, 'id')),
-                ];
-                return AnimatedBuilder(
-                  animation: _motionController,
-                  builder: (_, _) =>
-                      _motionFrame(parts, content, xScale, yScale),
-                );
-              },
-            ),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          // Flutter paints the control surfaces; Win32 clips the space between them.
+          backgroundColor: _number(_layout, 'dock') == 0
+              ? context.appColors.card
+              : Colors.transparent,
+          body: LayoutBuilder(
+            builder: (context, box) {
+              final nativeWidth = _number(_layout, 'w');
+              final nativeHeight = _number(_layout, 'h');
+              if (nativeWidth <= 0 || nativeHeight <= 0) {
+                return const SizedBox.shrink();
+              }
+              final xScale = box.maxWidth / nativeWidth;
+              final yScale = box.maxHeight / nativeHeight;
+              final parts = _items(_layout['parts']);
+              final content = [
+                for (final part in parts) _part(_text(part, 'id')),
+              ];
+              return AnimatedBuilder(
+                animation: _motionController,
+                builder: (_, _) =>
+                    _motionFrame(parts, content, xScale, yScale),
+              );
+            },
           ),
         ),
       ),

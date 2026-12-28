@@ -292,11 +292,12 @@ class AssistantOverlayService : Service() {
         val size = dp(56)
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val name = prefs.getString("persona_name", "书祺") ?: "书祺"
+        val p = AssistantNativeTheme.palette(overlayContext)
         val label = FrameLayout(overlayContext).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(AssistantNativeTheme.cardSurface)
-                setStroke(dp(1), AssistantNativeTheme.hairline)
+                setColor(p.cardSurface)
+                setStroke(dp(1), p.hairline)
             }
             elevation = dp(4).toFloat()
             clipChildren = false
@@ -306,7 +307,7 @@ class AssistantOverlayService : Service() {
         }
         val avatar = ImageView(overlayContext).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(AssistantNativeTheme.primarySoft) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(p.primarySoft) }
             clipToOutline = true
         }
         val custom = prefs.getString("persona_custom_avatar", null)
@@ -485,16 +486,17 @@ class AssistantOverlayService : Service() {
 
     private fun renderDock(label: FrameLayout) {
         label.getChildAt(0).visibility = if (docked) View.GONE else View.VISIBLE
+        val p = AssistantNativeTheme.palette(overlayContext)
         val shape = GradientDrawable().apply {
             this.shape = GradientDrawable.OVAL
-            setColor(AssistantNativeTheme.cardSurface)
-            setStroke(dp(1), AssistantNativeTheme.hairline)
+            setColor(p.cardSurface)
+            setStroke(dp(1), p.hairline)
         }
         // 只缩窄可见把手，48dp × 64dp 的触控区域保持不变。
         val gripX = if (dockLeft) 8 else 36
         label.background = if (docked) android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT) else shape
         label.foreground = if (docked) GradientDrawable().apply {
-            setColor(AssistantNativeTheme.primary)
+            setColor(p.primary)
             cornerRadius = dp(2).toFloat()
         }.let { InsetDrawable(it, dp(gripX), dp(11), dp(44 - gripX), dp(11)) } else null
         // 头像铺满整个圆形热区，不再留出白色描边内圈；阴影与描边仍由外层圆形背景提供。
@@ -1028,6 +1030,7 @@ class AssistantOverlayService : Service() {
     }
 
     private fun createAttachmentIndicator(): LinearLayout {
+        val p = AssistantNativeTheme.palette(overlayContext)
         val indicator = LinearLayout(overlayContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -1035,7 +1038,7 @@ class AssistantOverlayService : Service() {
             isFocusable = true
             background = AssistantNativeTheme.clickableSurface(
                 overlayContext,
-                AssistantNativeTheme.primarySoft,
+                p.primarySoft,
                 AssistantNativeTheme.radiusXxl,
             )
             elevation = dp(3).toFloat()
@@ -1044,12 +1047,12 @@ class AssistantOverlayService : Service() {
         }
         indicator.addView(ImageView(overlayContext).apply {
             setImageResource(R.drawable.assistant_attachment)
-            imageTintList = ColorStateList.valueOf(AssistantNativeTheme.primary)
+            imageTintList = ColorStateList.valueOf(p.primary)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(15), dp(15)))
         indicator.addView(TextView(overlayContext).apply {
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(AssistantNativeTheme.primary)
+            setTextColor(p.primary)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             includeFontPadding = false
             gravity = Gravity.CENTER

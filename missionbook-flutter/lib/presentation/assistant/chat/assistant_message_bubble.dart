@@ -318,9 +318,7 @@ class _CopyReplyButton extends StatelessWidget {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(feedback)));
+      showAppNotice(context, feedback);
     },
   );
 }
@@ -484,9 +482,8 @@ class _MessageImageState extends State<_MessageImage> {
       return ClipRRect(
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         child: InkWell(
-          onTap: () => showDialog<void>(
+          onTap: () => showAppDialog<void>(
             context: context,
-            animationStyle: AppMotion.overlayStyle(context),
             builder: (context) => Dialog(
               child: Stack(
                 children: [

@@ -365,7 +365,7 @@ abstract class _AppearanceState<
           ignoring: _saving,
           child: AnimatedOpacity(
             duration: AppMotion.resolve(context, AppMotion.quick),
-            curve: AppMotion.curve,
+            curve: AppMotion.curveOf(context),
             opacity: _saving ? .6 : 1,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

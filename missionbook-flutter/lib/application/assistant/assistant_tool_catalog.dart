@@ -916,10 +916,17 @@ extension _AssistantToolCatalog on AssistantTools {
             try {
               output = await tool.execute(input, context);
             } on FormatException catch (error) {
-              if (tool.definition.name != 'library') {
-                rethrow;
-              }
-              throw ToolRejected('invalid_file', error.message);
+              throw ToolRejected(
+                tool.definition.name == 'library'
+                    ? 'invalid_file'
+                    : 'invalid_input',
+                error.message,
+              );
+            } on ArgumentError catch (error) {
+              throw ToolRejected(
+                'invalid_input',
+                error.message?.toString() ?? '参数无效，请核对后重试',
+              );
             }
             return _resultFormatter.format(
               output,

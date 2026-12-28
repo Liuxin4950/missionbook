@@ -5,6 +5,7 @@ import '../../application/assistant/planning_library.dart';
 import '../../application/errors/user_error_message.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/theme/app_tokens.dart';
+import '../widgets/app_sheets.dart';
 
 class PlanningBackupCard extends StatefulWidget {
   const PlanningBackupCard({
@@ -20,8 +21,9 @@ class PlanningBackupCard extends StatefulWidget {
 }
 
 class _PlanningBackupCardState extends State<PlanningBackupCard> {
-  bool _originals = false;
-  bool _results = false;
+  // 默认同时勾选原件与解析结果，避免换机恢复后自建笔记和 AI 交付件变成「原件缺失」。
+  bool _originals = true;
+  bool _results = true;
   CancellationToken? _token;
   String? _status;
 
@@ -53,35 +55,15 @@ class _PlanningBackupCardState extends State<PlanningBackupCard> {
     }
   }
 
-  String _size(int bytes) {
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KiB';
-    }
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GiB';
-  }
+  String _size(int bytes) => formatPlanningBytes(bytes);
 
-  Future<bool> _confirm(String title, String content, String action) async =>
-      await showDialog<bool>(
+  Future<bool> _confirm(String title, String content, String action) =>
+      AppConfirmDialog.show(
         context: context,
-        builder: (context) => AlertDialog(
-          title: Text(title),
-          content: Text(content),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(action),
-            ),
-          ],
-        ),
-      ) ??
-      false;
+        title: title,
+        message: content,
+        confirmText: action,
+      );
 
   Future<String?> _export(CancellationToken token) async {
     final options = (originals: _originals, results: _results);

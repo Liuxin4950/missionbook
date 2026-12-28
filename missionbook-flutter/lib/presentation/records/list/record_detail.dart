@@ -34,9 +34,7 @@ class _RecordDetailState extends State<RecordDetail> {
       draft = await service.reader.readDraft(widget.id);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(userErrorMessage(e, fallback: '记录读取失败，请重试'))),
-        );
+        showAppNotice(context, userErrorMessage(e, fallback: '记录读取失败，请重试'));
       }
       return;
     }
@@ -68,11 +66,7 @@ class _RecordDetailState extends State<RecordDetail> {
       load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(userErrorMessage(e, fallback: '记录操作未完成，请刷新后重试')),
-          ),
-        );
+        showAppNotice(context, userErrorMessage(e, fallback: '记录操作未完成，请刷新后重试'));
       }
     }
   }
@@ -89,9 +83,7 @@ class _RecordDetailState extends State<RecordDetail> {
       load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(userErrorMessage(e, fallback: '归属未保存，请重试'))),
-        );
+        showAppNotice(context, userErrorMessage(e, fallback: '归属未保存，请重试'));
       }
     }
   }
@@ -118,9 +110,7 @@ class _RecordDetailState extends State<RecordDetail> {
       load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(userErrorMessage(e, fallback: '材料未提交，请刷新重试'))),
-        );
+        showAppNotice(context, userErrorMessage(e, fallback: '材料未提交，请刷新重试'));
       }
     }
   }

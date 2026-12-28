@@ -962,6 +962,39 @@ void main() {
     }
   }
 
+  assistantTest('窄屏只切换本条发送方式，下一条恢复用户偏好', (tester) async {
+    final store = MemoryAssistantSettingsStore()
+      ..planningMessageMode = PlanningMessageMode.steer;
+    final model = _HangingModel();
+    await mount(tester, model, settingsStore: store, width: 320);
+    try {
+      await tester.enterText(input, '开始生成');
+      await tester.pump();
+      await tester.tap(send);
+      await pumpUntil(tester, () => model.started.isCompleted);
+      await tester.enterText(input, '临时排队');
+      await tester.pump();
+      final toggle = find.byKey(const Key('assistant-queue-steer-toggle'));
+      expect(toggle.hitTestable(), findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      expect(assistant.queuedMessages.single.text, '临时排队');
+      expect(assistant.planningMessageMode, PlanningMessageMode.steer);
+      await tester.enterText(input, '恢复偏好');
+      await tester.pump();
+      expect(tester.widget<IconButton>(toggle).tooltip, contains('本条将引导'));
+      expect(tester.takeException(), isNull);
+    } finally {
+      model.finish.complete();
+    }
+    await pumpUntil(
+      tester,
+      () => !assistant.isRunning && assistant.queuedMessages.isEmpty,
+    );
+  });
+
   assistantTest('引导立即中止旧回复并先显示用户消息', (tester) async {
     final store = MemoryAssistantSettingsStore()
       ..planningMessageMode = PlanningMessageMode.steer;

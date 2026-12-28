@@ -153,3 +153,14 @@ class AssistantToolResultFormatter {
     return '${stamp.substring(0, stamp.length - 1)}$offset';
   }
 }
+
+/// 统一的工具回执 JSON 对象解码入口（供表现层复用，避免 UI 层直接 `jsonDecode`）。
+Map<String, Object?>? decodeAssistantToolOutputMap(String? output) {
+  if (output == null || output.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(output);
+    return decoded is Map ? Map<String, Object?>.from(decoded) : null;
+  } on FormatException {
+    return null;
+  }
+}

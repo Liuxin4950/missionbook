@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
 import 'development_review.dart';
@@ -25,6 +26,7 @@ import '../../widgets/app_sheets.dart';
 import '../../widgets/app_menu.dart';
 import '../../widgets/desktop_drop_overlay.dart';
 import '../../../application/assistant/assistant_speech.dart';
+import '../../../application/assistant/assistant_voice_call.dart';
 import '../../../application/assistant/assistant_chat_read_aloud.dart';
 import '../../../domain/entities/proactive_inbox.dart';
 import '../../../domain/rules/interaction_rules.dart';
@@ -127,6 +129,9 @@ class _AssistantPageState extends State<AssistantPage> {
   List<AssistantAttachment> _attachments = const [];
   final _developmentAttachments = <DevelopmentPendingAttachment>[];
   bool _picking = false;
+  PlanningMessageMode? _nextMessageMode;
+  PlanningMessageMode get _sendingMode =>
+      _nextMessageMode ?? widget.controller.planningMessageMode;
   AssistantVoiceController? _voice;
   AssistantChatReadAloud? _readAloud;
   bool _recordingVoice = false;
@@ -143,6 +148,7 @@ class _AssistantPageState extends State<AssistantPage> {
     }
     final id = widget.controller.draftKey;
     final sessionChanged = id != _draftSession;
+    if (sessionChanged || !widget.controller.isRunning) _nextMessageMode = null;
     if (sessionChanged) {
       _scroll.select(id);
       if (_recordingVoice) {
@@ -415,7 +421,7 @@ class _AssistantPageState extends State<AssistantPage> {
                             context,
                             AppMotion.navigation,
                           ),
-                          curve: AppMotion.curve,
+                          curve: AppMotion.curveOf(context),
                           width: sidebarVisible
                               ? _sidebarWidth(box.maxWidth)
                               : AppMetrics.touchTargetMin,
@@ -905,7 +911,7 @@ class _AssistantPageState extends State<AssistantPage> {
                     ? _closeSidebarDrawer
                     : () => setState(() => _sidebarCollapsed = true),
                 style: IconButton.styleFrom(
-                  fixedSize: const Size.square(36),
+                  fixedSize: const Size.square(AppMetrics.touchTargetMin),
                   padding: EdgeInsets.zero,
                   foregroundColor: appColors.textSecondary,
                 ),
@@ -1162,7 +1168,7 @@ class _AssistantPageState extends State<AssistantPage> {
     final label = files.length == 1
         ? '已引用到对话：${files.first['name']}'
         : '已引用 ${files.length} 个文件到对话';
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(label)));
+    showAppNotice(context, label);
   }
 
   void _selectMode(bool selected) {
@@ -1183,6 +1189,7 @@ class _AssistantPageState extends State<AssistantPage> {
     }
     _inputFocus.unfocus();
     setState(() {
+      _nextMessageMode = null;
       _developmentModeSelected = selected;
       _librarySpaceSelected = false;
       _goalMode = false;
@@ -1287,11 +1294,7 @@ class _AssistantPageState extends State<AssistantPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(userErrorMessage(error, fallback: '会话操作未完成，请重试')),
-        ),
-      );
+      showAppNotice(context, userErrorMessage(error, fallback: '会话操作未完成，请重试'));
     }
   }
 
@@ -1314,11 +1317,7 @@ class _AssistantPageState extends State<AssistantPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(userErrorMessage(error, fallback: '会话操作未完成，请重试')),
-        ),
-      );
+      showAppNotice(context, userErrorMessage(error, fallback: '会话操作未完成，请重试'));
     }
   }
 
@@ -1330,9 +1329,7 @@ class _AssistantPageState extends State<AssistantPage> {
       await widget.controller.openConversation(id);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('会话暂时无法打开，请重试')));
+        showAppNotice(context, '会话暂时无法打开，请重试');
       }
     }
   }
@@ -1351,7 +1348,7 @@ class _AssistantPageState extends State<AssistantPage> {
     tooltip: '返回',
     onPressed: _handleBack,
     style: IconButton.styleFrom(
-      fixedSize: const Size.square(36),
+      fixedSize: const Size.square(AppMetrics.touchTargetMin),
       padding: EdgeInsets.zero,
       foregroundColor: appColors.textSecondary,
     ),
@@ -1384,7 +1381,7 @@ class _AssistantPageState extends State<AssistantPage> {
                 tooltip: '展开会话侧栏',
                 onPressed: () => setState(() => _sidebarCollapsed = false),
                 style: IconButton.styleFrom(
-                  fixedSize: const Size.square(36),
+                  fixedSize: const Size.square(AppMetrics.touchTargetMin),
                   padding: EdgeInsets.zero,
                   foregroundColor: appColors.textSecondary,
                 ),
@@ -1397,8 +1394,9 @@ class _AssistantPageState extends State<AssistantPage> {
               _buildCompactModeMenu(
                 key: const Key('assistant-sidebar-collapsed-mode'),
                 iconSize: AppMetrics.iconMd,
-                style: IconButton.styleFrom(
-                  fixedSize: const Size.square(36),
+                style: AppTheme.surfaceIconButtonStyle(
+                  context,
+                  fixedSize: const Size.square(AppMetrics.touchTargetMin),
                   padding: EdgeInsets.zero,
                   backgroundColor: _librarySpaceSelected
                       ? null
@@ -1419,8 +1417,9 @@ class _AssistantPageState extends State<AssistantPage> {
                       () => _librarySpaceSelected = !_librarySpaceSelected,
                     );
                   },
-                  style: IconButton.styleFrom(
-                    fixedSize: const Size.square(36),
+                  style: AppTheme.surfaceIconButtonStyle(
+                    context,
+                    fixedSize: const Size.square(AppMetrics.touchTargetMin),
                     padding: EdgeInsets.zero,
                     backgroundColor: _librarySpaceSelected
                         ? appColors.primarySoft
@@ -1476,10 +1475,9 @@ class _AssistantPageState extends State<AssistantPage> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(userErrorMessage(error, fallback: '模型切换未完成，请重试')),
-          ),
+        showAppNotice(
+          context,
+          userErrorMessage(error, fallback: '模型切换未完成，请重试'),
         );
       }
     }
@@ -1618,9 +1616,9 @@ class _AssistantPageState extends State<AssistantPage> {
     final content = text.trim();
     if (content.isEmpty) return;
     final ports = PlatformPortsScope.maybeOf(context);
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final messenger = AppNotice.maybeOf(context);
     if (ports == null) {
-      messenger?.showSnackBar(const SnackBar(content: Text('当前环境不支持导出文件')));
+      messenger?.show('当前环境不支持导出文件');
       return;
     }
     final firstLine = content
@@ -1637,12 +1635,10 @@ class _AssistantPageState extends State<AssistantPage> {
     try {
       final saved = await ports.fileExport.saveText(fileName, content);
       if (saved != null && messenger != null) {
-        messenger.showSnackBar(SnackBar(content: Text(saved)));
+        messenger.show(saved);
       }
     } catch (error) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text(userErrorMessage(error, fallback: '导出失败，请重试'))),
-      );
+      messenger?.show(userErrorMessage(error, fallback: '导出失败，请重试'));
     }
   }
 
@@ -1746,9 +1742,7 @@ class _AssistantPageState extends State<AssistantPage> {
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(feedback)));
+    showAppNotice(context, feedback);
   }
 
   Future<void> _editUserMessage(UserMessage message) async {
@@ -1757,9 +1751,8 @@ class _AssistantPageState extends State<AssistantPage> {
         .where((block) => AssistantAttachment.textFile(block) == null)
         .map((block) => block.text)
         .join('\n');
-    final text = await showDialog<String>(
+    final text = await showAppDialog<String>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       builder: (_) => _EditMessageDialog(initialText: originalText),
     );
     if (!mounted || text == null || text.trim().isEmpty) {
@@ -1789,17 +1782,13 @@ class _AssistantPageState extends State<AssistantPage> {
       }
       final error = widget.controller.errorMessage;
       if (error != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error)));
+        showAppNotice(context, error);
       }
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(userErrorMessage(error, fallback: '操作未完成，请重试'))),
-      );
+      showAppNotice(context, userErrorMessage(error, fallback: '操作未完成，请重试'));
     }
   }
 
@@ -1815,6 +1804,9 @@ class _AssistantPageState extends State<AssistantPage> {
 
   List<Widget> _headerActions(bool showNew, bool compact) {
     final reader = _librarySpaceSelected ? null : _readAloud;
+    final voiceCall = _librarySpaceSelected
+        ? null
+        : AssistantScope.maybeOf(context)?.voiceCall;
     return [
       if (showNew)
         IconButton(
@@ -1822,6 +1814,19 @@ class _AssistantPageState extends State<AssistantPage> {
           tooltip: '新会话',
           onPressed: widget.controller.isBusy ? null : _newSession,
           icon: const Icon(Icons.add_comment_outlined),
+        ),
+      if (voiceCall != null)
+        ListenableBuilder(
+          listenable: voiceCall,
+          builder: (context, _) => IconButton(
+            key: const Key('assistant-voice-call-button'),
+            tooltip: voiceCall.active ? '查看语音通话' : '语音通话',
+            isSelected: voiceCall.active,
+            color: voiceCall.active ? context.appColors.primary : null,
+            onPressed: () => unawaited(_openVoiceCallSheet(voiceCall)),
+            selectedIcon: const Icon(Icons.phone_in_talk_rounded),
+            icon: const Icon(Icons.phone_in_talk_outlined),
+          ),
         ),
       if (reader == null || !compact) _assistantSettingsButton(),
       if (reader != null)
@@ -1838,6 +1843,113 @@ class _AssistantPageState extends State<AssistantPage> {
           ),
         ),
     ];
+  }
+
+  Future<void> _openVoiceCallSheet(AssistantVoiceCall call) async {
+    if (!call.active) {
+      unawaited(call.start());
+    }
+    if (!mounted) return;
+    await showAppBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppMetrics.spaceLg),
+          child: ListenableBuilder(
+            listenable: call,
+            builder: (context, _) {
+              final theme = Theme.of(context);
+              final statusLabel = switch (call.phase) {
+                AssistantCallPhase.idle => '已挂断',
+                AssistantCallPhase.starting => '正在连接…',
+                AssistantCallPhase.listening => '正在聆听…',
+                AssistantCallPhase.transcribing => '正在识别语音…',
+                AssistantCallPhase.speaking => '正在播报回复…',
+                AssistantCallPhase.error => call.error ?? '通话发生异常',
+              };
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('语音通话', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: AppMetrics.spaceSm),
+                  Text(
+                    statusLabel,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: call.phase == AssistantCallPhase.error
+                          ? context.appColors.error
+                          : context.appColors.textSecondary,
+                    ),
+                  ),
+                  if (call.transcript.trim().isNotEmpty) ...[
+                    const SizedBox(height: AppMetrics.spaceMd),
+                    Text(
+                      '你：${call.transcript}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                  if (call.reply.trim().isNotEmpty) ...[
+                    const SizedBox(height: AppMetrics.spaceXs),
+                    Text(
+                      '助手：${call.reply}',
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: AppMetrics.spaceLg),
+                  Wrap(
+                    alignment: WrapAlignment.spaceEvenly,
+                    spacing: AppMetrics.spaceMd,
+                    runSpacing: AppMetrics.spaceSm,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: call.active
+                            ? () => unawaited(call.setMuted(!call.muted))
+                            : null,
+                        icon: Icon(
+                          call.muted
+                              ? Icons.mic_off_outlined
+                              : Icons.mic_outlined,
+                        ),
+                        label: Text(call.muted ? '取消静音' : '静音'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: call.active
+                            ? () => unawaited(call.setSpeaker(!call.speaker))
+                            : null,
+                        icon: Icon(
+                          call.speaker
+                              ? Icons.volume_up_outlined
+                              : Icons.volume_off_outlined,
+                        ),
+                        label: Text(call.speaker ? '扬声器' : '听筒'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () async {
+                          if (call.active) {
+                            await call.hangUp();
+                          }
+                          if (sheetContext.mounted) {
+                            Navigator.of(sheetContext).pop();
+                          }
+                        },
+                        icon: Icon(
+                          call.active
+                              ? Icons.call_end_rounded
+                              : Icons.close_rounded,
+                        ),
+                        label: Text(call.active ? '挂断' : '关闭'),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildConversation(AssistantController controller) {
@@ -2060,12 +2172,9 @@ class _AssistantPageState extends State<AssistantPage> {
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
-            ),
-          ),
+        showAppNotice(
+          context,
+          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
         );
       }
     }

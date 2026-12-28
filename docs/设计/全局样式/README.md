@@ -1,24 +1,24 @@
 # 全局样式架构
 
-> 暖白表面、深灰内容、小面积森林绿；页面只按共享语义令牌选择颜色、字号、尺寸、动效与响应式布局，不写裸色值或裸字号。
+> 暖白表面、深灰内容、小面积森林绿；页面只按共享语义令牌选择颜色、字号、尺寸、动效曲线与响应式布局，不写裸色值、裸字号或裸弹层。
 
 ## 目录
 
 | 文档 | 内容 |
 |---|---|
 | [字体规范](字体规范.md) | 字体家族、字号层级、字重、行高与使用场景 |
-| [设计令牌](#设计令牌) | `AppColors` / `AppMetrics` / `AppLayout` / `AppMotion` / `AppTypography` 真实字段 |
+| [设计令牌](#设计令牌) | `AppColors` / `AppMetrics` / `AppLayout` / `AppMotion` / `AppMotionSpec` / `AppTypography` 真实字段 |
 | [100% 宽度与多列自适应](#100-宽度与多列自适应) | `AdaptiveColumns`、响应式断点与 `pageContentMaxWidth` 铺满规则 |
 
 ## 模块职责
 
 全局样式是颜色、尺寸、动效与响应式的唯一来源：
 
-- **负责**：定义语义色板与 `ThemeExtension`、视觉尺寸 token、窗口分档与限宽规则、动效节奏与减少动效、文字角色。
+- **负责**：定义语义色板与 `ThemeExtension`、视觉尺寸 token、窗口分档与限宽规则、全局动画曲线与节奏规格、统一输入/选择/弹层组件与文字角色。
 - **不负责**：业务组件自身的缩略图尺寸、相机比例、执行圆环留白等局部常量由组件管理。
-- 边界：`core/theme` 管颜色/文字/尺寸/动效基础 token；`core/layout` 管限宽、导航占宽、分栏几何；`presentation/motion` 管转场绘制与偏好装配；`presentation/widgets` 管 `AdaptiveColumns`/`AppSettingsGrid`/限宽解析。
+- 边界：`core/theme` 管颜色/文字/尺寸/动效基础 token 与 `AppTheme`；`core/layout` 管限宽、导航占宽、分栏几何与 `AppScaledTextScaler`；`presentation/motion` 管转场绘制、曲线注入与偏好装配；`presentation/widgets` 管 `AdaptiveColumns`/`AppSettingsGrid`/限宽解析及统一输入、选择与弹层入口。
 
-页面通过 `context.appColors` 读取当前主题色板；通过 `theme.copyWith` 扩展，主题切换时依赖 `Theme` 自动重建。系统状态栏图标随明暗取反；相机取景与图片全屏查看保持固定黑/高对比白。
+页面通过 `context.appColors` 读取当前主题色板；通过 `theme.copyWith` 扩展，主题切换时依赖 `Theme` 自动重建。系统状态栏与导航栏图标随明暗取反；相机取景与图片全屏查看保持 `mediaBackground` / `onMedia` 高对比。
 
 ## 设计令牌
 
@@ -40,55 +40,79 @@
 
 ### 布局 AppLayout
 
-- 限宽：`maxPageWidth 792`（详情/阅读）、`dashboardMaxWidth 1920`（宽屏工作区）、`assistantPaneMaxWidth 1180`、`formMaxWidth 1080`、`settingsMaxWidth 1160`、`settingsFormMaxWidth 760`、`detailPaneMaxWidth 640`、`assistantReadingMaxWidth 820`、`dashboardSplitWidth 840`。
-- 断点：`mediumBreakpoint 600`、`expandedBreakpoint 840`、`extendedRailBreakpoint 1200`、`compactHeight 480`。`WindowClass` = `compact`（宽<600 或高<480）/ `medium`（600–839）/ `expanded`（≥840）；`windowClassForWidth` 与 `windowClassForSize` 分开保留。
+- 限宽：`maxPageWidth 792`（详情/阅读）、`dashboardMaxWidth double.infinity`（全屏/整窗工作区铺满 100% 可用宽度）、`assistantPaneMaxWidth 1180`、`formMaxWidth 1080`、`settingsMaxWidth 1160`、`settingsFormMaxWidth 760`、`widgetSettingsMaxWidth 960`、`detailPaneMaxWidth 640`、`assistantReadingMaxWidth 820`、`dashboardSplitWidth 840`。
+- 断点：`mediumBreakpoint 600`、`expandedBreakpoint 840`、`extendedRailBreakpoint 1200`、`compactHeight 480`。`WindowClass` = `compact`（宽<600 或高<480）/ `medium`（600–839）/ `expanded`（≥840）；`windowClassOf(context)` 已接入 `windowClassForSize(width, height)`，`windowClassForWidth` 用于 `AppShell` 导航形态（横屏矮窗口 ≥600px 保留可滚动侧栏以让出纵向阅读空间）与纯宽测试；分栏（`canShowSplitPaneForSize(size)`）、常驻助手侧栏与自适应弹层（`windowClassOf` / `windowClassForSize`）在手机横屏（高<480）强制收起为单列或底部弹层。
 - 分栏几何：`paneLeftMin 480` + `paneGap 24` + `paneRightMin 360` = `paneMinContentWidth 864`；`canSplitPane(contentWidth)` 按内容区实际宽判定，不按设备型号强制。`splitDoorWidth 24` / `splitDoorTrackWidth 8`；`railWidthCompact 89` / `railWidthExtended 177`；`formTwoColumnMinWidth 560`；`assistantSidebarBreakpoint 1000`；`workbenchSplitMinWidth 1000`（按 `textScale` 放大）。
 - 边距：`horizontalPadding` = 24（宽<360 为 16）×`UiScaleScope.factor`；`pagePadding` / `scrollablePagePadding` 复用同一水平边距。
+- 非线性字号缩放：`AppScaledTextScaler`（`ui_scale_scope.dart`）在保留 Android 14+ 非线性系统字体曲线的前提下叠加界面比例系数。
 
-### 动效 AppMotion
+### 动效 AppMotion 与 AppMotionSpec
 
-- 语义时长：`quick 180ms`（轻反馈/展开）、`standard 240ms`（状态过渡）、`navigation 280ms`、`exit 200ms`、`entrance 420ms`。
-- 曲线：`curve = Cubic(0.22, 0.8, 0.24, 1)`、`exitCurve = Curves.easeInCubic`。
-- `overlayStyle(context)` 供弹层/菜单统一进出；`resolve(context, duration)` 在 `MediaQuery.disableAnimations=true` 时归零，调用方无需重复判断。
+- 语义基础时长：`quick 180ms`（轻反馈/展开）、`standard 240ms`（状态过渡）、`navigation 280ms`、`exit 200ms`、`entrance 420ms`。
+- 曲线与节奏规格 `AppMotionSpec`（`ThemeExtension<AppMotionSpec>`，4 套 `MotionCurveStyle` 预设）：
+  - `standard`（柔和顺滑）：`durationScale 1.0`，`curve Cubic(0.22, 0.8, 0.24, 1)`，`exitCurve Curves.easeInCubic`。
+  - `snappy`（轻快利落）：`durationScale 0.72`，更短时长、干脆即时。
+  - `expressive`（弹性灵动）：`durationScale 1.08`，`spatialCurve Cubic(0.22, 1.12, 0.34, 1.0)` 空间微过冲（`curve` / `exitCurve` 严格限定在 `[0.0, 1.0]`，透明度必须 `.clamp(0.0, 1.0)`）。
+  - `gentle`（舒缓沉稳）：`durationScale 1.30`，稍缓过渡、柔和沉浸。
+- 12 种页面切换风格 `PageMotionStyle`：`platform`、`fade`、`slide`、`zoom`、`lift`、`push`、`fadeThrough`、`sharedAxisX`、`sharedAxisY`、`depth`、`sheetRise`、`bloom`。
+- 上下文入口：`AppMotion.specOf(context)`、`curveOf(context)`、`spatialCurveOf(context)`、`exitCurveOf(context)`、`resolve(context, duration)`（减少动效归零，否则按 `durationScale` 缩放）、`overlayStyle(context)`。
+- 共享动效包装：`AppAnimatedSwitcher`、`AppAnimatedSize`（默认 `curveOf(context)`）、`AppPageMotion`（正反向分别使用入场/退场曲线）。
 
 ### 字体 AppTypography
 
 文字角色（`brandTitle`、`executionTimer`、`pageTitle`、`dialogTitle`、`sectionTitle`、`itemTitle`、`readingBody`、`metadata`、`calendarLabel`、`primaryAction`、`secondaryAction` 等）与 `textThemeFor(AppColors)` 的 Material 档位映射见[字体规范](字体规范.md)。
 
+### 全局控件主题与通用组件
+
+- 应用内短提示统一调用 [showAppNotice](../../../missionbook-flutter/lib/presentation/widgets/app_notice.dart)。每个窗口的根 Overlay 只保留一条提示，位于顶部安全区，跨双栏与弹层复用。新消息直接替换，重复消息重置计时。需要跨异步操作或关闭弹层后提示时，先取得 `AppNotice.maybeOf(context)`。系统通知仍由平台服务派发。
+
+- `AppTheme` 统一配置：`inputDecorationTheme`（状态化 `fillColor`、禁用/聚焦/错误描边、标签与图标状态色）、`switchTheme`、`checkboxTheme`、`radioTheme`、`sliderTheme`、`tabBarTheme`、`datePickerTheme`、`timePickerTheme`、`progressIndicatorTheme`、`chipTheme`、`dialogTheme`、`bottomSheetTheme`、`menuTheme`、`popupMenuTheme`、`iconButtonTheme`（标准 32dp 紧凑反馈圆 + 带底色/描边按钮兜底反馈层）及 `surfaceIconButtonStyle`。
+- 统一输入与选择组件（`app_inputs.dart`）：`AppLabeledField`、`AppTextField`、`AppSearchField`（支持 `dense` 36dp / 常规 48dp）、`AppDropdownFormField`、`AppSelectorField`、`AppSelectionTile`、`AppSelectionOption`、`AppSegmentedControl`。
+- 统一弹层与选择器入口（`app_sheets.dart` / `app_date_picker.dart`）：`showAppDialog`、`showAppBottomSheet`、`showAppTextInputDialog`、`showAdaptiveSheet`、`AppConfirmDialog`（支持 `destructive`、`confirmKey`）、`showAppDatePicker`、`showAppTimePicker`。业务页面禁止直接调用裸 `showDialog` / `showModalBottomSheet` / `showDatePicker` / `showTimePicker` / `DropdownButtonFormField` / `ExpansionTile` / `Switch.adaptive`。
+
+### 跨端原生同步
+
+- **Windows**：主窗口通过 `syncAssistantOverlayTheme`、`syncAssistantOverlayUiScale`、`syncAssistantOverlayMotion`（含 `preference` 与 `curveStyle`）同步给 Win32 标题栏（`DWMWA_USE_IMMERSIVE_DARK_MODE`）及 `WindowsAssistantOverlayApp`（在 `MaterialApp.builder` 注入主题、`UiScaleScope`、`AppScaledTextScaler`、减少动效与 `AppMotionSpec`）。
+- **Android**：Flutter 保存偏好后用 `refreshAssistantOverlayAppearance` 通知悬浮窗刷新，原生侧不回写。 `AssistantNativeTheme.kt` 统一读取 `page_theme.txt`、`page_ui_scale.txt`、`page_motion.txt`（含 `preference` 与 `curveStyle`），为原生悬浮面板、输入框、按钮、文字与动效插值器提供与 Flutter 同源的深浅色、缩放比例与节奏。
+
 ## 100% 宽度与多列自适应
 
 页面内容必须铺满 100% 可用宽度，不用未撑满的受限宽度容器：
 
-- 限宽统一走 `pageContentMaxWidth(context, preferred, {useDashboardWidthWhenFullScreen = true})`（[app_chrome.dart](../../../missionbook-flutter/lib/presentation/widgets/app_chrome.dart)）：`preferred` 为无穷大时直接铺满；否则全屏子页/主导航页扩展到 `dashboardMaxWidth`（1920），设置页显式传 `useDashboardWidthWhenFullScreen=false` 保留 `settingsMaxWidth`（1160）。禁止 `Center + ConstrainedBox` 式未撑满的固定限宽。
+- 限宽统一走 `pageContentMaxWidth(context, preferred)`（[app_chrome.dart](../../../missionbook-flutter/lib/presentation/widgets/app_chrome.dart)）：`preferred` 为无穷大时直接铺满；全屏/整窗模式（`PageSurfaceScope.fullWidth == true`）统一扩展到 `dashboardMaxWidth`（`double.infinity`）；并排右栏或无宿主作用域的独立预览保留页面传入的 `preferred` 限宽。禁止 `Center + ConstrainedBox` 式未撑满的固定限宽。
 - 多列统一用 `AdaptiveColumns`（[adaptive_columns.dart](../../../missionbook-flutter/lib/presentation/widgets/adaptive_columns.dart)）：默认 `minColumnWidth 320`、`maxColumns 3`、`spacing = AppMetrics.sectionGap`、`flow = rows`；列数 = `floor((maxWidth + spacing) / (minColumnWidth × textScale + spacing))` 再 `clamp(1, min(children, maxColumns))`，列宽 = `(maxWidth − spacing × (columns − 1)) / columns`。`rows` 用 `Wrap` 顶对齐、行高取最高卡；`masonry` 用自定义 RenderObject 最短列优先，避免短卡下方大块空白。缩放时保留同一子树，字段与展开状态不丢。
-- 设置分区容器 `AppSettingsGrid`（[app_settings_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_settings_widgets.dart)）默认 `minColumnWidth 380`、`maxColumns 2`、`flow = masonry`；设置首页按 `minColumnWidth 520`、`maxColumns 2` 双列，窄屏回落单列。
-- 分栏（双栏工作区）按内容区实际宽度 864 判断，手机或内容不足时页面全屏呈现；表单两列按自身面板 560 判断，与窗口分档解耦。
+- 设置分区容器 `AppSettingsGrid`（[app_settings_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_settings_widgets.dart)）默认 `minColumnWidth 380`、`maxColumns 2`、`flow = masonry`；设置首页按 `minColumnWidth 420`、`maxColumns 2` 双列，窄屏回落单列。
+- 分栏（双栏工作区）按内容区实际宽度 864 且高度 ≥480 判断，手机或横屏矮窗口全屏呈现；表单两列按自身面板 560 判断，与窗口分档解耦。
 
 ## 文件地图
 
 | 文件 | 职责 |
 |---|---|
 | [colors.dart](../../../missionbook-flutter/lib/core/theme/colors.dart) | `AppColors` 语义色板与 `context.appColors` 入口 |
-| [app_tokens.dart](../../../missionbook-flutter/lib/core/theme/app_tokens.dart) | `AppMetrics` 尺寸、`AppMotion` 动效、`AppTypography` 文字角色 |
-| [app_theme.dart](../../../missionbook-flutter/lib/core/theme/app_theme.dart) | `AppTheme.light/dark` 组件主题、标准 `IconButton` 32dp 紧凑态反馈（自动跳过 `filled`/`filledTonal`/`outlined` 自身容器）与 `surfaceIconButtonStyle`，注入 `extensions: [palette]` |
+| [app_tokens.dart](../../../missionbook-flutter/lib/core/theme/app_tokens.dart) | `AppMetrics` 尺寸、`AppMotionSpec` / `AppMotion` 动效与曲线、`AppTypography` 文字角色 |
+| [app_theme.dart](../../../missionbook-flutter/lib/core/theme/app_theme.dart) | `AppTheme.light/dark` 全局组件主题、标准 `IconButton` 反馈与 `surfaceIconButtonStyle`，注入 `[palette, AppMotionSpec.standard]` |
 | [brand_colors.dart](../../../missionbook-flutter/lib/core/brand/brand_colors.dart) | `BrandColors.forestGreenArgb` 稳定品牌色值 |
-| [app_layout.dart](../../../missionbook-flutter/lib/core/layout/app_layout.dart) | `AppLayout` 限宽、`WindowClass` 分档、分栏与边距规则 |
-| [ui_scale_scope.dart](../../../missionbook-flutter/lib/core/layout/ui_scale_scope.dart) | `UiScaleScope` 界面比例系数，仅向布局层提供数值 |
+| [app_layout.dart](../../../missionbook-flutter/lib/core/layout/app_layout.dart) | `AppLayout` 限宽、`WindowClass` 分档（含 `compactHeight`）、分栏与边距规则 |
+| [ui_scale_scope.dart](../../../missionbook-flutter/lib/core/layout/ui_scale_scope.dart) | `UiScaleScope` 界面比例系数与 `AppScaledTextScaler` 非线性缩放包装 |
 | [app_settings_scopes.dart](../../../missionbook-flutter/lib/presentation/theme/app_settings_scopes.dart) | `ThemeSettingsScope` / `UiScaleSettingsScope` 与 `ThemePreference → ThemeMode` |
-| [app_motion_widgets.dart](../../../missionbook-flutter/lib/presentation/motion/app_motion_widgets.dart) | `MotionSettingsHost` / `MotionSettingsScope` / `AppPageMotion` / `AppContentTransition` / `AppPageTransitionsBuilder` |
-| [adaptive_columns.dart](../../../missionbook-flutter/lib/presentation/widgets/adaptive_columns.dart) | `AdaptiveColumns` 与 `AdaptiveColumnsFlow`（rows / masonry） |
-| [app_settings_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_settings_widgets.dart) | `AppSettingsGrid` 等响应式设置分区容器 |
-| [app_menu.dart](../../../missionbook-flutter/lib/presentation/widgets/app_menu.dart) / [app_sheets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_sheets.dart) | AppMenuLabel 统一图标、文字、勾选和危险操作配色。短菜单就近弹出，showAppActions 在桌面锚定按钮、手机使用底部面板。复杂表单按需启用 adaptToPlatform，保留关闭限制。 |
-| [app_chrome.dart](../../../missionbook-flutter/lib/presentation/widgets/app_chrome.dart) | `pageContentMaxWidth` 限宽解析、`PageFooterBar`、`PageSurfaceScope` |
+| [app_motion_widgets.dart](../../../missionbook-flutter/lib/presentation/motion/app_motion_widgets.dart) | `MotionSettingsHost` / `MotionSettingsScope` / `AppPageMotion` / `AppAnimatedSwitcher` / `AppContentTransition` / `AppPageTransitionsBuilder` |
+| [appearance_preferences_sheets.dart](../../../missionbook-flutter/lib/presentation/me/appearance_preferences_sheets.dart) | 外观、界面比例、动效强度、动画曲线（含实时曲线图预览）与 12 种页面切换设置弹层 |
+| [app_inputs.dart](../../../missionbook-flutter/lib/presentation/widgets/app_inputs.dart) | `AppLabeledField` / `AppTextField` / `AppSearchField` / `AppDropdownFormField` / `AppSelectorField` / `AppSelectionTile` / `AppSegmentedControl` |
+| [app_sheets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_sheets.dart) / [app_date_picker.dart](../../../missionbook-flutter/lib/presentation/widgets/app_date_picker.dart) | 统一 `showAppDialog` / `showAppBottomSheet` / `showAppTextInputDialog` / `showAdaptiveSheet` / `AppConfirmDialog` / `showAppDatePicker` / `showAppTimePicker` |
+| [app_menu.dart](../../../missionbook-flutter/lib/presentation/widgets/app_menu.dart) | `AppMenuLabel` 与 `showAppActions` 统一菜单呈现 |
+| [adaptive_columns.dart](../../../missionbook-flutter/lib/presentation/widgets/adaptive_columns.dart) / [app_settings_widgets.dart](../../../missionbook-flutter/lib/presentation/widgets/app_settings_widgets.dart) | `AdaptiveColumns` / `AppSettingsGrid` 等响应式容器 |
+| [app_chrome.dart](../../../missionbook-flutter/lib/presentation/widgets/app_chrome.dart) | `pageContentMaxWidth`、`PageContentFrame`、`PageFooterBar`、`PageSurfaceScope`、`AppAnimatedSize` |
 
 ## 数据流概览
 
 ```
-主题偏好 → ThemeSettings → AppTheme.light/dark（extensions:[AppColors]）→ context.appColors
-界面比例 → UiScaleSettings → UiScaleScope(factor) → AppLayout 边距/AdaptiveColumns 列宽（阅读限宽不缩放）
-动效偏好+系统 → MotionSettingsHost → MediaQuery.disableAnimations + Theme 按钮/展开动画
-                                   + PageTransitionsTheme → AppPageTransitionsBuilder → AppPageMotion（减少动效归零）
-窗口宽度/高度 → WindowClass(compact/medium/expanded) → 导航形态
-内容区实际宽 → canSplitPane(≥864) / AdaptiveColumns → 单栏或双栏
+主题偏好 → ThemeSettings → AppTheme.light/dark（extensions:[AppColors, AppMotionSpec]）→ context.appColors
+界面比例 → UiScaleSettings → UiScaleScope(factor) + AppScaledTextScaler → AppLayout 边距/字号/AdaptiveColumns
+动效偏好+曲线+系统 → MotionSettingsHost → MediaQuery.disableAnimations + AppMotionSpec 注入
+                                       + Theme 按钮/展开动画 + PageTransitionsTheme → AppPageMotion
+窗口宽 → AppLayout.windowClassForWidth（AppShell 导航栏；≥600 矮窗口保留可滚动侧栏）
+窗口宽高 → WindowClass(compact/medium/expanded，高<480 强制 compact) → 弹层位置与常驻助手侧栏
+内容区实际宽 → canSplitPane(≥864 && 高≥480) / AdaptiveColumns → 单栏或双栏
 文字角色 → AppTypography → AppTheme.textThemeFor(AppColors)
+主窗口偏好变更 → Windows（Win32 标题栏 + 悬浮球隔离引擎） / Android（AssistantNativeTheme.kt 同源文件）
 ```

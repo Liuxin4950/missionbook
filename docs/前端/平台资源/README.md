@@ -24,14 +24,15 @@
 | 能力 | Android | Windows | Web |
 |---|---|---|---|
 | 系统提醒 | fln 定时/即时显示，按 `exactAlarms` 分精确/非精确闹钟 | Toast 直发；非 MSIX 撤销降级为 no-op | 不支持 |
-| 待处理请求通知 | 独立通道 `assistant_requests` + payload 编号空间 `0x60000000`，仅 Android 启用 | 无（应用内保留） | 不支持 |
+| 待处理请求通知 | 独立通道 `assistant_requests` + payload 编号空间 `0x60000000` | Toast 优先、失败回退托盘气泡（`WindowsPendingRequestNotificationPort`） | 不支持 |
 | 今日任务小组件 | AppWidget 三档 RemoteViews（Bar/Small/Medium） | 无 | 无 |
 | 使用统计小组件 | AppWidget 三档 + JobScheduler 刷新 | 无 | 无 |
-| 应用使用感知 | `UsageStatsManager` + 前台服务采集 JSONL | `GetForegroundWindow` 后台线程采集 | 不支持 |
-| 跨应用悬浮助手 | `AssistantOverlayService` 悬浮球 + 快照/语音 | `WindowsAssistantOverlay` 悬浮窗 | 无 |
+| 应用使用感知 | `UsageStatsManager` + 前台服务采集 JSONL | 主窗口 `WM_TIMER`（`0x4D425553`）独立于悬浮球开关 + `WTSRegisterSessionNotification` 锁屏感知 + `EnumWindows` `supervisionApps` | 不支持 |
+| 跨应用悬浮助手 | `AssistantOverlayService` 悬浮球 + 快照/语音 + 深浅色/字号/动效实时同步 | `WindowsAssistantOverlay` 悬浮窗 + 深浅色截图胶囊与预览排序 + `pendingAssistantRoute` 路由 | 无 |
 | 离线语音 | SenseVoice（sherpa-onnx，支持包内安装/下载） | SenseVoice（sherpa-onnx，完整安装包从 data/speech/sensevoice 校验并复制） | 不支持 |
 | 朗读与扩展音色 | `TextToSpeech`（可选系统音色）+ `MediaPlayer`（外部 TTS 音频） | SAPI `ISpVoice`（系统音色）+ WinMM MCI（外部 TTS 音频） | 不支持 |
 | 系统托盘 | 无 | `WindowsSystemTray` | 无 |
+| 备份与文件导出 | 文件选择器放开空 MIME 至 4 GiB；原生文件另存为 | 原生文件对话框导出 | Blob + `<a download>` UTF-8 导出；同步基线存 `localStorage`；`DevelopmentArchiveStore.supportsWrite=false` 跳过开发档案恢复 |
 
 平台端口（文件选择、设备信息、小组件外观设置存储）与诊断日志、错误提示见[设置与诊断](../设置与诊断/README.md)；客户端整体装配见[应用装配与导航](../应用装配与导航/README.md)；助手对话与待处理请求主流程见[助手与总结](../助手与总结/README.md)。
 

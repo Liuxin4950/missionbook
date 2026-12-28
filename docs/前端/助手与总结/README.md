@@ -52,7 +52,7 @@
 | [assistant_tool_router.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_router.dart) | `assistantToolActionLabel` 统一动作标签，并将 9 个 REST 风格资源工具（`goal`/`mission`/`record`/`memory`/`library`/`persona`/`web`/`usage`/`skill`）的 `method`+`scope` 映射到内部规范动作并兼容历史旧名 |
 | [assistant_tool_preparation.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_preparation.dart) / [assistant_tool_execution.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_execution.dart) / [assistant_tool_queries.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_queries.dart) / [assistant_tool_result.dart](../../../missionbook-flutter/lib/application/assistant/assistant_tool_result.dart) | 参数校验、原任务快照、计划预览与 END basis 早期检查；业务写入调用、幂等回执读取与 `recoverOutcome`；只读查询实现与结果摘要；结果格式化（时刻白名单转本地时区、`bounded()` 截断） |
 | [context_tools.dart](../../../missionbook-flutter/lib/application/assistant/context_tools.dart) / [assistant_schedule.dart](../../../missionbook-flutter/lib/application/assistant/assistant_schedule.dart) / [assistant_planning_scope.dart](../../../missionbook-flutter/lib/application/assistant/assistant_planning_scope.dart) / [assistant_goal_outline.dart](../../../missionbook-flutter/lib/application/assistant/assistant_goal_outline.dart) | 记录/记忆/分析/联网/用量扩展工具及其写保护；计划 Schema、校验、草案→任务提案转换与冲突预览；规划范围（目标/节点/模式/日期窗口）计算；目标大纲到原子导入请求的转换 |
-| [planning_library.dart](../../../missionbook-flutter/lib/application/assistant/planning_library.dart) / [planning_library_native.dart](../../../missionbook-flutter/lib/data/assistant/planning_library_native.dart) / [planning_html_preview.dart](../../../missionbook-flutter/lib/application/assistant/planning_html_preview.dart) | 个人资料库流式导入、稳定 UUID + SHA-256 版本、类型分类、PDF/OCR/XLSX/PPTX/EPUB 提取；HTML 沙箱预览（随机 loopback 令牌路由、CSP、安全交互/纯静态/源码三模式） |
+| [planning_library.dart](../../../missionbook-flutter/lib/application/assistant/planning_library.dart) / [planning_library_native.dart](../../../missionbook-flutter/lib/data/assistant/planning_library_native.dart) / [planning_html_preview.dart](../../../missionbook-flutter/lib/application/assistant/planning_html_preview.dart) | 个人资料库流式导入、稳定 UUID + SHA-256 版本、`createdAt`/`updatedAt` 排序、服务端分类筛选、`renameFile`、UTF-16 解码、XLSX 工作表名/稀疏列与 PPTX 备注提取、Windows OCR `zh-*` 优先与状态缓存；HTML 隔离沙箱预览（独立 WebView2/禁用 cookie 与 JS 桥、10 分钟外开宽限期） |
 
 ### 应用层 — 开发模式（DSH，`lib/application/assistant/development_*`）
 
@@ -104,7 +104,7 @@
   → UI 快照刷新（transcript / 操作卡 / 会话列表）
 ```
 
-聊天与悬浮助手共用 `AssistantController.sendDraft`；悬浮通话转写经 `sendVoiceMessage` 独立提交，保留当前草稿与附件并沿用规划会话的排队、引导与工具权限规则。会话生命周期、提交持久化与失败恢复细节见[执行工具与会话提交](执行工具与会话提交.md)；上下文预算与模型目录见[上下文与工具预算](上下文与工具预算.md)。
+聊天与悬浮助手共用 `AssistantController.sendDraft`。运行中可用 `messageMode` 仅覆盖本条消息的排队或引导方式，发送后恢复已保存偏好。悬浮通话转写经 `sendVoiceMessage` 独立提交，保留当前草稿与附件并沿用规划会话的排队、引导与工具权限规则。会话生命周期、提交持久化与失败恢复细节见[执行工具与会话提交](执行工具与会话提交.md)；上下文预算与模型目录见[上下文与工具预算](上下文与工具预算.md)。
 
 窄窗标题下方显示当前模式，点击标题区切换。Android 朗读开关在右上角，窄屏设置入口在会话侧栏，麦克风仍用于输入。开发会话按视口构建历史行，复用未变化的分组前缀。流式 Markdown 只复用空行确认的独立普通段落，复杂语法沿用完整解析，改写时重算。
 
@@ -112,4 +112,4 @@
 
 - **统一人格与技能**：主会话、悬浮入口、自动总结（`AnalysisService`）、执行监督（`AssistantSupervision`）、主动规划（`ProactivePlanner`/`ProactiveOrchestrator`）和开发模式委托共用 `assistantRoleContext(persona)`。预设角色正文自包含并融入「角色定位」`customRole`（上限 3500 字），移除独立 `customMode`/`roleMarkdown` 双轨开关，旧版 JSON 读取时自动迁入。`SKILLS.md` 独立非空生效（经 `AgentSkill.isAvailable` 动态可见）；`persona` 工具直接读写 `rolePrompt`/`replyStylePrompt`/`skillsMarkdown` 并兼容旧参数名；变更保留最多 30 条带来源（`user`/`assistant`/`rollback`）的历史版本，支持行级差异预览与回滚，修改或回滚后清理过期工具投影。
 - **工具权限与四级目标清理**：全部注册写工具纳入 `_knownWriteTools` 并统一遵循 standard（询问）/relaxed（自动）/full（完全）三档；`manageGoal` 支持 `archive`/`restore`/`detach`/`deleteFuture`/`purge`（`app_settings` 键 `goal.archive.<id>`，对 AI 查询返回 `ARCHIVED`）；`createGoalOutline` 返回 `goalNodeId` 与临时 `key`/`parentKey` 映射，`agent_loop` 递归还原顶层与嵌套 JSON 字符串数组。
-- **统一待处理请求**：`PendingRequestService` 按 `dedupeKey` 合并同源请求（kind 优先级 `operationApproval > planReview > proactive > question`），`act` 先按 `id`+`version` 版本门禁、再按请求 `id` 单飞提交；持久化仅保存 `pending|submitting|executing` 头部投影，`attach` 在快照读取完成前不写库，重启后对账缺失请求转为 `stale` 恢复项。悬浮/通知入口只消费 `summaries`，工具权限由 `decideAssistantToolPermission` 统一裁决，不再无条件确认。
+- **统一待处理请求**：`PendingRequestService` 按 `dedupeKey` 合并同源请求（kind 优先级 `operationApproval > planReview > proactive > question`），`act` 先按 `id`+`version` 版本门禁、再按请求 `id` 单飞提交；稳定保留实时请求 `createdAt`，持久化采用单飞串行队列 + 不含 `updatedAt` 的快照指纹差异跳过（避免重复写库）；重启后对账缺失请求转为 `stale` 恢复项。`ProactiveOrchestrator` 改为事件驱动 `kick()` + 仅在主会话忙时挂单次退避重试，不再 2 秒空轮询；`outcome_unknown` 操作支持手动核对解锁（`acknowledgeUnknownOutcome`），`devExecute` 复用 `DshTurnRunner` 并接入 `PlanningExecutionPendingAdapter`。

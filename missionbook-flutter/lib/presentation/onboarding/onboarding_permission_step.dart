@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../application/settings/device_settings_ports.dart';
 import '../../core/theme/app_tokens.dart';
+import '../launch/book_landscape.dart';
+import '../launch/launch_page.dart';
 import '../../core/theme/colors.dart';
 import '../widgets/app_chrome.dart';
 import 'android_permission_gateway.dart';
@@ -28,7 +31,7 @@ const _featureOptions = [
     feature: _PermissionFeature.reminders,
     icon: Icons.notifications_none_rounded,
     title: '任务提醒',
-    description: '任务开始、到点与状态提醒。',
+    description: '在任务开始和到点时收到通知。',
   ),
   _FeatureOption(
     feature: _PermissionFeature.floatingAssistant,
@@ -40,7 +43,7 @@ const _featureOptions = [
     feature: _PermissionFeature.appAwareness,
     icon: Icons.query_stats_outlined,
     title: '应用感知',
-    description: '记录前台应用与停留时长，用于执行监督与本机时间线，可设置免提醒应用。',
+    description: '记录前台应用和停留时间，用于执行监督与时间线。',
   ),
 ];
 
@@ -70,25 +73,26 @@ _PermissionCopy _permissionCopy(AndroidPermissionKind kind) => switch (kind) {
   ),
   AndroidPermissionKind.usage => const _PermissionCopy(
     '开启应用感知',
-    '仅读取当前应用名称和停留时长，用于执行监督与应用使用记录；不上传截图或应用内内容，可随时关闭。',
+    '记录前台应用和停留时间，用于执行监督。你可以在助手设置里暂停记录或关闭。',
     Icons.query_stats_outlined,
   ),
 };
 
-List<AndroidPermissionKind> _permissionsFor(Set<_PermissionFeature> selected) =>
-    [
-      if (selected.contains(_PermissionFeature.reminders)) ...const [
-        AndroidPermissionKind.notifications,
-        AndroidPermissionKind.exactAlarms,
-      ],
-      if (selected.contains(_PermissionFeature.floatingAssistant))
-        AndroidPermissionKind.overlay,
-      if (selected.contains(_PermissionFeature.appAwareness))
-        AndroidPermissionKind.usage,
-    ];
+List<AndroidPermissionKind> _permissionsFor(
+  Set<_PermissionFeature> selected, {
+  required bool windows,
+}) => [
+  if (selected.contains(_PermissionFeature.reminders)) ...[
+    AndroidPermissionKind.notifications,
+    if (!windows) AndroidPermissionKind.exactAlarms,
+  ],
+  if (selected.contains(_PermissionFeature.floatingAssistant))
+    AndroidPermissionKind.overlay,
+  if (selected.contains(_PermissionFeature.appAwareness))
+    AndroidPermissionKind.usage,
+];
 
-/// Optional Android first-run setup. Only selected capabilities are requested,
-/// one system permission at a time, with each result checked on return.
+/// 按用户选择逐项开启功能，返回应用时重新读取平台支持的状态。
 class OnboardingPermissionStep extends StatefulWidget {
   const OnboardingPermissionStep({
     super.key,
@@ -120,7 +124,12 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
   var _leftAppDuringRequest = false;
   var _busy = false;
   var _loading = true;
-  var _finished = false;
+  bool get _windows => _snapshot?.platform == DevicePlatform.windows;
+  bool get _finished => _started && _current == null;
+  bool _manualCheck(AndroidPermissionKind kind) =>
+      _windows &&
+      kind == AndroidPermissionKind.notifications &&
+      _snapshot?.notifications == null;
   String? _error;
   int _readRevision = 0;
   Timer? _returnRefresh;
@@ -169,7 +178,8 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       if (!mounted || revision != _readRevision) return;
       final current = _current;
       // 用户刚在系统设置开启应用感知授权后，自动启用开关避免重复点击。
-      if (current == AndroidPermissionKind.usage &&
+      if (reportUnready == AndroidPermissionKind.usage &&
+          current == AndroidPermissionKind.usage &&
           snapshot.usageGranted == true &&
           (snapshot.usageEnabled != true || snapshot.usagePaused == true)) {
         await widget.gateway.configureUsage(enabled: true, paused: false);
@@ -184,11 +194,17 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       setState(() {
         _snapshot = snapshot;
         _loading = false;
-        _error = current != null && current == reportUnready && !ready
-            ? '还没有检测到这项权限，可以重试或暂时跳过。'
-            : null;
+        if (ready || current == null || reportUnready != null) {
+          _error =
+              current != null &&
+                  current == reportUnready &&
+                  !ready &&
+                  !_manualCheck(current)
+              ? '还没有检测到这项权限，可以重试或暂时跳过。'
+              : null;
+        }
+        _advancePastReady();
       });
-      _advancePastReady();
     } catch (_) {
       if (!mounted || revision != _readRevision) return;
       setState(() {
@@ -206,39 +222,27 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
   }
 
   void _begin() {
-    if (_busy || _loading) return;
+    if (_busy || (_loading && _selected.isNotEmpty)) return;
     if (_selected.isEmpty) {
       unawaited(_finish());
       return;
     }
     if (_snapshot == null) return;
-    final items = _permissionsFor(_selected);
+    final items = _permissionsFor(_selected, windows: _windows);
     setState(() {
       _started = true;
-      _finished = false;
+      _skipped.clear();
       _items = items;
       _index = 0;
       _error = null;
+      _advancePastReady();
     });
-    _advancePastReady();
   }
 
   void _advancePastReady() {
     if (!mounted || !_started || _finished) return;
-    var next = _index;
-    while (next < _items.length) {
-      final item = _items[next];
-      if (_skipped.contains(item) || _snapshot?.isReady(item) == true) {
-        next++;
-      } else {
-        break;
-      }
-    }
-    if (next != _index) _index = next;
-    if (_index >= _items.length) {
-      setState(() => _finished = true);
-    } else {
-      setState(() {});
+    while (_current != null && _snapshot?.isReady(_current!) == true) {
+      _index++;
     }
   }
 
@@ -297,12 +301,14 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
     final current = _current;
     if (current == null || _busy) return;
     _awaitingReturn = false;
+    _readRevision++;
+    _returnRefresh?.cancel();
     setState(() {
       _skipped.add(current);
       _error = null;
       _index++;
+      _advancePastReady();
     });
-    _advancePastReady();
   }
 
   Future<void> _finish() async {
@@ -331,6 +337,17 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
 
   Future<void> _back() async {
     if (_busy) return;
+    if (_started) {
+      _returnRefresh?.cancel();
+      _readRevision++;
+      setState(() {
+        _started = false;
+        _items = const [];
+        _awaitingReturn = false;
+        _error = null;
+      });
+      return;
+    }
     setState(() => _busy = true);
     try {
       await widget.onBack();
@@ -357,16 +374,21 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
+            constraints: const BoxConstraints(maxWidth: 548),
             child: Column(
               children: [
                 _header(),
                 Expanded(
-                  child: _started
-                      ? _finished
-                            ? _summary(context)
-                            : _permission(context)
-                      : _choices(context),
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: AppMotion.resolve(context, AppMotion.quick),
+                      child: _started
+                          ? _finished
+                                ? _summary(context)
+                                : _permission(context)
+                          : _choices(context),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -387,12 +409,18 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       children: [
         IconButton(
           key: const Key('onboarding-permissions-back'),
-          tooltip: '返回引导',
+          tooltip: _started ? '返回功能选择' : '返回引导',
           onPressed: _busy ? null : _back,
           icon: const Icon(Icons.arrow_back_rounded),
         ),
         const SizedBox(width: AppMetrics.spaceSm),
-        const Expanded(child: Text('系统权限')),
+        Expanded(
+          child: Text(
+            _started ? '功能设置' : '可选功能',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         TextButton(
           key: const Key('onboarding-permissions-skip'),
           onPressed: _busy ? null : _finish,
@@ -413,6 +441,9 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (MediaQuery.sizeOf(context).height >= 700 &&
+            MediaQuery.textScalerOf(context).scale(1) < 1.5)
+          const SizedBox(height: 100, child: BookLandscape()),
         Text(
           '选择你想用到的功能',
           style: AppTypography.pageTitle.copyWith(
@@ -421,31 +452,17 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
         ),
         const SizedBox(height: AppMetrics.spaceSm),
         Text(
-          '只为你选中的功能申请权限。每一项都可以跳过，之后也能在设置里修改。',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: AppMetrics.spaceXxl),
-        AppSectionCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              for (var index = 0; index < _featureOptions.length; index++) ...[
-                if (index > 0)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: AppMetrics.spaceLg,
-                    ),
-                    child: Divider(height: AppMetrics.strokeThin),
-                  ),
-                _featureTile(_featureOptions[index]),
-              ],
-            ],
+          '按需勾选，下一步再确认。全部跳过也能安排任务。',
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: context.appColors.textSecondary,
           ),
         ),
-        if (_loading) ...[
-          const SizedBox(height: AppMetrics.spaceMd),
-          const LinearProgressIndicator(),
+        const SizedBox(height: AppMetrics.spaceLg),
+        for (final option in _featureOptions) ...[
+          _featureTile(option),
+          const SizedBox(height: AppMetrics.spaceSm),
         ],
+        if (_loading) const Center(child: BookLoader(label: '正在读取系统权限')),
         if (_error case final error?) ...[
           _errorText(error),
           if (_snapshot == null)
@@ -468,11 +485,13 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
         FilledButton.icon(
           key: const Key('onboarding-permissions-start'),
           onPressed:
-              _busy || _loading || (_selected.isNotEmpty && _snapshot == null)
+              _busy || (_selected.isNotEmpty && (_loading || _snapshot == null))
               ? null
               : _begin,
           icon: const Icon(Icons.arrow_forward_rounded),
-          label: Text(_selected.isEmpty ? '进入 MissionBook' : '开启所选功能'),
+          label: Text(
+            _selected.isEmpty ? '进入 MissionBook' : '继续设置（${_selected.length}）',
+          ),
         ),
         if (widget.onOpenFullSettings != null) ...[
           const SizedBox(height: AppMetrics.spaceSm),
@@ -489,17 +508,70 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
 
   Widget _featureTile(_FeatureOption option) {
     final selected = _selected.contains(option.feature);
-    return CheckboxListTile(
-      key: Key('permission-feature-${option.feature.name}'),
-      value: selected,
-      onChanged: _busy ? null : (_) => _toggleFeature(option.feature),
-      controlAffinity: ListTileControlAffinity.trailing,
-      secondary: Icon(option.icon, color: context.appColors.primary),
-      title: Text(option.title, style: AppTypography.dialogTitle),
-      subtitle: Text(option.description, style: AppTypography.metadata),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppMetrics.rowHorizontalInset,
-        vertical: AppMetrics.spaceSm,
+    final colors = context.appColors;
+    final ready = _permissionsFor({
+      option.feature,
+    }, windows: _windows).every((kind) => _snapshot?.isReady(kind) == true);
+    final radius = BorderRadius.circular(AppMetrics.radiusLg);
+    return Semantics(
+      checked: selected,
+      child: AnimatedContainer(
+        duration: AppMotion.resolve(context, AppMotion.quick),
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          color: selected ? colors.primarySoft : colors.card,
+          border: Border.all(
+            color: selected ? colors.primary : colors.hairline,
+            width: AppMetrics.strokeFocus,
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: Key('permission-feature-${option.feature.name}'),
+            borderRadius: radius,
+            onTap: _busy ? null : () => _toggleFeature(option.feature),
+            child: Padding(
+              padding: const EdgeInsets.all(AppMetrics.spaceMd),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: AppMetrics.iconMd,
+                    backgroundColor: selected
+                        ? colors.primary
+                        : colors.primarySoft,
+                    child: Icon(
+                      option.icon,
+                      color: selected ? colors.onPrimary : colors.primary,
+                      size: AppMetrics.iconMd,
+                    ),
+                  ),
+                  const SizedBox(width: AppMetrics.spaceMd),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(option.title, style: AppTypography.dialogTitle),
+                        Text(
+                          ready ? '已开启' : option.description,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Icon(
+                    selected
+                        ? Icons.check_circle_rounded
+                        : Icons.circle_outlined,
+                    color: selected ? colors.primary : colors.outline,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -508,6 +580,20 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
     final current = _current;
     if (current == null) return const SizedBox.shrink();
     final copy = _permissionCopy(current);
+    final manual = _manualCheck(current);
+    final instruction = switch (current) {
+      AndroidPermissionKind.notifications =>
+        manual
+            ? '打开 Windows 通知设置，检查系统和应用通知是否开启。返回后点「继续」，这里无法读取系统开关。'
+            : '在系统提示中选择「允许」。若没有弹窗，可从系统通知设置中开启。',
+      AndroidPermissionKind.exactAlarms => '找到 MissionBook，允许设置闹钟和提醒，再返回这里。',
+      AndroidPermissionKind.overlay =>
+        _windows ? '确认后，桌面会出现书祺悬浮球。' : '在系统设置中允许 MissionBook 显示在其他应用上层，然后返回。',
+      AndroidPermissionKind.usage =>
+        _snapshot?.usageGranted == true
+            ? '确认后开始记录，也可以稍后在助手设置中开启。'
+            : '在「使用情况访问权限」中找到 MissionBook 并开启，然后返回。',
+    };
     final number = _index + 1;
     final count = _items.length;
     return SingleChildScrollView(
@@ -537,7 +623,21 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
             ),
           ),
           const SizedBox(height: AppMetrics.spaceXxl),
-          Icon(copy.icon, size: 52, color: context.appColors.primary),
+          AppSectionCard(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(copy.icon, color: context.appColors.primary),
+                const SizedBox(width: AppMetrics.spaceMd),
+                Expanded(
+                  child: Text(
+                    instruction,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+          ),
           if (_error case final error?) _errorText(error),
           const SizedBox(height: AppMetrics.spaceXxl),
           FilledButton.icon(
@@ -548,7 +648,13 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
                   ? Icons.open_in_new_rounded
                   : Icons.refresh_rounded,
             ),
-            label: Text(_error == null ? '去开启' : '重试'),
+            label: Text(
+              _error != null
+                  ? '重试'
+                  : manual
+                  ? '打开通知设置'
+                  : '去开启',
+            ),
           ),
           if (_error != null) ...[
             const SizedBox(height: AppMetrics.spaceSm),
@@ -562,7 +668,7 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
           TextButton(
             key: const Key('onboarding-permission-skip-item'),
             onPressed: _busy ? null : _skipCurrent,
-            child: const Text('暂时跳过这一项'),
+            child: Text(manual ? '继续' : '暂时跳过这一项'),
           ),
         ],
       ),
@@ -582,7 +688,7 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       children: [
         Icon(
           Icons.fact_check_outlined,
-          size: 48,
+          size: AppMetrics.iconXl,
           color: context.appColors.primary,
         ),
         const SizedBox(height: AppMetrics.spaceMd),
@@ -638,7 +744,9 @@ class _OnboardingPermissionStepState extends State<OnboardingPermissionStep>
       ),
       title: Text(copy.title),
       subtitle: Text(
-        ready
+        _manualCheck(kind)
+            ? '请以 Windows 通知设置为准'
+            : ready
             ? '已开启'
             : skipped
             ? '已跳过，可在设置里开启'

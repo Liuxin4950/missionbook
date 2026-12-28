@@ -201,6 +201,8 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
     int offset, {
     String? query,
     int limit = 12,
+    String? category,
+    String? sort,
   }) async {
     final normalized = query?.trim().toLowerCase() ?? '';
     final matched = normalized.isEmpty
@@ -210,7 +212,66 @@ class _FakeWorkspaceLibrary implements PlanningLibrary {
                 (f) => (f['name'] as String).toLowerCase().contains(normalized),
               )
               .toList();
-    return {'files': matched, 'nextOffset': null};
+    final filtered = category == null || category == 'all'
+        ? matched
+        : matched.where((f) {
+            final kind = f['kind'] as String?;
+            return switch (category) {
+              'document' =>
+                kind == 'pdf' || kind == 'office_docx' || kind == 'ebook_epub',
+              'sheetOrSlide' => kind == 'office_xlsx' || kind == 'office_pptx',
+              'text' => kind == 'text',
+              'image' => kind == 'image',
+              'other' =>
+                kind == null ||
+                    kind == 'binary' ||
+                    (kind != 'pdf' &&
+                        kind != 'office_docx' &&
+                        kind != 'ebook_epub' &&
+                        kind != 'office_xlsx' &&
+                        kind != 'office_pptx' &&
+                        kind != 'text' &&
+                        kind != 'image'),
+              _ => true,
+            };
+          }).toList();
+    final sorted = [...filtered];
+    if (sort == 'name_asc') {
+      sorted.sort(
+        (a, b) => (a['name'] as String).toLowerCase().compareTo(
+          (b['name'] as String).toLowerCase(),
+        ),
+      );
+    } else if (sort == 'size_desc') {
+      sorted.sort(
+        (a, b) => ((b['bytes'] as int?) ?? 0).compareTo(
+          (a['bytes'] as int?) ?? 0,
+        ),
+      );
+    }
+    final totalBytes = files.fold<int>(
+      0,
+      (sum, f) => sum + ((f['bytes'] as int?) ?? 0),
+    );
+    return {
+      'files': sorted,
+      'total': sorted.length,
+      'totalBytes': totalBytes,
+      'nextOffset': null,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> renameFile(String id, String name) async {
+    final idx = files.indexWhere((f) => f['fileId'] == id);
+    if (idx < 0) throw const FormatException('文件不存在');
+    final updated = <String, Object?>{
+      ...files[idx],
+      'name': name,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    files[idx] = updated;
+    return updated;
   }
 
   @override

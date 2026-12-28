@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../application/errors/user_error_message.dart';
+import '../../../application/settings/app_settings_index.dart';
 import '../../../application/platform/speech_model_store.dart';
 import '../../../application/platform/platform_ports.dart';
 import '../../../core/layout/app_layout.dart';
@@ -15,6 +17,7 @@ import '../../widgets/app_inputs.dart';
 import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
+import '../entry/assistant_scope.dart';
 import '../shared/assistant_display_widgets.dart';
 import 'assistant_settings_form.dart';
 
@@ -27,12 +30,30 @@ class AssistantSpeechSettingsPage extends StatelessWidget {
   });
   final AssistantController controller;
   final AssistantVoiceController Function()? createVoiceTest;
+  static AppSettingsRow entry(
+    BuildContext context, {
+    required Key key,
+    required AssistantController controller,
+    required bool enabled,
+  }) => AppSettingsRow.link(
+    context,
+    AppSettingEntryId.assistantSpeechInput,
+    key: key,
+    icon: Icons.mic_outlined,
+    value: controller.speechSettings.useTranscription ? '录音转写' : '离线识别',
+    enabled: enabled,
+    builder: (_) => AssistantSpeechSettingsPage(controller: controller),
+  );
+
   @override
   Widget build(BuildContext context) => AssistantSettingsLoader(
     controller: controller,
     title: '语音输入',
-    builder: (_) =>
-        _SpeechForm(controller: controller, createVoiceTest: createVoiceTest),
+    builder: (_) => _SpeechForm(
+      controller: controller,
+      createVoiceTest:
+          createVoiceTest ?? AssistantScope.maybeOf(context)?.createVoiceTest,
+    ),
   );
 }
 
@@ -210,7 +231,25 @@ class _SpeechFormState extends State<_SpeechForm> {
         ),
         const SizedBox(height: AppMetrics.spaceMd),
         if (!_transcription) ...[
-          const OfflineSpeechModelSection(),
+          if (kIsWeb) ...[
+            Text(
+              '网页端暂不支持离线语音模型，建议切换为「录音转写服务」并配置转写接口。',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: AppMetrics.spaceSm),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonal(
+                onPressed: _saving || widget.controller.isBusy
+                    ? null
+                    : () => setState(() => _transcription = true),
+                child: const Text('切换到录音转写服务'),
+              ),
+            ),
+          ] else
+            const OfflineSpeechModelSection(),
         ] else ...[
           Text(
             '录音最长 50 秒；录音会发送到你配置的转写服务，使用独立 API Key。',

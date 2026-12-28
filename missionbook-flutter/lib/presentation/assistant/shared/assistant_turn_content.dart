@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 import 'dart:convert' show utf8;
 
@@ -10,6 +11,7 @@ import '../../../application/assistant/assistant_tool_router.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/rules/interaction_rules.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_sheets.dart';
 import '../chat/planning_html_preview_page.dart';
 import '../operations/assistant_operation_card.dart';
@@ -448,11 +450,12 @@ class AssistantTurnContent extends StatelessWidget {
         if (op == null || op.status != AssistantOperationStatus.succeeded) {
           continue;
         }
-        final delivery = parseLibraryDeliveryOutput(op.output);
-        if (delivery == null) continue;
-        final fileId = delivery['fileId'] as String;
-        if (!byId.containsKey(fileId)) order.add(fileId);
-        byId[fileId] = delivery;
+        final deliveries = parseAllLibraryDeliveries(op.output);
+        for (final delivery in deliveries) {
+          final fileId = delivery['fileId'] as String;
+          if (!byId.containsKey(fileId)) order.add(fileId);
+          byId[fileId] = delivery;
+        }
       }
     }
     return [for (final id in order) byId[id]!];
@@ -517,7 +520,7 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
                 title: const Text('打开查看'),
                 onTap: () => Navigator.of(context).pop('open'),
               ),
-            if (widget.controller.library != null)
+            if (widget.controller.library != null && file['kind'] == 'text')
               ListTile(
                 leading: const Icon(Icons.copy_rounded),
                 title: const Text('复制文件全文'),
@@ -546,22 +549,22 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
       case 'open':
         widget.onOpen?.call(fileId, name);
       case 'copy':
-        final messenger = ScaffoldMessenger.maybeOf(context);
+        final messenger = AppNotice.maybeOf(context);
         try {
           final bytes = await widget.controller.library!.readOriginalBytes(
             fileId,
             maxBytes: 4 * 1024 * 1024,
           );
           if (bytes == null) {
-            messenger?.showSnackBar(const SnackBar(content: Text('原件缺失，无法复制')));
+            messenger?.show('原件缺失，无法复制');
             return;
           }
-          await Clipboard.setData(ClipboardData(text: utf8.decode(bytes)));
-          messenger?.showSnackBar(SnackBar(content: Text('已复制「$name」全文')));
-        } catch (_) {
-          messenger?.showSnackBar(
-            const SnackBar(content: Text('文件过大或读取失败，请直接下载查看')),
+          await Clipboard.setData(
+            ClipboardData(text: utf8.decode(bytes, allowMalformed: true)),
           );
+          messenger?.show('已复制「$name」全文');
+        } catch (_) {
+          messenger?.show('文件过大或读取失败，请直接下载查看');
         }
     }
   }
@@ -671,6 +674,13 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
                       ),
                       onPressed: togglePreview,
                     ),
+                  if (widget.onOpen != null)
+                    IconButton(
+                      key: Key('library-delivery-open-$fileId'),
+                      tooltip: '打开查看',
+                      icon: const Icon(Icons.open_in_new_rounded),
+                      onPressed: () => widget.onOpen!(fileId, name),
+                    ),
                   if (widget.onExport != null)
                     IconButton(
                       key: Key('library-delivery-download-$fileId'),
@@ -682,9 +692,8 @@ class _LibraryDeliveryCardState extends State<_LibraryDeliveryCard> {
               ),
             ),
           ),
-          AnimatedSize(
-            duration: AppMotion.resolve(context, AppMotion.standard),
-            curve: AppMotion.curve,
+          AppAnimatedSize(
+            duration: AppMotion.standard,
             alignment: Alignment.topCenter,
             child: previewOpen && widget.controller.library != null
                 ? Padding(

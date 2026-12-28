@@ -86,16 +86,14 @@ class MethodChannelDeviceCapabilityGateway implements DeviceCapabilityGateway {
             >();
         if (android != null) {
           try {
-            await android.requestNotificationsPermission();
+            // 明确拒绝时留在引导，用户可自行选择重试、进设置或跳过。
+            final granted = await android.requestNotificationsPermission();
+            if (granted != null) return;
           } on PlatformException {
-            // 部分系统/targetSdk 28 兼容模式下运行时弹窗可能被拒绝或卡住，回退到系统通知设置。
+            // 运行时弹窗不可用时才回退到系统设置。
           }
         }
-        // 再次核对系统实际开关：若运行时弹窗未弹出或系统仍未开启，直接打开通知设置页。
-        final after = await read();
-        if (!after.isReady(DeviceCapabilityKind.notifications)) {
-          await openSettings(kind);
-        }
+        await openSettings(kind);
       case DeviceCapabilityKind.exactAlarms:
         if (_platform == DevicePlatform.windows) {
           await openSettings(kind);
@@ -139,14 +137,8 @@ class MethodChannelDeviceCapabilityGateway implements DeviceCapabilityGateway {
   Future<void> openSettings(DeviceCapabilityKind kind) async {
     switch (kind) {
       case DeviceCapabilityKind.notifications:
-        if (_platform == DevicePlatform.windows) {
-          throw UnsupportedError('请在 Windows 通知设置中管理通知权限');
-        }
         await _device.invokeMethod<void>('notificationSettings');
       case DeviceCapabilityKind.exactAlarms:
-        if (_platform == DevicePlatform.windows) {
-          throw UnsupportedError('请在 Windows 通知设置中管理提醒权限');
-        }
         await _device.invokeMethod<void>('exactAlarmSettings');
       case DeviceCapabilityKind.overlay:
         if (_platform == DevicePlatform.windows) {

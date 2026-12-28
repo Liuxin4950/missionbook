@@ -119,7 +119,7 @@ class _GoalProgressState extends State<GoalProgress> {
                     end: value.completed / value.total,
                   ),
                   duration: AppMotion.resolve(context, AppMotion.standard),
-                  curve: AppMotion.curve,
+                  curve: AppMotion.curveOf(context),
                   builder: (context, progress, _) => LinearProgressIndicator(
                     value: progress,
                     minHeight: AppMetrics.spaceXs,

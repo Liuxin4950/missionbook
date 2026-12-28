@@ -15,6 +15,10 @@ abstract interface class PlanningHtmlPreviewHandle {
   String get url;
   String get title;
   PlanningHtmlPreviewMode get mode;
+
+  /// 用户显式选择在系统浏览器中打开时，延长本机 token 存活窗口，避免关闭预览弹窗后刷新 404。
+  void retainForExternalOpen([Duration grace = const Duration(minutes: 10)]) {}
+
   void dispose();
 }
 
@@ -45,7 +49,7 @@ final class UnsupportedHtmlPreviewPort implements PlanningHtmlPreviewPort {
   }) => Future.error(UnsupportedError('当前平台不支持内置 HTML 预览'));
 }
 
-/// 纯静态模式下的 HTML 净化：移除 `<script>` / `<iframe>` / `<object>` / `<embed>` 及危险事件属性。
+/// 纯静态模式下的 HTML 净化：移除 `<script>` / `<iframe>` / `<object>` / `<embed>` / `<base>` / `<meta refresh>`、危险事件属性与 `@import`。
 String sanitizeStaticPreviewHtml(String html) {
   var out = html;
   for (final tag in const ['script', 'iframe', 'object', 'embed', 'noscript']) {
@@ -62,15 +66,30 @@ String sanitizeStaticPreviewHtml(String html) {
     );
   }
   out = out.replaceAll(
+    RegExp('<base\\b[^>]*/?>', caseSensitive: false),
+    '',
+  );
+  out = out.replaceAll(
     RegExp(
-      r'''\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)''',
+      r'''<meta\b[^>]*http-equiv\s*=\s*(?:"refresh"|'refresh'|refresh)[^>]*/?>''',
       caseSensitive: false,
     ),
     '',
   );
   out = out.replaceAll(
-    RegExp(r'javascript\s*:', caseSensitive: false),
+    RegExp(
+      r'''\s+(?:on[a-z]+|srcdoc)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)''',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  out = out.replaceAll(
+    RegExp(r'(?:javascript|vbscript)\s*:', caseSensitive: false),
     'blocked:',
+  );
+  out = out.replaceAll(
+    RegExp(r'@import\b[^;]*;?', caseSensitive: false),
+    '',
   );
   return out;
 }

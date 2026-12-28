@@ -32,22 +32,22 @@
 
 | 目录 | 职责 |
 |---|---|
-| [launch/](../../../missionbook-flutter/lib/presentation/launch/launch_page.dart) | 品牌封面 `LaunchPage`，停留时长由 `App` 控制，不显示虚构进度 |
-| [onboarding/](../../../missionbook-flutter/lib/presentation/onboarding/onboarding_page.dart) | 首次引导 `OnboardingPage` 与 Android 权限设置（`Gateway`/`SetupSheet`/权限步骤） |
+| [launch/](../../../missionbook-flutter/lib/presentation/launch/launch_page.dart) | 品牌封面 `LaunchPage`，书页山林插画与引导共用。读取偏好和等待桌面工作区时用翻页指示，减少动效时保持静态 |
+| [onboarding/](../../../missionbook-flutter/lib/presentation/onboarding/onboarding_page.dart) | 首次引导 `OnboardingPage` 与可选功能设置。手机主操作上移，平板与桌面沿用居中或双栏布局。Android 逐项回读，Windows 通知由用户手动核对，跳过精确闹钟 |
 | [today/](../../../missionbook-flutter/lib/presentation/today/today_page.dart) | `TodayPage` 今日排期、日期切换、用量卡与创建/详情导航 |
 | [me/](../../../missionbook-flutter/lib/presentation/me/me_page.dart) | `MePage` 我的/设置入口：云端账号状态与登录/注册、外观、数据备份恢复、应用使用、任务同步、关于、隐私 |
 | [goals/](../../../missionbook-flutter/lib/presentation/goals/list/goals_page.dart) | 目标列表/详情/表单/大纲/批量导入（`list`/`detail`/`form`/`outline`/`shared`） |
 | [missions/](../../../missionbook-flutter/lib/presentation/missions/history/mission_history_page.dart) | 任务历史/全量日程/详情/执行/证据/表单/记录工作台（`history`/`all`/`detail`/`execution`/`evidence`/`form`/`record`/`shared`） |
 | [records/](../../../missionbook-flutter/lib/presentation/records/list/records_page.dart) | 记录列表/编辑/详情、分析面板、记忆与联网设置（`list`/`analysis`/`settings`/`shared`） |
 | [attachments/](../../../missionbook-flutter/lib/presentation/attachments/photo_capture_panel.dart) | 图片选择/拍照等附件共享组件 |
-| [assistant/entry/](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) | 助手启动入口 `AssistantLauncher` 与统一右栏路由 `AssistantScope`（详情见助手文档） |
+| [assistant/entry/](../../../missionbook-flutter/lib/presentation/assistant/entry/assistant_launcher.dart) | 助手启动入口 `AssistantLauncher` 与统一右栏路由 `AssistantScope`（含可选 `voiceCall` 注入） |
 
 ### 平台条件装配
 
 | 平台 | 装配内容 |
 |---|---|
 | Android | `TodayWidgetBridge`、`AssistantWorkspaceBridge`、`PlannedAlarmBridge`、`AppNotificationService`+`AndroidNotificationDispatcher`、`mission_book/device` 外部入口通道 |
-| Windows | `AssistantWorkspaceBridge`（悬浮球/小窗）、桌面退出 `AppLifecycleListener`；系统通知暂不可用 |
+| Windows | `AssistantWorkspaceBridge`（悬浮球/小窗/朗读开关）、`WindowsPendingRequestNotificationPort`、桌面退出 `AppLifecycleListener`；老用户跳过启动页等待并启用引导能力步骤；主题/字号/动效同步至原生悬浮层 |
 | Web | 跳过原生提醒/小组件/引导权限，`_prepareLaunch` 完成后直接进入 |
 
 ## 页面背景与卡片交互
@@ -88,7 +88,7 @@ _AppServices 构造（单工作区装配，按依赖序）：
   → AssistantVoiceController → 平台: TodayWidgetBridge / AssistantWorkspaceBridge(带 pending service) → orchestrator.start()
 
 _AppHostState.build: ValueListenableBuilder(runtime) → _AppWorkspace(_AppState)
-  → _AppState 首帧后 _prepareLaunch（等外观/引导加载）→ LaunchPage
+  → LaunchPage → _AppState 首帧后 _prepareLaunch（等外观/引导加载）
       → 未完成引导: OnboardingPage → 完成
       → AppShell(IndexedStack 四页 + DetailPane 右栏)  ← 备份恢复时 runtime.reload() 以新库重建整个 _AppServices
 

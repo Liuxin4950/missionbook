@@ -35,9 +35,7 @@ Future<List<SupervisionAppInfo>> loadSupervisionApps({
   try {
     final apps = await DeviceOverlayBridge.loadSupervisionApps();
     if (apps.isNotEmpty) {
-      return [
-        for (final app in apps) SupervisionAppInfo(app.key, app.label),
-      ];
+      return [for (final app in apps) SupervisionAppInfo(app.key, app.label)];
     }
   } on MissingPluginException {
     // 非 Android 平台退回到最近使用记录里的应用。
@@ -83,7 +81,8 @@ class AssistantSupervisionPage extends StatefulWidget {
 class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
     with WidgetsBindingObserver {
   ProactivePreferences _value = const ProactivePreferences();
-  Map<String, Object?>? _observation;
+  Map<String, Object?> get _observation =>
+      ObservationController.instance.status;
   bool _busy = false;
   String? _error;
   StreamSubscription<void>? _preferencesChanges;
@@ -93,7 +92,6 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _value = widget.preferences.value;
-    _observation = ObservationController.instance.status;
     ObservationController.instance.addListener(_observationChanged);
     _preferencesChanges = widget.preferences.changes.listen((_) {
       if (mounted) setState(() => _value = widget.preferences.value);
@@ -111,7 +109,7 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
 
   void _observationChanged() {
     if (mounted) {
-      setState(() => _observation = ObservationController.instance.status);
+      setState(() {});
     }
   }
 
@@ -132,17 +130,7 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
         );
       }
     }
-    try {
-      final status = await DeviceOverlayBridge.observationStatus();
-      if (status != null && mounted) {
-        ObservationController.instance.update(status);
-        setState(() => _observation = status);
-      }
-    } on MissingPluginException {
-      // 当前平台没有原生日志通道。
-    } on PlatformException {
-      // 授权查询失败保留原状态。
-    }
+    await ObservationController.instance.refresh();
   }
 
   Future<void> _save(ProactivePreferences next) async {
@@ -168,7 +156,6 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
 
   Future<void> _configureObservation({
     bool? enabled,
-    bool? paused,
     bool authorize = false,
   }) async {
     if (_busy) return;
@@ -177,17 +164,14 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
       _error = null;
     });
     try {
-      if (enabled != null || paused != null) {
+      if (enabled != null) {
         final status = await DeviceOverlayBridge.configureObservation(
           enabled: enabled,
-          paused: paused,
         );
-        if (status != null && mounted) {
-          ObservationController.instance.update(status);
-          setState(() => _observation = status);
-        }
+        if (status == null) throw StateError('应用使用设置未生效');
+        ObservationController.instance.update(status);
       }
-      if (authorize && _observation?['granted'] != true) {
+      if (mounted && authorize && _observation['granted'] != true) {
         await DeviceOverlayBridge.requestUsageAccess();
       }
     } on MissingPluginException {
@@ -203,12 +187,13 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
 
   @override
   Widget build(BuildContext context) {
-    final enabled = _observation?['enabled'] == true;
-    final granted = _observation?['granted'] == true;
-    final paused = _observation?['paused'] == true;
-    final running = _observation?['running'] == true;
+    final enabled = _observation['enabled'] == true;
+    final granted = _observation['granted'] == true;
+    final paused = _observation['paused'] == true;
+    final running = _observation['running'] == true;
     final exemptCount = _value.exemptApps.length;
-    final supported = widget.usage?.supported ?? _observation != null;
+    final usage = widget.usage;
+    final supported = usage?.supported ?? _observation.isNotEmpty;
     return Scaffold(
       appBar: const AppTopBar(
         title: '主动监督',
@@ -230,290 +215,225 @@ class _AssistantSupervisionPageState extends State<AssistantSupervisionPage>
                 AppSettingsGrid(
                   minColumnWidth: 420,
                   children: [
-                    AppSettingsSection(
-                      title: '应用采集',
-                      padding: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          AppSettingsRow(
-                            key: const Key('supervision-app-usage'),
-                            icon: Icons.query_stats_rounded,
-                            title: '应用使用记录',
-                            help: !supported
-                                ? '当前平台不支持本机应用使用记录'
-                                : !enabled
-                                ? '关闭时不会记录前台应用'
-                                : !granted
-                                ? '等待系统授权'
-                                : paused
-                                ? '已暂停记录'
-                                : running
-                                ? '记录中，仅保存在本机'
-                                : '服务未运行，切换以重试',
-                            value: !supported
-                                ? '不支持'
-                                : !enabled
-                                ? '已关闭'
-                                : !granted
-                                ? '待授权'
-                                : paused
-                                ? '已暂停'
-                                : running
-                                ? '记录中'
-                                : '未运行',
-                            enabled: !_busy && supported,
-                            trailing: Switch(
-                              value: enabled,
-                              onChanged: _busy || !supported
-                                  ? null
-                                  : (value) => _configureObservation(
-                                      enabled: value,
-                                      authorize: value,
-                                    ),
-                            ),
-                            onTap: _busy || !supported
-                                ? null
-                                : () => _configureObservation(
-                                    enabled: !enabled,
-                                    authorize: !enabled,
-                                  ),
-                          ),
-                          appSettingsRowDivider,
-                          AppSettingsRow(
-                            key: const Key('supervision-system-grant'),
-                            icon: granted
-                                ? Icons.verified_user_outlined
-                                : Icons.lock_open,
-                            title: '系统授权',
-                            help: granted
-                                ? '已授权读取本机应用使用情况'
-                                : '尚未授权使用情况访问',
-                            trailing: TextButton(
-                              onPressed: _busy || granted || !supported
-                                  ? null
-                                  : () => _configureObservation(
-                                      authorize: true,
-                                    ),
-                              child: Text(granted ? '已授权' : '去授权'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    AppSettingsSection(
-                      title: '监督策略',
-                      padding: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          AppSettingsRow(
-                            key: const Key('supervision-enabled'),
-                            icon: Icons.visibility_outlined,
-                            title: '执行期间提醒',
-                            help: '任务实际执行时，连续使用其他应用达到时长后询问',
-                            enabled: !_busy,
-                            trailing: Switch(
-                              value: _value.supervisionEnabled,
-                              onChanged: _busy
-                                  ? null
-                                  : (value) => _save(
-                                      _value.copyWith(
-                                        supervisionEnabled: value,
-                                      ),
-                                    ),
-                            ),
-                            onTap: _busy
-                                ? null
-                                : () => _save(
-                                    _value.copyWith(
-                                      supervisionEnabled:
-                                          !_value.supervisionEnabled,
-                                    ),
-                                  ),
-                          ),
-                          appSettingsRowDivider,
-                          AppSettingsRow(
-                            key: const Key('supervision-model'),
-                            icon: Icons.auto_awesome_outlined,
-                            title: '智能监督',
-                            help:
-                                '授权当前文本分析模型结合任务与当前角色设定判断是否打扰；'
-                                '只发送任务标题、应用名称、使用时长和当前角色设定，不上传截图或使用明细',
-                            enabled: !_busy,
-                            trailing: Switch(
-                              value: _value.supervisionModelEnabled,
-                              onChanged: _busy
-                                  ? null
-                                  : (value) => _save(
-                                      _value.copyWith(
-                                        supervisionModelEnabled: value,
-                                      ),
-                                    ),
-                            ),
-                            onTap: _busy
-                                ? null
-                                : () => _save(
-                                    _value.copyWith(
-                                      supervisionModelEnabled:
-                                          !_value.supervisionModelEnabled,
-                                    ),
-                                  ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    AppSettingsSection(
-                      title: '频率与时段',
-                      padding: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          _DropdownSetting<int>(
-                            key: const Key('supervision-threshold'),
-                            icon: Icons.timer_outlined,
-                            title: '提醒时机',
-                            help: '连续使用其他应用的判断阈值',
-                            value: _value.supervisionThresholdSeconds,
-                            enabled: !_busy,
-                            items: const {
-                              60: '60 秒',
-                              90: '90 秒',
-                              120: '2 分钟',
-                              180: '3 分钟',
-                              300: '5 分钟',
-                            },
-                            onChanged: (value) => _save(
-                              _value.copyWith(
-                                supervisionThresholdSeconds: value,
-                              ),
-                            ),
-                          ),
-                          appSettingsRowDivider,
-                          _DropdownSetting<int>(
-                            key: const Key('supervision-frequency'),
-                            icon: Icons.speed_outlined,
-                            title: '提醒频率',
-                            help: '同一任务的提醒间隔与每小时上限',
-                            value: _value.supervisionFrequency,
-                            enabled: !_busy,
-                            items: const {0: '低频', 1: '适中', 2: '高频'},
-                            onChanged: (value) => _save(
-                              _value.copyWith(supervisionFrequency: value),
-                            ),
-                          ),
-                          appSettingsRowDivider,
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(
-                              AppMetrics.rowHorizontalInset,
-                              AppMetrics.spaceSm,
-                              AppMetrics.rowHorizontalInset,
-                              AppMetrics.spaceMd,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                AppHelpLabel(
-                                  label: '安静时段',
-                                  message: '此期间不弹监督提醒，也不发送主动系统通知',
-                                  style: Theme.of(context).textTheme.titleSmall,
+                    AppSettingsSection.rows(
+                      title: '应用使用',
+                      children: [
+                        AppSettingsRow.toggle(
+                          key: const Key('supervision-app-usage'),
+                          icon: Icons.query_stats_rounded,
+                          title: '记录应用使用情况',
+                          help: !supported
+                              ? '当前平台不支持本机应用使用记录'
+                              : !enabled
+                              ? '关闭时不会记录前台应用'
+                              : !granted
+                              ? '等待系统授权'
+                              : paused
+                              ? '已暂停记录'
+                              : running
+                              ? '记录中，仅保存在本机'
+                              : '服务未运行，切换以重试',
+                          value: !supported
+                              ? '不支持'
+                              : !enabled
+                              ? '已关闭'
+                              : !granted
+                              ? '待授权'
+                              : paused
+                              ? '已暂停'
+                              : running
+                              ? '记录中'
+                              : '未运行',
+                          checked: enabled,
+                          onChanged: _busy || !supported
+                              ? null
+                              : (value) => _configureObservation(
+                                  enabled: value,
+                                  authorize: value,
                                 ),
-                                const SizedBox(height: AppMetrics.spaceSm),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: _HourDropdown(
-                                        key: const Key(
-                                          'supervision-quiet-start',
+                        ),
+                        AppSettingsRow(
+                          key: const Key('supervision-system-grant'),
+                          icon: granted
+                              ? Icons.verified_user_outlined
+                              : Icons.lock_open,
+                          title: '系统授权',
+                          help:
+                              Theme.of(context).platform ==
+                                  TargetPlatform.windows
+                              ? '无需额外系统授权，前台窗口活动采集在本机运行'
+                              : granted
+                              ? '已授权读取本机应用使用情况'
+                              : '尚未授权使用情况访问',
+                          trailing:
+                              Theme.of(context).platform ==
+                                  TargetPlatform.windows
+                              ? const Text('自动就绪')
+                              : TextButton(
+                                  onPressed: _busy || granted || !supported
+                                      ? null
+                                      : () => _configureObservation(
+                                          authorize: true,
                                         ),
-                                        label: '开始',
-                                        value: _value.quietStartHour,
-                                        enabled: !_busy,
-                                        onChanged: (hour) => _save(
-                                          _value.copyWith(quietStartHour: hour),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: AppMetrics.spaceMd),
-                                    Expanded(
-                                      child: _HourDropdown(
-                                        key: const Key('supervision-quiet-end'),
-                                        label: '结束',
-                                        value: _value.quietEndHour,
-                                        enabled: !_busy,
-                                        onChanged: (hour) => _save(
-                                          _value.copyWith(quietEndHour: hour),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                  child: Text(granted ? '已授权' : '去授权'),
                                 ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    AppSettingsSection(
-                      title: '白名单与通知',
-                      padding: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          AppSettingsRow(
-                            key: const Key('supervision-whitelist-entry'),
-                            icon: Icons.apps_outage_outlined,
-                            title: '免提醒应用',
-                            value: exemptCount == 0 ? '未添加' : '$exemptCount 个',
-                            onTap: () => openDetailPane<void>(
-                              context,
-                              label: '免提醒应用',
-                              builder: (_) => SupervisionWhitelistPage(
-                                preferences: widget.preferences,
-                                usage: widget.usage,
-                                loadApps: widget.loadApps,
-                              ),
-                            ),
-                          ),
-                          appSettingsRowDivider,
+                        ),
+                        if (usage != null && usage.supported)
                           AppSettingsRow(
                             key: const Key('supervision-usage-entry'),
                             icon: Icons.bar_chart_rounded,
-                            title: '应用使用记录',
-                            help: '查看排行、时段与本机明细',
-                            onTap: widget.usage == null
-                                ? null
-                                : () => openDetailPane<void>(
-                                    context,
-                                    label: '应用使用',
-                                    builder: (_) =>
-                                        AppUsagePage(service: widget.usage!),
-                                  ),
+                            title: '查看使用统计',
+                            help: '查看应用排行、时段与本机明细',
+                            onTap: () => openDetailPane<void>(
+                              context,
+                              label: '应用使用',
+                              builder: (_) => AppUsagePage(service: usage),
+                            ),
                           ),
-                          appSettingsRowDivider,
-                          AppSettingsRow(
-                            key: const Key('assistant-proactive-notifications'),
-                            icon: Icons.notifications_active_outlined,
-                            title: '通知与悬浮球',
-                            help: '应用不在前台时优先使用悬浮球气泡，失败后改用系统通知',
-                            enabled: !_busy,
-                            trailing: Switch(
-                              value: _value.systemNotificationsEnabled,
-                              onChanged: _busy
-                                  ? null
-                                  : (value) => _save(
-                                      _value.copyWith(
-                                        systemNotificationsEnabled: value,
+                      ],
+                    ),
+                    AppSettingsSection.rows(
+                      title: '监督策略',
+                      children: [
+                        AppSettingsRow.toggle(
+                          key: const Key('supervision-enabled'),
+                          icon: Icons.visibility_outlined,
+                          title: '执行期间提醒',
+                          help: '任务实际执行时，连续使用其他应用达到时长后询问',
+                          checked: _value.supervisionEnabled,
+                          onChanged: _busy
+                              ? null
+                              : (value) => _save(
+                                  _value.copyWith(supervisionEnabled: value),
+                                ),
+                        ),
+                        AppSettingsRow.toggle(
+                          key: const Key('supervision-model'),
+                          icon: Icons.auto_awesome_outlined,
+                          title: '智能监督',
+                          help:
+                              '授权当前文本分析模型结合任务与当前角色设定判断是否打扰；'
+                              '只发送任务标题、应用名称、使用时长和当前角色设定，不上传截图或使用明细',
+                          checked: _value.supervisionModelEnabled,
+                          onChanged: _busy
+                              ? null
+                              : (value) => _save(
+                                  _value.copyWith(
+                                    supervisionModelEnabled: value,
+                                  ),
+                                ),
+                        ),
+                        AppSettingsRow(
+                          key: const Key('supervision-whitelist-entry'),
+                          icon: Icons.apps_outage_outlined,
+                          title: '免提醒应用',
+                          value: exemptCount == 0 ? '未添加' : '$exemptCount 个',
+                          onTap: () => openDetailPane<void>(
+                            context,
+                            label: '免提醒应用',
+                            builder: (_) => SupervisionWhitelistPage(
+                              preferences: widget.preferences,
+                              usage: widget.usage,
+                              loadApps: widget.loadApps,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    AppSettingsSection.rows(
+                      title: '提醒与免打扰',
+                      children: [
+                        AppSettingsRow.toggle(
+                          key: const Key('assistant-proactive-notifications'),
+                          icon: Icons.notifications_active_outlined,
+                          title: '通知与悬浮球',
+                          help: '应用不在前台时优先使用悬浮球气泡，失败后改用系统通知',
+                          checked: _value.systemNotificationsEnabled,
+                          onChanged: _busy
+                              ? null
+                              : (value) => _save(
+                                  _value.copyWith(
+                                    systemNotificationsEnabled: value,
+                                  ),
+                                ),
+                        ),
+                        _DropdownSetting<int>(
+                          key: const Key('supervision-threshold'),
+                          icon: Icons.timer_outlined,
+                          title: '提醒时机',
+                          help: '连续使用其他应用的判断阈值',
+                          value: _value.supervisionThresholdSeconds,
+                          enabled: !_busy,
+                          items: const {
+                            60: '60 秒',
+                            90: '90 秒',
+                            120: '2 分钟',
+                            180: '3 分钟',
+                            300: '5 分钟',
+                          },
+                          onChanged: (value) => _save(
+                            _value.copyWith(supervisionThresholdSeconds: value),
+                          ),
+                        ),
+                        _DropdownSetting<int>(
+                          key: const Key('supervision-frequency'),
+                          icon: Icons.speed_outlined,
+                          title: '提醒频率',
+                          help: '同一任务的提醒间隔与每小时上限',
+                          value: _value.supervisionFrequency,
+                          enabled: !_busy,
+                          items: const {0: '低频', 1: '适中', 2: '高频'},
+                          onChanged: (value) => _save(
+                            _value.copyWith(supervisionFrequency: value),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppMetrics.rowHorizontalInset,
+                            AppMetrics.spaceSm,
+                            AppMetrics.rowHorizontalInset,
+                            AppMetrics.spaceMd,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              AppHelpLabel(
+                                label: '安静时段',
+                                message: '此期间不弹监督提醒，也不发送主动系统通知',
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              const SizedBox(height: AppMetrics.spaceSm),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _HourDropdown(
+                                      key: const Key('supervision-quiet-start'),
+                                      label: '开始',
+                                      value: _value.quietStartHour,
+                                      enabled: !_busy,
+                                      onChanged: (hour) => _save(
+                                        _value.copyWith(quietStartHour: hour),
                                       ),
                                     ),
-                            ),
-                            onTap: _busy
-                                ? null
-                                : () => _save(
-                                    _value.copyWith(
-                                      systemNotificationsEnabled:
-                                          !_value.systemNotificationsEnabled,
+                                  ),
+                                  const SizedBox(width: AppMetrics.spaceMd),
+                                  Expanded(
+                                    child: _HourDropdown(
+                                      key: const Key('supervision-quiet-end'),
+                                      label: '结束',
+                                      value: _value.quietEndHour,
+                                      enabled: !_busy,
+                                      onChanged: (hour) => _save(
+                                        _value.copyWith(quietEndHour: hour),
+                                      ),
                                     ),
                                   ),
+                                ],
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -722,7 +642,7 @@ class _SupervisionWhitelistPageState extends State<SupervisionWhitelistPage> {
                       children: [
                         for (var index = 0; index < apps.length; index++) ...[
                           if (index > 0) appSettingsRowDivider,
-                          AppSettingsRow(
+                          AppSettingsRow.toggle(
                             key: ValueKey(
                               'supervision-whitelist-${apps[index].key}',
                             ),
@@ -732,14 +652,10 @@ class _SupervisionWhitelistPageState extends State<SupervisionWhitelistPage> {
                             value: exempt.containsKey(apps[index].key)
                                 ? '已免提醒'
                                 : null,
-                            enabled: !_saving,
-                            trailing: Switch(
-                              value: exempt.containsKey(apps[index].key),
-                              onChanged: _saving
-                                  ? null
-                                  : (_) => _toggle(apps[index]),
-                            ),
-                            onTap: _saving ? null : () => _toggle(apps[index]),
+                            checked: exempt.containsKey(apps[index].key),
+                            onChanged: _saving
+                                ? null
+                                : (_) => _toggle(apps[index]),
                           ),
                         ],
                       ],

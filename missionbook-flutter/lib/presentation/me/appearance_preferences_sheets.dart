@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 
 import '../../application/settings/appearance_settings.dart';
 import '../../core/theme/app_tokens.dart';
+import '../../core/theme/colors.dart';
+import '../motion/app_motion_widgets.dart';
 import '../widgets/adaptive_columns.dart';
 import '../widgets/app_expansion.dart';
 import '../widgets/app_inputs.dart';
 
-/// 动效强度和页面风格共用的预览、选择与错误反馈布局。
+/// 动效强度、曲线和页面风格共用的预览、选择与错误反馈布局。
 class MotionSettingsPanel extends StatelessWidget {
   const MotionSettingsPanel({
     super.key,
@@ -49,7 +51,7 @@ class MotionSettingsPanel extends StatelessWidget {
                 TextButton.icon(
                   key: replayKey,
                   onPressed: onReplay,
-                  icon: const Icon(Icons.replay),
+                  icon: const Icon(Icons.replay, size: AppMetrics.iconSm),
                   label: const Text('重播'),
                 ),
               ],
@@ -69,6 +71,7 @@ class MotionSettingsPanel extends StatelessWidget {
               padding: EdgeInsets.all(AppMetrics.spaceSm),
               child: Text('减少动效已生效'),
             ),
+          const SizedBox(height: AppMetrics.spaceSm),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceLg),
             child: AdaptiveColumns(
@@ -92,65 +95,117 @@ class MotionSettingsPanel extends StatelessWidget {
   );
 }
 
-/// 动效设置选项共用圆角底色、图标和勾选过渡。
-class MotionSettingsOption extends StatelessWidget {
-  const MotionSettingsOption({
+/// 共用弹层，搜索可以直接打开对应选项，也可在预览中切换。
+enum MotionTab { intensity, curve, transition }
+
+class MotionOptionsSheet extends StatefulWidget {
+  const MotionOptionsSheet({
     super.key,
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.enabled,
-    required this.onTap,
-    this.description,
+    required this.settings,
+    this.initialTab = MotionTab.intensity,
   });
 
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  /// 可选的第二行说明；界面比例据此交代各档差异。
-  final String? description;
+  final MotionSettings settings;
+  final MotionTab initialTab;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final duration = AppMotion.resolve(context, AppMotion.quick);
-    return Material(
-      animationDuration: duration,
-      color: selected ? colors.primaryContainer : colors.surface,
-      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-      child: ListTile(
-        minTileHeight: AppMetrics.actionMinHeight,
-        minLeadingWidth: AppMetrics.iconMd,
-        horizontalTitleGap: AppMetrics.spaceSm,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-        ),
-        leading: Icon(icon, size: AppMetrics.iconMd),
-        title: Text(label),
-        subtitle: description == null
-            ? null
-            : Text(description!, style: Theme.of(context).textTheme.bodySmall),
-        selected: selected,
-        enabled: enabled,
-        trailing: AnimatedScale(
-          scale: selected ? 1 : .6,
-          duration: duration,
-          curve: AppMotion.curve,
-          child: AnimatedOpacity(
-            opacity: selected ? 1 : 0,
-            duration: duration,
-            child: const ExcludeSemantics(
-              child: Icon(Icons.check, size: AppMetrics.iconSm),
-            ),
+  State<MotionOptionsSheet> createState() => _MotionOptionsSheetState();
+}
+
+class _MotionOptionsSheetState extends State<MotionOptionsSheet> {
+  late MotionTab _tab = widget.initialTab;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    bottom: false,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppMetrics.spaceLg,
+            AppMetrics.spaceMd,
+            AppMetrics.spaceLg,
+            AppMetrics.spaceXs,
+          ),
+          child: AppSegmentedControl<MotionTab>(
+            options: const {
+              MotionTab.intensity: '强度',
+              MotionTab.curve: '曲线',
+              MotionTab.transition: '切换',
+            },
+            optionKey: (tab) => ValueKey('motion-tab-${tab.name}'),
+            selected: _tab,
+            onSelected: (tab) => setState(() => _tab = tab),
           ),
         ),
-        onTap: enabled ? onTap : null,
+        Flexible(
+          child: switch (_tab) {
+            MotionTab.intensity => MotionPreferencesSheet(
+              settings: widget.settings,
+            ),
+            MotionTab.curve => MotionCurveSheet(settings: widget.settings),
+            MotionTab.transition => MotionStyleSheet(settings: widget.settings),
+          },
+        ),
+      ],
+    ),
+  );
+}
+
+class _AppearanceChoices extends StatelessWidget {
+  const _AppearanceChoices({
+    required this.title,
+    required this.options,
+    this.error,
+    this.value,
+  });
+
+  final String title;
+  final String? value;
+  final String? error;
+  final List<Widget> options;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceLg,
+        vertical: AppMetrics.spaceMd,
       ),
-    );
-  }
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (value case final status?)
+                Text(status, style: Theme.of(context).textTheme.bodyMedium),
+            ],
+          ),
+          const SizedBox(height: AppMetrics.spaceSm),
+          for (final option in options)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppMetrics.spaceXs),
+              child: option,
+            ),
+          if (error case final message?)
+            Text(
+              message,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: context.appColors.error),
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// 设置页「外观」弹层：跟随系统、浅色、深色三选一，保存成功才生效。
@@ -167,72 +222,26 @@ class ThemePreferencesSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: settings,
-    builder: (context, _) {
-      final text = Theme.of(context).textTheme;
-      final dark = Theme.of(context).brightness == Brightness.dark;
-      return SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppMetrics.spaceLg,
-                  AppMetrics.spaceXs,
-                  AppMetrics.spaceLg,
-                  AppMetrics.spaceSm,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(child: Text('外观', style: text.titleMedium)),
-                    Text('当前${dark ? '深色' : '浅色'}', style: text.bodyMedium),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppMetrics.spaceLg,
-                ),
-                child: Column(
-                  children: [
-                    for (final preference in ThemePreference.values)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppMetrics.spaceXs,
-                        ),
-                        child: MotionSettingsOption(
-                          key: ValueKey('theme-option-${preference.name}'),
-                          label: label(preference),
-                          icon: switch (preference) {
-                            ThemePreference.system =>
-                              Icons.brightness_auto_outlined,
-                            ThemePreference.light => Icons.light_mode_outlined,
-                            ThemePreference.dark => Icons.dark_mode_outlined,
-                          },
-                          selected: settings.preference == preference,
-                          enabled: !settings.saving,
-                          onTap: () => settings.select(preference),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (settings.error case final error?)
-                Padding(
-                  padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                  child: Text(
-                    error,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-            ],
+    builder: (context, _) => _AppearanceChoices(
+      title: '外观',
+      value: Theme.of(context).brightness == Brightness.dark ? '当前深色' : '当前浅色',
+      error: settings.error,
+      options: [
+        for (final preference in ThemePreference.values)
+          AppSelectionTile(
+            key: ValueKey('theme-option-${preference.name}'),
+            label: label(preference),
+            icon: switch (preference) {
+              ThemePreference.system => Icons.brightness_auto_outlined,
+              ThemePreference.light => Icons.light_mode_outlined,
+              ThemePreference.dark => Icons.dark_mode_outlined,
+            },
+            selected: settings.preference == preference,
+            enabled: !settings.saving,
+            onTap: () => settings.select(preference),
           ),
-        ),
-      );
-    },
+      ],
+    ),
   );
 }
 
@@ -257,75 +266,30 @@ class UiScalePreferencesSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: settings,
-    builder: (context, _) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppMetrics.spaceLg,
-                AppMetrics.spaceXs,
-                AppMetrics.spaceLg,
-                AppMetrics.spaceSm,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '界面比例',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.spaceLg,
-              ),
-              child: Column(
-                children: [
-                  for (final preference in UiScalePreference.values)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: AppMetrics.spaceXs,
-                      ),
-                      child: MotionSettingsOption(
-                        key: ValueKey('ui-scale-option-${preference.name}'),
-                        label: label(preference),
-                        description: description(preference),
-                        icon: switch (preference) {
-                          UiScalePreference.small => Icons.compress_outlined,
-                          UiScalePreference.medium =>
-                            Icons.aspect_ratio_outlined,
-                          UiScalePreference.high => Icons.zoom_out_outlined,
-                        },
-                        selected: settings.preference == preference,
-                        enabled: !settings.saving,
-                        onTap: () => settings.select(preference),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (settings.error case final error?)
-              Padding(
-                padding: const EdgeInsets.all(AppMetrics.spaceMd),
-                child: Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-          ],
-        ),
-      ),
+    builder: (context, _) => _AppearanceChoices(
+      title: '界面比例',
+      error: settings.error,
+      options: [
+        for (final preference in UiScalePreference.values)
+          AppSelectionTile(
+            key: ValueKey('ui-scale-option-${preference.name}'),
+            label: label(preference),
+            description: description(preference),
+            icon: switch (preference) {
+              UiScalePreference.small => Icons.compress_outlined,
+              UiScalePreference.medium => Icons.aspect_ratio_outlined,
+              UiScalePreference.high => Icons.zoom_in_outlined,
+            },
+            selected: settings.preference == preference,
+            enabled: !settings.saving,
+            onTap: () => settings.select(preference),
+          ),
+      ],
     ),
   );
 }
 
-/// 强度选择与可操作的共享组件预览，预览使用当前实际生效的偏好。
+/// 强度选择与可操作的共享组件预览，预览使用当前实际生效的偏好与曲线。
 class MotionPreferencesSheet extends StatefulWidget {
   const MotionPreferencesSheet({super.key, required this.settings});
   final MotionSettings settings;
@@ -349,12 +313,16 @@ class _MotionPreferencesSheetState extends State<MotionPreferencesSheet> {
     builder: (context, _) {
       final colors = Theme.of(context).colorScheme;
       final duration = AppMotion.resolve(context, AppMotion.standard);
+      final curve = AppMotion.curveOf(context);
+      final spatialCurve = AppMotion.spatialCurveOf(context);
+      final curveLabel = MotionCurveSheet.label(widget.settings.curveStyle);
       return MotionSettingsPanel(
         title: '动效',
         onReplay: () => setState(() => _selected = 1 - _selected),
         replayKey: const Key('motion-preview-replay'),
         preview: AppExpansionTile(
           title: const Text('组件预览'),
+          subtitle: Text('当前曲线：$curveLabel'),
           initiallyExpanded: true,
           childrenPadding: const EdgeInsets.all(AppMetrics.spaceMd),
           children: [
@@ -367,7 +335,7 @@ class _MotionPreferencesSheetState extends State<MotionPreferencesSheet> {
             AnimatedContainer(
               key: const Key('motion-component-preview'),
               duration: duration,
-              curve: AppMotion.curve,
+              curve: curve,
               padding: const EdgeInsets.all(AppMetrics.spaceMd),
               decoration: BoxDecoration(
                 color: _selected == 0
@@ -377,15 +345,19 @@ class _MotionPreferencesSheetState extends State<MotionPreferencesSheet> {
               ),
               child: Row(
                 children: [
-                  AnimatedSwitcher(
+                  AnimatedScale(
+                    scale: _selected == 0 ? .96 : 1.04,
                     duration: duration,
-                    switchInCurve: AppMotion.curve,
-                    child: Icon(
-                      _selected == 0
-                          ? Icons.radio_button_unchecked
-                          : Icons.check_circle_outline,
-                      color: colors.primary,
-                      key: ValueKey(_selected),
+                    curve: spatialCurve,
+                    child: AppAnimatedSwitcher(
+                      child: Icon(
+                        _selected == 0
+                            ? Icons.radio_button_unchecked
+                            : Icons.check_circle_outline,
+                        color: colors.primary,
+                        size: AppMetrics.iconLg,
+                        key: ValueKey(_selected),
+                      ),
                     ),
                   ),
                   const SizedBox(width: AppMetrics.spaceMd),
@@ -393,7 +365,7 @@ class _MotionPreferencesSheetState extends State<MotionPreferencesSheet> {
                     child: TweenAnimationBuilder<double>(
                       tween: Tween(begin: .25, end: _selected == 0 ? .25 : 1),
                       duration: duration,
-                      curve: AppMotion.curve,
+                      curve: curve,
                       builder: (_, value, _) => LinearProgressIndicator(
                         key: const Key('motion-preview-progress'),
                         value: value,
@@ -403,6 +375,12 @@ class _MotionPreferencesSheetState extends State<MotionPreferencesSheet> {
                       ),
                     ),
                   ),
+                  const SizedBox(width: AppMetrics.spaceSm),
+                  Switch(
+                    value: _selected == 1,
+                    onChanged: (value) =>
+                        setState(() => _selected = value ? 1 : 0),
+                  ),
                 ],
               ),
             ),
@@ -410,7 +388,7 @@ class _MotionPreferencesSheetState extends State<MotionPreferencesSheet> {
         ),
         options: [
           for (final preference in MotionPreference.values)
-            MotionSettingsOption(
+            AppSelectionTile(
               key: ValueKey('motion-option-${preference.name}'),
               label: MotionPreferencesSheet.label(preference),
               icon: switch (preference) {
@@ -434,6 +412,285 @@ class _MotionPreferencesSheetState extends State<MotionPreferencesSheet> {
   );
 }
 
+/// 动画曲线与节奏选择：实时绘制函数曲线图，并同步演示位移与缩放手感。
+class MotionCurveSheet extends StatefulWidget {
+  const MotionCurveSheet({super.key, required this.settings});
+  final MotionSettings settings;
+
+  static String label(MotionCurveStyle style) => switch (style) {
+    MotionCurveStyle.standard => '柔和顺滑',
+    MotionCurveStyle.snappy => '轻快利落',
+    MotionCurveStyle.expressive => '弹性灵动',
+    MotionCurveStyle.gentle => '舒缓沉稳',
+  };
+
+  static String description(MotionCurveStyle style) => switch (style) {
+    MotionCurveStyle.standard => '平衡自然的默认节奏',
+    MotionCurveStyle.snappy => '更短时长，干脆即时',
+    MotionCurveStyle.expressive => '空间微弹，触感饱满',
+    MotionCurveStyle.gentle => '稍缓过渡，柔和沉浸',
+  };
+
+  static IconData icon(MotionCurveStyle style) => switch (style) {
+    MotionCurveStyle.standard => Icons.show_chart_rounded,
+    MotionCurveStyle.snappy => Icons.bolt_rounded,
+    MotionCurveStyle.expressive => Icons.waves_rounded,
+    MotionCurveStyle.gentle => Icons.air_rounded,
+  };
+
+  @override
+  State<MotionCurveSheet> createState() => _MotionCurveSheetState();
+}
+
+class _MotionCurveSheetState extends State<MotionCurveSheet>
+    with SingleTickerProviderStateMixin {
+  late final _demo = AnimationController(vsync: this, value: 1);
+
+  @override
+  void dispose() {
+    _demo.dispose();
+    super.dispose();
+  }
+
+  void _replay([MotionCurveStyle? style]) {
+    final spec = (style ?? widget.settings.curveStyle).spec;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (reduced) {
+      _demo.stop();
+      _demo.value = 1;
+      return;
+    }
+    _demo.duration = spec.scaleDuration(AppMotion.entrance);
+    unawaited(_demo.forward(from: 0));
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.settings,
+    builder: (context, _) {
+      final style = widget.settings.curveStyle;
+      final spec = style.spec;
+      final palette = context.appColors;
+      final text = Theme.of(context).textTheme;
+      final demoDurationMs = spec
+          .scaleDuration(AppMotion.standard)
+          .inMilliseconds;
+      return MotionSettingsPanel(
+        title: '动画曲线',
+        replayKey: const Key('motion-curve-replay'),
+        onReplay: _replay,
+        maxOptionColumns: 2,
+        preview: Padding(
+          padding: const EdgeInsets.all(AppMetrics.spaceMd),
+          child: AnimatedBuilder(
+            animation: _demo,
+            builder: (context, _) {
+              final raw = _demo.value.clamp(0.0, 1.0);
+              final spatial = spec.spatialCurve.transform(raw);
+              final eased = spec.curve.transform(raw).clamp(0.0, 1.0);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 112,
+                        height: 84,
+                        child: CustomPaint(
+                          painter: _MotionCurvePainter(
+                            curve: spec.spatialCurve,
+                            progress: raw,
+                            primary: palette.primary,
+                            track: palette.hairline,
+                            accent: palette.accent,
+                            dotBorder: palette.card,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppMetrics.spaceMd),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              MotionCurveSheet.label(style),
+                              style: text.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: AppMetrics.spaceXs),
+                            Text(
+                              '${MotionCurveSheet.description(style)} · 基准 ${demoDurationMs}ms',
+                              style: text.bodySmall,
+                            ),
+                            const SizedBox(height: AppMetrics.spaceMd),
+                            LayoutBuilder(
+                              builder: (context, box) {
+                                final thumb = 24.0;
+                                final travel = (box.maxWidth - thumb).clamp(
+                                  0.0,
+                                  double.infinity,
+                                );
+                                return SizedBox(
+                                  height: 32,
+                                  child: Stack(
+                                    alignment: Alignment.centerLeft,
+                                    children: [
+                                      Container(
+                                        height: 4,
+                                        decoration: BoxDecoration(
+                                          color: palette.hairline,
+                                          borderRadius: BorderRadius.circular(
+                                            AppMetrics.radiusPill,
+                                          ),
+                                        ),
+                                      ),
+                                      Transform.translate(
+                                        offset: Offset(travel * spatial, 0),
+                                        child: Transform.scale(
+                                          scale: .84 + .22 * spatial,
+                                          child: Container(
+                                            width: thumb,
+                                            height: thumb,
+                                            decoration: BoxDecoration(
+                                              color: Color.lerp(
+                                                palette.primarySoft,
+                                                palette.primary,
+                                                eased,
+                                              ),
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: palette.primary,
+                                                width: AppMetrics.strokeFocus,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        options: [
+          for (final item in MotionCurveStyle.values)
+            AppSelectionTile(
+              key: ValueKey('motion-curve-${item.name}'),
+              label: MotionCurveSheet.label(item),
+              description: MotionCurveSheet.description(item),
+              icon: MotionCurveSheet.icon(item),
+              selected: style == item,
+              enabled: !widget.settings.saving,
+              onTap: () async {
+                await widget.settings.selectCurveStyle(item);
+                if (mounted && widget.settings.error == null) _replay(item);
+              },
+            ),
+        ],
+        error: widget.settings.error,
+      );
+    },
+  );
+}
+
+class _MotionCurvePainter extends CustomPainter {
+  const _MotionCurvePainter({
+    required this.curve,
+    required this.progress,
+    required this.primary,
+    required this.track,
+    required this.accent,
+    required this.dotBorder,
+  });
+
+  final Curve curve;
+  final double progress;
+  final Color primary;
+  final Color track;
+  final Color accent;
+  final Color dotBorder;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const pad = 10.0;
+    final left = pad;
+    final right = size.width - pad;
+    final top = pad + 4;
+    final bottom = size.height - pad;
+    final width = right - left;
+    final height = bottom - top;
+
+    final gridPaint = Paint()
+      ..color = track
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke;
+
+    // 坐标框与 y = x 线性参考线（虚线感短段）。
+    canvas.drawRect(Rect.fromLTRB(left, top, right, bottom), gridPaint);
+    for (var i = 0; i < 6; i++) {
+      final t0 = i / 6;
+      final t1 = (i + 0.5) / 6;
+      canvas.drawLine(
+        Offset(left + width * t0, bottom - height * t0),
+        Offset(left + width * t1, bottom - height * t1),
+        gridPaint,
+      );
+    }
+
+    final path = Path();
+    const steps = 48;
+    for (var i = 0; i <= steps; i++) {
+      final t = i / steps;
+      final y = curve.transform(t);
+      final point = Offset(left + width * t, bottom - height * y);
+      if (i == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = primary
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    final dotY = curve.transform(progress);
+    final dot = Offset(left + width * progress, bottom - height * dotY);
+    canvas.drawCircle(dot, 5.5, Paint()..color = dotBorder);
+    canvas.drawCircle(dot, 4, Paint()..color = primary);
+    canvas.drawCircle(
+      Offset(left + width * progress, bottom),
+      2.5,
+      Paint()..color = accent,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MotionCurvePainter oldDelegate) =>
+      oldDelegate.curve != curve ||
+      oldDelegate.progress != progress ||
+      oldDelegate.primary != primary ||
+      oldDelegate.track != track ||
+      oldDelegate.accent != accent ||
+      oldDelegate.dotBorder != dotBorder;
+}
+
 /// 页面风格即时保存，内嵌真实路由供用户预览进入与返回。
 class MotionStyleSheet extends StatefulWidget {
   const MotionStyleSheet({super.key, required this.settings});
@@ -447,6 +704,26 @@ class MotionStyleSheet extends StatefulWidget {
     PageMotionStyle.lift => '上移进入',
     PageMotionStyle.push => '横向推入',
     PageMotionStyle.fadeThrough => '淡出穿入',
+    PageMotionStyle.sharedAxisX => '横向共轴',
+    PageMotionStyle.sharedAxisY => '纵向共轴',
+    PageMotionStyle.depth => '景深叠层',
+    PageMotionStyle.sheetRise => '幕布上浮',
+    PageMotionStyle.bloom => '聚焦绽放',
+  };
+
+  static String description(PageMotionStyle style) => switch (style) {
+    PageMotionStyle.platform => '沿用系统默认转场',
+    PageMotionStyle.fade => '安静平滑地交替显现',
+    PageMotionStyle.slide => '短距侧滑叠加渐显',
+    PageMotionStyle.zoom => '轻量缩放拉近重心',
+    PageMotionStyle.lift => '自下而上轻盈抬升',
+    PageMotionStyle.push => '整页横向衔接推移',
+    PageMotionStyle.fadeThrough => '先淡出再居中浮现',
+    PageMotionStyle.sharedAxisX => '同层页面横向切换',
+    PageMotionStyle.sharedAxisY => '上下层级纵向推进',
+    PageMotionStyle.depth => '旧页后退、新页叠入',
+    PageMotionStyle.sheetRise => '如同抽屉卡片升起',
+    PageMotionStyle.bloom => '从中央柔和绽放展开',
   };
 
   static IconData icon(PageMotionStyle style) => switch (style) {
@@ -457,6 +734,11 @@ class MotionStyleSheet extends StatefulWidget {
     PageMotionStyle.lift => Icons.vertical_align_top_rounded,
     PageMotionStyle.push => Icons.view_carousel_outlined,
     PageMotionStyle.fadeThrough => Icons.layers_outlined,
+    PageMotionStyle.sharedAxisX => Icons.compare_arrows_rounded,
+    PageMotionStyle.sharedAxisY => Icons.swap_vert_rounded,
+    PageMotionStyle.depth => Icons.filter_none_rounded,
+    PageMotionStyle.sheetRise => Icons.vertical_align_bottom_rounded,
+    PageMotionStyle.bloom => Icons.flare_rounded,
   };
 
   @override
@@ -505,7 +787,10 @@ class _MotionStyleSheetState extends State<MotionStyleSheet> {
                 padding: const EdgeInsets.all(AppMetrics.spaceXs),
                 child: Row(
                   children: [
-                    Icon(Icons.radio_button_unchecked, size: AppMetrics.iconSm),
+                    const Icon(
+                      Icons.radio_button_unchecked,
+                      size: AppMetrics.iconSm,
+                    ),
                     const SizedBox(width: AppMetrics.spaceSm),
                     Expanded(
                       child: LinearProgressIndicator(
@@ -522,7 +807,10 @@ class _MotionStyleSheetState extends State<MotionStyleSheet> {
               size: AppMetrics.iconLg,
             ),
           TextButton.icon(
-            icon: Icon(opened ? Icons.arrow_back : Icons.play_arrow_outlined),
+            icon: Icon(
+              opened ? Icons.arrow_back : Icons.play_arrow_outlined,
+              size: AppMetrics.iconSm,
+            ),
             label: Text(opened ? '返回' : '预览'),
             onPressed: () {
               if (opened) {
@@ -556,9 +844,10 @@ class _MotionStyleSheetState extends State<MotionStyleSheet> {
       ),
       options: [
         for (final style in PageMotionStyle.values)
-          MotionSettingsOption(
+          AppSelectionTile(
             key: ValueKey('page-style-${style.name}'),
             label: MotionStyleSheet.label(style),
+            description: MotionStyleSheet.description(style),
             icon: MotionStyleSheet.icon(style),
             selected: widget.settings.pageStyle == style,
             enabled: !widget.settings.saving,

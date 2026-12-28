@@ -368,6 +368,11 @@ class MainActivity : FlutterActivity() {
                             }
                             result.success(null)
                         }
+                        "refreshAssistantOverlayAppearance" -> {
+                            // Flutter 已原子保存完整偏好，原生只通知悬浮入口重读。
+                            if (overlayEnabled()) sendOverlayAction(AssistantOverlayService.ACTION_REFRESH)
+                            result.success(null)
+                        }
                         "toggleAssistantOverlay" -> toggleAssistantOverlay(result)
                         "requestAssistantOverlay" -> requestAssistantOverlay(result)
                         "assistantOverlayEnabled" -> result.success(overlayEnabled() && Settings.canDrawOverlays(this))
@@ -769,6 +774,7 @@ class MainActivity : FlutterActivity() {
 
         val mimeTypes = extractMimeTypes(call)
         pendingFileLimit = when {
+            mimeTypes.isEmpty() -> MAX_BACKUP_BYTES
             mimeTypes.contains("application/pdf") -> MAX_BACKUP_BYTES
             mimeTypes.contains("application/zip") -> MAX_BACKUP_BYTES
             mimeTypes.contains("application/json") -> MAX_GOAL_JSON_BYTES
@@ -954,10 +960,10 @@ class MainActivity : FlutterActivity() {
                         if (count < 0) break
                         totalBytes += count
                         check(totalBytes <= maxBytes) {
-                            when (maxBytes) {
-                                MAX_BACKUP_BYTES -> "选中的文件不能超过 4 GiB。"
-                                MAX_GOAL_JSON_BYTES -> "目标 JSON 不能超过 32 MiB。"
-                                else -> "每个附件不能超过 20 MiB。"
+                            when {
+                                maxBytes >= MAX_BACKUP_BYTES -> "选中的文件不能超过 4 GiB。"
+                                maxBytes >= MAX_GOAL_JSON_BYTES -> "目标 JSON 不能超过 32 MiB。"
+                                else -> "选中的文件不能超过 ${maxBytes / (1024L * 1024L)} MiB。"
                             }
                         }
                         output.write(buffer, 0, count)

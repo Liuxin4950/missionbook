@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import '../../../core/theme/app_tokens.dart';
 import 'dart:async';
 
@@ -12,6 +13,7 @@ import '../../widgets/detail_pane.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../widgets/app_inputs.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
@@ -63,9 +65,7 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
       );
       if (!mounted || id == null) return;
       _selectStatus(GoalStatus.active);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(importPlan ? '已导入目标与计划' : '目标已创建')),
-      );
+      showAppNotice(context, importPlan ? '已导入目标与计划' : '目标已创建');
     } finally {
       _opening = false;
     }
@@ -254,7 +254,9 @@ class _GoalsPageState extends State<GoalsPage> with WidgetsBindingObserver {
                           key: const Key('goal-create'),
                           tooltip: '新建目标',
                           onPressed: _create,
-                          style: IconButton.styleFrom(
+                          style: AppTheme.surfaceIconButtonStyle(
+                            context,
+                            overlayTint: context.appColors.onPrimary,
                             fixedSize: const Size(48, 48),
                             shape: const CircleBorder(),
                           ),

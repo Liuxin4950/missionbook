@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'assistant_ports.dart';
 import 'assistant_settings.dart';
 import 'development_mode_controller.dart';
+import 'dsh_turn_runner.dart';
 import 'planning_library.dart';
 import 'planning_workspace.dart';
 
@@ -67,31 +68,151 @@ final class _ManagedTaskRecord {
   final String planningSessionId;
   final String dshSessionId;
   final PlanningTaskWorkspace workspace;
+
+  Map<String, Object?> toJson() => {
+    'taskId': taskId,
+    'planningSessionId': planningSessionId,
+    'dshSessionId': dshSessionId,
+    'taskTitle': workspace.taskTitle,
+    'rootPath': workspace.rootPath,
+    'workingDirectory': workspace.workingDirectory,
+    'inputsPath': workspace.inputsPath,
+    'deliverablesPath': workspace.deliverablesPath,
+    'verificationPath': workspace.verificationPath,
+    'isIsolated': workspace.isIsolated,
+  };
+
+  static _ManagedTaskRecord? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final map = Map<String, Object?>.from(raw);
+    final taskId = (map['taskId'] as String?)?.trim() ?? '';
+    final planningSessionId = (map['planningSessionId'] as String?)?.trim() ?? '';
+    final dshSessionId = (map['dshSessionId'] as String?)?.trim() ?? '';
+    final rootPath = (map['rootPath'] as String?)?.trim() ?? '';
+    final workingDir = (map['workingDirectory'] as String?)?.trim() ?? '';
+    if (taskId.isEmpty ||
+        dshSessionId.isEmpty ||
+        rootPath.isEmpty ||
+        workingDir.isEmpty) {
+      return null;
+    }
+    return _ManagedTaskRecord(
+      taskId: taskId,
+      planningSessionId: planningSessionId,
+      dshSessionId: dshSessionId,
+      workspace: PlanningTaskWorkspace(
+        taskId: taskId,
+        taskTitle: (map['taskTitle'] as String?) ?? taskId,
+        rootPath: rootPath,
+        workingDirectory: workingDir,
+        inputsPath: (map['inputsPath'] as String?) ?? '',
+        deliverablesPath: (map['deliverablesPath'] as String?) ?? '',
+        verificationPath: (map['verificationPath'] as String?) ?? '',
+        isIsolated: map['isIsolated'] != false,
+      ),
+    );
+  }
 }
 
 /// 规划助手 → 开发助手（DSH）独立执行编排器：
 /// - 规划助手作为任务负责人，DSH 拥有独立上下文与会话；
 /// - 默认独立任务工作区，用户显式指定已有项目时允许直接修改；
 /// - 完全控制下若开发环境未安装/未启动，自动安装（Android PRoot / Windows 独立便携 Node + DSH）并连接；
-/// - 实时透传进度、引导消息与取消，执行结束后将产物回收入规划资料库供直接预览。
-class PlanningExecutionOrchestrator {
+/// - 实时透传进度、审批/提问（经 PendingRequestService）、引导消息与取消，执行结束后将产物回收入规划资料库供直接预览。
+class PlanningExecutionOrchestrator extends ChangeNotifier {
   PlanningExecutionOrchestrator({
     required this.library,
     required this.workspacePort,
     required DevelopmentModeController? Function() development,
     required AssistantPermissionMode Function() permissionMode,
+    Future<Map<String, Object?>> Function()? loadTasks,
+    Future<void> Function(Map<String, Object?> state)? saveTasks,
   }) : _development = development,
-       _permissionMode = permissionMode;
+       _permissionMode = permissionMode,
+       _loadTasks = loadTasks,
+       _saveTasks = saveTasks;
 
   final PlanningLibrary library;
   final PlanningWorkspacePort workspacePort;
   final DevelopmentModeController? Function() _development;
   final AssistantPermissionMode Function() _permissionMode;
+  final Future<Map<String, Object?>> Function()? _loadTasks;
+  final Future<void> Function(Map<String, Object?> state)? _saveTasks;
 
   final ValueNotifier<PlanningExecutionProgress?> progress = ValueNotifier(null);
   final Map<String, _ManagedTaskRecord> _tasks = {};
+  final Map<String, dsh.ApprovalRequest> _pendingApprovals = {};
+  final Map<String, dsh.UserQuestionRequest> _pendingQuestions = {};
   _ManagedTaskRecord? _activeTask;
   CancellationToken? _activeToken;
+  bool _tasksLoaded = false;
+
+  List<dsh.ApprovalRequest> get pendingApprovals =>
+      List.unmodifiable(_pendingApprovals.values);
+
+  List<dsh.UserQuestionRequest> get pendingQuestions =>
+      List.unmodifiable(_pendingQuestions.values);
+
+  Future<void> _ensureTasksLoaded() async {
+    if (_tasksLoaded) return;
+    _tasksLoaded = true;
+    final loader = _loadTasks;
+    if (loader == null) return;
+    try {
+      final raw = await loader();
+      final list = raw['tasks'];
+      if (list is List) {
+        for (final item in list) {
+          final record = _ManagedTaskRecord.fromJson(item);
+          if (record != null) _tasks.putIfAbsent(record.taskId, () => record);
+        }
+      }
+    } catch (_) {
+      // 读取失败不阻断新任务。
+    }
+  }
+
+  Future<void> _persistTasks() async {
+    final saver = _saveTasks;
+    if (saver == null) return;
+    try {
+      // 仅保留最近 40 条任务现场记录，防止无限增长。
+      final entries = _tasks.values.toList();
+      final trimmed = entries.length > 40
+          ? entries.sublist(entries.length - 40)
+          : entries;
+      await saver({'tasks': [for (final item in trimmed) item.toJson()]});
+    } catch (_) {}
+  }
+
+  Future<bool> respondApproval(
+    dsh.ApprovalRequest request,
+    dsh.ApprovalDecision decision,
+  ) async {
+    final host = _development()?.client;
+    if (host == null) return false;
+    await host.respondApproval(request, decision);
+    _pendingApprovals.remove('${request.sessionId}:${request.eventId}');
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> respondQuestion(
+    dsh.UserQuestionRequest request, {
+    List<dsh.QuestionAnswer>? answers,
+    bool reject = false,
+  }) async {
+    final host = _development()?.client;
+    if (host == null) return false;
+    if (reject) {
+      await host.rejectQuestion(request);
+    } else {
+      await host.answerQuestion(request, answers ?? const []);
+    }
+    _pendingQuestions.remove('${request.sessionId}:${request.eventId}');
+    notifyListeners();
+    return true;
+  }
 
   Map<String, Object?> statusSnapshot() {
     final dev = _development();
@@ -258,6 +379,10 @@ class PlanningExecutionOrchestrator {
     if (instruction.trim().isEmpty) {
       throw const ToolRejected('invalid_input', '请提供明确的执行任务说明。');
     }
+    if (_activeTask != null) {
+      throw const ToolRejected('already_running', '已有开发委托任务正在执行，请等待完成或先取消。');
+    }
+    await _ensureTasksLoaded();
     final taskId = const Uuid().v4();
     final isIsolated =
         explicitProjectPath == null || explicitProjectPath.trim().isEmpty;
@@ -310,6 +435,7 @@ class PlanningExecutionOrchestrator {
       );
       _tasks[taskId] = record;
       _activeTask = record;
+      unawaited(_persistTasks());
 
       final prompt = _buildInitialPrompt(
         workspace: workspace,
@@ -341,7 +467,12 @@ class PlanningExecutionOrchestrator {
       rethrow;
     } finally {
       deadline.cancel();
-      if (_activeTask?.taskId == taskId) _activeTask = null;
+      if (_activeTask?.taskId == taskId) {
+        _activeTask = null;
+        _pendingApprovals.clear();
+        _pendingQuestions.clear();
+        notifyListeners();
+      }
       if (identical(_activeToken, token)) _activeToken = null;
     }
   }
@@ -355,6 +486,10 @@ class PlanningExecutionOrchestrator {
     List<String> expectedDeliverables = const [],
     int timeoutMinutes = 20,
   }) async {
+    if (_activeTask != null) {
+      throw const ToolRejected('already_running', '已有开发委托任务正在执行，请等待完成或先取消。');
+    }
+    await _ensureTasksLoaded();
     final record = _tasks[taskId];
     if (record == null) {
       throw ToolRejected('task_not_found', '找不到任务编号 $taskId，请重新发起执行。');
@@ -387,9 +522,26 @@ class PlanningExecutionOrchestrator {
         summary: summary,
         expectedDeliverables: expectedDeliverables,
       );
+    } catch (error) {
+      progress.value = PlanningExecutionProgress(
+        taskId: taskId,
+        taskTitle: record.workspace.taskTitle,
+        stage: PlanningExecutionStage.failed,
+        detail: error is ToolRejected ? error.message : '开发返工执行中断，任务现场已保留',
+        isIsolatedWorkspace: record.workspace.isIsolated,
+        workspacePath: record.workspace.workingDirectory,
+        dshSessionId: record.dshSessionId,
+        cancellable: false,
+      );
+      rethrow;
     } finally {
       deadline.cancel();
-      if (_activeTask?.taskId == taskId) _activeTask = null;
+      if (_activeTask?.taskId == taskId) {
+        _activeTask = null;
+        _pendingApprovals.clear();
+        _pendingQuestions.clear();
+        notifyListeners();
+      }
       if (identical(_activeToken, token)) _activeToken = null;
     }
   }
@@ -404,6 +556,7 @@ class PlanningExecutionOrchestrator {
       final fullControl = _permissionMode() == AssistantPermissionMode.full;
       final preferredOrder = fullControl
           ? const [
+              'danger-full-access',
               'bypassPermissions',
               'full-access',
               'yolo',
@@ -429,11 +582,6 @@ class PlanningExecutionOrchestrator {
     required CancellationToken token,
   }) async {
     final requestId = const Uuid().v4();
-    final completed = Completer<String>();
-    completed.future.ignore();
-    var seenPrompt = false;
-    var lastReply = '';
-    var cursor = -1;
 
     progress.value = PlanningExecutionProgress(
       taskId: record.taskId,
@@ -445,93 +593,74 @@ class PlanningExecutionOrchestrator {
       dshSessionId: record.dshSessionId,
     );
 
-    void consume(dsh.SessionLogEvent event) {
-      if (event.seq <= cursor || completed.isCompleted) return;
-      cursor = event.seq;
-      if (event is dsh.UserMessageEvent && event.requestId == requestId) {
-        seenPrompt = true;
-      }
-      if (!seenPrompt) return;
-      if (event is dsh.AssistantMessageEvent &&
-          event.message.text.trim().isNotEmpty) {
-        lastReply = event.message.text;
-        final preview = lastReply.trim().replaceAll(RegExp(r'\s+'), ' ');
-        progress.value = PlanningExecutionProgress(
-          taskId: record.taskId,
-          taskTitle: record.workspace.taskTitle,
-          stage: PlanningExecutionStage.executing,
-          detail: preview.length > 72 ? '${preview.substring(0, 72)}…' : preview,
-          isIsolatedWorkspace: record.workspace.isIsolated,
-          workspacePath: record.workspace.workingDirectory,
-          dshSessionId: record.dshSessionId,
-        );
-      }
-      if (event is dsh.TurnEndedEvent) {
-        if (event.reason.isCompleted) {
-          completed.complete(lastReply);
-        } else {
-          completed.completeError(
-            const ToolRejected(
-              'development_failed',
-              '开发助手本轮未完整结束，现场已保留可要求返工。',
-            ),
-          );
-        }
-      }
-    }
-
-    final snapshotReady = Completer<void>();
-    final subscription = host
-        .watch(record.dshSessionId)
-        .listen(
-          (event) {
-            if (event is dsh.SessionSnapshotEvent) {
-              event.events.forEach(consume);
-              if (!snapshotReady.isCompleted) snapshotReady.complete();
-            } else if (event is dsh.SessionLogEvent) {
-              consume(event);
-            } else if (event is dsh.ApprovalRequestedEvent) {
-              if (_permissionMode() == AssistantPermissionMode.full) {
-                unawaited(
-                  host
-                      .respondApproval(
-                        event.request,
-                        dsh.ApprovalDecision.allowOnce,
-                      )
-                      .catchError((Object _) {}),
-                );
-              } else {
-                progress.value = PlanningExecutionProgress(
-                  taskId: record.taskId,
-                  taskTitle: record.workspace.taskTitle,
-                  stage: PlanningExecutionStage.executing,
-                  detail: '开发助手等待权限审批（请在开发模式或待处理中心确认）…',
-                  isIsolatedWorkspace: record.workspace.isIsolated,
-                  workspacePath: record.workspace.workingDirectory,
-                  dshSessionId: record.dshSessionId,
-                );
-              }
-            }
-          },
-          onError: (Object error) {
-            if (!completed.isCompleted) {
-              completed.completeError(
-                const ToolRejected('development_disconnected', '开发环境连接已断开'),
-              );
-            }
-          },
-        );
     try {
-      await token.wait(snapshotReady.future);
-      await token.wait(
-        host.prompt(record.dshSessionId, prompt, requestId: requestId),
+      return await DshTurnRunner.run(
+        host: host,
+        sessionId: record.dshSessionId,
+        requestId: requestId,
+        token: token,
+        incompleteMessage: '开发助手本轮未完整结束，现场已保留可要求返工。',
+        disconnectedMessage: '开发环境连接已断开，现场已保留可要求返工。',
+        buildAndSubmitPrompt: () async {
+          await token.wait(
+            host.prompt(record.dshSessionId, prompt, requestId: requestId),
+          );
+          return requestId;
+        },
+        onAssistantText: (lastReply) {
+          final preview = lastReply.trim().replaceAll(RegExp(r'\s+'), ' ');
+          progress.value = PlanningExecutionProgress(
+            taskId: record.taskId,
+            taskTitle: record.workspace.taskTitle,
+            stage: PlanningExecutionStage.executing,
+            detail: preview.length > 72
+                ? '${preview.substring(0, 72)}…'
+                : preview,
+            isIsolatedWorkspace: record.workspace.isIsolated,
+            workspacePath: record.workspace.workingDirectory,
+            dshSessionId: record.dshSessionId,
+          );
+        },
+        onApprovalRequested: (request) {
+          if (_permissionMode() == AssistantPermissionMode.full) {
+            unawaited(
+              host
+                  .respondApproval(request, dsh.ApprovalDecision.allowOnce)
+                  .catchError((Object _) {}),
+            );
+          } else {
+            _pendingApprovals['${request.sessionId}:${request.eventId}'] =
+                request;
+            notifyListeners();
+            progress.value = PlanningExecutionProgress(
+              taskId: record.taskId,
+              taskTitle: record.workspace.taskTitle,
+              stage: PlanningExecutionStage.executing,
+              detail: '开发助手等待权限审批（请在待处理中心确认）…',
+              isIsolatedWorkspace: record.workspace.isIsolated,
+              workspacePath: record.workspace.workingDirectory,
+              dshSessionId: record.dshSessionId,
+            );
+          }
+        },
+        onQuestionRequested: (request) {
+          _pendingQuestions['${request.sessionId}:${request.eventId}'] =
+              request;
+          notifyListeners();
+          progress.value = PlanningExecutionProgress(
+            taskId: record.taskId,
+            taskTitle: record.workspace.taskTitle,
+            stage: PlanningExecutionStage.executing,
+            detail: '开发助手等待你的回答（请在待处理中心处理）…',
+            isIsolatedWorkspace: record.workspace.isIsolated,
+            workspacePath: record.workspace.workingDirectory,
+            dshSessionId: record.dshSessionId,
+          );
+        },
       );
-      return await token.wait(completed.future);
     } on AgentCancelled {
       unawaited(host.cancel(record.dshSessionId).catchError((Object _) {}));
       throw const ToolRejected('cancelled', '已取消开发委托执行。');
-    } finally {
-      await subscription.cancel();
     }
   }
 
@@ -633,7 +762,9 @@ class PlanningExecutionOrchestrator {
     return buffer.toString();
   }
 
+  @override
   void dispose() {
     progress.dispose();
+    super.dispose();
   }
 }

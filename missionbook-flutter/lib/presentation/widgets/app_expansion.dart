@@ -135,7 +135,7 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
                       AnimatedRotation(
                         turns: _expanded ? .5 : 0,
                         duration: duration,
-                        curve: AppMotion.curve,
+                        curve: AppMotion.spatialCurveOf(context),
                         child: Icon(
                           Icons.expand_more,
                           size: widget.trailingIconSize,
@@ -150,8 +150,7 @@ class _AppExpansionTileState extends State<AppExpansionTile> {
           ),
         ),
         AppAnimatedSize(
-          duration: duration,
-          curve: AppMotion.curve,
+          duration: AppMotion.quick,
           alignment: Alignment.topCenter,
           child: _expanded
               ? Padding(

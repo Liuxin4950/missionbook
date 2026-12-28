@@ -418,10 +418,10 @@ void main() {
     device.notifications = null;
     await open(tester);
     expect(find.text('Windows 提醒暂不支持'), findsOneWidget);
-    expect(find.text('当前版本未接入系统提醒'), findsNothing);
+    expect(find.text('当前系统提醒服务不可用'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('help-Windows 提醒暂不支持')));
     await tester.pumpAndSettle();
-    expect(find.text('当前版本未接入系统提醒'), findsOneWidget);
+    expect(find.text('当前系统提醒服务不可用'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
     expect(find.textContaining('小米超级岛'), findsNothing);

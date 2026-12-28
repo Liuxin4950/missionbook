@@ -1,3 +1,4 @@
+import '../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -229,9 +230,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     if (account == null || account.busy || !account.isSignedIn) return;
     final saved = await showCloudNicknameEditor(context, account: account);
     if (saved && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('账号昵称已更新')));
+      showAppNotice(context, '账号昵称已更新');
     }
   }
 
@@ -269,7 +268,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       releaseChecker: widget.releaseChecker,
       cloudAccount: widget.cloudAccount,
       snapshotSync: widget.snapshotSync,
-          dataManagement: widget.dataManagement,
+      dataManagement: widget.dataManagement,
     ),
   );
 
@@ -324,26 +323,16 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
         unawaited(widget.snapshotSync!.refreshHead());
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            enabled
-                ? '已开启云端同步，可在同步中心选择同步设置'
-                : '已切换为仅本机使用，云端同步已关闭',
-          ),
-          action: enabled && widget.snapshotSync != null
-              ? SnackBarAction(
-                  label: '同步中心',
-                  onPressed: () => unawaited(_openSyncCenter()),
-                )
-              : null,
-        ),
+      showAppNotice(
+        context,
+        enabled ? '已开启云端同步，可在同步中心选择同步设置' : '已切换为仅本机使用，云端同步已关闭',
+        action: enabled && widget.snapshotSync != null
+            ? (label: '同步中心', onPressed: () => unawaited(_openSyncCenter()))
+            : null,
       );
     } on CloudApiException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.displayMessage)));
+      showAppNotice(context, error.displayMessage);
     }
   }
 
@@ -408,9 +397,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     } catch (_) {
       if (!mounted || service != widget.missions) return;
     }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('执行记录暂时无法读取')));
+    showAppNotice(context, '执行记录暂时无法读取');
   }
 
   @override
@@ -663,9 +650,7 @@ class _ProfileCard extends StatelessWidget {
       }
       return AppHelpLabel(
         key: const Key('profile-cloud-account'),
-        label: signedIn
-            ? '${user.displayName} · ${user.email}'
-            : '尚未登录云端账号',
+        label: signedIn ? '${user.displayName} · ${user.email}' : '尚未登录云端账号',
         message: _cloudSyncHelp,
         style: text.titleMedium,
         maxLines: 2,
@@ -1044,7 +1029,7 @@ class _ActivityDayBar extends StatelessWidget {
                   alignment: Alignment.bottomCenter,
                   child: AnimatedContainer(
                     duration: AppMotion.resolve(context, AppMotion.standard),
-                    curve: AppMotion.curve,
+                    curve: AppMotion.curveOf(context),
                     width: AppMetrics.spaceMd,
                     height: height,
                     decoration: BoxDecoration(

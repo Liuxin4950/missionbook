@@ -20,6 +20,18 @@ extension _AssistantToolPreparation on AssistantTools {
     );
     if (!routedToolNames.contains(rawToolName)) return result;
     final merged = Map<String, Object?>.of(rawInput);
+    for (final key in merged.keys.toList()) {
+      if (key == 'action' ||
+          key == 'method' ||
+          key == 'scope' ||
+          key == 'mode') {
+        continue;
+      }
+      if (resolved.input.containsKey(key) && !result.input.containsKey(key)) {
+        // 准备器显式移除的字段（如切换 FLEXIBLE 时清空 fixedStartLocal）不能从原始参数残留。
+        merged.remove(key);
+      }
+    }
     for (final entry in result.input.entries) {
       if (entry.key == 'action' ||
           entry.key == 'method' ||
@@ -29,6 +41,8 @@ extension _AssistantToolPreparation on AssistantTools {
       }
       if (entry.value != null) {
         merged[entry.key] = entry.value;
+      } else {
+        merged.remove(entry.key);
       }
     }
     return PreparedToolCall(
@@ -378,13 +392,20 @@ extension _AssistantToolPreparation on AssistantTools {
         }
         PlanningBasis? basis;
         if (planningScope != null) {
-          final raw = draft.input['basis'] as Map;
-          basis = await _missions.reader.readPlanningBasis(
-            planningScope.goalId,
-            planningScope.nodeId,
-            (raw['reviewMissionIds'] as List).cast<String>(),
-            Map<String, int>.from(raw['analysisVersions'] as Map),
-          );
+          final rawBasis = draft.input['basis'];
+          if (rawBasis is Map) {
+            basis = await _missions.reader.readPlanningBasis(
+              planningScope.goalId,
+              planningScope.nodeId,
+              (rawBasis['reviewMissionIds'] as List).cast<String>(),
+              Map<String, int>.from(rawBasis['analysisVersions'] as Map),
+            );
+          } else if (planningScope.mode != AssistantPlanningMode.initial) {
+            throw const ToolRejected(
+              'planning_basis_stale',
+              '缺少有效的规划依据，请先调用 goal(method="get", scope="review") 读取后重试。',
+            );
+          }
         }
         final prepared = PreparedToolCall(
           draft.input,

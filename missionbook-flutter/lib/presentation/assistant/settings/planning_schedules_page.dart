@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart' as dsh;
@@ -10,7 +11,10 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
+import '../../widgets/app_date_picker.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_settings_widgets.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 
 /// 规划模式与开发环境（DSH）统一查看与管理定时任务的响应式页面。
@@ -36,9 +40,12 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
 
   PlanningScheduleService? get _service => widget.controller.planningSchedules;
 
+  dsh.DshClient? _lastDevClient;
+
   @override
   void initState() {
     super.initState();
+    _lastDevClient = widget.development?.client;
     _service?.addListener(_onChanged);
     widget.development?.addListener(_onDevChanged);
     unawaited(_refreshDsh());
@@ -56,6 +63,9 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
   }
 
   void _onDevChanged() {
+    final nextClient = widget.development?.client;
+    if (identical(nextClient, _lastDevClient)) return;
+    _lastDevClient = nextClient;
     if (mounted) {
       unawaited(_refreshDsh());
     }
@@ -97,17 +107,33 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
   Future<void> _openCreateDialog() async {
     final service = _service;
     if (service == null) return;
-    final created = await showDialog<bool>(
+    final created = await showAppDialog<bool>(
       context: context,
-      builder: (_) => _CreatePlanningScheduleDialog(
+      builder: (_) => _PlanningScheduleDialog(
         service: service,
+        controller: widget.controller,
         sessionId: widget.controller.currentSessionId ?? 'default',
       ),
     );
     if (created == true && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已创建规划定时任务')));
+      showAppNotice(context, '已创建规划定时任务');
+    }
+  }
+
+  Future<void> _openEditDialog(PlanningScheduledTask task) async {
+    final service = _service;
+    if (service == null) return;
+    final saved = await showAppDialog<bool>(
+      context: context,
+      builder: (_) => _PlanningScheduleDialog(
+        service: service,
+        controller: widget.controller,
+        sessionId: task.sessionId,
+        existing: task,
+      ),
+    );
+    if (saved == true && mounted) {
+      showAppNotice(context, '已更新规划定时任务');
     }
   }
 
@@ -118,12 +144,30 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
     try {
       await service.runNow(task.id);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('已立即投递「${task.title}」')));
+        showAppNotice(context, '已立即投递「${task.title}」');
+      }
+    } catch (error) {
+      if (mounted) {
+        showAppNotice(context, userErrorMessage(error, fallback: '投递失败'));
       }
     } finally {
       if (mounted) setState(() => _busyTaskId = null);
+    }
+  }
+
+  Future<void> _confirmDeletePlanningTask(PlanningScheduledTask task) async {
+    final service = _service;
+    if (service == null) return;
+    final confirmed = await AppConfirmDialog.show(
+      context: context,
+      title: '删除定时任务？',
+      message: '确定删除「${task.title}」吗？删除后不会再自动触发。',
+      cancelText: '保留',
+      confirmText: '删除',
+      destructive: true,
+    );
+    if (confirmed && mounted) {
+      await service.delete(task.id);
     }
   }
 
@@ -134,15 +178,11 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
     try {
       await client.runScheduledTask(task);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('已触发开发定时任务「${task.title}」')));
+        showAppNotice(context, '已触发开发定时任务「${task.title}」');
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(userErrorMessage(error, fallback: '触发失败'))),
-        );
+        showAppNotice(context, userErrorMessage(error, fallback: '触发失败'));
       }
     } finally {
       if (mounted) setState(() => _busyTaskId = null);
@@ -152,15 +192,22 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
   Future<void> _deleteDshTask(dsh.ScheduleTask task) async {
     final client = widget.development?.client;
     if (client == null || _busyTaskId != null) return;
+    final confirmed = await AppConfirmDialog.show(
+      context: context,
+      title: '删除开发定时任务？',
+      message: '确定删除「${task.title}」吗？',
+      cancelText: '保留',
+      confirmText: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
     setState(() => _busyTaskId = task.id);
     try {
       await client.deleteSchedule(task);
       await _refreshDsh();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(userErrorMessage(error, fallback: '删除失败'))),
-        );
+        showAppNotice(context, userErrorMessage(error, fallback: '删除失败'));
       }
     } finally {
       if (mounted) setState(() => _busyTaskId = null);
@@ -231,8 +278,10 @@ class _PlanningSchedulesPageState extends State<PlanningSchedulesPage> {
                                   busy: _busyTaskId == task.id,
                                   onToggle: (v) =>
                                       service.setEnabled(task.id, v),
+                                  onEdit: () => _openEditDialog(task),
                                   onRunNow: () => _runNow(task),
-                                  onDelete: () => service.delete(task.id),
+                                  onDelete: () =>
+                                      _confirmDeletePlanningTask(task),
                                 ),
                           ],
                         ),
@@ -315,6 +364,7 @@ class _PlanningScheduleCard extends StatefulWidget {
     required this.task,
     required this.busy,
     required this.onToggle,
+    required this.onEdit,
     required this.onRunNow,
     required this.onDelete,
   });
@@ -322,6 +372,7 @@ class _PlanningScheduleCard extends StatefulWidget {
   final PlanningScheduledTask task;
   final bool busy;
   final ValueChanged<bool> onToggle;
+  final VoidCallback onEdit;
   final VoidCallback onRunNow;
   final VoidCallback onDelete;
 
@@ -382,6 +433,15 @@ class _PlanningScheduleCardState extends State<_PlanningScheduleCard> {
                 runSpacing: AppMetrics.spaceXs,
                 children: [
                   TextButton.icon(
+                    key: Key('schedule-edit-${task.id}'),
+                    onPressed: widget.busy ? null : widget.onEdit,
+                    icon: const Icon(
+                      Icons.edit_outlined,
+                      size: AppMetrics.iconSm,
+                    ),
+                    label: const Text('编辑'),
+                  ),
+                  TextButton.icon(
                     onPressed: widget.busy ? null : widget.onRunNow,
                     icon: const Icon(
                       Icons.play_arrow_outlined,
@@ -435,9 +495,7 @@ class _PlanningScheduleCardState extends State<_PlanningScheduleCard> {
                               ? Icons.check_circle_outline
                               : Icons.error_outline,
                           size: AppMetrics.iconXs,
-                          color: item.succeeded
-                              ? colors.primary
-                              : colors.error,
+                          color: item.succeeded ? colors.primary : colors.error,
                         ),
                         const SizedBox(width: AppMetrics.spaceXs),
                         Expanded(
@@ -523,30 +581,60 @@ class _DshScheduleCard extends StatelessWidget {
   }
 }
 
-class _CreatePlanningScheduleDialog extends StatefulWidget {
-  const _CreatePlanningScheduleDialog({
+class _PlanningScheduleDialog extends StatefulWidget {
+  const _PlanningScheduleDialog({
     required this.service,
+    required this.controller,
     required this.sessionId,
+    this.existing,
   });
 
   final PlanningScheduleService service;
+  final AssistantController controller;
   final String sessionId;
+  final PlanningScheduledTask? existing;
 
   @override
-  State<_CreatePlanningScheduleDialog> createState() =>
-      _CreatePlanningScheduleDialogState();
+  State<_PlanningScheduleDialog> createState() =>
+      _PlanningScheduleDialogState();
 }
 
-class _CreatePlanningScheduleDialogState
-    extends State<_CreatePlanningScheduleDialog> {
-  final _title = TextEditingController();
-  final _prompt = TextEditingController();
-  final _interval = TextEditingController(text: '60');
-  PlanningScheduleKind _kind = PlanningScheduleKind.daily;
-  TimeOfDay _time = const TimeOfDay(hour: 9, minute: 0);
-  final Set<int> _weekdays = {1, 3, 5};
+class _PlanningScheduleDialogState extends State<_PlanningScheduleDialog> {
+  late final TextEditingController _title;
+  late final TextEditingController _prompt;
+  late final TextEditingController _interval;
+  late String _sessionId;
+  late PlanningScheduleKind _kind;
+  late TimeOfDay _time;
+  late DateTime _date;
+  late final Set<int> _weekdays;
   String? _error;
   bool _saving = false;
+
+  bool get _isEditing => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    final defaultOneShot = DateTime.now().add(const Duration(hours: 1));
+    final initialAt = existing?.oneShotAt?.toLocal() ?? defaultOneShot;
+    _title = TextEditingController(text: existing?.title ?? '');
+    _prompt = TextEditingController(text: existing?.prompt ?? '');
+    _interval = TextEditingController(
+      text: '${existing?.intervalMinutes ?? 60}',
+    );
+    _sessionId = existing?.sessionId ?? widget.sessionId;
+    _kind = existing?.kind ?? PlanningScheduleKind.daily;
+    _date = DateTime(initialAt.year, initialAt.month, initialAt.day);
+    _time =
+        existing != null && (existing.hour != null || existing.minute != null)
+        ? TimeOfDay(hour: existing.hour ?? 9, minute: existing.minute ?? 0)
+        : TimeOfDay(hour: initialAt.hour, minute: initialAt.minute);
+    _weekdays = existing != null && existing.weekdays.isNotEmpty
+        ? existing.weekdays.toSet()
+        : {1, 3, 5};
+  }
 
   @override
   void dispose() {
@@ -556,8 +644,28 @@ class _CreatePlanningScheduleDialogState
     super.dispose();
   }
 
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showAppDatePicker(
+      context: context,
+      initialDate: _date.isBefore(DateTime(now.year, now.month, now.day))
+          ? now
+          : _date,
+      currentDate: now,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: DateTime(now.year + 5, 12, 31),
+      title: '选择触发日期',
+    );
+    if (picked != null && mounted) {
+      setState(() => _date = DateTime(picked.year, picked.month, picked.day));
+    }
+  }
+
   Future<void> _pickTime() async {
-    final picked = await showTimePicker(context: context, initialTime: _time);
+    final picked = await showAppTimePicker(
+      context: context,
+      initialTime: _time,
+    );
     if (picked != null && mounted) {
       setState(() => _time = picked);
     }
@@ -570,35 +678,78 @@ class _CreatePlanningScheduleDialogState
     });
     try {
       final interval = int.tryParse(_interval.text.trim());
-      await widget.service.create(
-        sessionId: widget.sessionId,
-        title: _title.text,
-        prompt: _prompt.text,
-        kind: _kind,
-        intervalMinutes:
-            _kind == PlanningScheduleKind.after ||
-                _kind == PlanningScheduleKind.every
-            ? (interval ?? 60)
-            : null,
-        hour:
-            _kind == PlanningScheduleKind.daily ||
-                _kind == PlanningScheduleKind.weekly
-            ? _time.hour
-            : null,
-        minute:
-            _kind == PlanningScheduleKind.daily ||
-                _kind == PlanningScheduleKind.weekly
-            ? _time.minute
-            : null,
-        weekdays: _kind == PlanningScheduleKind.weekly
-            ? (_weekdays.toList()..sort())
-            : const [],
-      );
+      final oneShotAt = _kind == PlanningScheduleKind.at
+          ? DateTime(
+              _date.year,
+              _date.month,
+              _date.day,
+              _time.hour,
+              _time.minute,
+            )
+          : null;
+      final existing = widget.existing;
+      if (existing != null) {
+        await widget.service.update(
+          taskId: existing.id,
+          sessionId: _sessionId,
+          title: _title.text,
+          prompt: _prompt.text,
+          kind: _kind,
+          intervalMinutes:
+              _kind == PlanningScheduleKind.after ||
+                  _kind == PlanningScheduleKind.every
+              ? (interval ?? 60)
+              : null,
+          hour:
+              _kind == PlanningScheduleKind.daily ||
+                  _kind == PlanningScheduleKind.weekly
+              ? _time.hour
+              : null,
+          minute:
+              _kind == PlanningScheduleKind.daily ||
+                  _kind == PlanningScheduleKind.weekly
+              ? _time.minute
+              : null,
+          weekdays: _kind == PlanningScheduleKind.weekly
+              ? (_weekdays.toList()..sort())
+              : const [],
+          oneShotAt: oneShotAt,
+        );
+      } else {
+        await widget.service.create(
+          sessionId: _sessionId,
+          title: _title.text,
+          prompt: _prompt.text,
+          kind: _kind,
+          intervalMinutes:
+              _kind == PlanningScheduleKind.after ||
+                  _kind == PlanningScheduleKind.every
+              ? (interval ?? 60)
+              : null,
+          hour:
+              _kind == PlanningScheduleKind.daily ||
+                  _kind == PlanningScheduleKind.weekly
+              ? _time.hour
+              : null,
+          minute:
+              _kind == PlanningScheduleKind.daily ||
+                  _kind == PlanningScheduleKind.weekly
+              ? _time.minute
+              : null,
+          weekdays: _kind == PlanningScheduleKind.weekly
+              ? (_weekdays.toList()..sort())
+              : const [],
+          oneShotAt: oneShotAt,
+        );
+      }
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error = userErrorMessage(error, fallback: '创建失败，请检查输入');
+          _error = userErrorMessage(
+            error,
+            fallback: _isEditing ? '保存失败，请检查输入' : '创建失败，请检查输入',
+          );
           _saving = false;
         });
       }
@@ -618,9 +769,17 @@ class _CreatePlanningScheduleDialogState
       6: '六',
       7: '日',
     };
+    final sessionItems = <String, String>{
+      for (final item in widget.controller.conversations)
+        item.id: item.title.trim().isEmpty ? '未命名会话' : item.title,
+    };
+    sessionItems.putIfAbsent(
+      _sessionId,
+      () => _sessionId == 'default' ? '当前默认会话' : _sessionId,
+    );
 
     return AlertDialog(
-      title: const Text('新建规划定时任务'),
+      title: Text(_isEditing ? '编辑规划定时任务' : '新建规划定时任务'),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
         child: SingleChildScrollView(
@@ -646,6 +805,29 @@ class _CreatePlanningScheduleDialogState
                 ),
               ),
               const SizedBox(height: AppMetrics.spaceMd),
+              AppDropdownFormField<String>(
+                key: const Key('schedule-session-picker'),
+                initialValue: _sessionId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '目标会话'),
+                items: [
+                  for (final entry in sessionItems.entries)
+                    DropdownMenuItem<String>(
+                      value: entry.key,
+                      child: Text(
+                        entry.value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: _saving
+                    ? null
+                    : (value) {
+                        if (value != null) setState(() => _sessionId = value);
+                      },
+              ),
+              const SizedBox(height: AppMetrics.spaceMd),
               Wrap(
                 spacing: AppMetrics.spaceSm,
                 runSpacing: AppMetrics.spaceSm,
@@ -655,8 +837,10 @@ class _CreatePlanningScheduleDialogState
                     PlanningScheduleKind.weekly,
                     PlanningScheduleKind.every,
                     PlanningScheduleKind.after,
+                    PlanningScheduleKind.at,
                   ])
                     ChoiceChip(
+                      key: Key('schedule-kind-${kind.name}'),
                       label: Text(kind.label),
                       selected: _kind == kind,
                       onSelected: _saving
@@ -678,7 +862,22 @@ class _CreatePlanningScheduleDialogState
                   ),
                 )
               else ...[
+                if (_kind == PlanningScheduleKind.at) ...[
+                  OutlinedButton.icon(
+                    key: const Key('schedule-pick-date'),
+                    onPressed: _saving ? null : _pickDate,
+                    icon: const Icon(
+                      Icons.calendar_today_outlined,
+                      size: AppMetrics.iconSm,
+                    ),
+                    label: Text(
+                      '触发日期：${_date.year}-${_date.month.toString().padLeft(2, '0')}-${_date.day.toString().padLeft(2, '0')}',
+                    ),
+                  ),
+                  const SizedBox(height: AppMetrics.spaceSm),
+                ],
                 OutlinedButton.icon(
+                  key: const Key('schedule-pick-time'),
                   onPressed: _saving ? null : _pickTime,
                   icon: const Icon(
                     Icons.schedule_outlined,

@@ -12,6 +12,7 @@ import java.util.concurrent.Executors
 
 private val ocrExecutor = Executors.newSingleThreadExecutor()
 private val mainHandler = Handler(Looper.getMainLooper())
+private var sharedClient: com.google.mlkit.vision.text.TextRecognizer? = null
 
 internal fun registerPlanningOcr(messenger: BinaryMessenger) {
     MethodChannel(messenger, "mission_book/planning_ocr").setMethodCallHandler { call, result ->
@@ -43,7 +44,9 @@ internal fun registerPlanningOcr(messenger: BinaryMessenger) {
                 mainHandler.post { result.error("ocr_image", "无法解码这一页", null) }
                 return@execute
             }
-            val client = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+            val client = sharedClient
+                ?: TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+                    .also { sharedClient = it }
             client.process(InputImage.fromBitmap(bitmap, 0))
                 .addOnCompleteListener { task ->
                     try {
@@ -53,7 +56,6 @@ internal fun registerPlanningOcr(messenger: BinaryMessenger) {
                             mainHandler.post { result.error("ocr_failed", "本机 OCR 未能识别这一页，请重试", null) }
                         }
                     } finally {
-                        client.close()
                         bitmap.recycle()
                     }
                 }

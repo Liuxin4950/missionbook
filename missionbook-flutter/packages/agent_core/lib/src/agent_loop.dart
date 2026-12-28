@@ -383,7 +383,15 @@ final class AgentLoop {
         onEvent: publish,
         observedTokens: anchoredObservedTokens(req),
       );
-      if (next == null) return false;
+      if (next == null) {
+        // 摘要收益不足或被放弃时清除旧的服务端锚定值，避免后续每步因 observedTokens
+        // 持续超阈值而无限空转调用摘要模型。
+        if (trigger == CompactionTrigger.automatic) {
+          lastReportedInputTokens = null;
+          lastReportedEstimatedTokens = null;
+        }
+        return false;
+      }
       await publish(ContextCompacted(step, next));
       context = List.of(next.contextMessages);
       lastReportedInputTokens = null;

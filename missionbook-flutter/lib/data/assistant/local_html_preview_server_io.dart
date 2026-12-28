@@ -27,7 +27,7 @@ final class _PreviewHandle implements PlanningHtmlPreviewHandle {
     required this.url,
     required this.title,
     required this.mode,
-    required void Function() onDispose,
+    required void Function(Duration? retainGrace) onDispose,
   }) : _onDispose = onDispose;
 
   @override
@@ -36,14 +36,20 @@ final class _PreviewHandle implements PlanningHtmlPreviewHandle {
   final String title;
   @override
   final PlanningHtmlPreviewMode mode;
-  final void Function() _onDispose;
+  final void Function(Duration? retainGrace) _onDispose;
+  Duration? _retainGrace;
   bool _disposed = false;
+
+  @override
+  void retainForExternalOpen([Duration grace = const Duration(minutes: 10)]) {
+    _retainGrace = grace;
+  }
 
   @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _onDispose();
+    _onDispose(_retainGrace);
   }
 }
 
@@ -58,6 +64,7 @@ class LocalHtmlPreviewServer implements PlanningHtmlPreviewPort {
 
   static final _random = Random.secure();
   final Map<String, _PublishedPreview> _entries = {};
+  final Map<String, Timer> _expiryTimers = {};
   HttpServer? _server;
   Future<HttpServer>? _starting;
 
@@ -193,7 +200,17 @@ class LocalHtmlPreviewServer implements PlanningHtmlPreviewPort {
       url: url,
       title: title,
       mode: mode,
-      onDispose: () => _entries.remove(token),
+      onDispose: (retainGrace) {
+        _expiryTimers.remove(token)?.cancel();
+        if (retainGrace != null && retainGrace > Duration.zero) {
+          _expiryTimers[token] = Timer(retainGrace, () {
+            _expiryTimers.remove(token);
+            _entries.remove(token);
+          });
+        } else {
+          _entries.remove(token);
+        }
+      },
     );
   }
 }

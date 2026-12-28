@@ -471,10 +471,15 @@ final class AgentSession {
     final token = _beginWork();
     try {
       await _refreshToolResults();
+      final foldedMessages = foldHistoricalContextForRequest(
+        contextMessages,
+        {for (final tool in _runtime.tools) tool.definition.name: tool},
+        pruneToolResultChars: _runtime.configuration.context.pruneToolResultChars,
+      );
       final result = await _compactor().prepare(
         ModelRequest(
           systemPrompt: systemPrompt,
-          messages: contextMessages,
+          messages: foldedMessages,
           tools: _runtime.tools.map((tool) => tool.definition).toList(),
           maxOutputTokens: outputTokens,
           reasoningEffort: reasoningEffort,

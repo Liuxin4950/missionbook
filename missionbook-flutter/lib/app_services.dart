@@ -179,6 +179,8 @@ class _AppServices {
         workspacePort: planningWorkspace,
         development: () => _development,
         permissionMode: () => _assistant.permissionMode,
+        loadTasks: () => deviceState.load('planning_dev_tasks_v1'),
+        saveTasks: (state) => deviceState.save('planning_dev_tasks_v1', state),
       );
     }
     _planningExecution = planningExecution;
@@ -273,6 +275,11 @@ class _AppServices {
           ..attach(ProactivePendingAdapter(_assistant))
           ..attach(DevelopmentApprovalPendingAdapter(_development))
           ..attach(DevelopmentQuestionPendingAdapter(_development));
+    if (planningExecution != null) {
+      _pendingRequests.attach(
+        PlanningExecutionPendingAdapter(planningExecution),
+      );
+    }
     _deviceCapabilities = DeviceCapabilityService(
       pendingRequests: _pendingRequests,
       gateway: createDeviceCapabilityGateway(),
@@ -377,6 +384,7 @@ class _AppServices {
       _overlay = AssistantWorkspaceBridge(
         _assistant,
         desktopVoice: _assistantVoice,
+        readAloud: _readAloud,
         supervision: _supervision,
         onDeliveryChanged: () => _requestDelivery.refresh(),
         onNotificationAction: (payload, text) =>
@@ -391,6 +399,8 @@ class _AppServices {
       _pendingRequests,
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android
           ? const AndroidPendingRequestNotificationPort()
+          : !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
+          ? WindowsPendingRequestNotificationPort()
           : const UnsupportedPendingRequestNotificationPort(),
       policy: _proactivePolicy,
       presentOverlay: _overlay?.presentRequest,

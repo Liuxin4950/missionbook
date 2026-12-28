@@ -60,6 +60,17 @@ String? _planningWriteScope(ToolCallBlock call) {
       input['fileId'] is String) {
     return 'libraryWrite:${input['fileId']}';
   }
+  if (name == 'markPlanningFile' && input['fileId'] is String) {
+    return 'libraryMark:${input['fileId']}';
+  }
+  if (name == 'updatePlanningGoal' ||
+      name == 'verifyPlanningGoal' ||
+      name == 'blockPlanningGoal') {
+    return 'planningGoal:$name';
+  }
+  if (name == 'reworkDevTask' && input['taskId'] is String) {
+    return 'reworkDevTask:${input['taskId']}';
+  }
   return null;
 }
 
@@ -67,7 +78,8 @@ bool _planningWriteCommitted(ToolResultMessage result) {
   final data = _planningResultObject(result);
   return data?['status'] != 'blocked' &&
       data?['ok'] != false &&
-      data?['saved'] != false;
+      data?['saved'] != false &&
+      data?['verified'] != false;
 }
 
 /// 会话选择、订阅和本轮发送都由同一个对象管理。
@@ -339,6 +351,14 @@ class _AssistantSessions {
     await _controller._sessionStore.delete(id);
     _controller._drafts.remove(id);
     _controller._unsentDrafts.remove(id);
+    _controller._armedGoalSessions.remove(id);
+    _controller._planningGoals.remove(id);
+    _controller._messageQueue.clearSession(id);
+    unawaited(_controller._planningGoalStore.delete(id).catchError((Object _) {}));
+    final schedules = _controller._planningSchedules;
+    if (schedules != null) {
+      unawaited(schedules.deleteForSession(id).catchError((Object _) {}));
+    }
     await _refreshConversations();
     if (deletingCurrent) {
       final next = _conversations
@@ -384,6 +404,9 @@ class _AssistantSessions {
     _errorMessage = _connectionInterrupted
         ? '连接中断已恢复，可以继续本轮或发送新消息'
         : result.failure?.message;
+    if (active != null) {
+      await _flushPendingPersonaInvalidation(active!);
+    }
     try {
       await _refreshConversations();
     } catch (error) {
@@ -425,6 +448,13 @@ class _AssistantSessions {
       if (session.systemPrompt != _controller._effectiveSystemPrompt) {
         await session.setSystemPrompt(_controller._effectiveSystemPrompt);
       }
+      final activeGoal = _controller._planningGoals[session.id];
+      await session.replaceContext(
+        source: 'mission_book_goal',
+        text: activeGoal != null && activeGoal.phase == PlanningGoalPhase.active
+            ? buildPlanningGoalContext(activeGoal)
+            : null,
+      );
       if (_sendCancelled) return;
       final result = await session.resume(
         toolProgressPolicy: _planningToolProgressFor(
@@ -530,12 +560,26 @@ class _AssistantSessions {
         }
       }
       if (active == null) {
+        final previousDraftKey = _controller.draftKey;
         await _createSession();
         createdSessionId = active!.id;
+        _controller._messageQueue.migrateSession(
+          previousDraftKey,
+          createdSessionId,
+        );
       }
       final session = _requireSession();
+      if (!_controller._planningGoals.containsKey(session.id)) {
+        await _controller._loadPlanningGoalForSession(session.id);
+      }
       if (session.title == '新会话' && message.text.trim().isNotEmpty) {
-        final title = message.text.trim();
+        final rawTitle = message.text.trim();
+        final goalMatch = RegExp(
+          r'^\[持续目标自动续轮[^\]]*\]\s*目标[：:]\s*([^\n]+)',
+        ).firstMatch(rawTitle);
+        final title = goalMatch?.group(1)?.trim().isNotEmpty == true
+            ? goalMatch!.group(1)!.trim()
+            : rawTitle;
         final runes = title.runes;
         await session.rename(
           runes.length > 32
@@ -560,7 +604,9 @@ class _AssistantSessions {
       final activeGoal = _controller._planningGoals[session.id];
       await session.replaceContext(
         source: 'mission_book_goal',
-        text: activeGoal == null ? null : buildPlanningGoalContext(activeGoal),
+        text: activeGoal != null && activeGoal.phase == PlanningGoalPhase.active
+            ? buildPlanningGoalContext(activeGoal)
+            : null,
       );
       await session.replaceContext(
         source: 'mission_book_entry',
@@ -1140,9 +1186,25 @@ class _AssistantSessions {
     }
   }
 
+  bool _pendingPersonaInvalidation = false;
+
   Future<void> invalidatePersonaToolResults() async {
     final session = active;
-    if (session == null || session.hasOpenTurn) return;
+    if (session == null) return;
+    if (session.hasOpenTurn) {
+      _pendingPersonaInvalidation = true;
+      return;
+    }
+    _pendingPersonaInvalidation = false;
+    await session.invalidateToolResults(
+      toolNames: const {'persona', 'skill', 'getAssistantPersona', 'loadSkill'},
+      persist: false,
+    );
+  }
+
+  Future<void> _flushPendingPersonaInvalidation(AgentSession session) async {
+    if (!_pendingPersonaInvalidation || session.hasOpenTurn) return;
+    _pendingPersonaInvalidation = false;
     await session.invalidateToolResults(
       toolNames: const {'persona', 'skill', 'getAssistantPersona', 'loadSkill'},
       persist: false,
@@ -1194,6 +1256,18 @@ class _AssistantSessions {
         _controller._outputChanged();
       }
     });
+    // 若切入的会话存在待执行排队消息（如离线/后台期间触发的定时任务），在空闲时自动消费。
+    if (!_controller.isBusy &&
+        !_controller.needsOutcomeResolution &&
+        _controller._messageQueue.hasPendingFor(session.id)) {
+      scheduleMicrotask(() {
+        if (!_controller._closed &&
+            _controller.currentSessionId == session.id &&
+            !_controller.isBusy) {
+          unawaited(_controller._drainAfterTurn(session.id));
+        }
+      });
+    }
   }
 
   Future<void> _detachListeners() async {
@@ -1208,9 +1282,9 @@ class _AssistantSessions {
   Future<void> _closeSession() async {
     if (_controller.recoveryPending) {
       _controller._cancelRecovery();
-      if (active != null) {
-        _controller._disarmPlanningGoal(active!.id, pauseIfActive: true);
-      }
+    }
+    if (active != null) {
+      _controller._disarmPlanningGoal(active!.id, pauseIfActive: false);
     }
     _resetSchedule();
     await _detachListeners();

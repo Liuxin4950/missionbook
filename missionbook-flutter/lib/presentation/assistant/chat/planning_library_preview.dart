@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -167,9 +168,7 @@ class _LibraryTextPreviewCardState extends State<LibraryTextPreviewCard> {
     if (content.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: content));
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(const SnackBar(content: Text('已复制当前内容')));
+    showAppNotice(context, '已复制当前内容');
   }
 
   Widget _buildModeSwitch({

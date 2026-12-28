@@ -4,13 +4,14 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/theme/app_tokens.dart';
+import '../widgets/app_sheets.dart';
 
 Future<void> showReleaseDialog(
   BuildContext context,
   ReleaseManager manager,
   AvailableRelease release,
 ) => manager.present(
-  () => showDialog<void>(
+  () => showAppDialog<void>(
     context: context,
     barrierDismissible: false,
     builder: (_) => _ReleaseDialog(manager, release),

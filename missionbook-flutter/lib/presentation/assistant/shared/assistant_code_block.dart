@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -383,9 +384,7 @@ class AssistantCodeBlock extends StatelessWidget {
                 if (!context.mounted) {
                   return;
                 }
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text(feedback)));
+                showAppNotice(context, feedback);
               },
               icon: const Icon(Icons.copy_rounded),
             ),

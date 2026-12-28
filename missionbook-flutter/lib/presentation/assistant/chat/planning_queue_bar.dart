@@ -6,6 +6,7 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_sheets.dart';
 
 /// 规划模式输入框上方的排队与引导消息管理条。
 ///
@@ -35,33 +36,17 @@ class _PlanningQueueBarState extends State<PlanningQueueBar> {
   }
 
   Future<void> _editItem(PlanningQueuedMessage item) async {
-    final textController = TextEditingController(text: item.text);
-    final updated = await showDialog<String>(
+    final updated = await showAppTextInputDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('编辑排队消息'),
-        content: TextField(
-          key: Key('planning-queue-edit-field-${item.id}'),
-          controller: textController,
-          autofocus: true,
-          minLines: 2,
-          maxLines: 6,
-          decoration: const InputDecoration(hintText: '修改待发送内容'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(textController.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+      title: '编辑排队消息',
+      fieldKey: Key('planning-queue-edit-field-${item.id}'),
+      hint: '修改待发送内容',
+      initialValue: item.text,
+      minLines: 2,
+      maxLines: 6,
+      confirmText: '保存',
+      allowEmpty: true,
     );
-    textController.dispose();
     if (updated != null && updated.isNotEmpty) {
       widget.controller.editQueuedMessage(item.id, updated);
     }

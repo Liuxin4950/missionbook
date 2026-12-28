@@ -293,10 +293,24 @@ class AssistantController extends ChangeNotifier {
     UserMessage? lastMessage() =>
         _sessions.active?.transcript.whereType<UserMessage>().lastOrNull;
     String statement() {
-      final last = lastMessage();
-      return last != null
-          ? userTextWithoutAttachments(last)
-          : (_sessions._lastUserInput ?? '');
+      final messages =
+          _sessions.active?.transcript.whereType<UserMessage>().toList() ??
+          const <UserMessage>[];
+      for (var i = messages.length - 1; i >= 0; i--) {
+        final text = userTextWithoutAttachments(messages[i]).trim();
+        if (text.startsWith('[定时任务触发')) {
+          return '';
+        }
+        if (text.startsWith('[持续目标自动续轮')) {
+          continue;
+        }
+        return text;
+      }
+      final fallback = (_sessions._lastUserInput ?? '').trim();
+      if (fallback.startsWith('[定时任务触发') || fallback.startsWith('[持续目标自动续轮')) {
+        return '';
+      }
+      return fallback;
     }
 
     toolFactory = AssistantToolFactory(
@@ -471,33 +485,43 @@ class AssistantController extends ChangeNotifier {
       (_executionOrchestrator?.progress.value?.isActive ?? false) ||
       (_planningSchedules?.hasEnabledTasks ?? false);
 
-  /// 将定时任务触发的提示词投递到目标规划会话（或当前会话队列）。
+  /// 将定时任务触发的提示词投递到目标规划会话（不强行切走用户当前正在查看的会话）。
   Future<void> deliverScheduledTask(PlanningScheduledTask task) async {
-    if (_closed || _disposed) return;
+    if (_closed || _disposed) {
+      throw StateError('助手已关闭，无法投递定时任务');
+    }
     await initialize();
-    if (_closed || _disposed) return;
+    if (_closed || _disposed) {
+      throw StateError('助手已关闭，无法投递定时任务');
+    }
+    if (!isProfileSelectable(modelProfileId)) {
+      throw StateError('未配置可用模型，定时任务未能执行');
+    }
     final promptText = '[定时任务触发 · ${task.title}]\n${task.prompt}';
     final targetSession = task.sessionId.trim();
-    if (targetSession.isNotEmpty &&
-        targetSession != 'default' &&
-        currentSessionId != targetSession) {
-      if (!isBusy && !needsOutcomeResolution) {
-        try {
-          await openConversation(targetSession);
-        } catch (_) {
-          // 目标会话不存在时退回当前会话投递，不丢弃任务。
-        }
-      } else {
-        _messageQueue.enqueue(
-          sessionKey: targetSession,
-          text: promptText,
-          timing: PlanningQueueTiming.afterGoal,
-        );
-        _notifyListeners();
-        return;
-      }
+    final isCurrentTarget =
+        targetSession.isEmpty ||
+        targetSession == 'default' ||
+        currentSessionId == targetSession;
+    if (!isCurrentTarget || isBusy || needsOutcomeResolution) {
+      final queueKey =
+          (targetSession.isNotEmpty && targetSession != 'default')
+          ? targetSession
+          : _queueSessionKey;
+      _messageQueue.enqueue(
+        sessionKey: queueKey,
+        text: promptText,
+        timing: PlanningQueueTiming.afterTurn,
+      );
+      _notifyListeners();
+      return;
     }
-    await enqueueMessage(promptText);
+    final sent = await sendMessage(
+      UserMessage.withContent(content: [TextBlock(text: promptText)]),
+    );
+    if (sent == null) {
+      throw StateError(errorMessage ?? '定时任务未能发送，请检查模型配置');
+    }
   }
 
   AgentTool _buildPlanningScheduleTool() => AgentTool(
@@ -531,9 +555,11 @@ class AssistantController extends ChangeNotifier {
           'enabled': {'type': 'boolean'},
         },
         'required': ['method'],
+        'additionalProperties': false,
       },
     ),
     readOnlyWhen: (input) => input['method'] == 'get',
+    preservedOutputKeys: const ['task', 'tasks', 'taskId', 'enabled', 'deleted'],
     execute: (rawInput, context) async {
       final service = _planningSchedules;
       if (service == null) {
@@ -636,11 +662,25 @@ class AssistantController extends ChangeNotifier {
             'items': {'type': 'string'},
           },
           'timeoutMinutes': {'type': 'integer', 'minimum': 2, 'maximum': 60},
+          'executionBasis': {
+            'type': 'string',
+            'description': '指定外部 projectPath 时，引用用户明确同意修改该目录的原话',
+          },
         },
         'required': ['method'],
+        'additionalProperties': false,
       },
     ),
     readOnlyWhen: (input) => input['method'] == 'get',
+    preservedOutputKeys: const [
+      'taskId',
+      'dshSessionId',
+      'workspacePath',
+      'isIsolatedWorkspace',
+      'fileId',
+      'name',
+      'deliverables',
+    ],
     execute: (rawInput, context) async {
       final orchestrator = _executionOrchestrator;
       if (orchestrator == null) {
@@ -782,7 +822,9 @@ class AssistantController extends ChangeNotifier {
             revision: current.revision + 1,
             objective: trimmed,
             phase: PlanningGoalPhase.active,
-            roundsStarted: current.phase == PlanningGoalPhase.complete
+            roundsStarted:
+                current.phase == PlanningGoalPhase.complete ||
+                    current.roundsStarted >= current.maxGoalRounds
                 ? 1
                 : null,
             clearBlockedReason: true,
@@ -983,9 +1025,18 @@ class AssistantController extends ChangeNotifier {
           'message': {'type': 'string'},
         },
         'required': ['method'],
+        'additionalProperties': false,
       },
     ),
     readOnlyWhen: (input) => input['method'] == 'get',
+    preservedOutputKeys: const [
+      'verified',
+      'phase',
+      'revision',
+      'completedSteps',
+      'totalSteps',
+      'blocked',
+    ],
     execute: (rawInput, context) async {
       final sessionId = context.sessionId ?? currentSessionId;
       if (sessionId == null) {
@@ -1227,16 +1278,22 @@ class AssistantController extends ChangeNotifier {
     _notifyListeners();
   }
 
-  /// 将草稿作为引导消息发送并清空草稿箱。
+  /// 将草稿作为引导消息发送并清空草稿箱；空闲发送失败时恢复草稿。
   Future<void> steerDraft() async {
     final key = draftKey;
     final draft = _drafts[key];
     if (draft == null) return;
     final text = draft.text.trim();
     if (text.isEmpty && draft.attachments.isEmpty) return;
+    final wasRunning = isRunning;
     _drafts.remove(key);
     _notifyDraftChanged();
-    await steerMessage(text, attachments: draft.attachments);
+    try {
+      await steerMessage(text, attachments: draft.attachments);
+    } catch (_) {
+      if (!wasRunning && !_closed) _restoreDraft(key, draft);
+      rethrow;
+    }
   }
 
   /// 将消息加入排队队列；有活跃持续目标时默认等目标完成后执行，否则本轮结束后执行。
@@ -1273,16 +1330,22 @@ class AssistantController extends ChangeNotifier {
     _notifyListeners();
   }
 
-  /// 将草稿加入排队队列并清空草稿箱。
+  /// 将草稿加入排队队列并清空草稿箱；空闲发送失败时恢复草稿。
   Future<void> enqueueDraft({PlanningQueueTiming? timing}) async {
     final key = draftKey;
     final draft = _drafts[key];
     if (draft == null) return;
     final text = draft.text.trim();
     if (text.isEmpty && draft.attachments.isEmpty) return;
+    final wasRunning = isRunning;
     _drafts.remove(key);
     _notifyDraftChanged();
-    await enqueueMessage(text, attachments: draft.attachments, timing: timing);
+    try {
+      await enqueueMessage(text, attachments: draft.attachments, timing: timing);
+    } catch (_) {
+      if (!wasRunning && !_closed) _restoreDraft(key, draft);
+      rethrow;
+    }
   }
 
   void editQueuedMessage(String id, String nextText) {
@@ -1340,10 +1403,10 @@ class AssistantController extends ChangeNotifier {
     }
     _drainingQueue = true;
     try {
-      final steered = _messageQueue.claimSteering(sessionId);
-      if (steered.isNotEmpty) {
+      final steered = _messageQueue.popNextSteering(sessionId);
+      if (steered != null) {
         _notifyListeners();
-        await sendMessage(steered.first.toUserMessage());
+        await sendMessage(steered.toUserMessage());
         return;
       }
       final goalActive = hasActiveArmedPlanningGoal;
@@ -1415,12 +1478,13 @@ class AssistantController extends ChangeNotifier {
 
   /// 聊天与悬浮窗按消息编号核对入库结果，后续输入优先保留在编辑框。
   Future<void> sendDraft({
+    PlanningMessageMode? messageMode,
     bool confirmWrites = false,
     AssistantToolEntryPoint entryPoint = AssistantToolEntryPoint.chat,
   }) async {
     if (isRunning) {
-      // 生成中沿用同一提交入口：按用户设置排队或引导，不再依赖独立排队按钮。
-      switch (planningMessageMode) {
+      // 单条覆盖只作用于本次发送，不改动共享偏好。
+      switch (messageMode ?? planningMessageMode) {
         case PlanningMessageMode.queue:
           await enqueueDraft();
         case PlanningMessageMode.steer:
@@ -1731,8 +1795,9 @@ class AssistantController extends ChangeNotifier {
       }
     }
     final prompt = session?.systemPrompt ?? _effectiveSystemPrompt;
+    final activeEffort = session?.reasoningEffort ?? reasoningEffort;
     final key =
-        '${session?.id}:${profile.id}:${profile.model}:${profile.contextWindowTokens}:${profile.maxOutputTokens}:${session?.outputTokens}:${profile.reasoningEffort.name}:${profile.supportsImages}:${prompt.hashCode}:${rawMessages.length}:${rawMessages.firstOrNull?.id}:${rawMessages.lastOrNull?.id}';
+        '${session?.id}:${profile.id}:${profile.model}:${profile.contextWindowTokens}:${profile.maxOutputTokens}:${session?.outputTokens}:${activeEffort.name}:${_configuration.context.pruneToolResultChars}:${profile.supportsImages}:${prompt.hashCode}:${rawMessages.length}:${rawMessages.firstOrNull?.id}:${rawMessages.lastOrNull?.id}';
     if (_contextEstimateKey != key) {
       _contextEstimate = const ApproximateTokenEstimator().estimate(
         profile,
@@ -2723,7 +2788,11 @@ class AssistantController extends ChangeNotifier {
     }
     final targetMissionId = item.missionId.trim();
     if (targetMissionId.isNotEmpty && !missionIds.contains(targetMissionId)) {
-      return '草案没有重新安排触发任务';
+      final isFollowUp = item.dedupeKey.contains('followup') ||
+          item.dedupeKey.contains('overdue');
+      if (isFollowUp) {
+        return '草案没有重新安排触发任务';
+      }
     }
     return null;
   }
@@ -2756,8 +2825,12 @@ class AssistantController extends ChangeNotifier {
       final date = item['scheduledDate'];
       final minutes = item['plannedMinutes'];
       if (date is! String || minutes is! int) return '排期日期或时长无效';
+      final rawDelta = minutes - original.schedule.plannedDurationMinutes;
+      final delta = original.schedule.scheduledDate == date
+          ? (rawDelta > 0 ? rawDelta : 0)
+          : minutes;
       final cap = authorization.dailyNewLoadLimitMinutes;
-      final next = (addedByDate[date] ?? 0) + minutes;
+      final next = (addedByDate[date] ?? 0) + delta;
       if (cap != null && next > cap) return '超过每日新增负荷上限';
       addedByDate[date] = next;
     }
@@ -3211,6 +3284,14 @@ class AssistantController extends ChangeNotifier {
   Future<void> resolveUnknownOutcome(String callId) =>
       _operationCoordinator.resolveUnknownOutcome(callId);
 
+  Future<void> acknowledgeUnknownOutcome(
+    String callId, {
+    required bool committed,
+  }) => _operationCoordinator.acknowledgeUnknownOutcome(
+    callId,
+    committed: committed,
+  );
+
   String? updateProposal(String callId, Map<String, Object?> input) =>
       _operationCoordinator.updateProposal(callId, input);
 
@@ -3319,6 +3400,8 @@ class AssistantController extends ChangeNotifier {
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
     _resumeWatchdog?.cancel();
     if (_closed) {
       return;

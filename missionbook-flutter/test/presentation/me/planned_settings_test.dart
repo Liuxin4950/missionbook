@@ -27,6 +27,17 @@ class _SchedulingDispatcher implements NotificationDispatcher {
   Future<void> show(ReminderRequest request) async {}
 }
 
+class _RefreshNotifications extends AppNotificationService {
+  _RefreshNotifications({required super.missions, required super.store})
+    : super(dispatcher: _SchedulingDispatcher(), now: DateTime.now);
+
+  int refreshes = 0;
+  @override
+  Future<void> refresh() async {
+    refreshes++;
+  }
+}
+
 class _WindowsDevice extends TestAppDevice {
   @override
   Future<DeviceCapabilities> capabilities() async =>
@@ -102,6 +113,61 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('双栏刷新只在窗口顶部提示一次，连点不排队，底部输入框可用', (tester) async {
+    late _RefreshNotifications reminders;
+    await tester.runAsync(() async {
+      reminders = _RefreshNotifications(missions: missions, store: store);
+    });
+    addTearDown(reminders.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 960);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Row(
+          children: [
+            const Expanded(
+              child: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: TextField(),
+                ),
+              ),
+            ),
+            Expanded(
+              child: SettingsPage(
+                device: _WindowsDevice(),
+                backup: TestBackup(),
+                notifications: reminders,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final refresh = find.byKey(const Key('notification-refresh'));
+    final banner = find.byKey(const Key('app-top-notice'));
+    await tester.ensureVisible(refresh);
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(refresh);
+      await tester.pumpAndSettle();
+      expect(reminders.refreshes, i + 1);
+      expect(find.textContaining('已刷新通知状态'), findsOneWidget);
+      expect(tester.getCenter(banner).dx, closeTo(720, 1));
+      expect(tester.getTopLeft(banner).dy, lessThan(48));
+    }
+    await tester.tap(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), '继续输入');
+    expect(find.text('继续输入'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(banner, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('我的页默认提前10分钟；选择后即时显示，取消选择不改值', (tester) async {
     await open(tester);

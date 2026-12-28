@@ -11,12 +11,16 @@ class LinuxDevelopmentWebSurface extends StatefulWidget {
     super.key,
     required this.launchUrl,
     required this.active,
+    this.errorHint,
+    this.switchActionLabel,
     required this.onOpenExternal,
     required this.onSwitchToNative,
   });
 
   final String launchUrl;
   final bool active;
+  final String? errorHint;
+  final String? switchActionLabel;
   final VoidCallback onOpenExternal;
   final VoidCallback onSwitchToNative;
 
@@ -162,7 +166,7 @@ class LinuxDevelopmentWebSurfaceState extends State<LinuxDevelopmentWebSurface>
       case 'pageFinished':
         _progress.value = 100;
       case 'loadFailed':
-        _showError('页面加载失败，请确认本机 DSH 服务正在运行后重试。');
+        _showError(widget.errorHint ?? '页面加载失败，请确认本机 DSH 服务正在运行后重试。');
       case 'closed':
         _loadedUrl = null;
         _sentFrame = null;
@@ -243,7 +247,7 @@ class LinuxDevelopmentWebSurfaceState extends State<LinuxDevelopmentWebSurface>
                         ),
                         TextButton(
                           onPressed: widget.onSwitchToNative,
-                          child: const Text('切回精简视图'),
+                          child: Text(widget.switchActionLabel ?? '切回精简视图'),
                         ),
                       ],
                     ),

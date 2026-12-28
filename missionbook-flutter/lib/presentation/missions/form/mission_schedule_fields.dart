@@ -1,5 +1,6 @@
 import '../../../domain/calendar_date.dart';
 import '../../widgets/app_date_picker.dart';
+import '../../widgets/app_inputs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../domain/entities/mission_entities.dart';
@@ -333,23 +334,12 @@ class MissionInputLabel extends StatelessWidget {
   final bool isRequired;
 
   @override
-  Widget build(BuildContext context) {
-    Widget field = child;
-    if (fieldSemantics) field = Semantics(label: label, child: child);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ExcludeSemantics(
-          child: Text(
-            isRequired ? '$label *' : label,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-        ),
-        const SizedBox(height: AppMetrics.spaceSm),
-        field,
-      ],
-    );
-  }
+  Widget build(BuildContext context) => AppLabeledField(
+    label: label,
+    isRequired: isRequired,
+    fieldSemantics: fieldSemantics,
+    child: child,
+  );
 }
 
 /// 时分允许暂时留空或只输入一位，保存时再按任务时区解析。

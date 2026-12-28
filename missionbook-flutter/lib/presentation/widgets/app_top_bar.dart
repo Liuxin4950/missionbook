@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../core/layout/app_layout.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
+import '../../core/theme/colors.dart';
 import 'detail_pane.dart';
 import 'app_chrome.dart';
 
@@ -124,7 +126,9 @@ class AppBackButton extends StatelessWidget {
       key: buttonKey,
       onPressed: canGoBack ? onPressed : null,
       tooltip: '返回',
-      style: IconButton.styleFrom(
+      style: AppTheme.surfaceIconButtonStyle(
+        context,
+        overlayTint: context.appColors.primary,
         fixedSize: const Size(
           AppMetrics.touchTargetMin,
           AppMetrics.touchTargetMin,

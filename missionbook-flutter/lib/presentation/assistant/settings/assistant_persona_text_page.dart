@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -103,15 +104,18 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
     AssistantPersonaTextKind.skills => const [
       (
         label: '教材学习计划',
-        text: '# 教材学习计划\n1. 先读取目录并核对总页数与章节结构。\n2. 结合目标期限拆分阶段节点和练习闭环。\n3. 引用章节和页码说明已读范围，不凭片段声称读完。',
+        text:
+            '# 教材学习计划\n1. 先读取目录并核对总页数与章节结构。\n2. 结合目标期限拆分阶段节点和练习闭环。\n3. 引用章节和页码说明已读范围，不凭片段声称读完。',
       ),
       (
         label: '周复盘流程',
-        text: '# 周复盘流程\n1. 先汇总本周已完成、延期和未开始任务。\n2. 区分真实记录事实、我的陈述和推断。\n3. 给出下周最多 3 条具体调整动作，不空泛鼓励。',
+        text:
+            '# 周复盘流程\n1. 先汇总本周已完成、延期和未开始任务。\n2. 区分真实记录事实、我的陈述和推断。\n3. 给出下周最多 3 条具体调整动作，不空泛鼓励。',
       ),
       (
         label: '晨间排期',
-        text: '# 晨间排期\n1. 先查看今日固定日程和逾期任务。\n2. 选出 1–3 件核心必做项，留出缓冲时间。\n3. 明确每一项的第一步和预计耗时。',
+        text:
+            '# 晨间排期\n1. 先查看今日固定日程和逾期任务。\n2. 选出 1–3 件核心必做项，留出缓冲时间。\n3. 明确每一项的第一步和预计耗时。',
       ),
     ],
   };
@@ -121,7 +125,9 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
     if (_isSkills) {
       return trimmed.isEmpty ? '未启用' : '已配置';
     }
-    final match = _presets.where((preset) => preset.text == trimmed).firstOrNull;
+    final match = _presets
+        .where((preset) => preset.text == trimmed)
+        .firstOrNull;
     if (match != null) return '预设：${match.label}';
     return _isRole ? '自定义定位' : '自定义风格';
   }
@@ -174,14 +180,10 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
     try {
       await Clipboard.setData(ClipboardData(text: value));
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已复制')));
+      showAppNotice(context, '已复制');
     } on PlatformException {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('复制失败，请重试')));
+      showAppNotice(context, '复制失败，请重试');
     }
   }
 
@@ -359,7 +361,8 @@ class _AssistantPersonaTextPageState extends State<AssistantPersonaTextPage> {
                         hintText: _hintText,
                         errorText: _error,
                         errorMaxLines: 3,
-                        counterText: '${_text.text.trim().runes.length}/$_maxLength',
+                        counterText:
+                            '${_text.text.trim().runes.length}/$_maxLength',
                       ),
                       onChanged: (_) => setState(() {}),
                     ),

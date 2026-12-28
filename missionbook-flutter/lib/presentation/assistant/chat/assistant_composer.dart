@@ -192,8 +192,7 @@ extension _AssistantComposer on _AssistantPageState {
                             hintText: goalMode
                                 ? '描述要持续推进的目标…'
                                 : canStop
-                                ? controller.planningMessageMode ==
-                                          PlanningMessageMode.queue
+                                ? _sendingMode == PlanningMessageMode.queue
                                       ? '继续发消息，发送后自动排队…'
                                       : '继续发消息，引导当前轮…'
                                 : '发消息给${controller.persona.name}…',
@@ -263,7 +262,10 @@ extension _AssistantComposer on _AssistantPageState {
     return LayoutBuilder(
       builder: (context, constraints) {
         // 窄屏优先保证附件、权限、语音与发送同排可点，用量入口提前收进菜单。
-        final slots = 5 + (_voice == null ? 0 : 1);
+        final composingDuringRun = canStop && hasDraftContent;
+        final slots =
+            5 + (_voice == null ? 0 : 1) + (composingDuringRun ? 2 : 0);
+        final steer = _sendingMode == PlanningMessageMode.steer;
         final usageInMenu =
             constraints.maxWidth < slots * AppMetrics.touchTargetMin;
         return ChatComposerTools(
@@ -277,7 +279,34 @@ extension _AssistantComposer on _AssistantPageState {
             if (_voice != null) _voiceButton(controller),
           ],
 
-          trailing: [if (!usageInMenu) _contextIndicator(controller)],
+          trailing: [
+            if (!usageInMenu) _contextIndicator(controller),
+            if (composingDuringRun) ...[
+              IconButton(
+                key: const Key('assistant-queue-steer-toggle'),
+                tooltip: steer ? '本条将引导当前轮，点击改为排队' : '本条将排队，点击改为引导当前轮',
+                style: chatComposerToolStyle(context, active: steer),
+                icon: Icon(
+                  steer
+                      ? Icons.subdirectory_arrow_right_rounded
+                      : Icons.playlist_add_rounded,
+                  size: AppMetrics.iconMd,
+                ),
+                onPressed: () => _refresh(() {
+                  _nextMessageMode = steer
+                      ? PlanningMessageMode.queue
+                      : PlanningMessageMode.steer;
+                }),
+              ),
+              IconButton(
+                key: const Key('assistant-stop'),
+                tooltip: '停止本轮',
+                style: _toolStyle,
+                onPressed: controller.stop,
+                icon: const Icon(Icons.stop_rounded, size: AppMetrics.iconMd),
+              ),
+            ],
+          ],
 
           model: ChatModelControl(
             key: ValueKey((
@@ -299,24 +328,11 @@ extension _AssistantComposer on _AssistantPageState {
             onPickModel: modelControlEnabled ? _switchModel : null,
           ),
 
-          send: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (canStop && hasDraftContent)
-                IconButton(
-                  key: const Key('assistant-stop'),
-                  tooltip: '停止本轮',
-                  style: _toolStyle,
-                  onPressed: controller.stop,
-                  icon: const Icon(Icons.stop_rounded, size: AppMetrics.iconMd),
-                ),
-              ChatSendButton(
-                buttonKey: const Key('assistant-send'),
-                surfaceKey: const Key('assistant-send-surface'),
-                running: canStop && !hasDraftContent,
-                onPressed: action,
-              ),
-            ],
+          send: ChatSendButton(
+            buttonKey: const Key('assistant-send'),
+            surfaceKey: const Key('assistant-send-surface'),
+            running: canStop && !hasDraftContent,
+            onPressed: action,
           ),
         );
       },
@@ -389,7 +405,7 @@ extension _AssistantComposer on _AssistantPageState {
         subtitle: '把这条消息设为持续目标，自动跨轮推进',
         enabled: !controller.isBusy,
       ),
-      if (kIsWeb || defaultTargetPlatform == TargetPlatform.android)
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
         _composerMenuItem(
           'camera',
           Icons.photo_camera_outlined,
@@ -413,7 +429,9 @@ extension _AssistantComposer on _AssistantPageState {
         'file',
         Icons.attach_file,
         '添加文件',
-        subtitle: '任意格式，大文件自动存入资料库',
+        subtitle: widget.controller.library != null
+            ? '任意格式，大文件自动存入资料库'
+            : '支持文本、代码与图片附件',
         enabled: _attachments.length < AssistantAttachment.maxCount,
       ),
       if (isDesktopKeyboardPlatform)
@@ -606,6 +624,7 @@ extension _AssistantComposer on _AssistantPageState {
             supportsImages: false,
             remainingSlots: AssistantAttachment.maxCount - _attachments.length,
             existingTotalBytes: _existingAttachmentsBytes,
+            existingTextCharacters: _existingAttachmentsTextChars,
             onOversizedImage: _compressImage,
           );
           _applyPlanningIngestionResult(
@@ -702,6 +721,12 @@ extension _AssistantComposer on _AssistantPageState {
   int get _existingAttachmentsBytes =>
       _attachments.fold<int>(0, (sum, file) => sum + file.bytes.length);
 
+  int get _existingAttachmentsTextChars =>
+      _attachments.fold<int>(0, (sum, file) {
+        final block = file.block;
+        return sum + (block is TextBlock ? block.text.length : 0);
+      });
+
   void _applyPlanningIngestionResult(
     PlanningFileIngestionResult result, {
     required String targetKey,
@@ -767,6 +792,7 @@ extension _AssistantComposer on _AssistantPageState {
         supportsImages: controller.supportsImages,
         remainingSlots: remaining,
         existingTotalBytes: _existingAttachmentsBytes,
+        existingTextCharacters: _existingAttachmentsTextChars,
         onOversizedImage: _compressImage,
         releaseSource: ports.fileSources.release,
       );
@@ -801,6 +827,7 @@ extension _AssistantComposer on _AssistantPageState {
         supportsImages: controller.supportsImages,
         remainingSlots: remaining,
         existingTotalBytes: _existingAttachmentsBytes,
+        existingTextCharacters: _existingAttachmentsTextChars,
         extractTextOnly: pasteTextIntoInput,
         openPath: fileSources.openPath,
         onOversizedImage: _compressImage,
@@ -871,8 +898,10 @@ extension _AssistantComposer on _AssistantPageState {
     final controller = widget.controller;
     if (!_canSubmitDraft(controller, _input.value)) return;
     if (controller.isRunning) {
+      final mode = _nextMessageMode;
       controller.saveDraft(_draftSession, _input.text);
-      await controller.sendDraft();
+      _nextMessageMode = null;
+      await controller.sendDraft(messageMode: mode);
       if (mounted) _inputFocus.requestFocus();
       return;
     }
@@ -1003,11 +1032,11 @@ extension _AssistantComposer on _AssistantPageState {
       );
 
   Future<void> _pickAttachment(bool image, {bool capture = false}) async {
-    if (image && !widget.controller.supportsImages) {
+    final controller = widget.controller;
+    if (image && !controller.supportsImages && controller.library == null) {
       _showNotice('当前模型未开启图片能力，请先在助手设置中切换支持图片的模型。');
       return;
     }
-    final controller = widget.controller;
     final draftKey = controller.draftKey;
     final attachmentsPort = PlatformPortsScope.of(context).attachments;
     _refresh(() => _picking = true);
@@ -1021,6 +1050,26 @@ extension _AssistantComposer on _AssistantPageState {
               onOversizedImage: _compressImage,
             );
       if (files.isEmpty) {
+        return;
+      }
+      if (image && !controller.supportsImages && controller.library != null) {
+        final result = await AssistantFileIngestion.ingestSourcesForPlanning(
+          sources: [
+            for (final file in files)
+              (
+                name: file.name,
+                length: file.bytes.length,
+                openRead: () => Stream.value(file.bytes),
+              ),
+          ],
+          library: controller.library,
+          supportsImages: false,
+          remainingSlots: AssistantAttachment.maxCount - _attachments.length,
+          existingTotalBytes: _existingAttachmentsBytes,
+          existingTextCharacters: _existingAttachmentsTextChars,
+          onOversizedImage: _compressImage,
+        );
+        _applyPlanningIngestionResult(result, targetKey: draftKey);
         return;
       }
       controller.addAttachments(files, target: draftKey);
@@ -1038,13 +1087,34 @@ extension _AssistantComposer on _AssistantPageState {
     }
   }
 
-  void _showNotice(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _showNotice(String text) => showAppNotice(context, text);
   Future<void> _previewAttachment(AssistantAttachment file) {
     final libraryRef = parseLibraryReference(file);
-    return showDialog<void>(
+    final library = widget.controller.library;
+    if (libraryRef != null && library != null) {
+      final fileId = libraryRef['fileId'] as String?;
+      final name = libraryRef['name'] as String? ?? file.name;
+      final kind = libraryRef['kind'] as String?;
+      final position = libraryRef['position'] as int?;
+      if (fileId != null && fileId.isNotEmpty) {
+        final isPaged = kind == 'pdf' || kind == 'image';
+        return Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => PlanningLibraryReaderPage(
+              library: library,
+              id: fileId,
+              title: name,
+              initialPage: isPaged && position != null ? position + 1 : null,
+              initialLine: !isPaged && position != null && position > 0
+                  ? position + 1
+                  : null,
+            ),
+          ),
+        );
+      }
+    }
+    return showAppDialog<void>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       builder: (context) => Dialog(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720, maxHeight: 640),

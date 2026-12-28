@@ -198,6 +198,7 @@ abstract final class AppStorageKeys {
   static const onboardingPermissionPendingFile =
       'onboarding_permissions_v1.txt';
 
+  static const webSyncBaselinePrefix = 'mission_book.sync_baseline.';
   static const webThemeKey = 'mission_book.page_theme';
   static const webMotionKey = 'mission_book.page_motion';
   static const webUiScaleKey = 'mission_book.page_ui_scale';

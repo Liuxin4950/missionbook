@@ -81,10 +81,11 @@ class NativeAppDevice implements AppDevice {
         exactAlarms ? 'exactAlarmSettings' : 'notificationSettings',
       );
     } else if (Platform.isWindows) {
-      final result = await Process.run('explorer.exe', [
-        'ms-settings:notifications',
-      ]);
-      if (result.exitCode != 0) throw StateError('无法打开系统通知设置');
+      await Process.start(
+        'explorer.exe',
+        const ['ms-settings:notifications'],
+        mode: ProcessStartMode.detached,
+      );
     } else {
       throw UnsupportedError('请在系统设置中管理通知权限');
     }

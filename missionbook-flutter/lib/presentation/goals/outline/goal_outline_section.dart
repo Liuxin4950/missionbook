@@ -444,11 +444,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
                         width: width,
                         child: AppAnimatedSize(
                           alignment: Alignment.topLeft,
-                          duration: AppMotion.resolve(
-                            context,
-                            AppMotion.standard,
-                          ),
-                          curve: AppMotion.curve,
+                          duration: AppMotion.standard,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -679,7 +675,7 @@ class GoalOutlineSectionState extends State<GoalOutlineSection>
             icon: AnimatedRotation(
               turns: collapsed ? 0 : .25,
               duration: AppMotion.resolve(context, AppMotion.quick),
-              curve: AppMotion.curve,
+              curve: AppMotion.spatialCurveOf(context),
               child: Icon(
                 Icons.chevron_right,
                 size: AppMetrics.iconMd,

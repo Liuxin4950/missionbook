@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
@@ -10,6 +11,9 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
+import '../../widgets/app_expansion.dart';
+import '../../widgets/app_inputs.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 
 import '../shared/assistant_markdown.dart';
@@ -86,12 +90,18 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     }
   }
 
-  bool _isWide(BuildContext context) =>
-      MediaQuery.sizeOf(context).width >= AppLayout.workbenchSplitMinWidth;
+  bool _isWide(BuildContext context, [double? panelWidth]) {
+    final size = MediaQuery.sizeOf(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    return size.height >= AppLayout.compactHeight &&
+        (panelWidth ?? size.width) >=
+            AppLayout.workbenchSplitMinWidth * textScale;
+  }
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
     length: 2,
+    animationDuration: AppMotion.resolve(context, AppMotion.standard),
     child: Scaffold(
       appBar: const AppTopBar(
         title: '开发工作台',
@@ -119,11 +129,8 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     if (!_controller.connected) return _connectionGuidance(context);
     return Column(
       children: [
-        TabBar(
-          labelColor: context.appColors.primary,
-          unselectedLabelColor: context.appColors.textSecondary,
-          indicatorColor: context.appColors.primary,
-          tabs: const [
+        const TabBar(
+          tabs: [
             Tab(text: '插件'),
             Tab(text: '技能'),
           ],
@@ -374,9 +381,10 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
     String query,
   ) => AppSectionCard(
     padding: EdgeInsets.zero,
-    child: ExpansionTile(
+    child: AppExpansionTile(
       key: const Key('workbench-loader-group'),
       initiallyExpanded: true,
+      insetHeader: false,
       title: Text('Loader 条目（${entries.length}）'),
       children: [
         if (entries.isEmpty)
@@ -507,47 +515,51 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
         ],
       ),
     );
-    if (!_isWide(context)) {
-      return Column(
-        children: [
-          toolbar,
-          Expanded(child: list),
-        ],
-      );
-    }
-    final selected = _selectedSkill;
-    return Column(
-      children: [
-        toolbar,
-        Expanded(
-          child: Row(
-            key: const Key('workbench-skills-split'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!_isWide(context, constraints.maxWidth)) {
+          return Column(
             children: [
-              Expanded(flex: 5, child: list),
-              const VerticalDivider(width: 1),
-              Expanded(
-                flex: 4,
-                child: selected == null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(AppMetrics.spaceLg),
-                          child: Text(
-                            '选择左侧技能查看 SKILL.md。',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: context.appColors.textSecondary,
-                                ),
-                          ),
-                        ),
-                      )
-                    : _detailPanel(selected),
-              ),
+              toolbar,
+              Expanded(child: list),
             ],
-          ),
-        ),
-      ],
+          );
+        }
+        final selected = _selectedSkill;
+        return Column(
+          children: [
+            toolbar,
+            Expanded(
+              child: Row(
+                key: const Key('workbench-skills-split'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 5, child: list),
+                  const VerticalDivider(width: 1),
+                  Expanded(
+                    flex: 4,
+                    child: selected == null
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(AppMetrics.spaceLg),
+                              child: Text(
+                                '选择左侧技能查看 SKILL.md。',
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(
+                                      color: context.appColors.textSecondary,
+                                    ),
+                              ),
+                            ),
+                          )
+                        : _detailPanel(selected),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -694,7 +706,7 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
       setState(() => _selectedSkill = record);
       return;
     }
-    await showModalBottomSheet<void>(
+    await showAppBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -877,31 +889,15 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
   }) => Row(
     children: [
       Expanded(
-        child: TextField(
-          key: key,
+        child: AppSearchField(
+          fieldKey: key,
           controller: controller,
+          hintText: hint,
           onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: hint,
-            prefixIcon: const Icon(
-              Icons.search_rounded,
-              size: AppMetrics.iconSm,
-            ),
-            suffixIcon: controller.text.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: '清空搜索',
-                    onPressed: () {
-                      controller.clear();
-                      setState(() {});
-                    },
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: AppMetrics.iconSm,
-                    ),
-                  ),
-          ),
+          onClear: () {
+            controller.clear();
+            setState(() {});
+          },
         ),
       ),
       const SizedBox(width: AppMetrics.spaceSm),
@@ -954,9 +950,7 @@ class _DevelopmentWorkbenchPageState extends State<DevelopmentWorkbenchPage> {
           ),
   );
 
-  void _showSnack(String message) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
+  void _showSnack(String message) => showAppNotice(context, message);
 }
 
 Widget _badge(BuildContext context, String label) => Container(
@@ -988,10 +982,10 @@ Future<void> _copyText(
     feedback = '复制失败，请重试';
   }
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(feedback)));
+  showAppNotice(context, feedback);
 }
 
-Future<String?> _promptSkillName(BuildContext context) => showDialog<String>(
+Future<String?> _promptSkillName(BuildContext context) => showAppDialog<String>(
   context: context,
   builder: (_) => const _SkillNameDialog(),
 );

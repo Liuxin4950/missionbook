@@ -189,7 +189,7 @@ class _AssistantSettingsFormState extends State<AssistantSettingsForm> {
               children: [widget.child],
             ),
           ),
-          // 把键盘避让计入底栏，SnackBar 也会停在保存按钮上方。
+          // 把键盘避让计入底栏，保持保存按钮可见。
           bottomNavigationBar: Padding(
             padding: EdgeInsets.only(bottom: keyboard),
             child: SafeArea(

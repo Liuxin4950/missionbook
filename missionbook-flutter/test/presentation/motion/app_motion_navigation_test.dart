@@ -295,4 +295,51 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('四档曲线预设缩放时长，弹性曲线下透明度不越界', (tester) async {
+    final settings = MotionSettings(
+      read: () async => null,
+      write: (_) async {},
+    );
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) =>
+            MotionSettingsHost(settings: settings, child: child!),
+        home: const Scaffold(body: SizedBox.shrink()),
+      ),
+    );
+    final ctx = tester.element(find.byType(Scaffold));
+    final durations = <MotionCurveStyle, Duration>{};
+    for (final curve in MotionCurveStyle.values) {
+      await settings.selectCurveStyle(curve);
+      await tester.pump();
+      durations[curve] = AppMotion.resolve(ctx, AppMotion.standard);
+      expect(AppMotion.specOf(ctx), curve.spec);
+    }
+    expect(
+      durations[MotionCurveStyle.snappy]!,
+      lessThan(durations[MotionCurveStyle.standard]!),
+    );
+    expect(
+      durations[MotionCurveStyle.standard]!,
+      lessThan(durations[MotionCurveStyle.gentle]!),
+    );
+    await settings.selectCurveStyle(MotionCurveStyle.expressive);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) =>
+            MotionSettingsHost(settings: settings, child: child!),
+        home: Scaffold(
+          body: AppPageMotion(
+            style: PageMotionStyle.bloom,
+            animation: const AlwaysStoppedAnimation(0.75),
+            child: const Text('弹性绽放'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
 }

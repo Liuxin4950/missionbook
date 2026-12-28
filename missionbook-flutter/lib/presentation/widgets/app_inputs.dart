@@ -4,73 +4,231 @@ import 'package:flutter/services.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import 'app_common_widgets.dart';
+import 'app_help_label.dart';
 
-/// 目标与节点表单沿用任务表单的外置标签、输入字号和柔和底色。
-class AppTextField extends StatelessWidget {
-  const AppTextField({
+/// 表单字段共用的外置标签容器：统一字号、必填星号、问号说明与无障碍标签。
+class AppLabeledField extends StatelessWidget {
+  const AppLabeledField({
     super.key,
     required this.label,
-    required this.hint,
-    required this.controller,
-    this.readOnly = false,
-    this.minLines = 1,
-    this.maxLines = 3,
-    this.autofocus = false,
-    this.textInputAction,
-    this.validator,
-    this.inputFormatters,
-    this.onChanged,
+    required this.child,
+    this.isRequired = false,
+    this.help,
+    this.fieldSemantics = true,
   });
+
   final String label;
-  final String hint;
-  final TextEditingController controller;
-  final bool readOnly;
-  final int minLines;
-  final int maxLines;
-  final bool autofocus;
-  final TextInputAction? textInputAction;
-  final FormFieldValidator<String>? validator;
-  final List<TextInputFormatter>? inputFormatters;
-  final ValueChanged<String>? onChanged;
+  final Widget child;
+  final bool isRequired;
+  final String? help;
+  final bool fieldSemantics;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final text = Theme.of(context).textTheme;
+    final caption = isRequired ? '$label *' : label;
+    final trimmedHelp = help?.trim();
+    final header = trimmedHelp != null && trimmedHelp.isNotEmpty
+        ? AppHelpLabel(
+            label: caption,
+            message: trimmedHelp,
+            style: text.titleSmall,
+          )
+        : Text(caption, style: text.titleSmall);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ExcludeSemantics(child: Text(label, style: theme.textTheme.titleSmall)),
+        ExcludeSemantics(child: header),
         const SizedBox(height: AppMetrics.spaceSm),
-        Semantics(
-          label: label,
-          child: TextFormField(
-            controller: controller,
-            readOnly: readOnly,
-            minLines: minLines,
-            maxLines: maxLines,
-            autofocus: autofocus,
-            textInputAction: textInputAction,
-            validator: validator,
-            inputFormatters: inputFormatters,
-            onChanged: onChanged,
-            style: theme.textTheme.bodyLarge,
-            decoration: InputDecoration(hintText: hint),
-          ),
-        ),
+        if (fieldSemantics) Semantics(label: label, child: child) else child,
       ],
     );
   }
 }
 
-/// 全项目统一的紧凑搜索框：侧栏、弹窗与历史页共用同一视觉比例。
+/// 统一表单输入框：完全继承 [AppTheme.inputDecorationTheme]，
+/// 支持外置标签、内联标签、密码显隐、前后缀图标与紧凑密度。
+class AppTextField extends StatefulWidget {
+  const AppTextField({
+    super.key,
+    required this.label,
+    required this.hint,
+    required this.controller,
+    this.fieldKey,
+    this.inlineLabel = false,
+    this.isRequired = false,
+    this.help,
+    this.helperText,
+    this.errorText,
+    this.prefixIcon,
+    this.suffixIcon,
+    this.suffixText,
+    this.focusNode,
+    this.enabled = true,
+    this.readOnly = false,
+    this.obscureText = false,
+    this.obscureToggle = false,
+    this.minLines = 1,
+    this.maxLines = 3,
+    this.maxLength,
+    this.expands = false,
+    this.textAlignVertical,
+    this.autofocus = false,
+    this.dense = false,
+    this.keyboardType,
+    this.textInputAction,
+    this.autofillHints,
+    this.validator,
+    this.inputFormatters,
+    this.style,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final String label;
+  final String hint;
+  final TextEditingController controller;
+  final Key? fieldKey;
+  final bool inlineLabel;
+  final bool isRequired;
+  final String? help;
+  final String? helperText;
+  final String? errorText;
+  final Widget? prefixIcon;
+  final Widget? suffixIcon;
+  final String? suffixText;
+  final FocusNode? focusNode;
+  final bool enabled;
+  final bool readOnly;
+  final bool obscureText;
+  final bool obscureToggle;
+  final int? minLines;
+  final int? maxLines;
+  final int? maxLength;
+  final bool expands;
+  final TextAlignVertical? textAlignVertical;
+  final bool autofocus;
+  final bool dense;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final Iterable<String>? autofillHints;
+  final FormFieldValidator<String>? validator;
+  final List<TextInputFormatter>? inputFormatters;
+  final TextStyle? style;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  State<AppTextField> createState() => _AppTextFieldState();
+}
+
+class _AppTextFieldState extends State<AppTextField> {
+  late bool _obscured = widget.obscureText;
+
+  @override
+  void didUpdateWidget(covariant AppTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.obscureText != widget.obscureText && !widget.obscureToggle) {
+      _obscured = widget.obscureText;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final suffix = widget.obscureToggle
+        ? IconButton(
+            tooltip: _obscured ? '显示密码' : '隐藏密码',
+            onPressed: widget.enabled
+                ? () => setState(() => _obscured = !_obscured)
+                : null,
+            icon: Icon(
+              _obscured
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: AppMetrics.iconMd,
+            ),
+          )
+        : widget.suffixIcon ??
+              (widget.suffixText == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(right: AppMetrics.spaceMd),
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(
+                          widget.suffixText!,
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ),
+                    ));
+    final field = TextFormField(
+      key: widget.fieldKey,
+      controller: widget.controller,
+      focusNode: widget.focusNode,
+      enabled: widget.enabled,
+      readOnly: widget.readOnly,
+      obscureText: widget.obscureToggle ? _obscured : widget.obscureText,
+      minLines: widget.expands ? null : widget.minLines,
+      maxLines: widget.expands
+          ? null
+          : ((widget.obscureToggle ? _obscured : widget.obscureText)
+                ? 1
+                : widget.maxLines),
+      maxLength: widget.maxLength,
+      expands: widget.expands,
+      textAlignVertical: widget.textAlignVertical,
+      autofocus: widget.autofocus,
+      keyboardType: widget.keyboardType,
+      textInputAction: widget.textInputAction,
+      autofillHints: widget.autofillHints,
+      validator: widget.validator,
+      inputFormatters: widget.inputFormatters,
+      onChanged: widget.onChanged,
+      onFieldSubmitted: widget.onSubmitted,
+      style: widget.style ?? theme.textTheme.bodyLarge,
+      decoration: InputDecoration(
+        isDense: widget.dense,
+        labelText: widget.inlineLabel ? widget.label : null,
+        hintText: widget.hint,
+        helperText: widget.helperText,
+        errorText: widget.errorText,
+        prefixIcon: widget.prefixIcon,
+        suffixIcon: suffix,
+        suffixIconConstraints: widget.suffixText != null
+            ? const BoxConstraints(minWidth: 40)
+            : null,
+        contentPadding: widget.dense
+            ? const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceMd,
+                vertical: AppMetrics.spaceSm,
+              )
+            : null,
+      ),
+    );
+    if (widget.inlineLabel || widget.label.isEmpty) return field;
+    return AppLabeledField(
+      label: widget.label,
+      isRequired: widget.isRequired,
+      help: widget.help,
+      child: field,
+    );
+  }
+}
+
+/// 全项目统一的搜索框：支持紧凑（侧栏/弹窗）与常规（设置页）两种高度。
 class AppSearchField extends StatelessWidget {
   const AppSearchField({
     super.key,
     required this.hintText,
     this.fieldKey,
+    this.clearKey,
     this.controller,
     this.focusNode,
     this.autofocus = false,
+    this.enabled = true,
+    this.dense = true,
+    this.showClear = true,
     this.onChanged,
     this.onSubmitted,
     this.onClear,
@@ -79,9 +237,13 @@ class AppSearchField extends StatelessWidget {
 
   final String hintText;
   final Key? fieldKey;
+  final Key? clearKey;
   final TextEditingController? controller;
   final FocusNode? focusNode;
   final bool autofocus;
+  final bool enabled;
+  final bool dense;
+  final bool showClear;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final VoidCallback? onClear;
@@ -89,67 +251,116 @@ class AppSearchField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return TextField(
+    final text = Theme.of(context).textTheme;
+    final colors = context.appColors;
+    final fieldStyle = dense ? text.bodyMedium : text.bodyLarge;
+
+    Widget buildInput(Widget? clearButton) => TextField(
       key: fieldKey,
       controller: controller,
       focusNode: focusNode,
       autofocus: autofocus,
-      style: Theme.of(context).textTheme.bodyMedium,
+      enabled: enabled,
+      style: fieldStyle,
       textInputAction: TextInputAction.search,
       onChanged: onChanged,
       onSubmitted: onSubmitted,
       decoration: InputDecoration(
-        isDense: true,
+        isDense: dense,
         filled: true,
-        fillColor: context.appColors.surfaceMuted,
+        fillColor: dense ? colors.surfaceMuted : null,
         hintText: hintText,
-        hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: context.appColors.textSecondary,
+        hintStyle: fieldStyle?.copyWith(color: colors.textSecondary),
+        contentPadding: dense
+            ? const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceSm,
+                vertical: AppMetrics.spaceXs + 2,
+              )
+            : null,
+        border: dense
+            ? OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderSide: BorderSide.none,
+              )
+            : null,
+        enabledBorder: dense
+            ? OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderSide: BorderSide.none,
+              )
+            : null,
+        focusedBorder: dense
+            ? OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                borderSide: BorderSide(
+                  color: colors.primary,
+                  width: AppMetrics.strokeFocus,
+                ),
+              )
+            : null,
+        prefixIcon: Icon(
+          Icons.search_rounded,
+          size: dense ? AppMetrics.iconSm : AppMetrics.iconMd,
         ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppMetrics.spaceSm,
-          vertical: 6,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
-          borderSide: BorderSide(
-            color: colors.primary,
-            width: AppMetrics.strokeFocus,
+        prefixIconConstraints: dense
+            ? const BoxConstraints(
+                minWidth: AppMetrics.searchFieldHeight,
+                minHeight: AppMetrics.searchFieldHeight,
+              )
+            : null,
+        suffixIcon: trailingAction ?? clearButton,
+        suffixIconConstraints: dense
+            ? const BoxConstraints(
+                minWidth: AppMetrics.searchFieldHeight,
+                minHeight: AppMetrics.searchFieldHeight,
+              )
+            : null,
+      ),
+    );
+
+    if (trailingAction != null || !showClear) return buildInput(null);
+    if (onClear != null && controller == null) {
+      return buildInput(
+        IconButton(
+          key: clearKey,
+          tooltip: '清空搜索',
+          onPressed: enabled ? onClear : null,
+          padding: EdgeInsets.zero,
+          icon: Icon(
+            Icons.close_rounded,
+            size: dense ? AppMetrics.iconSm : AppMetrics.iconMd,
           ),
         ),
-        prefixIcon: const Icon(Icons.search_rounded, size: AppMetrics.iconSm),
-        prefixIconConstraints: const BoxConstraints(
-          minWidth: AppMetrics.searchFieldHeight,
-          minHeight: AppMetrics.searchFieldHeight,
-        ),
-        suffixIcon:
-            trailingAction ??
-            (onClear == null
-                ? null
-                : IconButton(
-                    tooltip: '清空搜索',
-                    onPressed: onClear,
-                    padding: EdgeInsets.zero,
-                    icon: Icon(
-                      Icons.close_rounded,
-                      size: AppMetrics.iconSm,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  )),
-        suffixIconConstraints: const BoxConstraints(
-          minWidth: AppMetrics.searchFieldHeight,
-          minHeight: AppMetrics.searchFieldHeight,
-        ),
-      ),
+      );
+    }
+    final activeController = controller;
+    if (activeController == null) return buildInput(null);
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: activeController,
+      builder: (context, value, _) {
+        final clearButton = value.text.isEmpty
+            ? null
+            : IconButton(
+                key: clearKey,
+                tooltip: '清空搜索',
+                onPressed: enabled
+                    ? () {
+                        if (onClear != null) {
+                          onClear!();
+                        } else {
+                          activeController.clear();
+                          onChanged?.call('');
+                        }
+                      }
+                    : null,
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: dense ? AppMetrics.iconSm : AppMetrics.iconMd,
+                ),
+              );
+        return buildInput(clearButton);
+      },
     );
   }
 }
@@ -161,22 +372,43 @@ class AppDropdownFormField<T> extends StatelessWidget {
     required this.items,
     required this.onChanged,
     this.initialValue,
+    this.label,
+    this.isRequired = false,
+    this.help,
+    this.hint,
+    this.prefixIcon,
     this.decoration,
     this.style,
+    this.enabled = true,
     this.isExpanded = true,
+    this.validator,
   });
 
   final List<DropdownMenuItem<T>> items;
   final ValueChanged<T?>? onChanged;
   final T? initialValue;
+  final String? label;
+  final bool isRequired;
+  final String? help;
+  final String? hint;
+  final Widget? prefixIcon;
   final InputDecoration? decoration;
   final TextStyle? style;
+  final bool enabled;
   final bool isExpanded;
+  final FormFieldValidator<T>? validator;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Theme(
+    final effectiveDecoration =
+        decoration ??
+        InputDecoration(
+          hintText: hint,
+          prefixIcon: prefixIcon,
+          enabled: enabled,
+        );
+    final field = Theme(
       // 选项自己呈现内缩圆角反馈，避免默认整行方形焦点底与其重叠。
       data: theme.copyWith(
         focusColor: Colors.transparent,
@@ -185,8 +417,9 @@ class AppDropdownFormField<T> extends StatelessWidget {
       ),
       child: DropdownButtonFormField<T>(
         initialValue: initialValue,
-        onChanged: onChanged,
-        decoration: decoration,
+        onChanged: enabled ? onChanged : null,
+        decoration: effectiveDecoration,
+        validator: validator,
         style: style ?? theme.textTheme.bodyLarge,
         isExpanded: isExpanded,
         dropdownColor: context.appColors.card,
@@ -210,6 +443,175 @@ class AppDropdownFormField<T> extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+    final fieldLabel = label;
+    if (fieldLabel == null || fieldLabel.isEmpty) return field;
+    return AppLabeledField(
+      label: fieldLabel,
+      isRequired: isRequired,
+      help: help,
+      child: field,
+    );
+  }
+}
+
+/// 统一点击弹出选择器字段（用于日期、时间、归属、范围等选择框），
+/// 与 [AppTextField] / [AppDropdownFormField] 共享完全一致的圆角、底色、描边与触控高度。
+class AppSelectorField extends StatelessWidget {
+  const AppSelectorField({
+    super.key,
+    required this.value,
+    this.placeholder,
+    this.label,
+    this.isRequired = false,
+    this.help,
+    this.prefixIcon,
+    this.trailingIcon = Icons.keyboard_arrow_down_rounded,
+    this.enabled = true,
+    this.onTap,
+  });
+
+  final String value;
+  final String? placeholder;
+  final String? label;
+  final bool isRequired;
+  final String? help;
+  final IconData? prefixIcon;
+  final IconData? trailingIcon;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final text = Theme.of(context).textTheme;
+    final showPlaceholder = value.trim().isEmpty && placeholder != null;
+    final surface = enabled
+        ? Color.alphaBlend(
+            colors.surfaceMuted.withValues(alpha: .55),
+            colors.card,
+          )
+        : colors.disabled.withValues(alpha: .45);
+    final borderColor = enabled
+        ? colors.hairline
+        : colors.hairline.withValues(alpha: .6);
+    final fg = !enabled
+        ? colors.onDisabled
+        : showPlaceholder
+        ? colors.textSecondary
+        : colors.textPrimary;
+    final field = AppInteractiveSurface(
+      onTap: enabled ? onTap : null,
+      enabled: enabled,
+      baseColor: surface,
+      borderRadius: AppMetrics.radiusMd,
+      minHeight: AppMetrics.touchTargetMin,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        side: BorderSide(color: borderColor),
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceLg,
+        vertical: AppMetrics.spaceMd,
+      ),
+      child: Row(
+        children: [
+          if (prefixIcon != null) ...[
+            Icon(
+              prefixIcon,
+              size: AppMetrics.iconMd,
+              color: enabled ? colors.textSecondary : colors.onDisabled,
+            ),
+            const SizedBox(width: AppMetrics.spaceSm),
+          ],
+          Expanded(
+            child: Text(
+              showPlaceholder ? placeholder! : value,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodyLarge?.copyWith(color: fg),
+            ),
+          ),
+          if (trailingIcon != null) ...[
+            const SizedBox(width: AppMetrics.spaceSm),
+            Icon(
+              trailingIcon,
+              size: AppMetrics.iconMd,
+              color: enabled ? colors.textSecondary : colors.onDisabled,
+            ),
+          ],
+        ],
+      ),
+    );
+    final fieldLabel = label;
+    if (fieldLabel == null || fieldLabel.isEmpty) return field;
+    return AppLabeledField(
+      label: fieldLabel,
+      isRequired: isRequired,
+      help: help,
+      child: field,
+    );
+  }
+}
+
+/// 统一弹层/设置选项行：共用圆角底色、图标、说明与勾选弹性过渡。
+class AppSelectionTile extends StatelessWidget {
+  const AppSelectionTile({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+    this.description,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+  final String? description;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final duration = AppMotion.resolve(context, AppMotion.quick);
+    final spatialCurve = AppMotion.spatialCurveOf(context);
+    final curve = AppMotion.curveOf(context);
+    return Material(
+      animationDuration: duration,
+      color: selected ? colors.primaryContainer : colors.surface,
+      borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      child: ListTile(
+        minTileHeight: AppMetrics.actionMinHeight,
+        minLeadingWidth: AppMetrics.iconMd,
+        horizontalTitleGap: AppMetrics.spaceSm,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+        ),
+        leading: Icon(icon, size: AppMetrics.iconMd),
+        title: Text(label),
+        subtitle: description == null
+            ? null
+            : Text(description!, style: Theme.of(context).textTheme.bodySmall),
+        selected: selected,
+        enabled: enabled,
+        trailing: AnimatedScale(
+          scale: selected ? 1 : .6,
+          duration: duration,
+          curve: spatialCurve,
+          child: AnimatedOpacity(
+            opacity: selected ? 1 : 0,
+            duration: duration,
+            curve: curve,
+            child: const ExcludeSemantics(
+              child: Icon(Icons.check, size: AppMetrics.iconSm),
+            ),
+          ),
+        ),
+        onTap: enabled ? onTap : null,
       ),
     );
   }
@@ -264,7 +666,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                     0,
                   ),
                   duration: AppMotion.resolve(context, AppMotion.standard),
-                  curve: AppMotion.curve,
+                  curve: AppMotion.spatialCurveOf(context),
                   child: FractionallySizedBox(
                     widthFactor: 1 / options.length,
                     child: DecoratedBox(
@@ -409,7 +811,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                     0,
                   ),
                   duration: AppMotion.resolve(context, AppMotion.quick),
-                  curve: AppMotion.curve,
+                  curve: AppMotion.spatialCurveOf(context),
                   child: FractionallySizedBox(
                     widthFactor: 1 / keys.length,
                     child: Padding(

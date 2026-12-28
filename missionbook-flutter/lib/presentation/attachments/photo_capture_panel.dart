@@ -6,8 +6,10 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/colors.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../application/errors/user_error_message.dart';
+import '../widgets/app_sheets.dart';
 
 /// 支持相机的平台在草稿区直接取景，失败时保留草稿并允许选择文件。
 class PhotoCapturePanel extends StatefulWidget {
@@ -316,7 +318,7 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
   Future<void> _openZoomFineTune() async {
     if (_busy || _maxZoom <= _minZoom || !mounted) return;
     var value = _zoom;
-    await showModalBottomSheet<void>(
+    await showAppBottomSheet<void>(
       context: context,
       useSafeArea: true,
       showDragHandle: true,
@@ -412,14 +414,20 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
       child: IconButton(
         tooltip: tooltip,
         onPressed: onPressed,
-        style: IconButton.styleFrom(
+        style: AppTheme.surfaceIconButtonStyle(
+          context,
+          overlayTint: context.appColors.onMedia,
           fixedSize: const Size(
             AppMetrics.touchTargetMin,
             AppMetrics.touchTargetMin,
           ),
           foregroundColor: context.appColors.onMedia,
-          disabledForegroundColor: context.appColors.onMedia.withValues(alpha: .42),
-          backgroundColor: Colors.black.withValues(alpha: .28),
+          disabledForegroundColor: context.appColors.onMedia.withValues(
+            alpha: .42,
+          ),
+          backgroundColor: context.appColors.mediaBackground.withValues(
+            alpha: .28,
+          ),
           shape: const CircleBorder(),
         ),
         icon: Icon(icon, size: AppMetrics.iconMd),
@@ -452,7 +460,11 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                           ? _confirm
                           : _shoot
                     : null,
-                style: IconButton.styleFrom(
+                style: AppTheme.surfaceIconButtonStyle(
+                  context,
+                  overlayTint: hasCapture
+                      ? context.appColors.onPrimary
+                      : context.appColors.onMedia,
                   fixedSize: const Size(68, 68),
                   backgroundColor: hasCapture
                       ? context.appColors.primary
@@ -525,7 +537,9 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                 padding: const EdgeInsets.all(AppMetrics.spaceXxl),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: .52),
+                    color: context.appColors.mediaBackground.withValues(
+                      alpha: .52,
+                    ),
                     borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
                   ),
                   child: Padding(
@@ -550,16 +564,18 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                     onPressed: _busy
                         ? null
                         : (widget.onBack ?? widget.onCancel),
-                    style: IconButton.styleFrom(
+                    style: AppTheme.surfaceIconButtonStyle(
+                      context,
+                      overlayTint: context.appColors.onMedia,
                       fixedSize: const Size(
                         AppMetrics.touchTargetMin,
                         AppMetrics.touchTargetMin,
                       ),
-                      backgroundColor: Colors.black.withValues(alpha: .38),
+                      backgroundColor: context.appColors.mediaBackground
+                          .withValues(alpha: .38),
                       foregroundColor: context.appColors.onMedia,
-                      disabledForegroundColor: context.appColors.onMedia.withValues(
-                        alpha: .4,
-                      ),
+                      disabledForegroundColor: context.appColors.onMedia
+                          .withValues(alpha: .4),
                       shape: const CircleBorder(),
                     ),
                     icon: const Icon(Icons.arrow_back),
@@ -574,7 +590,9 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                           end: Alignment.bottomCenter,
                           colors: [
                             Colors.transparent,
-                            Colors.black.withValues(alpha: .82),
+                            context.appColors.mediaBackground.withValues(
+                              alpha: .82,
+                            ),
                           ],
                           stops: const [.5, 1],
                         ),
@@ -632,7 +650,8 @@ class _PhotoCapturePanelState extends State<PhotoCapturePanel>
                         onPressed: _start,
                         style: TextButton.styleFrom(
                           foregroundColor: context.appColors.onMedia,
-                          backgroundColor: Colors.black.withValues(alpha: .38),
+                          backgroundColor: context.appColors.mediaBackground
+                              .withValues(alpha: .38),
                         ),
                         child: const Text('重试相机'),
                       ),
@@ -799,7 +818,7 @@ class _XiaomiZoomDial extends StatelessWidget {
         ? context.appColors.onMedia
         : Theme.of(context).colorScheme.onSurfaceVariant;
     final line = onMedia
-        ? Colors.white.withValues(alpha: .58)
+        ? context.appColors.onMedia.withValues(alpha: .58)
         : context.appColors.outline.withValues(alpha: .7);
     return Semantics(
       button: true,

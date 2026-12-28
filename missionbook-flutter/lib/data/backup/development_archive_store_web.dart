@@ -10,6 +10,9 @@ DevelopmentArchiveStore createDevelopmentArchiveStore() =>
 /// 但本机无法落盘，恢复时明确拒绝而不是静默丢弃。
 class WebDevelopmentArchiveStore implements DevelopmentArchiveStore {
   @override
+  bool get supportsWrite => false;
+
+  @override
   Future<int> writeArchives(
     DevelopmentArchive archive,
     Map<String, Uint8List> files,

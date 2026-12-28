@@ -11,7 +11,7 @@ import 'package:mission_book/data/repositories/drift_mission_repository.dart';
 import 'package:mission_book/presentation/assistant/settings/planning_skills_page.dart';
 import 'package:mission_book/presentation/assistant/chat/development_review.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:mission_book/presentation/assistant/shared/assistant_markdown.dart';
 
 class _Endpoint implements BridgeEndpoint {
   @override
@@ -29,11 +29,11 @@ void main() {
         home: PlanningSkillsPage(catalog: catalog),
       ),
     );
-    expect(find.byType(MarkdownBody), findsNothing);
+    expect(find.byType(AssistantMarkdown), findsNothing);
     await tester.tap(find.text('planning'));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<MarkdownBody>(find.byType(MarkdownBody)).data,
+      tester.widget<AssistantMarkdown>(find.byType(AssistantMarkdown)).text,
       contains('mission(method="post", scope="plan")'),
     );
     expect(tester.takeException(), isNull);
@@ -48,7 +48,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
-        home: PlanningSkillsPage(catalog: planningSkills(hasContextTools: true)),
+        home: PlanningSkillsPage(
+          catalog: planningSkills(hasContextTools: true),
+        ),
       ),
     );
     await tester.pump();
@@ -59,18 +61,25 @@ void main() {
     final split = find.byKey(const Key('planning-skills-split'));
     expect(split, findsOneWidget);
     expect(tester.getSize(split).width, 1160.0);
-    expect(find.byKey(const ValueKey('planning-skill-item-planning')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('planning-skill-item-planning')),
+      findsOneWidget,
+    );
     // 默认选中首项并在右侧展示文档，点击左侧目录切换预览。
-    final first = tester.widget<MarkdownBody>(find.byType(MarkdownBody)).data;
+    final first = tester
+        .widget<AssistantMarkdown>(find.byType(AssistantMarkdown))
+        .text;
     expect(first, contains('mission(method="post", scope="plan")'));
-    await tester.tap(find.byKey(const ValueKey('planning-skill-item-workspace')));
+    await tester.tap(
+      find.byKey(const ValueKey('planning-skill-item-workspace')),
+    );
     await tester.pump();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
     await tester.pumpAndSettle();
     expect(
-      tester.widget<MarkdownBody>(find.byType(MarkdownBody)).data,
+      tester.widget<AssistantMarkdown>(find.byType(AssistantMarkdown)).text,
       isNot(first),
     );
     expect(tester.takeException(), isNull);
@@ -97,10 +106,7 @@ void main() {
       MaterialApp(
         theme: AppTheme.light,
         home: Scaffold(
-          body: DevelopmentReview(
-            bridge: bridge,
-            child: const Text('开发模式'),
-          ),
+          body: DevelopmentReview(bridge: bridge, child: const Text('开发模式')),
         ),
       ),
     );

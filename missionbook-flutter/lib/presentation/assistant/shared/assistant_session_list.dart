@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
@@ -8,6 +9,7 @@ import '../../../core/theme/colors.dart';
 import '../../widgets/app_menu.dart';
 import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_inputs.dart';
+import '../../widgets/app_sheets.dart';
 
 class AssistantSessionToolbar extends StatelessWidget {
   const AssistantSessionToolbar({
@@ -40,7 +42,6 @@ class AssistantSessionToolbar extends StatelessWidget {
         tooltip: '开启新会话',
         onPressed: onNew,
         style: IconButton.styleFrom(
-          fixedSize: const Size.square(AppMetrics.searchFieldHeight),
           iconSize: AppMetrics.iconSm,
           padding: EdgeInsets.zero,
           foregroundColor: context.appColors.textSecondary,
@@ -292,9 +293,7 @@ class _AssistantSessionListState extends State<AssistantSessionList> {
                 padding: EdgeInsets.zero,
                 iconSize: AppMetrics.iconSm,
                 style: IconButton.styleFrom(
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  minimumSize: const Size.square(26),
-                  fixedSize: const Size.square(26),
+                  minimumSize: const Size.square(AppMetrics.touchTargetMin),
                   padding: EdgeInsets.zero,
                 ),
                 enabled: entry.enabled,
@@ -367,11 +366,7 @@ Future<void> moveAssistantConversation(
     );
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(userErrorMessage(error, fallback: '移动会话失败，请重试')),
-        ),
-      );
+      showAppNotice(context, userErrorMessage(error, fallback: '移动会话失败，请重试'));
     }
   }
 }
@@ -383,7 +378,7 @@ Future<String?> pickConversationFolder(
 }) {
   final names = folders.toSet().toList()..sort();
   String name = '';
-  return showDialog<String>(
+  return showAppDialog<String>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
@@ -433,9 +428,8 @@ Future<String?> showAssistantRenameDialog(
   BuildContext context, {
   required String initialTitle,
 }) async {
-  final title = await showDialog<String>(
+  final title = await showAppDialog<String>(
     context: context,
-    animationStyle: AppMotion.overlayStyle(context),
     builder: (_) => _AssistantRenameDialog(initialTitle: initialTitle),
   );
   final value = title?.trim();

@@ -279,8 +279,8 @@ class _NativePlanningBackup implements PlanningLibraryBackup {
       // 拷贝到暂存目录后立即释放 Android 选择器缓存，避免 3 倍磁盘峰值。
       await releasePlatformFile(picked);
       final stagingPath = staging.path;
-      final zipLen = await File(path).length();
-      await _ensureDiskSpace(staging.path, zipLen, '解压校验');
+      final expandedBytes = _zipUncompressedBytes(path);
+      await _ensureDiskSpace(staging.path, expandedBytes, '解压校验');
       final bytes = await _runCancellableIsolate<int, ({String path, String stage})>(
         _extractLibraryBackupTask,
         (path: path, stage: stagingPath),
@@ -321,7 +321,8 @@ class _NativePlanningBackup implements PlanningLibraryBackup {
       await _ensureDiskSpace(staging.path, len, '暂存备份包');
       await source.copy(path);
       final stagingPath = staging.path;
-      await _ensureDiskSpace(staging.path, len, '解压校验');
+      final expandedBytes = _zipUncompressedBytes(path);
+      await _ensureDiskSpace(staging.path, expandedBytes, '解压校验');
       final bytes = await _runCancellableIsolate<int, ({String path, String stage})>(
         _extractLibraryBackupTask,
         (path: path, stage: stagingPath),
@@ -381,6 +382,26 @@ void _writeLibraryZip(
     );
   } finally {
     encoder.closeSync();
+  }
+}
+
+int _zipUncompressedBytes(String zipPath) {
+  final stream = InputFileStream(zipPath);
+  try {
+    final directory = ZipDirectory()..read(stream);
+    var total = 0;
+    for (final header in directory.fileHeaders) {
+      final size = header.uncompressedSize;
+      if (size < 0 ||
+          size > maxExpandedBackupArchiveBytes ||
+          total > maxExpandedBackupArchiveBytes - size) {
+        throw const FormatException('资料库备份包含无效条目或体积超过上限');
+      }
+      total += size;
+    }
+    return total;
+  } finally {
+    stream.closeSync();
   }
 }
 

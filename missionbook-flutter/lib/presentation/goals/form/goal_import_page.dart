@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../application/goals/goal_service.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../widgets/app_chrome.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 import 'goal_package_import_section.dart';
@@ -60,19 +61,14 @@ class _GoalImportPageState extends State<GoalImportPage> {
     },
     child: Scaffold(
       appBar: AppTopBar(title: '导入目标与计划', onBack: _back),
-      body: SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: SingleChildScrollView(
-              padding: AppLayout.pagePadding(context),
-              child: GoalPackageImportSection(
-                key: _section,
-                goals: widget.service,
-                onImported: _close,
-              ),
-            ),
+      body: PageContentFrame(
+        maxWidth: AppLayout.maxPageWidth,
+        child: SingleChildScrollView(
+          padding: AppLayout.pagePadding(context),
+          child: GoalPackageImportSection(
+            key: _section,
+            goals: widget.service,
+            onImported: _close,
           ),
         ),
       ),

@@ -41,6 +41,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<WindowsSystemTray> system_tray_;
   std::unique_ptr<WindowsTtsAudio> tts_audio_;
   std::unique_ptr<WindowsUsageMonitor> usage_monitor_;
+  bool wts_registered_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

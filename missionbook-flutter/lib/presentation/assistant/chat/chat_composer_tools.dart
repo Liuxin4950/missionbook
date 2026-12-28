@@ -12,6 +12,7 @@ import '../../../core/theme/colors.dart';
 import '../shared/assistant_display_widgets.dart';
 import 'chat_composer_controls.dart';
 import '../../widgets/app_menu.dart';
+import '../../widgets/app_sheets.dart';
 
 bool get isDesktopKeyboardPlatform => usesDesktopMenus;
 
@@ -215,12 +216,11 @@ class ChatModelControlState extends State<ChatModelControl> {
       _menu.open();
     } else {
       final control = widget;
-      showModalBottomSheet<void>(
+      showAppBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
         showDragHandle: true,
-        sheetAnimationStyle: AppMotion.overlayStyle(context),
         builder: (sheet) => SafeArea(
           top: false,
           child: Padding(
@@ -1053,7 +1053,7 @@ Future<void> showAssistantShortcutsDialog(BuildContext context) {
     ('Ctrl+/', '打开本快捷键说明'),
     ('拖放文件（Windows）', '拖到对话任意位置（含输入框）统一作为附件添加；按住 Shift 松手可提取文字粘贴'),
   ];
-  return showDialog<void>(
+  return showAppDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('快捷键与拖放操作'),

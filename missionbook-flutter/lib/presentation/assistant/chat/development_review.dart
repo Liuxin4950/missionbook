@@ -1,8 +1,10 @@
+import '../../widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 import '../../../application/assistant/fixed_schedule_import.dart';
 import '../../../application/assistant/missionbook_bridge.dart';
 import '../../../application/assistant/bridge_business.dart';
 import '../operations/assistant_operation_card.dart' show assistantToolLabel;
+import '../../widgets/app_sheets.dart';
 
 /// Shared by the native transcript and the full DSH surface.
 class DevelopmentReview extends StatelessWidget {
@@ -92,7 +94,7 @@ class DevelopmentReview extends StatelessWidget {
             ?operation.target,
             ..._fields(operation.input),
           ];
-    final applied = await showDialog<bool>(
+    final applied = await showAppDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('核对未确认的写入'),
@@ -120,14 +122,12 @@ class DevelopmentReview extends StatelessWidget {
       return;
     }
     bridge.reconcileUnknown(proposal.id, applied: applied);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(applied ? '已标记为已执行' : '已解除阻断，可以重新发起')),
-    );
+    showAppNotice(context, applied ? '已标记为已执行' : '已解除阻断，可以重新发起');
   }
 
   Future<void> _review(BuildContext context, BridgeProposal plan) async {
     final business = plan.business;
-    final choice = await showModalBottomSheet<bool>(
+    final choice = await showAppBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -196,23 +196,19 @@ class DevelopmentReview extends StatelessWidget {
       confirmDeletion: choice && business?.irreversible == true,
     );
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(switch (status) {
-          'queued' => '已加入分析队列',
-          'unchanged' => '相同内容已存在',
-          'saved' when business != null =>
-            '已完成 · ${assistantToolLabel(business.name, business.input)}',
-          'blocked' when business != null => '操作未提交，请核对最新数据和操作回执',
-          'cancelled' when business != null => '已拒绝操作',
-          'saved' => '已保存 ${plan.schedule!.items.length} 项固定任务',
-          'blocked' => '日程已发生冲突，本批未保存',
-          'cancelled' => '已拒绝导入',
-          'expired' => '提案已失效，请重新预览',
-          _ => '结果尚未确认，请核对应用数据，勿重复操作',
-        }),
-      ),
-    );
+    showAppNotice(context, switch (status) {
+      'queued' => '已加入分析队列',
+      'unchanged' => '相同内容已存在',
+      'saved' when business != null =>
+        '已完成 · ${assistantToolLabel(business.name, business.input)}',
+      'blocked' when business != null => '操作未提交，请核对最新数据和操作回执',
+      'cancelled' when business != null => '已拒绝操作',
+      'saved' => '已保存 ${plan.schedule!.items.length} 项固定任务',
+      'blocked' => '日程已发生冲突，本批未保存',
+      'cancelled' => '已拒绝导入',
+      'expired' => '提案已失效，请重新预览',
+      _ => '结果尚未确认，请核对应用数据，勿重复操作',
+    });
   }
 }
 

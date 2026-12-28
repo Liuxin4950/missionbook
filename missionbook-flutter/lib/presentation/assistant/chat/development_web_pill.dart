@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_chrome.dart';
 
 class DevelopmentWebPill extends StatefulWidget {
   const DevelopmentWebPill({
@@ -46,9 +47,8 @@ class _DevelopmentWebPillState extends State<DevelopmentWebPill> {
       shadowColor: palette.shadow,
       shape: StadiumBorder(side: BorderSide(color: palette.hairline)),
       clipBehavior: Clip.antiAlias,
-      child: AnimatedSize(
-        duration: AppMotion.resolve(context, AppMotion.quick),
-        curve: AppMotion.curve,
+      child: AppAnimatedSize(
+        duration: AppMotion.quick,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceXs),
           child: Wrap(

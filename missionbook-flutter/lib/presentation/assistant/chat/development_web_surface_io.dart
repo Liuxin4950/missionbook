@@ -35,14 +35,28 @@ class DevelopmentWebSurface extends StatefulWidget {
     required this.launchUrl,
     this.active = true,
     this.controller,
+    this.sandboxed = false,
+    this.onBlockedNavigation,
+    this.loadingLabel,
+    this.errorTitle,
+    this.errorHint,
+    this.switchActionLabel,
     required this.onOpenExternal,
     required this.onSwitchToNative,
   });
 
-  /// 本机 `dsh web` 启动令牌地址（仅在内存传递，不落盘、不展示）。
+  /// 本机回环启动地址（仅在内存传递，不落盘、不展示）。
   final String launchUrl;
   final bool active;
   final DevelopmentWebSurfaceController? controller;
+  /// 启用隔离沙箱模式（用于规划资料库 HTML 预览）：独立 WebView2 数据目录、
+  /// 禁用设备权限与 Cookie 共享、拦截外域跳转不自动拉起系统浏览器。
+  final bool sandboxed;
+  final ValueChanged<Uri>? onBlockedNavigation;
+  final String? loadingLabel;
+  final String? errorTitle;
+  final String? errorHint;
+  final String? switchActionLabel;
   final VoidCallback onOpenExternal;
   final VoidCallback onSwitchToNative;
 
@@ -52,7 +66,8 @@ class DevelopmentWebSurface extends StatefulWidget {
 
 class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
   static const _androidViewType = 'mission_book/development_web_view';
-  static Future<WindowsWebViewEnvironment?>? _sharedEnvFuture;
+  static Future<WindowsWebViewEnvironment?>? _sharedDshEnvFuture;
+  static Future<WindowsWebViewEnvironment?>? _sharedSandboxEnvFuture;
 
   final _linuxKey = GlobalKey<LinuxDevelopmentWebSurfaceState>();
   final ValueNotifier<int> _progress = ValueNotifier<int>(0);
@@ -208,7 +223,9 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
         });
         return;
       }
-      final env = await _ensureSharedWindowsEnvironment();
+      final env = await _ensureSharedWindowsEnvironment(
+        sandboxed: widget.sandboxed,
+      );
       if (!mounted || generation != _initGeneration) return;
       _environment = env;
       _rebuildPlatformWebView();
@@ -235,9 +252,9 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
           javaScriptEnabled: true,
           transparentBackground: false,
           supportZoom: true,
-          javaScriptCanOpenWindowsAutomatically: true,
+          javaScriptCanOpenWindowsAutomatically: !widget.sandboxed,
           useShouldOverrideUrlLoading: true,
-          isInspectable: kDebugMode,
+          isInspectable: kDebugMode && !widget.sandboxed,
         ),
         onWebViewCreated: (controller) {
           if (!mounted) return;
@@ -259,7 +276,7 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
           if (request.isForMainFrame != true) return;
           setState(() {
             _loadError = error.description.trim().isEmpty
-                ? '页面加载失败，请确认本机 DSH 服务正在运行。'
+                ? (widget.errorHint ?? '页面加载失败，请确认本机 DSH 服务正在运行。')
                 : error.description;
           });
         },
@@ -269,7 +286,11 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
             return NavigationActionPolicy.ALLOW;
           }
           if (target != null) {
-            unawaited(_openExternalUrl(target));
+            if (widget.sandboxed) {
+              widget.onBlockedNavigation?.call(target);
+            } else {
+              unawaited(_openExternalUrl(target));
+            }
           }
           return NavigationActionPolicy.CANCEL;
         },
@@ -285,12 +306,20 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
                     .catchError((Object _) {}),
               );
             }
+          } else if (widget.sandboxed) {
+            widget.onBlockedNavigation?.call(target);
           } else {
             unawaited(_openExternalUrl(target));
           }
           return false;
         },
         onPermissionRequest: (_, request) async {
+          if (widget.sandboxed) {
+            return PermissionResponse(
+              resources: request.resources,
+              action: PermissionResponseAction.DENY,
+            );
+          }
           final origin = request.origin.uriValue;
           if (_isInternalUri(origin)) {
             return PermissionResponse(
@@ -334,19 +363,31 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
       case 'onReceivedError':
         final message = (call.arguments as String?)?.trim() ?? '';
         setState(() {
-          _loadError = message.isEmpty ? '页面加载失败，请确认本机 DSH 服务正在运行。' : message;
+          _loadError = message.isEmpty
+              ? (widget.errorHint ?? '页面加载失败，请确认本机 DSH 服务正在运行。')
+              : message;
         });
+      case 'onBlockedNavigation':
+        final raw = (call.arguments as String?)?.trim() ?? '';
+        final uri = Uri.tryParse(raw);
+        if (uri != null) widget.onBlockedNavigation?.call(uri);
     }
     return null;
   }
 
-  static Future<WindowsWebViewEnvironment?> _ensureSharedWindowsEnvironment() {
-    return _sharedEnvFuture ??= () async {
+  static Future<WindowsWebViewEnvironment?> _ensureSharedWindowsEnvironment({
+    required bool sandboxed,
+  }) {
+    final slot = sandboxed ? _sharedSandboxEnvFuture : _sharedDshEnvFuture;
+    if (slot != null) return slot;
+    final created = () async {
       try {
         final supportDir = await getApplicationSupportDirectory();
+        final folder = sandboxed
+            ? 'html_preview_webview2'
+            : 'development_runtime${Platform.pathSeparator}webview2_data';
         final dataDir = Directory(
-          '${supportDir.path}${Platform.pathSeparator}'
-          'development_runtime${Platform.pathSeparator}webview2_data',
+          '${supportDir.path}${Platform.pathSeparator}$folder',
         );
         await dataDir.create(recursive: true);
         return await WindowsWebViewEnvironment.static().create(
@@ -357,6 +398,12 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
         return null;
       }
     }();
+    if (sandboxed) {
+      _sharedSandboxEnvFuture = created;
+    } else {
+      _sharedDshEnvFuture = created;
+    }
+    return created;
   }
 
   bool _isInternalUri(Uri? uri) {
@@ -388,7 +435,10 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
             id: params.id,
             viewType: _androidViewType,
             layoutDirection: TextDirection.ltr,
-            creationParams: <String, Object?>{'initialUrl': widget.launchUrl},
+            creationParams: <String, Object?>{
+              'initialUrl': widget.launchUrl,
+              'sandboxed': widget.sandboxed,
+            },
             creationParamsCodec: const StandardMessageCodec(),
             onFocus: () => params.onFocusChanged(true),
           )
@@ -414,6 +464,8 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
         key: _linuxKey,
         launchUrl: widget.launchUrl,
         active: widget.active,
+        errorHint: widget.errorHint,
+        switchActionLabel: widget.switchActionLabel,
         onOpenExternal: widget.onOpenExternal,
         onSwitchToNative: widget.onSwitchToNative,
       );
@@ -424,13 +476,14 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
       content = _buildAndroidWebView();
     } else {
       if (_initializing) {
-        return const Center(
+        final label = widget.loadingLabel ?? '正在启动完整 DSH 界面…';
+        return Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CircularProgressIndicator(semanticsLabel: '正在准备完整 DSH 界面'),
-              SizedBox(height: AppMetrics.spaceMd),
-              Text('正在启动完整 DSH 界面…'),
+              CircularProgressIndicator(semanticsLabel: label),
+              const SizedBox(height: AppMetrics.spaceMd),
+              Text(label),
             ],
           ),
         );
@@ -466,7 +519,7 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
               color: Theme.of(context).scaffoldBackgroundColor,
               child: _buildUnsupportedCard(
                 context,
-                title: '完整 DSH 加载失败',
+                title: widget.errorTitle ?? '完整 DSH 加载失败',
                 description: _loadError!,
                 showRetry: true,
               ),
@@ -532,7 +585,7 @@ class _DevelopmentWebSurfaceState extends State<DevelopmentWebSurface> {
                   ),
                   OutlinedButton(
                     onPressed: widget.onSwitchToNative,
-                    child: const Text('切回精简视图'),
+                    child: Text(widget.switchActionLabel ?? '切回精简视图'),
                   ),
                 ],
               ),

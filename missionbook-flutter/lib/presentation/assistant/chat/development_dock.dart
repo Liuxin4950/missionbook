@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_chrome.dart';
 
 class DevelopmentDock extends StatelessWidget {
   const DevelopmentDock({
@@ -141,9 +142,8 @@ class _TodoBarState extends State<_TodoBar> {
               ),
             ),
           ),
-          AnimatedSize(
-            duration: AppMotion.resolve(context, AppMotion.quick),
-            curve: AppMotion.curve,
+          AppAnimatedSize(
+            duration: AppMotion.quick,
             alignment: Alignment.topCenter,
             child: _expanded
                 ? Padding(

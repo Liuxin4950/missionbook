@@ -170,7 +170,16 @@ class AssistantOutputScroll extends ScrollController {
           animateIn.mounted &&
           _following &&
           !MediaQuery.disableAnimationsOf(animateIn)) {
-        p.animateTo(target, duration: AppMotion.quick, curve: AppMotion.curve);
+        final duration = AppMotion.resolve(animateIn, AppMotion.quick);
+        if (duration == Duration.zero) {
+          p.jumpTo(target);
+        } else {
+          p.animateTo(
+            target,
+            duration: duration,
+            curve: AppMotion.curveOf(animateIn),
+          );
+        }
       } else {
         p.jumpTo(target);
       }

@@ -81,7 +81,10 @@ abstract interface class PlanningLibrary {
     int offset, {
     String? query,
     int limit = 12,
+    String? category,
+    String? sort,
   });
+  Future<Map<String, Object?>> renameFile(String id, String name);
   Future<Map<String, Object?>> describe(
     String id, {
     bool ensureIndex = false,
@@ -276,6 +279,50 @@ Map<String, Object?>? parseLibraryDeliveryOutput(String? output) {
     };
   } catch (_) {
     return null;
+  }
+}
+
+/// 解析工具回执中的全部交付文件摘要（兼容单文件回执与 `devExecute` 多文件 `deliverables` 数组）。
+List<Map<String, Object?>> parseAllLibraryDeliveries(String? output) {
+  if (output == null || output.isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(output);
+    if (decoded is! Map) return const [];
+    final results = <Map<String, Object?>>[];
+    final seen = <String>{};
+    void addEntry(Object? raw) {
+      if (raw is! Map) return;
+      final fileId = raw['fileId'];
+      final name = raw['name'];
+      if (fileId is! String ||
+          fileId.isEmpty ||
+          name is! String ||
+          name.isEmpty ||
+          !seen.add(fileId)) {
+        return;
+      }
+      results.add({
+        'fileId': fileId,
+        'name': name,
+        'kind': raw['kind'] as String? ?? 'text',
+        if (raw['extension'] is String) 'extension': raw['extension'],
+        if (raw['characters'] is int) 'characters': raw['characters'],
+        if (raw['lines'] is int) 'lines': raw['lines'],
+        if (raw['bytes'] is int) 'bytes': raw['bytes'],
+        if (raw['version'] is String) 'version': raw['version'],
+      });
+    }
+
+    final deliverables = decoded['deliverables'];
+    if (deliverables is List && deliverables.isNotEmpty) {
+      for (final item in deliverables) {
+        addEntry(item);
+      }
+    }
+    addEntry(decoded);
+    return results;
+  } catch (_) {
+    return const [];
   }
 }
 

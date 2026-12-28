@@ -205,8 +205,10 @@ class _RecordEditorState extends State<RecordEditor> {
         child: FilledButton.tonalIcon(
           key: const Key('record-pick-photo'),
           onPressed: _busy ? null : _photo,
-          icon: const Icon(Icons.photo_camera_outlined),
-          label: const Text('拍照 / 选图'),
+          icon: Icon(
+            kIsWeb ? Icons.photo_library_outlined : Icons.photo_camera_outlined,
+          ),
+          label: Text(kIsWeb ? '选择图片' : '拍照 / 选图'),
         ),
       ),
       SizedBox(
@@ -550,15 +552,13 @@ class _RecordEditorState extends State<RecordEditor> {
 }
 
 Future<Map<String, String>?> chooseRecordOwnership(BuildContext context) =>
-    showDialog<Map<String, String>>(
+    showAppDialog<Map<String, String>>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       builder: (_) => const _AssociationDialog(material: false),
     );
 
 Future<Map<String, String>?> chooseRecordMaterialTask(BuildContext context) =>
-    showDialog<Map<String, String>>(
+    showAppDialog<Map<String, String>>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       builder: (_) => const _AssociationDialog(material: true),
     );

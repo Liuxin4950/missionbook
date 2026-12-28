@@ -1,3 +1,5 @@
+import 'dart:ui' show Size;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/layout/app_layout.dart';
 import 'package:mission_book/core/theme/app_tokens.dart';
@@ -22,5 +24,13 @@ void main() {
     expect(AppMetrics.sectionGap, 16);
     expect(AppLayout.paneGap, 24);
     expect(AppLayout.paneMinContentWidth, 864);
+    expect(AppLayout.widgetSettingsMaxWidth, 960);
+  });
+
+  test('横屏矮窗口强制归为 compact 且禁用分屏', () {
+    expect(AppLayout.windowClassForSize(915, 412), WindowClass.compact);
+    expect(AppLayout.windowClassForSize(915, 480), WindowClass.expanded);
+    expect(AppLayout.canShowSplitPaneForSize(const Size(1280, 412)), isFalse);
+    expect(AppLayout.canShowSplitPaneForSize(const Size(1280, 720)), isTrue);
   });
 }

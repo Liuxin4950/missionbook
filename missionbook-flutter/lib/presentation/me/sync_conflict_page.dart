@@ -1,3 +1,4 @@
+import '../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -107,9 +108,7 @@ class _SyncConflictPageState extends State<SyncConflictPage> {
         _choices.clear();
         _error = null;
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已应用选择')));
+      showAppNotice(context, '已应用选择');
     } on SnapshotSyncLocalChangedException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
@@ -285,7 +284,9 @@ class _ConflictGroupCard extends StatelessWidget {
               Text(
                 group.subtitle,
                 style: text.bodySmall?.copyWith(
-                  color: group.wholeRequired ? colors.warning : colors.textSecondary,
+                  color: group.wholeRequired
+                      ? colors.warning
+                      : colors.textSecondary,
                 ),
               ),
             ],
@@ -367,7 +368,8 @@ class _ConflictGroupCard extends StatelessWidget {
                       key: ValueKey('conflict-local-${field.choiceKey}'),
                       title: '本机',
                       value: field.localValue,
-                      selected: choices[field.choiceKey] == SyncChoiceSide.local,
+                      selected:
+                          choices[field.choiceKey] == SyncChoiceSide.local,
                       enabled: enabled,
                       onTap: () =>
                           onChoose(field.choiceKey, SyncChoiceSide.local),

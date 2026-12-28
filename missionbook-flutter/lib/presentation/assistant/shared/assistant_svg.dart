@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -135,9 +136,7 @@ class _AssistantSvgPreviewState extends State<AssistantSvgPreview> {
                         ClipboardData(text: widget.source),
                       );
                       if (!context.mounted) return;
-                      ScaffoldMessenger.maybeOf(
-                        context,
-                      )?.showSnackBar(const SnackBar(content: Text('已复制 SVG')));
+                      showAppNotice(context, '已复制 SVG');
                     },
                     icon: const Icon(
                       Icons.copy_rounded,

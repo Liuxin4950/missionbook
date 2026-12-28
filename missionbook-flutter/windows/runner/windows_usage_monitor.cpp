@@ -23,10 +23,12 @@ constexpr auto kEnabledValue = L"AssistantUsage";
 constexpr auto kPausedValue = L"AssistantUsagePaused";
 constexpr auto kClearedValue = L"AssistantUsageClearedAt";
 
-// 与 Android 采样节奏一致：3.5s 采样，30s 至少一次心跳，空闲 60s 视为非亮屏。
+// 与 Android 采样节奏一致：3.5s 采样，30s 至少一次心跳。
+// 未锁屏时放宽空闲阈值至 5 分钟，避免看视频/阅读时 60s 无键鼠输入被误判离屏；
+// 真正的锁屏/解锁由 WTSRegisterSessionNotification 即时同步。
 constexpr long long kSampleIntervalMs = 3500;
 constexpr long long kHeartbeatMs = 30000;
-constexpr long long kIdleThresholdMs = 60000;
+constexpr long long kIdleThresholdMs = 300000;
 constexpr long long kRetentionMs = 90LL * 24 * 60 * 60 * 1000;
 
 
@@ -304,7 +306,7 @@ void WindowsUsageMonitor::Tick() {
   enabled_ = ReadBool(kEnabledValue);
   paused_ = ReadBool(kPausedValue);
   const bool active = enabled_ && !paused_;
-  const bool interactive = IdleMs() < kIdleThresholdMs;
+  const bool interactive = !session_locked_ && IdleMs() < kIdleThresholdMs;
   running_ = active;
 
   if (directory_.empty()) {
@@ -356,6 +358,14 @@ void WindowsUsageMonitor::Tick() {
     last_written_ = now;
     WriteState();
   }
+}
+
+void WindowsUsageMonitor::SetSessionLocked(bool locked) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (session_locked_ == locked) return;
+  session_locked_ = locked;
+  wake_requested_ = true;
+  wake_.notify_all();
 }
 
 void WindowsUsageMonitor::Configure(const flutter::EncodableMap* arguments) {

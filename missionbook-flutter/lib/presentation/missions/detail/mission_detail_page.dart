@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../widgets/app_menu.dart';
@@ -83,8 +84,7 @@ class _MissionDetailPageState extends State<MissionDetailPage>
 
   bool get _busy => _operation != null || (_action?.busy ?? false);
 
-  void _message(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) => showAppNotice(context, text);
 
   @override
   void initState() {

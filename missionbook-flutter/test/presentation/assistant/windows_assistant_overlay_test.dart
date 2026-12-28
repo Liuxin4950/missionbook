@@ -884,4 +884,56 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('悬浮球支持运行期同步主题、界面比例与动效曲线', (tester) async {
+    const channel = MethodChannel('mission_book/windows_overlay');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> publish(String method, Object? arguments) async {
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final themeSettings = ThemeSettings(
+      read: () async => 'light',
+      write: (_) async {},
+    );
+    addTearDown(themeSettings.dispose);
+    await themeSettings.load();
+    await tester.pumpWidget(
+      WindowsAssistantOverlayApp(themeSettings: themeSettings),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      Theme.of(tester.element(find.byType(Scaffold))).brightness,
+      Brightness.light,
+    );
+
+    await publish('theme', 'dark');
+    expect(
+      Theme.of(tester.element(find.byType(Scaffold))).brightness,
+      Brightness.dark,
+    );
+
+    await publish('uiScale', 'high');
+    final scaledContext = tester.element(find.byType(Scaffold));
+    expect(MediaQuery.textScalerOf(scaledContext).scale(10), closeTo(11, 0.01));
+
+    await publish('motion', {
+      'preference': 'reduced',
+      'curveStyle': 'snappy',
+    });
+    expect(
+      MediaQuery.disableAnimationsOf(tester.element(find.byType(Scaffold))),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

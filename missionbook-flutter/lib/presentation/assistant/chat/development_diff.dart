@@ -7,6 +7,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/app_common_widgets.dart';
+import '../../motion/app_motion_widgets.dart';
 
 class DevelopmentFileChange {
   const DevelopmentFileChange({
@@ -460,8 +461,7 @@ class _DevelopmentChangeDiffPageState extends State<DevelopmentChangeDiffPage> {
           ),
           const Divider(height: 1),
           Expanded(
-            child: AnimatedSwitcher(
-              duration: AppMotion.resolve(context, AppMotion.standard),
+            child: AppAnimatedSwitcher(
               child: diffText.isEmpty
                   ? Center(
                       key: ValueKey('empty-${selected.path}'),

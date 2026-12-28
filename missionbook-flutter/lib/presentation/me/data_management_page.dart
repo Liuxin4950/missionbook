@@ -1,3 +1,4 @@
+import '../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import '../widgets/app_chrome.dart';
 import '../widgets/app_common_widgets.dart';
 import '../widgets/app_inputs.dart';
 import '../widgets/app_settings_widgets.dart';
+import '../widgets/app_sheets.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
 import 'cloud_account_page.dart';
@@ -115,7 +117,8 @@ class _DataManagementPageState extends State<DataManagementPage> {
     });
     if (location != DataLocation.local) {
       final account = widget.account;
-      if (account != null && (!account.isSignedIn || !account.syncEnabledForCurrentDevice)) {
+      if (account != null &&
+          (!account.isSignedIn || !account.syncEnabledForCurrentDevice)) {
         // 由界面展示引导卡片（去登录 / 一键授权），避免发起必然失败的网络请求。
         return;
       }
@@ -198,15 +201,11 @@ class _DataManagementPageState extends State<DataManagementPage> {
     try {
       await account.setDeviceSyncEnabled(device.deviceId, true);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已开启本机云端同步授权')),
-      );
+      showAppNotice(context, '已开启本机云端同步授权');
       await _refresh(_location);
     } on CloudApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.displayMessage)));
+        showAppNotice(context, error.displayMessage);
       }
     } finally {
       if (mounted) setState(() => _authorizing = false);
@@ -246,68 +245,39 @@ class _DataManagementPageState extends State<DataManagementPage> {
     final selection = Set<DataCategory>.of(_selected);
     final isAll = selection.containsAll(report.usage.keys);
     final names = selection.map((c) => c.label).join('、');
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: Text(isAll ? '统一清空$_place全部数据？' : '删除$_place所选数据？'),
-        content: Text(
-          [
-            isAll
-                ? '将永久清空$_place的全部可清理数据（$names）。'
-                : '将永久删除$_place的$names。',
-            if (_location == DataLocation.both)
-              '将按“先更新云端、再清理本机”的顺序执行：若云端检测到其他设备更新，将立即中止且不改动本机任何数据。',
-            if (report.usage.containsKey(DataCategory.history) &&
-                !selection.contains(DataCategory.history))
-              switch (_location) {
-                DataLocation.cloud =>
-                  '所选业务域的历史快照将同步清除，避免保留旧副本；未选类别的云端历史版本不受影响。',
-                DataLocation.local =>
-                  '历史快照中也可能包含这些数据，因此会一并清除本机的全部同步历史。',
-                DataLocation.both =>
-                  '所选业务域的云端历史与本机全部同步历史将一并清除；未选类别的云端历史版本不受影响。',
-              },
-            switch (_location) {
-              DataLocation.cloud =>
-                '本机数据保留。其他设备继续同步时可能应用这些删除，或重新上传本地副本。',
-              DataLocation.local =>
-                '云端数据保留。完成后会重新加载工作区，已导出的备份不受影响。',
-              DataLocation.both =>
-                '本机与云端将保持一致清空，避免下次同步重新恢复已删内容；完成后会重新加载工作区，已导出的备份不受影响。',
-            },
-            if (widget.service.sync != null)
-              '开始清理时会关闭本机自动同步，便于你核对结果后再按需重新开启。',
-            '此操作无法撤销，建议先导出备份。',
-          ].join('\n\n'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            key: const Key('storage-confirm'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: context.appColors.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            child: Text(isAll ? '确认清空$_place数据' : '确认删除$_place数据'),
-          ),
-        ],
-      ),
+      title: isAll ? '统一清空$_place全部数据？' : '删除$_place所选数据？',
+      message: [
+        isAll ? '将永久清空$_place的全部可清理数据（$names）。' : '将永久删除$_place的$names。',
+        if (_location == DataLocation.both)
+          '将按“先更新云端、再清理本机”的顺序执行：若云端检测到其他设备更新，将立即中止且不改动本机任何数据。',
+        if (report.usage.containsKey(DataCategory.history) &&
+            !selection.contains(DataCategory.history))
+          switch (_location) {
+            DataLocation.cloud => '所选业务域的历史快照将同步清除，避免保留旧副本；未选类别的云端历史版本不受影响。',
+            DataLocation.local => '历史快照中也可能包含这些数据，因此会一并清除本机的全部同步历史。',
+            DataLocation.both => '所选业务域的云端历史与本机全部同步历史将一并清除；未选类别的云端历史版本不受影响。',
+          },
+        switch (_location) {
+          DataLocation.cloud => '本机数据保留。其他设备继续同步时可能应用这些删除，或重新上传本地副本。',
+          DataLocation.local => '云端数据保留。完成后会重新加载工作区，已导出的备份不受影响。',
+          DataLocation.both =>
+            '本机与云端将保持一致清空，避免下次同步重新恢复已删内容；完成后会重新加载工作区，已导出的备份不受影响。',
+        },
+        if (widget.service.sync != null) '开始清理时会关闭本机自动同步，便于你核对结果后再按需重新开启。',
+        '此操作无法撤销，建议先导出备份。',
+      ].join('\n\n'),
+      confirmText: isAll ? '确认清空$_place数据' : '确认删除$_place数据',
+      confirmKey: const Key('storage-confirm'),
+      destructive: true,
     );
     if (!mounted || confirmed != true || report != _report) return;
     setState(() => _deleting = true);
     try {
       await widget.service.delete(report, selection);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(isAll ? '已清空$_place全部业务数据' : '已删除$_place所选数据'),
-        ),
-      );
+      showAppNotice(context, isAll ? '已清空$_place全部业务数据' : '已删除$_place所选数据');
       setState(() => _deleting = false);
       await _refresh(_location);
     } catch (error) {
@@ -331,7 +301,10 @@ class _DataManagementPageState extends State<DataManagementPage> {
     final account = widget.account;
     final cloudUnavailable = _needsCloud && widget.service.sync == null;
     final needsLogin =
-        _needsCloud && !cloudUnavailable && account != null && !account.isSignedIn;
+        _needsCloud &&
+        !cloudUnavailable &&
+        account != null &&
+        !account.isSignedIn;
     final needsSyncAuth =
         _needsCloud &&
         !cloudUnavailable &&
@@ -404,8 +377,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
                       context,
                       icon: Icons.account_circle_outlined,
                       title: '需要先登录云端账号',
-                      description:
-                          '登录后并开启本机云端同步授权，即可按类别细分清理或统一清空云端与双端数据。',
+                      description: '登录后并开启本机云端同步授权，即可按类别细分清理或统一清空云端与双端数据。',
                       action: FilledButton.icon(
                         key: const Key('storage-go-login'),
                         onPressed: _openCloudAccount,
@@ -430,9 +402,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
                                 ? null
                                 : _enableCurrentDeviceSync,
                             icon: const Icon(Icons.cloud_done_outlined),
-                            label: Text(
-                              _authorizing ? '正在开启…' : '开启本机同步授权',
-                            ),
+                            label: Text(_authorizing ? '正在开启…' : '开启本机同步授权'),
                           ),
                           OutlinedButton(
                             onPressed: _openCloudAccount,
@@ -584,14 +554,11 @@ class _DataManagementPageState extends State<DataManagementPage> {
         children: [
           const LinearProgressIndicator(),
           const SizedBox(height: AppMetrics.spaceMd),
-          Text(
-            switch (_location) {
-              DataLocation.local => '正在统计本机数据库、附件与同步历史…',
-              DataLocation.cloud => '正在读取云端分域快照、历史版本与去重附件…',
-              DataLocation.both => '正在同时检查本机与云端各业务域占用…',
-            },
-            style: text.bodyMedium?.copyWith(color: colors.textSecondary),
-          ),
+          Text(switch (_location) {
+            DataLocation.local => '正在统计本机数据库、附件与同步历史…',
+            DataLocation.cloud => '正在读取云端分域快照、历史版本与去重附件…',
+            DataLocation.both => '正在同时检查本机与云端各业务域占用…',
+          }, style: text.bodyMedium?.copyWith(color: colors.textSecondary)),
         ],
       ),
     );
@@ -650,19 +617,15 @@ class _DataManagementPageState extends State<DataManagementPage> {
             ),
           ],
           const SizedBox(height: AppMetrics.spaceMd),
-          Text(
-            switch (_location) {
-              DataLocation.local =>
-                report.estimated
-                    ? '仅估算业务数据、附件与同步历史。清理业务数据不会删除开发环境、项目或已导出备份。'
-                    : '统计应用数据目录（含数据库、附件与同步历史）。清理业务数据不会删除开发环境、项目或已导出备份。',
-              DataLocation.cloud =>
-                '包括当前账号的 6 域快照、历史版本与内容寻址去重附件。各业务域可独立清理，互不牵连。',
-              DataLocation.both =>
-                '同时核对本机与云端：可勾选任意分类双端同步删除，或点击「全选全部」一键统一清空，避免下次同步重新恢复。',
-            },
-            style: text.bodySmall?.copyWith(color: colors.textSecondary),
-          ),
+          Text(switch (_location) {
+            DataLocation.local =>
+              report.estimated
+                  ? '仅估算业务数据、附件与同步历史。清理业务数据不会删除开发环境、项目或已导出备份。'
+                  : '统计应用数据目录（含数据库、附件与同步历史）。清理业务数据不会删除开发环境、项目或已导出备份。',
+            DataLocation.cloud => '包括当前账号的 6 域快照、历史版本与内容寻址去重附件。各业务域可独立清理，互不牵连。',
+            DataLocation.both =>
+              '同时核对本机与云端：可勾选任意分类双端同步删除，或点击「全选全部」一键统一清空，避免下次同步重新恢复。',
+          }, style: text.bodySmall?.copyWith(color: colors.textSecondary)),
         ],
       ),
     );
@@ -778,7 +741,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
                       onSelected: _deleting
                           ? null
                           : (selected) =>
-                              selected ? _selectAll() : _clearSelection(),
+                                selected ? _selectAll() : _clearSelection(),
                     ),
                     if (hasHistory)
                       ChoiceChip(

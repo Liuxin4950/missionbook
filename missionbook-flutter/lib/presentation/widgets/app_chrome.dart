@@ -171,12 +171,12 @@ class AppAnimatedSize extends StatefulWidget {
     required this.child,
     this.duration = AppMotion.standard,
     this.alignment = Alignment.topCenter,
-    this.curve = AppMotion.curve,
+    this.curve,
   });
   final Widget child;
   final Duration duration;
   final AlignmentGeometry alignment;
-  final Curve curve;
+  final Curve? curve;
 
   @override
   State<AppAnimatedSize> createState() => _AppAnimatedSizeState();
@@ -193,7 +193,7 @@ class _AppAnimatedSizeState extends State<AppAnimatedSize> {
     return AnimatedSize(
       duration: duration,
       alignment: widget.alignment,
-      curve: widget.curve,
+      curve: widget.curve ?? AppMotion.curveOf(context),
       child: child,
     );
   }

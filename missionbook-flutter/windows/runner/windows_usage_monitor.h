@@ -36,6 +36,9 @@ class WindowsUsageMonitor {
   // 创建并返回目录；失败时写入 error 并返回 false。
   bool DirectoryPath(std::string* path, std::string* error);
 
+  // 更新会话锁屏状态（由 WTSRegisterSessionNotification 驱动）。
+  void SetSessionLocked(bool locked);
+
   // 关闭当前段、清空明细与 state，并记录清除时刻。
   void Clear();
 
@@ -68,6 +71,7 @@ class WindowsUsageMonitor {
   bool enabled_ = false;
   bool paused_ = false;
   bool running_ = false;
+  bool session_locked_ = false;
   std::string error_;
   std::string app_pkg_;
   std::string app_label_;

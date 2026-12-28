@@ -32,7 +32,7 @@ using Call = flutter::MethodCall<Value>;
 using Clock = std::chrono::steady_clock;
 constexpr auto kClass = L"MissionBook.AssistantOverlay";
 constexpr auto kPreferenceKey = L"Software\\MissionBook";
-constexpr UINT_PTR kUsageTimer = 1;
+constexpr UINT_PTR kUsageTimer = 0x4D425553;
 constexpr UINT kRefreshLayout = WM_APP + 71;
 
 // 原生悬浮层的逻辑像素尺寸统一经 Dp() 按所在显示器缩放。
@@ -187,6 +187,8 @@ class WindowsAssistantOverlay::Host {
         Consume(pending_mission_, *result);
       } else if (call.method_name() == "consumeAssistantRecord") {
         Consume(pending_record_, *result);
+      } else if (call.method_name() == "consumeAssistantRoute") {
+        Consume(pending_route_, *result);
       } else {
         result->NotImplemented();
       }
@@ -197,6 +199,7 @@ class WindowsAssistantOverlay::Host {
   ~Host() {
     life_.reset();
     enabled_ = false;
+    if (main_window_) KillTimer(main_window_, kUsageTimer);
     capture_.Cancel();
     workspace_.SetMethodCallHandler(nullptr);
     navigation_.SetMethodCallHandler(nullptr);
@@ -241,6 +244,19 @@ class WindowsAssistantOverlay::Host {
       }
     }
     return true;
+  }
+
+  bool HandleTimer(WPARAM timer_id) {
+    if (timer_id != kUsageTimer) return false;
+    Observe();
+    return true;
+  }
+
+  void NotifyObservationChanged() {
+    usage_ = usage_monitor_ && usage_monitor_->active();
+    if (!generation_.IsNull()) {
+      Invoke("observationChanged");
+    }
   }
 
  private:
@@ -412,7 +428,7 @@ class WindowsAssistantOverlay::Host {
     } else if (method == "error" && args) {
       Publish("error", *args);
     } else if (method == "currentUse") {
-      if (enabled_ && usage_ && args && *args == generation_) {
+      if (usage_ && args && *args == generation_) {
         Sample();
         if (!foreground_app_.empty()) {
           result->Success(Value(Map{{Value("app"), Value(foreground_app_)},
@@ -424,7 +440,7 @@ class WindowsAssistantOverlay::Host {
       Sample();
       const auto* generation = Field(args, "generation");
       const auto* revision = Field(args, "revision");
-      result->Success(Value(enabled_ && usage_ && generation && *generation == generation_ &&
+      result->Success(Value(usage_ && generation && *generation == generation_ &&
           revision && *revision == Value(observation_revision_) &&
           !foreground_app_.empty() && Text(args, "observationId") == observation_id_));
       return;
@@ -520,6 +536,7 @@ class WindowsAssistantOverlay::Host {
       }
       usage_ = usage_monitor_->active();
       InvalidateUsage();
+      NotifyObservationChanged();
       UpdateTimer();
       Layout();
     } else if (method == "closeOverlay") {
@@ -528,7 +545,8 @@ class WindowsAssistantOverlay::Host {
         return;
       }
     } else if (method == "openMain") {
-      OpenMain(Text(args, "missionId"), Text(args, "recordId"));
+      OpenMain(Text(args, "missionId"), Text(args, "recordId"),
+               Text(args, "route"));
     } else if (method == "workspace") {
       const auto name = Text(args, "method");
       const auto* parameters = Field(args, "args");
@@ -559,7 +577,8 @@ class WindowsAssistantOverlay::Host {
 
   static bool Allowed(const std::string& name) {
     return name == "draft" || name == "send" || name == "stop" || name == "image" ||
-        name == "removeImage" || name == "stageRecord" || name == "confirm" ||
+        name == "removeImage" || name == "clearAttachments" ||
+        name == "toggleReadAloud" || name == "stageRecord" || name == "confirm" ||
         name == "reject" || name == "checkOutcome" || name == "newSession" ||
         name == "voiceStart" || name == "voiceFinish" || name == "voiceCancel" ||
         name == "openNotice" || name == "dismissNotice" || name == "returnToTask" ||
@@ -733,6 +752,12 @@ class WindowsAssistantOverlay::Host {
       const RECT anchor_ball = Box(bx, by, ball_size, ball_size);
       Hide();
       ReportVoiceFeedback();
+      DWORD apps_light = 1;
+      DWORD size = sizeof(apps_light);
+      RegGetValueW(HKEY_CURRENT_USER,
+                   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                   L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &apps_light,
+                   &size);
       capture_.Start(monitor, previous_, anchor_ball, max_images, max_total_bytes,
           [this, valid, fail, ticket, cancel](auto outcome) {
         if (!life_) return;
@@ -780,11 +805,12 @@ class WindowsAssistantOverlay::Host {
               cancel();
               fail(error);
             });
-      });
+      }, apps_light == 0);
     }, fail);
   }
 
-  void OpenMain(const std::string& mission, const std::string& record) {
+  void OpenMain(const std::string& mission, const std::string& record,
+                const std::string& route = {}) {
     Mode("closed");
     if (IsIconic(main_window_)) ShowWindow(main_window_, SW_RESTORE);
     SetForegroundWindow(main_window_);
@@ -794,6 +820,9 @@ class WindowsAssistantOverlay::Host {
     } else if (!record.empty()) {
       pending_record_ = record;
       navigation_.InvokeMethod("pendingRecord", nullptr);
+    } else if (!route.empty()) {
+      pending_route_ = route;
+      navigation_.InvokeMethod("pendingAssistantRoute", nullptr);
     } else {
       pending_open_ = true;
       navigation_.InvokeMethod("pendingOpen", nullptr);
@@ -820,9 +849,10 @@ class WindowsAssistantOverlay::Host {
   }
 
   void UpdateTimer() {
-    if (!window_) return;
-    if (enabled_ && !generation_.IsNull()) SetTimer(window_, kUsageTimer, 2000, nullptr);
-    else KillTimer(window_, kUsageTimer);
+    // 监督采样绑定在主窗口上，确保关闭悬浮窗后仍能持续触发主动监督提醒。
+    if (!main_window_) return;
+    if (!generation_.IsNull()) SetTimer(main_window_, kUsageTimer, 2000, nullptr);
+    else KillTimer(main_window_, kUsageTimer);
   }
 
   int DwellSeconds() const {
@@ -838,7 +868,7 @@ class WindowsAssistantOverlay::Host {
       InvalidateUsage();
       Layout();
     }
-    if (!usage_ || !enabled_) return;
+    if (!usage_) return;
     const auto foreground = GetForegroundWindow();
     // 桌面、任务栏和系统壳层不算其他应用，继续保持安静。
     if (WindowsUsageMonitor::IsDesktopWindow(foreground)) {
@@ -884,7 +914,7 @@ class WindowsAssistantOverlay::Host {
   void Observe() {
     Sample();
     const auto now = Clock::now();
-    if (!enabled_ || !usage_ || foreground_app_.empty() || DwellSeconds() < 60 ||
+    if (!usage_ || foreground_app_.empty() || DwellSeconds() < 60 ||
         now - last_checked_ < std::chrono::seconds(30)) return;
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -1174,7 +1204,7 @@ class WindowsAssistantOverlay::Host {
     for (auto& part : parts) {
       OffsetRect(&part.rect, -bounds.left, -bounds.top);
       const auto& r = part.rect;
-      if (part.id == "chat") chat_hit_ = r;
+      if (part.id == "chat" || part.id == "pending") chat_hit_ = r;
       shapes.emplace_back(Map{{Value("id"), Value(part.id)},
           {Value("x"), Value(static_cast<int>(r.left))}, {Value("y"), Value(static_cast<int>(r.top))},
           {Value("w"), Value(Width(r))}, {Value("h"), Value(Height(r))}});
@@ -1333,6 +1363,7 @@ class WindowsAssistantOverlay::Host {
   bool pending_open_ = false;
   std::string pending_mission_;
   std::string pending_record_;
+  std::string pending_route_;
   std::string mode_ = "closed";
   std::string last_layout_mode_ = "closed";
   std::string capture_origin_mode_;
@@ -1369,4 +1400,12 @@ bool WindowsAssistantOverlay::SetEnabled(bool enabled) { return host_->SetEnable
 
 void WindowsAssistantOverlay::SetAppearance(const char* field, const Value& value) {
   host_->SetAppearance(field, value);
+}
+
+bool WindowsAssistantOverlay::HandleTimer(WPARAM timer_id) {
+  return host_->HandleTimer(timer_id);
+}
+
+void WindowsAssistantOverlay::NotifyObservationChanged() {
+  host_->NotifyObservationChanged();
 }

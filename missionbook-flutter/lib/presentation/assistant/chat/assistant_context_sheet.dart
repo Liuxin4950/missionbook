@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
@@ -5,6 +6,7 @@ import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_sheets.dart';
 
 Future<void> showAssistantUsage(
   BuildContext context,
@@ -37,9 +39,7 @@ Future<void> showAssistantUsage(
                   message = userErrorMessage(error, fallback: '压缩未完成，请重试');
                 }
                 if (context.mounted) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text(message)));
+                  showAppNotice(context, message);
                 }
               },
       ),
@@ -99,15 +99,13 @@ Future<void> showDevelopmentUsage(
                 !controller.connected
             ? null
             : () async {
-                final messenger = ScaffoldMessenger.of(context);
+                final messenger = AppNotice.maybeOf(context);
                 Navigator.pop(context);
                 try {
                   await controller.executeSlashCommand('/compact');
                 } catch (error) {
-                  if (messenger.mounted) {
-                    messenger.showSnackBar(
-                      SnackBar(content: Text(controller.describeError(error))),
-                    );
+                  if (messenger != null) {
+                    messenger.show(controller.describeError(error));
                   }
                 }
               },
@@ -130,9 +128,8 @@ Future<void> _showUsage(
   BuildContext context,
   Listenable session,
   WidgetBuilder build,
-) => showModalBottomSheet<void>(
+) => showAppBottomSheet<void>(
   context: context,
-  sheetAnimationStyle: AppMotion.overlayStyle(context),
   isScrollControlled: true,
   useSafeArea: true,
   backgroundColor: Theme.of(context).colorScheme.surface,

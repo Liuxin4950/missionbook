@@ -57,6 +57,16 @@ class _WindowsOverlayChat extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (state['readAloudAvailable'] == true)
+                      _icon(
+                        state['readAloudEnabled'] == true ? '关闭朗读' : '开启朗读',
+                        state['readAloudEnabled'] == true
+                            ? Icons.volume_up_rounded
+                            : Icons.volume_off_outlined,
+                        host._working
+                            ? null
+                            : () => host._action('toggleReadAloud'),
+                      ),
                     _icon(
                       '截图',
                       Icons.screenshot_monitor_outlined,
@@ -577,32 +587,78 @@ class _WindowsOverlayChat extends StatelessWidget {
     );
   }
 
-  Widget _imageStrip() => SizedBox(
-    height: 40,
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceSm),
-      itemBuilder: (_, index) {
-        final item = host._images[index];
-        return _icon(
-          '预览${_text(item, 'name')}',
-          Icons.image_outlined,
-          host._working
-              ? null
-              : () => host._perform(() async {
-                  final bytes = await host._workspace('image', {
-                    'image': item['id'],
-                  });
-                  if (host.mounted && bytes is Uint8List && host._hasChat) {
-                    host._showPreview((item: item, bytes: bytes));
-                  }
-                }),
-        );
-      },
-      separatorBuilder: (_, index) => const SizedBox(width: AppMetrics.spaceXs),
-      itemCount: host._images.length,
-    ),
-  );
+  Widget _imageStrip() {
+    final items = host._attachments.isNotEmpty
+        ? host._attachments
+        : [
+            for (final item in host._images) {...item, 'image': true},
+          ];
+    return SizedBox(
+      height: 40,
+      child: Row(
+        children: [
+          Expanded(
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceSm,
+              ),
+              itemBuilder: (_, index) {
+                final item = items[index];
+                final isImage = item['image'] == true;
+                final name = _text(item, 'name');
+                if (isImage) {
+                  return _icon(
+                    '预览$name',
+                    Icons.image_outlined,
+                    host._working
+                        ? null
+                        : () => host._perform(() async {
+                            final bytes = await host._workspace('image', {
+                              'image': item['id'],
+                            });
+                            if (host.mounted &&
+                                bytes is Uint8List &&
+                                host._hasChat) {
+                              host._showPreview((item: item, bytes: bytes));
+                            }
+                          }),
+                  );
+                }
+                return Center(
+                  child: InputChip(
+                    avatar: const Icon(
+                      Icons.description_outlined,
+                      size: AppMetrics.iconXs,
+                    ),
+                    label: Text(
+                      name.isEmpty ? '附件' : name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onDeleted: host._working
+                        ? null
+                        : () => host._action('removeImage', {
+                            'image': item['id'],
+                          }),
+                  ),
+                );
+              },
+              separatorBuilder: (_, index) =>
+                  const SizedBox(width: AppMetrics.spaceXs),
+              itemCount: items.length,
+            ),
+          ),
+          if (items.length > 1)
+            _icon(
+              '清空附件',
+              Icons.delete_sweep_outlined,
+              host._working ? null : () => host._action('clearAttachments'),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _preview(({_Fields item, Uint8List bytes}) preview) => Column(
     children: [
@@ -743,7 +799,7 @@ class _WindowsOverlayChat extends StatelessWidget {
               onOpenSettings: managed
                   ? () async {
                       await cancel();
-                      await host._openMain();
+                      await host._openMain(route: 'voice_settings');
                     }
                   : null,
               settingsKey: const Key('windows-overlay-voice-settings'),

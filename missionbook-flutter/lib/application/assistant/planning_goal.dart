@@ -459,14 +459,20 @@ Future<PlanningGoalVerificationReport> verifyPlanningGoal({
   Future<List<Map<String, Object?>>> listFiles() async {
     if (cachedFiles != null) return cachedFiles!;
     if (library == null) return cachedFiles = const [];
-    final page = await library.list(0, limit: 200);
-    final raw = page['files'];
-    return cachedFiles = raw is List
-        ? [
-            for (final item in raw)
-              if (item is Map) Map<String, Object?>.from(item),
-          ]
-        : const [];
+    final all = <Map<String, Object?>>[];
+    int? offset = 0;
+    while (offset != null && all.length < 2000) {
+      final page = await library.list(offset, limit: 50);
+      final raw = page['files'];
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is Map) all.add(Map<String, Object?>.from(item));
+        }
+      }
+      final next = page['nextOffset'];
+      offset = next is int && next > offset ? next : null;
+    }
+    return cachedFiles = all;
   }
 
   // 校验声明的交付文件真实存在。
@@ -588,11 +594,43 @@ Future<PlanningGoalVerificationReport> verifyPlanningGoal({
       failures.add('实测行数 $actualLines 少于要求的 ${criterion.minLines} 行');
     }
     if (criterion.requiredSubstrings.isNotEmpty) {
-      final bytes = await library.readOriginalBytes(
-        fileId,
-        maxBytes: 16 * 1024 * 1024,
-      );
-      final text = bytes == null ? '' : utf8.decode(bytes, allowMalformed: true);
+      String text = '';
+      if (detailed['kind'] == 'text') {
+        try {
+          final bytes = await library.readOriginalBytes(
+            fileId,
+            maxBytes: 16 * 1024 * 1024,
+          );
+          text = bytes == null ? '' : utf8.decode(bytes, allowMalformed: true);
+        } on FormatException {
+          text = '';
+        }
+      }
+      if (text.isEmpty) {
+        // 对 PDF/DOCX/XLSX/EPUB 或超大文本文件，通过抽取正文接口安全检索。
+        final buffer = StringBuffer();
+        var cursor = 0;
+        for (var i = 0; i < 8; i++) {
+          try {
+            final chunk = await library.read(
+              fileId,
+              cursor,
+              null,
+              maxChars: 60000,
+            );
+            final part = chunk['text'] as String? ?? '';
+            if (part.isNotEmpty) buffer.write(part);
+            final next = chunk['nextOffset'];
+            if (chunk['hasMore'] != true || next is! int || next <= cursor) {
+              break;
+            }
+            cursor = next;
+          } on FormatException {
+            break;
+          }
+        }
+        text = buffer.toString();
+      }
       final missing = [
         for (final needle in criterion.requiredSubstrings)
           if (!text.contains(needle)) needle,

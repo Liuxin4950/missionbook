@@ -10,8 +10,11 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/goal_entities.dart';
 import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_date_picker.dart';
 import '../../widgets/app_help_label.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_settings_widgets.dart';
+import '../../widgets/app_sheets.dart';
 import 'assistant_permission_setting_tile.dart';
 
 const _authorizationHelp =
@@ -72,7 +75,7 @@ class _AssistantPlanningSettingsState extends State<AssistantPlanningSettings> {
 
   Future<void> _editAuthorization() async {
     if (_saving) return;
-    final authorization = await showDialog<AssistantPlanningAuthorization>(
+    final authorization = await showAppDialog<AssistantPlanningAuthorization>(
       context: context,
       builder: (_) => _PlanningAuthorizationDialog(
         current: widget.controller.planningAuthorization,
@@ -352,12 +355,13 @@ class _PlanningAuthorizationDialogState
 
   Future<void> _pickExpiry() async {
     final now = DateTime.now();
-    final picked = await showDatePicker(
+    final picked = await showAppDatePicker(
       context: context,
       initialDate: _expiryDate,
+      currentDate: now,
       firstDate: DateTime(now.year, now.month, now.day),
       lastDate: DateTime(now.year + 5),
-      helpText: '选择授权到期日',
+      title: '选择授权到期日',
     );
     if (!mounted || picked == null) return;
     setState(() => _expiryDate = picked);
@@ -418,7 +422,7 @@ class _PlanningAuthorizationDialogState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              DropdownButtonFormField<String?>(
+              AppDropdownFormField<String?>(
                 key: const Key('planning-authorization-scope'),
                 initialValue: _goalId,
                 decoration: const InputDecoration(labelText: '任务范围'),

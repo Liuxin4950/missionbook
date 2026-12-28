@@ -12,6 +12,7 @@ import android.util.Base64
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -94,7 +95,8 @@ private class DevelopmentWebViewFactory(
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         val params = args as? Map<*, *>
         val initialUrl = params?.get("initialUrl") as? String ?: ""
-        return DevelopmentWebViewPlatformView(context, flutterEngine, viewId, initialUrl)
+        val sandboxed = params?.get("sandboxed") == true
+        return DevelopmentWebViewPlatformView(context, flutterEngine, viewId, initialUrl, sandboxed)
     }
 }
 
@@ -104,6 +106,7 @@ private class DevelopmentWebViewPlatformView(
     flutterEngine: FlutterEngine,
     viewId: Int,
     initialUrl: String,
+    private val sandboxed: Boolean,
 ) : PlatformView, MethodChannel.MethodCallHandler {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -122,28 +125,38 @@ private class DevelopmentWebViewPlatformView(
         }
         channel.setMethodCallHandler(this)
 
-        CookieManager.getInstance().apply {
-            setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, true)
+        if (!sandboxed) {
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(webView, true)
+            }
+        } else {
+            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
         }
 
         webView.settings.apply {
             javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
+            domStorageEnabled = !sandboxed
+            databaseEnabled = !sandboxed
             allowFileAccess = false
-            allowContentAccess = true
+            allowContentAccess = !sandboxed
             useWideViewPort = true
             loadWithOverviewMode = true
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
-            javaScriptCanOpenWindowsAutomatically = true
+            javaScriptCanOpenWindowsAutomatically = !sandboxed
             setSupportMultipleWindows(true)
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            mixedContentMode = if (sandboxed) {
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            } else {
+                WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
         }
 
-        webView.addJavascriptInterface(DownloadBridge(), "MissionBookDownload")
+        if (!sandboxed) {
+            webView.addJavascriptInterface(DownloadBridge(), "MissionBookDownload")
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -153,6 +166,12 @@ private class DevelopmentWebViewPlatformView(
                 val target = request?.url ?: return false
                 if (isSameDshOrigin(target, baseUri)) {
                     return false
+                }
+                if (sandboxed) {
+                    if (!disposed) {
+                        channel.invokeMethod("onBlockedNavigation", target.toString())
+                    }
+                    return true
                 }
                 openExternalUri(target)
                 return true
@@ -182,11 +201,23 @@ private class DevelopmentWebViewPlatformView(
                 }
             }
 
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (sandboxed) {
+                    request?.deny()
+                    return
+                }
+                super.onPermissionRequest(request)
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>,
                 fileChooserParams: FileChooserParams?,
             ): Boolean {
+                if (sandboxed) {
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
                 DevelopmentWebViewHost.openFileChooser(filePathCallback, fileChooserParams)
                 return true
             }
@@ -208,6 +239,10 @@ private class DevelopmentWebViewPlatformView(
                         if (target != null) {
                             if (isSameDshOrigin(target, baseUri)) {
                                 webView.loadUrl(target.toString())
+                            } else if (sandboxed) {
+                                if (!disposed) {
+                                    channel.invokeMethod("onBlockedNavigation", target.toString())
+                                }
                             } else {
                                 openExternalUri(target)
                             }
@@ -222,8 +257,10 @@ private class DevelopmentWebViewPlatformView(
             }
         }
 
-        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            handleDownload(url, userAgent, contentDisposition, mimeType)
+        if (!sandboxed) {
+            webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                handleDownload(url, userAgent, contentDisposition, mimeType)
+            }
         }
 
         if (initialUrl.isNotBlank()) {
@@ -270,7 +307,9 @@ private class DevelopmentWebViewPlatformView(
         channel.setMethodCallHandler(null)
         downloadExecutor.shutdownNow()
         webView.stopLoading()
-        webView.removeJavascriptInterface("MissionBookDownload")
+        if (!sandboxed) {
+            webView.removeJavascriptInterface("MissionBookDownload")
+        }
         webView.loadUrl("about:blank")
         webView.destroy()
     }
@@ -362,6 +401,7 @@ private class DevelopmentWebViewPlatformView(
     private fun saveDataUrlToCache(dataUrl: String, fileName: String, mimeType: String) {
         val commaIndex = dataUrl.indexOf(',')
         if (commaIndex <= 0) return
+        if (dataUrl.length > MAX_DATA_URL_CHARS) return
         val header = dataUrl.substring(5, commaIndex)
         val payload = dataUrl.substring(commaIndex + 1)
         downloadExecutor.execute {
@@ -371,6 +411,7 @@ private class DevelopmentWebViewPlatformView(
                 } else {
                     Uri.decode(payload).toByteArray(Charsets.UTF_8)
                 }
+                check(bytes.size.toLong() <= MAX_DATA_URL_BYTES) { "下载文件超过 64 MiB 限制" }
                 val outDir = File(context.cacheDir, "development_web_downloads").apply { mkdirs() }
                 File(outDir, "${UUID.randomUUID()}_$fileName").apply { writeBytes(bytes) }
             }.getOrNull() ?: return@execute
@@ -411,6 +452,8 @@ private class DevelopmentWebViewPlatformView(
 
     companion object {
         private const val MAX_DOWNLOAD_BYTES = 256L * 1024L * 1024L
+        private const val MAX_DATA_URL_BYTES = 64L * 1024L * 1024L
+        private const val MAX_DATA_URL_CHARS = 90 * 1024 * 1024
 
         fun isSameDshOrigin(target: Uri?, base: Uri?): Boolean {
             if (target == null) return false

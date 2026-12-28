@@ -161,9 +161,7 @@ class _ProactiveInboxBanner extends StatelessWidget {
     }
     final message = result.message;
     if (message != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      showAppNotice(context, message);
     }
   }
 
@@ -174,9 +172,7 @@ class _ProactiveInboxBanner extends StatelessWidget {
     }
     final message = result.message;
     if (message != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      showAppNotice(context, message);
     }
   }
 
@@ -299,6 +295,24 @@ class _Welcome extends StatelessWidget {
         Icons.edit_calendar_outlined,
         '调整一组安排',
         () => onPrompt('请先核对相关任务和日期，用计划卡集中调整。\n需要调整的任务：\n可用时间：'),
+      ),
+      (
+        const Key('assistant-goal-prompt'),
+        Icons.track_changes_rounded,
+        '开启持续目标',
+        () => onPrompt('/goal '),
+      ),
+      (
+        const Key('assistant-library-prompt'),
+        Icons.library_books_outlined,
+        '解读资料文件',
+        () => onPrompt('请帮我查看资料空间里的文件，提炼核心要点并整理成可执行清单。'),
+      ),
+      (
+        const Key('assistant-schedule-prompt'),
+        Icons.schedule_send_outlined,
+        '设置定时跟进',
+        () => onPrompt('帮我创建一个定时任务：每天晚上 21:00 检查今日任务完成情况并给出明日建议。'),
       ),
     ];
     return LayoutBuilder(

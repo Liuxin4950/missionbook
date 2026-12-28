@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -525,9 +526,7 @@ class GoalPackageImportSectionState extends State<GoalPackageImportSection> {
                       const ClipboardData(text: _outlineExample),
                     );
                     if (context.mounted) {
-                      ScaffoldMessenger.of(
-                        context,
-                      ).showSnackBar(const SnackBar(content: Text('格式示例已复制')));
+                      showAppNotice(context, '格式示例已复制');
                     }
                   },
                   icon: const Icon(Icons.copy_outlined),

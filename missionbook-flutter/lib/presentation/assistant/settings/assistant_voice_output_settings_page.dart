@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_tts_engine.dart';
 import '../../../application/errors/user_error_message.dart';
+import '../../../application/settings/app_settings_index.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
@@ -25,6 +26,21 @@ class AssistantVoiceOutputSettingsPage extends StatelessWidget {
 
   final AssistantController controller;
   final ConfiguredAssistantVoiceOutput? voiceOutput;
+
+  static AppSettingsRow entry(
+    BuildContext context, {
+    required Key key,
+    required AssistantController controller,
+    required bool enabled,
+  }) => AppSettingsRow.link(
+    context,
+    AppSettingEntryId.assistantVoiceOutput,
+    key: key,
+    icon: Icons.record_voice_over_outlined,
+    value: controller.ttsSettings.summaryLabel,
+    enabled: enabled,
+    builder: (_) => AssistantVoiceOutputSettingsPage(controller: controller),
+  );
 
   @override
   Widget build(BuildContext context) => AssistantSettingsLoader(
@@ -261,7 +277,8 @@ class _VoiceOutputSettingsFormState extends State<_VoiceOutputSettingsForm> {
           ? '你好，这是 MissionBook 当前朗读音色的试听效果。'
           : _previewTextController.text.trim();
       final isCustom = _draft.source == AssistantTtsSource.custom;
-      final overrideKey = !isCustom && _credentialController.text.trim().isNotEmpty
+      final overrideKey =
+          !isCustom && _credentialController.text.trim().isNotEmpty
           ? _credentialController.text.trim()
           : null;
       final overrideHeaders =
@@ -350,27 +367,17 @@ class _VoiceOutputSettingsFormState extends State<_VoiceOutputSettingsForm> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (_draft.source != AssistantTtsSource.system) ...[
-                  AppSettingsRow(
+                  AppSettingsRow.toggle(
                     key: const Key('tts-fallback-switch'),
                     icon: Icons.health_and_safety_outlined,
                     title: '失败时自动回退系统语音',
                     help: '当云端音色欠费、网络波动或认证失败时，自动改用设备离线语音朗读，不中断对话与通话。',
-                    enabled: enabled,
-                    onTap: enabled
-                        ? () => _updateDraft(
-                            _draft.copyWith(
-                              fallbackToSystem: !_draft.fallbackToSystem,
-                            ),
+                    checked: _draft.fallbackToSystem,
+                    onChanged: enabled
+                        ? (value) => _updateDraft(
+                            _draft.copyWith(fallbackToSystem: value),
                           )
                         : null,
-                    trailing: Switch(
-                      value: _draft.fallbackToSystem,
-                      onChanged: enabled
-                          ? (value) => _updateDraft(
-                              _draft.copyWith(fallbackToSystem: value),
-                            )
-                          : null,
-                    ),
                   ),
                   appSettingsRowDivider,
                 ],
@@ -563,27 +570,17 @@ class _VoiceOutputSettingsFormState extends State<_VoiceOutputSettingsForm> {
             ),
           ),
           appSettingsRowDivider,
-          AppSettingsRow(
+          AppSettingsRow.toggle(
             key: const Key('tts-deepseek-reuse-key'),
             icon: Icons.key_outlined,
             title: '未填独立 Key 时复用 DeepSeek 模型 Key',
             help: '仅在主动开启后才允许语音引擎读取你在「AI 模型」中配置的 DeepSeek 密钥。',
-            enabled: enabled,
-            onTap: enabled
-                ? () => _updateDraft(
-                    _draft.copyWith(
-                      reuseDeepSeekModelKey: !_draft.reuseDeepSeekModelKey,
-                    ),
+            checked: _draft.reuseDeepSeekModelKey,
+            onChanged: enabled
+                ? (value) => _updateDraft(
+                    _draft.copyWith(reuseDeepSeekModelKey: value),
                   )
                 : null,
-            trailing: Switch(
-              value: _draft.reuseDeepSeekModelKey,
-              onChanged: enabled
-                  ? (value) => _updateDraft(
-                      _draft.copyWith(reuseDeepSeekModelKey: value),
-                    )
-                  : null,
-            ),
           ),
         ],
       ),
@@ -717,7 +714,8 @@ class _VoiceOutputSettingsFormState extends State<_VoiceOutputSettingsForm> {
     );
     return AppSettingsSection(
       title: 'OpenAI 兼容语音服务',
-      help: '支持标准 `/audio/speech` 接口；公网地址须为 HTTPS，本机回环（localhost / 127.0.0.1）允许 HTTP 且免密钥。',
+      help:
+          '支持标准 `/audio/speech` 接口；公网地址须为 HTTPS，本机回环（localhost / 127.0.0.1）允许 HTTP 且免密钥。',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -791,7 +789,8 @@ class _VoiceOutputSettingsFormState extends State<_VoiceOutputSettingsForm> {
     final isPost = _draft.customMethod.toUpperCase() != 'GET';
     return AppSettingsSection(
       title: '自定义 HTTP 语音接口',
-      help: '支持返回裸音频字节或 JSON（填写点分路径如 `output.audio.url` / `data.audio` 提取链接或 Base64）。',
+      help:
+          '支持返回裸音频字节或 JSON（填写点分路径如 `output.audio.url` / `data.audio` 提取链接或 Base64）。',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

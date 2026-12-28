@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../application/settings/app_settings_index.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/layout/ui_scale_scope.dart';
 import '../../core/theme/app_tokens.dart';
@@ -8,6 +9,7 @@ import 'adaptive_columns.dart';
 import 'app_chrome.dart';
 import 'app_common_widgets.dart';
 import 'app_help_label.dart';
+import 'detail_pane.dart';
 
 /// 设置页卡片内统一使用的行分隔线。
 const appSettingsRowDivider = Divider(
@@ -51,6 +53,68 @@ class AppSettingsRow extends StatelessWidget {
     this.onTap,
     this.enabled = true,
   });
+
+  /// 整行和开关使用同一个动作；保存或不可用时两处同步禁用。
+  factory AppSettingsRow.toggle({
+    Key? key,
+    Key? switchKey,
+    required IconData icon,
+    required String title,
+    required bool checked,
+    required ValueChanged<bool>? onChanged,
+    String? help,
+    String? value,
+    bool wrapValue = false,
+  }) {
+    final toggle = onChanged == null ? null : () => onChanged(!checked);
+    return AppSettingsRow(
+      key: key,
+      icon: icon,
+      title: title,
+      help: help,
+      value: value,
+      wrapValue: wrapValue,
+      enabled: onChanged != null,
+      trailing: Semantics(
+        container: true,
+        label: title,
+        toggled: checked,
+        enabled: onChanged != null,
+        excludeSemantics: true,
+        onTap: toggle,
+        child: Switch(key: switchKey, value: checked, onChanged: onChanged),
+      ),
+      onTap: toggle,
+    );
+  }
+
+  /// 目录和搜索复用同一行，标题与详情页导航使用同一份定义。
+  factory AppSettingsRow.link(
+    BuildContext context,
+    AppSettingEntryId id, {
+    Key? key,
+    required IconData icon,
+    required WidgetBuilder builder,
+    String? value,
+    String? help,
+    bool enabled = true,
+    double? maxWidth,
+  }) => AppSettingsRow(
+    key: key,
+    icon: icon,
+    title: id.entry.title,
+    value: value,
+    help: help ?? id.entry.subtitle,
+    enabled: enabled,
+    onTap: enabled
+        ? () => openDetailPane<void>(
+            context,
+            label: id.entry.title,
+            builder: builder,
+            maxWidth: maxWidth,
+          )
+        : null,
+  );
 
   final IconData icon;
   final String title;
@@ -97,8 +161,10 @@ class AppSettingsRow extends StatelessWidget {
             240.0,
           );
           final stacked =
-              wrapValue &&
               hasValue &&
+              (wrapValue ||
+                  trailing != null ||
+                  MediaQuery.textScalerOf(context).scale(1) > 1.3) &&
               constraints.maxWidth <
                   MediaQuery.textScalerOf(context).scale(360);
           final valueStyle = text.bodyMedium?.copyWith(
@@ -136,7 +202,14 @@ class AppSettingsRow extends StatelessWidget {
                           children: [
                             heading,
                             const SizedBox(height: AppMetrics.spaceXs),
-                            Text(trimmedValue, style: valueStyle),
+                            Text(
+                              trimmedValue,
+                              maxLines: wrapValue ? null : 2,
+                              overflow: wrapValue
+                                  ? null
+                                  : TextOverflow.ellipsis,
+                              style: valueStyle,
+                            ),
                           ],
                         )
                       : heading,
@@ -215,6 +288,14 @@ class AppSettingsSection extends StatelessWidget {
     this.padding = const EdgeInsets.symmetric(vertical: AppMetrics.spaceSm),
   });
 
+  AppSettingsSection.rows({
+    super.key,
+    required this.title,
+    required List<Widget> children,
+    this.help,
+  }) : padding = EdgeInsets.zero,
+       child = AppSettingsCardColumn(children: children);
+
   final String title;
   final Widget child;
   final String? help;
@@ -245,6 +326,18 @@ class AppSettingsSection extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 按目录中的分组显示当前可用的行，保持调用方给出的顺序。
+List<Widget> groupedSettingRows(Map<AppSettingEntryId, Widget> rows) {
+  final groups = <String, List<Widget>>{};
+  for (final row in rows.entries) {
+    (groups[row.key.entry.group] ??= []).add(row.value);
+  }
+  return [
+    for (final group in groups.entries)
+      AppSettingsSection.rows(title: group.key, children: group.value),
+  ];
 }
 
 /// 响应式设置分区网格：手机端单列纵向排布，平板/桌面宽屏自动双列瀑布流分栏。

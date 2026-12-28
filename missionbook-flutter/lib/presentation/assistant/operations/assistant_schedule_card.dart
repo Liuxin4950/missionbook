@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import '../../../domain/calendar_date.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -8,10 +9,13 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/assistant/assistant_schedule.dart';
+import '../../../application/assistant/assistant_tool_result.dart';
 import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/colors.dart';
 import '../../missions/shared/mission_display_widgets.dart';
+import '../../widgets/app_date_picker.dart';
 import '../../widgets/app_expansion.dart';
+import '../../widgets/app_sheets.dart';
 import 'assistant_tool_row.dart';
 
 class AssistantScheduleCard extends StatelessWidget {
@@ -31,9 +35,8 @@ class AssistantScheduleCard extends StatelessWidget {
       operation.status == AssistantOperationStatus.waitingConfirmation;
 
   Future<void> _edit(BuildContext context, Map<String, Object?> row) =>
-      showModalBottomSheet<void>(
+      showAppBottomSheet<void>(
         context: context,
-        sheetAnimationStyle: AppMotion.overlayStyle(context),
         isScrollControlled: true,
         useSafeArea: true,
         constraints: const BoxConstraints(maxWidth: 640),
@@ -70,9 +73,7 @@ class AssistantScheduleCard extends StatelessWidget {
     });
     if (error != null) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error)));
+        showAppNotice(context, error);
       }
       return;
     }
@@ -101,17 +102,12 @@ class AssistantScheduleCard extends StatelessWidget {
     final failed = operation.status == AssistantOperationStatus.failed;
     final success = operation.status == AssistantOperationStatus.succeeded;
     final editable = _waiting && !operation.planChecking;
-    Map<String, dynamic>? result;
-    try {
-      result = jsonDecode(operation.output ?? '') as Map<String, dynamic>;
-    } catch (_) {
-      /* 结果可能尚未返回。 */
-    }
-    final saved = <String, Map<String, dynamic>>{};
+    final result = decodeAssistantToolOutputMap(operation.output);
+    final saved = <String, Map<String, Object?>>{};
     if (success && result?['items'] is List) {
       for (final item in result!['items'] as List<dynamic>) {
-        if (item is Map<String, dynamic> && item['itemId'] is String) {
-          saved[item['itemId'] as String] = item;
+        if (item is Map && item['itemId'] is String) {
+          saved[item['itemId'] as String] = Map<String, Object?>.from(item);
         }
       }
     }
@@ -227,9 +223,7 @@ class AssistantScheduleCard extends StatelessWidget {
                           operation.callId,
                         );
                         if (error != null) {
-                          ScaffoldMessenger.of(
-                            context,
-                          ).showSnackBar(SnackBar(content: Text(error)));
+                          showAppNotice(context, error);
                         }
                       }
                     : null,
@@ -761,11 +755,13 @@ class _PlanItemEditorState extends State<_PlanItemEditor> {
                         : () async {
                             final initial =
                                 DateTime.tryParse(_date.text) ?? DateTime.now();
-                            final selected = await showDatePicker(
+                            final selected = await showAppDatePicker(
                               context: context,
                               initialDate: initial,
+                              currentDate: DateTime.now(),
                               firstDate: DateTime(1900),
                               lastDate: DateTime(9999, 12, 31),
+                              title: '选择日期',
                             );
                             if (selected != null && mounted) {
                               _date.text = calendarDate(selected);

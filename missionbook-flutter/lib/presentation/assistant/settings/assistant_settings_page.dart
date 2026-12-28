@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
@@ -28,6 +29,7 @@ import 'assistant_call_settings_page.dart';
 import 'assistant_voice_output_settings_page.dart';
 import 'assistant_planning_settings.dart';
 import 'assistant_permission_setting_tile.dart';
+import '../../../application/settings/app_settings_index.dart';
 import '../../../application/settings/device_capability_service.dart';
 import '../../../application/settings/device_settings_ports.dart';
 import '../../assistant/settings/development_mode_settings_page.dart';
@@ -44,6 +46,154 @@ import '../../widgets/app_common_widgets.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/detail_pane.dart';
+
+/// 助手设置与全局搜索共用入口、状态和可用条件。
+Map<AppSettingEntryId, Widget> assistantSettingRows(
+  BuildContext context, {
+  required AssistantController controller,
+  DevelopmentModeController? development,
+  bool saving = false,
+}) {
+  final scope = AssistantScope.maybeOf(context);
+  final records = RecordScope.maybeOf(context);
+  final canConfigure = !saving && !controller.isBusy;
+  final schedules = controller.planningSchedules;
+  final policy = controller.proactivePolicy;
+  final rows = <AppSettingEntryId, Widget>{};
+  void link(
+    AppSettingEntryId id,
+    String key,
+    IconData icon,
+    WidgetBuilder builder, {
+    String? value,
+    bool enabled = true,
+  }) {
+    rows[id] = AppSettingsRow.link(
+      context,
+      id,
+      key: Key(key),
+      icon: icon,
+      builder: builder,
+      value: value,
+      enabled: enabled,
+    );
+  }
+
+  link(
+    AppSettingEntryId.assistantModels,
+    'assistant-model-settings-entry',
+    Icons.auto_awesome_outlined,
+    (_) => AssistantModelSettingsPage(controller: controller),
+    value:
+        controller.providerCatalog
+            .modelOfProfile(controller.defaultProfileId)
+            ?.label ??
+        '未选择默认模型',
+    enabled: canConfigure,
+  );
+  link(
+    AppSettingEntryId.assistantExecution,
+    'assistant-execution-settings-entry',
+    Icons.tune_outlined,
+    (_) => AssistantExecutionSettingsPage(controller: controller),
+    value: controller.executionPolicy.summaryLabel,
+    enabled: canConfigure,
+  );
+  link(
+    AppSettingEntryId.assistantSkills,
+    'assistant-skills-entry',
+    Icons.menu_book_outlined,
+    (_) => PlanningSkillsPage(catalog: controller.skills),
+  );
+  if (records?.web != null) {
+    link(
+      AppSettingEntryId.assistantWebSearch,
+      'assistant-web-settings-entry',
+      Icons.travel_explore,
+      (_) => const WebSettingsPage(),
+    );
+  }
+  rows[AppSettingEntryId.assistantSpeechInput] =
+      AssistantSpeechSettingsPage.entry(
+        context,
+        key: const Key('assistant-speech-settings-entry'),
+        controller: controller,
+        enabled: canConfigure,
+      );
+  if (scope?.voiceOutput != null) {
+    rows[AppSettingEntryId.assistantVoiceOutput] =
+        AssistantVoiceOutputSettingsPage.entry(
+          context,
+          key: const Key('assistant-voice-output-settings-entry'),
+          controller: controller,
+          enabled: canConfigure,
+        );
+  }
+  if (scope?.voiceCall != null) {
+    link(
+      AppSettingEntryId.assistantVoiceCall,
+      'assistant-call-settings-entry',
+      Icons.phone_in_talk_outlined,
+      (_) => AssistantCallSettingsPage(controller: controller),
+      enabled: canConfigure,
+    );
+  }
+  if (records != null) {
+    link(
+      AppSettingEntryId.assistantMemory,
+      'assistant-memory-entry',
+      Icons.psychology_outlined,
+      (_) => const MemoryPage(),
+    );
+    link(
+      AppSettingEntryId.assistantAutoAnalysis,
+      'assistant-analysis-settings-entry',
+      Icons.auto_awesome_outlined,
+      (_) => const AnalysisSettingsPage(),
+    );
+  }
+  if (schedules != null) {
+    const id = AppSettingEntryId.assistantSchedules;
+    rows[id] = ListenableBuilder(
+      listenable: schedules,
+      builder: (context, _) {
+        final count = schedules.tasks.where((task) => task.enabled).length;
+        return AppSettingsRow.link(
+          context,
+          id,
+          key: const Key('assistant-planning-schedules-entry'),
+          icon: Icons.schedule_send_outlined,
+          value: count == 0 ? '未启用' : '$count 个启用',
+          builder: (_) => PlanningSchedulesPage(
+            controller: controller,
+            development: development,
+          ),
+        );
+      },
+    );
+  }
+  if (policy != null) {
+    link(
+      AppSettingEntryId.assistantSupervision,
+      'assistant-supervision-entry',
+      Icons.visibility_outlined,
+      (_) => AssistantSupervisionPage(
+        preferences: policy.preferences,
+        usage: scope?.usage,
+      ),
+    );
+  }
+  if (development != null && development.supported) {
+    link(
+      AppSettingEntryId.assistantDevelopment,
+      'assistant-development-mode-settings',
+      Icons.code_rounded,
+      (_) => DevelopmentModeSettingsPage(controller: development),
+      value: development.isNativeDesktop ? '本机 DSH 环境' : '本机 Linux 环境',
+    );
+  }
+  return rows;
+}
 
 /// 助手设置页的初始定位分区；用于外壳一次性定位到语音设置，无需轮询扫描。
 enum AssistantSettingsSection { general, speech }
@@ -112,6 +262,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   String? _result;
   bool? _overlayEnabled;
   bool _overlayBusy = false;
+  String? _overlayError;
   DeviceCapabilityService? _capabilities;
   bool _overlayRequested = false;
 
@@ -121,31 +272,39 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
           defaultTargetPlatform == TargetPlatform.windows);
 
   void _onCapabilitiesChanged() {
+    final capabilities = _capabilities;
+    if (capabilities?.snapshot == null) return;
+    _showOverlayState(
+      capabilities!.overlayEnabled,
+      capabilities.overlaySupported ? null : '当前设备不支持悬浮窗',
+    );
+  }
+
+  void _showOverlayState(bool? enabled, [String? error]) {
     if (!mounted) return;
-    final enabled = _capabilities?.overlayEnabled;
-    if (enabled != _overlayEnabled) {
-      setState(() => _overlayEnabled = enabled);
-    }
+    setState(() {
+      _overlayEnabled = enabled;
+      _overlayError = error;
+    });
   }
 
   Future<void> _loadOverlay() async {
     final capabilities = _capabilities;
     if (capabilities != null) {
       await capabilities.refresh();
-      if (mounted) {
-        setState(() => _overlayEnabled = capabilities.overlayEnabled);
+      if (capabilities.snapshot == null &&
+          identical(_capabilities, capabilities)) {
+        _showOverlayState(null, '读取悬浮窗状态失败');
       }
       return;
     }
     try {
       final enabled = await DeviceOverlayBridge.isAssistantOverlayEnabled();
-      if (mounted) setState(() => _overlayEnabled = enabled);
+      if (_capabilities == null) _showOverlayState(enabled);
     } on PlatformException catch (error) {
-      if (mounted) {
-        setState(() => _error = userErrorMessage(error, fallback: '读取悬浮窗状态失败'));
-      }
+      _showOverlayState(null, userErrorMessage(error, fallback: '读取悬浮窗状态失败'));
     } on MissingPluginException {
-      if (mounted) setState(() => _error = '当前设备不支持悬浮窗');
+      _showOverlayState(null, '当前设备不支持悬浮窗');
     }
   }
 
@@ -157,11 +316,12 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       final enabled = capabilities != null
           ? await capabilities.toggleAssistantOverlay()
           : await DeviceOverlayBridge.toggleAssistantOverlay();
-      if (mounted) setState(() => _overlayEnabled = enabled);
+      _showOverlayState(capabilities?.overlayEnabled ?? enabled);
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = userErrorMessage(error, fallback: '悬浮窗设置失败，请重试'),
+          () =>
+              _overlayError = userErrorMessage(error, fallback: '悬浮窗设置失败，请重试'),
         );
       }
     } finally {
@@ -183,8 +343,8 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
         if (target != null) {
           Scrollable.ensureVisible(
             target,
-            duration: AppMotion.standard,
-            curve: AppMotion.curve,
+            duration: AppMotion.resolve(target, AppMotion.standard),
+            curve: AppMotion.curveOf(target),
             alignment: 0.2,
           );
         }
@@ -196,19 +356,13 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final capabilities = AssistantScope.maybeOf(context)?.deviceCapabilities;
-    if (!identical(capabilities, _capabilities)) {
-      _capabilities?.removeListener(_onCapabilitiesChanged);
-      _capabilities = capabilities;
-      _capabilities?.addListener(_onCapabilitiesChanged);
-      if (capabilities != null) {
-        _overlayEnabled = capabilities.overlayEnabled ?? _overlayEnabled;
-        if (_overlaySupported) unawaited(capabilities.refresh());
-      }
-    }
-    if (!_overlayRequested && _overlaySupported) {
-      _overlayRequested = true;
-      if (_capabilities == null) unawaited(_loadOverlay());
-    }
+    if (_overlayRequested && identical(capabilities, _capabilities)) return;
+    _capabilities?.removeListener(_onCapabilitiesChanged);
+    _capabilities = capabilities;
+    _capabilities?.addListener(_onCapabilitiesChanged);
+    _overlayRequested = true;
+    _overlayEnabled = capabilities?.overlayEnabled;
+    if (_overlaySupported) unawaited(_loadOverlay());
   }
 
   @override
@@ -222,10 +376,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
     if (!mounted) return;
     final latestPersona = _controller.persona;
     final latestPermission = _controller.permissionMode;
-    final personaDirty = !mapEquals(
-      _readPersona().toJson(),
-      _syncedPersona.toJson(),
-    );
+    final personaDirty = !_readPersona().sameContent(_syncedPersona);
     final permissionDirty = _permission != _syncedPermission;
     if (!personaDirty && !_syncedPersona.sameContent(latestPersona)) {
       _applyPersonaToForm(latestPersona);
@@ -287,15 +438,21 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
   @override
   Widget build(BuildContext context) {
     final draft = _readPersona();
-    final personaChanged = !mapEquals(
-      draft.toJson(),
-      _controller.persona.toJson(),
-    );
+    final personaChanged = !draft.sameContent(_controller.persona);
     final changed = personaChanged || _permission != _controller.permissionMode;
     final validation = changed ? _validationError(draft) : null;
     final scope = AssistantScope.maybeOf(context);
     final hasBackup = scope?.backup != null && scope?.device != null;
-    final records = RecordScope.maybeOf(context);
+    final rows = assistantSettingRows(
+      context,
+      controller: _controller,
+      development: widget.page.development,
+      saving: _saving,
+    );
+    final supervision = rows.remove(AppSettingEntryId.assistantSupervision);
+    final development = rows.remove(AppSettingEntryId.assistantDevelopment);
+    const speech = AppSettingEntryId.assistantSpeechInput;
+    rows[speech] = KeyedSubtree(key: _speechEntry, child: rows[speech]!);
     return AssistantSettingsForm(
       title: '助手设置',
       maxContentWidth: AppLayout.settingsMaxWidth,
@@ -319,298 +476,54 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
           const SizedBox(height: AppMetrics.sectionGap),
           AppSettingsGrid(
             children: [
-              AppSettingsSection(
-                title: 'AI 能力',
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    AppSettingsRow(
-                      key: const Key('assistant-model-settings-entry'),
-                      icon: Icons.auto_awesome_outlined,
-                      title: 'AI 模型',
-                      value:
-                          _controller.providerCatalog
-                              .modelOfProfile(_controller.defaultProfileId)
-                              ?.label ??
-                          '未选择默认模型',
-                      help:
-                          '当前已配置 ${_controller.providerCatalog.providers.where((provider) => !provider.archived).length} 个服务，点击管理默认模型、摘要模型与服务商',
-                      onTap: _saving || _controller.isBusy
-                          ? null
-                          : () => openDetailPane<void>(
-                              context,
-                              label: 'AI 模型',
-                              builder: (_) => AssistantModelSettingsPage(
-                                controller: _controller,
-                              ),
-                            ),
-                    ),
-                    appSettingsRowDivider,
-                    AppSettingsRow(
-                      key: const Key('assistant-execution-settings-entry'),
-                      icon: Icons.tune_outlined,
-                      title: '执行循环与上下文',
-                      value: _controller.executionPolicy.summaryLabel,
-                      help: '配置单轮工具步数上限、重复提醒与熔断、自动压缩水位和持续目标续轮预算',
-                      onTap: _saving || _controller.isBusy
-                          ? null
-                          : () => openDetailPane<void>(
-                              context,
-                              label: '执行循环与上下文',
-                              builder: (_) => AssistantExecutionSettingsPage(
-                                controller: _controller,
-                              ),
-                            ),
-                    ),
-                    appSettingsRowDivider,
-                    AppSettingsRow(
-                      icon: Icons.menu_book_outlined,
-                      title: '规划技能',
-                      help: '查看助手可按需加载的操作指南',
-                      onTap: () => openDetailPane<void>(
-                        context,
-                        label: '规划技能',
-                        builder: (_) =>
-                            PlanningSkillsPage(catalog: _controller.skills),
-                      ),
-                    ),
-                    if (_controller.planningSchedules != null) ...[
-                      appSettingsRowDivider,
-                      AppSettingsRow(
-                        key: const Key('assistant-planning-schedules-entry'),
-                        icon: Icons.schedule_send_outlined,
-                        title: '定时任务',
-                        value: () {
-                          final activeCount = _controller
-                              .planningSchedules!
-                              .tasks
-                              .where((t) => t.enabled)
-                              .length;
-                          return activeCount > 0 ? '$activeCount 个启用' : '未启用';
-                        }(),
-                        help: '管理规划模式与开发环境（DSH）的定时触发任务与投递历史',
-                        onTap: () => openDetailPane<void>(
-                          context,
-                          label: '定时任务',
-                          builder: (_) => PlanningSchedulesPage(
-                            controller: _controller,
-                            development: widget.page.development,
-                          ),
-                        ),
-                      ),
-                    ],
-                    appSettingsRowDivider,
-                    KeyedSubtree(
-                      key: _speechEntry,
-                      child: AppSettingsRow(
-                        key: const Key('assistant-speech-settings-entry'),
-                        icon: Icons.mic_outlined,
-                        title: '语音输入',
-                        value:
-                            widget
-                                .page
-                                .controller
-                                .speechSettings
-                                .useTranscription
-                            ? '录音转写'
-                            : '离线识别',
-                        help: '配置离线语音识别或在线录音转写服务',
-                        onTap: _saving || _controller.isBusy
-                            ? null
-                            : () => openDetailPane<void>(
-                                context,
-                                label: '语音输入',
-                                builder: (_) => AssistantSpeechSettingsPage(
-                                  controller: _controller,
-                                  createVoiceTest: scope?.createVoiceTest,
-                                ),
-                              ),
-                      ),
-                    ),
-                    appSettingsRowDivider,
-                    AppSettingsRow(
-                      key: const Key('assistant-voice-output-settings-entry'),
-                      icon: Icons.record_voice_over_outlined,
-                      title: '朗读与音色',
-                      value: _controller.ttsSettings.summaryLabel,
-                      help: '选择系统音色或扩展 DeepSeek、小米 MiMo、OpenAI、硅基流动、百炼与自定义音色',
-                      onTap: _saving || _controller.isBusy
-                          ? null
-                          : () => openDetailPane<void>(
-                              context,
-                              label: '朗读与音色',
-                              builder: (_) => AssistantVoiceOutputSettingsPage(
-                                controller: _controller,
-                                voiceOutput: scope?.voiceOutput,
-                              ),
-                            ),
-                    ),
-                    appSettingsRowDivider,
-                    AppSettingsRow(
-                      key: const Key('assistant-call-settings-entry'),
-                      icon: Icons.phone_in_talk_outlined,
-                      title: '语音通话',
-                      help: '配置通话的停顿判停、插话打断、口语化回答与语音播报',
-                      onTap: _saving || _controller.isBusy
-                          ? null
-                          : () => openDetailPane<void>(
-                              context,
-                              label: '语音通话',
-                              builder: (_) => AssistantCallSettingsPage(
-                                controller: _controller,
-                              ),
-                            ),
-                    ),
-                    if (records != null) ...[
-                      appSettingsRowDivider,
-                      AppSettingsRow(
-                        key: const Key('assistant-memory-entry'),
-                        icon: Icons.psychology_outlined,
-                        title: 'AI 日记本',
-                        help: '查看与管理助手记录的偏好与事实',
-                        onTap: () => openDetailPane<void>(
-                          context,
-                          label: 'AI 日记本',
-                          builder: (_) => const MemoryPage(),
-                        ),
-                      ),
-                      if (records.web != null) ...[
-                        appSettingsRowDivider,
-                        AppSettingsRow(
-                          key: const Key('assistant-web-settings-entry'),
-                          icon: Icons.travel_explore,
-                          title: '联网搜索',
-                          help: '配置 Tavily 搜索 Key 与每月本地额度',
-                          onTap: () => openDetailPane<void>(
-                            context,
-                            label: '联网搜索',
-                            builder: (_) => const WebSettingsPage(),
-                          ),
-                        ),
-                      ],
-                      appSettingsRowDivider,
-                      AppSettingsRow(
-                        key: const Key('assistant-analysis-settings-entry'),
-                        icon: Icons.auto_awesome_outlined,
-                        title: '自动总结',
-                        help: '记录 · 任务 · 节点 · 目标',
-                        onTap: () => openDetailPane<void>(
-                          context,
-                          label: '自动总结',
-                          builder: (_) => const AnalysisSettingsPage(),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              AppSettingsSection(
-                title: '权限',
-                padding: EdgeInsets.zero,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildPermissionSection(),
-                    appSettingsRowDivider,
-                    AssistantPlanningSettings(
-                      controller: _controller,
-                      goals: scope?.goals,
-                    ),
-                    if (_controller.proactivePolicy case final policy?) ...[
-                      appSettingsRowDivider,
-                      AppSettingsRow(
-                        key: const Key('assistant-supervision-entry'),
-                        icon: Icons.visibility_outlined,
-                        title: '主动监督',
-                        help: '应用使用记录、智能监督、提醒频率与免提醒应用',
-                        onTap: () => openDetailPane<void>(
-                          context,
-                          label: '主动监督',
-                          builder: (_) => AssistantSupervisionPage(
-                            preferences: policy.preferences,
-                            usage: AssistantScope.maybeOf(context)?.usage,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (_overlaySupported ||
-                  widget.page.development != null ||
-                  hasBackup)
-                AppSettingsSection(
-                  title: '设备与扩展',
-                  padding: EdgeInsets.zero,
-                  child: AppSettingsCardColumn(
-                    children: [
-                      if (_overlaySupported)
-                        AppSettingsRow(
-                          icon: Icons.open_in_new_rounded,
-                          title: '跨应用悬浮窗',
-                          help: defaultTargetPlatform == TargetPlatform.windows
-                              ? '桌面快捷截图与提问'
-                              : '离开应用后显示 AI 悬浮入口',
-                          value: _overlayEnabled == null
-                              ? '读取中…'
-                              : _overlayBusy
-                              ? '切换中…'
-                              : null,
-                          trailing: Semantics(
-                            container: true,
-                            label: '跨应用悬浮窗',
-                            toggled: _overlayEnabled,
-                            enabled: _overlayEnabled != null && !_overlayBusy,
-                            excludeSemantics: true,
-                            onTap: _overlayEnabled == null || _overlayBusy
-                                ? null
-                                : _toggleOverlay,
-                            child: Switch(
-                              value: _overlayEnabled ?? false,
-                              onChanged: _overlayEnabled == null || _overlayBusy
-                                  ? null
-                                  : (_) => _toggleOverlay(),
-                            ),
-                          ),
-                          onTap: _overlayEnabled == null || _overlayBusy
-                              ? null
-                              : _toggleOverlay,
-                        ),
-                      if (widget.page.development != null)
-                        AppSettingsRow(
-                          key: const Key('assistant-development-mode-settings'),
-                          icon: Icons.code_rounded,
-                          title: '开发模式',
-                          value: widget.page.development!.isNativeDesktop
-                              ? '本机 DSH 环境'
-                              : '本机 Linux 环境',
-                          help: '管理本机开发环境、运行方式、模型同步与工具互通',
-                          onTap: () => openDetailPane<void>(
-                            context,
-                            label: '开发模式',
-                            builder: (_) => DevelopmentModeSettingsPage(
-                              controller: widget.page.development!,
-                            ),
-                          ),
-                        ),
-                      if (hasBackup)
-                        AppSettingsRow(
-                          key: const Key('assistant-backup-entry'),
-                          icon: Icons.archive_outlined,
-                          title: '数据备份',
-                          help: '导出或恢复任务、记录、附件与助手会话',
-                          onTap: () => openDetailPane<void>(
-                            context,
-                            label: '数据备份',
-                            builder: (_) => DataBackupPage(
-                              backup: scope!.backup!,
-                              device: scope.device!,
-                            ),
-                          ),
-                        ),
-                    ],
+              ...groupedSettingRows(rows),
+              AppSettingsSection.rows(
+                title: AppSettingEntryId.assistantSupervision.entry.group,
+                children: [
+                  _buildPermissionSection(),
+                  AssistantPlanningSettings(
+                    controller: _controller,
+                    goals: scope?.goals,
                   ),
+                  ?supervision,
+                ],
+              ),
+              if (_overlaySupported || development != null || hasBackup)
+                AppSettingsSection.rows(
+                  title: AppSettingEntryId.assistantDevelopment.entry.group,
+                  children: [
+                    if (_overlaySupported)
+                      AppSettingsRow.toggle(
+                        icon: Icons.open_in_new_rounded,
+                        title: '跨应用悬浮窗',
+                        help: defaultTargetPlatform == TargetPlatform.windows
+                            ? '桌面快捷截图与提问'
+                            : '离开应用后显示 AI 悬浮入口',
+                        value:
+                            _overlayError ??
+                            (_overlayEnabled == null
+                                ? '读取中…'
+                                : _overlayBusy
+                                ? '切换中…'
+                                : null),
+                        checked: _overlayEnabled ?? false,
+                        onChanged: _overlayEnabled == null || _overlayBusy
+                            ? null
+                            : (_) => _toggleOverlay(),
+                      ),
+                    ?development,
+                    if (hasBackup)
+                      AppSettingsRow.link(
+                        context,
+                        AppSettingEntryId.dataBackup,
+                        key: const Key('assistant-backup-entry'),
+                        icon: Icons.archive_outlined,
+                        builder: (_) => DataBackupPage(
+                          backup: scope!.backup!,
+                          device: scope.device!,
+                        ),
+                      ),
+                  ],
                 ),
             ],
           ),
@@ -695,14 +608,10 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                       try {
                         await Clipboard.setData(ClipboardData(text: copyText));
                         if (!mounted) return;
-                        ScaffoldMessenger.of(
-                          context,
-                        ).showSnackBar(const SnackBar(content: Text('已复制')));
+                        showAppNotice(context, '已复制');
                       } on PlatformException {
                         if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('复制失败，请重试')),
-                        );
+                        showAppNotice(context, '复制失败，请重试');
                       }
                     },
                     icon: const Icon(
@@ -854,12 +763,13 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                 style: textTheme.bodyLarge,
                 enabled: formEnabled,
                 maxLength: 24,
-                buildCounter: (
-                  context, {
-                  required currentLength,
-                  required isFocused,
-                  required maxLength,
-                }) => isFocused ? Text('$currentLength/$maxLength') : null,
+                buildCounter:
+                    (
+                      context, {
+                      required currentLength,
+                      required isFocused,
+                      required maxLength,
+                    }) => isFocused ? Text('$currentLength/$maxLength') : null,
                 decoration: const InputDecoration(
                   labelText: '角色名称',
                   hintText: '例如：小书、阿青',
@@ -871,12 +781,13 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                 style: textTheme.bodyLarge,
                 enabled: formEnabled,
                 maxLength: 24,
-                buildCounter: (
-                  context, {
-                  required currentLength,
-                  required isFocused,
-                  required maxLength,
-                }) => isFocused ? Text('$currentLength/$maxLength') : null,
+                buildCounter:
+                    (
+                      context, {
+                      required currentLength,
+                      required isFocused,
+                      required maxLength,
+                    }) => isFocused ? Text('$currentLength/$maxLength') : null,
                 decoration: const InputDecoration(
                   labelText: '对我的称呼',
                   hintText: '例如：小刘；留空使用自然称呼',
@@ -1123,7 +1034,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
       final history = await _controller.readPersonaHistory();
       if (!mounted) return;
       final current = _controller.persona;
-      final picked = await showDialog<AssistantPersona>(
+      final picked = await showAppDialog<AssistantPersona>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text('角色版本历史（${history.length}）'),
@@ -1135,7 +1046,8 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                     shrinkWrap: true,
                     children: [
                       for (final revision in history)
-                        ExpansionTile(
+                        AppExpansionTile(
+                          insetHeader: false,
                           title: Text(
                             '${revision.persona.name} · '
                             '${switch (revision.source) {
@@ -1171,7 +1083,7 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
         ),
       );
       if (picked == null || !mounted || _controller.isBusy) return;
-      final dirty = !mapEquals(_readPersona().toJson(), current.toJson());
+      final dirty = !_readPersona().sameContent(current);
       if (dirty) {
         final overwrite = await AppConfirmDialog.show(
           context: context,

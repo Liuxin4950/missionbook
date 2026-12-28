@@ -36,9 +36,16 @@ class _AssistantOutlineEditorState extends State<AssistantOutlineEditor> {
   void _remove(String key) {
     setState(() {
       _removed.add(key);
-      for (final node in _nodes) {
-        if (_removed.contains(node['parentKey'])) {
-          _removed.add(node['key'] as String);
+      var changed = true;
+      while (changed) {
+        changed = false;
+        for (final node in _nodes) {
+          final nodeKey = node['key'] as String;
+          if (!_removed.contains(nodeKey) &&
+              _removed.contains(node['parentKey'])) {
+            _removed.add(nodeKey);
+            changed = true;
+          }
         }
       }
     });
@@ -46,6 +53,8 @@ class _AssistantOutlineEditorState extends State<AssistantOutlineEditor> {
 
   void _save() {
     final input = <String, Object?>{
+      // 保留统一资源工具的路由键（method / scope / goalId 等），避免执行前丢失。
+      ...widget.input,
       for (final field in ['title', 'description', 'why'])
         field: _fields[field]!.text.trim(),
       'nodes': [
@@ -85,10 +94,24 @@ class _AssistantOutlineEditorState extends State<AssistantOutlineEditor> {
   @override
   Widget build(BuildContext context) {
     final depths = <String, int>{};
+    for (var pass = 0; pass < _nodes.length; pass++) {
+      var updated = false;
+      for (final node in _nodes) {
+        final key = node['key'] as String;
+        if (depths.containsKey(key)) continue;
+        final parent = node['parentKey'] as String?;
+        if (parent == null) {
+          depths[key] = 1;
+          updated = true;
+        } else if (depths.containsKey(parent)) {
+          depths[key] = depths[parent]! + 1;
+          updated = true;
+        }
+      }
+      if (!updated) break;
+    }
     for (final node in _nodes) {
-      depths[node['key'] as String] = node['parentKey'] == null
-          ? 1
-          : depths[node['parentKey']]! + 1;
+      depths.putIfAbsent(node['key'] as String, () => 1);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

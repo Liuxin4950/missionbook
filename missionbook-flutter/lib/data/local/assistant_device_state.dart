@@ -54,6 +54,25 @@ class AssistantDeviceState {
     DateTime.now().millisecondsSinceEpoch,
   );
 
+  /// 读取可随助手分区备份同步的完整键名设置（不加 `assistant_device:` 前缀）。
+  Future<Map<String, Object?>> loadSetting(String fullKey) async {
+    final value = await _read(fullKey);
+    if (value == null) return {};
+    try {
+      final map = jsonDecode(value);
+      return map is Map<String, Object?> ? map : {};
+    } on FormatException {
+      return {};
+    }
+  }
+
+  /// 保存可随助手分区备份同步的完整键名设置（不加 `assistant_device:` 前缀）。
+  Future<void> saveSetting(String fullKey, Map<String, Object?> value) => _write(
+    fullKey,
+    jsonEncode(value),
+    DateTime.now().millisecondsSinceEpoch,
+  );
+
   Future<String?> _read(String key) async {
     final row = await (db.select(
       db.appSettings,

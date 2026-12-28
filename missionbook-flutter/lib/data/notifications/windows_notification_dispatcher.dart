@@ -1,8 +1,67 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../domain/notifications/notification_models.dart';
 import '../../application/notifications/notification_ports.dart';
+
+/// Windows 待处理请求桌面提醒端口：优先尝试 Toast，失败时降级系统托盘气泡。
+class WindowsPendingRequestNotificationPort
+    implements PendingRequestNotificationPort {
+  WindowsPendingRequestNotificationPort({
+    FlutterLocalNotificationsPlugin? plugin,
+  }) : _plugin = plugin;
+
+  final FlutterLocalNotificationsPlugin? _plugin;
+  static const _deviceChannel = MethodChannel('mission_book/device');
+
+  @override
+  bool get supported => true;
+
+  @override
+  Future<void> show(PendingRequestNotification notification) async {
+    final plugin = _plugin;
+    if (plugin != null) {
+      try {
+        await plugin.show(
+          id: PendingRequestNotification.notificationIdFor(
+            notification.requestId,
+          ),
+          title: notification.title,
+          body: notification.body,
+          notificationDetails: const NotificationDetails(),
+          payload: notification.toPayload(),
+        );
+        return;
+      } catch (_) {
+        // Toast 插件未就绪或非 MSIX 失败时回退系统托盘气泡。
+      }
+    }
+    try {
+      await _deviceChannel.invokeMethod<bool>('showTrayBalloon', {
+        'title': notification.title,
+        'body': notification.body,
+      });
+    } on MissingPluginException {
+      // 测试或无托盘环境静默忽略。
+    } on PlatformException {
+      // 托盘不可用时保留应用内待处理中心入口。
+    }
+  }
+
+  @override
+  Future<void> cancel(String requestId) async {
+    final plugin = _plugin;
+    if (plugin == null) return;
+    try {
+      await plugin.cancel(
+        id: PendingRequestNotification.notificationIdFor(requestId),
+      );
+    } catch (_) {
+      // 非 MSIX 形态下忽略撤销失败。
+    }
+  }
+}
 
 /// Windows 分发端：C++/WinRT Toast。
 ///

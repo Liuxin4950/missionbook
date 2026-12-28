@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -10,6 +11,8 @@ import '../../../core/layout/app_layout.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_common_widgets.dart';
+import '../../widgets/app_expansion.dart';
+import '../../widgets/app_sheets.dart';
 import '../shared/assistant_markdown.dart';
 import '../shared/assistant_thinking.dart';
 import 'development_diff.dart';
@@ -862,9 +865,9 @@ class DevelopmentToolCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
         border: Border.all(color: context.appColors.hairline),
       ),
-      child: ExpansionTile(
+      child: AppExpansionTile(
         initiallyExpanded: needsAttention,
-        tilePadding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd),
+        insetHeader: false,
         childrenPadding: const EdgeInsets.fromLTRB(
           AppMetrics.spaceMd,
           0,
@@ -899,7 +902,6 @@ class DevelopmentToolCard extends StatelessWidget {
                 tooltip: '预览',
                 icon: const Icon(Icons.visibility_outlined),
                 iconSize: AppMetrics.iconMd,
-                visualDensity: VisualDensity.compact,
                 onPressed: () => unawaited(
                   showDevelopmentFilePreview(
                     context,
@@ -981,15 +983,13 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
       feedback = '复制失败，请重试';
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(feedback)));
+    showAppNotice(context, feedback);
   }
 
   Future<void> _selectText() async {
     final text = widget.item.text.trim();
     if (text.isEmpty) return;
-    await showDialog<void>(
+    await showAppDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
@@ -1019,9 +1019,7 @@ class _DevelopmentFinalAnswerState extends State<DevelopmentFinalAnswer> {
       );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法打开系统分享面板')));
+        showAppNotice(context, '无法打开系统分享面板');
       }
     }
   }

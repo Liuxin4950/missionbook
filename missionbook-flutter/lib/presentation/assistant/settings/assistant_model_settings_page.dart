@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -420,9 +421,7 @@ class _ModelOverviewState extends State<_ModelOverview> {
         '已删除「${provider.displayName}」',
         ...result.warnings,
       ].join('；');
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      showAppNotice(context, message);
     });
   }
 
@@ -457,9 +456,8 @@ class _ModelOverviewState extends State<_ModelOverview> {
     String? selectedProfileId,
     bool followDefault = false,
   }) async {
-    final selected = await showDialog<String>(
+    final selected = await showAppDialog<String>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       builder: (_) => AssistantModelChoicePicker(
         title: title,
         choices: _controller.providerCatalog.choices,

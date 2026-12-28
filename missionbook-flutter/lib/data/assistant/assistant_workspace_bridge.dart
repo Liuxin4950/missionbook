@@ -764,6 +764,12 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
         case 'clearAttachments':
           assistant.saveAttachments(null, const []);
           return _snapshot(compact: false);
+        case 'toggleReadAloud':
+          final speaker = readAloud;
+          if (speaker != null) {
+            await speaker.setEnabled(!speaker.enabled);
+          }
+          return _snapshot(compact: false);
         case 'voiceStart':
           if (desktopVoice == null || assistant.isBusy || _sending) {
             throw StateError('助手尚不能开始录音');
@@ -991,6 +997,17 @@ class AssistantWorkspaceBridge implements AssistantRecordHandoff {
       'assistantChatVisible': _assistantChatVisible && _appForeground,
       'pendingRequests': _pendingRequestSummaries,
       if (desktopVoice != null) 'canUseImages': assistant.supportsImages,
+      'readAloudAvailable': readAloud != null,
+      'readAloudEnabled': readAloud?.enabled ?? false,
+      'pendingQueueCount': assistant.pendingQueueCount,
+      if (assistant.activePlanningGoal case final goal?)
+        'activeGoal': {
+          'objective': goal.objective,
+          'phase': goal.phase.name,
+          'label': goal.phase.label,
+          'roundsStarted': goal.roundsStarted,
+          'maxGoalRounds': goal.maxGoalRounds,
+        },
       'operations': [
         for (final item in assistant.operations.reversed.take(8))
           if (compact

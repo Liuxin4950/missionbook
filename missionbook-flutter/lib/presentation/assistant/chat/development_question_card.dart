@@ -333,15 +333,12 @@ class _DevelopmentQuestionCardState extends State<DevelopmentQuestionCard> {
           controller: _custom[question.id],
           focusNode: _customFocus[question.id],
           enabled: !widget.answering,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             hintText: '其他回答',
             isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
+            contentPadding: EdgeInsets.symmetric(
               horizontal: AppMetrics.spaceMd,
               vertical: AppMetrics.spaceSm,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
             ),
           ),
         ),

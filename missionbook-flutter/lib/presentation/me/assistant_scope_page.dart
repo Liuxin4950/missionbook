@@ -6,6 +6,8 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../assistant/shared/assistant_display_widgets.dart';
 import '../../domain/calendar_date.dart';
+import '../widgets/app_date_picker.dart';
+import '../widgets/app_inputs.dart';
 import 'backup_scope_widgets.dart';
 
 /// 助手会话导出范围细化页：四种范围与搜索多选，空选时禁止提交。
@@ -71,11 +73,13 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
 
   Future<void> _pickDate({required bool from}) async {
     final initial = (from ? _from : _to) ?? DateTime.now();
-    final picked = await showDatePicker(
+    final picked = await showAppDatePicker(
       context: context,
       initialDate: initial,
+      currentDate: DateTime.now(),
       firstDate: DateTime(2010),
       lastDate: DateTime(2100),
+      title: from ? '选择开始日期' : '选择结束日期',
     );
     if (!mounted || picked == null) return;
     setState(() {
@@ -208,12 +212,10 @@ class _AssistantScopePageState extends State<AssistantScopePage> {
   Widget _sessionsCard(BuildContext context, TextTheme text) {
     final matches = _matchingConversations.toList();
     return scopeCard('指定会话', [
-      TextField(
-        key: const Key('assistant-scope-search'),
-        decoration: const InputDecoration(
-          hintText: '搜索标题或工作区路径',
-          prefixIcon: Icon(Icons.search_rounded, size: AppMetrics.iconSm),
-        ),
+      AppSearchField(
+        fieldKey: const Key('assistant-scope-search'),
+        dense: false,
+        hintText: '搜索标题或工作区路径',
         onChanged: (value) => setState(() => _query = value),
       ),
       const SizedBox(height: AppMetrics.spaceSm),

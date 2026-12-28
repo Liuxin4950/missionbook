@@ -11,7 +11,6 @@ import '../../widgets/app_top_bar.dart';
 import '../shared/record_shared.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 
-
 /// 各层总结共用分析服务的持久偏好，页面保存后立即约束后台取任务。
 class AnalysisSettingsPage extends StatefulWidget {
   const AnalysisSettingsPage({super.key});
@@ -146,104 +145,90 @@ class _AnalysisSettingsPageState extends State<AnalysisSettingsPage> {
       body: PageContentFrame(
         maxWidth: AppLayout.settingsFormMaxWidth,
         child: Column(
-              children: [
-                Expanded(
-                  child: _scopes == null
-                      ? _error == null
-                            ? const Center(child: CircularProgressIndicator())
-                            : AppEmptyState(
-                                title: _error!,
-                                actions: OutlinedButton(
-                                  onPressed: load,
-                                  child: const Text('重试'),
-                                ),
-                              )
-                      : ListView(
-                          padding: AppLayout.pagePadding(context),
-                          children: [
-                            AppSettingsSection(
-                              title: '自动总结范围',
-                              padding: EdgeInsets.zero,
-                              child: AppSettingsCardColumn(
-                                children: [
-                                  for (final entry in labels.entries)
-                                    AppSettingsRow(
-                                      icon: switch (entry.key) {
-                                        AnalysisScope.mission => Icons.task_alt,
-                                        AnalysisScope.node =>
-                                          Icons.account_tree_outlined,
-                                        _ => Icons.flag_outlined,
-                                      },
-                                      title: entry.value.$1,
-                                      help: entry.value.$2,
-                                      enabled: !_saving,
-                                      trailing: Switch(
-                                        key: Key(
-                                          'analysis-auto-${entry.key.name}',
-                                        ),
-                                        value: _scopes!.contains(entry.key),
-                                        onChanged: _saving
-                                            ? null
-                                            : (value) => setState(() {
-                                                if (value) {
-                                                  _scopes!.add(entry.key);
-                                                } else {
-                                                  _scopes!.remove(entry.key);
-                                                }
-                                              }),
-                                      ),
-                                      onTap: () => setState(() {
-                                        if (!_scopes!.remove(entry.key)) {
-                                          _scopes!.add(entry.key);
-                                        }
-                                      }),
-                                    ),
-                                ],
-                              ),
+          children: [
+            Expanded(
+              child: _scopes == null
+                  ? _error == null
+                        ? const Center(child: CircularProgressIndicator())
+                        : AppEmptyState(
+                            title: _error!,
+                            actions: OutlinedButton(
+                              onPressed: load,
+                              child: const Text('重试'),
                             ),
-                            const SizedBox(height: AppMetrics.spaceLg),
-                            AppSettingsSection(
-                              title: '对话记忆',
-                              padding: EdgeInsets.zero,
-                              child: AppSettingsRow(
-                                icon: Icons.psychology_outlined,
-                                title: '自动整理对话记忆',
-                                help: _memoryEnabled
-                                    ? '自动从新对话提取偏好与事实'
-                                    : '已暂停抽取，已有记忆仍可使用',
-                                enabled: !_savingMemory,
-                                trailing: Switch(
-                                  key: const Key('analysis-auto-memory'),
-                                  value: _memoryEnabled,
-                                  onChanged: _savingMemory
+                          )
+                  : ListView(
+                      padding: AppLayout.pagePadding(context),
+                      children: [
+                        AppSettingsSection(
+                          title: '自动总结范围',
+                          padding: EdgeInsets.zero,
+                          child: AppSettingsCardColumn(
+                            children: [
+                              for (final entry in labels.entries)
+                                AppSettingsRow.toggle(
+                                  icon: switch (entry.key) {
+                                    AnalysisScope.mission => Icons.task_alt,
+                                    AnalysisScope.node =>
+                                      Icons.account_tree_outlined,
+                                    _ => Icons.flag_outlined,
+                                  },
+                                  title: entry.value.$1,
+                                  help: entry.value.$2,
+                                  switchKey: Key(
+                                    'analysis-auto-${entry.key.name}',
+                                  ),
+                                  checked: _scopes!.contains(entry.key),
+                                  onChanged: _saving
                                       ? null
-                                      : toggleMemory,
+                                      : (value) => setState(() {
+                                          if (value) {
+                                            _scopes!.add(entry.key);
+                                          } else {
+                                            _scopes!.remove(entry.key);
+                                          }
+                                        }),
                                 ),
-                                onTap: () => toggleMemory(!_memoryEnabled),
-                              ),
-                            ),
-                            if (_message != null)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: AppMetrics.spaceLg,
-                                ),
-                                child: Text(_message!),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
-                ),
-                PageFooterBar(
-                  maxContentWidth: AppLayout.settingsFormMaxWidth,
-                  child: AppSettingsFooterAction(
-                    child: FilledButton(
-                      key: const Key('analysis-save-settings'),
-                      onPressed: _scopes == null || _saving ? null : save,
-                      child: Text(_saving ? '正在保存…' : '保存设置'),
+                        const SizedBox(height: AppMetrics.spaceLg),
+                        AppSettingsSection(
+                          title: '对话记忆',
+                          padding: EdgeInsets.zero,
+                          child: AppSettingsRow.toggle(
+                            icon: Icons.psychology_outlined,
+                            title: '自动整理对话记忆',
+                            help: _memoryEnabled
+                                ? '自动从新对话提取偏好与事实'
+                                : '已暂停抽取，已有记忆仍可使用',
+                            switchKey: const Key('analysis-auto-memory'),
+                            checked: _memoryEnabled,
+                            onChanged: _savingMemory ? null : toggleMemory,
+                          ),
+                        ),
+                        if (_message != null)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              top: AppMetrics.spaceLg,
+                            ),
+                            child: Text(_message!),
+                          ),
+                      ],
                     ),
-                  ),
-                ),
-              ],
             ),
+            PageFooterBar(
+              maxContentWidth: AppLayout.settingsFormMaxWidth,
+              child: AppSettingsFooterAction(
+                child: FilledButton(
+                  key: const Key('analysis-save-settings'),
+                  onPressed: _scopes == null || _saving ? null : save,
+                  child: Text(_saving ? '正在保存…' : '保存设置'),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );

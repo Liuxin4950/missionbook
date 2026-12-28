@@ -47,6 +47,16 @@ void windowsAssistantOverlayMain() {
   WidgetsFlutterBinding.ensureInitialized();
   debugPrint('Windows overlay isolate started');
   final themeSettings = createThemeSettings();
+  final uiScaleSettings = createUiScaleSettings();
+  final motionSettings = createMotionSettings();
   unawaited(themeSettings.load());
-  runApp(WindowsAssistantOverlayApp(themeSettings: themeSettings));
+  unawaited(uiScaleSettings.load());
+  unawaited(motionSettings.load());
+  runApp(
+    WindowsAssistantOverlayApp(
+      themeSettings: themeSettings,
+      uiScaleSettings: uiScaleSettings,
+      motionSettings: motionSettings,
+    ),
+  );
 }

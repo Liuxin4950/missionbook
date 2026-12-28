@@ -227,4 +227,42 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('设置页动画曲线入口可预览并持久化四档曲线', (tester) async {
+    String? saved;
+    final settings = MotionSettings(
+      read: () async => saved,
+      write: (value) async => saved = value,
+    );
+    addTearDown(settings.dispose);
+    await settings.load();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        builder: (context, child) =>
+            MotionSettingsHost(settings: settings, child: child!),
+        home: SettingsPage(device: TestAppDevice(), backup: TestBackup()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('page-motion-curve')), findsNothing);
+    await tester.tap(find.byKey(const Key('page-motion-system')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('motion-tab-curve')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('motion-curve-replay')), findsOneWidget);
+    for (final curve in [
+      MotionCurveStyle.snappy,
+      MotionCurveStyle.expressive,
+      MotionCurveStyle.gentle,
+      MotionCurveStyle.standard,
+    ]) {
+      await tester.tap(find.byKey(ValueKey('motion-curve-${curve.name}')));
+      await tester.pumpAndSettle();
+      expect(settings.curveStyle, curve);
+      expect(jsonDecode(saved!)['curveStyle'], curve.name);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

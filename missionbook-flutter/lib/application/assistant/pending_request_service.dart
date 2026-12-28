@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -56,6 +57,10 @@ final class PendingRequestService extends ChangeNotifier {
   final Map<String, PendingRequest> _manualRequests = {};
   final Set<String> _inflight = {};
   final Map<String, PendingRequestStatus> _temporaryStatuses = {};
+  final Map<String, int> _firstSeenCreatedAt = {};
+  bool _persisting = false;
+  bool _persistAgain = false;
+  String? _lastPersistedFingerprint;
 
   List<PendingRequest> _requests = const [];
   Map<String, Map<String, PendingRequestAdapter?>> _actionAdapters = const {};
@@ -147,7 +152,28 @@ final class PendingRequestService extends ChangeNotifier {
       }
     }
     final merged = _merge(collected);
-    _requests = merged.requests;
+    final liveIdsAfterMerge = <String>{};
+    _requests = [
+      for (final request in merged.requests)
+        (() {
+          final id = request.header.id;
+          liveIdsAfterMerge.add(id);
+          final stableCreatedAt = request.header.source ==
+                  PendingRequestSource.recovery
+              ? request.header.createdAt
+              : _firstSeenCreatedAt.putIfAbsent(
+                  id,
+                  () => request.header.createdAt > 0
+                      ? request.header.createdAt
+                      : _clock().millisecondsSinceEpoch,
+                );
+          if (stableCreatedAt == request.header.createdAt) return request;
+          return request.copyWith(
+            header: request.header.copyWith(createdAt: stableCreatedAt),
+          );
+        })(),
+    ];
+    _firstSeenCreatedAt.removeWhere((id, _) => !liveIdsAfterMerge.contains(id));
     _actionAdapters = merged.actionAdapters;
     notifyListeners();
     await _persist();
@@ -298,6 +324,7 @@ final class PendingRequestService extends ChangeNotifier {
 
   Future<void> _loadRecovery() async {
     final snapshots = await _store.loadAll();
+    _lastPersistedFingerprint = _snapshotFingerprint(snapshots);
     _recoveryRequests
       ..clear()
       ..addEntries(
@@ -422,35 +449,77 @@ final class PendingRequestService extends ChangeNotifier {
     return primary;
   }
 
+  String _snapshotFingerprint(List<PendingRequestSnapshot> snapshots) =>
+      jsonEncode([
+        for (final s in snapshots)
+          {
+            'id': s.id,
+            'version': s.version,
+            'kind': s.kind,
+            'source': s.source,
+            'status': s.status,
+            'summary': s.summary,
+            'createdAt': s.createdAt,
+            'blockingReason': s.blockingReason,
+            'expiresAt': s.expiresAt,
+            'target': s.target?.toJson(),
+            'resultRef': s.resultRef,
+            'dedupeKey': s.dedupeKey,
+            'actions': [
+              for (final a in s.actions)
+                {
+                  'id': a.identity,
+                  'label': a.label,
+                  'enabled': a.enabled,
+                  'requiresUi': a.requiresUi,
+                  'takesText': a.takesText,
+                },
+            ],
+          },
+      ]);
+
   Future<void> _persist() async {
-    if (!_loaded) return;
+    if (!_loaded || _disposed) return;
+    if (_persisting) {
+      _persistAgain = true;
+      return;
+    }
+    _persisting = true;
     try {
-      final now = _clock().millisecondsSinceEpoch;
-      final snapshots = <PendingRequestSnapshot>[
-        for (final request in _requests)
-          if (request.header.source != PendingRequestSource.supervision &&
-              request.header.kind != PendingRequestKind.capability &&
-              _isPersistable(request.header.status))
-            PendingRequestSnapshot(
-              id: request.header.id,
-              version: request.header.version,
-              kind: request.header.kind.name,
-              source: request.header.source.name,
-              status: request.header.status.name,
-              summary: request.header.summary,
-              createdAt: request.header.createdAt,
-              updatedAt: now,
-              actions: request.header.actions,
-              blockingReason: request.header.blockingReason,
-              expiresAt: request.header.expiresAt,
-              target: request.header.target,
-              resultRef: request.header.resultRef,
-              dedupeKey: request.header.dedupeKey,
-            ),
-      ];
-      await _store.replaceAll(snapshots);
+      do {
+        _persistAgain = false;
+        final now = _clock().millisecondsSinceEpoch;
+        final snapshots = <PendingRequestSnapshot>[
+          for (final request in _requests)
+            if (request.header.source != PendingRequestSource.supervision &&
+                request.header.kind != PendingRequestKind.capability &&
+                _isPersistable(request.header.status))
+              PendingRequestSnapshot(
+                id: request.header.id,
+                version: request.header.version,
+                kind: request.header.kind.name,
+                source: request.header.source.name,
+                status: request.header.status.name,
+                summary: request.header.summary,
+                createdAt: request.header.createdAt,
+                updatedAt: now,
+                actions: request.header.actions,
+                blockingReason: request.header.blockingReason,
+                expiresAt: request.header.expiresAt,
+                target: request.header.target,
+                resultRef: request.header.resultRef,
+                dedupeKey: request.header.dedupeKey,
+              ),
+        ];
+        final fingerprint = _snapshotFingerprint(snapshots);
+        if (fingerprint == _lastPersistedFingerprint) continue;
+        await _store.replaceAll(snapshots);
+        _lastPersistedFingerprint = fingerprint;
+      } while (_persistAgain && !_disposed);
     } catch (error) {
       debugPrint('PendingRequestService 持久化失败: $error');
+    } finally {
+      _persisting = false;
     }
   }
 }

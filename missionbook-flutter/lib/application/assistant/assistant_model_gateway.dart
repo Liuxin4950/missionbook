@@ -104,19 +104,30 @@ class _AssistantModelGateway {
       throw const AnalysisInterrupted();
     }
     final configuration = _controller._configuration;
-    final profileId = imageKey == null && pageImage == null
+    var profileId = imageKey == null && pageImage == null
         ? configuration.summaryModelProfile
         : _controller.modelProfileId;
+    var profile = configuration.profile(profileId);
+    // 主模型不支持视觉时，自动回退到目录中首个已配置凭据的支持视觉模型。
+    if ((imageKey != null || pageImage != null) && !profile.supportsImages) {
+      final fallback = configuration.profiles.where((candidate) =>
+          candidate.supportsImages &&
+          (_controller._settings.profileHasCredential(candidate.id) ||
+              _controller._modelOverrides.containsKey(candidate.id))).firstOrNull;
+      if (fallback != null) {
+        profileId = fallback.id;
+        profile = fallback;
+      }
+    }
     if (!_controller._settings.profileHasCredential(profileId) &&
         !_controller._modelOverrides.containsKey(profileId)) {
       throw const AnalysisUnavailable('未配置可用模型，请先保存助手API Key');
     }
-    final profile = configuration.profile(profileId);
     final role = assistantRoleContext(
       mainTool ? _controller._sessions.requestPersona : _controller.persona,
     );
     if ((imageKey != null || pageImage != null) && !profile.supportsImages) {
-      throw const AnalysisUnavailable('当前模型不支持图片，原图尚未理解');
+      throw const AnalysisUnavailable('当前模型不支持图片，且目录中未配置支持视觉的模型');
     }
     return _request(
       owner: mainTool

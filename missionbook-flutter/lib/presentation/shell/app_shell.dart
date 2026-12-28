@@ -1,3 +1,4 @@
+import '../widgets/app_notice.dart';
 import '../../application/notifications/pending_request_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -141,8 +142,7 @@ class _AppShellState extends State<AppShell> {
     _detailPane.setOpenSubpagesInPane(settings.openSubpagesInPane);
   }
 
-  void _message(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) => showAppNotice(context, text);
 
   /// 原生入口只在移动端存在：其它平台静默跳过，只有真正的读取失败才提示。
   Future<void> _platformRead(
@@ -726,24 +726,27 @@ class _AppShellState extends State<AppShell> {
       openNode: (id) => _assistantEntry.currentState?.openNodeMenu(id),
       child: pageBody,
     );
-    final compact = AppLayout.windowClassOf(context) == WindowClass.compact;
+    // 侧栏 vs 底部胶囊只按宽度分档：横屏矮窗口（宽 ≥600、高 <480）保留可滚动侧栏以让出纵向阅读空间。
+    final compact =
+        AppLayout.windowClassForWidth(MediaQuery.sizeOf(context).width) ==
+        WindowClass.compact;
     return DetailPaneScope(
       controller: _detailPane,
       child: ListenableBuilder(
         listenable: _detailPane,
         builder: (context, _) {
           final paneFullScreen = _detailPane.isPaneFullScreen;
-          final windowWidth = MediaQuery.sizeOf(context).width;
+          final windowSize = MediaQuery.sizeOf(context);
+          final windowWidth = windowSize.width;
           final shellSplit =
               _detailPane.hasContent &&
               !paneFullScreen &&
+              !compact &&
+              windowSize.height >= AppLayout.compactHeight &&
               AppLayout.canSplitPane(
                 math.max(
                   0.0,
-                  windowWidth -
-                      (compact
-                          ? 0.0
-                          : AppLayout.railWidthForWindow(windowWidth)),
+                  windowWidth - AppLayout.railWidthForWindow(windowWidth),
                 ),
               );
           final shellPaused = _detailPane.hasContent && !shellSplit;
@@ -828,7 +831,11 @@ class _AppShellState extends State<AppShell> {
                   ? 0.0
                   : AppLayout.railWidthForWindow(width);
               final contentWidth = math.max(0.0, width - railWidth);
-              final canSplit = AppLayout.canSplitPane(contentWidth);
+              final canSplit =
+                  !compact &&
+                  MediaQuery.sizeOf(context).height >=
+                      AppLayout.compactHeight &&
+                  AppLayout.canSplitPane(contentWidth);
               final split =
                   _detailPane.hasContent && canSplit && !paneFullScreen
                   ? _detailPane.resolvePaneGeometry(
@@ -1143,7 +1150,7 @@ class _AppShellState extends State<AppShell> {
                             context,
                             AppMotion.standard,
                           ),
-                          curve: AppMotion.curve,
+                          curve: AppMotion.spatialCurveOf(context),
                           start:
                               itemWidth * _selectedIndex +
                               (_selectedIndex >= 2 ? assistantSlotWidth : 0),
@@ -1238,11 +1245,11 @@ class _AppShellState extends State<AppShell> {
         key: ValueKey(duration),
         scale: selected ? 1.06 : 1,
         duration: duration,
-        curve: AppMotion.curve,
+        curve: AppMotion.spatialCurveOf(context),
         child: TweenAnimationBuilder<Color?>(
           tween: ColorTween(end: foreground),
           duration: duration,
-          curve: AppMotion.curve,
+          curve: AppMotion.curveOf(context),
           builder: (_, color, _) => Icon(
             selected ? selectedIcon : icon,
             size: AppMetrics.iconLg,
@@ -1254,7 +1261,7 @@ class _AppShellState extends State<AppShell> {
     final labelWidget = AnimatedDefaultTextStyle(
       key: ValueKey(duration),
       duration: duration,
-      curve: AppMotion.curve,
+      curve: AppMotion.curveOf(context),
       style:
           ((extended
                       ? Theme.of(context).textTheme.labelMedium
@@ -1421,7 +1428,7 @@ class _RailSelectionIndicatorState extends State<_RailSelectionIndicator> {
           AnimatedPositioned(
             key: ValueKey(duration),
             duration: duration,
-            curve: AppMotion.curve,
+            curve: AppMotion.spatialCurveOf(context),
             left: rect.left,
             top: rect.top,
             width: rect.width,

@@ -1,3 +1,4 @@
+import '../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -92,11 +93,9 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
     super.dispose();
   }
 
-  void _showSnack(String message, {SnackBarAction? action}) {
+  void _showSnack(String message, {AppNoticeAction? action}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message), action: action));
+    showAppNotice(context, message, action: action);
   }
 
   void _switchAuthMode(bool register) {
@@ -119,7 +118,10 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
     final confirmPassword = _confirmPasswordController.text;
     final nickname = _nicknameController.text.trim();
 
-    if (email.isEmpty || !email.contains('@') || email.startsWith('@') || email.endsWith('@')) {
+    if (email.isEmpty ||
+        !email.contains('@') ||
+        email.startsWith('@') ||
+        email.endsWith('@')) {
       setState(() => _formError = '请输入有效的邮箱地址');
       return;
     }
@@ -341,7 +343,7 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
       _showSnack(
         next ? '已为「${device.deviceName}」开启云端同步' : '已关闭该设备的云端同步',
         action: next && device.currentDevice && widget.snapshotSync != null
-            ? SnackBarAction(label: '同步中心', onPressed: _openSyncCenter)
+            ? (label: '同步中心', onPressed: _openSyncCenter)
             : null,
       );
     } on CloudApiException catch (error) {
@@ -350,31 +352,21 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
   }
 
   Future<void> _revokeDevice(CloudDevice device) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('下线该设备？'),
-        content: Text(
-          device.currentDevice
-              ? '这将退出当前设备的登录状态，本地任务与记录不会被删除。'
-              : '将立即吊销「${device.deviceName}」的刷新会话，对方需重新登录。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确认下线'),
-          ),
-        ],
-      ),
+      title: '下线该设备？',
+      message: device.currentDevice
+          ? '这将退出当前设备的登录状态，本地任务与记录不会被删除。'
+          : '将立即吊销「${device.deviceName}」的刷新会话，对方需重新登录。',
+      confirmText: '确认下线',
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     try {
       await widget.account.revokeDevice(device.deviceId);
-      _showSnack(device.currentDevice ? '已退出当前设备' : '已下线「${device.deviceName}」');
+      _showSnack(
+        device.currentDevice ? '已退出当前设备' : '已下线「${device.deviceName}」',
+      );
     } on CloudApiException catch (error) {
       _showSnack(error.displayMessage);
     }
@@ -390,24 +382,14 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
   }
 
   Future<void> _logoutAll() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('退出全部设备？'),
-        content: const Text('所有设备上的登录会话都将被立即吊销，本机任务与记录不受影响。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('全部退出'),
-          ),
-        ],
-      ),
+      title: '退出全部设备？',
+      message: '所有设备上的登录会话都将被立即吊销，本机任务与记录不受影响。',
+      confirmText: '全部退出',
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     try {
       await widget.account.logoutAllDevices();
       _showSnack('已退出所有设备');
@@ -419,27 +401,16 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
   Future<void> _unbindSync() async {
     final sync = widget.snapshotSync;
     if (sync == null) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('解除本机同步绑定？'),
-        content: const Text(
+      title: '解除本机同步绑定？',
+      message:
           '将解除本机与旧同步账号的绑定，并清空本地同步基线与待处理冲突；任务、记录、会话与附件不会删除，下次同步会按当前登录账号重新比对。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            key: const Key('cloud-reset-sync-binding-confirm'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确认解除'),
-          ),
-        ],
-      ),
+      confirmText: '确认解除',
+      confirmKey: const Key('cloud-reset-sync-binding-confirm'),
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     try {
       await sync.unbind();
       if (mounted) setState(() => _syncBinding = null);
@@ -766,7 +737,9 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                   ? const [AutofillHints.newPassword]
                   : const [AutofillHints.password],
               onChanged: (_) => _clearErrorOnEdit(),
-              onSubmitted: _registerMode ? null : (_) => unawaited(_submitAuth()),
+              onSubmitted: _registerMode
+                  ? null
+                  : (_) => unawaited(_submitAuth()),
               decoration: InputDecoration(
                 labelText: _registerMode ? '密码（8-72 位）' : '密码',
                 hintText: _registerMode ? '请输入至少 8 位密码' : '请输入登录密码',
@@ -807,7 +780,9 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                               size: AppMetrics.iconMd,
                             ),
                             suffixIcon: IconButton(
-                              tooltip: _obscureConfirmPassword ? '显示密码' : '隐藏密码',
+                              tooltip: _obscureConfirmPassword
+                                  ? '显示密码'
+                                  : '隐藏密码',
                               onPressed: () => setState(
                                 () => _obscureConfirmPassword =
                                     !_obscureConfirmPassword,
@@ -962,27 +937,18 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
               padding: EdgeInsets.zero,
               child: AppSettingsCardColumn(
                 children: [
-                  AppSettingsRow(
+                  AppSettingsRow.toggle(
                     key: const Key('cloud-current-device-sync-row'),
                     icon: currentDevice.syncEnabled
                         ? Icons.cloud_done_outlined
                         : Icons.cloud_off_outlined,
                     title: '允许本机云端同步',
                     help: '允许本机按同步中心的设置同步数据；新设备默认关闭',
-                    enabled: !busy,
-                    trailing: Switch(
-                      key: const Key('cloud-current-device-sync-switch'),
-                      value: currentDevice.syncEnabled,
-                      onChanged: busy
-                          ? null
-                          : (next) => _toggleSync(currentDevice, next),
-                    ),
-                    onTap: busy
+                    switchKey: const Key('cloud-current-device-sync-switch'),
+                    checked: currentDevice.syncEnabled,
+                    onChanged: busy
                         ? null
-                        : () => _toggleSync(
-                            currentDevice,
-                            !currentDevice.syncEnabled,
-                          ),
+                        : (next) => _toggleSync(currentDevice, next),
                   ),
                   if (sync != null) ...[
                     AppSettingsRow(
@@ -1120,7 +1086,10 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                 radius: AppMetrics.spaceXl,
                 backgroundColor: colors.primarySoft,
                 foregroundColor: colors.primary,
-                child: Text(avatarText, style: text.titleLarge?.copyWith(color: colors.primary)),
+                child: Text(
+                  avatarText,
+                  style: text.titleLarge?.copyWith(color: colors.primary),
+                ),
               ),
               const SizedBox(width: AppMetrics.spaceMd),
               Expanded(
@@ -1174,10 +1143,7 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '下一步：按需开启本机云端同步',
-                      style: text.titleSmall,
-                    ),
+                    Text('下一步：按需开启本机云端同步', style: text.titleSmall),
                     const SizedBox(height: AppMetrics.spaceXs),
                     Text(
                       '当前设备默认未开启同步，数据仅保存在本机。开启授权后可在同步中心细分选择要同步的业务域。',
@@ -1199,7 +1165,8 @@ class _CloudAccountPageState extends State<CloudAccountPage> {
               ),
             ),
           ] else if (syncEnabled &&
-              (widget.snapshotSync != null || widget.dataManagement != null)) ...[
+              (widget.snapshotSync != null ||
+                  widget.dataManagement != null)) ...[
             const SizedBox(height: AppMetrics.spaceLg),
             Wrap(
               spacing: AppMetrics.spaceSm,

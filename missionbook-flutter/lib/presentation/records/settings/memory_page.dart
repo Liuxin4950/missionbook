@@ -4,6 +4,7 @@ import '../../../domain/entities/goal_entities.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../application/goals/goal_service.dart';
 import '../../widgets/app_sheets.dart';
@@ -325,7 +326,9 @@ class _MemoryPageState extends State<MemoryPage> {
             return IconButton.filled(
               onPressed: edit,
               tooltip: '添加记忆',
-              style: IconButton.styleFrom(
+              style: AppTheme.surfaceIconButtonStyle(
+                context,
+                overlayTint: context.appColors.onPrimary,
                 foregroundColor: Theme.of(context).colorScheme.onPrimary,
               ),
               icon: const Icon(Icons.add_rounded),

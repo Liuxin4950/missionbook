@@ -12,6 +12,12 @@ class DevelopmentWebSurface extends StatelessWidget {
     required this.launchUrl,
     this.active = true,
     this.controller,
+    this.sandboxed = false,
+    this.onBlockedNavigation,
+    this.loadingLabel,
+    this.errorTitle,
+    this.errorHint,
+    this.switchActionLabel,
     required this.onOpenExternal,
     required this.onSwitchToNative,
   });
@@ -19,6 +25,12 @@ class DevelopmentWebSurface extends StatelessWidget {
   final String launchUrl;
   final bool active;
   final DevelopmentWebSurfaceController? controller;
+  final bool sandboxed;
+  final ValueChanged<Uri>? onBlockedNavigation;
+  final String? loadingLabel;
+  final String? errorTitle;
+  final String? errorHint;
+  final String? switchActionLabel;
   final VoidCallback onOpenExternal;
   final VoidCallback onSwitchToNative;
 
@@ -29,7 +41,10 @@ class DevelopmentWebSurface extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('当前平台暂不支持内嵌完整 DSH 视图。', textAlign: TextAlign.center),
+          Text(
+            errorHint ?? '当前平台暂不支持内嵌网页视图。',
+            textAlign: TextAlign.center,
+          ),
           const SizedBox(height: AppMetrics.spaceMd),
           Wrap(
             spacing: AppMetrics.spaceSm,
@@ -43,7 +58,7 @@ class DevelopmentWebSurface extends StatelessWidget {
               ),
               OutlinedButton(
                 onPressed: onSwitchToNative,
-                child: const Text('返回精简视图'),
+                child: Text(switchActionLabel ?? '返回精简视图'),
               ),
             ],
           ),

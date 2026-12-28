@@ -1,3 +1,4 @@
+import '../widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -34,10 +35,7 @@ class AboutPage extends StatelessWidget {
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: pageContentMaxWidth(
-              context,
-              AppLayout.settingsMaxWidth,
-            ),
+            maxWidth: pageContentMaxWidth(context, AppLayout.settingsMaxWidth),
           ),
           child: ListView(
             padding: AppLayout.pagePadding(context),
@@ -164,13 +162,12 @@ Future<void> _openExternalLink(BuildContext context, String value) async {
     }
   }
   if (opened || !context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: const Text('无法打开链接，可以复制后查看'),
-      action: SnackBarAction(
-        label: '复制链接',
-        onPressed: () => Clipboard.setData(ClipboardData(text: value)),
-      ),
+  showAppNotice(
+    context,
+    '无法打开链接，可以复制后查看',
+    action: (
+      label: '复制链接',
+      onPressed: () => Clipboard.setData(ClipboardData(text: value)),
     ),
   );
 }

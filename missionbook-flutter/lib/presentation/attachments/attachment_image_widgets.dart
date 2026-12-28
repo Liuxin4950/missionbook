@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
+import '../widgets/app_sheets.dart';
 
 /// 图片读取状态统一呈现；Future 由页面缓存，重试由页面重新读取同一张图片。
 class AttachmentImageLoader extends StatelessWidget {
@@ -220,9 +221,8 @@ class _AttachmentImagePreviewState extends State<AttachmentImagePreview> {
     final bytes = widget.bytes;
     final height = widget.height;
     // 图片本身就是入口。查看层不依赖所在草稿区域的 PopScope，关闭不会丢弃草稿。
-    showDialog<void>(
+    showAppDialog<void>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       // 背景铺满整屏，内容自己避让安全区；否则状态栏和底部会露出灰色遮罩。
       useSafeArea: false,
       builder: (context) {

@@ -1,4 +1,4 @@
-
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -7,6 +7,7 @@ import '../../../application/assistant/assistant_controller.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_sheets.dart';
 
 /// 解析规划输入框里的 `/goal` 或 `/目标` 指令；不匹配返回 null。
 class PlanningGoalCommand {
@@ -53,6 +54,7 @@ class PlanningGoalCard extends StatefulWidget {
 
 class _PlanningGoalCardState extends State<PlanningGoalCard> {
   bool _expanded = false;
+  bool _showAllVerification = false;
 
   @override
   Widget build(BuildContext context) {
@@ -71,26 +73,14 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
         colors.primary,
         colors.primarySoft,
       ),
-      PlanningGoalPhase.active => (
-        '待核对恢复',
-        colors.warning,
-        colors.warningSoft,
-      ),
+      PlanningGoalPhase.active => ('待核对恢复', colors.warning, colors.warningSoft),
       PlanningGoalPhase.paused => (
         '已暂停',
         colors.textSecondary,
         colors.surfaceMuted,
       ),
-      PlanningGoalPhase.blocked => (
-        '受阻',
-        colors.error,
-        colors.errorSoft,
-      ),
-      PlanningGoalPhase.complete => (
-        '已达成',
-        colors.primary,
-        colors.primarySoft,
-      ),
+      PlanningGoalPhase.blocked => ('受阻', colors.error, colors.errorSoft),
+      PlanningGoalPhase.complete => ('已达成', colors.primary, colors.primarySoft),
     };
 
     return Container(
@@ -309,7 +299,10 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
                                   : colors.warning,
                             ),
                           ),
-                          for (final item in report.items.take(4))
+                          for (final item
+                              in _showAllVerification
+                                  ? report.items
+                                  : report.items.take(4))
                             Padding(
                               padding: const EdgeInsets.only(
                                 top: AppMetrics.spaceXs,
@@ -317,6 +310,18 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
                               child: Text(
                                 '${item.passed ? "✓" : "✗"} ${item.criterion}：${item.evidence}',
                                 style: textTheme.bodySmall,
+                              ),
+                            ),
+                          if (report.items.length > 4)
+                            TextButton(
+                              onPressed: () => setState(
+                                () => _showAllVerification =
+                                    !_showAllVerification,
+                              ),
+                              child: Text(
+                                _showAllVerification
+                                    ? '收起验收明细'
+                                    : '查看全部 ${report.items.length} 项验收明细',
                               ),
                             ),
                         ],
@@ -337,6 +342,19 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
                         ),
                         label: const Text('编辑目标'),
                       ),
+                      OutlinedButton.icon(
+                        key: const Key('planning-goal-budget-button'),
+                        onPressed: () => _editBudget(context, goal),
+                        icon: const Icon(
+                          Icons.tune_rounded,
+                          size: AppMetrics.iconSm,
+                        ),
+                        label: Text(
+                          goal.roundsStarted >= goal.maxGoalRounds
+                              ? '调大轮数预算'
+                              : '调整预算',
+                        ),
+                      ),
                       if (goal.phase == PlanningGoalPhase.active && armed)
                         FilledButton.tonalIcon(
                           key: const Key('planning-goal-pause-button'),
@@ -356,15 +374,9 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
                               await widget.controller.resumePlanningGoal();
                             } catch (error) {
                               if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    userErrorMessage(
-                                      error,
-                                      fallback: '恢复持续目标失败',
-                                    ),
-                                  ),
-                                ),
+                              showAppNotice(
+                                context,
+                                userErrorMessage(error, fallback: '恢复持续目标失败'),
                               );
                             }
                           },
@@ -393,5 +405,31 @@ class _PlanningGoalCardState extends State<PlanningGoalCard> {
         ],
       ),
     );
+  }
+
+  Future<void> _editBudget(
+    BuildContext context,
+    PlanningGoalSnapshot goal,
+  ) async {
+    final raw = await showAppTextInputDialog(
+      context: context,
+      title: '调整自动续轮预算',
+      label: '最大续轮次数（1–512）',
+      initialValue: '${goal.maxGoalRounds}',
+      keyboardType: TextInputType.number,
+      confirmText: '保存预算',
+    );
+    if (raw == null || !context.mounted) return;
+    final parsed = int.tryParse(raw.trim());
+    if (parsed == null || parsed < 1 || parsed > 512) {
+      showAppNotice(context, '请输入 1–512 之间的整数');
+      return;
+    }
+    await widget.controller.editPlanningGoal(
+      objective: goal.objective,
+      maxGoalRounds: parsed,
+    );
+    if (!context.mounted) return;
+    showAppNotice(context, '已更新预算为 $parsed 轮');
   }
 }

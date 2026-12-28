@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 
 import '../../../application/errors/user_error_message.dart';
@@ -176,22 +177,15 @@ Future<bool> maintainMissions(
     if (!accepted) return false;
     final result = await service.applyMaintenance(proposal);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '已$label ${result['count']} 项，跳过 ${(result['skippedIds'] as List).length} 项',
-          ),
-        ),
+      showAppNotice(
+        context,
+        '已$label ${result['count']} 项，跳过 ${(result['skippedIds'] as List).length} 项',
       );
     }
     return true;
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(userErrorMessage(error, fallback: '操作失败，请刷新后重试')),
-        ),
-      );
+      showAppNotice(context, userErrorMessage(error, fallback: '操作失败，请刷新后重试'));
     }
     return false;
   }
@@ -227,9 +221,7 @@ class _MissionRetryButtonState extends State<MissionRetryButton> {
         ),
       );
       if (mounted && saved == true) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('已创建新的尝试，可在对应日期查看')));
+        showAppNotice(context, '已创建新的尝试，可在对应日期查看');
       }
     } finally {
       if (mounted) setState(() => _opening = false);

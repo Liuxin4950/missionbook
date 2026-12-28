@@ -127,7 +127,8 @@ class DatabaseBackupRestorer implements BackupRestorer {
         // 数据库已提交；本机资源与开发归档写回失败不能谎报“原数据已保留”。
         try {
           await localResources?.apply(archive.resourceFiles, targets);
-          if (archive.developmentFiles.isNotEmpty) {
+          if (archive.developmentFiles.isNotEmpty &&
+              developmentArchives.supportsWrite) {
             await developmentArchives.writeArchives(
               _developmentArchive(archive),
               archive.developmentFiles,

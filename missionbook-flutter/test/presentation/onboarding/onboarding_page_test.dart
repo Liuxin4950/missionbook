@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/settings/appearance_settings.dart';
+import 'package:mission_book/application/settings/device_settings_ports.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
 import 'package:mission_book/core/theme/app_tokens.dart';
 import 'package:mission_book/presentation/launch/launch_page.dart';
@@ -217,7 +218,9 @@ void main() {
     final font = FontLoader('UiPreview')
       ..addFont(
         File(
-          '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+          Platform.isWindows
+              ? 'C:/Windows/Fonts/msyh.ttc'
+              : '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
         ).readAsBytes().then(ByteData.sublistView),
       );
     await font.load();
@@ -324,6 +327,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('onboarding-next')));
     await tester.pumpAndSettle();
+    await _capture(tester, 'permissions-390');
     expect(started, 1);
     expect(finishes, 0);
     expect(find.text('选择你想用到的功能'), findsOneWidget);
@@ -348,6 +352,28 @@ void main() {
     await tester.tap(find.byKey(const Key('onboarding-permissions-finish')));
     await tester.pumpAndSettle();
     expect(finishes, 1);
+  });
+
+  testWidgets('Windows 通知手动核对后不索取精确闹钟，不虚报已授权', (tester) async {
+    final gateway = _FakePermissionGateway()
+      ..snapshot = const AndroidPermissionSnapshot(
+        platform: DevicePlatform.windows,
+      );
+    await _open(
+      tester,
+      permissionGateway: gateway,
+      permissionSetupPending: true,
+    );
+    await tester.tap(find.byKey(const Key('permission-feature-reminders')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('onboarding-permissions-start')));
+    await tester.pumpAndSettle();
+    expect(find.text('打开通知设置'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('onboarding-permission-skip-item')));
+    await tester.pumpAndSettle();
+    expect(find.text('请以 Windows 通知设置为准'), findsOneWidget);
+    expect(find.text('已开启'), findsNothing);
+    expect(gateway.requests, isEmpty);
   });
 
   testWidgets('权限读取失败时可重试，已选功能后续可以继续', (tester) async {
@@ -480,7 +506,7 @@ void main() {
     await tester.tap(find.byKey(const Key('onboarding-permissions-back')));
     await tester.pumpAndSettle();
     expect(cleared, 1);
-    expect(find.text('有想法，交给书栖'), findsOneWidget);
+    expect(find.text('有想法，交给书祺'), findsOneWidget);
   });
 
   testWidgets('连续过渡保留同一卡片且有真实中间位置，支持反向返回', (tester) async {
@@ -562,7 +588,20 @@ void main() {
           return true;
         },
       );
+      final firstAction = tester.getSize(
+        find.byKey(const Key('onboarding-next')),
+      );
       for (var i = 0; i < 3; i++) {
+        if (size == const Size(390, 844)) {
+          await _capture(tester, 'guide-390-$i');
+          final button = tester.getCenter(
+            find.byKey(const Key('onboarding-next')),
+          );
+          expect(
+            button.dy,
+            inInclusiveRange(size.height * .56, size.height * .82),
+          );
+        }
         expect(tester.takeException(), isNull);
         expect(
           find.byKey(const Key('onboarding-next')).hitTestable(),
@@ -586,6 +625,12 @@ void main() {
         home: LaunchPage(onContinue: () {}),
       );
       expect(find.text('MissionBook'), findsOneWidget);
+      if (size.width == 390) {
+        expect(
+          tester.getSize(find.byKey(const Key('launch-continue'))),
+          firstAction,
+        );
+      }
       expect(
         find.byKey(const Key('launch-continue')).hitTestable(),
         findsOneWidget,

@@ -99,28 +99,12 @@ class _MakeupButtonState extends State<MakeupExecutionButton> {
               VerificationPolicy.requiredEvidence &&
           !(detail.schedule.evidenceDeadlineAt?.isAfter(service.currentTime) ??
               false)) {
-        var input = '';
-        final value = await showDialog<String>(
+        final value = await showAppTextInputDialog(
           context: context,
-          builder: (c) => AlertDialog(
-            title: const Text('确认补做的材料截止'),
-            content: TextField(
-              onChanged: (value) => input = value,
-              decoration: const InputDecoration(
-                labelText: '新的截止时间，含时区的ISO8601',
-              ),
-            ),
-            actions: [
-              OutlinedButton(
-                onPressed: () => Navigator.pop(c),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(c, input),
-                child: const Text('确认'),
-              ),
-            ],
-          ),
+          title: '确认补做的材料截止',
+          label: '新的截止时间，含时区的ISO8601',
+          confirmText: '确认',
+          allowEmpty: true,
         );
         if (!mounted || value == null) return;
         deadline = parseZonedInstant(value.trim(), '材料截止时刻');

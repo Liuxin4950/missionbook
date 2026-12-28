@@ -26,10 +26,11 @@ internal class AssistantCaptureCapsuleView(
     private val onLongDone: () -> Unit,
     private val onLongCancel: () -> Unit,
 ) : LinearLayout(context) {
+    private val p = Theme.palette(context)
     private var longMode = false
     private val handle = TextView(context).apply {
         text = "⠿"
-        Theme.text(this, Theme.textBody, Theme.textSecondary)
+        Theme.text(this, Theme.textBody, p.textSecondary)
         gravity = Gravity.CENTER
         minHeight = dp(Theme.minTouchDp)
         contentDescription = "拖动截图工具栏"
@@ -50,7 +51,7 @@ internal class AssistantCaptureCapsuleView(
         // 预留两位计数的空间，避免大字号或第 10 张截图导致窗口跳动。
         val countWidth = ceil(preview.paint.measureText("$MAX_IMAGES 张")).toInt()
         minimumWidth = 4 * maxOf(dp(Theme.minTouchDp), countWidth + dp(Theme.spaceMd)) + pad * 2
-        background = Theme.surface(context, Theme.cardSurface, Theme.radiusLg, Theme.hairline, 1f)
+        background = Theme.surface(context, p.cardSurface, Theme.radiusLg, p.hairline, 1f)
         elevation = dp(6).toFloat()
 
         val tools = row(handle, capture, select, startLong)
@@ -100,14 +101,14 @@ internal class AssistantCaptureCapsuleView(
             text = label
             Theme.text(this, if (label == "×") Theme.textTitle else Theme.textMetadata)
             val disabled = intArrayOf(-android.R.attr.state_enabled)
-            val enabledColor = if (primary) Theme.onPrimary else Theme.primary
-            setTextColor(ColorStateList(arrayOf(disabled, intArrayOf()), intArrayOf(Theme.onDisabled, enabledColor)))
+            val enabledColor = if (primary) p.onPrimary else p.primary
+            setTextColor(ColorStateList(arrayOf(disabled, intArrayOf()), intArrayOf(p.onDisabled, enabledColor)))
             gravity = Gravity.CENTER
             minHeight = dp(Theme.minTouchDp)
             isFocusable = true
-            val fill = if (primary) Theme.primary else Theme.primarySoft
+            val fill = if (primary) p.primary else p.primarySoft
             val surface = StateListDrawable().apply {
-                addState(disabled, Theme.surface(context, Theme.surfaceMuted, Theme.radiusSm))
+                addState(disabled, Theme.surface(context, p.surfaceMuted, Theme.radiusSm))
                 addState(intArrayOf(), Theme.clickableSurface(context, fill, Theme.radiusSm))
             }
             // 内缩可见底色，保留整格触控区。

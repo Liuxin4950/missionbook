@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/layout/app_layout.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import 'android_permission_gateway.dart';
@@ -74,20 +75,20 @@ class _OnboardingPageState extends State<OnboardingPage>
     (
       label: '今天',
       title: '今天，先走一步',
-      description: '安排、开始，都在「今天」。',
+      description: '在「今天」添加阅读任务，点播放键开始计时。',
       imageLabel: '操作示意：从今天的任务卡片开始一次二十分钟的阅读',
     ),
     (
       label: '目标',
       title: '大目标，拆小一点',
-      description: '拆成小任务，知道下一步做什么。',
+      description: '把「读完一本书」拆成章节，再把第一章排进今天。',
       imageLabel: '操作示意：读完一本书的目标，沿路径拆成第一章和今天阅读的小任务',
     ),
     (
       label: '助手',
-      title: '有想法，交给书栖',
-      description: '说说想法，一起理清下一步。',
-      imageLabel: '操作示意：把阅读想法交给书栖助手，再整理为可执行的下一步',
+      title: '有想法，交给书祺',
+      description: '告诉书祺你想养成的习惯，一起拟一份每天都能执行的计划。',
+      imageLabel: '操作示意：把阅读想法交给书祺助手，再整理为可执行的下一步',
     ),
   ];
 
@@ -186,8 +187,8 @@ class _OnboardingPageState extends State<OnboardingPage>
     } else {
       _progress.animateTo(
         target,
-        duration: _storyTransitionDuration,
-        curve: AppMotion.curve,
+        duration: AppMotion.resolve(context, _storyTransitionDuration),
+        curve: AppMotion.spatialCurveOf(context),
       );
     }
   }
@@ -257,6 +258,12 @@ class _OnboardingPageState extends State<OnboardingPage>
                         constraints.maxWidth >= AppLayout.mediumBreakpoint &&
                         constraints.maxHeight >= _tabletMinHeight &&
                         scale < 1.7;
+                    final bottomSpace = !inlineControls && scale < 1.7
+                        ? ((constraints.maxHeight - 540) * .53).clamp(
+                            0.0,
+                            200.0,
+                          )
+                        : 0.0;
                     return Column(
                       children: [
                         _header(),
@@ -271,7 +278,10 @@ class _OnboardingPageState extends State<OnboardingPage>
                                     constraints.maxHeight * 1.05,
                           ),
                         ),
-                        if (!inlineControls) _footer(context, compact: true),
+                        if (!inlineControls) ...[
+                          _footer(context, compact: true),
+                          SizedBox(height: bottomSpace),
+                        ],
                       ],
                     );
                   },
@@ -314,7 +324,8 @@ class _OnboardingPageState extends State<OnboardingPage>
       builder: (context, constraints) {
         final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
         final scroll =
-            !sideBySide && (constraints.maxHeight < _scrollMinHeight || textScale >= 1.7);
+            !sideBySide &&
+            (constraints.maxHeight < _scrollMinHeight || textScale >= 1.7);
         final scene = Semantics(
           key: const Key('onboarding-artwork'),
           container: true,
@@ -380,7 +391,9 @@ class _OnboardingPageState extends State<OnboardingPage>
                   children: [
                     SizedBox(height: 360, child: scene),
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: _storyMaxWidth),
+                      constraints: const BoxConstraints(
+                        maxWidth: _storyMaxWidth,
+                      ),
                       child: words,
                     ),
                     const SizedBox(height: 20),
@@ -466,6 +479,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                         _steps[i].title,
                         textAlign: wide ? TextAlign.left : TextAlign.center,
                         style: AppTypography.pageTitle.copyWith(
+                          fontWeight: FontWeight.w700,
                           color: context.appColors.textPrimary,
                         ),
                       ),
@@ -499,7 +513,9 @@ class _OnboardingPageState extends State<OnboardingPage>
           : const EdgeInsets.fromLTRB(24, 0, 24, 16),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(
+            maxWidth: AppMetrics.guideActionMaxWidth,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -529,6 +545,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                               context,
                               AppMotion.quick,
                             ),
+                            curve: AppMotion.curveOf(context),
                             width: i == _page ? 20 : 6,
                             height: 6,
                             decoration: BoxDecoration(
@@ -570,6 +587,7 @@ class _OnboardingPageState extends State<OnboardingPage>
                                     context,
                                     AppMotion.quick,
                                   ),
+                                  curve: AppMotion.curveOf(context),
                                   width: i == _page ? 20 : 4,
                                   height: 3,
                                   decoration: BoxDecoration(
@@ -606,6 +624,10 @@ class _OnboardingPageState extends State<OnboardingPage>
                     IconButton.outlined(
                       key: const Key('onboarding-back'),
                       tooltip: '上一步',
+                      style: AppTheme.surfaceIconButtonStyle(
+                        context,
+                        overlayTint: context.appColors.primary,
+                      ),
                       onPressed: _saving ? null : () => _goTo(_page - 1),
                       icon: const Icon(Icons.arrow_back_rounded),
                     ),
@@ -614,6 +636,9 @@ class _OnboardingPageState extends State<OnboardingPage>
                   Expanded(
                     child: FilledButton(
                       key: const Key('onboarding-next'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, AppMetrics.actionMinHeight),
+                      ),
                       onPressed: _saving ? null : _next,
                       child: _saving
                           ? SizedBox(
@@ -633,6 +658,8 @@ class _OnboardingPageState extends State<OnboardingPage>
                                               widget.onStartPermissionSetup ==
                                                   null)
                                       ? '开始使用'
+                                      : _page == 2
+                                      ? '选择功能'
                                       : '下一步',
                                 ),
                                 const SizedBox(width: 10),

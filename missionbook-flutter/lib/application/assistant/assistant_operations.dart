@@ -49,7 +49,7 @@ class _AssistantOperations {
       );
       if (!current()) return;
       if (output == null) {
-        _controller._setError('暂时没有查到可确认的结果，请打开原任务或目标人工核对');
+        _controller._setError('暂时没有查到可确认的结果，请人工核对后点击「确认已生效」或「未生效，继续会话」');
         return;
       }
       await session.resolveToolOutcome(
@@ -63,6 +63,55 @@ class _AssistantOperations {
     } catch (error) {
       if (current()) {
         _controller._setError(userErrorMessage(error, fallback: '结果核对失败，请重试'));
+      }
+    } finally {
+      _resolvingOutcomes.remove(operation);
+    }
+  }
+
+  /// 当自动核对无法确认结果时，允许用户人工确认是否已生效并解除会话锁定。
+  Future<void> acknowledgeUnknownOutcome(
+    String callId, {
+    required bool committed,
+  }) async {
+    final session = _controller._sessions._requireSession();
+    final operation = _controller._operations[callId];
+    if (operation == null ||
+        session.unknownOutcomes[callId] == null ||
+        !_resolvingOutcomes.add(operation)) {
+      return;
+    }
+    bool current() =>
+        _controller._sessions.active == session && !_controller._closed;
+    try {
+      final output = committed
+          ? ToolOutput.success(
+              jsonEncode({
+                'ok': true,
+                'status': 'acknowledged_committed',
+                'resolvedByUser': true,
+                'message': '用户已人工确认该操作已生效，后续请勿重复执行同一写入。',
+              }),
+            )
+          : ToolOutput.failure(
+              'acknowledged_not_committed',
+              '用户已人工确认该操作未生效，会话已解锁，可修正参数后重新发起。',
+              details: const {
+                'resolvedByUser': true,
+                'dataChangesCommitted': false,
+              },
+            );
+      await session.resolveToolOutcome(
+        callId,
+        output,
+        source: 'user_acknowledgment',
+      );
+      if (!current()) return;
+      _controller._sessions._errorMessage = null;
+      _controller._sessions._refreshSnapshot();
+    } catch (error) {
+      if (current()) {
+        _controller._setError(userErrorMessage(error, fallback: '解除锁定失败，请重试'));
       }
     } finally {
       _resolvingOutcomes.remove(operation);
@@ -161,14 +210,26 @@ class _AssistantOperations {
         }
       }
     }
+    final mutableInput = Map<String, Object?>.of(input);
     if (canonicalTool == 'createMission') {
       final scope = pending.prepared.scope ?? _controller.planningScope;
       if (scope != null) {
-        AssistantScheduleService.fillCreateMissionScope(input, scope);
+        AssistantScheduleService.fillCreateMissionScope(mutableInput, scope);
       }
     }
-    for (final key in ['missionId', 'goalId', 'nodeId', 'recordId', 'fileId']) {
-      if (input[key] != pending.prepared.input[key]) {
+    for (final key in [
+      'id',
+      'missionId',
+      'goalId',
+      'nodeId',
+      'goalNodeId',
+      'parentNodeId',
+      'recordId',
+      'fileId',
+      'taskId',
+      'projectPath',
+    ]) {
+      if (mutableInput[key] != pending.prepared.input[key]) {
         return '不能在编辑提案时更换操作对象，请取消后重新提出';
       }
     }
@@ -179,14 +240,14 @@ class _AssistantOperations {
     }
     final validation = _controller._tools.validate(
       pending.operation.toolName,
-      input,
+      mutableInput,
       planningScope: pending.prepared.scope ?? _controller.planningScope,
       originals: _snapshotOriginals(pending),
     );
     if (validation != null) {
       return validation;
     }
-    pending.prepared.input = Map<String, Object?>.unmodifiable(input);
+    pending.prepared.input = Map<String, Object?>.unmodifiable(mutableInput);
     pending.operation.input = pending.prepared.input;
     if (canonicalTool == 'planMissions') {
       pending.operation

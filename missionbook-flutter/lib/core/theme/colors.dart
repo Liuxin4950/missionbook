@@ -40,6 +40,7 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.onInverseSurface,
     required this.mediaBackground,
     required this.onMedia,
+    required this.bookSun,
     required this.launchFar,
     required this.launchMid,
     required this.launchNear,
@@ -129,6 +130,9 @@ class AppColors extends ThemeExtension<AppColors> {
   /// 取景画面上的高对比操作与提示。
   final Color onMedia;
 
+  /// 书页插画的日光与书签。
+  final Color bookSun;
+
   /// 启动页远山装饰。
   final Color launchFar;
 
@@ -171,6 +175,7 @@ class AppColors extends ThemeExtension<AppColors> {
     onInverseSurface: Color(0xFFFFFFFF),
     mediaBackground: Color(0xFF000000),
     onMedia: Color(0xFFFFFFFF),
+    bookSun: Color(0xFFF4BC66),
     launchFar: Color(0xFFE9EDE5),
     launchMid: Color(0xFFDDE5DA),
     launchNear: Color(0xFFD0DCCF),
@@ -210,6 +215,7 @@ class AppColors extends ThemeExtension<AppColors> {
     onInverseSurface: Color(0xFF1B211D),
     mediaBackground: Color(0xFF000000),
     onMedia: Color(0xFFFFFFFF),
+    bookSun: Color(0xFFF8DFA9),
     launchFar: Color(0xFF1B211C),
     launchMid: Color(0xFF222A23),
     launchNear: Color(0xFF2A342C),
@@ -249,6 +255,7 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? onInverseSurface,
     Color? mediaBackground,
     Color? onMedia,
+    Color? bookSun,
     Color? launchFar,
     Color? launchMid,
     Color? launchNear,
@@ -285,6 +292,7 @@ class AppColors extends ThemeExtension<AppColors> {
     onInverseSurface: onInverseSurface ?? this.onInverseSurface,
     mediaBackground: mediaBackground ?? this.mediaBackground,
     onMedia: onMedia ?? this.onMedia,
+    bookSun: bookSun ?? this.bookSun,
     launchFar: launchFar ?? this.launchFar,
     launchMid: launchMid ?? this.launchMid,
     launchNear: launchNear ?? this.launchNear,
@@ -342,6 +350,7 @@ class AppColors extends ThemeExtension<AppColors> {
       )!,
       mediaBackground: Color.lerp(mediaBackground, other.mediaBackground, t)!,
       onMedia: Color.lerp(onMedia, other.onMedia, t)!,
+      bookSun: Color.lerp(bookSun, other.bookSun, t)!,
       launchFar: Color.lerp(launchFar, other.launchFar, t)!,
       launchMid: Color.lerp(launchMid, other.launchMid, t)!,
       launchNear: Color.lerp(launchNear, other.launchNear, t)!,

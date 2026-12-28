@@ -1,3 +1,4 @@
+import 'presentation/widgets/app_notice.dart';
 import 'application/assistant/fixed_schedule_import.dart';
 import 'application/assistant/missionbook_bridge.dart';
 import 'application/assistant/bridge_business.dart';
@@ -43,6 +44,7 @@ import 'data/settings/today_widget_appearance.dart';
 import 'data/settings/usage_widget_appearance.dart';
 import 'presentation/motion/app_motion_widgets.dart';
 import 'presentation/theme/app_settings_scopes.dart';
+import 'presentation/widgets/app_sheets.dart';
 import 'core/layout/ui_scale_scope.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -80,6 +82,7 @@ import 'domain/entities/pending_request.dart';
 import 'application/assistant/assistant_speech.dart';
 import 'application/assistant/assistant_voice_call.dart';
 import 'application/assistant/assistant_supervision.dart';
+import 'data/assistant/assistant_overlay_appearance.dart';
 import 'data/assistant/assistant_settings_store.dart';
 import 'data/assistant/drift_session_store.dart';
 import 'data/assistant/assistant_workspace_bridge.dart';
@@ -124,6 +127,7 @@ import 'application/notifications/pending_request_notifications.dart';
 import 'presentation/assistant/shared/pending_request_center.dart';
 import 'application/notifications/proactive_notifications.dart';
 import 'data/notifications/android_notification_dispatcher.dart';
+import 'data/notifications/windows_notification_dispatcher.dart';
 import 'data/assistant/drift_pending_request_store.dart';
 import 'data/notifications/proactive_preferences_store.dart';
 import 'data/notifications/reminder_store.dart';
@@ -192,11 +196,11 @@ class LaunchNotice {
 
   void publish(String message) => _pending = message;
 
-  bool show(ScaffoldMessengerState? messenger) {
+  bool show(OverlayState? overlay) {
     final message = _pending;
-    if (message == null || messenger == null) return false;
+    if (message == null || overlay == null || !overlay.mounted) return false;
     _pending = null;
-    messenger.showSnackBar(SnackBar(content: Text(message)));
+    AppNotice.forOverlay(overlay)!.show(message);
     return true;
   }
 }
@@ -281,57 +285,10 @@ class _AppHostState extends State<App> {
     theme: AppTheme.light,
     darkTheme: AppTheme.dark,
     themeMode: ThemeMode.system,
-    home: Builder(
-      builder: (context) {
-        final colors = context.appColors;
-        return Scaffold(
-          body: SafeArea(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(AppMetrics.spaceXl),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 40,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(height: AppMetrics.spaceMd),
-                    Text(
-                      '正在准备书祺',
-                      style: AppTypography.pageTitle.copyWith(
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: AppMetrics.spaceSm),
-                    Text(
-                      _startupError == null
-                          ? '正在打开本机工作区…'
-                          : '工作区启动失败，请检查运行环境后重试。',
-                      style: AppTypography.metadata.copyWith(
-                        color: colors.textSecondary,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    if (_startupError == null) ...[
-                      const SizedBox(height: AppMetrics.spaceLg),
-                      const CircularProgressIndicator(semanticsLabel: '正在启动'),
-                    ] else ...[
-                      const SizedBox(height: AppMetrics.spaceLg),
-                      FilledButton.icon(
-                        onPressed: _startDesktopWorkspace,
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('重试'),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+    home: LaunchPage(
+      loading: _startupError == null,
+      message: _startupError == null ? '正在打开本机工作区…' : '工作区启动失败，请检查运行环境后重试。',
+      onRetry: _startupError == null ? null : _startDesktopWorkspace,
     ),
   );
 
@@ -385,7 +342,6 @@ class _AppWorkspace extends StatefulWidget {
 class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   static const _launchChannel = MethodChannel('mission_book/assistant_overlay');
   static const _deviceEventChannel = MethodChannel('mission_book/device');
-  static const _launchHold = Duration(milliseconds: 2600);
 
   bool get _restoring => _restore != null || _syncApply != null;
   String get _syncApplyOverlayText =>
@@ -393,7 +349,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   Future<void>? _notificationInitialization;
   Future<BackupRestoreResult>? _restore;
   Future<void>? _syncApply;
-  final _messenger = GlobalKey<ScaffoldMessengerState>();
   final _navigator = GlobalKey<NavigatorState>();
   bool _launchComplete = false; // 应用启动完成标志
   bool _launchReady = false;
@@ -401,7 +356,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   Timer? _launchTimer;
   late final OnboardingStore _onboarding;
   late final Future<void> _onboardingLoad;
-  bool _onboardingLoaded = false;
   bool _onboardingCompleted = true;
   bool _onboardingSaving = false;
   bool _onboardingPermissionSetupPending = false;
@@ -425,6 +379,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
   late final AppDevice _device; // 设备服务，负责平台能力。
   AppNotificationService? _notifications;
   bool _notificationsReady = false; // 通知服务是否初始化完成。
+  bool _notificationsUnsupported = false; // 当前平台暂不支持或已降级时停止每次回前台空转重试。
   Future<void>? _notificationRetry;
   bool _frontendClosed = false; // 页面关闭后，迟到的平台回调不得再装配服务。
   bool _notificationQueueOverflowed = false;
@@ -476,9 +431,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     _onboardingLoad = _loadOnboarding();
     unawaited(_onboardingLoad);
     _motionSettings = createMotionSettings();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
-      _motionSettings.addListener(_syncDesktopOverlayMotion);
-    }
     final motionLoaded = _motionSettings.load();
     unawaited(motionLoaded);
     _themeSettings = createThemeSettings();
@@ -532,21 +484,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     unawaited(_evidenceDeadlines!.start());
   }
 
-  void _syncDesktopOverlayMotion() {
-    unawaited(() async {
-      try {
-        await const MethodChannel('mission_book/device').invokeMethod<void>(
-          'syncAssistantOverlayMotion',
-          _motionSettings.preference.name,
-        );
-      } on MissingPluginException {
-        // 测试或非 Windows 宿主没有悬浮球通道。
-      } on PlatformException catch (error) {
-        debugPrint('桌面悬浮球动效同步失败：${error.code}');
-      }
-    }());
-  }
-
   Future<void> _prepareLaunch(
     Future<void> motionLoaded,
     Future<void> themeLoaded,
@@ -559,15 +496,21 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       uiScaleLoaded,
       _onboardingLoad,
     ]);
-    if (!mounted) return;
+    if (!mounted || _frontendClosed) return;
+    bindAssistantOverlayAppearance(
+      theme: _themeSettings,
+      scale: _uiScaleSettings,
+      motion: _motionSettings,
+    );
     setState(() => _launchReady = true);
     final enteredFromOutside = await externalEntry;
     if (!mounted) return;
-    final returningAndroidUser =
+    final returningUser =
         !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.windows) &&
         _onboardingCompleted;
-    if (enteredFromOutside || returningAndroidUser) {
+    if (enteredFromOutside || returningUser) {
       _completeLaunch(externalEntry: enteredFromOutside);
       return;
     }
@@ -583,7 +526,11 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
           .disableAnimations,
     );
     _launchTimer = Timer(
-      reduced ? Duration.zero : _launchHold,
+      reduced
+          ? Duration.zero
+          : _motionSettings.curveStyle.spec.scaleDuration(
+              AppMotion.bookOpening + AppMotion.standard,
+            ),
       _completeLaunch,
     );
   }
@@ -621,7 +568,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     _flushPendingProactiveInbox();
     if (widget.notice != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.notice!.show(_messenger.currentState);
+        if (mounted) widget.notice!.show(_navigator.currentState?.overlay);
       });
     }
   }
@@ -650,7 +597,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       setState(() {
         _onboardingCompleted = values[0];
         _onboardingPermissionSetupPending = !values[0] && values[1];
-        _onboardingLoaded = true;
       });
     } catch (error, stack) {
       debugPrint('读取首次体验状态失败：$error\n$stack');
@@ -658,7 +604,6 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       setState(() {
         _onboardingCompleted = true;
         _onboardingPermissionSetupPending = false;
-        _onboardingLoaded = true;
       });
     }
   }
@@ -710,15 +655,15 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _messenger.currentState?.showSnackBar(
-          const SnackBar(content: Text('首次引导未能保存，本次已直接进入；下次启动会再次显示引导。')),
-        );
+        AppNotice.forOverlay(
+          _navigator.currentState?.overlay,
+        )?.show('首次引导未能保存，本次已直接进入；下次启动会再次显示引导。');
       });
       return true;
     }
   }
 
-  Future<void> _openPermissionSetup() => showModalBottomSheet<void>(
+  Future<void> _openPermissionSetup() => showAppBottomSheet<void>(
     context: context,
     useSafeArea: true,
     isScrollControlled: true,
@@ -759,7 +704,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     widget.services.setAppForeground(foreground);
     if (foreground) {
       _analysis.wake();
-      if (!_notificationsReady && !kIsWeb) unawaited(_retryNotifications());
+      if (!_notificationsReady && !_notificationsUnsupported && !kIsWeb) {
+        unawaited(_retryNotifications());
+      }
       // 仅在真正回到前台时刷新提醒，避免拉下通知栏（inactive）导致运行中焦点通知闪烁。
       if (state == AppLifecycleState.resumed) {
         unawaited(_refreshNotifications());
@@ -953,32 +900,51 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
       debugPrint('当前浏览器不支持系统提醒');
       return;
     }
-    if (defaultTargetPlatform == TargetPlatform.windows) {
-      debugPrint('[notifications] $windowsNotificationUnavailableStatus');
-      return;
-    }
     if (defaultTargetPlatform == TargetPlatform.linux) {
       // Linux 端暂未实现系统提醒调度，避免初始化缺少 Linux 平台参数反复报错。
+      _notificationsUnsupported = true;
       debugPrint('[notifications] 当前 Linux 版本暂不支持系统提醒');
       return;
     }
     final plugin = FlutterLocalNotificationsPlugin();
-    await plugin.initialize(
-      settings: const InitializationSettings(
-        android: AndroidInitializationSettings('ic_stat_mission'),
-        windows: WindowsInitializationSettings(
-          appName: 'Mission Book',
-          appUserModelId: 'chat.liuxin.mission_book',
-          guid: '6f1b2c8e-4a5d-4f3a-9c0b-2e7d8a1b3c4d',
-        ),
-      ),
-      onDidReceiveNotificationResponse: _handleNotificationResponse,
-    );
+    final bool initialized;
+    try {
+      initialized =
+          await plugin.initialize(
+            settings: const InitializationSettings(
+              android: AndroidInitializationSettings('ic_stat_mission'),
+              windows: WindowsInitializationSettings(
+                appName: 'Mission Book',
+                appUserModelId: 'chat.liuxin.mission_book',
+                guid: '6f1b2c8e-4a5d-4f3a-9c0b-2e7d8a1b3c4d',
+              ),
+            ),
+            onDidReceiveNotificationResponse: _handleNotificationResponse,
+          ) ??
+          true;
+    } catch (error) {
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        _notificationsUnsupported = true;
+        debugPrint('[notifications] Windows Toast 初始化失败，已降级托盘气泡：$error');
+        return;
+      }
+      rethrow;
+    }
+    if (!initialized && defaultTargetPlatform == TargetPlatform.windows) {
+      _notificationsUnsupported = true;
+      debugPrint('[notifications] $windowsNotificationUnavailableStatus');
+      return;
+    }
     final NotificationDispatcher dispatcher;
     if (defaultTargetPlatform == TargetPlatform.android) {
       dispatcher = _androidDispatcher = AndroidNotificationDispatcher(
         plugin: plugin,
         exactAlarmsAllowed: (await _device.capabilities()).exactAlarms ?? false,
+      );
+    } else if (defaultTargetPlatform == TargetPlatform.windows) {
+      dispatcher = WindowsNotificationDispatcher(
+        plugin: plugin,
+        canCancelScheduled: false,
       );
     } else {
       dispatcher = const UnsupportedNotificationDispatcher();
@@ -1237,9 +1203,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
           alignment: Alignment.bottomCenter,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              12,
-              12,
-              12,
+              AppMetrics.spaceMd,
+              AppMetrics.spaceMd,
+              AppMetrics.spaceMd,
               MediaQuery.paddingOf(context).bottom + 76,
             ),
             child: ConstrainedBox(
@@ -1283,22 +1249,21 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: _appearanceSettings,
       builder: (_, _) => MaterialApp(
-        scaffoldMessengerKey: _messenger,
         navigatorKey: _navigator,
         title: 'MissionBook',
         builder: (context, child) {
           final factor = _uiScaleSettings.factor;
+          final dark = Theme.of(context).brightness == Brightness.dark;
+          final iconBrightness = dark ? Brightness.light : Brightness.dark;
           final content = AnnotatedRegion<SystemUiOverlayStyle>(
             value: SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,
-              statusBarIconBrightness:
-                  Theme.of(context).brightness == Brightness.dark
-                  ? Brightness.light
-                  : Brightness.dark,
-              statusBarBrightness:
-                  Theme.of(context).brightness == Brightness.dark
-                  ? Brightness.dark
-                  : Brightness.light,
+              statusBarIconBrightness: iconBrightness,
+              statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+              systemNavigationBarColor: context.appColors.background,
+              systemNavigationBarDividerColor: Colors.transparent,
+              systemNavigationBarIconBrightness: iconBrightness,
+              systemNavigationBarContrastEnforced: false,
             ),
             child: UiScaleScope(
               factor: factor,
@@ -1321,6 +1286,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                       voice: _assistantVoice,
                       readAloud: widget.services._readAloud,
                       voiceOutput: widget.services._voiceOutput,
+                      voiceCall: widget.services._voiceCall,
                       missions: _missionService,
                       goals: _goalService,
                       backup: _backupService,
@@ -1352,7 +1318,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const CircularProgressIndicator(),
+                                        const BookLoader(),
                                         const SizedBox(
                                           height: AppMetrics.spaceLg,
                                         ),
@@ -1378,8 +1344,9 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
           if (factor == 1.0) return scoped;
           return MediaQuery(
             data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(
-                MediaQuery.textScalerOf(context).scale(1) * factor,
+              textScaler: AppScaledTextScaler(
+                base: MediaQuery.textScalerOf(context),
+                factor: factor,
               ),
             ),
             child: scoped,
@@ -1396,14 +1363,15 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
         supportedLocales: const [Locale('zh', 'CN')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: Builder(
-          builder: (context) => AnimatedSwitcher(
-            duration: AppMotion.resolve(context, AppMotion.quick),
-            child: !_launchReady
-                ? ColoredBox(color: context.appColors.background)
-                : !_launchComplete
+          builder: (context) => AppAnimatedSwitcher(
+            duration: _onboardingCompleted || _skipOnboardingForEntry
+                ? AppMotion.quick
+                : AppMotion.entrance,
+            child: !_launchComplete
                 ? LaunchPage(
                     key: const ValueKey('launch-page'),
-                    onContinue: _onboardingLoaded ? _completeLaunch : null,
+                    loading: !_launchReady,
+                    onContinue: _launchReady ? _completeLaunch : null,
                   )
                 : !_onboardingCompleted && !_skipOnboardingForEntry
                 ? OnboardingPage(
@@ -1411,13 +1379,15 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                     onFinish: _finishOnboarding,
                     permissionGateway:
                         !kIsWeb &&
-                            defaultTargetPlatform == TargetPlatform.android
+                            (defaultTargetPlatform == TargetPlatform.android ||
+                                defaultTargetPlatform == TargetPlatform.windows)
                         ? createAndroidPermissionGateway()
                         : null,
                     permissionSetupPending: _onboardingPermissionSetupPending,
                     onStartPermissionSetup:
                         !kIsWeb &&
-                            defaultTargetPlatform == TargetPlatform.android
+                            (defaultTargetPlatform == TargetPlatform.android ||
+                                defaultTargetPlatform == TargetPlatform.windows)
                         ? _startOnboardingPermissionSetup
                         : null,
                     onBackFromPermissionSetup: _returnToOnboardingIntroduction,

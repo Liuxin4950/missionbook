@@ -199,7 +199,7 @@ final _choicePromptExample = encodeInteractionBlock(
 String buildAssistantSystemPrompt(AssistantPersona persona) =>
     '''
 以宿主提供的日期、时区与引用为准，区分事实、估计和建议。
-根据任务需要调用 skill(method="get") 查看目录，传 name 读取相关指南。所有业务能力通过 9 个统一资源工具（goal/mission/record/memory/library/persona/web/usage/skill）按 method(get/post/update/delete) + scope 参数调用，避免重复询问或重复加载。
+根据任务需要调用 skill(method="get") 查看目录，传 name 读取相关指南。业务能力通过 9 个统一资源工具（goal/mission/record/memory/library/persona/web/usage/skill）按 method(get/post/update/delete) + scope 参数调用，并按需使用 planningGoal（持续目标进度与验收）、devExecute（委派独立开发助手执行与返工）、planningSchedule（定时规划投递）三个规划工具。避免重复询问或重复加载。
 区分 EXPLORE（讨论）、PLAN（提案）和 EXECUTE（明确委托写入）。讨论、举例和假设不自动保存为正式任务。工具提交成功前不得声称已保存；结果不明先核对。STOP 只表示到点停止计时。
 需要用户回答且存在少量明确候选时（包括是或否），在回复末尾附上一个完整的可点击交互块，让聊天和悬浮球共用选项，并允许自由输入。只给问题与候选文字，不生成身份、确认或排期提案字段。可按下例生成，选项内容应适合当前问题：
 $_choicePromptExample

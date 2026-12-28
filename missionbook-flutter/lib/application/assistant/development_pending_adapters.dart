@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/entities/pending_request.dart';
 import 'development_mode_controller.dart';
 import 'pending_request_service.dart';
+import 'planning_execution_orchestrator.dart';
 
 /// 把 DSH 审批请求投影为统一待处理请求。
 final class DevelopmentApprovalPendingAdapter implements PendingRequestAdapter {
@@ -212,6 +213,168 @@ final class DevelopmentQuestionPendingAdapter implements PendingRequestAdapter {
             PendingRequestActionResultStatus.unsupported,
           );
       }
+    } catch (error) {
+      return PendingRequestActionResult(
+        PendingRequestActionResultStatus.retryable,
+        message: '$error',
+      );
+    }
+  }
+}
+
+/// 把规划委托给后台 DSH 会话产生的审批与提问投影为统一待处理请求，避免非完全授权模式死锁。
+final class PlanningExecutionPendingAdapter implements PendingRequestAdapter {
+  PlanningExecutionPendingAdapter(this.orchestrator);
+  final PlanningExecutionOrchestrator orchestrator;
+
+  @override
+  String get adapterId => 'planning-dev-execution';
+
+  @override
+  Listenable? get listenable => orchestrator;
+
+  @override
+  List<PendingRequest> read() {
+    final result = <PendingRequest>[];
+    for (final request in orchestrator.pendingApprovals) {
+      final reason = request.reason?.trim();
+      result.add(
+        PendingRequest(
+          header: PendingRequestHeader(
+            id: 'pdev:approval:${request.sessionId}:${request.eventId}',
+            version: pendingRequestDigest({
+              'eventId': request.eventId,
+              'sessionId': request.sessionId,
+              'toolName': request.toolName,
+              'callId': request.callId,
+            }),
+            kind: PendingRequestKind.dshApproval,
+            source: PendingRequestSource.development,
+            status: PendingRequestStatus.pending,
+            summary: (reason != null && reason.isNotEmpty)
+                ? '委托开发：$reason'
+                : '委托开发请求执行 ${request.toolName}',
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+            target: PendingRequestTarget(
+              sessionId: request.sessionId,
+              developmentSessionId: request.sessionId,
+              eventId: request.eventId,
+            ),
+            actions: const [
+              PendingRequestActionSpec(
+                action: PendingRequestAction.approve,
+                label: '允许一次',
+              ),
+              PendingRequestActionSpec(
+                action: PendingRequestAction.reject,
+                label: '拒绝',
+              ),
+            ],
+          ),
+          content: DshApprovalPendingContent(
+            request: request,
+            sessionId: request.sessionId,
+          ),
+        ),
+      );
+    }
+    for (final request in orchestrator.pendingQuestions) {
+      final first = request.questions.isNotEmpty
+          ? request.questions.first.question.trim()
+          : '';
+      result.add(
+        PendingRequest(
+          header: PendingRequestHeader(
+            id: 'pdev:question:${request.sessionId}:${request.eventId}',
+            version: pendingRequestDigest(request.raw),
+            kind: PendingRequestKind.dshQuestion,
+            source: PendingRequestSource.development,
+            status: PendingRequestStatus.pending,
+            summary: first.isEmpty ? '委托开发需要你的回答' : '委托开发：$first',
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+            target: PendingRequestTarget(
+              sessionId: request.sessionId,
+              developmentSessionId: request.sessionId,
+              eventId: request.eventId,
+            ),
+            actions: const [
+              PendingRequestActionSpec(
+                action: PendingRequestAction.answer,
+                label: '回答',
+                requiresUi: true,
+              ),
+              PendingRequestActionSpec(
+                action: PendingRequestAction.reject,
+                label: '拒绝',
+              ),
+            ],
+          ),
+          content: DshQuestionPendingContent(
+            request: request,
+            sessionId: request.sessionId,
+          ),
+        ),
+      );
+    }
+    return result;
+  }
+
+  @override
+  Future<PendingRequestActionResult> act(
+    PendingRequest request,
+    PendingRequestAction action, {
+    Map<String, Object?>? input,
+  }) async {
+    final content = request.content;
+    try {
+      if (content is DshApprovalPendingContent) {
+        final decision = switch (action) {
+          PendingRequestAction.approve => ApprovalDecision.allowOnce,
+          PendingRequestAction.reject => ApprovalDecision.reject,
+          _ => null,
+        };
+        if (decision == null) {
+          return const PendingRequestActionResult(
+            PendingRequestActionResultStatus.unsupported,
+          );
+        }
+        final ok = await orchestrator.respondApproval(content.request, decision);
+        return PendingRequestActionResult(
+          ok
+              ? PendingRequestActionResultStatus.submitted
+              : PendingRequestActionResultStatus.stale,
+        );
+      }
+      if (content is DshQuestionPendingContent) {
+        if (action == PendingRequestAction.reject) {
+          final ok = await orchestrator.respondQuestion(
+            content.request,
+            reject: true,
+          );
+          return PendingRequestActionResult(
+            ok
+                ? PendingRequestActionResultStatus.submitted
+                : PendingRequestActionResultStatus.stale,
+          );
+        }
+        if (action == PendingRequestAction.answer) {
+          final answers =
+              (input?['answers'] as List?)?.cast<QuestionAnswer>() ??
+              const <QuestionAnswer>[];
+          final ok = await orchestrator.respondQuestion(
+            content.request,
+            answers: answers,
+          );
+          return PendingRequestActionResult(
+            ok
+                ? PendingRequestActionResultStatus.submitted
+                : PendingRequestActionResultStatus.stale,
+          );
+        }
+      }
+      return const PendingRequestActionResult(
+        PendingRequestActionResultStatus.unsupported,
+      );
     } catch (error) {
       return PendingRequestActionResult(
         PendingRequestActionResultStatus.retryable,

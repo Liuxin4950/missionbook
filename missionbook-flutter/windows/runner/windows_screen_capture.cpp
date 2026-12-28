@@ -353,10 +353,12 @@ class WindowsScreenCapture::Session {
              RECT anchor_ball,
              int max_images,
              std::size_t max_total_bytes,
-             Completion completion) {
+             Completion completion,
+             bool dark_mode) {
     completion_ = std::move(completion);
     previous_ = previous;
     anchor_ball_ = anchor_ball;
+    dark_mode_ = dark_mode;
     max_images_ = std::clamp(max_images, 0, 12);
     max_total_bytes_ = max_total_bytes;
     MONITORINFO info{sizeof(info)};
@@ -420,7 +422,35 @@ class WindowsScreenCapture::Session {
   enum class SelectionDrag { none, draw, move, resize };
   enum Edge { left = 1, top = 2, right = 4, bottom = 8 };
   enum class SelectionAction { finish, cancel };
-  enum class PreviewAction { prev, next, remove, close };
+  COLORREF CardColor() const {
+    return dark_mode_ ? RGB(27, 33, 29) : kCard;
+  }
+  COLORREF PrimaryColor() const {
+    return dark_mode_ ? RGB(168, 207, 184) : kGreen;
+  }
+  COLORREF OnPrimaryColor() const {
+    return dark_mode_ ? RGB(18, 35, 26) : kWhite;
+  }
+  COLORREF SoftColor() const {
+    return dark_mode_ ? RGB(38, 51, 43) : kGreenSoft;
+  }
+  COLORREF HairlineColor() const {
+    return dark_mode_ ? RGB(51, 58, 52) : kHairline;
+  }
+  COLORREF TextPrimaryColor() const {
+    return dark_mode_ ? RGB(231, 235, 230) : kTextPrimary;
+  }
+  COLORREF TextSecondaryColor() const {
+    return dark_mode_ ? RGB(162, 170, 163) : kTextSecondary;
+  }
+  COLORREF DisabledBgColor() const {
+    return dark_mode_ ? RGB(43, 49, 44) : kDisabledBg;
+  }
+  COLORREF DisabledTextColor() const {
+    return dark_mode_ ? RGB(121, 129, 122) : kDisabledText;
+  }
+
+  enum class PreviewAction { prev, next, move_left, move_right, remove, close };
 
   struct CapsuleTool {
     RECT rect;
@@ -673,8 +703,8 @@ class WindowsScreenCapture::Session {
     HDC dc = BeginPaint(capsule_window_, &paint);
     RECT client{};
     GetClientRect(capsule_window_, &client);
-    DrawRoundedRect(dc, {0, 0, Width(client), Height(client)}, Dp(32), kCard,
-                    true, kHairline);
+    DrawRoundedRect(dc, {0, 0, Width(client), Height(client)}, Dp(32),
+                    CardColor(), true, HairlineColor());
 
     const auto font = CreateFontW(-Dp(13), 0, 0, 0, FW_MEDIUM, FALSE, FALSE,
                                   FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -685,16 +715,16 @@ class WindowsScreenCapture::Session {
 
     for (auto& tool : CapsuleTools()) {
       if (tool.action == CapsuleAction::drag) {
-        SetTextColor(dc, kTextSecondary);
+        SetTextColor(dc, TextSecondaryColor());
       } else {
-        COLORREF fill = kGreenSoft;
-        COLORREF fg = kGreen;
+        COLORREF fill = SoftColor();
+        COLORREF fg = PrimaryColor();
         if (!tool.enabled) {
-          fill = kDisabledBg;
-          fg = kDisabledText;
+          fill = DisabledBgColor();
+          fg = DisabledTextColor();
         } else if (tool.primary) {
-          fill = kGreen;
-          fg = kWhite;
+          fill = PrimaryColor();
+          fg = OnPrimaryColor();
         }
         DrawRoundedRect(dc, tool.rect, Dp(12), fill);
         SetTextColor(dc, fg);
@@ -711,7 +741,7 @@ class WindowsScreenCapture::Session {
       const auto prev = small_font ? SelectObject(dc, small_font) : nullptr;
       RECT text_rect{Dp(12), Height(client) - Dp(24), Width(client) - Dp(12),
                      Height(client) - Dp(4)};
-      SetTextColor(dc, kTextSecondary);
+      SetTextColor(dc, TextSecondaryColor());
       DrawTextW(dc, status_text_.c_str(), -1, &text_rect,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
       if (small_font) {
@@ -1084,7 +1114,7 @@ class WindowsScreenCapture::Session {
     auto tools = SelectionTools();
     RECT bar{tools.front().rect.left - Dp(6), Dp(8),
              tools.back().rect.right + Dp(6), tools.front().rect.bottom + Dp(6)};
-    DrawRoundedRect(dc, bar, Dp(14), kCard, true, kHairline);
+    DrawRoundedRect(dc, bar, Dp(14), CardColor(), true, HairlineColor());
     const auto font = CreateFontW(-Dp(13), 0, 0, 0, FW_MEDIUM, FALSE, FALSE,
                                   FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -1095,14 +1125,14 @@ class WindowsScreenCapture::Session {
       const bool primary =
           tool.action == SelectionAction::finish && ValidSelection();
       DrawRoundedRect(dc, tool.rect, Dp(12),
-                      primary ? kGreen
+                      primary ? PrimaryColor()
                               : (tool.action == SelectionAction::finish
-                                     ? kDisabledBg
-                                     : kGreenSoft));
-      SetTextColor(dc, primary ? kWhite
+                                     ? DisabledBgColor()
+                                     : SoftColor()));
+      SetTextColor(dc, primary ? OnPrimaryColor()
                                : (tool.action == SelectionAction::finish
-                                      ? kDisabledText
-                                      : kGreen));
+                                      ? DisabledTextColor()
+                                      : PrimaryColor()));
       DrawTextW(dc, tool.label, -1, &tool.rect,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
@@ -1351,6 +1381,17 @@ class WindowsScreenCapture::Session {
                        L"删除", !batch_jpegs_.empty()});
       right -= btn_w + gap;
       const bool many = batch_jpegs_.size() > 1;
+      if (many) {
+        tools.push_back(
+            {BoxAt(right - btn_w, y, btn_w, h), PreviewAction::move_right,
+             L"后移",
+             preview_index_ + 1 < static_cast<int>(batch_jpegs_.size())});
+        right -= btn_w + gap;
+        tools.push_back(
+            {BoxAt(right - btn_w, y, btn_w, h), PreviewAction::move_left,
+             L"前移", preview_index_ > 0});
+        right -= btn_w + gap;
+      }
       tools.push_back({BoxAt(right - btn_w, y, btn_w, h), PreviewAction::next,
                        L"下一张",
                        many &&
@@ -1459,6 +1500,23 @@ class WindowsScreenCapture::Session {
       case PreviewAction::next:
         if (!preview_readonly_ &&
             preview_index_ + 1 < static_cast<int>(batch_jpegs_.size())) {
+          ++preview_index_;
+          InvalidateRect(preview_window_, nullptr, FALSE);
+        }
+        break;
+      case PreviewAction::move_left:
+        if (!preview_readonly_ && preview_index_ > 0) {
+          std::swap(batch_jpegs_[preview_index_],
+                    batch_jpegs_[preview_index_ - 1]);
+          --preview_index_;
+          InvalidateRect(preview_window_, nullptr, FALSE);
+        }
+        break;
+      case PreviewAction::move_right:
+        if (!preview_readonly_ &&
+            preview_index_ + 1 < static_cast<int>(batch_jpegs_.size())) {
+          std::swap(batch_jpegs_[preview_index_],
+                    batch_jpegs_[preview_index_ + 1]);
           ++preview_index_;
           InvalidateRect(preview_window_, nullptr, FALSE);
         }
@@ -1633,6 +1691,7 @@ class WindowsScreenCapture::Session {
   // Preview state
   bool preview_readonly_ = false;
   int preview_index_ = 0;
+  bool dark_mode_ = false;
   std::vector<std::uint8_t> preview_temp_;
   RECT anchor_ball_{};
 };
@@ -1645,14 +1704,15 @@ void WindowsScreenCapture::Start(HMONITOR monitor,
                                  RECT anchor_ball,
                                  int max_images,
                                  std::size_t max_total_bytes,
-                                 Completion completion) {
+                                 Completion completion,
+                                 bool dark_mode) {
   if (session_ && session_->active()) {
     completion({{}, "已有截图正在进行"});
     return;
   }
   session_ = std::make_unique<Session>();
   session_->Start(monitor, previous_window, anchor_ball, max_images,
-                  max_total_bytes, std::move(completion));
+                  max_total_bytes, std::move(completion), dark_mode);
 }
 
 void WindowsScreenCapture::Cancel() {

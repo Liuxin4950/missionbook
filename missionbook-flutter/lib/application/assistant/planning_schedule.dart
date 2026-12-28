@@ -60,6 +60,7 @@ class PlanningScheduledTask {
     this.minute,
     List<int> weekdays = const [],
     this.enabled = true,
+    this.oneShotAt,
     this.nextRunAt,
     this.lastRunAt,
     List<PlanningScheduleDelivery> history = const [],
@@ -80,6 +81,8 @@ class PlanningScheduledTask {
   /// ISO 星期 1（周一）.. 7（周日）。
   final List<int> weekdays;
   final bool enabled;
+  /// `kind == at` 的原始单次目标时间，停用后再启用不会丢失。
+  final DateTime? oneShotAt;
   final DateTime? nextRunAt;
   final DateTime? lastRunAt;
   final List<PlanningScheduleDelivery> history;
@@ -112,6 +115,7 @@ class PlanningScheduledTask {
   }
 
   PlanningScheduledTask copyWith({
+    String? sessionId,
     String? title,
     String? prompt,
     PlanningScheduleKind? kind,
@@ -120,13 +124,14 @@ class PlanningScheduledTask {
     int? minute,
     List<int>? weekdays,
     bool? enabled,
+    DateTime? oneShotAt,
     DateTime? nextRunAt,
     bool clearNextRunAt = false,
     DateTime? lastRunAt,
     List<PlanningScheduleDelivery>? history,
   }) => PlanningScheduledTask(
     id: id,
-    sessionId: sessionId,
+    sessionId: sessionId ?? this.sessionId,
     title: title ?? this.title,
     prompt: prompt ?? this.prompt,
     kind: kind ?? this.kind,
@@ -135,6 +140,7 @@ class PlanningScheduledTask {
     minute: minute ?? this.minute,
     weekdays: weekdays ?? this.weekdays,
     enabled: enabled ?? this.enabled,
+    oneShotAt: oneShotAt ?? this.oneShotAt,
     nextRunAt: clearNextRunAt ? null : nextRunAt ?? this.nextRunAt,
     lastRunAt: lastRunAt ?? this.lastRunAt,
     history: history ?? this.history,
@@ -152,6 +158,7 @@ class PlanningScheduledTask {
     'minute': ?minute,
     if (weekdays.isNotEmpty) 'weekdays': weekdays,
     'enabled': enabled,
+    'oneShotAt': ?oneShotAt?.toUtc().toIso8601String(),
     'nextRunAt': ?nextRunAt?.toUtc().toIso8601String(),
     'lastRunAt': ?lastRunAt?.toUtc().toIso8601String(),
     if (history.isNotEmpty) 'history': [for (final h in history) h.toJson()],
@@ -193,6 +200,11 @@ class PlanningScheduledTask {
             ]
           : const [],
       enabled: map['enabled'] != false,
+      oneShotAt: map['oneShotAt'] is String
+          ? DateTime.tryParse(map['oneShotAt']! as String)?.toUtc()
+          : (kind == PlanningScheduleKind.at && map['nextRunAt'] is String
+                ? DateTime.tryParse(map['nextRunAt']! as String)?.toUtc()
+                : null),
       nextRunAt: map['nextRunAt'] is String
           ? DateTime.tryParse(map['nextRunAt']! as String)?.toUtc()
           : null,
@@ -240,7 +252,13 @@ DateTime? computeNextScheduleRun({
       final m = (minute ?? 0).clamp(0, 59);
       var candidate = DateTime(nowLocal.year, nowLocal.month, nowLocal.day, h, m);
       if (!candidate.isAfter(nowLocal)) {
-        candidate = candidate.add(const Duration(days: 1));
+        candidate = DateTime(
+          nowLocal.year,
+          nowLocal.month,
+          nowLocal.day + 1,
+          h,
+          m,
+        );
       }
       return candidate.toUtc();
     case PlanningScheduleKind.weekly:
@@ -254,10 +272,10 @@ DateTime? computeNextScheduleRun({
         final day = DateTime(
           nowLocal.year,
           nowLocal.month,
-          nowLocal.day,
+          nowLocal.day + offset,
           h,
           m,
-        ).add(Duration(days: offset));
+        );
         if (allowed.contains(day.weekday) && day.isAfter(nowLocal)) {
           return day.toUtc();
         }
@@ -304,6 +322,7 @@ class PlanningScheduleService extends ChangeNotifier {
   final DateTime Function() _clock;
 
   List<PlanningScheduledTask> _tasks = const [];
+  final Set<String> _runningTaskIds = {};
   Timer? _timer;
   bool _started = false;
   bool _disposed = false;
@@ -368,6 +387,7 @@ class PlanningScheduleService extends ChangeNotifier {
       minute: minute,
       weekdays: weekdays,
       enabled: true,
+      oneShotAt: kind == PlanningScheduleKind.at ? oneShotAt?.toUtc() : null,
       nextRunAt: nextRun,
       createdAt: now,
     );
@@ -376,6 +396,76 @@ class PlanningScheduleService extends ChangeNotifier {
     _armTimer();
     notifyListeners();
     return task;
+  }
+
+  Future<void> update({
+    required String taskId,
+    String? title,
+    String? prompt,
+    String? sessionId,
+    PlanningScheduleKind? kind,
+    int? intervalMinutes,
+    int? hour,
+    int? minute,
+    List<int>? weekdays,
+    DateTime? oneShotAt,
+    bool? enabled,
+  }) async {
+    final now = _clock();
+    final updated = <PlanningScheduledTask>[];
+    var changed = false;
+    for (final task in _tasks) {
+      if (task.id != taskId) {
+        updated.add(task);
+        continue;
+      }
+      final nextTitle = (title ?? task.title).trim();
+      final nextPrompt = (prompt ?? task.prompt).trim();
+      if (nextTitle.isEmpty || nextTitle.runes.length > 120) {
+        throw ArgumentError('定时任务标题需在 1–120 字之间');
+      }
+      if (nextPrompt.isEmpty) {
+        throw ArgumentError('定时任务执行指令不能为空');
+      }
+      final nextKind = kind ?? task.kind;
+      final nextOneShot = nextKind == PlanningScheduleKind.at
+          ? (oneShotAt ?? task.oneShotAt)?.toUtc()
+          : null;
+      final nextEnabled = enabled ?? task.enabled;
+      final nextRun = nextEnabled
+          ? computeNextScheduleRun(
+              kind: nextKind,
+              after: now,
+              intervalMinutes: intervalMinutes ?? task.intervalMinutes,
+              hour: hour ?? task.hour,
+              minute: minute ?? task.minute,
+              weekdays: weekdays ?? task.weekdays,
+              oneShotAt: nextOneShot,
+            )
+          : null;
+      changed = true;
+      updated.add(
+        task.copyWith(
+          sessionId: sessionId,
+          title: nextTitle,
+          prompt: nextPrompt,
+          kind: nextKind,
+          intervalMinutes: intervalMinutes ?? task.intervalMinutes,
+          hour: hour ?? task.hour,
+          minute: minute ?? task.minute,
+          weekdays: weekdays ?? task.weekdays,
+          oneShotAt: nextOneShot,
+          enabled: nextEnabled && nextRun != null,
+          nextRunAt: nextRun,
+          clearNextRunAt: !nextEnabled || nextRun == null,
+        ),
+      );
+    }
+    if (!changed) return;
+    _tasks = List.unmodifiable(updated);
+    await _store.saveAll(_tasks);
+    _armTimer();
+    notifyListeners();
   }
 
   Future<void> setEnabled(String taskId, bool enabled) async {
@@ -398,6 +488,7 @@ class PlanningScheduleService extends ChangeNotifier {
                     hour: task.hour,
                     minute: task.minute,
                     weekdays: task.weekdays,
+                    oneShotAt: task.oneShotAt,
                   ))
           : null;
       updated.add(
@@ -410,6 +501,15 @@ class PlanningScheduleService extends ChangeNotifier {
     }
     if (!changed) return;
     _tasks = List.unmodifiable(updated);
+    await _store.saveAll(_tasks);
+    _armTimer();
+    notifyListeners();
+  }
+
+  Future<void> deleteForSession(String sessionId) async {
+    final next = _tasks.where((t) => t.sessionId != sessionId).toList();
+    if (next.length == _tasks.length) return;
+    _tasks = List.unmodifiable(next);
     await _store.saveAll(_tasks);
     _armTimer();
     notifyListeners();
@@ -456,67 +556,82 @@ class PlanningScheduleService extends ChangeNotifier {
     PlanningScheduledTask task, {
     required bool advanceSchedule,
   }) async {
-    final now = _clock().toUtc();
-    var succeeded = true;
-    var summary = '已投递到规划会话队列';
+    if (!_runningTaskIds.add(task.id)) return;
+    final triggeredAt = _clock().toUtc();
     try {
-      await _onDeliver(task);
-    } catch (error) {
-      succeeded = false;
-      summary = '投递失败：$error';
+      // 先推进并持久化下一次触发时刻，避免 _onDeliver 耗时较长导致：
+      // 1) 进程重启重复触发同一周期；2) 循环任务间隔短于耗时引发无限背靠背重发；
+      // 3) 覆盖用户在投递期间手动关闭的开关状态。
+      if (advanceSchedule) {
+        final advanced = <PlanningScheduledTask>[];
+        for (final current in _tasks) {
+          if (current.id != task.id) {
+            advanced.add(current);
+            continue;
+          }
+          if (!current.isRecurring) {
+            advanced.add(
+              current.copyWith(
+                enabled: false,
+                clearNextRunAt: true,
+                lastRunAt: triggeredAt,
+              ),
+            );
+          } else {
+            final nextRun = computeNextScheduleRun(
+              kind: current.kind,
+              after: triggeredAt,
+              intervalMinutes: current.intervalMinutes,
+              hour: current.hour,
+              minute: current.minute,
+              weekdays: current.weekdays,
+            );
+            advanced.add(
+              current.copyWith(
+                enabled: current.enabled && nextRun != null,
+                nextRunAt: nextRun,
+                clearNextRunAt: nextRun == null,
+                lastRunAt: triggeredAt,
+              ),
+            );
+          }
+        }
+        _tasks = List.unmodifiable(advanced);
+        await _store.saveAll(_tasks);
+        if (!_disposed) notifyListeners();
+      }
+
+      var succeeded = true;
+      var summary = '已投递到规划会话队列';
+      try {
+        await _onDeliver(task);
+      } catch (error) {
+        succeeded = false;
+        summary = '投递失败：$error';
+      }
+      final record = PlanningScheduleDelivery(
+        triggeredAt: triggeredAt,
+        succeeded: succeeded,
+        summary: summary,
+      );
+      final updated = <PlanningScheduledTask>[];
+      for (final current in _tasks) {
+        if (current.id != task.id) {
+          updated.add(current);
+          continue;
+        }
+        final history = [...current.history, record];
+        final trimmedHistory = history.length > _maxHistory
+            ? history.sublist(history.length - _maxHistory)
+            : history;
+        updated.add(current.copyWith(lastRunAt: triggeredAt, history: trimmedHistory));
+      }
+      _tasks = List.unmodifiable(updated);
+      await _store.saveAll(_tasks);
+      if (!_disposed) notifyListeners();
+    } finally {
+      _runningTaskIds.remove(task.id);
     }
-    final record = PlanningScheduleDelivery(
-      triggeredAt: now,
-      succeeded: succeeded,
-      summary: summary,
-    );
-    final updated = <PlanningScheduledTask>[];
-    for (final current in _tasks) {
-      if (current.id != task.id) {
-        updated.add(current);
-        continue;
-      }
-      final history = [...current.history, record];
-      final trimmedHistory = history.length > _maxHistory
-          ? history.sublist(history.length - _maxHistory)
-          : history;
-      if (!advanceSchedule) {
-        updated.add(current.copyWith(lastRunAt: now, history: trimmedHistory));
-        continue;
-      }
-      if (!current.isRecurring) {
-        updated.add(
-          current.copyWith(
-            enabled: false,
-            clearNextRunAt: true,
-            lastRunAt: now,
-            history: trimmedHistory,
-          ),
-        );
-      } else {
-        // 停机错过多次时仅投递一次并直接推进到下一个未来时刻。
-        final nextRun = computeNextScheduleRun(
-          kind: current.kind,
-          after: now,
-          intervalMinutes: current.intervalMinutes,
-          hour: current.hour,
-          minute: current.minute,
-          weekdays: current.weekdays,
-        );
-        updated.add(
-          current.copyWith(
-            enabled: nextRun != null,
-            nextRunAt: nextRun,
-            clearNextRunAt: nextRun == null,
-            lastRunAt: now,
-            history: trimmedHistory,
-          ),
-        );
-      }
-    }
-    _tasks = List.unmodifiable(updated);
-    await _store.saveAll(_tasks);
-    if (!_disposed) notifyListeners();
   }
 
   void _armTimer() {

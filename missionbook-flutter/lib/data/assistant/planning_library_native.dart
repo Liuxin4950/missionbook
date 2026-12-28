@@ -124,6 +124,8 @@ class NativePlanningLibrary implements PlanningLibrary {
     'pdb',
   };
   static const _maxOfficeExpandedBytes = 64 * 1024 * 1024;
+  static const _maxOfficeExtractedChars = 4 * 1024 * 1024;
+  static const _ocrStatusCacheTtl = Duration(seconds: 60);
   static final _id = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
   );
@@ -133,6 +135,8 @@ class NativePlanningLibrary implements PlanningLibrary {
   ({String key, String json, Stopwatch age})? _lastRead;
   final _fileTails = <String, Future<void>>{};
   bool _swept = false;
+  ({PlanningOcrStatus status, DateTime fetchedAt})? _ocrStatusCache;
+  ({List<String> languages, DateTime fetchedAt})? _tesseractLangCache;
 
   Future<T> _locked<T>(Future<T> Function() action) {
     final result = _tail.then((_) => action());
@@ -763,7 +767,13 @@ class NativePlanningLibrary implements PlanningLibrary {
     if (_knownBinaryExtensions.contains(type)) return 'binary';
     try {
       final sample = await _readHeadBytes(original, 8 * 1024);
-      if (sample.isEmpty || sample.contains(0)) return 'binary';
+      if (sample.isEmpty) return 'binary';
+      if (sample.length >= 2 &&
+          ((sample[0] == 0xFF && sample[1] == 0xFE) ||
+              (sample[0] == 0xFE && sample[1] == 0xFF))) {
+        return 'text';
+      }
+      if (sample.contains(0)) return 'binary';
       // 截断在多字节 UTF-8 字符中间时去掉末尾最多 3 个续字节避免误判。
       var end = sample.length;
       if (sample.length == 8 * 1024) {
@@ -823,6 +833,7 @@ class NativePlanningLibrary implements PlanningLibrary {
       final size = await _copy(file, original);
       final version = await _digest(original);
       final kind = await _classifyFile(safeName, original);
+      final nowIso = DateTime.now().toUtc().toIso8601String();
       final info = <String, Object?>{
         'fileId': id,
         'name': safeName,
@@ -832,6 +843,8 @@ class NativePlanningLibrary implements PlanningLibrary {
         'kind': kind,
         'position': 0,
         'format': 2,
+        'createdAt': nowIso,
+        'updatedAt': nowIso,
         'provenance': ?provenance,
       };
       if (artifactId == null) {
@@ -1166,17 +1179,42 @@ class NativePlanningLibrary implements PlanningLibrary {
     return 'noversion';
   }
 
+  bool _matchesCategory(String? kind, String category) => switch (category) {
+    'all' || '' => true,
+    'document' =>
+      kind == 'pdf' || kind == 'office_docx' || kind == 'ebook_epub',
+    'sheetOrSlide' => kind == 'office_xlsx' || kind == 'office_pptx',
+    'text' => kind == 'text',
+    'image' => kind == 'image',
+    'other' =>
+      kind == null ||
+          kind == 'binary' ||
+          (kind != 'pdf' &&
+              kind != 'office_docx' &&
+              kind != 'ebook_epub' &&
+              kind != 'office_xlsx' &&
+              kind != 'office_pptx' &&
+              kind != 'text' &&
+              kind != 'image'),
+    _ => true,
+  };
+
   @override
   Future<Map<String, Object?>> list(
     int offset, {
     String? query,
     int limit = 12,
+    String? category,
+    String? sort,
   }) => _locked(() async {
     if (offset < 0) throw const FormatException('分页位置无效');
     final pageSize = limit.clamp(1, 50);
     final needle = query?.trim().toLowerCase() ?? '';
+    final normalizedCategory = category?.trim() ?? 'all';
+    final normalizedSort = sort?.trim() ?? 'updated_desc';
     final dirs = await _directories();
-    final matched = <Map<String, Object?>>[];
+    final matched = <({Map<String, Object?> info, int sortTime})>[];
+    var totalBytes = 0;
     for (final dir in dirs) {
       final info = await _info(dir)
         ..remove('outline')
@@ -1184,6 +1222,9 @@ class NativePlanningLibrary implements PlanningLibrary {
       final name = info['name'] as String? ?? '';
       final kind = (info['kind'] as String?) ?? _inferKindFromName(name);
       final ext = (info['extension'] as String?) ?? _extension(name);
+      final bytes = (info['bytes'] as int?) ?? 0;
+      totalBytes += bytes;
+      if (!_matchesCategory(kind, normalizedCategory)) continue;
       if (needle.isNotEmpty &&
           !name.toLowerCase().contains(needle) &&
           !ext.toLowerCase().contains(needle) &&
@@ -1193,15 +1234,82 @@ class NativePlanningLibrary implements PlanningLibrary {
       info['kind'] = kind;
       info['extension'] = ext;
       info['originalAvailable'] = await _original(dir).exists();
-      matched.add(info);
+      final rawTime =
+          (info['updatedAt'] as String?) ?? (info['createdAt'] as String?);
+      var sortTime = rawTime == null
+          ? 0
+          : (DateTime.tryParse(rawTime)?.millisecondsSinceEpoch ?? 0);
+      if (sortTime == 0) {
+        try {
+          sortTime = (await File('${dir.path}/info.json').stat())
+              .modified
+              .millisecondsSinceEpoch;
+        } catch (_) {}
+      }
+      matched.add((info: info, sortTime: sortTime));
     }
-    final page = matched.skip(offset).take(pageSize).toList();
+    switch (normalizedSort) {
+      case 'name_asc':
+        matched.sort(
+          (a, b) => (a.info['name'] as String? ?? '')
+              .toLowerCase()
+              .compareTo((b.info['name'] as String? ?? '').toLowerCase()),
+        );
+      case 'size_desc':
+        matched.sort((a, b) {
+          final cmp = ((b.info['bytes'] as int?) ?? 0).compareTo(
+            (a.info['bytes'] as int?) ?? 0,
+          );
+          if (cmp != 0) return cmp;
+          return b.sortTime.compareTo(a.sortTime);
+        });
+      default:
+        matched.sort((a, b) {
+          final cmp = b.sortTime.compareTo(a.sortTime);
+          if (cmp != 0) return cmp;
+          return (a.info['name'] as String? ?? '')
+              .toLowerCase()
+              .compareTo((b.info['name'] as String? ?? '').toLowerCase());
+        });
+    }
+    final page = matched
+        .skip(offset)
+        .take(pageSize)
+        .map((entry) => entry.info)
+        .toList();
     return {
       'files': page,
       'total': matched.length,
+      'totalBytes': totalBytes,
       if (offset + pageSize < matched.length) 'nextOffset': offset + pageSize,
     };
   });
+
+  @override
+  Future<Map<String, Object?>> renameFile(String id, String name) =>
+      _lockedFor(id, () async {
+        final safeName = _validFileName(name);
+        final dir = await _directory(id);
+        final info = await _info(dir);
+        final ext = _extension(safeName);
+        final priorKind = info['kind'] as String? ?? 'binary';
+        final inferred = _inferKindFromName(safeName);
+        final nextKind = priorKind == 'text' || priorKind == 'binary'
+            ? (inferred == 'binary' ? priorKind : inferred)
+            : priorKind;
+        final updated = <String, Object?>{
+          ...info,
+          'name': safeName,
+          'extension': ext,
+          'kind': nextKind,
+          'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        };
+        await _saveInfo(dir, updated);
+        return {
+          ...updated,
+          'originalAvailable': await _original(dir).exists(),
+        };
+      });
 
   @override
   Future<Map<String, Object?>> read(
@@ -1503,7 +1611,73 @@ class NativePlanningLibrary implements PlanningLibrary {
   }
 
   Stream<String> _streamLines(File file) =>
-      file.openRead().transform(utf8.decoder).transform(const LineSplitter());
+      _openTextStream(file).transform(const LineSplitter());
+
+  Stream<String> _openTextStream(File file) async* {
+    final head = await _readHeadBytes(file, 4);
+    final isUtf16Le = head.length >= 2 && head[0] == 0xFF && head[1] == 0xFE;
+    final isUtf16Be = head.length >= 2 && head[0] == 0xFE && head[1] == 0xFF;
+    if (!isUtf16Le && !isUtf16Be) {
+      var first = true;
+      await for (final chunk in file.openRead().transform(utf8.decoder)) {
+        if (first && chunk.isNotEmpty && chunk.codeUnitAt(0) == 0xFEFF) {
+          yield chunk.substring(1);
+        } else {
+          yield chunk;
+        }
+        first = false;
+      }
+      return;
+    }
+    var skippedBom = false;
+    int? carryByte;
+    int? pendingHighSurrogate;
+    await for (final raw in file.openRead()) {
+      var start = 0;
+      if (!skippedBom) {
+        if (raw.length < 2) continue;
+        start = 2;
+        skippedBom = true;
+      }
+      final units = <int>[];
+      var i = start;
+      if (carryByte != null && i < raw.length) {
+        final unit = isUtf16Le
+            ? (carryByte | (raw[i] << 8))
+            : ((carryByte << 8) | raw[i]);
+        carryByte = null;
+        i++;
+        if (pendingHighSurrogate != null) {
+          units.add(pendingHighSurrogate);
+          pendingHighSurrogate = null;
+        }
+        units.add(unit);
+      }
+      while (i + 1 < raw.length) {
+        final unit = isUtf16Le
+            ? (raw[i] | (raw[i + 1] << 8))
+            : ((raw[i] << 8) | raw[i + 1]);
+        i += 2;
+        units.add(unit);
+      }
+      if (i < raw.length) carryByte = raw[i];
+      if (units.isEmpty) continue;
+      if (pendingHighSurrogate != null) {
+        units.insert(0, pendingHighSurrogate);
+        pendingHighSurrogate = null;
+      }
+      final last = units.last;
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        pendingHighSurrogate = units.removeLast();
+      }
+      if (units.isNotEmpty) {
+        yield String.fromCharCodes(units);
+      }
+    }
+    if (pendingHighSurrogate != null) {
+      yield String.fromCharCode(pendingHighSurrogate);
+    }
+  }
 
   /// Office 提取器会在最后段落末尾补换行；非纯文本读取不交付该尾部换行。
   Future<bool> _endsWithLineBreak(File file) async {
@@ -2112,10 +2286,10 @@ class NativePlanningLibrary implements PlanningLibrary {
     void Function(Map<String, Object?>)? onHeading,
   }) async {
     final scanner = _TextMetadataScanner(isCode: isCode, onHeading: onHeading);
-    await for (final chunk in file.openRead().transform(utf8.decoder)) {
+    await for (final chunk in _openTextStream(file)) {
       token.throwIfCancelled();
       if (chunk.contains('\x00')) {
-        throw const FormatException('文件不是 UTF-8 文本');
+        throw const FormatException('文件不是受支持的文本编码');
       }
       scanner.add(chunk);
     }
@@ -2244,6 +2418,7 @@ class NativePlanningLibrary implements PlanningLibrary {
   Future<String> _extractXlsxText(File original) {
     final path = original.path;
     const limit = _maxOfficeExpandedBytes;
+    const maxChars = _maxOfficeExtractedChars;
     return Isolate.run(() {
       final input = InputFileStream(path);
       try {
@@ -2270,26 +2445,92 @@ class NativePlanningLibrary implements PlanningLibrary {
           }
         }
 
-        final sheetEntries =
-            archive.files
-                .where(
-                  (f) =>
-                      f.isFile &&
-                      RegExp(r'^xl/worksheets/sheet\d+\.xml$').hasMatch(f.name),
-                )
-                .toList()
-              ..sort(
-                (a, b) =>
-                    _trailingNumber(a.name).compareTo(_trailingNumber(b.name)),
-              );
-        final out = StringBuffer();
-        for (var i = 0; i < sheetEntries.length; i++) {
-          final doc = XmlDocument.parse(readEntryText(sheetEntries[i]));
+        final byPath = <String, ArchiveFile>{
+          for (final f in archive.files)
+            if (f.isFile) f.name.replaceAll('\\', '/'): f,
+        };
+        final relTargets = <String, String>{};
+        final relsEntry = byPath['xl/_rels/workbook.xml.rels'];
+        if (relsEntry != null) {
+          try {
+            final relsDoc = XmlDocument.parse(readEntryText(relsEntry));
+            for (final rel in relsDoc.findAllElements(
+              'Relationship',
+              namespaceUri: '*',
+            )) {
+              final rid = rel.getAttribute('Id');
+              final target = rel.getAttribute('Target');
+              if (rid != null && target != null) {
+                relTargets[rid] = _normalizeArchivePath('xl', target);
+              }
+            }
+          } catch (_) {}
+        }
+
+        final orderedSheets = <({String name, ArchiveFile file})>[];
+        final workbookEntry = byPath['xl/workbook.xml'];
+        if (workbookEntry != null) {
+          try {
+            final wbDoc = XmlDocument.parse(readEntryText(workbookEntry));
+            for (final sheet in wbDoc.findAllElements(
+              'sheet',
+              namespaceUri: '*',
+            )) {
+              final sheetName = sheet.getAttribute('name')?.trim();
+              final rid =
+                  sheet.getAttribute('r:id') ??
+                  sheet.attributes
+                      .where((a) => a.name.local == 'id')
+                      .map((a) => a.value)
+                      .firstOrNull;
+              final target = rid == null ? null : relTargets[rid];
+              final file = target == null ? null : byPath[target];
+              if (file != null) {
+                orderedSheets.add((
+                  name: sheetName?.isNotEmpty == true
+                      ? sheetName!
+                      : '工作表 ${orderedSheets.length + 1}',
+                  file: file,
+                ));
+              }
+            }
+          } catch (_) {}
+        }
+        if (orderedSheets.isEmpty) {
+          final fallback =
+              archive.files
+                  .where(
+                    (f) =>
+                        f.isFile &&
+                        RegExp(r'^xl/worksheets/sheet\d+\.xml$')
+                            .hasMatch(f.name),
+                  )
+                  .toList()
+                ..sort(
+                  (a, b) => _trailingNumber(a.name)
+                      .compareTo(_trailingNumber(b.name)),
+                );
+          for (var i = 0; i < fallback.length; i++) {
+            orderedSheets.add((name: '工作表 ${i + 1}', file: fallback[i]));
+          }
+        }
+
+        final out = _BoundedTextOutput(maxChars);
+        for (final sheet in orderedSheets) {
+          if (out.truncated) break;
+          final doc = XmlDocument.parse(readEntryText(sheet.file));
           if (out.isNotEmpty) out.write('\n\n');
-          out.writeln('[工作表 ${i + 1}]');
+          out.writeln('[${sheet.name}]');
           for (final row in doc.findAllElements('row')) {
-            final cells = <String>[];
+            if (out.truncated) break;
+            final byCol = <int, String>{};
+            var maxCol = -1;
+            var fallbackCol = 0;
             for (final c in row.findElements('c')) {
+              final ref = c.getAttribute('r');
+              final col = ref == null ? fallbackCol : _xlsxColumnIndex(ref);
+              fallbackCol = col + 1;
+              if (col > maxCol) maxCol = col;
               final tAttr = c.getAttribute('t');
               String cellValue = '';
               if (tAttr == 's') {
@@ -2307,8 +2548,16 @@ class NativePlanningLibrary implements PlanningLibrary {
               } else {
                 cellValue = c.getElement('v')?.innerText ?? '';
               }
-              cells.add(cellValue);
+              if (col >= 0 && col < 1024) {
+                byCol[col] = cellValue;
+              }
             }
+            if (maxCol < 0) continue;
+            final boundedMaxCol = maxCol >= 1024 ? 1023 : maxCol;
+            final cells = List<String>.generate(
+              boundedMaxCol + 1,
+              (idx) => byCol[idx] ?? '',
+            );
             final line = cells.join('\t').trimRight();
             if (line.isNotEmpty) out.writeln(line);
           }
@@ -2323,12 +2572,62 @@ class NativePlanningLibrary implements PlanningLibrary {
   Future<String> _extractPptxText(File original) {
     final path = original.path;
     const limit = _maxOfficeExpandedBytes;
+    const maxChars = _maxOfficeExtractedChars;
     return Isolate.run(() {
       final input = InputFileStream(path);
       try {
         final archive = ZipDecoder().decodeStream(input);
         var expanded = 0;
-        final slides =
+        String readEntryText(ArchiveFile entry) {
+          if (entry.size < 0 || entry.size > limit - expanded) {
+            throw const FormatException('PPTX 展开后超过 64 MiB');
+          }
+          expanded += entry.size;
+          return utf8.decode(entry.content, allowMalformed: true);
+        }
+
+        final byPath = <String, ArchiveFile>{
+          for (final f in archive.files)
+            if (f.isFile) f.name.replaceAll('\\', '/'): f,
+        };
+        final slides = <ArchiveFile>[];
+        final presEntry = byPath['ppt/presentation.xml'];
+        final presRelsEntry = byPath['ppt/_rels/presentation.xml.rels'];
+        if (presEntry != null && presRelsEntry != null) {
+          try {
+            final relTargets = <String, String>{};
+            final relsDoc = XmlDocument.parse(readEntryText(presRelsEntry));
+            for (final rel in relsDoc.findAllElements(
+              'Relationship',
+              namespaceUri: '*',
+            )) {
+              final rid = rel.getAttribute('Id');
+              final target = rel.getAttribute('Target');
+              if (rid != null && target != null) {
+                relTargets[rid] = _normalizeArchivePath('ppt', target);
+              }
+            }
+            final presDoc = XmlDocument.parse(readEntryText(presEntry));
+            for (final sldId in presDoc.findAllElements(
+              'sldId',
+              namespaceUri: '*',
+            )) {
+              final rid =
+                  sldId.getAttribute('r:id') ??
+                  sldId.attributes
+                      .where((a) => a.name.local == 'id')
+                      .map((a) => a.value)
+                      .firstOrNull;
+              final target = rid == null ? null : relTargets[rid];
+              final slideFile = target == null ? null : byPath[target];
+              if (slideFile != null && !slides.contains(slideFile)) {
+                slides.add(slideFile);
+              }
+            }
+          } catch (_) {}
+        }
+        if (slides.isEmpty) {
+          slides.addAll(
             archive.files
                 .where(
                   (f) =>
@@ -2339,30 +2638,65 @@ class NativePlanningLibrary implements PlanningLibrary {
               ..sort(
                 (a, b) =>
                     _trailingNumber(a.name).compareTo(_trailingNumber(b.name)),
-              );
-        final out = StringBuffer();
-        for (var i = 0; i < slides.length; i++) {
-          final entry = slides[i];
-          if (entry.size < 0 || entry.size > limit - expanded) {
-            throw const FormatException('PPTX 展开后超过 64 MiB');
-          }
-          expanded += entry.size;
-          final doc = XmlDocument.parse(
-            utf8.decode(entry.content, allowMalformed: true),
+              ),
           );
-          final slideLines = <String>[];
+        }
+
+        List<String> extractParagraphs(XmlDocument doc) {
+          final lines = <String>[];
           for (final p in doc.findAllElements('p', namespaceUri: '*')) {
             final buf = StringBuffer();
             for (final t in p.findAllElements('t', namespaceUri: '*')) {
               buf.write(t.innerText);
             }
             final text = buf.toString().trim();
-            if (text.isNotEmpty) slideLines.add(text);
+            if (text.isNotEmpty) lines.add(text);
           }
-          if (slideLines.isNotEmpty) {
+          return lines;
+        }
+
+        final out = _BoundedTextOutput(maxChars);
+        for (var i = 0; i < slides.length; i++) {
+          if (out.truncated) break;
+          final entry = slides[i];
+          final slideLines = extractParagraphs(
+            XmlDocument.parse(readEntryText(entry)),
+          );
+          final slideName = entry.name.replaceAll('\\', '/');
+          final slash = slideName.lastIndexOf('/');
+          final slideDir = slash >= 0 ? slideName.substring(0, slash) : '';
+          final slideFileName = slash >= 0
+              ? slideName.substring(slash + 1)
+              : slideName;
+          final noteLines = <String>[];
+          final slideRels = byPath['$slideDir/_rels/$slideFileName.rels'];
+          if (slideRels != null) {
+            try {
+              final relsDoc = XmlDocument.parse(readEntryText(slideRels));
+              for (final rel in relsDoc.findAllElements(
+                'Relationship',
+                namespaceUri: '*',
+              )) {
+                final type = rel.getAttribute('Type') ?? '';
+                final target = rel.getAttribute('Target');
+                if (target == null || !type.endsWith('/notesSlide')) continue;
+                final noteFile = byPath[_normalizeArchivePath(slideDir, target)];
+                if (noteFile == null) continue;
+                noteLines.addAll(
+                  extractParagraphs(XmlDocument.parse(readEntryText(noteFile))),
+                );
+              }
+            } catch (_) {}
+          }
+          if (slideLines.isNotEmpty || noteLines.isNotEmpty) {
             if (out.isNotEmpty) out.write('\n\n');
             out.writeln('[第 ${i + 1} 页幻灯片]');
-            out.write(slideLines.join('\n'));
+            if (slideLines.isNotEmpty) out.write(slideLines.join('\n'));
+            if (noteLines.isNotEmpty) {
+              if (slideLines.isNotEmpty) out.write('\n');
+              out.writeln('【备注】');
+              out.write(noteLines.join('\n'));
+            }
           }
         }
         return out.toString();
@@ -2375,6 +2709,7 @@ class NativePlanningLibrary implements PlanningLibrary {
   Future<String> _extractEpubText(File original) {
     final path = original.path;
     const limit = _maxOfficeExpandedBytes;
+    const maxChars = _maxOfficeExtractedChars;
     return Isolate.run(() {
       final input = InputFileStream(path);
       try {
@@ -2390,7 +2725,7 @@ class NativePlanningLibrary implements PlanningLibrary {
 
         final byPath = <String, ArchiveFile>{
           for (final f in archive.files)
-            if (f.isFile) f.name: f,
+            if (f.isFile) f.name.replaceAll('\\', '/'): f,
         };
         final ordered = <ArchiveFile>[];
         final opfEntry = archive.files
@@ -2398,8 +2733,9 @@ class NativePlanningLibrary implements PlanningLibrary {
             .firstOrNull;
         if (opfEntry != null) {
           try {
-            final opfDir = opfEntry.name.contains('/')
-                ? opfEntry.name.substring(0, opfEntry.name.lastIndexOf('/') + 1)
+            final opfName = opfEntry.name.replaceAll('\\', '/');
+            final opfDir = opfName.contains('/')
+                ? opfName.substring(0, opfName.lastIndexOf('/'))
                 : '';
             final opfDoc = XmlDocument.parse(readEntryText(opfEntry));
             final manifest = <String, String>{};
@@ -2418,9 +2754,7 @@ class NativePlanningLibrary implements PlanningLibrary {
               final idref = ref.getAttribute('idref');
               final href = idref == null ? null : manifest[idref];
               if (href == null) continue;
-              final resolved = Uri.decodeFull(
-                '$opfDir$href',
-              ).replaceAll('\\', '/');
+              final resolved = _normalizeArchivePath(opfDir, href);
               final match = byPath[resolved];
               if (match != null && !ordered.contains(match)) ordered.add(match);
             }
@@ -2441,12 +2775,25 @@ class NativePlanningLibrary implements PlanningLibrary {
               ..sort((a, b) => a.name.compareTo(b.name)),
           );
         }
-        final out = StringBuffer();
+        final out = _BoundedTextOutput(maxChars);
         for (final entry in ordered) {
-          final html = readEntryText(entry);
+          if (out.truncated) break;
+          final html = readEntryText(entry)
+              .replaceAll(
+                RegExp(r'<\s*br\s*/?\s*>', caseSensitive: false),
+                '\n',
+              )
+              .replaceAll(
+                RegExp(
+                  r'</\s*(p|div|li|h[1-6]|tr|blockquote|section|article)\s*>',
+                  caseSensitive: false,
+                ),
+                '\n',
+              );
           final doc = html_parser.parse(html);
           final bodyText = doc.body?.text
               .replaceAll(RegExp(r'[ \t\r]+'), ' ')
+              .replaceAll(RegExp(r' *\n *'), '\n')
               .replaceAll(RegExp(r'\n{3,}'), '\n\n')
               .trim();
           if (bodyText != null && bodyText.isNotEmpty) {
@@ -2555,13 +2902,19 @@ class NativePlanningLibrary implements PlanningLibrary {
 
   @override
   Future<PlanningOcrStatus> ocrStatus() async {
+    final cached = _ocrStatusCache;
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) < _ocrStatusCacheTtl) {
+      return cached.status;
+    }
+    final PlanningOcrStatus status;
     if (Platform.isAndroid) {
       try {
         final raw = await _ocrChannel.invokeMapMethod<String, Object?>(
           'status',
         );
         if (raw != null) {
-          return (
+          status = (
             available: raw['available'] == true,
             offlineReady: raw['offlineReady'] == true,
             engine: raw['engine'] as String? ?? 'ML Kit 中文文字识别',
@@ -2572,6 +2925,8 @@ class NativePlanningLibrary implements PlanningLibrary {
             sizeHint: raw['sizeHint'] as String? ?? '已内置（离线可用）',
             note: raw['note'] as String? ?? '识别在本地完成，不上传原页图片',
           );
+          _ocrStatusCache = (status: status, fetchedAt: DateTime.now());
+          return status;
         }
       } on MissingPluginException {
         return (
@@ -2596,7 +2951,7 @@ class NativePlanningLibrary implements PlanningLibrary {
     if (Platform.isWindows) {
       final winrt = await _probeWindowsWinRtOcr();
       if (winrt.isNotEmpty) {
-        return (
+        status = (
           available: true,
           offlineReady: true,
           engine: 'Windows 系统离线 OCR',
@@ -2604,10 +2959,12 @@ class NativePlanningLibrary implements PlanningLibrary {
           sizeHint: '使用系统内置语言包（无需额外下载）',
           note: '识别在本地完成；可在 Windows 设置 → 时间和语言 中增减语言包',
         );
+        _ocrStatusCache = (status: status, fetchedAt: DateTime.now());
+        return status;
       }
       final tesseract = await _probeTesseractLanguages();
       if (tesseract.isNotEmpty) {
-        return (
+        status = (
           available: true,
           offlineReady: true,
           engine: 'Tesseract OCR',
@@ -2615,8 +2972,10 @@ class NativePlanningLibrary implements PlanningLibrary {
           sizeHint: '使用已安装的本机 Tesseract',
           note: '识别在本地完成，不上传原页图片',
         );
+        _ocrStatusCache = (status: status, fetchedAt: DateTime.now());
+        return status;
       }
-      return (
+      status = (
         available: false,
         offlineReady: false,
         engine: 'Windows OCR / Tesseract',
@@ -2624,6 +2983,8 @@ class NativePlanningLibrary implements PlanningLibrary {
         sizeHint: '未检测到可用离线语言包',
         note: '请在 Windows 设置 → 时间和语言 中安装中文（简体）OCR 语言包，或安装 Tesseract OCR',
       );
+      _ocrStatusCache = (status: status, fetchedAt: DateTime.now());
+      return status;
     }
     return (
       available: false,
@@ -2662,6 +3023,11 @@ $langs -join "`n"
   }
 
   Future<List<String>> _probeTesseractLanguages() async {
+    final cached = _tesseractLangCache;
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) < _ocrStatusCacheTtl) {
+      return cached.languages;
+    }
     final installed = File(
       '${Platform.environment['ProgramFiles'] ?? 'C:/Program Files'}/Tesseract-OCR/tesseract.exe',
     );
@@ -2672,12 +3038,18 @@ $langs -join "`n"
       final result = await Process.run(executable, [
         '--list-langs',
       ]).timeout(const Duration(seconds: 5));
-      if (result.exitCode != 0) return const [];
-      return (result.stdout as String)
+      if (result.exitCode != 0) {
+        _tesseractLangCache = (languages: const [], fetchedAt: DateTime.now());
+        return const [];
+      }
+      final langs = (result.stdout as String)
           .split(RegExp(r'\s+'))
           .where((s) => s == 'chi_sim' || s == 'chi_tra' || s == 'eng')
           .toList();
+      _tesseractLangCache = (languages: langs, fetchedAt: DateTime.now());
+      return langs;
     } catch (_) {
+      _tesseractLangCache = (languages: const [], fetchedAt: DateTime.now());
       return const [];
     }
   }
@@ -2722,11 +3094,7 @@ $langs -join "`n"
     }
     var checked = 0;
     final failed = <int, String>{};
-    PdfDocument? openedDoc;
-    try {
-      if (isPdf && targets.isNotEmpty) {
-        openedDoc = await PdfDocument.openFile(original.path);
-      }
+    Future<void> runTargets(PdfDocument? openedDoc) async {
       for (final page in targets) {
         token.throwIfCancelled();
         try {
@@ -2750,8 +3118,12 @@ $langs -join "`n"
         checked++;
         onProgress?.call(checked, targets.length, page);
       }
-    } finally {
-      await openedDoc?.dispose();
+    }
+
+    if (isPdf && targets.isNotEmpty) {
+      await _pdf(original, runTargets);
+    } else {
+      await runTargets(null);
     }
     final latest = await _info(dir);
     final mergedFailed = <String, String>{
@@ -2981,10 +3353,11 @@ function Await(\$WinRtTask, \$ResultType) {
   \$netTask.Wait(-1) | Out-Null
   \$netTask.Result
 }
-\$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+\$engine = \$null
+\$zh = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | Where-Object { \$_.LanguageTag -like 'zh-*' } | Select-Object -First 1
+if (\$null -ne \$zh) { \$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage(\$zh) }
 if (\$null -eq \$engine) {
-  \$zh = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | Where-Object { \$_.LanguageTag -like 'zh-*' } | Select-Object -First 1
-  if (\$null -ne \$zh) { \$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage(\$zh) }
+  \$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 }
 if (\$null -eq \$engine) {
   \$anyLang = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | Select-Object -First 1
@@ -3234,7 +3607,12 @@ if (\$ocr.Lines.Count -gt 0) {
       if (refs.length >= 10000) throw const FormatException('资料引用已达上限');
       refs.add(reference);
     }
-    await _saveInfo(dir, {...info, 'position': position, 'references': refs});
+    await _saveInfo(dir, {
+      ...info,
+      'position': position,
+      'references': refs,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    });
   });
 
   @override
@@ -3522,4 +3900,75 @@ class _BoundedOutput extends OutputFileStream {
     _check(length ?? bytes.length);
     super.writeBytes(bytes, length: length);
   }
+}
+
+String _normalizeArchivePath(String baseDir, String rawHref) {
+  final withoutFragment = rawHref.split('#').first.split('?').first;
+  String decoded;
+  try {
+    decoded = Uri.decodeFull(withoutFragment);
+  } catch (_) {
+    decoded = withoutFragment;
+  }
+  final normalized = decoded.replaceAll('\\', '/');
+  final raw = normalized.startsWith('/') || baseDir.isEmpty
+      ? normalized
+      : '$baseDir/$normalized';
+  final stack = <String>[];
+  for (final part in raw.split('/')) {
+    if (part.isEmpty || part == '.') continue;
+    if (part == '..') {
+      if (stack.isNotEmpty) stack.removeLast();
+    } else {
+      stack.add(part);
+    }
+  }
+  return stack.join('/');
+}
+
+int _xlsxColumnIndex(String cellRef) {
+  var index = 0;
+  var found = false;
+  for (final unit in cellRef.codeUnits) {
+    final upper = unit >= 97 && unit <= 122 ? unit - 32 : unit;
+    if (upper >= 65 && upper <= 90) {
+      index = index * 26 + (upper - 64);
+      found = true;
+    } else {
+      break;
+    }
+  }
+  return found ? index - 1 : 0;
+}
+
+class _BoundedTextOutput {
+  _BoundedTextOutput(this.maxChars);
+  final int maxChars;
+  final _buffer = StringBuffer();
+  bool truncated = false;
+
+  bool get isNotEmpty => _buffer.isNotEmpty;
+
+  void write(String value) {
+    if (truncated || value.isEmpty) return;
+    final remaining = maxChars - _buffer.length;
+    if (remaining <= 0) {
+      truncated = true;
+      return;
+    }
+    if (value.length <= remaining) {
+      _buffer.write(value);
+    } else {
+      _buffer.write(value.substring(0, remaining));
+      truncated = true;
+    }
+  }
+
+  void writeln(String value) {
+    write(value);
+    write('\n');
+  }
+
+  @override
+  String toString() => _buffer.toString();
 }

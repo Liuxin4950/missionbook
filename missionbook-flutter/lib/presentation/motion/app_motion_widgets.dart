@@ -3,6 +3,16 @@ import 'package:flutter/material.dart';
 import '../../application/settings/appearance_settings.dart';
 import '../../core/theme/app_tokens.dart';
 
+/// 将应用层曲线偏好映射为核心主题令牌 [AppMotionSpec]。
+extension MotionCurveStyleSpec on MotionCurveStyle {
+  AppMotionSpec get spec => switch (this) {
+    MotionCurveStyle.standard => AppMotionSpec.standard,
+    MotionCurveStyle.snappy => AppMotionSpec.snappy,
+    MotionCurveStyle.expressive => AppMotionSpec.expressive,
+    MotionCurveStyle.gentle => AppMotionSpec.gentle,
+  };
+}
+
 /// 把本机选择统一应用到页面、弹层和导航动画。
 class MotionSettingsHost extends StatelessWidget {
   const MotionSettingsHost({
@@ -20,18 +30,22 @@ class MotionSettingsHost extends StatelessWidget {
       final systemMedia = MediaQuery.of(context);
       final reduced = settings.reduceMotion(systemMedia.disableAnimations);
       final theme = Theme.of(context);
-      final feedbackDuration = reduced ? Duration.zero : AppMotion.quick;
+      final spec = settings.curveStyle.spec;
+      final feedbackDuration = reduced
+          ? Duration.zero
+          : spec.scaleDuration(AppMotion.quick);
       return MotionSettingsScope(
         settings: settings,
         systemReducedMotion: systemMedia.disableAnimations,
         child: MediaQuery(
-          data: systemMedia.copyWith(
-            disableAnimations: settings.reduceMotion(
-              systemMedia.disableAnimations,
-            ),
-          ),
+          data: systemMedia.copyWith(disableAnimations: reduced),
           child: Theme(
             data: theme.copyWith(
+              extensions: [
+                for (final extension in theme.extensions.values)
+                  if (extension is! AppMotionSpec) extension,
+                spec,
+              ],
               filledButtonTheme: FilledButtonThemeData(
                 style: (theme.filledButtonTheme.style ?? const ButtonStyle())
                     .copyWith(animationDuration: feedbackDuration),
@@ -50,9 +64,14 @@ class MotionSettingsHost extends StatelessWidget {
               ),
               expansionTileTheme: theme.expansionTileTheme.copyWith(
                 expansionAnimationStyle: AnimationStyle(
-                  duration: reduced ? Duration.zero : AppMotion.standard,
-                  reverseDuration: reduced ? Duration.zero : AppMotion.exit,
-                  curve: AppMotion.curve,
+                  duration: reduced
+                      ? Duration.zero
+                      : spec.scaleDuration(AppMotion.standard),
+                  reverseDuration: reduced
+                      ? Duration.zero
+                      : spec.scaleDuration(AppMotion.exit),
+                  curve: spec.curve,
+                  reverseCurve: spec.exitCurve,
                 ),
               ),
               pageTransitionsTheme: PageTransitionsTheme(
@@ -64,6 +83,7 @@ class MotionSettingsHost extends StatelessWidget {
                           const ZoomPageTransitionsBuilder(),
                       style: settings.pageStyle,
                       reduced: reduced,
+                      spec: spec,
                     ),
                 },
               ),
@@ -174,57 +194,149 @@ class AppPageMotion extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: Listenable.merge([animation, secondaryAnimation]),
+  Widget build(BuildContext context) {
+    final spec = AppMotion.specOf(context);
+    return AnimatedBuilder(
+      animation: Listenable.merge([animation, secondaryAnimation]),
+      child: child,
+      builder: (context, child) {
+        final raw = animation.value.clamp(0.0, 1.0);
+        final rawOut = secondaryAnimation.value.clamp(0.0, 1.0);
+        final reversing = animation.status == AnimationStatus.reverse;
+        final entering = (reversing
+                ? 1 - spec.exitCurve.transform(1 - raw)
+                : spec.curve.transform(raw))
+            .clamp(0.0, 1.0);
+        final spatial = reversing
+            ? (1 - spec.exitCurve.transform(1 - raw)).clamp(0.0, 1.0)
+            : spec.spatialCurve.transform(raw);
+        final leaving = spec.curve.transform(rawOut).clamp(0.0, 1.0);
+        final throughIn = Interval(
+          .3,
+          1,
+          curve: spec.curve,
+        ).transform(raw).clamp(0.0, 1.0);
+        final throughOut = Interval(
+          0,
+          .3,
+          curve: spec.exitCurve,
+        ).transform(rawOut).clamp(0.0, 1.0);
+        final sharedIn = Interval(
+          .3,
+          1,
+          curve: spec.curve,
+        ).transform(raw).clamp(0.0, 1.0);
+        final sharedInSpatial = Interval(
+          .3,
+          1,
+          curve: spec.spatialCurve,
+        ).transform(raw);
+        final sharedOut = Interval(
+          0,
+          .35,
+          curve: spec.exitCurve,
+        ).transform(rawOut).clamp(0.0, 1.0);
+        final (offset, scale, opacity) = switch (style) {
+          PageMotionStyle.platform ||
+          PageMotionStyle.fade => (Offset.zero, 1.0, entering),
+          PageMotionStyle.slide => (
+            Offset(
+              (.06 * (1 - spatial) - .03 * leaving) * horizontalDirection,
+              0,
+            ),
+            1.0,
+            entering,
+          ),
+          PageMotionStyle.zoom => (
+            Offset.zero,
+            (.94 + .06 * spatial) * (1 - .03 * leaving),
+            entering,
+          ),
+          PageMotionStyle.lift => (
+            Offset(0, .08 * (1 - spatial)),
+            1.0,
+            entering,
+          ),
+          PageMotionStyle.push => (
+            Offset((1 - spatial - .25 * leaving) * horizontalDirection, 0),
+            1.0,
+            1.0,
+          ),
+          PageMotionStyle.fadeThrough => (
+            Offset.zero,
+            .96 + .04 * throughIn,
+            throughIn * (1 - throughOut),
+          ),
+          PageMotionStyle.sharedAxisX => (
+            Offset(
+              (.08 * (1 - sharedInSpatial) - .08 * sharedOut) *
+                  horizontalDirection,
+              0,
+            ),
+            1.0,
+            sharedIn * (1 - sharedOut),
+          ),
+          PageMotionStyle.sharedAxisY => (
+            Offset(0, .06 * (1 - sharedInSpatial) - .06 * sharedOut),
+            1.0,
+            sharedIn * (1 - sharedOut),
+          ),
+          PageMotionStyle.depth => (
+            Offset(.18 * (1 - spatial) * horizontalDirection, 0),
+            1 - .06 * leaving,
+            entering * (1 - .18 * leaving),
+          ),
+          PageMotionStyle.sheetRise => (
+            Offset(0, .16 * (1 - spatial)),
+            1 - .04 * leaving,
+            entering,
+          ),
+          PageMotionStyle.bloom => (
+            Offset.zero,
+            (.90 + .10 * spatial) * (1 + .04 * leaving),
+            entering * (1 - .35 * leaving),
+          ),
+        };
+        return FractionalTranslation(
+          translation: offset,
+          child: Transform.scale(
+            scale: scale,
+            child: Opacity(opacity: opacity.clamp(0.0, 1.0), child: child),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 统一内容切换动效：自动遵循全局动效时长、曲线预设与减少动效偏好。
+class AppAnimatedSwitcher extends StatelessWidget {
+  const AppAnimatedSwitcher({
+    super.key,
+    required this.child,
+    this.duration = AppMotion.standard,
+    this.reverseDuration,
+    this.transitionBuilder = AnimatedSwitcher.defaultTransitionBuilder,
+    this.layoutBuilder = AnimatedSwitcher.defaultLayoutBuilder,
+  });
+
+  final Widget child;
+  final Duration duration;
+  final Duration? reverseDuration;
+  final AnimatedSwitcherTransitionBuilder transitionBuilder;
+  final AnimatedSwitcherLayoutBuilder layoutBuilder;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: AppMotion.resolve(context, duration),
+    reverseDuration: reverseDuration == null
+        ? null
+        : AppMotion.resolve(context, reverseDuration!),
+    switchInCurve: AppMotion.curveOf(context),
+    switchOutCurve: AppMotion.exitCurveOf(context),
+    transitionBuilder: transitionBuilder,
+    layoutBuilder: layoutBuilder,
     child: child,
-    builder: (context, child) {
-      final entering = AppMotion.curve.transform(animation.value.clamp(0, 1));
-      final leaving = AppMotion.curve.transform(
-        secondaryAnimation.value.clamp(0, 1),
-      );
-      final throughIn = const Interval(
-        .3,
-        1,
-        curve: AppMotion.curve,
-      ).transform(animation.value.clamp(0, 1));
-      final throughOut = const Interval(
-        0,
-        .3,
-        curve: Curves.easeOut,
-      ).transform(secondaryAnimation.value.clamp(0, 1));
-      final (offset, scale, opacity) = switch (style) {
-        PageMotionStyle.platform ||
-        PageMotionStyle.fade => (Offset.zero, 1.0, entering),
-        PageMotionStyle.slide => (
-          Offset(.06 * (1 - entering) * horizontalDirection, 0),
-          1.0,
-          entering,
-        ),
-        PageMotionStyle.zoom => (Offset.zero, .94 + .06 * entering, entering),
-        PageMotionStyle.lift => (
-          Offset(0, .08 * (1 - entering)),
-          1.0,
-          entering,
-        ),
-        PageMotionStyle.push => (
-          Offset((1 - entering - .25 * leaving) * horizontalDirection, 0),
-          1.0,
-          1.0,
-        ),
-        PageMotionStyle.fadeThrough => (
-          Offset.zero,
-          .96 + .04 * throughIn,
-          throughIn * (1 - throughOut),
-        ),
-      };
-      return FractionalTranslation(
-        translation: offset,
-        child: Transform.scale(
-          scale: scale,
-          child: Opacity(opacity: opacity, child: child),
-        ),
-      );
-    },
   );
 }
 
@@ -234,25 +346,27 @@ class AppPageTransitionsBuilder extends PageTransitionsBuilder {
     required this.platformBuilder,
     required this.style,
     required this.reduced,
+    this.spec = AppMotionSpec.standard,
   });
 
   final PageTransitionsBuilder platformBuilder;
   final PageMotionStyle style;
   final bool reduced;
+  final AppMotionSpec spec;
 
   @override
   Duration get transitionDuration => reduced
       ? Duration.zero
       : style == PageMotionStyle.platform
       ? platformBuilder.transitionDuration
-      : AppMotion.navigation;
+      : spec.scaleDuration(AppMotion.navigation);
 
   @override
   Duration get reverseTransitionDuration => reduced
       ? Duration.zero
       : style == PageMotionStyle.platform
       ? platformBuilder.reverseTransitionDuration
-      : AppMotion.exit;
+      : spec.scaleDuration(AppMotion.exit);
 
   @override
   DelegatedTransitionBuilder? get delegatedTransition =>

@@ -55,12 +55,13 @@ class PlanningQueuedMessage {
   }
 
   PlanningQueuedMessage copyWith({
+    String? sessionKey,
     String? text,
     List<AssistantAttachment>? attachments,
     PlanningQueueTiming? timing,
   }) => PlanningQueuedMessage(
     id: id,
-    sessionKey: sessionKey,
+    sessionKey: sessionKey ?? this.sessionKey,
     text: text ?? this.text,
     attachments: attachments ?? this.attachments,
     timing: timing ?? this.timing,
@@ -108,6 +109,37 @@ class PlanningMessageQueue {
     if (list == null || list.isEmpty) return const [];
     return List.unmodifiable(list);
   }
+
+  /// 仅弹出队首一条引导消息，保留其余待发条目防止静默丢失。
+  PlanningQueuedMessage? popNextSteering(String sessionKey) {
+    final list = _steering[sessionKey];
+    if (list == null || list.isEmpty) return null;
+    final first = list.removeAt(0);
+    if (list.isEmpty) _steering.remove(sessionKey);
+    return first;
+  }
+
+  /// 新会话创建后迁移原草稿键下的待发引导与排队消息，避免变成孤儿。
+  void migrateSession(String fromKey, String toKey) {
+    if (fromKey == toKey) return;
+    final movedSteering = _steering.remove(fromKey);
+    if (movedSteering != null && movedSteering.isNotEmpty) {
+      (_steering[toKey] ??= []).insertAll(
+        0,
+        movedSteering.map((item) => item.copyWith(sessionKey: toKey)),
+      );
+      _steeringChanges.add(toKey);
+    }
+    final movedQueue = _queued.remove(fromKey);
+    if (movedQueue != null && movedQueue.isNotEmpty) {
+      (_queued[toKey] ??= []).insertAll(
+        0,
+        movedQueue.map((item) => item.copyWith(sessionKey: toKey)),
+      );
+    }
+  }
+
+  bool hasPendingFor(String sessionKey) => pendingCountFor(sessionKey) > 0;
 
   PlanningQueuedMessage enqueue({
     required String sessionKey,

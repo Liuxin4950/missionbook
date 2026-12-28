@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import '../../../application/errors/user_error_message.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -7,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/proactive_inbox.dart';
 import '../../../application/assistant/assistant_controller.dart';
@@ -274,10 +276,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
       await _expand();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(userErrorMessage(error, fallback: '暂时无法打开助手，请重试')),
-          ),
+        showAppNotice(
+          context,
+          userErrorMessage(error, fallback: '暂时无法打开助手，请重试'),
         );
       }
     } finally {
@@ -305,10 +306,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
       return true;
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(userErrorMessage(error, fallback: '截屏未能载入助手，请重试')),
-          ),
+        showAppNotice(
+          context,
+          userErrorMessage(error, fallback: '截屏未能载入助手，请重试'),
         );
       }
       return false;
@@ -528,9 +528,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
       } else {
         if (!_scope!.voice.canStart) {
           _hide();
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('已有语音输入正在进行，请先结束当前录音')));
+          showAppNotice(context, '已有语音输入正在进行，请先结束当前录音');
           return;
         }
         setState(() {
@@ -545,12 +543,9 @@ class AssistantLauncherState extends State<AssistantLauncher>
     } catch (error) {
       if (mounted) {
         _hide();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
-            ),
-          ),
+        showAppNotice(
+          context,
+          userErrorMessage(error, fallback: '操作未完成，请重试；仍有问题时检查模型设置'),
         );
       }
     } finally {
@@ -619,9 +614,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
   void _reportTransitionError(Object error, StackTrace stack) {
     debugPrint('助手入口切换失败：${error.runtimeType}\n$stack');
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('助手打开失败，草稿已保留，请重试')));
+      showAppNotice(context, '助手打开失败，草稿已保留，请重试');
     }
   }
 
@@ -805,7 +798,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
                   child: AnimatedScale(
                     scale: _menu ? .94 : 1,
                     duration: AppMotion.resolve(context, AppMotion.quick),
-                    curve: AppMotion.curve,
+                    curve: AppMotion.spatialCurveOf(context),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: context.appColors.primary,
@@ -927,15 +920,20 @@ class AssistantLauncherState extends State<AssistantLauncher>
     final progress = Interval(
       index * .12,
       1,
-      curve: AppMotion.curve,
+      curve: AppMotion.spatialCurveOf(context),
     ).transform(_menuAnimation.value);
+    final opacity = Interval(
+      index * .12,
+      1,
+      curve: AppMotion.curveOf(context),
+    ).transform(_menuAnimation.value).clamp(0.0, 1.0);
     return IgnorePointer(
       ignoring: !_menu || _opening,
       child: ExcludeSemantics(
         excluding: !_menu,
         child: Opacity(
           key: ValueKey('assistant-mode-opacity-$index'),
-          opacity: progress,
+          opacity: opacity,
           child: Transform.translate(
             offset: (anchor.center - target.center) * (1 - progress),
             child: Transform.scale(
@@ -958,7 +956,7 @@ class AssistantLauncherState extends State<AssistantLauncher>
       child: AnimatedScale(
         scale: _hover == index ? 1.06 : 1,
         duration: AppMotion.resolve(context, AppMotion.quick),
-        curve: AppMotion.curve,
+        curve: AppMotion.spatialCurveOf(context),
         child: Material(
           key: Key('assistant-mode-bubble-$index'),
           color: _hover == index
@@ -1243,6 +1241,10 @@ class AssistantLauncherState extends State<AssistantLauncher>
                 else ...[
                   IconButton.outlined(
                     tooltip: '重试语音',
+                    style: AppTheme.surfaceIconButtonStyle(
+                      context,
+                      overlayTint: context.appColors.primary,
+                    ),
                     onPressed: voice.start,
                     icon: const Icon(Icons.mic_none_rounded),
                   ),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:mission_book/presentation/widgets/app_notice.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/cloud/cloud_account_controller.dart';
 import 'package:mission_book/application/cloud/cloud_account_models.dart';
@@ -44,10 +45,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
-        home: CloudAccountPage(
-          account: controller,
-          snapshotSync: syncService,
-        ),
+        home: CloudAccountPage(account: controller, snapshotSync: syncService),
       ),
     );
     await tester.pumpAndSettle();
@@ -69,9 +67,7 @@ void main() {
     );
     expect(switchWidget.value, isFalse);
 
-    ScaffoldMessenger.of(
-      tester.element(find.byType(CloudAccountPage)),
-    ).clearSnackBars();
+    AppNotice.maybeOf(tester.element(find.byType(CloudAccountPage)))?.dismiss();
     await tester.pumpAndSettle();
 
     await tester.drag(find.byType(ListView), const Offset(0, -300));
@@ -84,9 +80,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.syncEnabledForCurrentDevice, isTrue);
 
-    ScaffoldMessenger.of(
-      tester.element(find.byType(CloudAccountPage)),
-    ).clearSnackBars();
+    AppNotice.maybeOf(tester.element(find.byType(CloudAccountPage)))?.dismiss();
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('cloud-run-sync-row')));
     await tester.pumpAndSettle();
@@ -111,17 +105,15 @@ void main() {
 
     await tester.tap(find.byTooltip('返回').last);
     await tester.pumpAndSettle();
-    ScaffoldMessenger.of(
-      tester.element(find.byType(CloudAccountPage)),
-    ).clearSnackBars();
+    AppNotice.maybeOf(tester.element(find.byType(CloudAccountPage)))?.dismiss();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('cloud-reset-sync-binding')));
+    await tester.ensureVisible(
+      find.byKey(const Key('cloud-reset-sync-binding')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('cloud-reset-sync-binding')));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const Key('cloud-reset-sync-binding-confirm')),
-    );
+    await tester.tap(find.byKey(const Key('cloud-reset-sync-binding-confirm')));
     await tester.pumpAndSettle();
     expect(syncStore.unbound, isTrue);
     expect(find.textContaining('已解除同步绑定'), findsOneWidget);
@@ -130,9 +122,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('CloudAccountPage 登录/注册表单切换、键盘提交与多尺寸 2x 字号不溢出', (
-    tester,
-  ) async {
+  testWidgets('CloudAccountPage 登录/注册表单切换、键盘提交与多尺寸 2x 字号不溢出', (tester) async {
     for (final width in [360.0, 840.0, 1200.0]) {
       for (final scale in [1.0, 2.0]) {
         tester.view.physicalSize = Size(width, 960);
@@ -158,13 +148,19 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('cloud-auth-mode-register')), findsOneWidget);
+        expect(
+          find.byKey(const Key('cloud-auth-mode-register')),
+          findsOneWidget,
+        );
         await tester.ensureVisible(
           find.byKey(const Key('cloud-auth-mode-register')),
         );
         await tester.tap(find.byKey(const Key('cloud-auth-mode-register')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('cloud-auth-confirm-password')), findsOneWidget);
+        expect(
+          find.byKey(const Key('cloud-auth-confirm-password')),
+          findsOneWidget,
+        );
         expect(
           tester.takeException(),
           isNull,
@@ -194,7 +190,8 @@ class _WidgetMemoryStore implements CloudSessionStore {
   Future<CloudAuthSession?> readSession() async => _session;
 
   @override
-  Future<void> saveSession(CloudAuthSession session) async => _session = session;
+  Future<void> saveSession(CloudAuthSession session) async =>
+      _session = session;
 }
 
 class _WidgetFakeAuthRemote implements CloudAuthRemote {

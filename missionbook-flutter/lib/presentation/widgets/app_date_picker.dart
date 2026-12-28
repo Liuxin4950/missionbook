@@ -6,6 +6,25 @@ import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import 'app_sheets.dart';
 
+/// 统一时间选择弹窗：走 [showAppDialog] 与 [AppTheme.timePickerTheme]，遵循全局动效与减少动效。
+Future<TimeOfDay?> showAppTimePicker({
+  required BuildContext context,
+  required TimeOfDay initialTime,
+  String? helpText,
+  String? cancelText,
+  String? confirmText,
+  TimePickerEntryMode initialEntryMode = TimePickerEntryMode.dial,
+}) => showAppDialog<TimeOfDay>(
+  context: context,
+  builder: (_) => TimePickerDialog(
+    initialTime: initialTime,
+    helpText: helpText,
+    cancelText: cancelText,
+    confirmText: confirmText,
+    initialEntryMode: initialEntryMode,
+  ),
+);
+
 /// 在手机使用底部弹层，较宽窗口使用居中对话框；确认后才返回日期。
 Future<DateTime?> showAppDatePicker({
   required BuildContext context,

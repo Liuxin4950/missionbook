@@ -1,9 +1,11 @@
+import '../widgets/app_notice.dart';
 import '../../domain/calendar_date.dart';
 import '../records/list/records_page.dart';
 import '../records/shared/record_shared.dart';
 import '../widgets/app_date_picker.dart';
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -13,6 +15,7 @@ import '../../application/goals/goal_service.dart';
 import '../../application/usage/app_usage_service.dart';
 
 import '../../core/layout/app_layout.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
 import '../assistant/entry/assistant_scope.dart';
@@ -76,8 +79,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
   late DateTime _selectedDate;
   double _daySwipe = 0;
 
-  void _message(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) => showAppNotice(context, text);
 
   /// 同一入口的 await 期间不重复打开；key 在页面关闭后释放，不影响其它入口。
   Future<void> _guard(String key, Future<void> Function() action) async {
@@ -620,8 +622,8 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                             context,
                             AppMotion.standard,
                           ),
-                          switchInCurve: AppMotion.curve,
-                          switchOutCurve: AppMotion.curve,
+                          switchInCurve: AppMotion.curveOf(context),
+                          switchOutCurve: AppMotion.exitCurveOf(context),
                           layoutBuilder: (current, previous) => Stack(
                             alignment: Alignment.topCenter,
                             children: [
@@ -853,8 +855,8 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
                         ),
                         child: AnimatedSwitcher(
                           duration: AppMotion.resolve(context, AppMotion.quick),
-                          switchInCurve: AppMotion.curve,
-                          switchOutCurve: AppMotion.exitCurve,
+                          switchInCurve: AppMotion.curveOf(context),
+                          switchOutCurve: AppMotion.exitCurveOf(context),
                           child: _TodayNextAction(
                             key: ValueKey('pending-${nextAction.mission.id}'),
                             action: nextAction,

@@ -179,7 +179,9 @@ class _MemoryLibrary implements PlanningLibrary {
   Future<Map<String, Object?>> list(
     int offset, {
     String? query,
-    int? limit,
+    int limit = 12,
+    String? category,
+    String? sort,
   }) async => {
     'files': [for (final id in _files.keys) await describe(id)],
   };

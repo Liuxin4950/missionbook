@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../domain/entities/record_entities.dart';
 import '../../../application/errors/user_error_message.dart';
@@ -112,9 +113,7 @@ class _RecordsPageState extends State<RecordsPage> {
     } catch (error, stack) {
       debugPrint('删除记录失败：$error\n$stack');
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('删除失败，请稍后重试')));
+        showAppNotice(context, '删除失败，请稍后重试');
       }
     }
   }
@@ -141,11 +140,12 @@ class _RecordsPageState extends State<RecordsPage> {
             : '记录',
         maxContentWidth: AppLayout.formMaxWidth,
         actions: [
-          IconButton(
-            tooltip: '拍照记录',
-            onPressed: () => _create(capture: true),
-            icon: const Icon(Icons.photo_camera_outlined),
-          ),
+          if (!kIsWeb)
+            IconButton(
+              tooltip: '拍照记录',
+              onPressed: () => _create(capture: true),
+              icon: const Icon(Icons.photo_camera_outlined),
+            ),
           IconButton(
             tooltip: '添加记录',
             onPressed: _create,

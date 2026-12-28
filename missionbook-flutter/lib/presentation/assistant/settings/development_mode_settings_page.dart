@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/app_settings_widgets.dart';
+import '../../widgets/app_sheets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 
@@ -166,26 +168,13 @@ class _DevelopmentModeSettingsPageState
       await controller.setBridgeEnabled(enable);
       return;
     }
-    final confirmed = await showDialog<bool>(
+    final confirmed = await AppConfirmDialog.show(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('重启环境并开启日程互通？'),
-        content: const Text(
-          '重启会断开本机 DSH 会话并中断运行中的任务。本次启动的所有会话均可读取任务名称、时间和时长，导入日程仍需确认。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('重启并开启'),
-          ),
-        ],
-      ),
+      title: '重启环境并开启日程互通？',
+      message: '重启会断开本机 DSH 会话并中断运行中的任务。本次启动的所有会话均可读取任务名称、时间和时长，导入日程仍需确认。',
+      confirmText: '重启并开启',
     );
-    if (mounted && confirmed == true && identical(controller, _controller)) {
+    if (mounted && confirmed && identical(controller, _controller)) {
       await controller.restartWithScheduleBridge();
     }
   }
@@ -216,19 +205,15 @@ class _DevelopmentModeSettingsPageState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AppSettingsRow(
+        AppSettingsRow.toggle(
           icon: Icons.cable_rounded,
           title: '允许本机 DSH 使用日程工具',
           wrapValue: true,
-          enabled: canToggle,
-          trailing: Switch(
-            key: const Key('development-schedule-bridge'),
-            value: enabled,
-            onChanged: canToggle
-                ? (value) => unawaited(_toggleBridge(value))
-                : null,
-          ),
-          onTap: canToggle ? () => unawaited(_toggleBridge(!enabled)) : null,
+          switchKey: const Key('development-schedule-bridge'),
+          checked: enabled,
+          onChanged: canToggle
+              ? (value) => unawaited(_toggleBridge(value))
+              : null,
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -458,95 +443,119 @@ class _DevelopmentModeSettingsPageState
       if (status.abi.isNotEmpty) 'arch': status.abi,
     }.entries.toList();
     const labels = {
-      'node': 'Node.js', 'dsh': 'DSH', 'git': 'Git', 'python': 'Python',
-      'rg': 'ripgrep', 'ssh': 'SSH', 'ubuntu': 'Ubuntu', 'bridge': '桥接', 'arch': '架构',
+      'node': 'Node.js',
+      'dsh': 'DSH',
+      'git': 'Git',
+      'python': 'Python',
+      'rg': 'ripgrep',
+      'ssh': 'SSH',
+      'ubuntu': 'Ubuntu',
+      'bridge': '桥接',
+      'arch': '架构',
     };
     return Padding(
       padding: const EdgeInsets.all(AppMetrics.spaceMd),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (_controller.loading || _controller.refreshingTools)
-          const LinearProgressIndicator(semanticsLabel: '正在检测版本'),
-        if (!_controller.isNativeDesktop && !status.installed)
-          const Text('安装 Linux 环境后可查看工具版本。')
-        else ...[
-          if (status.isolatedNode || _controller.supportsBackendSelection)
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppMetrics.spaceMd),
-              child: Text(status.isolatedNode
-                  ? 'Node.js 和 npm 使用应用独立版本'
-                  : '版本来自 Linux 环境包及本机安装记录',
-                  style: text.bodySmall?.copyWith(color: colors.textSecondary)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_controller.loading || _controller.refreshingTools)
+            const LinearProgressIndicator(semanticsLabel: '正在检测版本'),
+          if (!_controller.isNativeDesktop && !status.installed)
+            const Text('安装 Linux 环境后可查看工具版本。')
+          else ...[
+            if (status.isolatedNode || _controller.supportsBackendSelection)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppMetrics.spaceMd),
+                child: Text(
+                  status.isolatedNode
+                      ? 'Node.js 和 npm 使用应用独立版本'
+                      : '版本来自 Linux 环境包及本机安装记录',
+                  style: text.bodySmall?.copyWith(color: colors.textSecondary),
+                ),
+              ),
+            LayoutBuilder(
+              builder: (context, box) {
+                const gap = AppMetrics.spaceMd;
+                final min = MediaQuery.textScalerOf(context).scale(136);
+                final columns = ((box.maxWidth + gap) / (min + gap))
+                    .floor()
+                    .clamp(1, 3);
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: AppMetrics.spaceLg,
+                  children: [
+                    for (final entry in entries)
+                      SizedBox(
+                        key: ValueKey('development-tool-${entry.key}'),
+                        width: (box.maxWidth - (columns - 1) * gap) / columns,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              labels[entry.key] ?? entry.key,
+                              style: text.labelMedium?.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: AppMetrics.spaceXs),
+                            Text(
+                              entry.value,
+                              style: text.titleSmall?.copyWith(
+                                color:
+                                    entry.key == 'node' &&
+                                        status.nodeCompatible == false
+                                    ? colors.warning
+                                    : colors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
-          LayoutBuilder(builder: (context, box) {
-            const gap = AppMetrics.spaceMd;
-            final min = MediaQuery.textScalerOf(context).scale(136);
-            final columns = ((box.maxWidth + gap) / (min + gap)).floor().clamp(1, 3);
-            return Wrap(
-              spacing: gap,
-              runSpacing: AppMetrics.spaceLg,
-              children: [
-                for (final entry in entries)
-                  SizedBox(
-                    key: ValueKey('development-tool-${entry.key}'),
-                    width: (box.maxWidth - (columns - 1) * gap) / columns,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(labels[entry.key] ?? entry.key, style: text.labelMedium?.copyWith(color: colors.textSecondary)),
-                        const SizedBox(height: AppMetrics.spaceXs),
-                        Text(entry.value, style: text.titleSmall?.copyWith(
-                          color: entry.key == 'node' && status.nodeCompatible == false
-                              ? colors.warning : colors.textPrimary,
-                        )),
-                      ],
-                    ),
-                  ),
-              ],
-            );
-          }),
+          ],
+          const SizedBox(height: AppMetrics.spaceLg),
+          _environmentActions(context, [
+            OutlinedButton.icon(
+              style: style,
+              onPressed: _controller.maintenanceBusy
+                  ? null
+                  : _controller.refreshTools,
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(_controller.refreshingTools ? '检测中' : '重新检测'),
+            ),
+            OutlinedButton.icon(
+              style: style,
+              onPressed: () => unawaited(_copyDiagnostics(context)),
+              icon: const Icon(Icons.copy_all_rounded),
+              label: const Text('复制诊断'),
+            ),
+          ]),
         ],
-        const SizedBox(height: AppMetrics.spaceLg),
-        _environmentActions(context, [
-          OutlinedButton.icon(
-            style: style,
-            onPressed: _controller.maintenanceBusy ? null : _controller.refreshTools,
-            icon: const Icon(Icons.refresh_rounded),
-            label: Text(_controller.refreshingTools ? '检测中' : '重新检测'),
-          ),
-          OutlinedButton.icon(
-            style: style,
-            onPressed: () => unawaited(_copyDiagnostics(context)),
-            icon: const Icon(Icons.copy_all_rounded),
-            label: const Text('复制诊断'),
-          ),
-        ]),
-      ]),
+      ),
     );
   }
 
   Future<void> _repairNode() async {
     final controller = _controller;
     if (controller.runtimeStatus.running) {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await AppConfirmDialog.show(
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('升级独立 Node.js？'),
-          content: const Text('将停止本机 DSH，安装匹配的 Node.js 和 npm，完成后重新启动。互通授权将关闭，系统版本和项目文件不变。'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('升级并重启')),
-          ],
-        ),
+        title: '升级独立 Node.js？',
+        message: '将停止本机 DSH，安装匹配的 Node.js 和 npm，完成后重新启动。互通授权将关闭，系统版本和项目文件不变。',
+        confirmText: '升级并重启',
       );
-      if (confirmed != true || !mounted || controller != _controller) return;
+      if (!confirmed || !mounted || controller != _controller) return;
     }
     await controller.repairNode();
     if (!mounted || controller != _controller) return;
     final status = controller.runtimeStatus;
-    if (controller.error == null && status.isolatedNode && status.nodeCompatible == true) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('已切换到独立 Node.js ${status.nodeVersion}，符合 DSH 要求。'),
-      ));
+    if (controller.error == null &&
+        status.isolatedNode &&
+        status.nodeCompatible == true) {
+      showAppNotice(context, '已切换到独立 Node.js ${status.nodeVersion}，符合 DSH 要求。');
     }
   }
 
@@ -558,31 +567,53 @@ class _DevelopmentModeSettingsPageState
     return Container(
       margin: const EdgeInsets.all(AppMetrics.spaceMd),
       padding: const EdgeInsets.all(AppMetrics.spaceMd),
-      decoration: BoxDecoration(color: colors.warningSoft,
-          borderRadius: BorderRadius.circular(AppMetrics.radiusMd)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(message, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: colors.warning)),
-        if (repairable) ...[
-          const SizedBox(height: AppMetrics.spaceSm),
-          Text(windows
-              ? '仅升级应用内的 Node.js 和 npm，系统版本不变。'
-              : desktop ? '请在系统中升级 Node.js，然后重新检测并重启环境。'
-              : 'Node.js 随 Linux 环境包更新，可在下方检查环境更新。',
-              style: Theme.of(context).textTheme.bodySmall),
-          if (desktop) ...[
+      decoration: BoxDecoration(
+        color: colors.warningSoft,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            message,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: colors.warning),
+          ),
+          if (repairable) ...[
             const SizedBox(height: AppMetrics.spaceSm),
-            Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
-              key: const Key('development-node-repair'),
-              style: AppTheme.actionGroupStyle(context),
-              onPressed: _controller.maintenanceBusy || _controller.hasActiveTask ? null :
-                windows ? _repairNode : () => launchUrl(
-                  Uri.https('nodejs.org', '/en/download'), mode: LaunchMode.externalApplication),
-              icon: const Icon(Icons.upgrade_rounded),
-              label: Text(windows ? '升级 Node.js' : '获取 Node.js'),
-            )),
+            Text(
+              windows
+                  ? '仅升级应用内的 Node.js 和 npm，系统版本不变。'
+                  : desktop
+                  ? '请在系统中升级 Node.js，然后重新检测并重启环境。'
+                  : 'Node.js 随 Linux 环境包更新，可在下方检查环境更新。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (desktop) ...[
+              const SizedBox(height: AppMetrics.spaceSm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  key: const Key('development-node-repair'),
+                  style: AppTheme.actionGroupStyle(context),
+                  onPressed:
+                      _controller.maintenanceBusy || _controller.hasActiveTask
+                      ? null
+                      : windows
+                      ? _repairNode
+                      : () => launchUrl(
+                          Uri.https('nodejs.org', '/en/download'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                  icon: const Icon(Icons.upgrade_rounded),
+                  label: Text(windows ? '升级 Node.js' : '获取 Node.js'),
+                ),
+              ),
+            ],
           ],
         ],
-      ]),
+      ),
     );
   }
 
@@ -601,7 +632,9 @@ class _DevelopmentModeSettingsPageState
         ? _controller.installTarget
         : update?.remoteVersion;
     final state = installing
-        ? (_controller.repairingNode || _controller.installTarget != null ? '升级中' : '安装中')
+        ? (_controller.repairingNode || _controller.installTarget != null
+              ? '升级中'
+              : '安装中')
         : status.corrupt
         ? '需重装'
         : !installed
@@ -633,13 +666,24 @@ class _DevelopmentModeSettingsPageState
           ),
           if (compatibility != DevelopmentCompatibilityState.verified)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd, vertical: AppMetrics.spaceXs),
-              child: Text(compatibility.description, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.textSecondary)),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppMetrics.spaceMd,
+                vertical: AppMetrics.spaceXs,
+              ),
+              child: Text(
+                compatibility.description,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.appColors.textSecondary,
+                ),
+              ),
             ),
-          if (status.runtimeWarning case final warning?) _nodeWarning(context, warning),
+          if (status.runtimeWarning case final warning?)
+            _nodeWarning(context, warning),
           if (active)
-            const Padding(padding: EdgeInsets.all(AppMetrics.spaceMd),
-                child: Text('有开发任务正在进行，任务结束后可重启或升级。')),
+            const Padding(
+              padding: EdgeInsets.all(AppMetrics.spaceMd),
+              child: Text('有开发任务正在进行，任务结束后可重启或升级。'),
+            ),
         ],
         if (target != null && (available || installing))
           AppSettingsRow(
@@ -840,18 +884,15 @@ class _DevelopmentModeSettingsPageState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AppSettingsRow(
+        AppSettingsRow.toggle(
           key: const Key('development-sync-models-row'),
           icon: Icons.sync_rounded,
           title: '自动同步助手模型到 DSH',
           help: syncEnabled ? '同步助手模型与密钥到 DSH' : '关闭后由 DSH 独立管理模型',
-          trailing: Switch.adaptive(
-            key: const Key('development-sync-models-switch'),
-            value: syncEnabled,
-            onChanged: (value) =>
-                unawaited(_controller.setSyncModelsToDsh(value)),
-          ),
-          onTap: () => unawaited(_controller.setSyncModelsToDsh(!syncEnabled)),
+          switchKey: const Key('development-sync-models-switch'),
+          checked: syncEnabled,
+          onChanged: (value) =>
+              unawaited(_controller.setSyncModelsToDsh(value)),
         ),
         appSettingsRowDivider,
         AppSettingsRow(
@@ -943,8 +984,6 @@ class _DevelopmentModeSettingsPageState
   Future<void> _copyDiagnostics(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: _controller.diagnosticsText));
     if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('已复制脱敏诊断信息')));
+    showAppNotice(context, '已复制脱敏诊断信息');
   }
 }

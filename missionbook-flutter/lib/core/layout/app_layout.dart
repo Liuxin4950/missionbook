@@ -27,6 +27,9 @@ abstract final class AppLayout {
 
   /// 并排右栏中单栏表单与明细设置子页的最大阅读/编辑宽度。
   static const settingsFormMaxWidth = 760.0;
+
+  /// 小组件外观编辑器等双栏预览设置页的最大宽度。
+  static const widgetSettingsMaxWidth = 960.0;
   static const dashboardSplitWidth = 840.0; // 已扣除侧栏和页面边距。
 
   // 断点（语义化常量）：compact < mediumBreakpoint ≤ medium < expandedBreakpoint。
@@ -71,6 +74,10 @@ abstract final class AppLayout {
   static bool canShowSplitPaneForWindow(double windowWidth) =>
       canSplitPane(windowWidth - railWidthForWindow(windowWidth));
 
+  /// 同时按宽度和高度判断是否可并排分屏；横屏手机（高度 < [compactHeight]）保持单列。
+  static bool canShowSplitPaneForSize(Size size) =>
+      size.height >= compactHeight && canShowSplitPaneForWindow(size.width);
+
   // 表单字段并排成两列所需的面板宽度；表单在哪个面板就按哪个面板的宽度判定。
   static const formTwoColumnMinWidth = 560.0;
 
@@ -80,8 +87,10 @@ abstract final class AppLayout {
   // 助手在宽屏右栏中容纳会话侧栏和正文；宽度不足时页面自行收起侧栏。
   static const assistantSidebarBreakpoint = 1000.0;
 
-  static WindowClass windowClassOf(BuildContext context) =>
-      windowClassForWidth(MediaQuery.sizeOf(context).width);
+  static WindowClass windowClassOf(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return windowClassForSize(size.width, size.height);
+  }
 
   /// 纯函数分档：布局测试直接按宽度断言，不必构造 BuildContext。
   static WindowClass windowClassForWidth(double width) {

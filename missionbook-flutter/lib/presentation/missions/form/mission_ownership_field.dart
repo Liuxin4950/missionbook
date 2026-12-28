@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../application/missions/mission_service.dart';
 import '../../../domain/entities/mission_entities.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_inputs.dart';
 import '../../widgets/app_sheets.dart';
 import '../../../core/theme/app_tokens.dart';
 
@@ -245,29 +246,14 @@ class _OwnershipPickerState extends State<_OwnershipPicker> {
                     AppMetrics.spaceXl,
                     AppMetrics.spaceMd,
                   ),
-                  child: TextField(
-                    key: const Key('ownership-search'),
+                  child: AppSearchField(
+                    fieldKey: const Key('ownership-search'),
                     controller: _search,
+                    dense: false,
+                    hintText: '搜索目标或节点',
                     onChanged: (_) => setState(() {}),
-                    textInputAction: TextInputAction.search,
                     onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                    decoration: InputDecoration(
-                      hintText: '搜索目标或节点',
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        size: AppMetrics.iconMd,
-                      ),
-                      suffixIcon: _search.text.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '清空搜索',
-                              onPressed: () => setState(_search.clear),
-                              icon: const Icon(
-                                Icons.close_rounded,
-                                size: AppMetrics.iconSm,
-                              ),
-                            ),
-                    ),
+                    onClear: () => setState(_search.clear),
                   ),
                 ),
                 const Divider(height: 1),

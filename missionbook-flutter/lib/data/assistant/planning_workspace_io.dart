@@ -33,6 +33,31 @@ class NativePlanningWorkspacePort implements PlanningWorkspacePort {
     return dir;
   }
 
+  /// 清理超过 [maxAge] 的孤立任务工作区目录，避免长期运行磁盘无限膨胀。
+  Future<void> cleanupStaleWorkspaces({
+    Duration maxAge = const Duration(days: 14),
+    String? activeTaskId,
+  }) async {
+    try {
+      final root = await _workspacesRoot();
+      final cutoff = DateTime.now().subtract(maxAge);
+      final activeSuffix = activeTaskId != null && activeTaskId.length >= 8
+          ? '-${activeTaskId.substring(0, 8)}'
+          : null;
+      await for (final entity in root.list(followLinks: false)) {
+        if (entity is! Directory) continue;
+        final name = entity.path.split(RegExp(r'[\\/]')).last;
+        if (activeSuffix != null && name.endsWith(activeSuffix)) continue;
+        try {
+          final stat = await entity.stat();
+          if (stat.modified.isBefore(cutoff)) {
+            await entity.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
   static String _slug(String raw) {
     final cleaned = raw
         .trim()
@@ -94,6 +119,8 @@ class NativePlanningWorkspacePort implements PlanningWorkspacePort {
     for (final path in [workingDir, inputsPath, deliverablesPath, verificationPath]) {
       await Directory(path).create(recursive: true);
     }
+    // 后台低开销回收 14 天前的过期独立工作区。
+    cleanupStaleWorkspaces(activeTaskId: taskId).ignore();
 
     final materialized = <({String fileId, String name, String path})>[];
     if (library != null && inputFileIds.isNotEmpty) {

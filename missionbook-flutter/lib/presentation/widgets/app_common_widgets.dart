@@ -154,7 +154,7 @@ class AppPillButton extends StatelessWidget {
               return AnimatedContainer(
                 key: surfaceKey,
                 duration: AppMotion.resolve(context, AppMotion.quick),
-                curve: AppMotion.curve,
+                curve: AppMotion.curveOf(context),
                 decoration: ShapeDecoration(
                   color: highlight == null
                       ? Color.alphaBlend(
@@ -233,9 +233,14 @@ class _AppIllustrationState extends State<AppIllustration>
       excludeFromSemantics: true,
     ),
     builder: (context, child) {
-      final progress = AppMotion.curve.transform(_entrance.value);
+      final progress = AppMotion.spatialCurveOf(
+        context,
+      ).transform(_entrance.value);
+      final fade = AppMotion.curveOf(
+        context,
+      ).transform(_entrance.value).clamp(0.0, 1.0);
       return Opacity(
-        opacity: progress,
+        opacity: fade,
         child: Transform.translate(
           offset: Offset(0, 10 * (1 - progress)),
           child: child,

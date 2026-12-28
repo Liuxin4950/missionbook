@@ -22,6 +22,9 @@ class IoDevelopmentArchiveStore implements DevelopmentArchiveStore {
   static const _sessionEntryPrefix = 'development/sessions/';
 
   @override
+  bool get supportsWrite => true;
+
+  @override
   Future<int> writeArchives(
     DevelopmentArchive archive,
     Map<String, Uint8List> files,

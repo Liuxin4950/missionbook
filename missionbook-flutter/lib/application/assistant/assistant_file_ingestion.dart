@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:agent_core/agent_core.dart';
+
 import '../platform/file_source.dart';
 import 'assistant_media.dart';
 import 'planning_library.dart';
@@ -82,6 +84,7 @@ class AssistantFileIngestion {
     required bool supportsImages,
     required int remainingSlots,
     int existingTotalBytes = 0,
+    int existingTextCharacters = 0,
     OversizedImageCompressor? onOversizedImage,
     PickedSourceReleaser? releaseSource,
   }) async {
@@ -129,14 +132,28 @@ class AssistantFileIngestion {
             file,
             maxBytes: AssistantAttachment.maxTextBytes,
           );
-          if (AssistantAttachment.tryDecodeUtf8Text(bytes) != null) {
-            final attachment = AssistantAttachment.fromBytes(file.name, bytes);
-            total += attachment.bytes.length;
-            if (total > AssistantAttachment.maxTotalBytes) {
-              throw const FormatException('本条消息附件合计不能超过 24 MiB');
+          final decoded = AssistantAttachment.tryDecodeUtf8Text(bytes);
+          if (decoded != null) {
+            var currentChars = existingTextCharacters;
+            for (final item in attachments) {
+              final block = item.block;
+              if (block is TextBlock) currentChars += block.text.length;
             }
-            attachments.add(attachment);
-            continue;
+            final attachment = AssistantAttachment.fromBytes(file.name, bytes);
+            final addedBlock = attachment.block;
+            final addedChars = addedBlock is TextBlock
+                ? addedBlock.text.length
+                : 0;
+            // 超出单条消息累计文本字符上限时无缝溢入资料库，避免整批失败。
+            if (currentChars + addedChars <=
+                AssistantAttachment.maxTextCharacters) {
+              total += attachment.bytes.length;
+              if (total > AssistantAttachment.maxTotalBytes) {
+                throw const FormatException('本条消息附件合计不能超过 24 MiB');
+              }
+              attachments.add(attachment);
+              continue;
+            }
           }
           // 内容为二进制或超出字符上限：复用已读字节无缝回退到资料库。
           sourceForLibrary = (
@@ -184,6 +201,7 @@ class AssistantFileIngestion {
     required int remainingSlots,
     required FilePathOpener openPath,
     int existingTotalBytes = 0,
+    int existingTextCharacters = 0,
     bool extractTextOnly = false,
     OversizedImageCompressor? onOversizedImage,
     PickedSourceReleaser? releaseSource,
@@ -232,6 +250,7 @@ class AssistantFileIngestion {
       supportsImages: supportsImages,
       remainingSlots: remainingSlots,
       existingTotalBytes: existingTotalBytes,
+      existingTextCharacters: existingTextCharacters,
       onOversizedImage: onOversizedImage,
       releaseSource: releaseSource,
     );

@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -15,6 +16,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import 'assistant_chat_helpers.dart';
 import '../../widgets/app_chrome.dart';
+import '../../widgets/app_sheets.dart';
 import 'chat_composer_controls.dart';
 import 'chat_composer_tools.dart';
 import '../shared/assistant_display_widgets.dart';
@@ -147,8 +149,9 @@ class _DevelopmentConversation extends StatelessWidget {
                                 await controller.startNewSession();
                               } catch (error) {
                                 if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(controller.describeError(error))),
+                                showAppNotice(
+                                  context,
+                                  controller.describeError(error),
                                 );
                               }
                             },
@@ -1149,8 +1152,7 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
     );
   }
 
-  void _showSnack(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _showSnack(String text) => showAppNotice(context, text);
 
   void _showError(Object error) {
     if (mounted) _showSnack(_controller.describeError(error));
@@ -1245,27 +1247,16 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
 
   Future<void> _showModelHelp() async {
     final shared = _controller.syncModelsToDsh;
-    final configure = await showDialog<bool>(
+    final configure = await AppConfirmDialog.show(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(shared ? '暂无可选模型' : '模型由 DSH 管理'),
-        content: Text(shared
-            ? '在助手中添加可用模型后，就能在这里切换。'
-            : '请在完整 DSH 中切换模型，或在开发模式设置里开启自动同步。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(shared ? '取消' : '知道了'),
-          ),
-          if (shared)
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('配置模型'),
-            ),
-        ],
-      ),
+      title: shared ? '暂无可选模型' : '模型由 DSH 管理',
+      message: shared
+          ? '在助手中添加可用模型后，就能在这里切换。'
+          : '请在完整 DSH 中切换模型，或在开发模式设置里开启自动同步。',
+      cancelText: shared ? '取消' : '知道了',
+      confirmText: '配置模型',
     );
-    if (mounted && configure == true) widget.onOpenSettings();
+    if (mounted && shared && configure) widget.onOpenSettings();
   }
 
   List<ReasoningEffort> _reasoningEfforts() => [
@@ -1766,12 +1757,12 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
               modelName: _controller.modelDisplayName,
               efforts: _reasoningEfforts(),
               current: _reasoningEffort(),
-              modelOptions: chatModelOptions(_controller.selectableModelCatalog),
+              modelOptions: chatModelOptions(
+                _controller.selectableModelCatalog,
+              ),
               selectedProfileId: _controller.selectedProfileId,
               onSelectModel: _controller.canChangeModel ? _selectModel : null,
-              onPickModel: _controller.canChangeModel
-                  ? _showModelHelp
-                  : null,
+              onPickModel: _controller.canChangeModel ? _showModelHelp : null,
               onSelect: _controller.canChangeModel
                   ? _selectReasoningEffort
                   : null,
@@ -1929,9 +1920,8 @@ Future<Workspace?> showDevelopmentWorkspacePicker(
   DevelopmentModeController controller,
 ) async {
   final workspaces = controller.workspaces;
-  final selected = await showDialog<Workspace>(
+  final selected = await showAppDialog<Workspace>(
     context: context,
-    animationStyle: AppMotion.overlayStyle(context),
     builder: (context) => AlertDialog(
       scrollable: true,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1967,9 +1957,8 @@ Future<Workspace?> showDevelopmentWorkspacePicker(
         ),
         TextButton.icon(
           onPressed: () async {
-            final path = await showDialog<String>(
+            final path = await showAppDialog<String>(
               context: context,
-              animationStyle: AppMotion.overlayStyle(context),
               builder: (_) => _DirectoryBrowserDialog(controller: controller),
             );
             if (path == null || !context.mounted) return;
@@ -1978,9 +1967,7 @@ Future<Workspace?> showDevelopmentWorkspacePicker(
               if (context.mounted) Navigator.pop(context, workspace);
             } catch (error) {
               if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(controller.describeError(error))),
-                );
+                showAppNotice(context, controller.describeError(error));
               }
             }
           },
@@ -2034,9 +2021,8 @@ class _DirectoryBrowserDialogState extends State<_DirectoryBrowserDialog> {
   Future<void> _createFolder() async {
     final level = _level;
     if (level == null) return;
-    final name = await showDialog<String>(
+    final name = await showAppDialog<String>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       builder: (_) => const _CreateFolderDialog(),
     );
     if (name == null || name.isEmpty) return;

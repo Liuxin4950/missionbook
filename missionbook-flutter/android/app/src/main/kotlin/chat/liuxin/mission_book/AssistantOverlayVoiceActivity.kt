@@ -608,26 +608,27 @@ class AssistantOverlayVoiceActivity : Activity() {
     private fun applyTheme() {
         // 面板沿用 App 页面的暖白基调（pageBackground），主行动作用森林绿；
         // 白色 cardSurface 留给悬浮聊天等其他表面，避免同屏两套底色。
+        val p = AssistantNativeTheme.palette(this)
         card.background = AssistantNativeTheme.surface(
             this,
-            AssistantNativeTheme.pageBackground,
+            p.pageBackground,
             AssistantNativeTheme.radiusXl,
-            AssistantNativeTheme.hairline,
+            p.hairline,
             1f,
         )
         card.elevation = AssistantNativeTheme.dpFloat(this, AssistantNativeTheme.spaceSm)
-        AssistantNativeTheme.text(title, AssistantNativeTheme.textTitle, AssistantNativeTheme.textPrimary, bold = true)
-        AssistantNativeTheme.text(status, AssistantNativeTheme.textBody, AssistantNativeTheme.textPrimary, bold = true)
-        AssistantNativeTheme.text(elapsed, AssistantNativeTheme.textTitle, AssistantNativeTheme.primary, bold = true)
-        AssistantNativeTheme.text(mode, AssistantNativeTheme.textMetadata, AssistantNativeTheme.textSecondary)
-        AssistantNativeTheme.text(detail, AssistantNativeTheme.textBody, AssistantNativeTheme.textSecondary)
+        AssistantNativeTheme.text(title, AssistantNativeTheme.textTitle, p.textPrimary, bold = true)
+        AssistantNativeTheme.text(status, AssistantNativeTheme.textBody, p.textPrimary, bold = true)
+        AssistantNativeTheme.text(elapsed, AssistantNativeTheme.textTitle, p.primary, bold = true)
+        AssistantNativeTheme.text(mode, AssistantNativeTheme.textMetadata, p.textSecondary)
+        AssistantNativeTheme.text(detail, AssistantNativeTheme.textBody, p.textSecondary)
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         // 不确定进度与计时条只是视觉反馈，语义由状态文字与计时的 contentDescription 承担。
         spinner.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         progress.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        spinner.indeterminateTintList = ColorStateList.valueOf(AssistantNativeTheme.primary)
-        progress.progressTintList = ColorStateList.valueOf(AssistantNativeTheme.primary)
-        progress.progressBackgroundTintList = ColorStateList.valueOf(AssistantNativeTheme.hairline)
+        spinner.indeterminateTintList = ColorStateList.valueOf(p.primary)
+        progress.progressTintList = ColorStateList.valueOf(p.primary)
+        progress.progressBackgroundTintList = ColorStateList.valueOf(p.hairline)
         progress.max = MAX_VOICE_MILLIS.toInt()
         close.setOnClickListener { cancelAndFinish() }
         if (Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
@@ -664,12 +665,13 @@ class AssistantOverlayVoiceActivity : Activity() {
         }
         close.minimumHeight = AssistantNativeTheme.dp(this, AssistantNativeTheme.minTouchDp)
         close.minimumWidth = AssistantNativeTheme.dp(this, AssistantNativeTheme.minTouchDp)
-        AssistantNativeTheme.text(close, AssistantNativeTheme.textBody, AssistantNativeTheme.textSecondary, bold = true)
+        val p = AssistantNativeTheme.palette(this)
+        AssistantNativeTheme.text(close, AssistantNativeTheme.textBody, p.textSecondary, bold = true)
         close.background = AssistantNativeTheme.clickableSurface(
             this,
             Color.TRANSPARENT,
             AssistantNativeTheme.radiusSm,
-            AssistantNativeTheme.ripple,
+            p.ripple,
         )
     }
 
@@ -820,13 +822,14 @@ class AssistantOverlayVoiceActivity : Activity() {
     }
 
     private fun applyStatusTone(failed: Boolean) {
+        val p = AssistantNativeTheme.palette(this)
         status.setTextColor(
-            if (failed) AssistantNativeTheme.error else AssistantNativeTheme.textPrimary,
+            if (failed) p.error else p.textPrimary,
         )
         if (failed) {
             statusRow.background = AssistantNativeTheme.surface(
                 this,
-                AssistantNativeTheme.errorSoft,
+                p.errorSoft,
                 AssistantNativeTheme.radiusSm,
             )
             val horizontal = AssistantNativeTheme.dp(this, AssistantNativeTheme.spaceMd)
@@ -912,15 +915,16 @@ class AssistantOverlayVoiceActivity : Activity() {
         button.isAllCaps = false
         button.minimumHeight = AssistantNativeTheme.dp(this, AssistantNativeTheme.minTouchDp)
         button.minimumWidth = AssistantNativeTheme.dp(this, AssistantNativeTheme.minTouchDp)
+        val p = AssistantNativeTheme.palette(this)
         button.background = AssistantNativeTheme.clickableSurface(
             this,
-            if (primary) AssistantNativeTheme.primary else AssistantNativeTheme.primarySoft,
+            if (primary) p.primary else p.primarySoft,
             AssistantNativeTheme.radiusMd,
         )
         AssistantNativeTheme.text(
             button,
             AssistantNativeTheme.textBody,
-            if (primary) AssistantNativeTheme.onPrimary else AssistantNativeTheme.primary,
+            if (primary) p.onPrimary else p.primary,
             bold = true,
         )
         button.setOnClickListener { onAction(action) }

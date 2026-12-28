@@ -191,8 +191,7 @@ class _ScheduleSectionState extends VisibleClockState<ScheduleSection> {
               else ...[
                 const SizedBox(height: AppMetrics.spaceXs),
                 AppAnimatedSize(
-                  duration: _motionDuration(context),
-                  curve: AppMotion.curve,
+                  duration: AppMotion.standard,
                   alignment: Alignment.topCenter,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -344,7 +343,7 @@ class ScheduleMissionRow extends StatelessWidget {
       child: AnimatedContainer(
         key: ValueKey('schedule-surface-${item.id}'),
         duration: _motionDuration(context),
-        curve: AppMotion.curve,
+        curve: AppMotion.curveOf(context),
         decoration: BoxDecoration(
           color: current ? colors.tertiaryContainer : Colors.transparent,
           borderRadius: radius,
@@ -578,7 +577,7 @@ class _PlanProgress extends StatelessWidget {
     final track = TweenAnimationBuilder<double>(
       tween: Tween(end: progress),
       duration: _motionDuration(context),
-      curve: AppMotion.curve,
+      curve: AppMotion.curveOf(context),
       builder: (context, value, _) => LinearProgressIndicator(
         key: ValueKey('schedule-plan-progress-$id'),
         value: value,

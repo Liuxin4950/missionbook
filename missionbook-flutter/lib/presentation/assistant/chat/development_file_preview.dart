@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
+import '../../widgets/app_sheets.dart';
 
 const int _defaultMaxLines = 3000;
 
@@ -225,12 +226,11 @@ Future<void> showDevelopmentFilePreview(
   BuildContext context, {
   required String title,
   required String content,
-}) => showModalBottomSheet<void>(
+}) => showAppBottomSheet<void>(
   context: context,
   isScrollControlled: true,
   showDragHandle: true,
   useSafeArea: true,
-  sheetAnimationStyle: AppMotion.overlayStyle(context),
   backgroundColor: Theme.of(context).colorScheme.surface,
   shape: RoundedRectangleBorder(
     borderRadius: BorderRadius.vertical(

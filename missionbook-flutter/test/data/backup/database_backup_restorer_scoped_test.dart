@@ -71,6 +71,9 @@ class _Resources implements LocalResourceStore {
 }
 
 class _Archives implements DevelopmentArchiveStore {
+  @override
+  bool get supportsWrite => true;
+
   final written = <String, Map<String, Uint8List>>{};
 
   @override

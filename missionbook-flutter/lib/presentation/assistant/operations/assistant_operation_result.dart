@@ -59,11 +59,7 @@ class AssistantPlanningLibraryResultCard extends StatelessWidget {
       );
     } on Object catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(userErrorMessage(error, fallback: '无法继续读取，请稍后重试')),
-        ),
-      );
+      showAppNotice(context, userErrorMessage(error, fallback: '无法继续读取，请稍后重试'));
     }
   }
 
@@ -357,17 +353,6 @@ class _ResultDetails extends StatelessWidget {
     );
   }
 
-  static Map<String, Object?>? _decode(String? output) {
-    if (output == null) {
-      return null;
-    }
-    try {
-      final value = jsonDecode(output);
-      return value is Map<String, dynamic>
-          ? Map<String, Object?>.from(value)
-          : null;
-    } catch (_) {
-      return null;
-    }
-  }
+  static Map<String, Object?>? _decode(String? output) =>
+      decodeAssistantToolOutputMap(output);
 }

@@ -1,11 +1,45 @@
 #include "flutter_window.h"
 
+#include <wtsapi32.h>
 #include <optional>
+#include <set>
+#include <vector>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "utils.h"
+
+namespace {
+struct SupervisionAppCollector {
+  std::set<std::string> seen;
+  flutter::EncodableList* out;
+};
+
+BOOL CALLBACK EnumVisibleAppProc(HWND hwnd, LPARAM lparam) {
+  if (!IsWindowVisible(hwnd) || WindowsUsageMonitor::IsDesktopWindow(hwnd)) {
+    return TRUE;
+  }
+  wchar_t title[256]{};
+  if (GetWindowTextW(hwnd, title, 256) <= 0) return TRUE;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (pid == 0 || pid == GetCurrentProcessId()) return TRUE;
+  const std::string pkg = WindowsUsageMonitor::PackageFor(pid);
+  if (pkg.empty()) return TRUE;
+  auto* collector = reinterpret_cast<SupervisionAppCollector*>(lparam);
+  if (!collector->seen.insert(pkg).second) return TRUE;
+  std::string label = pkg;
+  if (label.size() > 4 && label.substr(label.size() - 4) == ".exe") {
+    label.resize(label.size() - 4);
+  }
+  flutter::EncodableMap entry;
+  entry[flutter::EncodableValue("packageName")] = flutter::EncodableValue(pkg);
+  entry[flutter::EncodableValue("label")] = flutter::EncodableValue(label);
+  collector->out->push_back(flutter::EncodableValue(entry));
+  return TRUE;
+}
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -47,11 +81,24 @@ bool FlutterWindow::OnCreate() {
       values[flutter::EncodableValue("buildNumber")] = flutter::EncodableValue(FLUTTER_VERSION_BUILD);
       result->Success(flutter::EncodableValue(values));
     } else if (call.method_name() == "syncAssistantOverlayPersona" ||
-               call.method_name() == "syncAssistantOverlayMotion") {
+               call.method_name() == "syncAssistantOverlayMotion" ||
+               call.method_name() == "syncAssistantOverlayTheme" ||
+               call.method_name() == "syncAssistantOverlayUiScale") {
       if (call.arguments()) {
-        assistant_overlay_->SetAppearance(
-            call.method_name() == "syncAssistantOverlayPersona" ? "persona" : "motion",
-            *call.arguments());
+        const char* field =
+            call.method_name() == "syncAssistantOverlayPersona"
+                ? "persona"
+                : call.method_name() == "syncAssistantOverlayMotion"
+                      ? "motion"
+                      : call.method_name() == "syncAssistantOverlayTheme"
+                            ? "theme"
+                            : "uiScale";
+        if (call.method_name() == "syncAssistantOverlayTheme") {
+          if (const auto* pref = std::get_if<std::string>(call.arguments())) {
+            SetThemePreference(*pref);
+          }
+        }
+        assistant_overlay_->SetAppearance(field, *call.arguments());
       }
       result->Success();
     } else if (call.method_name() == "assistantOverlayEnabled") {
@@ -70,7 +117,48 @@ bool FlutterWindow::OnCreate() {
                                   ? std::get_if<flutter::EncodableMap>(call.arguments())
                                   : nullptr;
       usage_monitor_->Configure(arguments);
+      assistant_overlay_->NotifyObservationChanged();
       result->Success(flutter::EncodableValue(usage_monitor_->Status()));
+    } else if (call.method_name() == "supervisionApps") {
+      flutter::EncodableList apps;
+      SupervisionAppCollector collector{{}, &apps};
+      EnumWindows(EnumVisibleAppProc, reinterpret_cast<LPARAM>(&collector));
+      result->Success(flutter::EncodableValue(apps));
+    } else if (call.method_name() == "showTrayBalloon") {
+      if (!system_tray_) {
+        result->Success(flutter::EncodableValue(false));
+        return;
+      }
+      std::string title_utf8 = "MissionBook";
+      std::string body_utf8;
+      if (const auto* arguments = call.arguments()
+                                      ? std::get_if<flutter::EncodableMap>(call.arguments())
+                                      : nullptr) {
+        if (auto it = arguments->find(flutter::EncodableValue("title"));
+            it != arguments->end()) {
+          if (const auto* v = std::get_if<std::string>(&it->second);
+              v && !v->empty()) {
+            title_utf8 = *v;
+          }
+        }
+        if (auto it = arguments->find(flutter::EncodableValue("body"));
+            it != arguments->end()) {
+          if (const auto* v = std::get_if<std::string>(&it->second)) {
+            body_utf8 = *v;
+          }
+        }
+      }
+      auto to_wide = [](const std::string& utf8) -> std::wstring {
+        const int len = MultiByteToWideChar(
+            CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+        if (len <= 1) return L"";
+        std::wstring out(static_cast<size_t>(len - 1), L'\0');
+        MultiByteToWideChar(
+            CP_UTF8, 0, utf8.c_str(), -1, out.data(), len);
+        return out;
+      };
+      result->Success(flutter::EncodableValue(
+          system_tray_->ShowBalloon(to_wide(title_utf8), to_wide(body_utf8))));
     } else if (call.method_name() == "usageLogDirectory") {
       std::string path;
       std::string error;
@@ -84,6 +172,11 @@ bool FlutterWindow::OnCreate() {
       result->Success();
     } else if (call.method_name() == "requestUsageAccess") {
       // Windows 无使用情况运行时权限；观察状态恒为已授权。
+      result->Success();
+    } else if (call.method_name() == "notificationSettings" ||
+               call.method_name() == "exactAlarmSettings") {
+      ShellExecuteW(GetHandle(), L"open", L"ms-settings:notifications",
+                    nullptr, nullptr, SW_SHOWNORMAL);
       result->Success();
     } else if (call.method_name() == "availableDiskSpace") {
       std::string target_path = ".";
@@ -162,6 +255,9 @@ bool FlutterWindow::OnCreate() {
       GetHandle(), kMissionBookActivateMessage);
   tts_audio_ = std::make_unique<WindowsTtsAudio>(
       GetHandle(), flutter_controller_->engine()->messenger());
+  wts_registered_ =
+      WTSRegisterSessionNotification(GetHandle(), NOTIFY_FOR_THIS_SESSION) !=
+      FALSE;
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -176,6 +272,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (wts_registered_) {
+    WTSUnRegisterSessionNotification(GetHandle());
+    wts_registered_ = false;
+  }
   tts_audio_.reset();
   assistant_overlay_.reset();
   usage_monitor_.reset();
@@ -196,6 +296,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
   if (tts_audio_ && tts_audio_->HandleWindowMessage(message)) {
+    return 0;
+  }
+  if (message == WM_TIMER && assistant_overlay_ &&
+      assistant_overlay_->HandleTimer(wparam)) {
+    return 0;
+  }
+  if (message == WM_WTSSESSION_CHANGE && usage_monitor_) {
+    if (wparam == WTS_SESSION_LOCK) {
+      usage_monitor_->SetSessionLocked(true);
+    } else if (wparam == WTS_SESSION_UNLOCK) {
+      usage_monitor_->SetSessionLocked(false);
+    }
     return 0;
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.

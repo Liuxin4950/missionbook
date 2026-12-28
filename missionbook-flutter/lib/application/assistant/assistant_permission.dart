@@ -68,8 +68,30 @@ AssistantPermissionDecision decideAssistantToolPermission({
       );
     }
   }
+  if (canonicalName == 'runDevTask') {
+    final projectPath = canonicalInput['projectPath'];
+    if (projectPath is String && projectPath.trim().isNotEmpty) {
+      final basis = canonicalInput['executionBasis'];
+      if (basis is! String ||
+          basis.trim().isEmpty ||
+          !(userMessageText ?? '').contains(basis)) {
+        return const AssistantPermissionDecision(
+          AssistantPermissionOutcome.confirm,
+          reasonCode: 'external_project_write',
+          message: '直接修改指定的外部项目目录需要你确认或提供明确原话授权。',
+        );
+      }
+    }
+  }
   if (canonicalName == 'planMissions') {
     if (canonicalInput['intent'] == 'EXECUTE') {
+      if (planningStrategy == AssistantPlanningStrategy.suggest) {
+        return const AssistantPermissionDecision(
+          AssistantPermissionOutcome.confirm,
+          reasonCode: 'planning_strategy_suggest',
+          message: '当前规划策略为「只建议」，不会自动写入任务，请确认后再保存。',
+        );
+      }
       final basis = canonicalInput['executionBasis'];
       if (basis is! String ||
           basis.trim().isEmpty ||
@@ -105,11 +127,13 @@ AssistantPermissionDecision decideAssistantToolPermission({
       canonicalName == 'updatePlanningGoal' ||
       canonicalName == 'verifyPlanningGoal' ||
       canonicalName == 'blockPlanningGoal') {
-    if (permissionMode == AssistantPermissionMode.standard) {
+    if (permissionMode == AssistantPermissionMode.standard ||
+        (planningStrategy == AssistantPlanningStrategy.suggest &&
+            canonicalName == 'markPlanningFile')) {
       return const AssistantPermissionDecision(
         AssistantPermissionOutcome.confirm,
         reasonCode: 'permission_standard_write',
-        message: '标准权限下更新进度或书签需要确认。',
+        message: '当前设置下更新进度或书签需要确认。',
       );
     }
     return const AssistantPermissionDecision(
@@ -125,6 +149,13 @@ AssistantPermissionDecision decideAssistantToolPermission({
         AssistantPermissionOutcome.confirm,
         reasonCode: 'unknown_tool',
         message: '未识别的工具按写操作处理，执行前需要你确认。',
+      );
+    }
+    if (planningStrategy == AssistantPlanningStrategy.suggest) {
+      return const AssistantPermissionDecision(
+        AssistantPermissionOutcome.confirm,
+        reasonCode: 'planning_strategy_suggest',
+        message: '当前规划策略为「只建议」，修改操作需要你确认后执行。',
       );
     }
     return switch (permissionMode) {

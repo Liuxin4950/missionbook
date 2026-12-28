@@ -14,3 +14,31 @@ class UiScaleScope extends InheritedWidget {
   @override
   bool updateShouldNotify(UiScaleScope oldWidget) => factor != oldWidget.factor;
 }
+
+/// 在保留系统（如 Android 14+）非线性字号曲线的前提下叠加界面比例系数。
+final class AppScaledTextScaler extends TextScaler {
+  const AppScaledTextScaler({required this.base, required this.factor});
+
+  final TextScaler base;
+  final double factor;
+
+  @override
+  double scale(double fontSize) => base.scale(fontSize) * factor;
+
+  @override
+  // ignore: deprecated_member_use
+  double get textScaleFactor => base.scale(14) / 14 * factor;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppScaledTextScaler &&
+          base == other.base &&
+          factor == other.factor;
+
+  @override
+  int get hashCode => Object.hash(base, factor);
+
+  @override
+  String toString() => 'AppScaledTextScaler($base * $factor)';
+}

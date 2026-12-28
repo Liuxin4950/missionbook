@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -183,15 +184,14 @@ class _AssistantMarkdownState extends State<AssistantMarkdown> {
     if (opened || !context.mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('无法打开该链接，可以复制后查看'),
-        action: SnackBarAction(
-          label: '复制链接',
-          onPressed: () {
-            Clipboard.setData(ClipboardData(text: value));
-          },
-        ),
+    showAppNotice(
+      context,
+      '无法打开该链接，可以复制后查看',
+      action: (
+        label: '复制链接',
+        onPressed: () {
+          Clipboard.setData(ClipboardData(text: value));
+        },
       ),
     );
   }

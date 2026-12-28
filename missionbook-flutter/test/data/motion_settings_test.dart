@@ -30,6 +30,25 @@ void main() {
     });
   }
 
+  for (final curve in MotionCurveStyle.values) {
+    test('${curve.name} 曲线保存后重新载入保留选择', () async {
+      String? saved;
+      final settings = MotionSettings(
+        read: () async => saved,
+        write: (value) async => saved = value,
+      );
+      addTearDown(settings.dispose);
+      await settings.selectCurveStyle(curve);
+      final reopened = MotionSettings(
+        read: () async => saved,
+        write: (_) async {},
+      );
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      expect(reopened.curveStyle, curve);
+    });
+  }
+
   test('首次跟随系统，保存后重新装载保留本机选择', () async {
     final directory = await Directory.systemTemp.createTemp('mission-motion-');
     addTearDown(() => directory.delete(recursive: true));

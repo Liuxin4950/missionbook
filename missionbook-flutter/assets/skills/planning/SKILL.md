@@ -26,7 +26,7 @@ description: 拆解目标、滚动排期、改期、资料库与角色设定
   - `method="update"`：改目标（`goalId`）或改节点（`scope="node"`，`nodeId`），未提供字段保留原值。
   - `method="delete"`：管理目标（`mode`: `archive`/`restore`/`detach`/`deleteFuture`/`purge`/`active`/`paused`/`achieved`/`dropped`）或节点（`scope="node"`，`goalId`+`nodeId`，`mode`: `archive`/`restore`/`moveUp`/`moveDown`）。仅说删目标时用 `detach`。
 - **`library`**（个人资料库）
-  - `method="get"`：列出资料（`scope="list"`，可选 `query`/`offset`/`limit`）、查看元信息（`scope="info"`，`fileId`）、分页目录（`scope="outline"`，`fileId`+`offset`/`limit`）、连续读取或检索（`scope="read"`，`fileId`+可选 `startLine`/`endLine`/`startChar`/`maxChars`（500–120000，默认 32000）/`query`/`offset`/`limit`）。文本和代码按连续全文存储不分页；大文件先看 `info` 再按需调大 `maxChars` 几轮读完，或用空格分隔的多关键词 `query`（优先全命中，否则按命中词数降序）定位行号后按 `startLine`/`endLine` 读取上下文。
+  - `method="get"`：列出资料（`scope="list"`，可选 `query`/`category`/`sort`/`offset`/`limit`；`category` 支持 `all`/`document`/`sheetOrSlide`/`text`/`image`/`other`，`sort` 支持 `updated_desc`/`name_asc`/`size_desc`）、查看元信息（`scope="info"`，`fileId`）、分页目录（`scope="outline"`，`fileId`+`offset`/`limit`）、连续读取或检索（`scope="read"`，`fileId`+可选 `startLine`/`endLine`/`startChar`/`maxChars`（500–120000，默认 32000）/`query`/`offset`/`limit`）。文本和代码按连续全文存储不分页；大文件先看 `info` 再按需调大 `maxChars` 几轮读完，或用空格分隔的多关键词 `query`（优先全命中，否则按命中词数降序）定位行号后按 `startLine`/`endLine` 读取上下文。
   - `method="post"`：新建文本/代码文件（`scope="create"`，`name`+`content`，可选 `overwrite`，`content` 可为空字符串先建文件）；本机提取/OCR PDF 或图片页（`scope="processPage"`，`fileId`+`page`+`mode`: `text`/`ocr`/`automatic`，只读）；用户明确同意后视觉解读原页（`scope="inspectPage"`，需 `question`+`executionBasis`）或委派开发环境（`scope="delegate"`，需 `offset`+`request`+`executionBasis`）。
   - `method="update"`：流式追加内容（`scope="append"`，`fileId`+`content`，适合持续循环写完 20 万字长文）、精确修订（`scope="replace"`，`fileId`+`oldText`+`newText` 或 `startLine`/`endLine`+`content` 或全文 `content`），或保存阅读书签（`scope="mark"` 或省略，`fileId`+`position`+可选 `label`）。
   - `method="delete"`：永久删除资料库副本（`scope` 可省略或传 `"file"`/`"delete"`，必填 `fileId`+完整 `name`）。
@@ -39,3 +39,11 @@ description: 拆解目标、滚动排期、改期、资料库与角色设定
   - `method="update"`：传入完整 `steps` 数组同步步骤状态（每项含 `id`、`title`、`status`: `pending`/`inProgress`/`done`/`failed`；未列出的旧步骤会被替换，必须传完整清单）；每完成一个阶段立即同步。
   - `method="post", scope="verify"`：全部步骤完成后提交 `evidenceSummary`（写明实际读取的文件与实测字数/行数）及 `deliverableFileIds`；验收不通过会返回缺口，需按缺口返工后重新调用 `verify`。
   - `method="post", scope="block"`：仅在确需用户决策或外部授权时提交 `message` 标记受阻。
+- **`devExecute`**（委派开发环境 DSH 执行代码或脚本任务）
+  - `method="get"`：检查本机开发环境可用性与当前任务状态。
+  - `method="post", scope="run"`：提交开发任务（`title`、`prompt`，可选 `projectPath`、`inputFileIds`）。指定非空 `projectPath` 时必须提供逐字引用用户授权的 `executionBasis`。产出文件会自动回传资料库并渲染交付卡片。
+  - `method="post", scope="rework"`：基于既有开发任务（`taskId`）提交返工指令（`feedback`）。
+- **`planningSchedule`**（规划定时任务）
+  - `method="get"`：列出已创建的定时任务与下次触发时间。
+  - `method="post"`：创建定时任务（支持 `kind`: `at` 单次、`after` 延后、`every` 循环、`daily` 每日、`weekly` 每周，传 `title`/`prompt` 及对应时间参数）。
+  - `method="update"` / `method="delete"`：按 `taskId` 调整、启停或删除定时任务。

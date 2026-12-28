@@ -332,8 +332,11 @@ class _AppUsagePageState extends State<AppUsagePage>
                   const SizedBox(height: AppMetrics.spaceLg),
                   AppSectionCard(
                     child: Text(
-                      '第三方只能拿到前台包名、标签和时长，看不到 Termux 内部、屏幕内容或应用内操作。'
-                      '原始明细仅保存在本机，不进入备份或云同步；询问 AI 时汇总会发送给当前模型，对话引用会作为会话记录保存并随备份导出。',
+                      Theme.of(context).platform == TargetPlatform.windows
+                          ? '本机仅记录前台窗口进程名称、标签与使用时长，不读取屏幕内容或应用内操作。'
+                                '原始明细仅保存在本机，不进入备份或云同步；询问 AI 时汇总会发送给当前模型，对话引用会作为会话记录保存并随备份导出。'
+                          : '第三方只能拿到前台包名、标签和时长，看不到屏幕内容或应用内操作。'
+                                '原始明细仅保存在本机，不进入备份或云同步；询问 AI 时汇总会发送给当前模型，对话引用会作为会话记录保存并随备份导出。',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: context.appColors.textSecondary,
                       ),

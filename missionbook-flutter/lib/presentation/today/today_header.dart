@@ -77,7 +77,7 @@ class _TodayHeader extends StatelessWidget {
           action: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (RecordScope.maybeOf(context) != null)
+              if (!kIsWeb && RecordScope.maybeOf(context) != null)
                 IconButton(
                   key: const Key('today-camera-record'),
                   tooltip: '拍照记录',
@@ -101,7 +101,9 @@ class _TodayHeader extends StatelessWidget {
                   color: context.appColors.onPrimary,
                 ),
                 tooltip: '创建任务',
-                style: IconButton.styleFrom(
+                style: AppTheme.surfaceIconButtonStyle(
+                  context,
+                  overlayTint: context.appColors.onPrimary,
                   fixedSize: const Size(48, 48),
                   shape: const CircleBorder(),
                 ),
@@ -135,7 +137,7 @@ class _WeekStrip extends StatelessWidget {
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
     Widget label(String value, TextStyle? style) => AnimatedDefaultTextStyle(
       duration: AppMotion.resolve(context, AppMotion.standard),
-      curve: AppMotion.curve,
+      curve: AppMotion.curveOf(context),
       style: style ?? const TextStyle(),
       child: Text(value),
     );

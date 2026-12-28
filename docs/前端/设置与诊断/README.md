@@ -14,12 +14,12 @@
 - **设置域（`application/settings`）**：定义外观、动效、界面比例等本机偏好模型（`ChangeNotifier`），保存成功后才切换、读取失败保持默认并记录 `error`；通过 `appSettingsCatalog` / `searchAppSettings` 提供覆盖全局与 AI 助手子页的统一设置搜索索引；首次体验与资料是应用偏好，不是账号。不负责任务/目标状态机，不写业务数据库。
 - **诊断（`core/diagnostics`）**：全局捕获同步/异步错误并写入脱敏日志（覆盖 PEM 私钥、云商与代码托管密钥、JWT、URL 账号密码/查询密钥、Bearer/键值与数据库绑定参数）；只记录时间、来源、类型/文本与堆栈，绝不因写日志失败打断启动或业务。不提供 UI 查看/导出入口，日志仅落盘（native）或 console（web）。
 - **用户错误提示（`application/errors`）**：把异常映射为可展示文案——仅保留业务拒绝的中文原因，其余一律用操作级 `fallback`；不泄露路径、URL、响应正文与凭据。
-- **平台/Web 适配（`application/platform`、`data/platform`、`application/web`、`data/web`）**：把设备信息、文件选择、备份保存、联网搜索/抓取封装为端口；native 走文件/MethodChannel，web 走 localStorage/浏览器下载或明确降级为 `UnsupportedError`。
+- **平台/Web 适配（`application/platform`、`data/platform`、`application/web`、`data/web`）**：把设备信息、文件选择、备份保存、联网搜索/抓取封装为端口；native 走文件/MethodChannel（Android 备份放开 4 GiB，Windows 通知设置直达 `ms-settings:notifications` 并支持 `WindowsPendingRequestNotificationPort`），web 走 localStorage/Blob 下载（含同步基线 `mission_book.sync_baseline.*`）、网页端提示自动更新、语音设置页引导在线转写，并统一隐藏原生拍照入口。设置页与全局搜索按真实可用能力（`voiceOutput`/`voiceCall`/`development`/`planningSchedules`）过滤。
 - **边界**：`application/platform/*` 只定义抽象端口与纯类型，绝不 `import`/`export` 任何 `lib/data/**`；具体实现在 data 层按平台条件导入，只由 `lib/app_services.dart` 构造为 `PlatformPorts` 并经 `PlatformPortsScope` 下发，presentation 不直接引用 data。
 
 ## 权限效果与能力请求
 
-- 助手设置页在 `_buildPermissionSection` 下方展示“当前权限效果”摘要：`permissionMode.label + planningStrategy.label + planningAuthorization 状态`，并说明 PLAN 提案仍需逐一确认、full 委托不改变计划提案审查。
+- 助手设置按模型与工具、语音、记忆与自动化、权限、设备与扩展分组。语音通话复用输入和朗读设置，应用感知、白名单、监督策略与免打扰集中在监督页。
 - 系统能力请求由该摘要条目与 `AppDevice.capabilities()` 探针登记，不做系统设置轮询；返回应用或打开系统设置后刷新。
 
 ## 文件地图
@@ -71,7 +71,7 @@
 | [public_http_client_io.dart](../../../missionbook-flutter/lib/data/web/public_http_client_io.dart) / [public_http_client_stub.dart](../../../missionbook-flutter/lib/data/web/public_http_client_stub.dart) | 自定义 `connectionFactory`：DNS 校验公网地址（排除私网/保留/Fake-IP）并与实际连接同 IP，防 SSRF；Web stub 抛 `UnsupportedError` |
 | [web_settings_store.dart](../../../missionbook-flutter/lib/data/web/web_settings_store.dart) | `SecureWebSettings`：Tavily Key 存安全存储、月度上限 0~1000；`DriftSearchQuota`：`search_usage(month,credits)` 原子 reserve/exhaust/used |
 
-表现层入口（仅入口关系）：[settings_page.dart](../../../missionbook-flutter/lib/presentation/me/settings_page.dart) 提供顶部全局设置搜索（直达应用设置、云端同步、数据备份与 AI 助手各子页），并聚合外观、动效、界面比例、两个小组件外观、系统权限、数据备份与关于；[app_settings_scopes.dart](../../../missionbook-flutter/lib/presentation/theme/app_settings_scopes.dart) 经 `ThemeSettingsScope`/`UiScaleSettingsScope` 把偏好下发整棵导航树；备份细节见数据备份与恢复模块。
+[settings_page.dart](../../../missionbook-flutter/lib/presentation/me/settings_page.dart) 按应用偏好、账号与数据、提醒与权限、桌面小组件、帮助与关于分组。目录和搜索复用可用设置行与操作，先按平台、服务和作用域过滤，再限制结果数量。动效强度、曲线与转场共用弹层，搜索可直达对应标签。开关行与开关本身共用一个回调。[app_settings_scopes.dart](../../../missionbook-flutter/lib/presentation/theme/app_settings_scopes.dart) 经 `ThemeSettingsScope`/`UiScaleSettingsScope` 把偏好下发整棵导航树；备份细节见数据备份与恢复模块。
 
 ## 数据流概览
 

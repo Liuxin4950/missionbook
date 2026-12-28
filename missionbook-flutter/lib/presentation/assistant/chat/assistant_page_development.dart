@@ -271,9 +271,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       mode: url_launcher.LaunchMode.externalApplication,
     );
     if (!opened && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('无法调起系统浏览器打开完整 DSH')));
+      showAppNotice(context, '无法调起系统浏览器打开完整 DSH');
     }
   }
 
@@ -423,9 +421,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
 
   void _showDevelopmentError(Object error) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(_development.describeError(error))));
+    showAppNotice(context, _development.describeError(error));
   }
 
   Future<void> _newDevelopmentSession() async {
@@ -436,9 +432,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     if (_development.canReuseBlankSession) {
       _inputFocus.requestFocus();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: Text('当前已经是新会话')));
+        showAppNotice(context, '当前已经是新会话');
       }
       return;
     }
@@ -489,9 +483,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       await _development.activate(config: widget.controller.providerCatalog);
       if (!mounted) return;
       if (!_development.connected) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_development.error ?? '请先安装并启动本机开发环境')),
-        );
+        showAppNotice(context, _development.error ?? '请先安装并启动本机开发环境');
         return;
       }
     }
@@ -500,9 +492,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       _development,
     );
     if (workspace == null || !mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('新开发会话将使用 ${workspace.path}')));
+    showAppNotice(context, '新开发会话将使用 ${workspace.path}');
   }
 
   String _imageMediaType(AssistantAttachment file) {
@@ -540,11 +530,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
           AssistantAttachment.maxCount - _developmentAttachments.length;
       if (remaining <= 0) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('一次最多添加 ${AssistantAttachment.maxCount} 个附件'),
-            ),
-          );
+          showAppNotice(context, '一次最多添加 ${AssistantAttachment.maxCount} 个附件');
         }
         return;
       }
@@ -553,9 +539,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       _refresh(() => _developmentAttachments.addAll(files));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(userErrorMessage(error, fallback: '附件未能加入'))),
-        );
+        showAppNotice(context, userErrorMessage(error, fallback: '附件未能加入'));
       }
     } finally {
       if (mounted) _refresh(() => _picking = false);
@@ -602,12 +586,9 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         context,
       )?.device?.saveBackup(exported.bytes, exported.fileName);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            saved == null ? '已取消导出会话日志' : '已导出会话日志 ${exported.fileName}',
-          ),
-        ),
+      showAppNotice(
+        context,
+        saved == null ? '已取消导出会话日志' : '已导出会话日志 ${exported.fileName}',
       );
     } catch (error) {
       _showDevelopmentError(error);

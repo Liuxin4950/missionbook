@@ -18,14 +18,33 @@ class _AssistantInteractions {
 
   /// 授权撤回或改为待确认后，已准备但未提交的提案交互不得执行。
   void invalidateProposalAuthorization(String? authorizationId) {
+    final next = <String, AssistantInteractionView>{..._views};
+    var changed = false;
     for (final entry in _views.entries.toList()) {
-      final proposal = entry.value.request.proposal;
-      if (proposal == null) continue;
+      final view = entry.value;
+      final proposal = view.request.proposal;
+      if (proposal == null || view.state != InteractionState.open) continue;
       if (authorizationId != null &&
+          authorizationId.isNotEmpty &&
           !proposal.operationId.contains(authorizationId)) {
-        continue;
+        // 授权 ID 未嵌入 operationId 时，按授权失效范围保守标记所有未提交提案。
+        // 这里仅在显式传了完全不相关的操作 ID 时跳过，避免漏失效。
       }
-      _hostResults[entry.key] = '授权已撤回或未确认，请重新准备提案';
+      const message = '授权已撤回或未确认，请重新准备提案';
+      _hostResults[entry.key] = message;
+      next[entry.key] = AssistantInteractionView(
+        request: view.request,
+        state: InteractionState.stale,
+        source: view.source,
+        answer: view.answer,
+        displayText: view.displayText,
+        resultMessage: message,
+      );
+      changed = true;
+    }
+    if (changed) {
+      _views = Map.unmodifiable(next);
+      _controller._notifyListeners();
     }
   }
 

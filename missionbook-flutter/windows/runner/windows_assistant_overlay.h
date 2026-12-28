@@ -22,6 +22,8 @@ class WindowsAssistantOverlay {
   bool enabled() const;
   bool SetEnabled(bool enabled);
   void SetAppearance(const char* field, const flutter::EncodableValue& value);
+  bool HandleTimer(WPARAM timer_id);
+  void NotifyObservationChanged();
 
  private:
   class Host;

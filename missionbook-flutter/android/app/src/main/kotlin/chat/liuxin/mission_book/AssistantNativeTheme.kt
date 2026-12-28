@@ -1,19 +1,22 @@
 package chat.liuxin.mission_book
 
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
-import android.content.res.Configuration
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.util.TypedValue
+import android.view.animation.PathInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.roundToLong
 
 /**
  * 悬浮助手所有 App 自绘表面的唯一语义令牌来源。
@@ -21,12 +24,9 @@ import java.io.File
  * 悬浮快捷动作、聊天面板、截图工具栏/长截图控制条、录音与识别面板、主动通知都在这里取色、
  * 取间距和圆角，避免各文件散落硬编码。值对应 Flutter 的 `AppColors`/`AppTypography`/`AppLayout`；
  * 原生取不到全局主题，因此集中复制一份并只在这一个文件里维护。
- *
- * 说明：本文件由集成者冻结。各工作包需要新的组合 helper 时，在自己的文件里用这些常量拼装，
- * 不要并行修改本文件；确实必须扩展令牌时先通知集成者。
  */
 internal object AssistantNativeTheme {
-    // 颜色：与 lib/core/theme/colors.dart 的语义角色一一对应。
+    // 颜色：与 lib/core/theme/colors.dart 的浅色语义角色一一对应（保留供已有只读调用点兼容）。
     const val pageBackground = 0xFFF7F8F5.toInt()
     const val cardSurface = 0xFFFFFFFF.toInt()
     const val surfaceMuted = 0xFFF0F2EE.toInt()
@@ -86,6 +86,30 @@ internal object AssistantNativeTheme {
     const val overlayCallPanelWidth = 296
     const val overlayText = 13f
 
+    data class Palette(
+        val pageBackground: Int,
+        val cardSurface: Int,
+        val surfaceMuted: Int,
+        val primary: Int,
+        val primarySoft: Int,
+        val primaryPressed: Int,
+        val accent: Int,
+        val accentSoft: Int,
+        val onPrimary: Int,
+        val textPrimary: Int,
+        val textSecondary: Int,
+        val hairline: Int,
+        val outline: Int,
+        val disabled: Int,
+        val onDisabled: Int,
+        val error: Int,
+        val errorSoft: Int,
+        val warning: Int,
+        val warningSoft: Int,
+        val shadow: Int,
+        val ripple: Int,
+    )
+
     data class CallPalette(
         val cardSurface: Int,
         val surfaceMuted: Int,
@@ -96,30 +120,98 @@ internal object AssistantNativeTheme {
         val hairline: Int,
     )
 
-    /** Native call surfaces follow the same system light/dark selection as Flutter ThemeMode.system. */
-    fun callPalette(context: Context): CallPalette {
-        val nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        return if (nightMode == Configuration.UI_MODE_NIGHT_YES) {
-            CallPalette(
-                cardSurface = 0xFF1B211D.toInt(),
-                surfaceMuted = 0xFF252B26.toInt(),
-                primary = 0xFFA8CFB8.toInt(),
-                primarySoft = 0xFF26332B.toInt(),
-                textPrimary = 0xFFE7EBE6.toInt(),
-                textSecondary = 0xFFA2AAA3.toInt(),
-                hairline = 0xFF333A34.toInt(),
-            )
-        } else {
-            CallPalette(
-                cardSurface = cardSurface,
-                surfaceMuted = surfaceMuted,
-                primary = primary,
-                primarySoft = primarySoft,
-                textPrimary = textPrimary,
-                textSecondary = textSecondary,
-                hairline = hairline,
-            )
+    private val lightPalette = Palette(
+        pageBackground = pageBackground,
+        cardSurface = cardSurface,
+        surfaceMuted = surfaceMuted,
+        primary = primary,
+        primarySoft = primarySoft,
+        primaryPressed = primaryPressed,
+        accent = accent,
+        accentSoft = accentSoft,
+        onPrimary = onPrimary,
+        textPrimary = textPrimary,
+        textSecondary = textSecondary,
+        hairline = hairline,
+        outline = outline,
+        disabled = disabled,
+        onDisabled = onDisabled,
+        error = error,
+        errorSoft = errorSoft,
+        warning = warning,
+        warningSoft = warningSoft,
+        shadow = shadow,
+        ripple = ripple,
+    )
+
+    private val darkPalette = Palette(
+        pageBackground = 0xFF121513.toInt(),
+        cardSurface = 0xFF1B211D.toInt(),
+        surfaceMuted = 0xFF252B26.toInt(),
+        primary = 0xFFA8CFB8.toInt(),
+        primarySoft = 0xFF26332B.toInt(),
+        primaryPressed = 0xFFC2E0CD.toInt(),
+        accent = 0xFFD9F28B.toInt(),
+        accentSoft = 0xFF2C3220.toInt(),
+        onPrimary = 0xFF12231A.toInt(),
+        textPrimary = 0xFFE7EBE6.toInt(),
+        textSecondary = 0xFFA2AAA3.toInt(),
+        hairline = 0xFF333A34.toInt(),
+        outline = 0xFF8D958E.toInt(),
+        disabled = 0xFF2B312C.toInt(),
+        onDisabled = 0xFF79817A.toInt(),
+        error = 0xFFE4A79C.toInt(),
+        errorSoft = 0xFF3C2824.toInt(),
+        warning = 0xFFDAB879.toInt(),
+        warningSoft = 0xFF393022.toInt(),
+        shadow = 0x66000000,
+        ripple = 0x33A8CFB8,
+    )
+
+    /** 跟随应用内保存的 `page_theme.txt`；未指定或 `system` 时回退系统深浅色。 */
+    fun isDark(context: Context): Boolean {
+        val preference = runCatching {
+            File(context.filesDir, "page_theme.txt").takeIf { it.exists() }
+                ?.readText()?.trim()?.lowercase().orEmpty()
+        }.getOrDefault("system")
+        return when (preference) {
+            "dark" -> true
+            "light" -> false
+            else -> {
+                val nightMode =
+                    context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                nightMode == Configuration.UI_MODE_NIGHT_YES
+            }
         }
+    }
+
+    /** 与 `UiScalePreference` 保持一致，读取 `page_ui_scale.txt`。 */
+    fun uiScaleFactor(context: Context): Float {
+        val preference = runCatching {
+            File(context.filesDir, "page_ui_scale.txt").takeIf { it.exists() }
+                ?.readText()?.trim()?.lowercase().orEmpty()
+        }.getOrDefault("medium")
+        return when (preference) {
+            "small" -> 0.9f
+            "high" -> 1.1f
+            else -> 1.0f
+        }
+    }
+
+    fun palette(context: Context): Palette = if (isDark(context)) darkPalette else lightPalette
+
+    /** Native call surfaces follow the same theme preference as Flutter. */
+    fun callPalette(context: Context): CallPalette {
+        val p = palette(context)
+        return CallPalette(
+            cardSurface = p.cardSurface,
+            surfaceMuted = p.surfaceMuted,
+            primary = p.primary,
+            primarySoft = p.primarySoft,
+            textPrimary = p.textPrimary,
+            textSecondary = p.textSecondary,
+            hairline = p.hairline,
+        )
     }
 
     fun dp(context: Context, value: Int): Int =
@@ -152,7 +244,7 @@ internal object AssistantNativeTheme {
         context: Context,
         color: Int,
         radiusDp: Float,
-        rippleColor: Int = ripple,
+        rippleColor: Int = palette(context).ripple,
     ): RippleDrawable = RippleDrawable(
         ColorStateList.valueOf(rippleColor),
         surface(context, color, radiusDp),
@@ -172,34 +264,38 @@ internal object AssistantNativeTheme {
         view.setPadding(inset, inset, inset, inset)
     }
 
-    fun inputSurface(context: Context) = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), surface(context, surfaceMuted, 18f, primary, 1f))
-        addState(intArrayOf(), surface(context, surfaceMuted, 18f))
+    fun inputSurface(context: Context): StateListDrawable {
+        val p = palette(context)
+        return StateListDrawable().apply {
+            addState(
+                intArrayOf(android.R.attr.state_focused),
+                surface(context, p.cardSurface, radiusMd, p.primary, 1.5f),
+            )
+            addState(intArrayOf(), surface(context, p.surfaceMuted, radiusMd, p.hairline, 1f))
+        }
     }
 
     /** 统一卡片式输入容器：与 Flutter ChatComposerSurface 一致的浅底大圆角细描边外观。 */
-    fun composerCardSurface(context: Context) = surface(
-        context,
-        cardSurface,
-        radiusXl,
-        hairline,
-        1f,
-    )
+    fun composerCardSurface(context: Context): GradientDrawable {
+        val p = palette(context)
+        return surface(context, p.cardSurface, radiusXl, p.hairline, 1f)
+    }
 
     fun styleAction(view: TextView, action: String, enabled: Boolean = true) {
+        val p = palette(view.context)
         val positive = action == "approve" || action == "answer"
         val negative = action == "reject" || action == "dismiss"
         val fill = when {
-            !enabled -> disabled
-            positive -> primarySoft
-            negative -> errorSoft
-            else -> surfaceMuted
+            !enabled -> p.disabled
+            positive -> p.primarySoft
+            negative -> p.errorSoft
+            else -> p.surfaceMuted
         }
         val foreground = when {
-            !enabled -> onDisabled
-            positive -> primary
-            negative -> error
-            else -> textPrimary
+            !enabled -> p.onDisabled
+            positive -> p.primary
+            negative -> p.error
+            else -> p.textPrimary
         }
         text(view, textMetadata, foreground, bold = positive)
         view.gravity = android.view.Gravity.CENTER
@@ -212,34 +308,59 @@ internal object AssistantNativeTheme {
         view.setPadding(x, y * 2, x, y * 2)
     }
 
-    /** 统一设置 TextView 的字号与颜色，避免各面板各自换算。 */
+    /** 统一设置 TextView 的字号（叠加界面比例）与颜色，避免各面板各自换算。 */
     fun text(
         view: TextView,
         sp: Float,
-        color: Int = textPrimary,
+        color: Int? = null,
         bold: Boolean = false,
         maxLines: Int = Int.MAX_VALUE,
     ) {
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-        view.setTextColor(color)
+        val resolvedColor = color ?: palette(view.context).textPrimary
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * uiScaleFactor(view.context))
+        view.setTextColor(resolvedColor)
         view.maxLines = maxLines
         view.includeFontPadding = false
         if (bold) view.typeface = android.graphics.Typeface.DEFAULT_BOLD
     }
 
+    private fun readMotionJson(context: Context): JSONObject? = runCatching {
+        val saved = File(context.filesDir, "page_motion.txt").takeIf { it.exists() }
+            ?.readText()?.trim().orEmpty()
+        if (saved.startsWith("{")) {
+            JSONObject(saved)
+        } else {
+            JSONObject().put("preference", saved)
+        }
+    }.getOrNull()
+
     /**
-     * 与页面动效偏好同源：读取 Flutter 保存的 `page_motion.txt`（兼容旧枚举文本），
-     * `reduced` 返回 0，`full` 或系统允许动画时返回 180ms。
-     * 原生无法读取 Flutter 主题，因此只按已保存偏好与系统动画开关判定。
+     * 与页面动效偏好与动画曲线同源：读取 Flutter 保存的 `page_motion.txt`（兼容旧枚举文本），
+     * `reduced` 返回 0，其余按 `curveStyle` 节奏缩放基准 180ms。
      */
     fun motionDuration(context: Context): Long {
-        val preference = runCatching {
-            val saved = File(context.filesDir, "page_motion.txt").takeIf { it.exists() }
-                ?.readText()?.trim().orEmpty()
-            if (saved.startsWith("{")) JSONObject(saved).optString("preference") else saved
-        }.getOrDefault("system")
+        val json = readMotionJson(context)
+        val preference = json?.optString("preference").orEmpty().ifEmpty { "system" }
         if (preference == "reduced") return 0L
         val systemEnabled = Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()
-        return if (preference == "full" || systemEnabled) 180L else 0L
+        if (preference != "full" && !systemEnabled) return 0L
+        val scale = when (json?.optString("curveStyle").orEmpty()) {
+            "snappy" -> 0.72
+            "expressive" -> 1.08
+            "gentle" -> 1.30
+            else -> 1.0
+        }
+        return (180.0 * scale).roundToLong()
+    }
+
+    /** 与 `AppMotionSpec.curve` 同源的原生缓动插值器。 */
+    fun motionInterpolator(context: Context): TimeInterpolator {
+        val curveStyle = readMotionJson(context)?.optString("curveStyle").orEmpty()
+        return when (curveStyle) {
+            "snappy" -> PathInterpolator(0.16f, 0.92f, 0.22f, 1.0f)
+            "expressive" -> PathInterpolator(0.2f, 0.86f, 0.26f, 1.0f)
+            "gentle" -> PathInterpolator(0.25f, 0.72f, 0.28f, 1.0f)
+            else -> PathInterpolator(0.22f, 0.8f, 0.24f, 1.0f)
+        }
     }
 }

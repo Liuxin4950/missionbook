@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -634,9 +635,7 @@ class _MissionEventTimelineState extends State<MissionEventTimeline> {
       if (mounted) setState(() {});
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(
-          context,
-        )?.showSnackBar(const SnackBar(content: Text('免提醒设置未保存，请重试')));
+        showAppNotice(context, '免提醒设置未保存，请重试');
       }
     }
   }

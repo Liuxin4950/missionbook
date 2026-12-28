@@ -224,6 +224,7 @@ final class PendingRequestHeader {
 
   PendingRequestHeader copyWith({
     PendingRequestStatus? status,
+    int? createdAt,
     List<PendingRequestActionSpec>? actions,
     String? blockingReason,
     List<String>? sourceRefs,
@@ -235,7 +236,7 @@ final class PendingRequestHeader {
     source: source,
     status: status ?? this.status,
     summary: summary,
-    createdAt: createdAt,
+    createdAt: createdAt ?? this.createdAt,
     actions: actions ?? this.actions,
     blockingReason: blockingReason ?? this.blockingReason,
     expiresAt: expiresAt,

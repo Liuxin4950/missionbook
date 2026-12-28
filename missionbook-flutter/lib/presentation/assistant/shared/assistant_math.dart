@@ -3,6 +3,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/colors.dart';
 import 'assistant_display_widgets.dart';
 
 const int assistantMathMaxLength = 4000;
@@ -865,31 +866,37 @@ class _MathRenderer {
       ),
       _MathRoot(:final content, :final index) => WidgetSpan(
         alignment: PlaceholderAlignment.middle,
-        child: IntrinsicHeight(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (index != null)
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  children: [_text(index, current, 0.6)],
-                ),
-              CustomPaint(
-                painter: _RadicalPainter(color: current.color),
-                child: const SizedBox(width: 10),
-              ),
-              Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(color: current.color ?? Colors.black),
+        child: Builder(
+          builder: (context) {
+            final inkColor =
+                current.color ??
+                DefaultTextStyle.of(context).style.color ??
+                context.appColors.textPrimary;
+            return IntrinsicHeight(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (index != null)
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      children: [_text(index, current, 0.6)],
+                    ),
+                  CustomPaint(
+                    painter: _RadicalPainter(color: inkColor),
+                    child: const SizedBox(width: 10),
                   ),
-                ),
-                padding: const EdgeInsets.only(left: 2, top: 2),
-                child: _text(content, current, 1),
+                  Container(
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: inkColor)),
+                    ),
+                    padding: const EdgeInsets.only(left: 2, top: 2),
+                    child: _text(content, current, 1),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
       _MathScript(
@@ -1005,14 +1012,14 @@ class _MathRenderer {
 }
 
 class _RadicalPainter extends CustomPainter {
-  const _RadicalPainter({this.color});
+  const _RadicalPainter({required this.color});
 
-  final Color? color;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = color ?? Colors.black
+      ..color = color
       ..strokeWidth = 1.2
       ..style = PaintingStyle.stroke
       ..strokeJoin = StrokeJoin.round;

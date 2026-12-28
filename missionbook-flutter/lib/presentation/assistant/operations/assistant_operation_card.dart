@@ -1,9 +1,11 @@
+import '../../widgets/app_notice.dart';
 import '../../widgets/app_inputs.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import '../../../application/assistant/assistant_controller.dart';
+import '../../../application/assistant/assistant_tool_result.dart';
 import '../../../application/assistant/assistant_tool_router.dart';
 import '../../../application/errors/user_error_message.dart';
 import '../../../core/theme/colors.dart';
@@ -152,11 +154,35 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
         if (operation.status == AssistantOperationStatus.unknown)
           Padding(
             padding: const EdgeInsets.only(top: AppMetrics.spaceMd),
-            child: FilledButton.icon(
-              onPressed: () =>
-                  widget.controller.resolveUnknownOutcome(operation.callId),
-              icon: const Icon(Icons.fact_check_outlined),
-              label: const Text('按真实记录核对结果'),
+            child: Wrap(
+              spacing: AppMetrics.spaceSm,
+              runSpacing: AppMetrics.spaceSm,
+              children: [
+                FilledButton.icon(
+                  onPressed: () =>
+                      widget.controller.resolveUnknownOutcome(operation.callId),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('按真实记录核对结果'),
+                ),
+                OutlinedButton(
+                  key: ValueKey('outcome-ack-committed-${operation.callId}'),
+                  onPressed: () => widget.controller.acknowledgeUnknownOutcome(
+                    operation.callId,
+                    committed: true,
+                  ),
+                  child: const Text('已生效，继续'),
+                ),
+                OutlinedButton(
+                  key: ValueKey(
+                    'outcome-ack-not-committed-${operation.callId}',
+                  ),
+                  onPressed: () => widget.controller.acknowledgeUnknownOutcome(
+                    operation.callId,
+                    committed: false,
+                  ),
+                  child: const Text('未生效，解锁'),
+                ),
+              ],
             ),
           ),
         if (!waiting && (operation.output != null || operation.error != null))
@@ -182,9 +208,7 @@ class _AssistantOperationCardState extends State<AssistantOperationCard> {
   void _confirm(BuildContext context) {
     final error = widget.controller.confirmProposal(widget.operation.callId);
     if (error != null && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
+      showAppNotice(context, error);
     }
   }
 

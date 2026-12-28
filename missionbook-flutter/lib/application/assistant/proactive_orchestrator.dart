@@ -85,6 +85,7 @@ class ProactiveOrchestrator {
   Timer? _kickTimer;
   Future<void>? _active;
   bool _started = false;
+  bool _maintaining = false;
   final _pending = <Future<void>>{};
   final _autoApplyingIds = <String>{};
   Future<void>? _closing;
@@ -112,7 +113,6 @@ class ProactiveOrchestrator {
       (_) => _scheduleReconcile(),
     );
     _goalSubscription = _goals.changes.listen((_) => _scheduleReconcile());
-    _consumeTimer = Timer.periodic(_consumeInterval, (_) => unawaited(kick()));
     _maintenanceTimer = Timer.periodic(
       _maintenanceInterval,
       (_) => unawaited(_track(_maintain())),
@@ -260,15 +260,29 @@ class ProactiveOrchestrator {
     await kick();
   }
 
-  /// 单次串行消费；空闲或主会话忙时不 claim。
+  /// 单次串行消费；空闲时不轮询，主会话忙时仅挂单次退避唤醒。
   Future<void> kick() {
-    if (_disposed || !_started || _active != null || _mainBusy()) {
+    if (_disposed || !_started || _active != null) {
       return Future.value();
     }
+    if (_mainBusy()) {
+      _armConsumeRetry();
+      return Future.value();
+    }
+    _consumeTimer?.cancel();
+    _consumeTimer = null;
     final future = _consumeOnce();
     _active = future;
     return future.whenComplete(() {
       if (identical(_active, future)) _active = null;
+    });
+  }
+
+  void _armConsumeRetry([Duration? delay]) {
+    if (_disposed || _consumeTimer?.isActive == true) return;
+    _consumeTimer = Timer(delay ?? _consumeInterval, () {
+      _consumeTimer = null;
+      unawaited(kick());
     });
   }
 
@@ -284,7 +298,13 @@ class ProactiveOrchestrator {
       consumed = true;
       await _generate(item);
     } finally {
-      if (consumed && !_disposed && !_mainBusy()) _scheduleKick();
+      if (consumed && !_disposed) {
+        if (_mainBusy()) {
+          _armConsumeRetry();
+        } else {
+          _scheduleKick();
+        }
+      }
     }
   }
 
@@ -381,7 +401,8 @@ class ProactiveOrchestrator {
 
   /// 过期清理、孤儿任务/目标失效与失败重试。
   Future<void> _maintain() async {
-    if (_disposed) return;
+    if (_disposed || _maintaining) return;
+    _maintaining = true;
     try {
       final now = _now();
       final instant = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
@@ -465,9 +486,11 @@ class ProactiveOrchestrator {
           // 已被并发处理，跳过。
         }
       }
-      if (retried && !_disposed) unawaited(kick());
+      if ((retried || followUps.isNotEmpty) && !_disposed) unawaited(kick());
     } catch (_) {
       // 维护失败不影响后续计时器轮次。
+    } finally {
+      _maintaining = false;
     }
   }
 

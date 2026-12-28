@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -34,6 +36,7 @@ abstract final class AppMetrics {
 
   // 主操作与顶栏高度；页面不得再用裸 52/64 表示同类尺寸。
   static const actionMinHeight = 52.0;
+  static const guideActionMaxWidth = 420.0;
   static const topBarHeight = 64.0;
 
   /// 全局紧凑搜索框高度；对应图标槽的触控区域仍至少为 48dp。
@@ -61,9 +64,104 @@ abstract final class AppMetrics {
   static const iconDisplay = 32.0; // 空态/引导区的装饰图标。
 }
 
+/// 全站统一的动画曲线与节奏规格；作为 ThemeExtension 随主题树传递。
+///
+/// - [curve] 始终保持在 `[0.0, 1.0]`，可安全用于透明度、颜色、尺寸、滚动和弹层。
+/// - [spatialCurve] 用于位移、缩放、旋转等空间动效；[expressive] 带克制微过冲。
+/// - [exitCurve] 始终保持在 `[0.0, 1.0]`，用于退出、收起和返回。
+@immutable
+class AppMotionSpec extends ThemeExtension<AppMotionSpec> {
+  const AppMotionSpec({
+    required this.durationScale,
+    required this.curve,
+    required this.spatialCurve,
+    required this.exitCurve,
+  });
+
+  final double durationScale;
+  final Curve curve;
+  final Curve spatialCurve;
+  final Curve exitCurve;
+
+  /// 柔和顺滑（默认）：平衡自然的节奏。
+  static const standard = AppMotionSpec(
+    durationScale: 1.0,
+    curve: Cubic(0.22, 0.8, 0.24, 1.0),
+    spatialCurve: Cubic(0.22, 0.8, 0.24, 1.0),
+    exitCurve: Curves.easeInCubic,
+  );
+
+  /// 轻快利落：更短时长，干脆即时。
+  static const snappy = AppMotionSpec(
+    durationScale: 0.72,
+    curve: Cubic(0.16, 0.92, 0.22, 1.0),
+    spatialCurve: Cubic(0.16, 0.96, 0.22, 1.0),
+    exitCurve: Cubic(0.4, 0.0, 1.0, 1.0),
+  );
+
+  /// 弹性灵动：空间微弹，触感饱满。
+  static const expressive = AppMotionSpec(
+    durationScale: 1.08,
+    curve: Cubic(0.2, 0.86, 0.26, 1.0),
+    spatialCurve: Cubic(0.22, 1.12, 0.34, 1.0),
+    exitCurve: Cubic(0.36, 0.0, 0.86, 0.24),
+  );
+
+  /// 舒缓沉稳：稍缓过渡，柔和沉浸。
+  static const gentle = AppMotionSpec(
+    durationScale: 1.30,
+    curve: Cubic(0.25, 0.72, 0.28, 1.0),
+    spatialCurve: Cubic(0.25, 0.76, 0.28, 1.0),
+    exitCurve: Cubic(0.32, 0.0, 0.68, 0.45),
+  );
+
+  /// 按节奏系数缩放基础时长；[Duration.zero] 与 `1.0` 系数保持原值。
+  Duration scaleDuration(Duration duration) =>
+      duration == Duration.zero || durationScale == 1.0
+      ? duration
+      : Duration(microseconds: (duration.inMicroseconds * durationScale).round());
+
+  @override
+  AppMotionSpec copyWith({
+    double? durationScale,
+    Curve? curve,
+    Curve? spatialCurve,
+    Curve? exitCurve,
+  }) => AppMotionSpec(
+    durationScale: durationScale ?? this.durationScale,
+    curve: curve ?? this.curve,
+    spatialCurve: spatialCurve ?? this.spatialCurve,
+    exitCurve: exitCurve ?? this.exitCurve,
+  );
+
+  @override
+  AppMotionSpec lerp(covariant ThemeExtension<AppMotionSpec>? other, double t) {
+    if (other is! AppMotionSpec) return this;
+    return AppMotionSpec(
+      durationScale: lerpDouble(durationScale, other.durationScale, t)!,
+      curve: t < 0.5 ? curve : other.curve,
+      spatialCurve: t < 0.5 ? spatialCurve : other.spatialCurve,
+      exitCurve: t < 0.5 ? exitCurve : other.exitCurve,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppMotionSpec &&
+          durationScale == other.durationScale &&
+          curve == other.curve &&
+          spatialCurve == other.spatialCurve &&
+          exitCurve == other.exitCurve;
+
+  @override
+  int get hashCode =>
+      Object.hash(durationScale, curve, spatialCurve, exitCurve);
+}
+
 /// 全站动效节奏：时长、曲线和减少动效处理集中在这里。
 ///
-/// 页面只选择语义时长，不再各自写毫秒数；系统要求减少动效时统一归零。
+/// 页面只选择语义时长与上下文曲线，不再各自写毫秒数或缓动；系统要求减少动效时统一归零。
 abstract final class AppMotion {
   /// 轻量反馈和展开，如分类切换、列表展开箭头。
   static const quick = Duration(milliseconds: 180);
@@ -75,27 +173,43 @@ abstract final class AppMotion {
   static const navigation = Duration(milliseconds: 280);
   static const exit = Duration(milliseconds: 200);
 
-  /// 空态插画首次进入。
+  /// 空态插画与启动封面首次进入。
   static const entrance = Duration(milliseconds: 420);
+  static const bookOpening = Duration(milliseconds: 1050);
 
-  /// 手册定义的统一缓动曲线。
+  /// 默认柔和顺滑缓动曲线，保留供无 BuildContext 的纯计算使用。
   static const curve = Cubic(0.22, 0.8, 0.24, 1);
 
+  /// 默认退场曲线，保留供无 BuildContext 的纯计算使用。
   static const exitCurve = Curves.easeInCubic;
+
+  /// 读取当前主题树注入的动画曲线规格。
+  static AppMotionSpec specOf(BuildContext context) =>
+      Theme.of(context).extension<AppMotionSpec>() ?? AppMotionSpec.standard;
+
+  /// 通用曲线（始终在 `[0.0, 1.0]`，适用于透明度、颜色、尺寸、滚动、弹层）。
+  static Curve curveOf(BuildContext context) => specOf(context).curve;
+
+  /// 空间曲线（适用于位移、缩放、旋转等，弹性预设带克制微过冲）。
+  static Curve spatialCurveOf(BuildContext context) =>
+      specOf(context).spatialCurve;
+
+  /// 退场曲线（始终在 `[0.0, 1.0]`，适用于退出、收起、返回）。
+  static Curve exitCurveOf(BuildContext context) => specOf(context).exitCurve;
 
   /// 弹层、菜单使用同一个入口，减少动效时显式禁用进出动画。
   static AnimationStyle overlayStyle(BuildContext context) => AnimationStyle(
     duration: resolve(context, standard),
     reverseDuration: resolve(context, exit),
-    curve: curve,
-    reverseCurve: exitCurve,
+    curve: curveOf(context),
+    reverseCurve: exitCurveOf(context),
   );
 
-  /// 读取当前系统设置；减少动效时返回零时长，调用方无需重复判断。
+  /// 读取当前系统与曲线设置；减少动效时返回零时长，默认曲线保持原值。
   static Duration resolve(BuildContext context, Duration duration) =>
       (MediaQuery.maybeOf(context)?.disableAnimations ?? false)
       ? Duration.zero
-      : duration;
+      : specOf(context).scaleDuration(duration);
 }
 
 /// 全站字号按用途集中定义；页面选择文字角色，不自行设置字号或行高。

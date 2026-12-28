@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -174,8 +175,8 @@ class _DevelopmentPlusPanelState extends State<DevelopmentPlusPanel> {
       canChangeModel: widget.canChangeModel,
       canExport: widget.canExport,
     );
-    final highlighted = widget.highlightedIndex >= 0 &&
-            widget.highlightedIndex < actions.length
+    final highlighted =
+        widget.highlightedIndex >= 0 && widget.highlightedIndex < actions.length
         ? actions[widget.highlightedIndex]
         : null;
 
@@ -377,7 +378,10 @@ class _DevelopmentSlashPaletteState extends State<DevelopmentSlashPalette> {
     final text = Theme.of(context).textTheme;
     final colors = context.appColors;
     final grouped = widget.query.trim().isEmpty;
-    final ordered = orderDevelopmentSlashCommands(widget.commands, widget.query);
+    final ordered = orderDevelopmentSlashCommands(
+      widget.commands,
+      widget.query,
+    );
 
     Widget row(DevelopmentSlashCommand command, int flatIndex) {
       final selected = flatIndex == widget.highlightedIndex;
@@ -643,8 +647,7 @@ class _DevelopmentMentionPickerState extends State<DevelopmentMentionPicker> {
                         ),
                         child: _mentionRow(
                           context,
-                          selected:
-                              files.length + i == widget.highlightedIndex,
+                          selected: files.length + i == widget.highlightedIndex,
                           icon: Icons.forum_outlined,
                           title: sessions[i].title,
                           onTap: () => widget.onSelectSession(sessions[i]),
@@ -748,9 +751,7 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
       if (mounted) Navigator.pop(context);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(widget.controller.describeError(error))),
-        );
+        showAppNotice(context, widget.controller.describeError(error));
       }
     }
   }
@@ -870,7 +871,10 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                             _objective.text = snapshot.objective;
                             _editing = true;
                           }),
-                    icon: const Icon(Icons.edit_outlined, size: AppMetrics.iconSm),
+                    icon: const Icon(
+                      Icons.edit_outlined,
+                      size: AppMetrics.iconSm,
+                    ),
                     label: const Text('修改'),
                   ),
                   if (snapshot.phase == GoalPhase.active)
@@ -878,7 +882,10 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                       onPressed: disabled
                           ? null
                           : () => unawaited(_run(controller.pauseGoal)),
-                      icon: const Icon(Icons.pause_rounded, size: AppMetrics.iconSm),
+                      icon: const Icon(
+                        Icons.pause_rounded,
+                        size: AppMetrics.iconSm,
+                      ),
                       label: const Text('暂停'),
                     )
                   else if (snapshot.phase == GoalPhase.paused ||
@@ -888,9 +895,9 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                           ? null
                           : () => unawaited(_run(controller.resumeGoal)),
                       icon: const Icon(
-              Icons.play_arrow_rounded,
-              size: AppMetrics.iconSm,
-            ),
+                        Icons.play_arrow_rounded,
+                        size: AppMetrics.iconSm,
+                      ),
                       label: const Text('继续'),
                     ),
                   if (snapshot.phase != GoalPhase.complete)
@@ -898,7 +905,10 @@ class _DevelopmentGoalSheetState extends State<DevelopmentGoalSheet> {
                       onPressed: disabled
                           ? null
                           : () => unawaited(_run(controller.completeGoal)),
-                      icon: const Icon(Icons.check_rounded, size: AppMetrics.iconSm),
+                      icon: const Icon(
+                        Icons.check_rounded,
+                        size: AppMetrics.iconSm,
+                      ),
                       label: const Text('完成'),
                     ),
                   TextButton.icon(
@@ -935,9 +945,8 @@ Future<void> showDevelopmentFeedbackDialog(
 ) async {
   final input = TextEditingController();
   try {
-    final text = await showDialog<String>(
+    final text = await showAppDialog<String>(
       context: context,
-      animationStyle: AppMotion.overlayStyle(context),
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
         title: const Text('发送会话反馈'),
@@ -969,15 +978,11 @@ Future<void> showDevelopmentFeedbackDialog(
     if (text == null || text.isEmpty || !context.mounted) return;
     await controller.executeSlashCommand('/feedback $text');
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('反馈已发送')));
+      showAppNotice(context, '反馈已发送');
     }
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(controller.describeError(error))));
+      showAppNotice(context, controller.describeError(error));
     }
   } finally {
     input.dispose();

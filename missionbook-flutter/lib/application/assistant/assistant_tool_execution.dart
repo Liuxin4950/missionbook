@@ -335,7 +335,9 @@ extension _AssistantToolExecution on AssistantTools {
     try {
       final scope = prepared.scope;
       final basis = prepared.basis;
-      if (scope != null && basis == null) {
+      if (scope != null &&
+          basis == null &&
+          scope.mode != AssistantPlanningMode.initial) {
         throw const ToolRejected('planning_basis_stale', '规划依据已丢失，请重新读取');
       }
       // 在提交时从最终编辑内容派生身份，避免另存一份需要手动刷新的编号；
@@ -349,7 +351,7 @@ extension _AssistantToolExecution on AssistantTools {
                   windowStartDate: scope.windowStartDate,
                   windowEndDate: scope.windowEndDate,
                   input: prepared.input,
-                  analysisVersions: basis!.versions,
+                  analysisVersions: basis?.versions ?? const {},
                 ));
       final plan = _plans.build(
         prepared.input,

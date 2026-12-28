@@ -286,7 +286,7 @@ class _AssistantInteractionCardState extends State<AssistantInteractionCard> {
   }
 
   Future<void> _pickTime() async {
-    final picked = await showTimePicker(
+    final picked = await showAppTimePicker(
       context: context,
       initialTime: _time ?? const TimeOfDay(hour: 9, minute: 0),
     );

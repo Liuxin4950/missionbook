@@ -27,7 +27,8 @@ class WindowsScreenCapture {
              RECT anchor_ball,
              int max_images,
              std::size_t max_total_bytes,
-             Completion completion);
+             Completion completion,
+             bool dark_mode = false);
   void Cancel();
 
  private:

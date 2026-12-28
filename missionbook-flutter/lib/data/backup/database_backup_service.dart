@@ -429,6 +429,12 @@ class DatabaseBackupService implements BackupExporter {
     if (key.startsWith(_folderKeyPrefix)) {
       return sessionIds.contains(key.substring(_folderKeyPrefix.length));
     }
+    if (key.startsWith('planning_goal_v1:')) {
+      return sessionIds.contains(key.substring('planning_goal_v1:'.length));
+    }
+    if (key == 'planning_scheduled_tasks_v1') {
+      return sessionIds.isNotEmpty;
+    }
     return true;
   }
 

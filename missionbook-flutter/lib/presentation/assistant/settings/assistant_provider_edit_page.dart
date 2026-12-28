@@ -562,9 +562,8 @@ class _AssistantProviderEditPageState extends State<AssistantProviderEditPage> {
       if (!mounted) return;
       // 选择弹层打开前结束“获取中”，避免进度动画一直旋转并锁住表单。
       setState(() => _modelFetch = null);
-      final selected = await showDialog<String>(
+      final selected = await showAppDialog<String>(
         context: context,
-        animationStyle: AppMotion.overlayStyle(context),
         builder: (_) => AssistantModelPicker(
           models: [for (final item in discovered) item.id],
           discovered: discovered,

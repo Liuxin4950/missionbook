@@ -81,6 +81,7 @@ class _TodayAppearanceState
               widgetRowDivider,
               AnimatedOpacity(
                 duration: AppMotion.resolve(context, AppMotion.quick),
+                curve: AppMotion.curveOf(context),
                 opacity: draft.showDetails ? 1 : .5,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

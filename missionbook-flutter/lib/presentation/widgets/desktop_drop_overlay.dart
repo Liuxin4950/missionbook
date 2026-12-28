@@ -192,6 +192,7 @@ class _DropZoneCard extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return AnimatedContainer(
       duration: AppMotion.resolve(context, AppMotion.quick),
+      curve: AppMotion.curveOf(context),
       width: double.infinity,
       padding: const EdgeInsets.symmetric(
         horizontal: AppMetrics.spaceXl,

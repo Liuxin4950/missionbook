@@ -1,3 +1,4 @@
+import '../../widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -81,9 +82,7 @@ class _ProactiveMissionStatus extends StatelessWidget {
     final controller = AssistantScope.of(context).controller;
     final result = await controller.applyProactivePlanInPlace(id);
     if (!context.mounted || result.message == null) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(result.message!)));
+    showAppNotice(context, result.message!);
   }
 
   @override
