@@ -623,6 +623,70 @@ void main() {
     expect(server.files.containsKey(sha256Hex(imageBytes)), isTrue);
   });
 
+  test('双端清理按类别同步删除本机与云端，云端并发冲突时中止且不触碰本机数据', () async {
+    final server = _TestDomainServer(now);
+    final a = await _Device.open(server, 'device-both-a', now);
+    final b = await _Device.open(server, 'device-both-b', now);
+    addTearDown(a.close);
+    addTearDown(b.close);
+
+    final mId = await a.seedMission('双端任务', now: now);
+    await a.seedAttachment(mId, imageBytes, now: now);
+    await seedSession(a);
+    await a.service.syncNow(manual: true);
+
+    final data = management(a);
+    final staleReport = await data.inspect(DataLocation.both);
+    expect(staleReport.localUsage[DataCategory.sessions]?.count, 1);
+    expect(staleReport.cloudUsage[DataCategory.sessions]?.count, 1);
+    expect(staleReport.localUsage[DataCategory.tasks]?.count, 1);
+    expect(staleReport.cloudUsage[DataCategory.tasks]?.count, 1);
+
+    // 另一设备先更新云端会话，旧双端报告清理会话必须在云端阶段中止，本机数据 100% 完好。
+    await b.service.syncNow(manual: true);
+    await b.database.customStatement(
+      "INSERT INTO app_settings (key,value,updated_at) VALUES ('assistant.sessionFolder.session-1','新分组',9)",
+    );
+    await b.service.syncNow(manual: true);
+    await expectLater(
+      data.delete(staleReport, {DataCategory.sessions}),
+      throwsA(isA<SnapshotSyncException>()),
+    );
+    expect(
+      (await a.store.captureLocalSnapshot()).snapshot.tables['assistant_sessions'],
+      hasLength(1),
+    );
+
+    // 重新检查后仅双端清理 AI 会话：本机与云端会话同时清空，任务与附件完整保留。
+    final freshReport = await data.inspect(DataLocation.both);
+    await data.delete(freshReport, {DataCategory.sessions});
+    final afterSessionLocal = (await a.store.captureLocalSnapshot()).snapshot;
+    expect(afterSessionLocal.tables['assistant_sessions'], isEmpty);
+    expect(afterSessionLocal.tables['missions'], hasLength(1));
+    expect(
+      server.latestSnapshotOf(SyncScopeCategory.sessions)!.tables['assistant_sessions'],
+      isEmpty,
+    );
+    expect(
+      server.latestSnapshotOf(SyncScopeCategory.tasks)!.tables['missions'],
+      hasLength(1),
+    );
+    expect(server.files.containsKey(sha256Hex(imageBytes)), isTrue);
+    expect(a.reloadNotices.last, contains('本机与云端'));
+
+    // 双端统一全清：本机与云端全部剩余类别与附件一起清空。
+    final allReport = await data.inspect(DataLocation.both);
+    await data.delete(allReport, allReport.usage.keys.toSet());
+    final finalLocal = (await a.store.captureLocalSnapshot()).snapshot;
+    expect(finalLocal.tables['missions'], isEmpty);
+    expect(
+      server.latestSnapshotOf(SyncScopeCategory.tasks)!.tables['missions'],
+      isEmpty,
+    );
+    expect(await a.attachments.listKeys(), isEmpty);
+    expect(server.files, isEmpty);
+  });
+
   test('关闭自动同步后启动、前后台和本机变动不触发同步，手动仍可同步', () async {
     final server = _TestDomainServer(now);
     final device = await _Device.open(

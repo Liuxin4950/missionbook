@@ -26,7 +26,7 @@
   - 字段冲突逐字段选择；删改冲突、合并后结构/隔离校验不成立的聚合整体选择；会话双端续聊自动另存“（另一设备）”会话。
   - 应用前在隔离内存库执行单侧全量校验（外键、JSON、会话序号、任务阶段推导、附件引用、记录/任务归属与节点环路/列集合）加“全局最多一个运行中任务”；不通过的聚合按最小回退集合转为冲突。
   - 应用在单事务内只写变化行（暂停/恢复触发器，不产生 `analysis_jobs`，清理失引用 `memory_usage`），应用前保留最近 5 份整库同步前快照支持一键还原；`commitId` 保证响应丢失后幂等重试。
-- **云端数据管理**：`DataManagementService` 直接复用 `SnapshotSyncRemote`（`headDomains` + `commitDomains(..., cleanup: true, pruneDomains: ...)`）：按域精准清理云端类别或零上传裁剪云端历史版本，服务端联合全部 6 域保留快照回收无引用附件。
+- **云端与双端数据管理**：`DataManagementService` 直接复用 `SnapshotSyncRemote`（`headDomains` + `commitDomains(..., cleanup: true, pruneDomains: ...)`），支持**本机 / 云端 / 双端（`DataLocation.both`）**三种清理模式：可按类别细分删除或一键全选统一清空；双端清理采用“先双侧隔离校验 → 先更新云端 → 再清理本机”顺序，云端并发冲突时立即中止且不触碰本机数据；服务端联合全部 6 域保留快照回收无引用附件。
 - **触发与绑定**：默认开启自动同步（可在同步中心关闭）；开启时启动/回前台拉取 head，本地改动经按范围聚合摘要静默 90 秒后同步，切后台尽力上传一次。同步中心同时展示各域实时云端版本与体积（`云端 vN · 大小` / `本机不同步`）。
 
 ## 模型配置同步（`/api/v2/sync/model-config`）
@@ -56,7 +56,7 @@
 | [three_way_merge.dart](../../../missionbook-flutter/lib/application/cloud/three_way_merge.dart) | 纯 Dart 范围三方合并 `threeWayMerge`、单域提取 `extractDomainDataset`、单域摘要 `domainAggregateDigest`、冲突与会话分叉合并 |
 | [snapshot_sync_ports.dart](../../../missionbook-flutter/lib/application/cloud/snapshot_sync_ports.dart) | v2 统一远端端口 `SnapshotSyncRemote`、`RemoteSyncHead`/`RemoteDomainHead`、`DomainCommitPayload`/`PendingDomainCommit` 与按域本机存储端口 `SnapshotSyncStore` |
 | [snapshot_sync_service.dart](../../../missionbook-flutter/lib/application/cloud/snapshot_sync_service.dart) | `SnapshotSyncService`：按域拉取/复用基线/单侧校验/多域原子提交、`commitId` 幂等、409 重试、静默上传、`refreshHead` 缓存与冲突会话 |
-| [data_management.dart](../../../missionbook-flutter/lib/application/cloud/data_management.dart) | `DataManagementService`：本机与云端按类别空间统计与清理（云端基于 `/api/v2/sync/commit` `cleanup=true` 按域清理与裁剪历史） |
+| [data_management.dart](../../../missionbook-flutter/lib/application/cloud/data_management.dart) | `DataManagementService`：本机、云端与双端（`DataLocation.both`）按类别/统一清理与空间统计（云端优先提交、冲突安全中止） |
 | [sync_preferences.dart](../../../missionbook-flutter/lib/application/cloud/sync_preferences.dart) | `SyncScopeCategory`、`SyncScope`（外键依赖闭合与快捷预设）与本机自动同步偏好 |
 | [model_config_sync_service.dart](../../../missionbook-flutter/lib/application/cloud/model_config_sync_service.dart) / [model_config_sync_ports.dart](../../../missionbook-flutter/lib/application/cloud/model_config_sync_ports.dart) | 账号级模型配置开关、先拉后比、整体冲突选择与安全存储端口 |
 | [sync_conflict_view.dart](../../../missionbook-flutter/lib/application/cloud/sync_conflict_view.dart) | 冲突页展示模型与中文字段标签/值格式化 |
@@ -78,9 +78,9 @@
 | 文件 | 职责 |
 | --- | --- |
 | [me_page.dart](../../../missionbook-flutter/lib/presentation/me/me_page.dart) | 我的页顶部账号身份卡与云端同步状态入口 |
-| [cloud_account_page.dart](../../../missionbook-flutter/lib/presentation/me/cloud_account_page.dart) | 云端账号与设备页：登录/注册、资料改密、本机同步授权开关、设备管理与登出 |
-| [sync_center_page.dart](../../../missionbook-flutter/lib/presentation/me/sync_center_page.dart) | 同步中心：自动同步、同步范围预设与 6 域联动开关（含各域云端版本/大小展示）、模型同步、冲突处理、同步前快照还原与解绑 |
-| [data_management_page.dart](../../../missionbook-flutter/lib/presentation/me/data_management_page.dart) | 数据管理页：本机/云端按类别用量统计与按域清理 |
+| [cloud_account_page.dart](../../../missionbook-flutter/lib/presentation/me/cloud_account_page.dart) | 云端账号与设备页：响应式登录/注册、资料改密、跨账号绑定冲突提示、本机同步授权闭环引导、设备管理与登出 |
+| [sync_center_page.dart](../../../missionbook-flutter/lib/presentation/me/sync_center_page.dart) | 同步中心：未登录/未授权一键闭环引导、自动同步、同步范围预设与 6 域联动开关（含各域云端版本/大小展示）、模型同步、冲突处理、数据管理直达、同步前快照还原与解绑 |
+| [data_management_page.dart](../../../missionbook-flutter/lib/presentation/me/data_management_page.dart) | 数据管理页：本机/云端/双端用量统计、细分勾选与一键全选统一清空、未登录/未授权闭环引导与备份/同步中心联动 |
 | [sync_model_config_card.dart](../../../missionbook-flutter/lib/presentation/me/sync_model_config_card.dart) | 账号级模型同步启停、手动同步与冲突选择 |
 | [sync_conflict_page.dart](../../../missionbook-flutter/lib/presentation/me/sync_conflict_page.dart) | 冲突页：字段与聚合冲突选择与校验反馈 |
 | [settings_page.dart](../../../missionbook-flutter/lib/presentation/me/settings_page.dart) | 设置页统一搜索及云端账号、云端同步、数据管理与检查更新入口 |

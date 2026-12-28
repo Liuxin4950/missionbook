@@ -69,19 +69,39 @@ void main() {
     );
     expect(switchWidget.value, isFalse);
 
+    ScaffoldMessenger.of(
+      tester.element(find.byType(CloudAccountPage)),
+    ).clearSnackBars();
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const Key('cloud-current-device-sync-switch')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('cloud-current-device-sync-switch')));
     await tester.pumpAndSettle();
     expect(controller.syncEnabledForCurrentDevice, isTrue);
 
+    ScaffoldMessenger.of(
+      tester.element(find.byType(CloudAccountPage)),
+    ).clearSnackBars();
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('cloud-run-sync-row')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('cloud-run-sync-row')));
     await tester.pumpAndSettle();
     expect(find.byType(SyncCenterPage), findsOneWidget);
     expect(find.text('云端同步'), findsWidgets);
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('sync-center-now')), findsOneWidget);
     final automaticSwitch = find.byKey(
       const Key('sync-center-automatic-switch'),
     );
+    await tester.ensureVisible(automaticSwitch);
+    await tester.pumpAndSettle();
     expect(tester.widget<Switch>(automaticSwitch).value, isTrue);
     await tester.tap(automaticSwitch);
     await tester.pumpAndSettle();
@@ -96,6 +116,7 @@ void main() {
     ).clearSnackBars();
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('cloud-reset-sync-binding')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('cloud-reset-sync-binding')));
     await tester.pumpAndSettle();
     await tester.tap(
@@ -107,6 +128,51 @@ void main() {
     unawaited(syncService.close());
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('CloudAccountPage 登录/注册表单切换、键盘提交与多尺寸 2x 字号不溢出', (
+    tester,
+  ) async {
+    for (final width in [360.0, 840.0, 1200.0]) {
+      for (final scale in [1.0, 2.0]) {
+        tester.view.physicalSize = Size(width, 960);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final controller = CloudAccountController(
+          remote: _WidgetFakeAuthRemote(),
+          store: _WidgetMemoryStore(),
+          clock: () => DateTime.utc(2026, 12, 28, 10),
+        );
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light,
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: Size(width, 960),
+                textScaler: TextScaler.linear(scale),
+              ),
+              child: CloudAccountPage(account: controller),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('cloud-auth-mode-register')), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const Key('cloud-auth-mode-register')),
+        );
+        await tester.tap(find.byKey(const Key('cloud-auth-mode-register')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('cloud-auth-confirm-password')), findsOneWidget);
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'width=$width scale=$scale 不应溢出',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    }
   });
 }
 

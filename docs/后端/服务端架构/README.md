@@ -60,7 +60,7 @@ missionbook-common  ──► （无依赖）
 | [V3__bind_tokens_to_session.sql](../../../missionbook-app/src/main/resources/db/migration/V3__bind_tokens_to_session.sql) | Flyway V3：`refresh_tokens` 会话绑定与索引 |
 | [V4__init_sync_snapshots.sql](../../../missionbook-app/src/main/resources/db/migration/V4__init_sync_snapshots.sql) | Flyway V4：`sync_files` 内容寻址附件表（旧 `sync_snapshots` 已由 V6 下线） |
 | [V5__init_sync_model_config.sql](../../../missionbook-app/src/main/resources/db/migration/V5__init_sync_model_config.sql) | Flyway V5：`sync_model_config` 账号级模型配置表 |
-| [V6__unified_domain_sync.sql](../../../missionbook-app/src/main/resources/db/migration/V6__unified_domain_sync.sql) | Flyway V6：清理下线 `mission_sync_tasks` / `sync_snapshots`，建立 `sync_domain_snapshots` 分域快照版本链 |
+| [V6__unified_domain_sync.sql](../../../missionbook-app/src/main/resources/db/migration/V6__unified_domain_sync.sql) | Flyway V6：清理下线 `mission_sync_v1` / `sync_snapshots` 并重置 `sync_files` / `sync_model_config`，建立 `sync_domain_snapshots` 分域快照版本链 |
 
 ### 统一错误与追踪
 

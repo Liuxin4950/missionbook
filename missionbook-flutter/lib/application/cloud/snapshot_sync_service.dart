@@ -127,6 +127,7 @@ class SnapshotSyncService extends ChangeNotifier {
   String? _lastLocalDigest;
   _MergeAttempt? _pendingConflictAttempt;
   RemoteSyncHead? _lastRemoteHead;
+  String? _lastRemoteHeadAccountId;
   bool _initialized = false;
   SyncPreferences _preferences = const SyncPreferences();
   bool _updatingPreferences = false;
@@ -149,27 +150,37 @@ class SnapshotSyncService extends ChangeNotifier {
   String? get lastError => _lastError;
   bool get signedIn => _accountId != null;
   SyncPreferences get preferences => _preferences;
-  RemoteSyncHead? get lastRemoteHead => _lastRemoteHead;
+  RemoteSyncHead? get lastRemoteHead =>
+      _lastRemoteHeadAccountId == _accountId ? _lastRemoteHead : null;
+
+  /// 读取当前工作区的同步绑定信息（不触发网络请求），用于账号页与同步中心提前展示跨账号冲突引导。
+  Future<SyncBinding?> readBinding() async {
+    await initialize();
+    return store.readBinding();
+  }
 
   /// 更新缓存的云端头视图（供数据管理清理完成后即时同步展示）。
   void updateCachedRemoteHead(RemoteSyncHead? head) {
     _lastRemoteHead = head;
+    _lastRemoteHeadAccountId = head == null ? null : _accountId;
     _notify();
   }
 
   /// 轻量刷新云端各域版本与占用摘要，不下载任何分域快照字节。
   Future<RemoteSyncHead?> refreshHead() async {
-    if (_closed || _accountId == null || _runAuthorized == null) return null;
+    final accountId = _accountId;
+    if (_closed || accountId == null || _runAuthorized == null) return null;
     try {
       await initialize();
       final head = await _remoteCall(remote.headDomains);
-      if (!_closed) {
+      if (!_closed && _accountId == accountId) {
         _lastRemoteHead = head;
+        _lastRemoteHeadAccountId = accountId;
         _notify();
       }
-      return head;
+      return lastRemoteHead;
     } catch (_) {
-      return _lastRemoteHead;
+      return lastRemoteHead;
     }
   }
 
@@ -382,6 +393,7 @@ class SnapshotSyncService extends ChangeNotifier {
     final scope = _preferences.scope;
     final remoteHead = await _remoteCall(remote.headDomains);
     _lastRemoteHead = remoteHead;
+    _lastRemoteHeadAccountId = accountId;
     if (await store.readBinding() == null) {
       await store.bind(serverUrl, accountId);
     }
@@ -1253,6 +1265,7 @@ class SnapshotSyncService extends ChangeNotifier {
     await store.unbind();
     _pendingConflictAttempt = null;
     _lastRemoteHead = null;
+    _lastRemoteHeadAccountId = null;
     _conflictCount = 0;
     _lastSuccessAt = null;
     _lastError = null;

@@ -1,8 +1,9 @@
--- MissionBook V6: 统一分域快照同步（彻底下线废弃 mission_sync_tasks 与旧整库 sync_snapshots）
+-- MissionBook V6: 统一分域快照同步（彻底下线废弃 mission_sync_v1 与旧整库 sync_snapshots）
 
-DROP TABLE IF EXISTS mission_sync_tasks;
+DROP TABLE IF EXISTS mission_sync_v1;
 DROP TABLE IF EXISTS sync_snapshots;
 DELETE FROM sync_files;
+DELETE FROM sync_model_config;
 
 CREATE TABLE IF NOT EXISTS sync_domain_snapshots
 (

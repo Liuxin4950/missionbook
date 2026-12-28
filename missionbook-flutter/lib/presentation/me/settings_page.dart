@@ -472,7 +472,13 @@ class _SettingsPageState extends State<SettingsPage>
             context,
             label: '云端同步',
             maxWidth: AppLayout.settingsFormMaxWidth,
-            builder: (_) => SyncCenterPage(service: sync, account: account),
+            builder: (_) => SyncCenterPage(
+              service: sync,
+              account: account,
+              dataManagement: widget.dataManagement,
+              backup: widget.backup,
+              device: widget.device,
+            ),
           ),
         );
       case AppSettingEntryId.cloudAccount:
@@ -485,6 +491,9 @@ class _SettingsPageState extends State<SettingsPage>
             builder: (_) => CloudAccountPage(
               account: account,
               snapshotSync: widget.snapshotSync,
+              dataManagement: widget.dataManagement,
+              backup: widget.backup,
+              device: widget.device,
             ),
           ),
         );
@@ -504,7 +513,13 @@ class _SettingsPageState extends State<SettingsPage>
           openDetailPane<void>(
             context,
             label: '数据管理',
-            builder: (_) => DataManagementPage(service: management),
+            builder: (_) => DataManagementPage(
+              service: management,
+              account: widget.cloudAccount,
+              snapshotSync: widget.snapshotSync,
+              backup: widget.backup,
+              device: widget.device,
+            ),
           ),
         );
       case AppSettingEntryId.assistantGeneral:
@@ -713,10 +728,17 @@ class _SettingsPageState extends State<SettingsPage>
               key: const Key('settings-storage-entry'),
               icon: Icons.storage_rounded,
               title: '数据管理',
-              help: '查看本机与云端占用，按类别删除数据',
+              help: '查看本机与云端占用，按类别或双端统一清理数据',
               onTap: () => openDetailPane<void>(
-                context, label: '数据管理',
-                builder: (_) => DataManagementPage(service: management),
+                context,
+                label: '数据管理',
+                builder: (_) => DataManagementPage(
+                  service: management,
+                  account: cloudAccount,
+                  snapshotSync: snapshotSync,
+                  backup: widget.backup,
+                  device: widget.device,
+                ),
               ),
             ),
           AppSettingsRow(
@@ -748,23 +770,39 @@ class _SettingsPageState extends State<SettingsPage>
                   builder: (_) => CloudAccountPage(
                     account: cloudAccount,
                     snapshotSync: snapshotSync,
+                    dataManagement: widget.dataManagement,
+                    backup: widget.backup,
+                    device: widget.device,
                   ),
                 ),
               ),
             ),
           if (cloudAccount != null && snapshotSync != null)
-            AppSettingsRow(
-              key: const Key('settings-sync-center-entry'),
-              icon: Icons.cloud_sync_outlined,
-              title: '云端同步',
-              help: '细分同步范围、冲突处理、模型同步与快照还原',
-              onTap: () => openDetailPane<void>(
-                context,
-                label: '云端同步',
-                maxWidth: AppLayout.settingsFormMaxWidth,
-                builder: (_) => SyncCenterPage(
-                  service: snapshotSync,
-                  account: cloudAccount,
+            ListenableBuilder(
+              listenable: Listenable.merge([cloudAccount, snapshotSync]),
+              builder: (context, _) => AppSettingsRow(
+                key: const Key('settings-sync-center-entry'),
+                icon: Icons.cloud_sync_outlined,
+                title: '云端同步',
+                help: '细分同步范围、冲突处理、模型同步与快照还原',
+                value: !cloudAccount.isSignedIn
+                    ? '未登录'
+                    : !cloudAccount.syncEnabledForCurrentDevice
+                    ? '本机未授权'
+                    : snapshotSync.conflictCount > 0
+                    ? '待处理冲突 ${snapshotSync.conflictCount} 项'
+                    : snapshotSync.preferences.scope.summaryLabel,
+                onTap: () => openDetailPane<void>(
+                  context,
+                  label: '云端同步',
+                  maxWidth: AppLayout.settingsFormMaxWidth,
+                  builder: (_) => SyncCenterPage(
+                    service: snapshotSync,
+                    account: cloudAccount,
+                    dataManagement: widget.dataManagement,
+                    backup: widget.backup,
+                    device: widget.device,
+                  ),
                 ),
               ),
             ),

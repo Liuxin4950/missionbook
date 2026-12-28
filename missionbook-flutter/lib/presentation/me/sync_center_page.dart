@@ -2,11 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../application/assistant/planning_library.dart' show formatPlanningBytes;
+import '../../application/assistant/planning_library.dart'
+    show formatPlanningBytes;
+import '../../application/backup/backup_service.dart';
 import '../../application/cloud/cloud_account_controller.dart';
+import '../../application/cloud/cloud_account_models.dart';
+import '../../application/cloud/data_management.dart';
 import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
 import '../../application/cloud/sync_preferences.dart';
+import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
@@ -14,15 +19,27 @@ import '../widgets/app_chrome.dart';
 import '../widgets/app_settings_widgets.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
+import 'cloud_account_page.dart';
+import 'data_management_page.dart';
 import 'sync_conflict_page.dart';
 import 'sync_model_config_card.dart';
 
-/// 同步中心：手动同步、最近成功时间、待处理冲突、同步前快照还原与解除绑定。
+/// 同步中心：手动同步、按域细分范围、模型配置同步、待处理冲突、同步前快照还原与闭环登录/授权入口。
 class SyncCenterPage extends StatefulWidget {
-  const SyncCenterPage({super.key, required this.service, this.account});
+  const SyncCenterPage({
+    super.key,
+    required this.service,
+    this.account,
+    this.dataManagement,
+    this.backup,
+    this.device,
+  });
 
   final SnapshotSyncService service;
   final CloudAccountController? account;
+  final DataManagementService? dataManagement;
+  final BackupExporter? backup;
+  final AppDevice? device;
 
   @override
   State<SyncCenterPage> createState() => _SyncCenterPageState();
@@ -30,8 +47,10 @@ class SyncCenterPage extends StatefulWidget {
 
 class _SyncCenterPageState extends State<SyncCenterPage> {
   List<PreSyncSnapshotInfo> _snapshots = const [];
+  SyncBinding? _binding;
   bool _loadingSnapshots = true;
   bool _working = false;
+  bool _authorizing = false;
   bool _savingPreferences = false;
   String? _message;
   String? _error;
@@ -51,7 +70,10 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
         : null;
     if (id == _modelAccount) return;
     _modelAccount = id;
-    if (id != null) unawaited(widget.service.modelConfig?.refresh());
+    if (id != null) {
+      unawaited(widget.service.modelConfig?.refresh());
+      unawaited(widget.service.refreshHead());
+    }
   }
 
   @override
@@ -70,7 +92,16 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
         (widget.account == null || widget.account!.syncEnabledForCurrentDevice)) {
       unawaited(widget.service.refreshHead());
     }
-    await _loadSnapshots();
+    await Future.wait([_loadSnapshots(), _loadBinding()]);
+  }
+
+  Future<void> _loadBinding() async {
+    try {
+      final binding = await widget.service.readBinding();
+      if (mounted) setState(() => _binding = binding);
+    } catch (_) {
+      // 忽略绑定读取异常，不阻断页面交互。
+    }
   }
 
   Future<void> _loadSnapshots() async {
@@ -85,6 +116,75 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
       if (!mounted) return;
       setState(() => _loadingSnapshots = false);
     }
+  }
+
+  Future<void> _openCloudAccount() async {
+    final account = widget.account;
+    if (account == null) return;
+    await openDetailPane<void>(
+      context,
+      label: '云端账号与设备',
+      builder: (_) => CloudAccountPage(
+        account: account,
+        snapshotSync: widget.service,
+        dataManagement: widget.dataManagement,
+        backup: widget.backup,
+        device: widget.device,
+      ),
+    );
+    if (!mounted) return;
+    _accountChanged();
+    await _loadBinding();
+  }
+
+  Future<void> _enableCurrentDeviceSync() async {
+    final account = widget.account;
+    final device = account?.currentDevice;
+    if (account == null || device == null || _authorizing || account.busy) {
+      return;
+    }
+    setState(() {
+      _authorizing = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      await account.setDeviceSyncEnabled(device.deviceId, true);
+      if (!mounted) return;
+      _accountChanged();
+      setState(() => _message = '已开启本机云端同步授权，可选择同步范围后点击「立即同步」');
+    } on CloudApiException catch (error) {
+      if (mounted) setState(() => _error = error.displayMessage);
+    } finally {
+      if (mounted) setState(() => _authorizing = false);
+    }
+  }
+
+  Future<void> _openDataManagement() async {
+    final management = widget.dataManagement;
+    if (management == null) return;
+    await openDetailPane<void>(
+      context,
+      label: '数据管理',
+      builder: (_) => DataManagementPage(
+        service: management,
+        account: widget.account,
+        snapshotSync: widget.service,
+        backup: widget.backup,
+        device: widget.device,
+        initialLocation: widget.service.signedIn &&
+                (widget.account == null ||
+                    widget.account!.syncEnabledForCurrentDevice)
+            ? DataLocation.cloud
+            : DataLocation.local,
+      ),
+    );
+    if (!mounted) return;
+    if (widget.service.signedIn &&
+        (widget.account == null || widget.account!.syncEnabledForCurrentDevice)) {
+      unawaited(widget.service.refreshHead());
+    }
+    await _loadSnapshots();
   }
 
   Future<void> _syncNow() async {
@@ -106,7 +206,7 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
           _message = '已同步（新增 ${result.added} / 更新 ${result.updated}）';
         }
       });
-      await _loadSnapshots();
+      await Future.wait([_loadSnapshots(), _loadBinding()]);
     } on SnapshotSyncException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
@@ -220,8 +320,8 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
       await widget.service.unbind();
       if (mounted) {
         setState(() {
+          _binding = null;
           _message = '已解除同步绑定，本机数据未删除';
-          _snapshots = _snapshots;
         });
       }
     } on SnapshotSyncException catch (error) {
@@ -246,31 +346,57 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
         final theme = Theme.of(context);
         final colors = context.appColors;
         final text = theme.textTheme;
-        final busy = _working || _savingPreferences || widget.service.busy;
+        final busy =
+            _working ||
+            _authorizing ||
+            _savingPreferences ||
+            widget.service.busy ||
+            (account?.busy ?? false);
         final preferences = widget.service.preferences;
         final lastSuccess = widget.service.lastSuccessAt;
         final conflicts = widget.service.conflictCount;
+        final signedIn = widget.service.signedIn;
+        final deviceAuthorized =
+            account == null || account.syncEnabledForCurrentDevice;
+        final canSync = signedIn && deviceAuthorized && preferences.scope.isNotEmpty;
+        final currentAccountId = account?.currentUser?.id;
+        final bindingMismatch =
+            currentAccountId != null &&
+            _binding != null &&
+            (_binding!.account != currentAccountId ||
+                _binding!.server != widget.service.serverUrl);
+
         return Scaffold(
-          appBar: const AppTopBar(
+          appBar: AppTopBar(
             title: '云端同步',
             maxContentWidth: AppLayout.settingsFormMaxWidth,
+            actions: [
+              if (signedIn && deviceAuthorized)
+                IconButton(
+                  tooltip: '刷新云端状态',
+                  onPressed: busy ? null : () => unawaited(widget.service.refreshHead()),
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+            ],
           ),
           body: PageContentFrame(
             maxWidth: AppLayout.settingsFormMaxWidth,
             child: ListView(
               padding: AppLayout.pagePadding(context),
               children: [
-                _StatusCard(
-                  icon: widget.service.signedIn
-                      ? Icons.cloud_sync_outlined
-                      : Icons.account_circle_outlined,
-                  title: widget.service.signedIn ? '本机云端同步' : '尚未登录云端账号',
-                  subtitle: account != null && account.isSignedIn
-                      ? '账号：${account.currentUser?.email ?? ''} · 设备：${account.currentDevice?.deviceName ?? '当前设备'}'
-                            '\n同步范围：${preferences.scope.summaryLabel}'
-                            '${account.syncEnabledForCurrentDevice ? '' : '\n请先在「云端账号与设备」开启本机同步授权'}'
-                      : '当前范围：${preferences.scope.summaryLabel}\n请先在「云端账号与设备」登录并开启本机同步授权，登录不会自动上传本机数据。',
+                _buildHeroCard(
+                  context,
+                  account: account,
+                  signedIn: signedIn,
+                  deviceAuthorized: deviceAuthorized,
+                  preferences: preferences,
+                  lastSuccess: lastSuccess,
+                  busy: busy,
                 ),
+                if (bindingMismatch) ...[
+                  const SizedBox(height: AppMetrics.spaceMd),
+                  _buildBindingWarning(context, busy),
+                ],
                 const SizedBox(height: AppMetrics.spaceLg),
                 AppSettingsSection(
                   title: '同步设置',
@@ -299,6 +425,18 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                                 ),
                         ),
                       ),
+                      if (widget.dataManagement != null)
+                        AppSettingsRow(
+                          key: const Key('sync-center-data-management'),
+                          icon: Icons.storage_rounded,
+                          title: '数据管理与清理',
+                          help: '按类别或统一清空本机、云端与双端数据，释放存储空间',
+                          value: widget.service.lastRemoteHead != null
+                              ? '云端 ${formatPlanningBytes(widget.service.lastRemoteHead!.totalDiskBytes)}'
+                              : null,
+                          enabled: !busy,
+                          onTap: _openDataManagement,
+                        ),
                     ],
                   ),
                 ),
@@ -353,12 +491,26 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                   const SizedBox(height: AppMetrics.spaceMd),
                   Semantics(
                     liveRegion: true,
-                    child: Text(
-                      _error ?? _message!,
-                      style: text.bodyMedium?.copyWith(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
                         color: _error != null
-                            ? colors.error
-                            : colors.textPrimary,
+                            ? colors.errorSoft
+                            : colors.primarySoft,
+                        borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppMetrics.spaceMd,
+                          vertical: AppMetrics.spaceSm,
+                        ),
+                        child: Text(
+                          _error ?? _message!,
+                          style: text.bodyMedium?.copyWith(
+                            color: _error != null
+                                ? colors.error
+                                : colors.primary,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -370,13 +522,15 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                   children: [
                     FilledButton.icon(
                       key: const Key('sync-center-now'),
-                      onPressed: busy || preferences.scope.isEmpty
-                          ? null
-                          : _syncNow,
+                      onPressed: busy || !canSync ? null : _syncNow,
                       icon: const Icon(Icons.sync_rounded),
                       label: Text(
-                        busy
+                        _working || widget.service.busy
                             ? '正在同步…'
+                            : !signedIn
+                            ? '请先登录账号'
+                            : !deviceAuthorized
+                            ? '请先开启本机同步授权'
                             : preferences.scope.isEmpty
                             ? '已暂停业务同步'
                             : '立即同步',
@@ -465,6 +619,179 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildHeroCard(
+    BuildContext context, {
+    required CloudAccountController? account,
+    required bool signedIn,
+    required bool deviceAuthorized,
+    required SyncPreferences preferences,
+    required DateTime? lastSuccess,
+    required bool busy,
+  }) {
+    final colors = context.appColors;
+    final text = Theme.of(context).textTheme;
+    final email = account?.currentUser?.email;
+    final deviceName = account?.currentDevice?.deviceName ?? '当前设备';
+    final head = widget.service.lastRemoteHead;
+
+    return AppSectionCard(
+      paperBackground: true,
+      padding: const EdgeInsets.all(AppMetrics.spaceXl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: AppMetrics.touchTargetMin,
+                height: AppMetrics.touchTargetMin,
+                decoration: BoxDecoration(
+                  color: signedIn && deviceAuthorized
+                      ? colors.primarySoft
+                      : colors.surfaceMuted,
+                  borderRadius: BorderRadius.circular(AppMetrics.radiusMd),
+                ),
+                child: Icon(
+                  !signedIn
+                      ? Icons.account_circle_outlined
+                      : deviceAuthorized
+                      ? Icons.cloud_sync_outlined
+                      : Icons.cloud_off_outlined,
+                  size: AppMetrics.iconLg,
+                  color: signedIn && deviceAuthorized
+                      ? colors.primary
+                      : colors.textSecondary,
+                ),
+              ),
+              const SizedBox(width: AppMetrics.spaceMd),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      !signedIn
+                          ? '尚未登录云端账号'
+                          : deviceAuthorized
+                          ? '本机云端同步已就绪'
+                          : '本机尚未开启同步授权',
+                      style: text.titleLarge,
+                    ),
+                    const SizedBox(height: AppMetrics.spaceXs),
+                    Text(
+                      !signedIn
+                          ? '登录不会自动上传本机数据，由你自主开启同步并选择同步范围。'
+                          : email != null
+                          ? '$email · $deviceName'
+                          : '当前范围：${preferences.scope.summaryLabel}',
+                      style: text.bodySmall?.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppMetrics.spaceMd),
+          Text(
+            '同步范围：${preferences.scope.summaryLabel}'
+            '${head != null ? ' · 云端总占用 ${formatPlanningBytes(head.totalDiskBytes)}' : ''}',
+            style: text.bodySmall?.copyWith(color: colors.textSecondary),
+          ),
+          if (account != null) ...[
+            const SizedBox(height: AppMetrics.spaceMd),
+            Wrap(
+              spacing: AppMetrics.spaceSm,
+              runSpacing: AppMetrics.spaceSm,
+              children: [
+                if (!signedIn)
+                  FilledButton.icon(
+                    key: const Key('sync-center-go-login'),
+                    onPressed: busy ? null : _openCloudAccount,
+                    icon: const Icon(Icons.login_rounded),
+                    label: const Text('登录 / 注册账号'),
+                  )
+                else if (!deviceAuthorized) ...[
+                  FilledButton.icon(
+                    key: const Key('sync-center-enable-device-sync'),
+                    onPressed: busy ? null : _enableCurrentDeviceSync,
+                    icon: const Icon(Icons.cloud_done_outlined),
+                    label: Text(_authorizing ? '正在开启…' : '开启本机同步授权'),
+                  ),
+                  OutlinedButton(
+                    onPressed: busy ? null : _openCloudAccount,
+                    child: const Text('账号与设备'),
+                  ),
+                ] else ...[
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : _openCloudAccount,
+                    icon: const Icon(
+                      Icons.devices_rounded,
+                      size: AppMetrics.iconSm,
+                    ),
+                    label: const Text('账号与设备'),
+                  ),
+                  if (widget.dataManagement != null)
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : _openDataManagement,
+                      icon: const Icon(
+                        Icons.storage_rounded,
+                        size: AppMetrics.iconSm,
+                      ),
+                      label: const Text('清理数据'),
+                    ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBindingWarning(BuildContext context, bool busy) {
+    final colors = context.appColors;
+    final text = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.warningSoft,
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(AppMetrics.spaceLg),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.warning_amber_rounded,
+              size: AppMetrics.iconMd,
+              color: colors.warning,
+            ),
+            const SizedBox(width: AppMetrics.spaceMd),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('本机仍绑定在旧同步账号', style: text.titleSmall),
+                  const SizedBox(height: AppMetrics.spaceXs),
+                  Text(
+                    '继续同步前请先解除旧绑定（仅清理同步基线，不会删除本机任何任务或记录）。',
+                    style: text.bodySmall?.copyWith(color: colors.textSecondary),
+                  ),
+                  const SizedBox(height: AppMetrics.spaceSm),
+                  FilledButton.tonal(
+                    onPressed: busy ? null : _unbind,
+                    child: const Text('解除旧绑定'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

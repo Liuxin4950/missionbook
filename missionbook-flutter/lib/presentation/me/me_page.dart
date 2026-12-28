@@ -32,6 +32,7 @@ import '../widgets/detail_pane.dart';
 import 'app_usage_page.dart';
 import 'cloud_account_page.dart';
 import 'settings_page.dart';
+import 'sync_center_page.dart';
 
 extension MissionActivityDayLabels on MissionActivityDay {
   String get weekdayLabel => switch (date.weekday) {
@@ -280,6 +281,25 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       builder: (_) => CloudAccountPage(
         account: account,
         snapshotSync: widget.snapshotSync,
+        dataManagement: widget.dataManagement,
+        backup: widget.backup,
+        device: widget.device,
+      ),
+    );
+  }
+
+  Future<void> _openSyncCenter() async {
+    final sync = widget.snapshotSync;
+    if (sync == null) return;
+    await _openPage(
+      label: '云端同步',
+      maxWidth: AppLayout.settingsFormMaxWidth,
+      builder: (_) => SyncCenterPage(
+        service: sync,
+        account: widget.cloudAccount,
+        dataManagement: widget.dataManagement,
+        backup: widget.backup,
+        device: widget.device,
       ),
     );
   }
@@ -300,6 +320,9 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
     if (device.syncEnabled == enabled) return;
     try {
       await account.setDeviceSyncEnabled(device.deviceId, enabled);
+      if (enabled && widget.snapshotSync != null) {
+        unawaited(widget.snapshotSync!.refreshHead());
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -308,6 +331,12 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
                 ? '已开启云端同步，可在同步中心选择同步设置'
                 : '已切换为仅本机使用，云端同步已关闭',
           ),
+          action: enabled && widget.snapshotSync != null
+              ? SnackBarAction(
+                  label: '同步中心',
+                  onPressed: () => unawaited(_openSyncCenter()),
+                )
+              : null,
         ),
       );
     } on CloudApiException catch (error) {

@@ -100,7 +100,7 @@ void main() {
         'kind': 'UPDATE',
         'missionId': original.mission.id,
         'scheduledDate': '2026-10-30',
-        if (description != null) 'description': description,
+        'description': ?description,
       },
     ], id: id);
     final changed = await update('description-set', description: '  到场前签到  ');
@@ -149,7 +149,7 @@ void main() {
     ], id: 'batch-issues');
     final result =
         jsonDecode((await missions.applyPlan(plan)).resultJson) as Map;
-    final issues = (result['issues'] as List).cast<Map>();
+    final issues = (result['issues'] as List).cast<Map<dynamic, dynamic>>();
     expect(
       issues.singleWhere((item) => item['itemId'] == 'conflict')['code'],
       'existing_overlap',
