@@ -74,14 +74,34 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
               Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           titleTextStyle: theme.textTheme.titleMedium,
           actions: [
-            if (restorePane)
-              IconButton(
-                key: const Key('pane-restore-split'),
-                tooltip: '还原并排分页',
-                onPressed: pane!.restorePaneSplit,
-                icon: const Icon(Icons.splitscreen_rounded),
+            // M3 AppBar 会用 IconButton.styleFrom 给操作按钮补 48dp 悬停圆，
+            // 与全局 32dp 反馈叠成双环；这里只撤掉该叠加层，保留顶栏前景色。
+            Builder(
+              builder: (context) => IconButtonTheme(
+                data: IconButtonThemeData(
+                  style:
+                      (IconButtonTheme.of(context).style ?? const ButtonStyle())
+                          .copyWith(
+                            overlayColor: const WidgetStatePropertyAll(
+                              Colors.transparent,
+                            ),
+                          ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (restorePane)
+                      IconButton(
+                        key: const Key('pane-restore-split'),
+                        tooltip: '还原并排分页',
+                        onPressed: pane!.restorePaneSplit,
+                        icon: const Icon(Icons.splitscreen_rounded),
+                      ),
+                    ...?actions,
+                  ],
+                ),
               ),
-            ...?actions,
+            ),
           ],
           actionsPadding: EdgeInsets.only(right: inset),
           // 返回按钮与正文共用左右边距；标准24、窄屏16，加上最小触控宽度。

@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
+import 'package:mission_book/presentation/widgets/app_top_bar.dart';
 
 void main() {
   testWidgets('有底色容器内的普通图标按钮悬停时只显示 32dp 圆形反馈', (tester) async {
@@ -9,7 +10,8 @@ void main() {
       MaterialApp(
         theme: AppTheme.light,
         home: Scaffold(
-          appBar: AppBar(
+          appBar: AppTopBar(
+            title: 't',
             actions: [
               IconButton(
                 key: const Key('bar'),
@@ -54,6 +56,12 @@ void main() {
       final decoration = feedback.decoration! as ShapeDecoration;
       expect(decoration.color!.a, greaterThan(0));
       expect(decoration.shape, isA<StadiumBorder>());
+
+      // 不允许再叠加一层 48dp 悬停圆（双环）。
+      final ink = tester.widget<InkWell>(
+        find.descendant(of: find.byKey(key), matching: find.byType(InkWell)),
+      );
+      expect(ink.overlayColor?.resolve({WidgetState.hovered})?.a ?? 0, 0);
     }
   });
 }

@@ -545,7 +545,16 @@ class _AssistantPageState extends State<AssistantPage> {
           : Row(
               children: [
                 _buildSidebarDrawerButton(),
-                Expanded(child: _buildCompactModeMenu(title: title)),
+                // 标题区只是模式菜单的文字入口，不铺整块悬停/按压底色。
+                Expanded(
+                  child: Theme(
+                    data: Theme.of(context).copyWith(
+                      hoverColor: Colors.transparent,
+                      highlightColor: Colors.transparent,
+                    ),
+                    child: _buildCompactModeMenu(title: title),
+                  ),
+                ),
               ],
             ),
       showBackButton: widget.showBack && !wide,
