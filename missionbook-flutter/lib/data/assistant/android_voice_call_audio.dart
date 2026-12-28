@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-import '../../application/assistant/assistant_voice_call.dart';
+import '../../application/assistant/assistant_tts_engine.dart';
+import 'tts_temp_audio_stub.dart'
+    if (dart.library.io) 'tts_temp_audio_io.dart';
 
-/// Android microphone and system speech output for the shared call coordinator.
-class AndroidVoiceCallAudio implements AssistantCallAudio {
+/// 跨平台原生语音通道适配器（Android 通话录音/TTS/MediaPlayer 与 Windows SAPI/MCI 共用）。
+class AndroidVoiceCallAudio implements AssistantExtendedCallAudio {
   AndroidVoiceCallAudio({MethodChannel? channel, Stream<dynamic>? events})
     : _channel =
           channel ?? const MethodChannel('mission_book/voice_call_audio'),
@@ -151,9 +153,84 @@ class AndroidVoiceCallAudio implements AssistantCallAudio {
   }
 
   @override
+  Future<void> playAudioBytes(
+    Uint8List bytes, {
+    required String extension,
+    bool forCall = false,
+  }) async {
+    _ensureListening();
+    final id = '${++_nextUtterance}';
+    final path = await writeTempTtsAudioFile(
+      bytes,
+      id: id,
+      extension: extension,
+    );
+    final completion = Completer<void>();
+    _speaking[id] = completion;
+    try {
+      await Future.wait<void>([
+        _channel.invokeMethod<void>('playAudioFile', {
+          'path': path,
+          'utteranceId': id,
+          'forCall': forCall,
+        }),
+        completion.future,
+      ], eagerError: true);
+    } finally {
+      _speaking.remove(id);
+      if (!completion.isCompleted) completion.complete();
+      await deleteTempTtsAudioFile(path);
+    }
+  }
+
+  @override
+  Future<List<AssistantSystemVoiceInfo>> listSystemVoices() async {
+    if (_disposed) return const [];
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>('listVoices');
+      if (raw == null) return const [];
+      final voices = <AssistantSystemVoiceInfo>[];
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final name = item['name']?.toString().trim() ?? '';
+        if (name.isEmpty) continue;
+        voices.add(
+          AssistantSystemVoiceInfo(
+            name: name,
+            locale: item['locale']?.toString().trim() ?? '',
+            networkRequired: item['networkRequired'] == true,
+          ),
+        );
+      }
+      return voices;
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  @override
+  Future<void> setSystemVoice(String? name) async {
+    if (_disposed) return;
+    try {
+      await _channel.invokeMethod<void>('setVoice', {
+        'name': name?.trim() ?? '',
+      });
+    } on MissingPluginException {
+      // 忽略未实现音色切换的平台。
+    }
+  }
+
+  @override
   Future<void> stopSpeaking() async {
     _completeSpeaking();
-    if (!_disposed) await _channel.invokeMethod<void>('stopSpeaking');
+    if (_disposed) return;
+    try {
+      await _channel.invokeMethod<void>('stopSpeaking');
+    } on MissingPluginException {
+      // 未注册原生语音通道的环境（如纯 Dart 单元测试）直接忽略。
+    }
   }
 
   /// Releases the channel and resolves pending playback before dropping events.
@@ -163,6 +240,8 @@ class AndroidVoiceCallAudio implements AssistantCallAudio {
     _completeSpeaking();
     try {
       await _channel.invokeMethod<void>('dispose');
+    } on MissingPluginException {
+      // 未注册原生语音通道的环境直接释放流资源。
     } finally {
       await _subscription?.cancel();
       await _frames.close();

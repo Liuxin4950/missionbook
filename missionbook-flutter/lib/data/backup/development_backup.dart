@@ -7,6 +7,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../application/backup/backup_models.dart';
+import '../../core/config/app_config.dart';
+import '../../core/config/app_secure_storage.dart';
 
 /// 开发会话归档与清单的固定入口名；读取方按前缀识别，不接受任意路径。
 const developmentManifestEntry = 'development/manifest.json';
@@ -16,11 +18,7 @@ const developmentSessionsPrefix = 'development/sessions/';
 const maxDevelopmentSessionBytes = 64 * 1024 * 1024;
 
 /// 开发偏好白名单：设备相关的上次会话与凭据永不导出。
-const developmentSettingsKeys = {
-  'assistant_development_permission_preset',
-  'assistant_development_backend',
-  'assistant_development_model_selection',
-};
+const developmentSettingsKeys = AppStorageKeys.backupableDevelopmentSettingKeys;
 
 final class DevelopmentExportException implements Exception {
   const DevelopmentExportException(this.message);
@@ -118,11 +116,7 @@ final class DevelopmentBackupExporter {
     FlutterSecureStorage? storage,
     String Function()? newBackupId,
     this.maxSessionBytes = maxDevelopmentSessionBytes,
-  }) : _storage =
-           storage ??
-           const FlutterSecureStorage(
-             aOptions: AndroidOptions(encryptedSharedPreferences: true),
-           ),
+  }) : _storage = storage ?? defaultAppSecureStorage,
        _newBackupId = newBackupId ?? (() => const Uuid().v4());
 
   final FlutterSecureStorage _storage;

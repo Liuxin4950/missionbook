@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:pub_semver/pub_semver.dart';
+
+import '../../core/config/app_config.dart';
+import '../../core/config/app_secure_storage.dart';
 
 enum DevelopmentBackend {
   proot(
@@ -128,19 +132,15 @@ class DevelopmentModeSettings {
 
 class DevelopmentModeSettingsStore {
   DevelopmentModeSettingsStore({FlutterSecureStorage? storage})
-    : _storage =
-          storage ??
-          const FlutterSecureStorage(
-            aOptions: AndroidOptions(encryptedSharedPreferences: true),
-          );
-  static const _permissionPresetKey = 'assistant_development_permission_preset';
-  static const _lastSessionKey = 'assistant_development_last_session';
-  static const _backendKey = 'assistant_development_backend';
-  static const _modelProfileKey = 'assistant_development_model_profile';
-  static const _reasoningEffortKey = 'assistant_development_reasoning_effort';
-  static const _syncModelsKey = 'assistant_development_sync_models';
-  static const _viewModeKey = 'assistant_development_view_mode';
-  static const _modelSelectionKey = 'assistant_development_model_selection';
+    : _storage = storage ?? defaultAppSecureStorage;
+  static const _permissionPresetKey = AppStorageKeys.devPermissionPreset;
+  static const _lastSessionKey = AppStorageKeys.devLastSession;
+  static const _backendKey = AppStorageKeys.devBackend;
+  static const _modelProfileKey = AppStorageKeys.devModelProfile;
+  static const _reasoningEffortKey = AppStorageKeys.devReasoningEffort;
+  static const _syncModelsKey = AppStorageKeys.devSyncModels;
+  static const _viewModeKey = AppStorageKeys.devViewMode;
+  static const _modelSelectionKey = AppStorageKeys.devModelSelection;
   final FlutterSecureStorage _storage;
   Future<DevelopmentModeSettings> load() async {
     final raw = await _storage.read(key: _modelSelectionKey);
@@ -223,12 +223,7 @@ class LocalDevelopmentRuntime {
   static const _eventChannel = EventChannel(
     'mission_book/development_runtime/events',
   );
-  static const _defaultRemoteBaseUrl =
-      'https://github.com/Liuxin4950/MissionBook/releases/download/development-runtime';
-  static const downloadBaseUrl = String.fromEnvironment(
-    'MISSIONBOOK_DEVELOPMENT_RUNTIME_BASE_URL',
-    defaultValue: _defaultRemoteBaseUrl,
-  );
+  static const downloadBaseUrl = AppRuntimeConfig.developmentRuntimeBaseUrl;
   final String _baseUrl;
   bool? _bundledAvailable;
   String _abi = '';
@@ -278,6 +273,10 @@ class LocalDevelopmentRuntime {
     _remember(result);
     return result;
   }
+
+  /// 只替换应用管理的 Node.js 和配套 npm，不更新 DSH 或操作系统。
+  Future<DevelopmentRuntimeStatus> repairNode() =>
+      throw UnsupportedError('此平台通过系统或 Linux 环境包管理 Node.js。');
 
   Future<void> cancelInstall() =>
       _methodChannel.invokeMethod<void>('cancelInstall');
@@ -350,23 +349,86 @@ class DevelopmentRuntimeStatus {
     this.ubuntuVersion,
     this.bridgeVersion,
     this.toolchain = const {},
-    this.runtimeWarning,
+    this.nodeEngines,
+    this.isolatedNode = false,
+    String? runtimeWarning,
     this.running = false,
     this.launchUrl,
     this.bundledAvailable = false,
     this.signature = 'unverified',
     this.signatureWarning,
-  });
+  }) : _runtimeWarning = runtimeWarning;
   final String abi;
   final DevelopmentBackend backend;
   final bool installed, corrupt, running, bundledAvailable;
   final String? runtimeVersion, dshVersion, nodeVersion;
-  final String? ubuntuVersion, bridgeVersion, runtimeWarning, launchUrl;
+  final String? ubuntuVersion, bridgeVersion, _runtimeWarning, launchUrl;
+  final String? nodeEngines;
+  final bool isolatedNode;
+
+  /// 安装包声明优先。旧清单只对已知 DSH 系列有兼容范围。
+  String? get requiredNodeRange {
+    final declared = nodeEngines?.trim();
+    if (declared != null && declared.isNotEmpty) return declared;
+    return RegExp(r'^0\.[34]\.').hasMatch(dshVersion ?? '')
+        ? '^24.22.3 || >=26.13.1'
+        : null;
+  }
+
+  VersionConstraint? get nodeConstraint {
+    final range = requiredNodeRange;
+    if (range == null) return null;
+    try {
+      final clauses = range.split('||').map((part) => part.trim()).toList();
+      if (clauses.contains('')) return null;
+      return VersionConstraint.unionOf(clauses.map(VersionConstraint.parse));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  bool? get nodeCompatible {
+    final node = nodeVersion;
+    if (node == null || node.isEmpty) return null;
+    try {
+      return nodeConstraint?.allows(Version.parse(node));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  String? get runtimeWarning {
+    if (_runtimeWarning != null) return _runtimeWarning;
+    final range = requiredNodeRange;
+    if (range == null || nodeVersion == null || dshVersion == null) return null;
+    return switch (nodeCompatible) {
+      true => null,
+      false => '当前 Node.js $nodeVersion 不符合 DSH $dshVersion 的要求（$range）。',
+      null => '无法自动比对 Node.js $nodeVersion，请核对 DSH $dshVersion 的要求（$range）。',
+    };
+  }
+
+  /// 保留运行时上报的扩展工具。只有核心工具缺失时显示占位，不捏造版本。
+  Map<String, String> get toolVersions {
+    final values = <String, String>{
+      for (final entry in toolchain.entries)
+        if (entry.value.trim().isNotEmpty) entry.key: entry.value.trim(),
+      if (nodeVersion?.trim().isNotEmpty == true) 'node': nodeVersion!.trim(),
+      if (dshVersion?.trim().isNotEmpty == true) 'dsh': dshVersion!.trim(),
+    };
+    return {
+      for (final key in ['dsh', ..._coreTools, 'npm'])
+        key: values.remove(key) ?? '未检测到',
+      for (final key in values.keys.toList()..sort()) key: values[key]!,
+    };
+  }
+
+  static const _coreTools = ['node', 'git', 'python'];
   final Map<String, String> toolchain;
   final String signature;
   final String? signatureWarning;
   List<String> get missingCoreTools => [
-    for (final tool in const ['node', 'git', 'python'])
+    for (final tool in _coreTools)
       if ((toolchain[tool] ?? '').trim().isEmpty &&
           !(tool == 'node' && (nodeVersion?.trim().isNotEmpty ?? false)))
         tool,
@@ -383,6 +445,8 @@ class DevelopmentRuntimeStatus {
     String? bridgeVersion,
     Map<String, String>? toolchain,
     String? runtimeWarning,
+    String? nodeEngines,
+    bool? isolatedNode,
     bool? running,
     String? launchUrl,
     bool? bundledAvailable,
@@ -399,7 +463,9 @@ class DevelopmentRuntimeStatus {
     ubuntuVersion: ubuntuVersion ?? this.ubuntuVersion,
     bridgeVersion: bridgeVersion ?? this.bridgeVersion,
     toolchain: toolchain ?? this.toolchain,
-    runtimeWarning: runtimeWarning ?? this.runtimeWarning,
+    runtimeWarning: runtimeWarning ?? _runtimeWarning,
+    nodeEngines: nodeEngines ?? this.nodeEngines,
+    isolatedNode: isolatedNode ?? this.isolatedNode,
     running: running ?? this.running,
     launchUrl: launchUrl ?? this.launchUrl,
     bundledAvailable: bundledAvailable ?? this.bundledAvailable,
@@ -429,6 +495,7 @@ class DevelopmentRuntimeStatus {
       bridgeVersion: value['bridgeVersion'] as String?,
       toolchain: Map.unmodifiable(parsedToolchain),
       runtimeWarning: warning?.trim().isEmpty == true ? null : warning,
+      nodeEngines: value['nodeEngines'] as String?,
       running: value['running'] as bool? ?? false,
       launchUrl: value['launchUrl'] as String?,
       bundledAvailable: value['bundledAvailable'] as bool? ?? false,
@@ -465,7 +532,9 @@ class DevelopmentRuntimeProgress {
     required this.phase,
     required this.received,
     required this.total,
+    this.npmRequests = 0,
   });
+  final int npmRequests;
   final String phase;
   final int received;
   final int total;

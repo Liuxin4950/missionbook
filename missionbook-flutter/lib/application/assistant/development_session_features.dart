@@ -2,6 +2,27 @@ import 'dart:typed_data';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/widgets.dart';
 
+/// 主机拒绝会话操作时，区分写入权、正在执行的任务和不存在的会话。
+enum DevelopmentSessionIssue {
+  writerHeld('此会话正被占用。可继续查看记录，等占用释放后再发送，或新建会话。'),
+  busy('此会话正在执行任务，请等任务结束后再试。'),
+  missing('此会话已不存在，请切换到其他会话或新建会话。');
+
+  const DevelopmentSessionIssue(this.message);
+  final String message;
+
+  static DevelopmentSessionIssue? fromError(Object error) {
+    if (error is! DshRemoteException) return null;
+    return switch (error.code) {
+      'session/writer-held' => writerHeld,
+      'session/agent-busy' => busy,
+      'session/not-found' => missing,
+      _ when error.message.contains('already owned by an active write handle') => writerHeld,
+      _ => null,
+    };
+  }
+}
+
 enum DevelopmentSlashCommandKind { host, app, skill }
 
 class DevelopmentSlashCommand {

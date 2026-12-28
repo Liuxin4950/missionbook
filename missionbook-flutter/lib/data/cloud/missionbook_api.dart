@@ -8,21 +8,23 @@ import 'package:http/http.dart' as http;
 
 import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/cloud_account_ports.dart';
+import '../../application/cloud/data_management.dart';
 import '../../application/cloud/model_config_sync_ports.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/sync_snapshot.dart';
 import '../../application/settings/device_settings_ports.dart';
+import '../../core/config/app_config.dart';
 
 /// MissionBook 远端服务统一 HTTP 客户端：同时实现更新检查、账号认证/设备管理与整库快照同步。
 class MissionBookApi
     implements
         ReleaseSource,
         CloudAuthRemote,
-        SnapshotSyncRemote,
+        StorageRemote,
         ModelConfigRemote {
   static final _validChannel = RegExp(r'^[a-z0-9][a-z0-9_-]{0,31}$');
-  static const _timeout = Duration(seconds: 18);
+  static const _timeout = AppRuntimeConfig.apiTimeout;
   static const _errorMaxBytes = 64 * 1024;
 
   MissionBookApi(
@@ -38,11 +40,8 @@ class MissionBookApi
   }
 
   static MissionBookApi? configured() {
-    const address = String.fromEnvironment('MISSIONBOOK_API_BASE_URL');
-    const channel = String.fromEnvironment(
-      'MISSIONBOOK_RELEASE_CHANNEL',
-      defaultValue: 'stable',
-    );
+    const address = AppRuntimeConfig.apiBaseUrl;
+    const channel = AppRuntimeConfig.releaseChannel;
     final uri = Uri.tryParse(address);
     if (uri == null || !_validBase(uri) || !_validChannel.hasMatch(channel)) {
       return null;
@@ -50,16 +49,10 @@ class MissionBookApi
     return MissionBookApi(uri, channel: channel);
   }
 
-  static bool _validBase(Uri uri) =>
-      uri.hasAuthority &&
-      uri.host.isNotEmpty &&
-      uri.userInfo.isEmpty &&
-      !uri.hasQuery &&
-      !uri.hasFragment &&
-      (uri.scheme == 'https' ||
-          (!kReleaseMode &&
-              uri.scheme == 'http' &&
-              const {'localhost', '127.0.0.1', '::1'}.contains(uri.host)));
+  static bool _validBase(Uri uri) => AppRuntimeConfig.isSecureEndpointUri(
+    uri,
+    allowLoopbackHttp: !kReleaseMode,
+  );
 
   final Uri baseUrl;
   final String channel;
@@ -337,7 +330,7 @@ class MissionBookApi
   // 3. 整库快照与内容寻址附件（SnapshotSyncRemote）
   // ---------------------------------------------------------------------------
 
-  static const _binaryTimeout = Duration(seconds: 120);
+  static const _binaryTimeout = AppRuntimeConfig.binaryTransferTimeout;
   static const _maxSnapshotBytes = 64 * 1024 * 1024;
   static const _maxFileBytes = 20 * 1024 * 1024;
 
@@ -372,6 +365,29 @@ class MissionBookApi
   }
 
   @override
+  Future<CloudDiskUsage> storageUsage(String token) async {
+    final bytes = await _binaryRequest('GET', _uri(['sync','storage']),
+        token: token, maxBytes: 256 * 1024);
+    if (bytes == null) throw const FormatException('云端用量信息为空');
+    if (jsonDecode(utf8.decode(bytes)) case {
+      'version':final int version,'snapshots':final int count,
+      'snapshotBytes':final int snapshots,'fileBytes': final int files,
+    }) {
+      if (version >= 0 && count >= 0 && snapshots >= 0 && files >= 0) {
+        return (version: version, snapshots: count, snapshotBytes:snapshots,fileBytes:files);
+      }
+    }
+    throw const FormatException('云端用量信息格式无效');
+  }
+
+  @override
+  Future<RemoteSnapshotHead?> replaceAndPrune(
+    String token, {required int baseVersion, required String uploadId,
+      required Uint8List bytes, required SyncSnapshot snapshot}) =>
+    _saveSnapshot(token, baseVersion: baseVersion, uploadId: uploadId,
+        deviceId: snapshot.deviceId, bytes: bytes, snapshot: snapshot, cleanup: true);
+
+  @override
   Future<RemoteSnapshotHead?> uploadSnapshot(
     String accessToken, {
     required int baseVersion,
@@ -379,11 +395,17 @@ class MissionBookApi
     required String deviceId,
     required Uint8List bytes,
     required SyncSnapshot snapshot,
+  }) => _saveSnapshot(accessToken, baseVersion: baseVersion, uploadId: uploadId,
+        deviceId: deviceId, bytes: bytes, snapshot: snapshot, cleanup: false);
+
+  Future<RemoteSnapshotHead?> _saveSnapshot(String accessToken, {
+    required int baseVersion, required String uploadId, required String deviceId,
+    required Uint8List bytes, required SyncSnapshot snapshot, required bool cleanup,
   }) async {
     final digest = sha256.convert(bytes).toString();
     final response = await _binaryRequest(
       'PUT',
-      _uri(['sync', 'snapshots']),
+      _uri(['sync', 'snapshots', if (cleanup) 'cleanup']),
       token: accessToken,
       headers: {
         'Content-Type': 'application/octet-stream',

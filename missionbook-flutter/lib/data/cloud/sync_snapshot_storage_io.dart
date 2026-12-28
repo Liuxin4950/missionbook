@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../application/cloud/snapshot_sync_ports.dart';
+import '../../application/cloud/data_management.dart';
 import '../../application/cloud/sync_snapshot.dart';
 import 'sync_snapshot_storage_base.dart';
 
@@ -148,6 +150,32 @@ class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
   }
 
   @override
+  Future<LocalDiskUsage> diskUsage() async {
+    final dir = await _preSyncDirectoryPath();
+    final baseline = await _baselineFile();
+    final files = [
+      if (await baseline.exists()) baseline,
+      for (final item in await listPreSyncSnapshots()) File.fromUri(dir.uri.resolve(item.name)),
+    ];
+    var bytes = 0;
+    for (final file in files) {
+      bytes += await file.length();
+    }
+    final support = await _directory();
+    final total = await _measureDirectory(support.path);
+    return (total: total, historyBytes: bytes, historyCount: files.length);
+  }
+
+  @override
+  Future<void> clearHistory() async {
+    final dir = await _preSyncDirectoryPath();
+    for (final item in await listPreSyncSnapshots()) {
+      await File.fromUri(dir.uri.resolve(item.name)).delete();
+    }
+    await clearBaseline();
+  }
+
+  @override
   Future<Set<String>> preSyncAttachmentKeys() async {
     final dir = await _preSyncDirectoryPath();
     if (!await dir.exists()) return const {};
@@ -185,3 +213,16 @@ class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
     }
   }
 }
+
+/// 独立线程统计应用支持目录下的普通文件。绝不跟随指向用户项目的链接。
+Future<int?> _measureDirectory(String path) => Isolate.run(() {
+  var bytes = 0;
+  try {
+    for (final entity in Directory(path).listSync(recursive: true, followLinks: false)) {
+      if (entity is File) bytes += entity.lengthSync();
+    }
+    return bytes;
+  } on FileSystemException {
+    return null;
+  }
+});

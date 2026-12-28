@@ -10,6 +10,7 @@ class MemoryAssistantSettingsStore
   AssistantPermissionMode permissionMode = AssistantPermissionMode.relaxed;
   AssistantSpeechSettings speech = const AssistantSpeechSettings();
   AssistantCallSettings callSettings = const AssistantCallSettings();
+  AssistantTtsSettings ttsSettings = const AssistantTtsSettings();
   String? transcriptionCredential;
   AssistantPersona persona = const AssistantPersona();
   final List<AssistantPersonaRevision> personaHistory = [];
@@ -73,6 +74,13 @@ class MemoryAssistantSettingsStore
       permissionMode: permissionMode,
       speech: speech,
       callSettings: callSettings,
+      ttsSettings: ttsSettings,
+      configuredTtsCredentials: {
+        for (final entry in credentials.entries)
+          if (entry.key.startsWith('MISSIONBOOK_TTS_') &&
+              entry.value.trim().isNotEmpty)
+            entry.key,
+      },
       hasTranscriptionCredential: transcriptionCredential != null,
       persona: persona,
       reasoningEfforts: Map.unmodifiable(reasoningEfforts),
@@ -106,6 +114,12 @@ class MemoryAssistantSettingsStore
   @override
   Future<void> saveCallSettings(AssistantCallSettings settings) async =>
       callSettings = settings;
+
+  @override
+  Future<void> saveTtsSettings(AssistantTtsSettings settings) async {
+    settings.validate();
+    ttsSettings = settings;
+  }
 
   @override
   Future<List<AssistantPersonaRevision>> readPersonaHistory() async =>

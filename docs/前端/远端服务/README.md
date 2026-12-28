@@ -16,7 +16,11 @@
 
 ## 整库快照同步
 
-- **范围**：传输整库快照（gzip JSON 行快照 + 附件清单），附件按 sha256 单独上传/下载；以「上次同步基线 / 本机 / 云端」做逐行逐字段三方合并，校验以聚合为单位（任务、目标、记录、会话、记忆条目、记忆主题；分析结果取较新、回执取并集、业务设置逐键、会话文件夹随会话）。不同步设备本机状态：`proactive_inbox`、`analysis_jobs`、`memory_usage`、`search_usage`、同步元数据、凭据、偏好与权限设置。
+- **范围与细分选择**：底层仍传输完整账号快照（gzip JSON 行快照 + 附件清单，附件按 sha256 内容寻址），但每台设备可通过 `SyncScope`（`SyncScopeCategory`）细分勾选 **目标与大纲 / 任务与执行 / 独立记录 / AI 会话 / AI 记忆 / 分析与总结**（提供「全部同步 / 仅任务与目标 / 仅 AI 会话 / 暂不同步业务」快捷预设；勾选任务/记录/记忆时因 SQLite 外键自动包含目标与大纲，AI 会话与分析总结完全独立）。
+  - 合并时以「上次同步基线 / 本机 / 云端」做逐行逐字段三方合并；范围外类别**本机保原样、云端保原样、不产生冲突、不下载不上传对应附件、不触发静默变更检测**。
+  - `StoredBaseline` 记录 `syncedScopes`（兼容旧版无该字段基线）；取消勾选某类别后立刻缩减跟踪范围，再次勾选走无基线安全并集合并，杜绝离线删除误同步。
+  - 隔离校验在细分模式下同时校验本机合并视图（`M_en ∪ L_dis`）与云端目标视图（`M_en ∪ R_dis`），防止破坏云端其他设备的外键约束。
+  - 始终不同步设备本机状态：`proactive_inbox`、`analysis_jobs`、`memory_usage`、`search_usage`、同步元数据、凭据、偏好与权限设置。
 - **冲突**：字段冲突逐字段选择；删改冲突、合并后结构/隔离校验不成立的聚合整体选择；会话双端续聊自动另存“（另一设备）”会话。存在待处理冲突期间不自动应用远端也不自动上传，再次进入冲突页按最新本机状态重新合并。
 - **可靠性**：应用前先在隔离内存库执行备份恢复的全部校验（外键、JSON、会话序号、任务阶段推导、附件引用、记录/任务归属与节点环路/快照列集合）加“全局最多一个运行中任务”；不通过的聚合按跨聚合依赖无关的最小回退集合转为冲突。应用在单事务内只写变化行，写入期间暂停触发器后再恢复（不产生 `analysis_jobs`，并清理失去引用的本机 `memory_usage` 计数行）；应用前保存同步前快照（最近 5 份，可一键还原，还原清空基线并按最新状态重新合并）；本机指纹排除 `cloud.snapshotSync.*` 同步元数据键；服务端保留 20 个版本、409 重新合并、`uploadId` 幂等（客户端按内容摘要复用待确认上传编号）。同步附件写入与启动清理共用 `AttachmentCoordinator` 互斥队列，已下载待应用附件键纳入清理保护。
 - **触发**：本机自动同步默认开启，可在同步中心关闭；关闭后仅手动同步，设置不随快照或备份迁移。开启时启动/回前台/登录态恢复后拉取 head（版本未变跳过下载）；本地改动通过聚合摘要对比检测（订阅表更新并定期轮询本地摘要），静默 90 秒后同步；切后台尽力上传一次；网络异常按退避间隔重试。轮询不检查云端，当前不提供双向实时同步。
@@ -24,7 +28,7 @@
 
 ## 模型配置同步
 
-模型配置独立于业务快照，通过 `/api/v1/sync/model-config` 保存账号级单份当前配置，默认关闭；打开需要明确确认上传模型服务、模型目录、默认选择和相应 API Key。服务端可读取内容，并非端到端加密；语音转写和搜索的独立凭据不属于此范围。开启时尝试同步一次，随后须在同步中心手动同步模型配置。
+模型配置独立于业务快照，通过 `/api/v1/sync/model-config` 保存账号级单份当前配置，默认关闭；打开需要明确确认上传模型服务、模型目录、默认选择和相应 API Key。服务端可读取内容，并非端到端加密；语音转写、搜索与扩展 TTS 音色的独立凭据均不属于此范围。开启时尝试同步一次，随后须在同步中心手动同步模型配置。
 
 每次先读取云端和版本，再按安全存储中的账号绑定摘要比较双方；新设备未修改过默认配置时可拉取云端，双方均有修改或首次都有不同配置时要求用户整体选择，不显示密钥。上传采用版本比较避免覆盖其他设备的新版本；本机应用前校验账号、等待工作区停止并再次核对本地摘要，完成后重建工作区。模型配置写入与快照应用共用串行队列，账号会话在模型写入期间保持稳定。本机仅在安全存储中保存目录、密钥和同步摘要，不将密钥写入 SQLite、普通快照或日志。
 
@@ -48,12 +52,12 @@
 | [cloud_account_ports.dart](../../../missionbook-flutter/lib/application/cloud/cloud_account_ports.dart) | `CloudAuthRemote`、`CloudSessionStore` 纯抽象端口 |
 | [cloud_account_controller.dart](../../../missionbook-flutter/lib/application/cloud/cloud_account_controller.dart) | `CloudAccountController`：双 Token 状态、单飞防重放自动刷新 `withValidAccessToken`（含会话变更竞态防护）、登录/注册/改密/设备授权/登出编排 |
 | [release_check.dart](../../../missionbook-flutter/lib/application/cloud/release_check.dart) | `ReleaseChecker` 契约、`ReleaseCheckResult`、`AvailableRelease` |
-| [sync_catalog.dart](../../../missionbook-flutter/lib/application/cloud/sync_catalog.dart) | 同步聚合类型 `SyncAggregateKind`、表元信息 `SyncTableSpec`、`SyncCatalog` 与设置键分类 |
+| [sync_catalog.dart](../../../missionbook-flutter/lib/application/cloud/sync_catalog.dart) | 同步聚合类型 `SyncAggregateKind`、聚合到 `SyncScopeCategory` 唯一映射、表元信息 `SyncTableSpec`、`SyncCatalog` 与设置键分类 |
 | [sync_snapshot.dart](../../../missionbook-flutter/lib/application/cloud/sync_snapshot.dart) | 快照模型/JSON/gzip 编解码、规范化 JSON 摘要、`SyncDataset`、附件引用闭包 |
-| [three_way_merge.dart](../../../missionbook-flutter/lib/application/cloud/three_way_merge.dart) | 纯 Dart 三方合并 `threeWayMerge`：行/字段合并、字段冲突、删改冲突、执行记录结构校验、会话前缀与自动另存、分析取较新、回执并集、聚合摘要 |
-| [snapshot_sync_ports.dart](../../../missionbook-flutter/lib/application/cloud/snapshot_sync_ports.dart) | 远端端口 `SnapshotSyncRemote`、本机存储端口 `SnapshotSyncStore` 与同步模型/异常（绑定冲突、本机变化、版本不一致、前台延迟） |
-| [snapshot_sync_service.dart](../../../missionbook-flutter/lib/application/cloud/snapshot_sync_service.dart) | `SnapshotSyncService` 编排：拉取/合并/校验/应用/上传、409 重试、uploadId 幂等、触发与静默上传、绑定与冲突会话、同步前快照还原 |
-| [sync_preferences.dart](../../../missionbook-flutter/lib/application/cloud/sync_preferences.dart) | 本机自动同步偏好及存储端口，不改变整库快照范围 |
+| [three_way_merge.dart](../../../missionbook-flutter/lib/application/cloud/three_way_merge.dart) | 纯 Dart 细分范围三方合并 `threeWayMerge`：范围内行/字段合并、范围外本机/云端双视图保留（`merged` / `remoteMerged` / `enabledMerged`）、字段与删改冲突、执行结构校验、会话分叉另存、分析取较新、回执并集与按范围聚合摘要 |
+| [snapshot_sync_ports.dart](../../../missionbook-flutter/lib/application/cloud/snapshot_sync_ports.dart) | 远端端口 `SnapshotSyncRemote`、本机存储端口 `SnapshotSyncStore`、`StoredBaseline`（含 `syncedScopes`）与同步模型/异常 |
+| [snapshot_sync_service.dart](../../../missionbook-flutter/lib/application/cloud/snapshot_sync_service.dart) | `SnapshotSyncService` 编排：细分范围拉取/合并/双侧校验/选择性附件传输/应用/上传、409 重试、uploadId 幂等、静默上传、绑定与冲突会话、同步前快照还原 |
+| [sync_preferences.dart](../../../missionbook-flutter/lib/application/cloud/sync_preferences.dart) | `SyncScopeCategory`、`SyncScope`（外键依赖闭合与快捷预设）与本机自动同步偏好及存储端口 |
 | [model_config_sync_service.dart](../../../missionbook-flutter/lib/application/cloud/model_config_sync_service.dart) / [model_config_sync_ports.dart](../../../missionbook-flutter/lib/application/cloud/model_config_sync_ports.dart) | 账号级模型配置开关、先拉后比、整体冲突选择、版本竞争与安全存储端口 |
 | [sync_conflict_view.dart](../../../missionbook-flutter/lib/application/cloud/sync_conflict_view.dart) | 冲突页展示模型与中文字段标签/值格式化、任务执行时间线摘要、会话最后消息摘要 |
 
@@ -78,7 +82,7 @@
 | --- | --- |
 | [me_page.dart](../../../missionbook-flutter/lib/presentation/me/me_page.dart) | 我的页：顶部单行身份卡（云端模式下以纯文本展示账号状态或昵称与邮箱，代替本机名称；胶囊「仅本机使用 / 云端同步」与助手侧栏切换同款样式，点击云端同步在未登录时进入登录页；未登录隐藏编辑，已登录点编辑修改账号昵称）；纯本机模式不显示编辑与胶囊 |
 | [cloud_account_page.dart](../../../missionbook-flutter/lib/presentation/me/cloud_account_page.dart) | 云端账号与设备页：登录/注册切换、改昵称/改密码、本机同步红线开关、打开同步中心、解除本机同步绑定、已登录设备列表与远程下线、单端/全端登出 |
-| [sync_center_page.dart](../../../missionbook-flutter/lib/presentation/me/sync_center_page.dart) | 同步中心：登录/授权引导、最近成功时间、待处理冲突数与入口、立即同步、同步前快照列表与还原、解除绑定 |
+| [sync_center_page.dart](../../../missionbook-flutter/lib/presentation/me/sync_center_page.dart) | 同步中心：登录/授权引导、自动同步开关、同步范围预设与 6 项业务类别联动开关、模型同步、最近成功时间、待处理冲突、立即同步、同步前快照还原与解除绑定 |
 | [sync_model_config_card.dart](../../../missionbook-flutter/lib/presentation/me/sync_model_config_card.dart) | 账号级模型同步启停、密钥上传确认、手动同步与整体冲突选择 |
 | [sync_conflict_page.dart](../../../missionbook-flutter/lib/presentation/me/sync_conflict_page.dart) | 冲突页：字段冲突逐字段选择、聚合冲突整体选择、全部保留本机/全部保留云端、全部选完才可应用，选择校验失败时刷新展示 |
 | [settings_page.dart](../../../missionbook-flutter/lib/presentation/me/settings_page.dart) | 设置页聚合「云端账号与设备」「云端同步」与「检查更新」入口 |

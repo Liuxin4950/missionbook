@@ -160,6 +160,8 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger());
   system_tray_ = std::make_unique<WindowsSystemTray>(
       GetHandle(), kMissionBookActivateMessage);
+  tts_audio_ = std::make_unique<WindowsTtsAudio>(
+      GetHandle(), flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -174,6 +176,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  tts_audio_.reset();
   assistant_overlay_.reset();
   usage_monitor_.reset();
   system_tray_.reset();
@@ -190,6 +193,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
   if (system_tray_ && system_tray_->HandleMessage(message, wparam, lparam)) {
+    return 0;
+  }
+  if (tts_audio_ && tts_audio_->HandleWindowMessage(message)) {
     return 0;
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.

@@ -2,31 +2,34 @@ import 'package:web/web.dart' as web;
 
 import '../../application/settings/appearance_settings.dart';
 import '../../application/settings/device_settings_ports.dart';
+import '../../core/config/app_config.dart';
 
 ThemeSettings createThemeSettings() => ThemeSettings(
-  read: () async => web.window.localStorage.getItem('mission_book.page_theme'),
+  read: () async => web.window.localStorage.getItem(AppStorageKeys.webThemeKey),
   write: (value) async =>
-      web.window.localStorage.setItem('mission_book.page_theme', value),
+      web.window.localStorage.setItem(AppStorageKeys.webThemeKey, value),
 );
 
 MotionSettings createMotionSettings() => MotionSettings(
-  read: () async => web.window.localStorage.getItem('mission_book.page_motion'),
+  read: () async =>
+      web.window.localStorage.getItem(AppStorageKeys.webMotionKey),
   write: (value) async =>
-      web.window.localStorage.setItem('mission_book.page_motion', value),
+      web.window.localStorage.setItem(AppStorageKeys.webMotionKey, value),
 );
 
 UiScaleSettings createUiScaleSettings() => UiScaleSettings(
   read: () async =>
-      web.window.localStorage.getItem('mission_book.page_ui_scale'),
+      web.window.localStorage.getItem(AppStorageKeys.webUiScaleKey),
   write: (value) async =>
-      web.window.localStorage.setItem('mission_book.page_ui_scale', value),
+      web.window.localStorage.setItem(AppStorageKeys.webUiScaleKey, value),
 );
 
 OnboardingStore createOnboardingStore() => _WebOnboardingStore();
 
 class _WebOnboardingStore implements OnboardingStore {
-  static const _key = 'mission_book.onboarding_v1';
-  static const _permissionPendingKey = 'mission_book.onboarding_permissions_v1';
+  static const _key = AppStorageKeys.webOnboardingCompletedKey;
+  static const _permissionPendingKey =
+      AppStorageKeys.webOnboardingPermissionPendingKey;
 
   @override
   Future<bool> readCompleted() async =>

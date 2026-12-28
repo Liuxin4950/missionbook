@@ -148,4 +148,25 @@ void main() {
     );
     await expectLater(writer.close(), completes);
   });
+
+  test('脱敏覆盖 PEM 私钥、云商密钥、JWT、URL 账号密码与中文键值', () {
+    final text = [
+      '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA123456\n-----END RSA PRIVATE KEY-----',
+      'https://alice:topsecret99@sync.example.com/v1?sig=abc987654&ok=1',
+      'ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD',
+      'AKIAIOSFODNN7EXAMPLE',
+      'AIzaSyD1234567890abcdefGHIJKLMNOPQRSTUV',
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturePayload12345',
+      '密码：myPass1234',
+    ].join(' ');
+    final masked = redactDiagnosticText(text);
+    expect(masked, isNot(contains('MIIEowIBAAKCAQEA123456')));
+    expect(masked, isNot(contains('topsecret99')));
+    expect(masked, contains('https://alice:[已脱敏]@sync.example.com/v1?sig=[已脱敏]&ok=1'));
+    expect(masked, isNot(contains('ghp_1234567890')));
+    expect(masked, isNot(contains('AKIAIOSFODNN7EXAMPLE')));
+    expect(masked, isNot(contains('AIzaSyD1234567890')));
+    expect(masked, isNot(contains('signaturePayload12345')));
+    expect(masked, isNot(contains('myPass1234')));
+  });
 }

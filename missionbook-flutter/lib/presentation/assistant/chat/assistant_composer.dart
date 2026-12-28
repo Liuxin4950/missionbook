@@ -291,7 +291,7 @@ extension _AssistantComposer on _AssistantPageState {
             onSelect: modelControlEnabled
                 ? (effort) => _selectReasoning(controller, effort)
                 : null,
-            modelOptions: _selectableModelOptions(),
+            modelOptions: chatModelOptions(widget.controller.providerCatalog),
             selectedProfileId: controller.modelProfileId,
             onSelectModel: modelControlEnabled
                 ? (id) => unawaited(_selectPlanningModel(id))

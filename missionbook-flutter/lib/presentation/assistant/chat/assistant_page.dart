@@ -1452,19 +1452,6 @@ class _AssistantPageState extends State<AssistantPage> {
     return scaled.clamp(240.0, 400.0).toDouble();
   }
 
-  List<ChatModelOption> _selectableModelOptions() {
-    final catalog = widget.controller.providerCatalog;
-    return [
-      for (final (:model, :provider) in catalog.choices)
-        (
-          profileId: model.profileId,
-          label: model.label,
-          subtitle: model.label == model.modelId ? null : model.modelId,
-          groupName: provider.displayName,
-        ),
-    ];
-  }
-
   Future<void> _selectPlanningModel(String selected) async {
     final controller = widget.controller;
     final sessionId = controller.currentSessionId;

@@ -24,6 +24,28 @@ abstract final class AppTheme {
         return null;
       });
 
+  /// 让同行的实心、描边和文字按钮共用高度、字号与图标基线，保留各自的语义色。
+  static ButtonStyle actionGroupStyle(BuildContext context) => ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(
+      Size(AppMetrics.touchTargetMin, AppMetrics.touchTargetMin),
+    ),
+    visualDensity: VisualDensity.standard,
+    alignment: Alignment.center,
+    iconSize: const WidgetStatePropertyAll(AppMetrics.iconMd),
+    textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelMedium),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(
+        horizontal: AppMetrics.spaceSm,
+        vertical: AppMetrics.spaceSm,
+      ),
+    ),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppMetrics.radiusLg),
+      ),
+    ),
+  );
+
   static bool _hasOwnButtonSurface(BuildContext context) {
     final material = context.findAncestorWidgetOfExactType<Material>();
     if (material == null) return false;

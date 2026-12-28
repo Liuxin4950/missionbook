@@ -25,6 +25,7 @@ import 'assistant_settings_form.dart';
 import 'assistant_supervision_page.dart';
 import 'assistant_speech_settings_page.dart';
 import 'assistant_call_settings_page.dart';
+import 'assistant_voice_output_settings_page.dart';
 import 'assistant_planning_settings.dart';
 import 'assistant_permission_setting_tile.dart';
 import '../../../application/settings/device_capability_service.dart';
@@ -428,10 +429,28 @@ class _AssistantSettingsPageState extends State<_GeneralSettings>
                     ),
                     appSettingsRowDivider,
                     AppSettingsRow(
+                      key: const Key('assistant-voice-output-settings-entry'),
+                      icon: Icons.record_voice_over_outlined,
+                      title: '朗读与音色',
+                      value: _controller.ttsSettings.summaryLabel,
+                      help: '选择系统音色或扩展 DeepSeek、小米 MiMo、OpenAI、硅基流动、百炼与自定义音色',
+                      onTap: _saving || _controller.isBusy
+                          ? null
+                          : () => openDetailPane<void>(
+                              context,
+                              label: '朗读与音色',
+                              builder: (_) => AssistantVoiceOutputSettingsPage(
+                                controller: _controller,
+                                voiceOutput: scope?.voiceOutput,
+                              ),
+                            ),
+                    ),
+                    appSettingsRowDivider,
+                    AppSettingsRow(
                       key: const Key('assistant-call-settings-entry'),
                       icon: Icons.phone_in_talk_outlined,
                       title: '语音通话',
-                      help: '配置通话的停顿判停、插话打断、口语化回答与系统朗读',
+                      help: '配置通话的停顿判停、插话打断、口语化回答与语音播报',
                       onTap: _saving || _controller.isBusy
                           ? null
                           : () => openDetailPane<void>(

@@ -19,7 +19,7 @@ import '../../support/me_fakes.dart';
 import '../../support/service_fixtures.dart';
 
 const _syncHelp =
-    '数据始终保存在本机；云端同步包含业务数据、助手会话与正式附件，模型配置和密钥可单独选择同步（资料库原件与本机偏好不参与）。';
+    '数据始终保存在本机；可在同步中心按类别细分选择目标、任务、记录、AI 会话、记忆与总结是否同步，模型配置和密钥亦可单独选择同步（资料库原件与本机偏好不参与）。';
 
 void main() {
   late AppDatabase db;

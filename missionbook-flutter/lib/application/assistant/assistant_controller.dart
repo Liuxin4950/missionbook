@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
+import '../../core/config/app_config.dart';
 import 'assistant_settings.dart';
 import 'assistant_permission.dart';
 import 'assistant_provider_catalog.dart';
@@ -51,6 +52,14 @@ export 'assistant_settings.dart'
     show
         AssistantPermissionMode,
         AssistantSpeechSettings,
+        AssistantCallSettings,
+        AssistantTtsSettings,
+        AssistantTtsSource,
+        AssistantTtsPreset,
+        AssistantTtsVoiceOption,
+        assistantTtsPresets,
+        deepSeekTtsVoices,
+        findAssistantTtsPreset,
         AssistantPersona,
         AssistantRole,
         AssistantReplyStyle,
@@ -1832,10 +1841,12 @@ class AssistantController extends ChangeNotifier {
   AssistantExecutionPolicy get executionPolicy => _settings.executionPolicy;
   AssistantSpeechSettings get speechSettings => _settings.speech;
   AssistantCallSettings get callSettings => _settings.callSettings;
+  AssistantTtsSettings get ttsSettings => _settings.ttsSettings;
   AssistantPersona get persona => _settings.persona;
   String get _effectiveSystemPrompt =>
       buildAssistantSystemPrompt(_sessions.requestPersona);
   bool get hasTranscriptionCredential => _settings.hasTranscriptionCredential;
+  bool hasTtsCredential(String ref) => _settings.hasTtsCredential(ref);
   bool get supportsImages =>
       providerCatalog.modelOfProfile(modelProfileId)?.supportsImages ?? false;
   String get modelProfileId {

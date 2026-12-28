@@ -3,6 +3,7 @@ import 'package:dsh_client/dsh_client.dart' hide ReasoningEffort;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/assistant/development_mode_controller.dart';
+import 'package:mission_book/application/assistant/assistant_provider_catalog.dart' as shared;
 import 'package:mission_book/application/assistant/development_runtime.dart';
 import 'package:mission_book/application/assistant/development_session_features.dart';
 import 'package:mission_book/core/theme/app_theme.dart';
@@ -14,6 +15,26 @@ class _ComposerController extends DevelopmentModeController {
   _ComposerController({List<String>? efforts})
     : _efforts = efforts ?? const ['low', 'max'],
       _effort = ReasoningEffort.values.byName((efforts ?? const ['low']).first);
+
+  @override
+  final selectableModelCatalog = shared.ProviderCatalog(
+    providers: [shared.ProviderConfig(
+      providerId: 'fixture', displayName: '测试服务', baseAddress: 'https://fixture.invalid',
+      protocol: ModelProtocol.chatCompletions, credentialRef: 'MISSIONBOOK_PROVIDER_FIXTURE',
+    )],
+    models: [
+      for (final name in ['甲模型', '乙模型'])
+        shared.ProviderModel(profileId: name == '甲模型' ? 'a' : 'b', providerId: 'fixture', modelId: name),
+    ],
+    selection: const shared.ModelSelection(defaultProfileId: 'a'),
+  );
+  @override
+  String selectedProfileId = 'a';
+  @override
+  Future<void> selectModel(String profileId) async {
+    selectedProfileId = profileId;
+    notifyListeners();
+  }
 
   final List<String> _efforts;
   ReasoningEffort _effort;
@@ -130,7 +151,13 @@ void main() {
     expect(find.byType(Slider), findsOneWidget);
     await tester.tap(find.text('窄屏开发模型'));
     await tester.pumpAndSettle();
-    expect(picks, 1);
+    expect(picks, 0);
+    expect(find.text('搜索模型...'), findsOneWidget);
+    await tester.ensureVisible(find.text('乙模型'));
+    await tester.tap(find.text('乙模型'));
+    await tester.pumpAndSettle();
+    expect(controller.selectedProfileId, 'b');
+    expect(picks, 0);
 
     // 取消不写入：打开弹层后点外部关闭，档位保持不变。
     await tester.tap(control);
@@ -268,7 +295,13 @@ void main() {
     expect(control, findsOneWidget);
     await tester.tap(control);
     await tester.pumpAndSettle();
-    expect(picks, 1);
+    expect(picks, 0);
+    expect(find.text('搜索模型...'), findsOneWidget);
+    await tester.ensureVisible(find.text('乙模型'));
+    await tester.tap(find.text('乙模型'));
+    await tester.pumpAndSettle();
+    expect(controller.selectedProfileId, 'b');
+    expect(picks, 0);
     expect(find.byType(Slider), findsNothing);
   });
 
@@ -427,6 +460,25 @@ void main() {
     await tester.pump();
     expect(stopCount, 2);
     expect(input.text, '草稿保留');
+  });
+
+  testWidgets('占用提示可新建会话，不指向模型设置或重启进程', (tester) async {
+    final controller = _ConflictController();
+    final scroll = ScrollController();
+    addTearDown(controller.dispose);
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: Scaffold(body: DevelopmentModeView(
+        controller: controller, scrollController: scroll, onUsePrompt: (_) {},
+        onOpenSettings: () => fail('错误跳转'), onPickWorkspace: () {},
+      )),
+    ));
+    expect(find.textContaining('被占用'), findsOneWidget);
+    expect(find.text('模型设置'), findsNothing);
+    await tester.tap(find.byKey(const Key('development-conflict-new-session')));
+    await tester.pumpAndSettle();
+    expect(controller.created, 1);
   });
 
   testWidgets('开发视图展示提问卡、停靠条与重连提示条，且提问卡不被欢迎页遮挡', (tester) async {
@@ -686,4 +738,12 @@ class _InteractiveConversationController extends _ComposerController {
       steering: false,
     ),
   ];
+}
+
+class _ConflictController extends _ComposerController {
+  @override
+  DevelopmentSessionIssue get sessionIssue => DevelopmentSessionIssue.writerHeld;
+  int created = 0;
+  @override
+  Future<void> startNewSession() async {created++;}
 }

@@ -1,28 +1,32 @@
 import 'package:agent_core/agent_core.dart';
 
+import '../../core/config/app_config.dart';
 import 'assistant_model_catalog.dart';
 
 /// 安全存储中凭据键的固定前缀。备份等导出入口据此识别并排除明文凭据。
-const assistantCredentialStoragePrefix = 'assistant_credential_';
+const assistantCredentialStoragePrefix = AppStorageKeys.credentialPrefix;
 
 bool isAssistantCredentialStorageKey(String key) =>
-    key.startsWith(assistantCredentialStoragePrefix);
+    AppStorageKeys.isCredentialStorageKey(key);
 
 /// 受控的凭据标识：本应用只允许读取自己写入的安全存储键，拒绝任意键名。
 const _legacyCredentialRefs = {
   'DEEPSEEK_API_KEY',
   'MISSIONBOOK_CUSTOM_API_KEY',
-  'MISSIONBOOK_TRANSCRIPTION_API_KEY',
-  'MISSIONBOOK_TAVILY_API_KEY',
+  AppStorageKeys.transcriptionApiKeyRef,
+  AppStorageKeys.tavilyApiKeyRef,
 };
 
 final _providerCredentialRef = RegExp(
   r'^MISSIONBOOK_PROVIDER_[A-Z0-9_]{1,64}$',
 );
 
+final _ttsCredentialRef = RegExp(r'^MISSIONBOOK_TTS_[A-Z0-9_]{1,64}$');
+
 bool isAssistantCredentialRef(String value) =>
     _legacyCredentialRefs.contains(value) ||
-    _providerCredentialRef.hasMatch(value);
+    _providerCredentialRef.hasMatch(value) ||
+    _ttsCredentialRef.hasMatch(value);
 
 /// 服务级配置：同一服务下的模型共享地址、协议与凭据引用。
 ///

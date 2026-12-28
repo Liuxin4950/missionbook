@@ -21,7 +21,6 @@ class _AppServices {
       referencedKeys: () async {
         final referenced = await repository.referencedAttachmentKeys();
         final syncStore = _snapshotSyncStore;
-        if (syncStore == null) return referenced;
         final protected = {...referenced, ...syncStore.pendingAttachmentKeys};
         try {
           protected.addAll(await syncStore.preservedAttachmentKeys());
@@ -41,24 +40,24 @@ class _AppServices {
         ? null
         : ReleaseManager(api, createReleaseStore(api.baseUrl, api.channel));
     CloudAccountController? account;
-    if (api == null) {
-      _cloudAccount = null;
-      _snapshotSync = null;
-      _snapshotSyncStore = null;
-    } else {
-      account = CloudAccountController(
-        remote: api,
-        store: SecureCloudSessionStore(serverBaseUrl: api.baseUrl),
-      );
-      _cloudAccount = account;
       final syncStore = DriftSnapshotSyncStore(
         database: _database,
         attachmentStore: _attachmentStore,
         fileStorage: createSnapshotSyncFileStorage(),
         deviceId: () => account?.currentDevice?.deviceId ?? 'device',
         attachmentGuard: _withAttachmentLock,
+        removeDeletedReferences: _attachments.removeDeletedReferences,
       );
       _snapshotSyncStore = syncStore;
+    if (api == null) {
+      _cloudAccount = null;
+      _snapshotSync = null;
+    } else {
+      account = CloudAccountController(
+        remote: api,
+        store: SecureCloudSessionStore(serverBaseUrl: api.baseUrl),
+      );
+      _cloudAccount = account;
       _snapshotSync = SnapshotSyncService(
         remote: api,
         store: syncStore,
@@ -79,6 +78,13 @@ class _AppServices {
         onReloadRequested: (notice) => syncReloadRequester?.call(notice),
       );
     }
+    _dataManagement = DataManagementService(
+      local: syncStore,
+      catalog: syncAggregateCatalog,
+      sync: _snapshotSync,
+      applyGuard: _applySyncAction,
+      onReload: (notice) => syncReloadRequester?.call(notice),
+    );
     _missionService = MissionService(repository, attachments: _attachments);
     // 启动顺序：先清理无引用附件（与同步下载共用互斥队列，避免误删刚下载的附件），
     // 再恢复账号会话并按当前前后台状态触发同步。
@@ -319,9 +325,15 @@ class _AppServices {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       _todayWidget = TodayWidgetBridge(_missionService);
       final callAudio = AndroidVoiceCallAudio();
+      final voiceOutput = ConfiguredAssistantVoiceOutput(
+        base: callAudio,
+        readTtsSettings: () => _assistant.ttsSettings,
+        resolveCredential: _assistant.resolveTtsCredential,
+        resolveDeepSeekModelKey: _assistant.resolveDeepSeekModelKeyForTts,
+      );
       final call = AssistantVoiceCall(
         bargeInAvailable: false,
-        audio: callAudio,
+        audio: voiceOutput.forVoiceCall(),
         transcriber: ConfiguredAssistantCallTranscriber(speech),
         access: _assistantVoice.access,
         readSettings: () => _assistant.callSettings,
@@ -331,8 +343,9 @@ class _AppServices {
         ),
       );
       _callAudio = callAudio;
+      _voiceOutput = voiceOutput;
       _voiceCall = call;
-      _readAloud = AssistantChatReadAloud(_assistant, callAudio);
+      _readAloud = AssistantChatReadAloud(_assistant, voiceOutput);
       _overlay = AssistantWorkspaceBridge(
         _assistant,
         speech: speech,
@@ -351,6 +364,16 @@ class _AppServices {
         onOpenPendingRequest: requestPendingRequestOpen,
       )..install();
     } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+      final platformAudio = AndroidVoiceCallAudio();
+      final voiceOutput = ConfiguredAssistantVoiceOutput(
+        base: platformAudio,
+        readTtsSettings: () => _assistant.ttsSettings,
+        resolveCredential: _assistant.resolveTtsCredential,
+        resolveDeepSeekModelKey: _assistant.resolveDeepSeekModelKeyForTts,
+      );
+      _callAudio = platformAudio;
+      _voiceOutput = voiceOutput;
+      _readAloud = AssistantChatReadAloud(_assistant, voiceOutput);
       _overlay = AssistantWorkspaceBridge(
         _assistant,
         desktopVoice: _assistantVoice,
@@ -395,7 +418,8 @@ class _AppServices {
   late final ReleaseManager? _releases;
   late final CloudAccountController? _cloudAccount;
   late final SnapshotSyncService? _snapshotSync;
-  late final DriftSnapshotSyncStore? _snapshotSyncStore;
+  late final DriftSnapshotSyncStore _snapshotSyncStore;
+  late final DataManagementService _dataManagement;
   Future<T> Function<T>(Future<T> Function() action)? syncApplyRunner;
   void Function(String notice)? syncReloadRequester;
 
@@ -566,6 +590,7 @@ class _AppServices {
   late final AssistantVoiceController _assistantVoice;
   AssistantVoiceCall? _voiceCall;
   AssistantChatReadAloud? _readAloud;
+  ConfiguredAssistantVoiceOutput? _voiceOutput;
   AndroidVoiceCallAudio? _callAudio;
   late final AttachmentCoordinator _attachments;
   late final AttachmentStore _attachmentStore;

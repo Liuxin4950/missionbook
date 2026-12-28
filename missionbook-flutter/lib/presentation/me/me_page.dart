@@ -6,6 +6,7 @@ import '../../application/backup/backup_service.dart';
 import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
+import '../../application/cloud/data_management.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/goals/goal_service.dart';
 import '../../application/missions/mission_service.dart';
@@ -74,6 +75,7 @@ class MePage extends StatefulWidget {
     this.releaseChecker,
     this.cloudAccount,
     this.snapshotSync,
+    this.dataManagement,
     this.active = true,
     this.clock = DateTime.now,
   });
@@ -86,6 +88,7 @@ class MePage extends StatefulWidget {
   final ReleaseChecker? releaseChecker;
   final CloudAccountController? cloudAccount;
   final SnapshotSyncService? snapshotSync;
+  final DataManagementService? dataManagement;
   final bool active;
   final DateTime Function() clock;
 
@@ -265,6 +268,7 @@ class _MePageState extends State<MePage> with WidgetsBindingObserver {
       releaseChecker: widget.releaseChecker,
       cloudAccount: widget.cloudAccount,
       snapshotSync: widget.snapshotSync,
+          dataManagement: widget.dataManagement,
     ),
   );
 
@@ -513,7 +517,7 @@ class _AppUsageCard extends StatelessWidget {
 }
 
 const _cloudSyncHelp =
-    '数据始终保存在本机；云端同步包含业务数据、助手会话与正式附件，模型配置和密钥可单独选择同步（资料库原件与本机偏好不参与）。';
+    '数据始终保存在本机；可在同步中心按类别细分选择目标、任务、记录、AI 会话、记忆与总结是否同步，模型配置和密钥亦可单独选择同步（资料库原件与本机偏好不参与）。';
 
 /// 顶部身份卡：云端模式下以账号文字展示身份，已登录时右侧显示编辑与胶囊；
 /// 纯本机模式只展示本机资料与设置，不提供资料编辑。登录状态与同步授权仍由 controller 持有。

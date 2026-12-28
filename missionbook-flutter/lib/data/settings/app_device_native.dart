@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../application/settings/device_settings_ports.dart';
+import '../../core/config/app_config.dart';
 
 AppDevice createAppDevice() => NativeAppDevice();
 
@@ -17,7 +18,7 @@ class NativeAppDevice implements AppDevice {
   Future<File> _profileFile() async {
     if (_profileOverride != null) return _profileOverride;
     final directory = await getApplicationSupportDirectory();
-    return File('${directory.path}/local_profile.json');
+    return File('${directory.path}/${AppStorageKeys.localProfileFile}');
   }
 
   @override

@@ -121,26 +121,57 @@ String formatDiagnosticRecord({
 /// 脱敏凭据、URL 密钥与数据库绑定参数；不改变普通错误文本。
 String redactDiagnosticText(String value) {
   var result = value.replaceAll('\u0000', '');
+  result = result.replaceAllMapped(
+    _urlUserInfoPattern,
+    (match) => '${match[1]}[已脱敏]${match[2]}',
+  );
+  result = result.replaceAllMapped(
+    _urlQuerySecretPattern,
+    (match) => '${match[1]}[已脱敏]',
+  );
   for (final pattern in _secretPatterns) {
     result = result.replaceAll(pattern, '[已脱敏]');
   }
   return result;
 }
 
+// URL 内嵌账号密码（scheme://user:password@host）。
+final _urlUserInfoPattern = RegExp(
+  r'([a-z][a-z0-9+.-]{1,15}://[^\s/:@?#]{1,128}:)[^\s/@?#]+(@)',
+);
+
+// URL 查询参数中的密钥。
+final _urlQuerySecretPattern = RegExp(
+  r'([?&](?:key|token|api_key|apikey|access_token|secret|sig|signature|auth)=)[^&\s]+',
+  caseSensitive: false,
+);
+
 final _secretPatterns = <RegExp>[
-  // 常见模型与搜索服务密钥。
+  // PEM 私钥块（先脱敏整块，避免残留中间内容）。
+  RegExp(
+    r'-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----',
+  ),
+  // 常见云端、模型、代码托管与搜索服务密钥（借鉴 dsh-Go secret_mask 规则集）。
   RegExp(r'sk-[A-Za-z0-9_-]{12,}', caseSensitive: false),
   RegExp(r'tvly-[A-Za-z0-9_-]{8,}', caseSensitive: false),
+  RegExp(r'\bAIza[A-Za-z0-9_-]{35}\b'),
+  RegExp(r'\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b'),
+  RegExp(r'\bgithub_pat_[A-Za-z0-9_]{22,}\b'),
+  RegExp(r'\bglpat-[A-Za-z0-9_-]{20,}\b'),
+  RegExp(r'\b(?:npm|hf)_[A-Za-z0-9]{24,}\b'),
+  RegExp(r'\b(?:AKIA|ASIA)[A-Z0-9]{16}\b'),
+  RegExp(r'\bLTAI[A-Za-z0-9]{12,20}\b'),
+  RegExp(r'\bAKID[A-Za-z0-9]{28,36}\b'),
+  RegExp(r'\bxox[abprs]-[A-Za-z0-9-]{10,}\b'),
+  RegExp(r'\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b'),
+  RegExp(r'\bwhsec_[A-Za-z0-9]{24,}\b'),
+  // JWT 三段令牌。
+  RegExp(r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b'),
   // Bearer/Basic 凭据。
   RegExp(r'(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}', caseSensitive: false),
-  // 键值形式的密码、密钥与令牌（覆盖中文标签）。
+  // 键值形式的密码、密钥与令牌（覆盖中文标签与常见 Header）。
   RegExp(
-    r'(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|passwd|密码|密钥|凭据)\s*[:：=]\s*\S+',
-    caseSensitive: false,
-  ),
-  // URL 查询参数中的密钥。
-  RegExp(
-    r'([?&](?:key|token|api_key|access_token|secret)=)[^&\s]+',
+    r'(?:x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|token|secret|password|passwd|密码|密钥|凭据)\s*[:：=]\s*\S+',
     caseSensitive: false,
   ),
   // 数据库异常会附带绑定参数，可能包含用户输入。

@@ -1,10 +1,18 @@
 part of 'development_mode_controller.dart';
 
 extension _DevelopmentModeModelSync on DevelopmentModeController {
-  Future<bool> _syncModels() {
+  Future<bool> _syncModels({bool applyToSession = false}) {
     final running = _models.syncOperation;
-    if (running != null) return running;
-    final operation = _performSyncModelsUntilCurrent();
+    if (running != null) {
+      if (!applyToSession || _models.applyingSelection) return running;
+      // 后台只同步了服务目录，发送仍须确认会话模型。
+      final session = _activeSession;
+      return running.then((ok) => ok && session == _activeSession
+          ? _syncModels(applyToSession: true)
+          : false);
+    }
+    _models.applyingSelection = applyToSession;
+    final operation = _performSyncModelsUntilCurrent(applyToSession);
     _models.syncOperation = operation;
     return operation.whenComplete(() {
       if (identical(_models.syncOperation, operation)) {
@@ -13,13 +21,16 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
     });
   }
 
-  Future<bool> _performSyncModelsUntilCurrent() async {
+  Future<bool> _performSyncModelsUntilCurrent(bool applyToSession) async {
+    final requestedSession = _activeSession;
     while (!_conn.disposed) {
       final client = _conn.client;
       if (client == null) return false;
       final generation = _models.modelSyncGeneration;
       final sessionId = _sess.currentSessionId;
-      final result = await _performSyncModels();
+      final result = await _performSyncModels(
+        applyToSession: applyToSession && requestedSession == _activeSession,
+      );
       if (identical(client, _conn.client) &&
           generation == _models.modelSyncGeneration &&
           sessionId == _sess.currentSessionId) {
@@ -31,6 +42,7 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
   }
 
   Future<bool> _performSyncModels({
+    bool applyToSession = true,
     ProviderModel? requested,
     String? effort,
   }) async {
@@ -172,7 +184,7 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
         return false;
       }
       _models.providersSynced = missingCredentials.isEmpty;
-      if (sessionIdAtStart != null) {
+      if (applyToSession && sessionIdAtStart != null) {
         final offered = _offeredEfforts(target, targetInfo);
         if (effort != null && !offered.contains(effort)) {
           throw StateError('当前模型不再提供该思考档位');
@@ -202,12 +214,18 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
                   .whereType<String>()
                   .where(offered.contains)
                   .firstOrNull;
-        final selection = await client.setModel(
-          sessionIdAtStart,
-          provider: route,
-          model: target.modelId,
-          reasoningEffort: selectedEffort,
-        );
+        final previous = _models.activeModelSelection;
+        final selection = previous != null &&
+            previous.provider == route &&
+            previous.model == target.modelId &&
+            previous.reasoningEffort == selectedEffort
+            ? previous
+            : await client.setModel(
+                sessionIdAtStart,
+                provider: route,
+                model: target.modelId,
+                reasoningEffort: selectedEffort,
+              );
         if (!current()) return false;
         if (selection.provider != route ||
             selection.model != target.modelId ||
@@ -215,12 +233,18 @@ extension _DevelopmentModeModelSync on DevelopmentModeController {
           throw StateError('DSH 返回的模型或思考档位与请求不一致');
         }
         _models.activeModelSelection = selection;
+        if (requested != null) _sess.issue = null;
       }
       _models.modelWarning = null;
       _models.modelsDirty = false;
       return true;
     } catch (error) {
       if (!current()) return false;
+      if (DevelopmentSessionIssue.fromError(error) != null) {
+        _recordSessionError(error);
+        _models.modelWarning = null;
+        return false;
+      }
       _models.modelWarning = describeError(error);
       _models.modelsDirty = true;
       _models.providersSynced = false;

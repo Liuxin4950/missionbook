@@ -12,6 +12,7 @@ import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
+import '../../application/cloud/data_management.dart';
 import '../../application/notifications/app_notification_service.dart';
 import '../widgets/app_sheets.dart';
 import '../widgets/app_menu.dart';
@@ -19,6 +20,7 @@ import '../widgets/app_chrome.dart';
 import '../widgets/app_settings_widgets.dart';
 import 'cloud_account_page.dart';
 import 'data_backup_page.dart';
+import 'data_management_page.dart';
 import 'sync_center_page.dart';
 import 'appearance_preferences_sheets.dart';
 import 'widget_appearance_editor.dart';
@@ -30,10 +32,24 @@ import '../assistant/entry/assistant_scope.dart';
 import '../assistant/settings/assistant_settings_page.dart';
 
 import '../../application/backup/backup_service.dart';
+import '../../application/settings/app_settings_index.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/layout/app_layout.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/theme/colors.dart';
+import '../assistant/settings/assistant_call_settings_page.dart';
+import '../assistant/settings/assistant_execution_settings_page.dart';
+import '../assistant/settings/assistant_model_settings_page.dart';
+import '../assistant/settings/assistant_speech_settings_page.dart';
+import '../assistant/settings/assistant_supervision_page.dart';
+import '../assistant/settings/assistant_voice_output_settings_page.dart';
+import '../assistant/settings/development_mode_settings_page.dart';
+import '../assistant/settings/planning_schedules_page.dart';
+import '../assistant/settings/planning_skills_page.dart';
+import '../records/analysis/analysis_settings_page.dart';
+import '../records/settings/memory_page.dart';
+import '../records/settings/web_settings_page.dart';
+import '../records/shared/record_shared.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/detail_pane.dart';
 
@@ -47,6 +63,7 @@ class SettingsPage extends StatefulWidget {
     this.releaseChecker,
     this.cloudAccount,
     this.snapshotSync,
+    this.dataManagement,
   });
   final AppDevice device;
   final BackupExporter backup;
@@ -54,6 +71,7 @@ class SettingsPage extends StatefulWidget {
   final ReleaseChecker? releaseChecker;
   final CloudAccountController? cloudAccount;
   final SnapshotSyncService? snapshotSync;
+  final DataManagementService? dataManagement;
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -71,6 +89,9 @@ class _SettingsPageState extends State<SettingsPage>
   AvailableRelease? _availableRelease;
   bool _savingScheduleSettings = false;
   String? _scheduleSettingsError;
+  final TextEditingController _searchController = TextEditingController();
+  bool _searching = false;
+  String _searchQuery = '';
 
   void _message(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -153,6 +174,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   @override
   void dispose() {
+    _searchController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -226,9 +248,28 @@ class _SettingsPageState extends State<SettingsPage>
     final showTodayWidget =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     return Scaffold(
-      appBar: const AppTopBar(
+      appBar: AppTopBar(
         title: '设置',
         maxContentWidth: AppLayout.settingsMaxWidth,
+        actions: [
+          IconButton(
+            key: const Key('settings-search-toggle'),
+            tooltip: _searching ? '关闭搜索' : '搜索设置',
+            icon: Icon(
+              _searching ? Icons.close_rounded : Icons.search_rounded,
+              size: AppMetrics.iconMd,
+            ),
+            onPressed: () {
+              setState(() {
+                _searching = !_searching;
+                if (!_searching) {
+                  _searchController.clear();
+                  _searchQuery = '';
+                }
+              });
+            },
+          ),
+        ],
       ),
       body: SafeArea(
         top: false,
@@ -243,30 +284,404 @@ class _SettingsPageState extends State<SettingsPage>
             child: ListView(
               padding: AppLayout.pagePadding(context),
               children: [
-                AppSettingsGrid(
-                  minColumnWidth: 420,
-                  children: [
-                    _buildAssistantAndDataSection(context),
-                    if (motion != null ||
-                        themeSettings != null ||
-                        uiScale != null ||
-                        showTodayWidget)
-                      _interfaceSection(
-                        motion,
-                        themeSettings,
-                        uiScale,
-                        showTodayWidget: showTodayWidget,
-                      ),
-                    _buildPermissionSection(context),
-                    _buildAboutSection(context),
-                  ],
-                ),
+                if (_searching) ...[
+                  _buildSearchBar(context),
+                  const SizedBox(height: AppMetrics.spaceMd),
+                ],
+                if (_searching && _searchQuery.trim().isNotEmpty)
+                  _buildSearchResults(
+                    context,
+                    motion: motion,
+                    themeSettings: themeSettings,
+                    uiScale: uiScale,
+                    showTodayWidget: showTodayWidget,
+                  )
+                else
+                  AppSettingsGrid(
+                    minColumnWidth: 420,
+                    children: [
+                      _buildAssistantAndDataSection(context),
+                      if (motion != null ||
+                          themeSettings != null ||
+                          uiScale != null ||
+                          showTodayWidget)
+                        _interfaceSection(
+                          motion,
+                          themeSettings,
+                          uiScale,
+                          showTodayWidget: showTodayWidget,
+                        ),
+                      _buildPermissionSection(context),
+                      _buildAboutSection(context),
+                    ],
+                  ),
               ],
             ),
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildSearchBar(BuildContext context) {
+    final colors = context.appColors;
+    return TextField(
+      key: const Key('settings-search-field'),
+      controller: _searchController,
+      autofocus: true,
+      textInputAction: TextInputAction.search,
+      onChanged: (value) => setState(() => _searchQuery = value),
+      decoration: InputDecoration(
+        hintText: '搜索全局设置、云端同步、模型或音色…',
+        prefixIcon: Icon(
+          Icons.search_rounded,
+          size: AppMetrics.iconMd,
+          color: colors.textSecondary,
+        ),
+        suffixIcon: _searchQuery.isEmpty
+            ? null
+            : IconButton(
+                key: const Key('settings-search-clear'),
+                tooltip: '清空搜索',
+                icon: const Icon(Icons.close_rounded, size: AppMetrics.iconMd),
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() => _searchQuery = '');
+                },
+              ),
+      ),
+    );
+  }
+
+  Widget _buildSearchResults(
+    BuildContext context, {
+    required MotionSettingsScope? motion,
+    required ThemeSettingsScope? themeSettings,
+    required UiScaleSettingsScope? uiScale,
+    required bool showTodayWidget,
+  }) {
+    final scope = AssistantScope.maybeOf(context);
+    final records = RecordScope.maybeOf(context);
+    final hits = searchAppSettings(
+      _searchQuery,
+      hasAssistant: scope != null,
+      hasCloud: widget.cloudAccount != null,
+      hasDataManagement: widget.dataManagement != null,
+      isAndroid: showTodayWidget,
+    ).where((hit) => _canOpenEntry(hit.entry.id, scope, records)).toList();
+
+    if (hits.isEmpty) {
+      final colors = context.appColors;
+      return AppSectionCard(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppMetrics.spaceLg),
+          child: Text(
+            '未找到与「${_searchQuery.trim()}」相关的设置项，试试搜索同步、备份、模型、音色或权限。',
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: colors.textSecondary),
+          ),
+        ),
+      );
+    }
+
+    return AppSettingsSection(
+      title: '搜索结果（${hits.length}）',
+      padding: EdgeInsets.zero,
+      child: AppSettingsCardColumn(
+        children: [
+          for (final hit in hits)
+            AppSettingsRow(
+              key: Key('settings-search-hit-${hit.entry.id.name}'),
+              icon: _entryIcon(hit.entry.id),
+              title: hit.entry.title,
+              help: '${hit.entry.group} · ${hit.entry.subtitle}',
+              onTap: () => _openSettingEntry(
+                hit.entry.id,
+                motion: motion,
+                themeSettings: themeSettings,
+                uiScale: uiScale,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  bool _canOpenEntry(
+    AppSettingEntryId id,
+    AssistantScope? scope,
+    RecordScope? records,
+  ) => switch (id) {
+    AppSettingEntryId.cloudSync =>
+      widget.cloudAccount != null && widget.snapshotSync != null,
+    AppSettingEntryId.cloudAccount => widget.cloudAccount != null,
+    AppSettingEntryId.dataManagement => widget.dataManagement != null,
+    AppSettingEntryId.assistantSchedules =>
+      scope?.controller.planningSchedules != null,
+    AppSettingEntryId.assistantSupervision =>
+      scope?.controller.proactivePolicy != null,
+    AppSettingEntryId.assistantDevelopment => scope?.development != null,
+    AppSettingEntryId.assistantMemory => records != null,
+    AppSettingEntryId.assistantWebSearch => records?.web != null,
+    AppSettingEntryId.assistantAutoAnalysis => records != null,
+    _ => true,
+  };
+
+  IconData _entryIcon(AppSettingEntryId id) => switch (id) {
+    AppSettingEntryId.cloudSync => Icons.cloud_sync_outlined,
+    AppSettingEntryId.cloudAccount => Icons.account_circle_outlined,
+    AppSettingEntryId.dataBackup => Icons.archive_outlined,
+    AppSettingEntryId.dataManagement => Icons.storage_rounded,
+    AppSettingEntryId.assistantGeneral => Icons.auto_awesome_outlined,
+    AppSettingEntryId.assistantModels => Icons.auto_awesome_outlined,
+    AppSettingEntryId.assistantExecution => Icons.tune_outlined,
+    AppSettingEntryId.assistantSkills => Icons.menu_book_outlined,
+    AppSettingEntryId.assistantSchedules => Icons.schedule_send_outlined,
+    AppSettingEntryId.assistantSpeechInput => Icons.mic_outlined,
+    AppSettingEntryId.assistantVoiceOutput => Icons.record_voice_over_outlined,
+    AppSettingEntryId.assistantVoiceCall => Icons.phone_in_talk_outlined,
+    AppSettingEntryId.assistantMemory => Icons.psychology_outlined,
+    AppSettingEntryId.assistantWebSearch => Icons.travel_explore,
+    AppSettingEntryId.assistantAutoAnalysis => Icons.auto_awesome_outlined,
+    AppSettingEntryId.assistantSupervision => Icons.visibility_outlined,
+    AppSettingEntryId.assistantDevelopment => Icons.code_rounded,
+    AppSettingEntryId.appearance => Icons.brightness_6_outlined,
+    AppSettingEntryId.uiScale => Icons.aspect_ratio_outlined,
+    AppSettingEntryId.motion => Icons.animation_outlined,
+    AppSettingEntryId.todayWidget => Icons.widgets_outlined,
+    AppSettingEntryId.usageWidget => Icons.insights_outlined,
+    AppSettingEntryId.permissions => Icons.notifications_outlined,
+    AppSettingEntryId.about => Icons.info_outline,
+  };
+
+  void _openSettingEntry(
+    AppSettingEntryId id, {
+    required MotionSettingsScope? motion,
+    required ThemeSettingsScope? themeSettings,
+    required UiScaleSettingsScope? uiScale,
+  }) {
+    final scope = AssistantScope.maybeOf(context);
+    switch (id) {
+      case AppSettingEntryId.cloudSync:
+        final account = widget.cloudAccount;
+        final sync = widget.snapshotSync;
+        if (account == null || sync == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '云端同步',
+            maxWidth: AppLayout.settingsFormMaxWidth,
+            builder: (_) => SyncCenterPage(service: sync, account: account),
+          ),
+        );
+      case AppSettingEntryId.cloudAccount:
+        final account = widget.cloudAccount;
+        if (account == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '云端账号与设备',
+            builder: (_) => CloudAccountPage(
+              account: account,
+              snapshotSync: widget.snapshotSync,
+            ),
+          ),
+        );
+      case AppSettingEntryId.dataBackup:
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '数据备份',
+            builder: (_) =>
+                DataBackupPage(backup: widget.backup, device: widget.device),
+          ),
+        );
+      case AppSettingEntryId.dataManagement:
+        final management = widget.dataManagement;
+        if (management == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '数据管理',
+            builder: (_) => DataManagementPage(service: management),
+          ),
+        );
+      case AppSettingEntryId.assistantGeneral:
+        if (scope == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '助手设置',
+            builder: (_) => AssistantSettingsPage(
+              controller: scope.controller,
+              development: scope.development,
+            ),
+          ),
+        );
+      case AppSettingEntryId.assistantModels:
+        if (scope == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: 'AI 模型',
+            builder: (_) =>
+                AssistantModelSettingsPage(controller: scope.controller),
+          ),
+        );
+      case AppSettingEntryId.assistantExecution:
+        if (scope == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '执行循环与上下文',
+            builder: (_) =>
+                AssistantExecutionSettingsPage(controller: scope.controller),
+          ),
+        );
+      case AppSettingEntryId.assistantSkills:
+        if (scope == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '规划技能',
+            builder: (_) =>
+                PlanningSkillsPage(catalog: scope.controller.skills),
+          ),
+        );
+      case AppSettingEntryId.assistantSchedules:
+        if (scope == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '定时任务',
+            builder: (_) => PlanningSchedulesPage(
+              controller: scope.controller,
+              development: scope.development,
+            ),
+          ),
+        );
+      case AppSettingEntryId.assistantSpeechInput:
+        if (scope == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '语音输入',
+            builder: (_) => AssistantSpeechSettingsPage(
+              controller: scope.controller,
+              createVoiceTest: scope.createVoiceTest,
+            ),
+          ),
+        );
+      case AppSettingEntryId.assistantVoiceOutput:
+        if (scope == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '朗读与音色',
+            builder: (_) => AssistantVoiceOutputSettingsPage(
+              controller: scope.controller,
+              voiceOutput: scope.voiceOutput,
+            ),
+          ),
+        );
+      case AppSettingEntryId.assistantVoiceCall:
+        if (scope == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '语音通话',
+            builder: (_) =>
+                AssistantCallSettingsPage(controller: scope.controller),
+          ),
+        );
+      case AppSettingEntryId.assistantMemory:
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: 'AI 日记本',
+            builder: (_) => const MemoryPage(),
+          ),
+        );
+      case AppSettingEntryId.assistantWebSearch:
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '联网搜索',
+            builder: (_) => const WebSettingsPage(),
+          ),
+        );
+      case AppSettingEntryId.assistantAutoAnalysis:
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '自动总结',
+            builder: (_) => const AnalysisSettingsPage(),
+          ),
+        );
+      case AppSettingEntryId.assistantSupervision:
+        final policy = scope?.controller.proactivePolicy;
+        if (policy == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '主动监督',
+            builder: (_) => AssistantSupervisionPage(
+              preferences: policy.preferences,
+              usage: scope?.usage,
+            ),
+          ),
+        );
+      case AppSettingEntryId.assistantDevelopment:
+        final dev = scope?.development;
+        if (dev == null) return;
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '开发模式',
+            builder: (_) => DevelopmentModeSettingsPage(controller: dev),
+          ),
+        );
+      case AppSettingEntryId.appearance:
+        if (themeSettings != null) unawaited(_chooseTheme(themeSettings));
+      case AppSettingEntryId.uiScale:
+        if (uiScale != null) unawaited(_chooseUiScale(uiScale));
+      case AppSettingEntryId.motion:
+        if (motion != null) unawaited(_chooseMotion(motion));
+      case AppSettingEntryId.todayWidget:
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '今日任务小组件',
+            maxWidth: 960,
+            builder: (_) => const TodayWidgetSettingsPage(),
+          ),
+        );
+      case AppSettingEntryId.usageWidget:
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '使用统计小组件',
+            maxWidth: 960,
+            builder: (_) => const UsageWidgetSettingsPage(),
+          ),
+        );
+      case AppSettingEntryId.permissions:
+        if (_capabilities?.platform == DevicePlatform.android) {
+          unawaited(_openAndroidPermissionManager());
+        } else {
+          _searchController.clear();
+          setState(() => _searchQuery = '');
+        }
+      case AppSettingEntryId.about:
+        unawaited(
+          openDetailPane<void>(
+            context,
+            label: '关于 MissionBook',
+            builder: (_) => AboutPage(version: _capabilities?.version),
+          ),
+        );
+    }
   }
 
   Widget _buildAssistantAndDataSection(BuildContext context) {
@@ -291,6 +706,17 @@ class _SettingsPageState extends State<SettingsPage>
                   controller: scope.controller,
                   development: scope.development,
                 ),
+              ),
+            ),
+          if (widget.dataManagement case final management?)
+            AppSettingsRow(
+              key: const Key('settings-storage-entry'),
+              icon: Icons.storage_rounded,
+              title: '数据管理',
+              help: '查看本机与云端占用，按类别删除数据',
+              onTap: () => openDetailPane<void>(
+                context, label: '数据管理',
+                builder: (_) => DataManagementPage(service: management),
               ),
             ),
           AppSettingsRow(
@@ -331,7 +757,7 @@ class _SettingsPageState extends State<SettingsPage>
               key: const Key('settings-sync-center-entry'),
               icon: Icons.cloud_sync_outlined,
               title: '云端同步',
-              help: '手动同步、冲突处理与同步前快照还原',
+              help: '细分同步范围、冲突处理、模型同步与快照还原',
               onTap: () => openDetailPane<void>(
                 context,
                 label: '云端同步',

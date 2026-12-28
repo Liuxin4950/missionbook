@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
@@ -21,6 +22,7 @@ import android.speech.tts.UtteranceProgressListener
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.Locale
 
 /** Audio device adapter for the shared planning workspace. All business state stays in Dart. */
@@ -38,14 +40,19 @@ internal object AssistantVoiceCallAudio {
     @Volatile private var muted = false
     private var previousMode: Int? = null
     private var audioFocus: AudioFocusRequest? = null
+    private var mediaAudioFocus: AudioFocusRequest? = null
     private var speakerOn = true
     private var speechRate = 1f
+    private var selectedVoiceName: String? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsGeneration = 0
     private var ttsInstanceGeneration = 0
+    private var mediaPlayer: MediaPlayer? = null
+    private var mediaGeneration = 0
     private data class PendingSpeech(val text: String, val id: String, val generation: Int, val result: MethodChannel.Result)
     private val pendingSpeech = mutableListOf<PendingSpeech>()
+    private val pendingVoiceQueries = mutableListOf<MethodChannel.Result>()
 
     fun attach(context: Context, messenger: BinaryMessenger) {
         detach()
@@ -104,11 +111,30 @@ internal object AssistantVoiceCallAudio {
                         tts?.setSpeechRate(speechRate)
                         result.success(null)
                     }
+                    "listVoices" -> {
+                        listVoices(app, result)
+                    }
+                    "setVoice" -> {
+                        val requested = call.argument<String>("name")?.trim().orEmpty()
+                        selectedVoiceName = requested.ifEmpty { null }
+                        if (ttsReady) applySelectedVoice()
+                        result.success(null)
+                    }
                     "speak" -> {
                         val text = call.argument<String>("text").orEmpty()
                         val id = call.argument<String>("utteranceId").orEmpty()
                         if (text.isBlank() || id.isBlank()) result.error("invalid_argument", "文字和语音段标识不能为空", null)
                         else speak(app, text, id, result)
+                    }
+                    "playAudioFile" -> {
+                        val path = call.argument<String>("path").orEmpty()
+                        val id = call.argument<String>("utteranceId").orEmpty()
+                        val forCall = call.argument<Boolean>("forCall") == true
+                        if (path.isBlank() || id.isBlank()) {
+                            result.error("invalid_argument", "音频路径和语音段标识不能为空", null)
+                        } else {
+                            playAudioFile(path, id, forCall, result)
+                        }
                     }
                     "stopSpeaking" -> {
                         if (stopSpeech()) result.success(null)
@@ -199,6 +225,37 @@ internal object AssistantVoiceCallAudio {
         runCatching { audioManager?.abandonAudioFocusRequest(request) }
     }
 
+    private fun requestMediaFocus(forCall: Boolean) {
+        if (recorder != null || audioFocus != null) return
+        abandonMediaFocus()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val am = audioManager ?: return
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(
+                        if (forCall) AudioAttributes.USAGE_VOICE_COMMUNICATION
+                        else AudioAttributes.USAGE_MEDIA,
+                    )
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener { /* 短语音片段按需播放，不抢占长焦点。 */ }
+            .build()
+        if (runCatching { am.requestAudioFocus(request) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            mediaAudioFocus = request
+        } else {
+            runCatching { am.abandonAudioFocusRequest(request) }
+        }
+    }
+
+    private fun abandonMediaFocus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val request = mediaAudioFocus ?: return
+        mediaAudioFocus = null
+        runCatching { audioManager?.abandonAudioFocusRequest(request) }
+    }
+
     /** 免提扬声器或听筒；连接耳机时优先耳机。仅在通话音频会话期间调整。 */
     @Suppress("DEPRECATION")
     private fun routeSpeaker() {
@@ -235,26 +292,28 @@ internal object AssistantVoiceCallAudio {
         if (mode != null) runCatching { am.mode = mode }
     }
 
-    private fun speak(context: Context, text: String, id: String, result: MethodChannel.Result) {
-        pendingSpeech.add(PendingSpeech(text, id, ttsGeneration, result))
-        if (ttsReady) { flushPendingSpeech(); return }
-        if (tts != null) return
+    private fun ensureTtsInitialized(context: Context) {
+        if (ttsReady || tts != null) return
         val instance = ++ttsInstanceGeneration
         tts = TextToSpeech(context) { status ->
             main.post {
                 if (instance != ttsInstanceGeneration) return@post
                 if (methods == null || tts == null) {
                     failPendingSpeech("cancelled", "语音服务已关闭")
+                    flushPendingVoiceQueries(emptyList())
                 } else if (status != TextToSpeech.SUCCESS) {
                     tts?.shutdown(); tts = null
                     failPendingSpeech("tts_failed", "无法初始化系统语音引擎")
+                    flushPendingVoiceQueries(emptyList())
                 } else {
                     val language = tts?.setLanguage(Locale.CHINESE) ?: TextToSpeech.LANG_NOT_SUPPORTED
                     if (language < TextToSpeech.LANG_AVAILABLE) {
                         tts?.shutdown(); tts = null
                         failPendingSpeech("tts_failed", "系统语音引擎不支持中文朗读")
+                        flushPendingVoiceQueries(emptyList())
                     } else {
                         tts?.setSpeechRate(speechRate)
+                        applySelectedVoice()
                         ttsReady = true
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String) = postTts("ttsStart", utteranceId)
@@ -262,11 +321,143 @@ internal object AssistantVoiceCallAudio {
                             @Deprecated("Deprecated in Android")
                             override fun onError(utteranceId: String) = postTts("ttsError", utteranceId)
                         })
+                        flushPendingVoiceQueries(collectInstalledVoices())
                         flushPendingSpeech()
                     }
                 }
             }
         }
+    }
+
+    private fun listVoices(context: Context, result: MethodChannel.Result) {
+        if (ttsReady) {
+            result.success(collectInstalledVoices())
+            return
+        }
+        pendingVoiceQueries.add(result)
+        ensureTtsInitialized(context)
+    }
+
+    private fun flushPendingVoiceQueries(voices: List<Map<String, Any>>) {
+        val pending = pendingVoiceQueries.toList()
+        pendingVoiceQueries.clear()
+        pending.forEach { it.success(voices) }
+    }
+
+    private fun collectInstalledVoices(): List<Map<String, Any>> {
+        val engine = tts ?: return emptyList()
+        val raw = runCatching { engine.voices }.getOrNull() ?: return emptyList()
+        return raw
+            .filter { voice ->
+                val name = voice.name
+                !name.isNullOrBlank() && !voice.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            }
+            .sortedWith(
+                compareBy<android.speech.tts.Voice>(
+                    { !it.locale.language.equals("zh", ignoreCase = true) },
+                    { it.isNetworkConnectionRequired },
+                    { it.locale.toLanguageTag() },
+                    { it.name },
+                ),
+            )
+            .map { voice ->
+                mapOf(
+                    "name" to voice.name,
+                    "locale" to voice.locale.toLanguageTag(),
+                    "networkRequired" to voice.isNetworkConnectionRequired,
+                )
+            }
+    }
+
+    private fun applySelectedVoice() {
+        val engine = tts ?: return
+        val wanted = selectedVoiceName
+        if (wanted.isNullOrBlank()) {
+            runCatching { engine.setLanguage(Locale.CHINESE) }
+            return
+        }
+        val match = runCatching { engine.voices }
+            .getOrNull()
+            ?.firstOrNull { it.name == wanted }
+        if (match != null) {
+            runCatching { engine.voice = match }
+        }
+    }
+
+    private fun speak(context: Context, text: String, id: String, result: MethodChannel.Result) {
+        stopMediaPlayer()
+        pendingSpeech.add(PendingSpeech(text, id, ttsGeneration, result))
+        if (ttsReady) { flushPendingSpeech(); return }
+        ensureTtsInitialized(context)
+    }
+
+    private fun playAudioFile(path: String, id: String, forCall: Boolean, result: MethodChannel.Result) {
+        val file = File(path)
+        if (!file.exists() || !file.isFile) {
+            result.error("audio_missing", "找不到待播放音频文件", null)
+            return
+        }
+        stopMediaPlayer()
+        val generation = ++mediaGeneration
+        val useCallStream = forCall || recorder != null
+        requestMediaFocus(useCallStream)
+        val player = MediaPlayer()
+        try {
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(
+                        if (useCallStream) AudioAttributes.USAGE_VOICE_COMMUNICATION
+                        else AudioAttributes.USAGE_MEDIA,
+                    )
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            player.setDataSource(path)
+            player.setOnCompletionListener { mp ->
+                main.post {
+                    if (mediaPlayer === mp) mediaPlayer = null
+                    runCatching { mp.release() }
+                    abandonMediaFocus()
+                    if (generation == mediaGeneration) postTts("ttsDone", id)
+                }
+            }
+            player.setOnErrorListener { mp, what, extra ->
+                main.post {
+                    if (mediaPlayer === mp) mediaPlayer = null
+                    runCatching { mp.release() }
+                    abandonMediaFocus()
+                    if (generation == mediaGeneration) {
+                        postTts("ttsError", id, "音频播放失败（$what/$extra）")
+                    }
+                }
+                true
+            }
+            player.prepare()
+            mediaPlayer = player
+            result.success(null)
+            postTts("ttsStart", id)
+            player.start()
+        } catch (e: Exception) {
+            if (mediaPlayer === player) mediaPlayer = null
+            runCatching { player.release() }
+            abandonMediaFocus()
+            result.error("audio_play_failed", e.message ?: "无法播放合成音频", null)
+        }
+    }
+
+    private fun stopMediaPlayer() {
+        mediaGeneration++
+        val old = mediaPlayer
+        mediaPlayer = null
+        if (old != null) {
+            runCatching {
+                old.setOnCompletionListener(null)
+                old.setOnErrorListener(null)
+                if (old.isPlaying) old.stop()
+            }
+            runCatching { old.release() }
+        }
+        abandonMediaFocus()
     }
 
     private fun flushPendingSpeech() {
@@ -297,18 +488,27 @@ internal object AssistantVoiceCallAudio {
 
     private fun stopSpeech(): Boolean {
         ttsGeneration++
+        stopMediaPlayer()
         failPendingSpeech("cancelled", "朗读已取消")
         if (!ttsReady) return true
         return runCatching { tts?.stop() == TextToSpeech.SUCCESS }.getOrDefault(false)
     }
 
-    private fun postTts(type: String, id: String) { main.post { emit(mapOf("type" to type, "utteranceId" to id)) } }
+    private fun postTts(type: String, id: String, message: String? = null) {
+        main.post {
+            val payload = mutableMapOf<String, Any>("type" to type, "utteranceId" to id)
+            if (!message.isNullOrBlank()) payload["message"] = message
+            emit(payload)
+        }
+    }
+
     private fun emit(data: Map<String, Any>) { sink?.success(data) }
 
     fun detach() {
         stopCapture()
         stopSpeech()
         ttsInstanceGeneration++
+        flushPendingVoiceQueries(emptyList())
         tts?.stop(); tts?.shutdown(); tts = null; ttsReady = false
         methods?.setMethodCallHandler(null); methods = null
         events?.setStreamHandler(null); events = null; sink = null
@@ -316,6 +516,7 @@ internal object AssistantVoiceCallAudio {
         audioManager = null
         speakerOn = true
         speechRate = 1f
+        selectedVoiceName = null
     }
 
     private val HEADSETS = setOf(

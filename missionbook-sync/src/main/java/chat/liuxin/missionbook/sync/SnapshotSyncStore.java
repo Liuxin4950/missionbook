@@ -79,6 +79,18 @@ public class SnapshotSyncStore {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    /** 只汇总当前账号的已登记快照与去重附件，单条查询保证同一读视图。 */
+    public StorageUsage storageUsage(String account) {
+        return jdbc.queryForObject("""
+                SELECT COALESCE(MAX(version), 0), COUNT(*), COALESCE(SUM(size), 0),
+                       (SELECT COALESCE(SUM(size), 0) FROM sync_files WHERE account_id = ?)
+                FROM sync_snapshots WHERE account_id = ?
+                """, (rs, index) -> new StorageUsage(rs.getLong(1), rs.getLong(2),
+                rs.getLong(3), rs.getLong(4)), account, account);
+    }
+
+    public record StorageUsage(long version, long snapshots, long snapshotBytes, long fileBytes) {}
+
     public Download download(String account, long version) {
         List<StoredRow> rows = jdbc.query("""
                 SELECT version, sha256, size, schema_version, schema_fingerprint, device_id, created_at, storage_path
@@ -113,6 +125,13 @@ public class SnapshotSyncStore {
             String sha256,
             byte[] bytes,
             Map<String, Long> attachmentSizes) {
+        return save(account, baseVersion, uploadId, deviceId, schemaVersion, schemaFingerprint,
+                sha256, bytes, attachmentSizes, false);
+    }
+
+    Upload save(String account, long baseVersion, String uploadId, String deviceId,
+                int schemaVersion, String schemaFingerprint, String sha256, byte[] bytes,
+                Map<String, Long> attachmentSizes, boolean cleanup) {
         if (bytes.length == 0 || bytes.length > MAX_SNAPSHOT_BYTES) {
             throw new ApiException(ApiErrorCode.PAYLOAD_TOO_LARGE);
         }
@@ -120,7 +139,7 @@ public class SnapshotSyncStore {
         LockedUpload locked;
         try {
             locked = transactions.execute(status -> uploadLocked(account, baseVersion, uploadId,
-                    deviceId, schemaVersion, schemaFingerprint, sha256, bytes, attachmentSizes, writtenTarget));
+                    deviceId, schemaVersion, schemaFingerprint, sha256, bytes, attachmentSizes, writtenTarget, cleanup));
         } catch (RuntimeException exception) {
             // 事务回滚时回收本次新写入的快照文件，避免留下无数据库行的孤儿文件。
             Path target = writtenTarget.get();
@@ -145,7 +164,7 @@ public class SnapshotSyncStore {
             String sha256,
             byte[] bytes,
             Map<String, Long> attachmentSizes,
-            AtomicReference<Path> writtenTarget) {
+            AtomicReference<Path> writtenTarget, boolean cleanup) {
         lockAccount(account);
         // 幂等：同一客户端上传编号已经提交过（哪怕响应丢失后重试），直接返回原版本。
         List<Head> previous = jdbc.query("""
@@ -202,7 +221,7 @@ public class SnapshotSyncStore {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, account, nextVersion, sha256, bytes.length, schemaVersion, schemaFingerprint,
                 deviceId, uploadId, relative, Timestamp.from(createdAt));
-        PruneResult prune = pruneLocked(account);
+        PruneResult prune = pruneLocked(account, cleanup ? 1 : RETAINED_SNAPSHOTS);
         return new LockedUpload(
                 new Upload(new Head(nextVersion, sha256, bytes.length, schemaVersion,
                         schemaFingerprint, deviceId, createdAt), true),
@@ -214,20 +233,20 @@ public class SnapshotSyncStore {
      * 保留最近 RETAINED_SNAPSHOTS 个快照并删除不再被保留快照引用的附件。
      * 仍在事务内执行，调用方持有账号级事务锁，避免与并发上传交叉。
      */
-    private PruneResult pruneLocked(String account) {
+    private PruneResult pruneLocked(String account, int retain) {
         List<StoredRow> rows = jdbc.query("""
                 SELECT version, sha256, size, schema_version, schema_fingerprint, device_id, created_at, storage_path
                 FROM sync_snapshots
                 WHERE account_id = ?
                 ORDER BY version DESC
                 """, storedMapper(), account);
-        if (rows.size() <= RETAINED_SNAPSHOTS) {
+        if (rows.size() <= retain && retain != 1) {
             return new PruneResult(List.of(), List.of());
         }
         List<Path> snapshotDeletions = new ArrayList<>();
         List<StoredRow> retained = new ArrayList<>();
         for (StoredRow row : rows) {
-            if (retained.size() < RETAINED_SNAPSHOTS) {
+            if (retained.size() < retain) {
                 retained.add(row);
             } else {
                 jdbc.update("DELETE FROM sync_snapshots WHERE account_id = ? AND version = ?",
@@ -239,6 +258,7 @@ public class SnapshotSyncStore {
         for (StoredRow row : retained) {
             Set<String> hashes = attachmentHashesFromFile(resolve(row.storagePath));
             if (hashes == null) {
+                if (retain == 1) throw new ApiException(ApiErrorCode.SERVICE_UNAVAILABLE);
                 // 任一份保留快照读取/解析失败时中止附件清理，避免误删仍被引用的原件。
                 return new PruneResult(snapshotDeletions, List.of());
             }

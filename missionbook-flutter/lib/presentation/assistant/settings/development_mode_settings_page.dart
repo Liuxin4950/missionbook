@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../application/assistant/development_compatibility.dart';
 import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_runtime.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import '../../widgets/app_chrome.dart';
@@ -15,6 +17,7 @@ import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/app_top_bar.dart';
 import '../../widgets/detail_pane.dart';
 
+import '../shared/development_install_progress.dart';
 import '../workbench/development_workbench_page.dart';
 
 /// 开发模式环境设置：安装、启动、停止与权限。工作区仍在开发会话左侧管理。
@@ -50,10 +53,7 @@ class _DevelopmentModeSettingsPageState
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxWidth: pageContentMaxWidth(
-              context,
-              AppLayout.settingsMaxWidth,
-            ),
+            maxWidth: pageContentMaxWidth(context, AppLayout.settingsMaxWidth),
           ),
           child: ListenableBuilder(
             listenable: _controller,
@@ -120,78 +120,18 @@ class _DevelopmentModeSettingsPageState
                         padding: EdgeInsets.zero,
                         child: _environmentCard(context),
                       ),
+                      AppSettingsSection(
+                        title: '版本速览',
+                        padding: EdgeInsets.zero,
+                        child: _versionCard(context),
+                      ),
                       if (_controller.bridge case final bridge?)
                         AppSettingsSection(
                           title: 'MissionBook 互通',
                           padding: EdgeInsets.zero,
                           child: ListenableBuilder(
                             listenable: bridge,
-                            builder: (context, _) {
-                              final enabled = _controller.bridgeEnabled;
-                              final configurable =
-                                  !_controller.runtimeStatus.running &&
-                                  !_controller.environmentBusy &&
-                                  !bridge.active;
-                              return Column(
-                                children: [
-                                  AppSettingsRow(
-                                    icon: Icons.cable_rounded,
-                                    title: '允许本机 DSH 使用日程工具',
-                                    value: bridge.connected
-                                        ? '已连接'
-                                        : bridge.active
-                                        ? '等待发现'
-                                        : null,
-                                    help: bridge.connected
-                                        ? '已连接 · 本次环境内各会话共享授权，关闭立即撤销。'
-                                        : bridge.active
-                                        ? '等待 DSH 发现工具'
-                                        : _controller.runtimeStatus.running
-                                        ? '请先停止环境，再启用互通并重新启动。'
-                                        : '仅本次启动生效。可读任务名称、时间和时长，导入固定日程需在应用内确认。',
-                                    enabled: enabled || configurable,
-                                    trailing: Switch(
-                                      value: enabled,
-                                      onChanged: enabled || configurable
-                                          ? (v) => unawaited(
-                                              _controller.setBridgeEnabled(v),
-                                            )
-                                          : null,
-                                    ),
-                                    onTap: enabled || configurable
-                                        ? () => unawaited(
-                                            _controller.setBridgeEnabled(
-                                              !enabled,
-                                            ),
-                                          )
-                                        : null,
-                                  ),
-                                  if (enabled &&
-                                      bridge.createBusiness != null) ...[
-                                    appSettingsRowDivider,
-                                    AppSettingsRow(
-                                      icon: Icons.hub_outlined,
-                                      title: '同时开放全部规划业务工具',
-                                      help:
-                                          '允许所有本机 DSH 会话查询任务、目标、记录、材料、记忆和应用使用情况，使用联网检索与图片分析。数据可能发送至所用模型及搜索服务。写入需逐次确认。',
-                                      enabled: configurable,
-                                      trailing: Switch(
-                                        value: _controller.fullBridgeAccess,
-                                        onChanged: configurable
-                                            ? _controller.setFullBridgeAccess
-                                            : null,
-                                      ),
-                                      onTap: configurable
-                                          ? () =>
-                                                _controller.setFullBridgeAccess(
-                                                  !_controller.fullBridgeAccess,
-                                                )
-                                          : null,
-                                    ),
-                                  ],
-                                ],
-                              );
-                            },
+                            builder: (context, _) => _bridgeCard(context),
                           ),
                         ),
                       AppSettingsSection(
@@ -203,11 +143,6 @@ class _DevelopmentModeSettingsPageState
                         title: '工作区与工作台',
                         padding: EdgeInsets.zero,
                         child: _workspaceAndWorkbenchCard(context),
-                      ),
-                      AppSettingsSection(
-                        title: '环境版本与工具链',
-                        padding: EdgeInsets.zero,
-                        child: _versionCard(context),
                       ),
                       AppSettingsSection(
                         title: '开发权限',
@@ -224,6 +159,125 @@ class _DevelopmentModeSettingsPageState
       ),
     ),
   );
+
+  Future<void> _toggleBridge(bool enable) async {
+    final controller = _controller;
+    if (!enable || !controller.runtimeStatus.running) {
+      await controller.setBridgeEnabled(enable);
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('重启环境并开启日程互通？'),
+        content: const Text(
+          '重启会断开本机 DSH 会话并中断运行中的任务。本次启动的所有会话均可读取任务名称、时间和时长，导入日程仍需确认。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('重启并开启'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true && identical(controller, _controller)) {
+      await controller.restartWithScheduleBridge();
+    }
+  }
+
+  Widget _bridgeCard(BuildContext context) {
+    final bridge = _controller.bridge!;
+    final enabled = _controller.bridgeEnabled;
+    final running = _controller.runtimeStatus.running;
+    final busy = _controller.environmentBusy || _controller.activating;
+    final task = _controller.isRunning || _controller.sending;
+    final canToggle = enabled || !(busy || task || bridge.active);
+    final configurable = !running && !busy && !bridge.active;
+    final hint = enabled
+        ? bridge.connected
+              ? '已连接，关闭开关可立即撤销授权。'
+              : bridge.active
+              ? '等待 DSH 连接日程工具。'
+              : '下次启动环境时生效，仅限本次启动。'
+        : busy
+        ? '环境正在处理中，完成后可开启互通。'
+        : task
+        ? '开发任务运行中，结束后可开启互通。'
+        : bridge.active
+        ? '正在关闭互通，请稍候。'
+        : running
+        ? 'DSH 正在运行，开启互通需要重启环境。'
+        : '下次启动后，所有本机 DSH 会话均可读取任务名称、时间和时长。导入日程需确认。';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppSettingsRow(
+          icon: Icons.cable_rounded,
+          title: '允许本机 DSH 使用日程工具',
+          wrapValue: true,
+          enabled: canToggle,
+          trailing: Switch(
+            key: const Key('development-schedule-bridge'),
+            value: enabled,
+            onChanged: canToggle
+                ? (value) => unawaited(_toggleBridge(value))
+                : null,
+          ),
+          onTap: canToggle ? () => unawaited(_toggleBridge(!enabled)) : null,
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppMetrics.spaceMd,
+            0,
+            AppMetrics.spaceMd,
+            AppMetrics.spaceMd,
+          ),
+          child: Text(
+            hint,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: context.appColors.textSecondary,
+            ),
+          ),
+        ),
+        if (enabled && bridge.createBusiness != null) ...[
+          appSettingsRowDivider,
+          AppSettingsRow(
+            icon: Icons.hub_outlined,
+            title: '同时开放全部规划业务工具',
+            help:
+                '允许所有本机 DSH 会话查询任务、目标、记录、材料、记忆和应用使用情况，使用联网检索与图片分析。数据可能发送至所用模型及搜索服务。写入需逐次确认。',
+            trailing: configurable
+                ? Switch(
+                    value: _controller.fullBridgeAccess,
+                    onChanged: _controller.setFullBridgeAccess,
+                  )
+                : null,
+            value: configurable
+                ? null
+                : _controller.fullBridgeAccess
+                ? '已开启'
+                : '未开启',
+            wrapValue: true,
+            onTap: configurable
+                ? () => _controller.setFullBridgeAccess(
+                    !_controller.fullBridgeAccess,
+                  )
+                : null,
+          ),
+          if (!configurable)
+            const Padding(
+              padding: EdgeInsets.all(AppMetrics.spaceMd),
+              child: Text('如需更改工具范围，请先停止环境，再开启互通并选择工具。'),
+            ),
+        ],
+      ],
+    );
+  }
 
   Widget _runtimeCard(BuildContext context) {
     final root = _controller.rootStatus;
@@ -393,242 +447,256 @@ class _DevelopmentModeSettingsPageState
   );
 
   Widget _versionCard(BuildContext context) {
-    final compatibility = _controller.compatibility;
     final status = _controller.runtimeStatus;
-    final warning = status.runtimeWarning;
-    final toolchainSummary = [
-      for (final (key, name) in const [
-        ('git', 'Git'),
-        ('python', 'Python'),
-        ('pnpm', 'pnpm'),
-      ])
-        if (status.toolchain[key] case final version? when version.isNotEmpty)
-          '$name $version',
-      for (final entry in status.toolchain.entries)
-        if (!const {'node', 'git', 'python', 'pnpm'}.contains(entry.key) &&
-            entry.value.trim().isNotEmpty)
-          '${entry.key} ${entry.value}',
-    ];
-    return Column(
-      children: [
-        for (final (icon, title, version) in [
-          (Icons.memory_rounded, '运行环境', status.runtimeVersion),
-          (Icons.hub_rounded, 'DSH', status.dshVersion),
-          (Icons.data_object_rounded, 'Node', status.nodeVersion),
-          (
-            Icons.build_circle_outlined,
-            '基础工具链',
-            toolchainSummary.isEmpty
-                ? '未检测到 Git / Python'
-                : toolchainSummary.join(' · '),
-          ),
-          if (_controller.supportsBackendSelection) ...[
-            (Icons.dns_rounded, 'Ubuntu', status.ubuntuVersion),
-            (Icons.cable_rounded, '桥接版本', status.bridgeVersion),
-          ],
-          (Icons.developer_board_rounded, '架构', status.abi),
-        ]) ...[
-          AppSettingsRow(
-            icon: icon,
-            title: title,
-            value: version == null || version.trim().isEmpty
-                ? '未读取'
-                : version,
-          ),
-          appSettingsRowDivider,
-        ],
-        AppSettingsRow(
-          icon: compatibility == DevelopmentCompatibilityState.verified
-              ? Icons.verified_outlined
-              : Icons.info_outline_rounded,
-          title: '兼容性',
-          value: compatibility.label,
-          trailing: Icon(
-            compatibility == DevelopmentCompatibilityState.verified
-                ? Icons.check_circle_outline_rounded
-                : Icons.warning_amber_rounded,
-            color: compatibility == DevelopmentCompatibilityState.verified
-                ? context.appColors.primary
-                : context.appColors.warning,
-          ),
-        ),
-        if (warning != null && warning.trim().isNotEmpty) ...[
-          appSettingsRowDivider,
-          Padding(
-            padding: const EdgeInsets.all(AppMetrics.spaceMd),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final style = AppTheme.actionGroupStyle(context);
+    final text = Theme.of(context).textTheme;
+    final colors = context.appColors;
+    final entries = {
+      ...status.toolVersions,
+      'ubuntu': ?status.ubuntuVersion,
+      'bridge': ?status.bridgeVersion,
+      if (status.abi.isNotEmpty) 'arch': status.abi,
+    }.entries.toList();
+    const labels = {
+      'node': 'Node.js', 'dsh': 'DSH', 'git': 'Git', 'python': 'Python',
+      'rg': 'ripgrep', 'ssh': 'SSH', 'ubuntu': 'Ubuntu', 'bridge': '桥接', 'arch': '架构',
+    };
+    return Padding(
+      padding: const EdgeInsets.all(AppMetrics.spaceMd),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_controller.loading || _controller.refreshingTools)
+          const LinearProgressIndicator(semanticsLabel: '正在检测版本'),
+        if (!_controller.isNativeDesktop && !status.installed)
+          const Text('安装 Linux 环境后可查看工具版本。')
+        else ...[
+          if (status.isolatedNode || _controller.supportsBackendSelection)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppMetrics.spaceMd),
+              child: Text(status.isolatedNode
+                  ? 'Node.js 和 npm 使用应用独立版本'
+                  : '版本来自 Linux 环境包及本机安装记录',
+                  style: text.bodySmall?.copyWith(color: colors.textSecondary)),
+            ),
+          LayoutBuilder(builder: (context, box) {
+            const gap = AppMetrics.spaceMd;
+            final min = MediaQuery.textScalerOf(context).scale(136);
+            final columns = ((box.maxWidth + gap) / (min + gap)).floor().clamp(1, 3);
+            return Wrap(
+              spacing: gap,
+              runSpacing: AppMetrics.spaceLg,
               children: [
-                Icon(
-                  Icons.warning_amber_rounded,
-                  size: AppMetrics.iconSm,
-                  color: context.appColors.warning,
-                ),
-                const SizedBox(width: AppMetrics.spaceSm),
-                Expanded(
-                  child: Text(
-                    warning,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: context.appColors.textSecondary,
+                for (final entry in entries)
+                  SizedBox(
+                    key: ValueKey('development-tool-${entry.key}'),
+                    width: (box.maxWidth - (columns - 1) * gap) / columns,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(labels[entry.key] ?? entry.key, style: text.labelMedium?.copyWith(color: colors.textSecondary)),
+                        const SizedBox(height: AppMetrics.spaceXs),
+                        Text(entry.value, style: text.titleSmall?.copyWith(
+                          color: entry.key == 'node' && status.nodeCompatible == false
+                              ? colors.warning : colors.textPrimary,
+                        )),
+                      ],
                     ),
                   ),
-                ),
               ],
-            ),
-          ),
+            );
+          }),
         ],
-        appSettingsRowDivider,
-        AppSettingsRow(
-          icon: Icons.copy_all_rounded,
-          title: '复制诊断信息',
-          help: '复制版本、工具链与错误码（已脱敏）',
-          onTap: () => unawaited(_copyDiagnostics(context)),
+        const SizedBox(height: AppMetrics.spaceLg),
+        _environmentActions(context, [
+          OutlinedButton.icon(
+            style: style,
+            onPressed: _controller.maintenanceBusy ? null : _controller.refreshTools,
+            icon: const Icon(Icons.refresh_rounded),
+            label: Text(_controller.refreshingTools ? '检测中' : '重新检测'),
+          ),
+          OutlinedButton.icon(
+            style: style,
+            onPressed: () => unawaited(_copyDiagnostics(context)),
+            icon: const Icon(Icons.copy_all_rounded),
+            label: const Text('复制诊断'),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Future<void> _repairNode() async {
+    final controller = _controller;
+    if (controller.runtimeStatus.running) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('升级独立 Node.js？'),
+          content: const Text('将停止本机 DSH，安装匹配的 Node.js 和 npm，完成后重新启动。互通授权将关闭，系统版本和项目文件不变。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('升级并重启')),
+          ],
         ),
-      ],
+      );
+      if (confirmed != true || !mounted || controller != _controller) return;
+    }
+    await controller.repairNode();
+    if (!mounted || controller != _controller) return;
+    final status = controller.runtimeStatus;
+    if (controller.error == null && status.isolatedNode && status.nodeCompatible == true) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('已切换到独立 Node.js ${status.nodeVersion}，符合 DSH 要求。'),
+      ));
+    }
+  }
+
+  Widget _nodeWarning(BuildContext context, String message) {
+    final colors = context.appColors;
+    final desktop = _controller.isNativeDesktop;
+    final windows = _controller.isWindowsNative;
+    final repairable = _controller.runtimeStatus.nodeCompatible == false;
+    return Container(
+      margin: const EdgeInsets.all(AppMetrics.spaceMd),
+      padding: const EdgeInsets.all(AppMetrics.spaceMd),
+      decoration: BoxDecoration(color: colors.warningSoft,
+          borderRadius: BorderRadius.circular(AppMetrics.radiusMd)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(message, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: colors.warning)),
+        if (repairable) ...[
+          const SizedBox(height: AppMetrics.spaceSm),
+          Text(windows
+              ? '仅升级应用内的 Node.js 和 npm，系统版本不变。'
+              : desktop ? '请在系统中升级 Node.js，然后重新检测并重启环境。'
+              : 'Node.js 随 Linux 环境包更新，可在下方检查环境更新。',
+              style: Theme.of(context).textTheme.bodySmall),
+          if (desktop) ...[
+            const SizedBox(height: AppMetrics.spaceSm),
+            Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
+              key: const Key('development-node-repair'),
+              style: AppTheme.actionGroupStyle(context),
+              onPressed: _controller.maintenanceBusy || _controller.hasActiveTask ? null :
+                windows ? _repairNode : () => launchUrl(
+                  Uri.https('nodejs.org', '/en/download'), mode: LaunchMode.externalApplication),
+              icon: const Icon(Icons.upgrade_rounded),
+              label: Text(windows ? '升级 Node.js' : '获取 Node.js'),
+            )),
+          ],
+        ],
+      ]),
     );
   }
 
   Widget _environmentCard(BuildContext context) {
-    final progress = _controller.progress;
+    final actionStyle = AppTheme.actionGroupStyle(context);
     final status = _controller.runtimeStatus;
-    final installed = status.installed;
-    final corrupt = status.corrupt;
-    final running = status.running;
-    final busy = _controller.environmentBusy;
+    final desktop = _controller.isNativeDesktop;
+    final installing = _controller.installing;
+    final installed = status.installed && !status.corrupt;
     final update = _controller.update;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final busy = _controller.maintenanceBusy;
+    final active = _controller.hasActiveTask;
+    final compatibility = _controller.compatibility;
+    final available = update?.updateAvailable == true;
+    final target = installing
+        ? _controller.installTarget
+        : update?.remoteVersion;
+    final state = installing
+        ? (_controller.repairingNode || _controller.installTarget != null ? '升级中' : '安装中')
+        : status.corrupt
+        ? '需重装'
+        : !installed
+        ? '未安装'
+        : _controller.connecting
+        ? '连接中'
+        : _controller.starting
+        ? '启动中'
+        : _controller.connected
+        ? '已连接'
+        : status.running
+        ? '运行中'
+        : '已安装 · 未启动';
+    return AppSettingsCardColumn(
       children: [
         AppSettingsRow(
           icon: Icons.memory_rounded,
-          title: _controller.isNativeDesktop ? '本机 DSH 运行环境' : '本机 Linux 运行环境',
-          value: corrupt
-              ? '需重装'
-              : installed
-              ? [
-                  '已安装',
-                  if (status.runtimeVersion case final version?
-                      when version.isNotEmpty)
-                    version,
-                ].join(' · ')
-              : '未安装',
-          help: corrupt
-              ? '环境不完整，需要重新安装'
-              : installed
-              ? [
-                  '已安装',
-                  if (status.runtimeVersion case final version?
-                      when version.isNotEmpty)
-                    version,
-                  if (status.abi.isNotEmpty) status.abi,
-                ].join(' · ')
-              : _controller.isNativeDesktop
-              ? '未安装 · 需本机 Node.js，自动安装 @deepseek-ai/dsh'
-              : '未安装 · 约 233 MiB',
+          title: desktop ? '本机 DSH 运行环境' : '本机 Linux 运行环境',
+          value: state,
+          wrapValue: true,
         ),
-        appSettingsRowDivider,
-        AppSettingsRow(
-          icon: _controller.connected
-              ? Icons.link_rounded
-              : Icons.link_off_rounded,
-          title: _controller.connected
-              ? 'DSH 已连接'
-              : running
-              ? 'DSH 进程已启动'
-              : 'DSH 未启动',
-          help: _controller.connected ? '共享本机 DSH 服务' : '启动后由聊天页连接',
-        ),
-        if (update != null) ...[
-          appSettingsRowDivider,
+        if (installed && !installing) ...[
+          AppSettingsRow(
+            icon: Icons.hub_rounded,
+            title: 'DSH 适配',
+            value: compatibility.label,
+            help: compatibility.description,
+            wrapValue: true,
+          ),
+          if (compatibility != DevelopmentCompatibilityState.verified)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppMetrics.spaceMd, vertical: AppMetrics.spaceXs),
+              child: Text(compatibility.description, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.appColors.textSecondary)),
+            ),
+          if (status.runtimeWarning case final warning?) _nodeWarning(context, warning),
+          if (active)
+            const Padding(padding: EdgeInsets.all(AppMetrics.spaceMd),
+                child: Text('有开发任务正在进行，任务结束后可重启或升级。')),
+        ],
+        if (target != null && (available || installing))
           AppSettingsRow(
             icon: Icons.system_update_alt_rounded,
-            title: update.updateAvailable ? '有可用运行环境更新' : '运行环境已是最新',
-            value: update.remoteVersion ?? update.installedVersion,
-            help: [
-              if (update.installedVersion != null)
-                '当前 ${update.installedVersion}',
-              if (update.remoteVersion != null) '远端 ${update.remoteVersion}',
-            ].join(' · '),
+            title: desktop ? '目标 DSH' : '目标 Linux 环境',
+            value: target,
+            wrapValue: true,
           ),
-        ],
-        if (_controller.installing) ...[
-          appSettingsRowDivider,
+        if (update != null && !available)
+          AppSettingsRow(
+            icon: Icons.check_circle_outline_rounded,
+            title: desktop ? 'DSH 已是最新版本' : 'Linux 环境与发布版本一致',
+          ),
+        if (!desktop && available)
+          const Padding(
+            padding: EdgeInsets.all(AppMetrics.spaceMd),
+            child: Text('升级会替换 Linux 环境，保留 /root 下的项目和会话。请先备份其他目录的文件。'),
+          ),
+        if (installing)
           Padding(
             padding: const EdgeInsets.all(AppMetrics.spaceMd),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                LinearProgressIndicator(
-                  value:
-                      _controller.isNativeDesktop ||
-                          progress == null ||
-                          progress.total <= 0 ||
-                          progress.received <= 0
-                      ? null
-                      : (progress.received / progress.total).clamp(0.0, 1.0),
-                ),
-                const SizedBox(height: AppMetrics.spaceSm),
-                Text(
-                  _controller.isNativeDesktop
-                      ? (progress == null || progress.phase == 'preparing'
-                            ? '正在检查本机 Node.js 与 npm…'
-                            : progress.phase == 'installed'
-                            ? '安装完成，正在启动…'
-                            : '正在通过 npm 安装 @deepseek-ai/dsh…')
-                      : (progress == null || progress.phase == 'preparing'
-                            ? '正在获取运行环境清单…'
-                            : progress.extracting
-                            ? '下载完成，正在解压安装…'
-                            : '已下载 ${(progress.received / 1048576).toStringAsFixed(0)} / ${(progress.total / 1048576).toStringAsFixed(0)} MiB'),
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: _controller.cancelling
-                        ? null
-                        : () => unawaited(_controller.cancelInstall()),
-                    icon: const Icon(Icons.close_rounded),
-                    label: Text(_controller.cancelling ? '正在取消' : '取消安装'),
-                  ),
-                ),
-              ],
-            ),
+            child: DevelopmentInstallProgress(controller: _controller),
           ),
-        ],
-        if (_controller.error != null) ...[
-          appSettingsRowDivider,
+        if (_controller.error case final error?)
           Padding(
             padding: const EdgeInsets.all(AppMetrics.spaceMd),
             child: Text(
-              _controller.error!,
+              error,
               style: TextStyle(color: context.appColors.error),
             ),
           ),
-        ],
-        appSettingsRowDivider,
-        Padding(
-          padding: const EdgeInsets.all(AppMetrics.spaceMd),
-          child: Wrap(
-            spacing: AppMetrics.spaceSm,
-            runSpacing: AppMetrics.spaceSm,
-            children: [
-              if (!installed || corrupt)
+        if (!installing)
+          Padding(
+            padding: const EdgeInsets.all(AppMetrics.spaceMd),
+            child: _environmentActions(context, [
+              if (!installed)
                 FilledButton.icon(
+                  style: actionStyle,
                   onPressed: busy
                       ? null
                       : () => unawaited(_controller.install(connect: false)),
                   icon: const Icon(Icons.download_rounded),
-                  label: Text(
-                    corrupt
-                        ? '重新安装'
-                        : _controller.installing
-                        ? '安装中'
-                        : '下载并安装',
-                  ),
+                  label: Text(status.corrupt ? '重新安装' : '下载并安装'),
                 )
               else ...[
-                if (!running)
+                if (available)
                   FilledButton.icon(
+                    style: actionStyle,
+                    onPressed: busy || active
+                        ? null
+                        : () => unawaited(_controller.upgrade()),
+                    icon: const Icon(Icons.upgrade_rounded),
+                    label: Text(desktop ? '升级 DSH' : '升级环境'),
+                  ),
+                if (!status.running)
+                  FilledButton.tonalIcon(
+                    style: actionStyle,
                     onPressed: busy
                         ? null
                         : () => unawaited(_controller.startRuntimeOnly()),
@@ -637,40 +705,71 @@ class _DevelopmentModeSettingsPageState
                   )
                 else ...[
                   OutlinedButton.icon(
+                    style: actionStyle,
                     onPressed: busy
                         ? null
                         : () => unawaited(_controller.stopEnvironment()),
                     icon: const Icon(Icons.stop_rounded),
                     label: const Text('停止环境'),
                   ),
-                  TextButton.icon(
-                    onPressed: busy
+                  OutlinedButton.icon(
+                    style: actionStyle,
+                    onPressed: busy || active
                         ? null
                         : () => unawaited(_controller.restart()),
                     icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('重启'),
+                    label: const Text('重启环境'),
                   ),
                 ],
-                TextButton.icon(
+                OutlinedButton.icon(
+                  style: actionStyle,
                   onPressed: busy
                       ? null
                       : () => unawaited(_controller.checkUpdate()),
                   icon: const Icon(Icons.system_update_alt_rounded),
                   label: Text(_controller.checkingUpdate ? '检查中' : '检查更新'),
                 ),
-                if (update?.updateAvailable == true)
-                  FilledButton.tonalIcon(
-                    onPressed: busy
-                        ? null
-                        : () => unawaited(_controller.upgrade()),
-                    icon: const Icon(Icons.upgrade_rounded),
-                    label: const Text('升级环境'),
-                  ),
               ],
-            ],
+            ]),
           ),
-        ),
       ],
+    );
+  }
+
+  Widget _environmentActions(BuildContext context, List<Widget> actions) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = AppMetrics.spaceSm;
+        final scaler = MediaQuery.textScalerOf(context);
+        final labelSize = Theme.of(context).textTheme.labelMedium!.fontSize!;
+        final minWidth =
+            AppMetrics.iconMd +
+            gap +
+            2 * AppMetrics.spaceSm +
+            scaler.scale(labelSize) * 4.5;
+        final capacity = ((constraints.maxWidth + gap) / (minWidth + gap))
+            .floor();
+        final columns = capacity >= actions.length
+            ? actions.length
+            : capacity >= 2
+            ? 2
+            : 1;
+        // 每行共用可用宽度，避免由单个按钮的文字长度和默认内边距决定位置。
+        return Column(
+          children: [
+            for (var start = 0; start < actions.length; start += columns) ...[
+              if (start > 0) const SizedBox(height: gap),
+              Row(
+                spacing: gap,
+                children: [
+                  for (final action in actions.skip(start).take(columns))
+                    Expanded(child: action),
+                ],
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 

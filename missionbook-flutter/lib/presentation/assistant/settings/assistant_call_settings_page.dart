@@ -11,6 +11,7 @@ import '../../widgets/app_settings_widgets.dart';
 import '../../widgets/detail_pane.dart';
 import 'assistant_settings_form.dart';
 import 'assistant_speech_settings_page.dart';
+import 'assistant_voice_output_settings_page.dart';
 
 /// 语音通话行为：停顿判停、插话打断、口语化回答与系统朗读。
 class AssistantCallSettingsPage extends StatelessWidget {
@@ -196,6 +197,21 @@ class _CallSettingsFormState extends State<_CallSettingsForm> {
                     onChanged: enabled
                         ? (value) => _update(_draft.copyWith(speaker: value))
                         : null,
+                  ),
+                ),
+                AppSettingsRow(
+                  key: const Key('call-voice-output-entry'),
+                  icon: Icons.record_voice_over_outlined,
+                  title: '朗读与音色',
+                  value: widget.controller.ttsSettings.summaryLabel,
+                  help: '配置系统语音或 DeepSeek、小米 MiMo、OpenAI、硅基流动等扩展音色',
+                  enabled: enabled,
+                  onTap: () => openDetailPane<void>(
+                    context,
+                    label: '朗读与音色',
+                    builder: (_) => AssistantVoiceOutputSettingsPage(
+                      controller: widget.controller,
+                    ),
                   ),
                 ),
               ],

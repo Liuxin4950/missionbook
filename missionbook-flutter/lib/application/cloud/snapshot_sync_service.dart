@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/config/app_config.dart';
 import 'cloud_account_models.dart';
 import 'model_config_sync_service.dart';
 import 'snapshot_sync_ports.dart';
@@ -39,6 +40,7 @@ class SyncRunResult {
 
 class _MergeAttempt {
   const _MergeAttempt({
+    required this.scope,
     required this.remoteHead,
     required this.remoteSnapshot,
     required this.baseline,
@@ -46,9 +48,12 @@ class _MergeAttempt {
     required this.localDataset,
     required this.remoteDataset,
     required this.mergeResult,
-    required this.mergedAttachments,
+    required this.localAttachments,
+    required this.remoteAttachments,
+    required this.enabledAttachments,
   });
 
+  final SyncScope scope;
   final RemoteSnapshotHead? remoteHead;
   final SyncSnapshot? remoteSnapshot;
   final StoredBaseline? baseline;
@@ -56,12 +61,17 @@ class _MergeAttempt {
   final SyncDataset localDataset;
   final SyncDataset remoteDataset;
   final MergeResult mergeResult;
-  final List<SnapshotAttachment> mergedAttachments;
+  final List<SnapshotAttachment> localAttachments;
+  final List<SnapshotAttachment> remoteAttachments;
+  final List<SnapshotAttachment> enabledAttachments;
 
   _MergeAttempt copyWith({
     MergeResult? mergeResult,
-    List<SnapshotAttachment>? mergedAttachments,
+    List<SnapshotAttachment>? localAttachments,
+    List<SnapshotAttachment>? remoteAttachments,
+    List<SnapshotAttachment>? enabledAttachments,
   }) => _MergeAttempt(
+    scope: scope,
     remoteHead: remoteHead,
     remoteSnapshot: remoteSnapshot,
     baseline: baseline,
@@ -69,7 +79,9 @@ class _MergeAttempt {
     localDataset: localDataset,
     remoteDataset: remoteDataset,
     mergeResult: mergeResult ?? this.mergeResult,
-    mergedAttachments: mergedAttachments ?? this.mergedAttachments,
+    localAttachments: localAttachments ?? this.localAttachments,
+    remoteAttachments: remoteAttachments ?? this.remoteAttachments,
+    enabledAttachments: enabledAttachments ?? this.enabledAttachments,
   );
 }
 
@@ -86,9 +98,9 @@ class SnapshotSyncService extends ChangeNotifier {
     SnapshotApplyGuard? applyGuard,
     void Function(String notice)? onReloadRequested,
     DateTime Function()? clock,
-    Duration quietDelay = const Duration(seconds: 90),
-    Duration retryDelay = const Duration(seconds: 30),
-    Duration pollInterval = const Duration(seconds: 30),
+    Duration quietDelay = AppRuntimeConfig.syncQuietDelay,
+    Duration retryDelay = AppRuntimeConfig.syncRetryDelay,
+    Duration pollInterval = AppRuntimeConfig.syncPollInterval,
     int maxUploadAttempts = 3,
   }) : _runAuthorized = runAuthorized,
        _applyGuard = applyGuard,
@@ -151,6 +163,7 @@ class SnapshotSyncService extends ChangeNotifier {
     }
     _updatingPreferences = true;
     try {
+      final previous = _preferences;
       final preferenceStore = store;
       if (preferenceStore is SyncPreferencesStore) {
         await (preferenceStore as SyncPreferencesStore).writeSyncPreferences(
@@ -160,7 +173,33 @@ class SnapshotSyncService extends ChangeNotifier {
         throw const SnapshotSyncException('当前设备不支持保存同步设置');
       }
       _preferences = value;
-      if (!value.automatic) {
+      final scopeChanged = previous.scope != value.scope;
+      if (scopeChanged) {
+        // 取消勾选某类数据时立刻缩减基线跟踪范围：后续重新勾选将走无基线安全并集合并，
+        // 避免把未跟踪期间的本地删除误同步到云端。
+        final baseline = await store.readBaseline();
+        if (baseline != null) {
+          final narrowed = baseline.syncedScopes.intersection(
+            value.scope.categories,
+          );
+          if (narrowed.length != baseline.syncedScopes.length) {
+            await store.saveBaseline(
+              baseline.copyWith(syncedScopes: narrowed),
+            );
+          }
+        }
+        _pendingConflictAttempt = null;
+        if (_conflictCount > 0 && value.scope.isEmpty) {
+          await store.writePendingConflictCount(0);
+          _conflictCount = 0;
+        }
+        try {
+          _lastLocalDigest = await store.localContentDigest(scope: value.scope);
+        } catch (_) {
+          _lastLocalDigest = null;
+        }
+      }
+      if (!value.automatic || value.scope.isEmpty) {
         _quietUploadPending = false;
         _localChangeRecheckPending = false;
         _stopPolling();
@@ -216,12 +255,18 @@ class SnapshotSyncService extends ChangeNotifier {
       if (_closed) return;
       _lastSuccessAt = _fromMillis(lastSuccess);
       _conflictCount = conflicts;
-      _lastLocalDigest ??= await store.localContentDigest();
+      _lastLocalDigest ??= await store.localContentDigest(
+        scope: _preferences.scope,
+      );
       if (_closed) return;
       _changeSubscription ??= store.localChanges.listen(
         (_) => _onLocalChange(),
       );
-      if (_foreground && _preferences.automatic) _startPolling();
+      if (_foreground &&
+          _preferences.automatic &&
+          _preferences.scope.isNotEmpty) {
+        _startPolling();
+      }
       _initialized = true;
       _notify();
     } finally {
@@ -256,6 +301,37 @@ class SnapshotSyncService extends ChangeNotifier {
     }
   }
 
+  Future<T> storageCall<T>(String account, Future<T> Function(String) action) async {
+    void checkAccount() {
+      if (_closed || _accountId != account) {
+        throw const SnapshotSyncException('当前账号已切换，请重新查看云端数据。');
+      }
+    }
+    checkAccount();
+    final result = await _remoteCall((token) {
+      checkAccount();
+      return action(token);
+    });
+    checkAccount();
+    return result;
+  }
+
+  /// 单端清理期间不允许同步。保持本机自动同步关闭，保留用户的同步范围选择，避免下一次前台恢复立刻反向覆盖。
+  Future<void> runStorageCleanup(Future<void> Function() action) async {
+    await updatePreferences(_preferences.copyWith(automatic: false));
+    if (_closed || _busy || _active != null || _updatingPreferences || _preferences.automatic) {
+      throw const SnapshotSyncException('正在同步，请稍后重新检查数据。');
+    }
+    _busy = true;
+    _notify();
+    try {
+      await action();
+    } finally {
+      _busy = false;
+      _notify();
+    }
+  }
+
   Future<T> _remoteCall<T>(
     Future<T> Function(String accessToken) action,
   ) async {
@@ -285,6 +361,7 @@ class SnapshotSyncService extends ChangeNotifier {
 
   Future<_MergeAttempt> _computeMerge() async {
     final accountId = _accountId!;
+    final scope = _preferences.scope;
     final remoteHead = await _remoteCall(remote.headSnapshot);
     if (await store.readBinding() == null) {
       await store.bind(serverUrl, accountId);
@@ -304,11 +381,17 @@ class SnapshotSyncService extends ChangeNotifier {
         storedBaseline.snapshot.schemaVersion == localSnapshot.schemaVersion &&
         storedBaseline.snapshot.schemaFingerprint ==
             localSnapshot.schemaFingerprint;
-    final baseDataset = baselineSchemaMatches
+    final fullBaselineDataset = baselineSchemaMatches
         ? SyncDataset.fromSnapshot(
             catalog,
             storedBaseline.snapshot,
           ).retainCatalog(catalog)
+        : SyncDataset.empty();
+    final trackedBaseScope = baselineSchemaMatches
+        ? SyncScope(storedBaseline.syncedScopes.intersection(scope.categories))
+        : SyncScope.none;
+    final baseDataset = baselineSchemaMatches && trackedBaseScope.isNotEmpty
+        ? filterDatasetByScope(catalog, fullBaselineDataset, trackedBaseScope)
         : SyncDataset.empty();
     final localDataset = SyncDataset.fromSnapshot(
       catalog,
@@ -320,9 +403,9 @@ class SnapshotSyncService extends ChangeNotifier {
       remoteDataset = SyncDataset.empty();
     } else if (baselineSchemaMatches &&
         storedBaseline.version == remoteHead.version) {
-      // 版本没变：跳过下载，云端内容即基线。
+      // 版本没变：跳过下载，云端完整快照可直接复用基线中的远端副本（含未勾选类别的云端原样）。
       remoteSnapshot = storedBaseline.snapshot;
-      remoteDataset = baseDataset;
+      remoteDataset = fullBaselineDataset;
     } else {
       final bytes = await _remoteCall(
         (token) => remote.downloadSnapshot(token, remoteHead.version),
@@ -353,16 +436,28 @@ class SnapshotSyncService extends ChangeNotifier {
       base: baseForMerge,
       local: localDataset,
       remote: remoteDataset,
+      scope: scope,
     );
-    final attachments = _attachmentsForDataset(merged.merged, [
+    final manifests = [
       localSnapshot.attachments,
       if (remoteSnapshot != null) remoteSnapshot.attachments,
-    ]);
+    ];
+    final localAttachments = _attachmentsForDataset(merged.merged, manifests);
+    final remoteAttachments = _attachmentsForDataset(
+      merged.remoteMerged,
+      manifests,
+    );
+    final enabledAttachments = _attachmentsForDataset(
+      merged.enabledMerged,
+      manifests,
+    );
     final validated = await store.validateMerge(
       merged,
-      attachments: attachments,
+      attachments: localAttachments,
+      remoteAttachments: remoteAttachments,
     );
     return _MergeAttempt(
+      scope: scope,
       remoteHead: remoteHead,
       remoteSnapshot: remoteSnapshot,
       baseline: baselineSchemaMatches ? storedBaseline : null,
@@ -370,7 +465,9 @@ class SnapshotSyncService extends ChangeNotifier {
       localDataset: localDataset,
       remoteDataset: remoteDataset,
       mergeResult: validated,
-      mergedAttachments: attachments,
+      localAttachments: localAttachments,
+      remoteAttachments: remoteAttachments,
+      enabledAttachments: enabledAttachments,
     );
   }
 
@@ -405,22 +502,25 @@ class SnapshotSyncService extends ChangeNotifier {
   bool _datasetsEqual(SyncDataset a, SyncDataset b) =>
       canonicalJson(a.toRows()) == canonicalJson(b.toRows());
 
-  Future<void> _ensureAttachments(
-    List<SnapshotAttachment> attachments, {
+  Future<void> _ensureAttachments({
+    required List<SnapshotAttachment> localAttachments,
+    required List<SnapshotAttachment> uploadAttachments,
     required bool download,
     required bool upload,
   }) async {
-    final serverHas = <String, bool>{};
-    for (final attachment in attachments) {
-      var local = await store.hasAttachment(attachment.key);
-      if (download && !local) {
+    if (download) {
+      for (final attachment in localAttachments) {
+        if (await store.hasAttachment(attachment.key)) continue;
         final bytes = await _remoteCall(
           (token) => remote.downloadFile(token, attachment.sha256),
         );
         await store.writeAttachment(attachment, bytes);
-        local = true;
       }
-      if (!upload) continue;
+    }
+    if (!upload) return;
+    final serverHas = <String, bool>{};
+    for (final attachment in uploadAttachments) {
+      var local = await store.hasAttachment(attachment.key);
       if (!local) {
         throw SnapshotSyncException('本机缺少待上传附件：${attachment.key}');
       }
@@ -462,10 +562,13 @@ class SnapshotSyncService extends ChangeNotifier {
     try {
       // 先记录观察摘要，再比较基线。若两次读取之间有本机修改，
       // 基线比较会安排上传；若修改更晚发生，后续摘要检查会发现它。
-      _lastLocalDigest = await store.localContentDigest();
+      final scope = _preferences.scope;
+      _lastLocalDigest = await store.localContentDigest(scope: scope);
       final baseline = await store.readBaseline();
       final hasChangesAfterCapture =
-          baseline != null && await store.hasLocalChanges(baseline.snapshot);
+          baseline != null &&
+          scope.isNotEmpty &&
+          await store.hasLocalChanges(baseline.snapshot, scope: scope);
       if (hasChangesAfterCapture) _scheduleQuietUpload();
     } catch (_) {
       _lastLocalDigest = null;
@@ -475,6 +578,7 @@ class SnapshotSyncService extends ChangeNotifier {
 
   void _scheduleQuietUpload() {
     if (!_preferences.automatic ||
+        _preferences.scope.isEmpty ||
         _closed ||
         !_foreground ||
         _conflictCount > 0 ||
@@ -566,6 +670,16 @@ class SnapshotSyncService extends ChangeNotifier {
 
   Future<SyncRunResult> _performSync({required bool manual}) async {
     await _ensureReady();
+    if (_preferences.scope.isEmpty) {
+      return const SyncRunResult(
+        added: 0,
+        updated: 0,
+        conflicts: 0,
+        applied: false,
+        uploaded: false,
+        changed: false,
+      );
+    }
     var attempt = 0;
     var applyAttempted = false;
     var appliedLocal = false;
@@ -596,22 +710,23 @@ class SnapshotSyncService extends ChangeNotifier {
         );
         final needsUpload =
             mergeAttempt.remoteHead == null ||
-            !_datasetsEqual(mergeResult.merged, mergeAttempt.remoteDataset);
-        final mergedSnapshot = SyncSnapshot(
+            !_datasetsEqual(mergeResult.remoteMerged, mergeAttempt.remoteDataset);
+        final remoteSnapshotTarget = SyncSnapshot(
           schemaVersion: mergeAttempt.localCaptured.snapshot.schemaVersion,
           schemaFingerprint:
               mergeAttempt.localCaptured.snapshot.schemaFingerprint,
           deviceId: mergeAttempt.localCaptured.snapshot.deviceId,
           createdAt: _clock().toUtc(),
-          tables: mergeResult.merged.toRows(),
-          attachments: mergeAttempt.mergedAttachments,
+          tables: mergeResult.remoteMerged.toRows(),
+          attachments: mergeAttempt.remoteAttachments,
         );
         if (!needsApply && !needsUpload) {
           if (mergeAttempt.remoteHead != null) {
             await store.saveBaseline(
               StoredBaseline(
                 version: mergeAttempt.remoteHead!.version,
-                snapshot: mergedSnapshot,
+                snapshot: mergeAttempt.remoteSnapshot ?? remoteSnapshotTarget,
+                syncedScopes: mergeAttempt.scope.categories,
               ),
             );
             await store.savePendingUpload(null);
@@ -634,7 +749,8 @@ class SnapshotSyncService extends ChangeNotifier {
         }
         if (needsApply || needsUpload) {
           await _ensureAttachments(
-            mergeAttempt.mergedAttachments,
+            localAttachments: mergeAttempt.localAttachments,
+            uploadAttachments: mergeAttempt.enabledAttachments,
             download: needsApply,
             upload: needsUpload,
           );
@@ -661,10 +777,11 @@ class SnapshotSyncService extends ChangeNotifier {
         }
         int savedVersion;
         var uploaded = false;
+        SyncSnapshot savedBaselineSnapshot;
         if (needsUpload) {
           final baseVersion = mergeAttempt.remoteHead?.version ?? 0;
           final payload = await _prepareUploadPayload(
-            baseSnapshot: mergedSnapshot,
+            baseSnapshot: remoteSnapshotTarget,
             baseVersion: baseVersion,
           );
           final head = await _remoteCall(
@@ -685,12 +802,19 @@ class SnapshotSyncService extends ChangeNotifier {
             continue;
           }
           savedVersion = head.version;
+          savedBaselineSnapshot = payload.snapshot;
           uploaded = true;
         } else {
           savedVersion = mergeAttempt.remoteHead!.version;
+          savedBaselineSnapshot =
+              mergeAttempt.remoteSnapshot ?? remoteSnapshotTarget;
         }
         await store.saveBaseline(
-          StoredBaseline(version: savedVersion, snapshot: mergedSnapshot),
+          StoredBaseline(
+            version: savedVersion,
+            snapshot: savedBaselineSnapshot,
+            syncedScopes: mergeAttempt.scope.categories,
+          ),
         );
         await store.savePendingUpload(null);
         await _markSuccess();
@@ -831,18 +955,33 @@ class SnapshotSyncService extends ChangeNotifier {
         _pendingConflictAttempt = attempt.copyWith(mergeResult: resolved);
         throw const SnapshotSyncException('还有冲突未选择完成，请继续选择');
       }
-      final attachments = _attachmentsForDataset(resolved.merged, [
+      final manifests = [
         attempt.localCaptured.snapshot.attachments,
         if (attempt.remoteSnapshot != null) attempt.remoteSnapshot!.attachments,
-      ]);
+      ];
+      final localAttachments = _attachmentsForDataset(
+        resolved.merged,
+        manifests,
+      );
+      final remoteAttachments = _attachmentsForDataset(
+        resolved.remoteMerged,
+        manifests,
+      );
+      final enabledAttachments = _attachmentsForDataset(
+        resolved.enabledMerged,
+        manifests,
+      );
       final validated = await store.validateMerge(
         resolved,
-        attachments: attachments,
+        attachments: localAttachments,
+        remoteAttachments: remoteAttachments,
       );
       if (validated.hasConflicts) {
         _pendingConflictAttempt = attempt.copyWith(
           mergeResult: validated,
-          mergedAttachments: attachments,
+          localAttachments: localAttachments,
+          remoteAttachments: remoteAttachments,
+          enabledAttachments: enabledAttachments,
         );
         await _setConflictCount(validated.conflicts.length);
         throw const SnapshotSyncException('选择后校验不成立，请对该项改为整体保留本机或云端');
@@ -858,18 +997,19 @@ class SnapshotSyncService extends ChangeNotifier {
       );
       final needsUpload =
           attempt.remoteHead == null ||
-          !_datasetsEqual(validated.merged, attempt.remoteDataset);
-      final mergedSnapshot = SyncSnapshot(
+          !_datasetsEqual(validated.remoteMerged, attempt.remoteDataset);
+      final remoteSnapshotTarget = SyncSnapshot(
         schemaVersion: attempt.localCaptured.snapshot.schemaVersion,
         schemaFingerprint: attempt.localCaptured.snapshot.schemaFingerprint,
         deviceId: attempt.localCaptured.snapshot.deviceId,
         createdAt: _clock().toUtc(),
-        tables: validated.merged.toRows(),
-        attachments: attachments,
+        tables: validated.remoteMerged.toRows(),
+        attachments: remoteAttachments,
       );
       if (needsApply || needsUpload) {
         await _ensureAttachments(
-          attachments,
+          localAttachments: localAttachments,
+          uploadAttachments: enabledAttachments,
           download: needsApply,
           upload: needsUpload,
         );
@@ -897,10 +1037,11 @@ class SnapshotSyncService extends ChangeNotifier {
       _notify();
       int savedVersion;
       var uploaded = false;
+      SyncSnapshot savedBaselineSnapshot;
       if (needsUpload) {
         final baseVersion = attempt.remoteHead?.version ?? 0;
         final payload = await _prepareUploadPayload(
-          baseSnapshot: mergedSnapshot,
+          baseSnapshot: remoteSnapshotTarget,
           baseVersion: baseVersion,
         );
         final head = await _remoteCall(
@@ -918,12 +1059,18 @@ class SnapshotSyncService extends ChangeNotifier {
           throw const SnapshotSyncException('云端已有新版本，请重新同步');
         }
         savedVersion = head.version;
+        savedBaselineSnapshot = payload.snapshot;
         uploaded = true;
       } else {
         savedVersion = attempt.remoteHead!.version;
+        savedBaselineSnapshot = attempt.remoteSnapshot ?? remoteSnapshotTarget;
       }
       await store.saveBaseline(
-        StoredBaseline(version: savedVersion, snapshot: mergedSnapshot),
+        StoredBaseline(
+          version: savedVersion,
+          snapshot: savedBaselineSnapshot,
+          syncedScopes: attempt.scope.categories,
+        ),
       );
       await store.savePendingUpload(null);
       await _markSuccess();
@@ -1012,14 +1159,22 @@ class SnapshotSyncService extends ChangeNotifier {
       _retryTimer = null;
       return;
     }
-    if (_initialized && _preferences.automatic) _startPolling();
+    if (_initialized &&
+        _preferences.automatic &&
+        _preferences.scope.isNotEmpty) {
+      _startPolling();
+    }
     unawaited(_pull());
   }
 
   /// 回到前台触发拉取。
   void onAppResumed() {
     _foreground = true;
-    if (_initialized && _preferences.automatic) _startPolling();
+    if (_initialized &&
+        _preferences.automatic &&
+        _preferences.scope.isNotEmpty) {
+      _startPolling();
+    }
     unawaited(_pull());
   }
 
@@ -1036,6 +1191,7 @@ class SnapshotSyncService extends ChangeNotifier {
     if (!wasForeground) return;
     if (!_initialized ||
         !_preferences.automatic ||
+        _preferences.scope.isEmpty ||
         _closed ||
         _accountId == null ||
         _conflictCount > 0 ||
@@ -1046,7 +1202,7 @@ class SnapshotSyncService extends ChangeNotifier {
   }
 
   void _startPolling() {
-    if (!_preferences.automatic) return;
+    if (!_preferences.automatic || _preferences.scope.isEmpty) return;
     _pollTimer ??= Timer.periodic(
       _pollInterval,
       (_) => unawaited(_checkLocalChanges()),
@@ -1060,7 +1216,7 @@ class SnapshotSyncService extends ChangeNotifier {
 
   Future<void> _bestEffortBackgroundUpload() async {
     try {
-      if (!_preferences.automatic) return;
+      if (!_preferences.automatic || _preferences.scope.isEmpty) return;
       await syncNow();
     } catch (_) {
       // 后台尽力而为，失败不打扰用户。
@@ -1073,8 +1229,10 @@ class SnapshotSyncService extends ChangeNotifier {
 
   /// 不埋点：用当前聚合摘要与上次观察值比较，静默 90 秒后再上传。
   Future<void> _checkLocalChanges() async {
+    final scope = _preferences.scope;
     if (!_initialized ||
         !_preferences.automatic ||
+        scope.isEmpty ||
         _closed ||
         !_foreground ||
         _conflictCount > 0 ||
@@ -1086,8 +1244,13 @@ class SnapshotSyncService extends ChangeNotifier {
       return;
     }
     try {
-      final digest = await store.localContentDigest();
-      if (!_preferences.automatic || _closed || !_foreground) return;
+      final digest = await store.localContentDigest(scope: scope);
+      if (!_preferences.automatic ||
+          _preferences.scope != scope ||
+          _closed ||
+          !_foreground) {
+        return;
+      }
       if (_busy) {
         // 摘要读取期间同步开始：等同步结束后再比较，避免并发事务竞争。
         _localChangeRecheckPending = true;
@@ -1107,6 +1270,7 @@ class SnapshotSyncService extends ChangeNotifier {
 
   Future<void> _uploadAfterQuiet() async {
     if (!_preferences.automatic ||
+        _preferences.scope.isEmpty ||
         _closed ||
         !_foreground ||
         _conflictCount > 0) {
@@ -1119,13 +1283,15 @@ class SnapshotSyncService extends ChangeNotifier {
     }
     try {
       await initialize();
-      if (!_preferences.automatic) return;
+      final scope = _preferences.scope;
+      if (!_preferences.automatic || scope.isEmpty) return;
       if (_busy) {
         _quietUploadPending = true;
         return;
       }
       final baseline = await store.readBaseline();
-      if (baseline != null && !await store.hasLocalChanges(baseline.snapshot)) {
+      if (baseline != null &&
+          !await store.hasLocalChanges(baseline.snapshot, scope: scope)) {
         return;
       }
       await _pull();
@@ -1137,7 +1303,10 @@ class SnapshotSyncService extends ChangeNotifier {
   Future<void> _pull() async {
     if (_closed || !_foreground || _busy || _conflictCount > 0) return;
     await initialize();
-    if (!_initialized || !_preferences.automatic || _updatingPreferences) {
+    if (!_initialized ||
+        !_preferences.automatic ||
+        _preferences.scope.isEmpty ||
+        _updatingPreferences) {
       return;
     }
     if (_accountId == null) return;

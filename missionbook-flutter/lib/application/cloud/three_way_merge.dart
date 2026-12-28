@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import 'sync_catalog.dart';
+import 'sync_preferences.dart';
 import 'sync_snapshot.dart';
 
 /// 冲突选择：保留本机或采用云端。
@@ -102,6 +103,7 @@ class AggregateMergeOutcome {
     required this.wholeRequired,
     required this.wholeReason,
     required this.fieldConflicts,
+    this.inScope = true,
     this.synthetic = false,
     this.originAggregateId,
   });
@@ -117,6 +119,9 @@ class AggregateMergeOutcome {
   final bool wholeRequired;
   final String? wholeReason;
   final List<MergeFieldConflict> fieldConflicts;
+
+  /// 是否处于本次细分同步范围内；范围外聚合本机保原样、云端保原样且永不产生冲突。
+  final bool inScope;
   final bool synthetic;
 
   /// 自动另存会话所属的原会话聚合，用于校验失败时回退为整个会话冲突。
@@ -145,19 +150,31 @@ class MergeResult {
     required this.local,
     required this.remote,
     required this.aggregates,
+    this.scope = SyncScope.all,
   }) : conflicts = [
          for (final outcome in aggregates)
-           if (outcome.hasConflict) outcome.toConflict(),
+           if (outcome.inScope && outcome.hasConflict) outcome.toConflict(),
        ],
-       mergedTables = _combine(aggregates, catalog);
+       mergedTables = _combineLocal(aggregates, catalog),
+       remoteMergedTables = _combineRemote(aggregates, catalog),
+       enabledMergedTables = _combineEnabled(aggregates, catalog);
 
   final SyncCatalog catalog;
   final SyncDataset base;
   final SyncDataset local;
   final SyncDataset remote;
   final List<AggregateMergeOutcome> aggregates;
+  final SyncScope scope;
   final List<AggregateConflict> conflicts;
+
+  /// 本机目标数据集（`M_en ∪ L_dis`）：范围内取合并结果，范围外保持本机原样。
   final Map<String, Map<String, SyncRow>> mergedTables;
+
+  /// 云端目标数据集（`M_en ∪ R_dis`）：范围内取合并结果，范围外保留云端原样。
+  final Map<String, Map<String, SyncRow>> remoteMergedTables;
+
+  /// 仅含本次范围内聚合的合并数据集（`M_en`），用于精准计算待上传附件。
+  final Map<String, Map<String, SyncRow>> enabledMergedTables;
 
   bool get hasConflicts => conflicts.isNotEmpty;
 
@@ -165,7 +182,7 @@ class MergeResult {
     final baseGroups = groupAggregates(catalog, base);
     var count = 0;
     for (final outcome in aggregates) {
-      if (outcome.synthetic || outcome.hasConflict) continue;
+      if (!outcome.inScope || outcome.synthetic || outcome.hasConflict) continue;
       if (aggregateDigestFromTables(outcome.mergedTables).isEmpty) continue;
       if (!baseGroups.containsKey(outcome.aggregateId)) count++;
     }
@@ -176,7 +193,7 @@ class MergeResult {
     final baseGroups = groupAggregates(catalog, base);
     var count = 0;
     for (final outcome in aggregates) {
-      if (outcome.synthetic || outcome.hasConflict) continue;
+      if (!outcome.inScope || outcome.synthetic || outcome.hasConflict) continue;
       final baseGroup = baseGroups[outcome.aggregateId];
       if (baseGroup == null) continue;
       final mergedDigest = aggregateDigestFromTables(outcome.mergedTables);
@@ -187,6 +204,8 @@ class MergeResult {
   }
 
   SyncDataset get merged => SyncDataset(mergedTables);
+  SyncDataset get remoteMerged => SyncDataset(remoteMergedTables);
+  SyncDataset get enabledMerged => SyncDataset(enabledMergedTables);
 
   /// 应用用户选择后重新合并；仍缺少选择或校验未通过时保留冲突。
   MergeResult resolve(Map<String, SyncChoiceSide> choices) {
@@ -210,6 +229,19 @@ class MergeResult {
           remoteGroups[aggregateId] ??
           baseGroups[aggregateId];
       if (sample == null) continue;
+      if (!scope.contains(catalog.categoryOfKind(sample.kind))) {
+        outcomes.add(
+          _outOfScopeOutcome(
+            kind: sample.kind,
+            groupKey: sample.groupKey,
+            aggregateId: aggregateId,
+            b: baseGroups[aggregateId],
+            l: localGroups[aggregateId],
+            r: remoteGroups[aggregateId],
+          ),
+        );
+        continue;
+      }
       final initial = initialById[aggregateId];
       final validationConflict =
           initial != null &&
@@ -271,6 +303,7 @@ class MergeResult {
       local: local,
       remote: remote,
       aggregates: _dedupeOutcomes(outcomes),
+      scope: scope,
     );
   }
 
@@ -282,7 +315,9 @@ class MergeResult {
       if (outcome.synthetic && outcome.originAggregateId == aggregateId) {
         continue;
       }
-      if (outcome.aggregateId != aggregateId || outcome.synthetic) {
+      if (!outcome.inScope ||
+          outcome.aggregateId != aggregateId ||
+          outcome.synthetic) {
         replaced.add(outcome);
         continue;
       }
@@ -294,9 +329,32 @@ class MergeResult {
       local: local,
       remote: remote,
       aggregates: replaced,
+      scope: scope,
     );
   }
 }
+
+AggregateMergeOutcome _outOfScopeOutcome({
+  required SyncAggregateKind kind,
+  required String groupKey,
+  required String aggregateId,
+  required AggregateRows? b,
+  required AggregateRows? l,
+  required AggregateRows? r,
+}) => AggregateMergeOutcome(
+  kind: kind,
+  groupKey: groupKey,
+  aggregateId: aggregateId,
+  label: _aggregateLabel(kind, groupKey, [b, l, r]),
+  baseTables: _copyTables(b?.tables ?? const {}),
+  localTables: _copyTables(l?.tables ?? const {}),
+  remoteTables: _copyTables(r?.tables ?? const {}),
+  mergedTables: _copyTables(l?.tables ?? const {}),
+  wholeRequired: false,
+  wholeReason: null,
+  fieldConflicts: const [],
+  inScope: false,
+);
 
 AggregateMergeOutcome _outcomeWithWholeConflict(
   AggregateMergeOutcome outcome,
@@ -349,15 +407,43 @@ Map<String, Map<String, SyncRow>> _copyTables(
     },
 };
 
-Map<String, Map<String, SyncRow>> _combine(
+Map<String, Map<String, SyncRow>> _combineLocal(
   List<AggregateMergeOutcome> outcomes,
   SyncCatalog catalog,
+) => _combineTables(
+  outcomes,
+  catalog,
+  (outcome) => outcome.mergedTables,
+);
+
+Map<String, Map<String, SyncRow>> _combineRemote(
+  List<AggregateMergeOutcome> outcomes,
+  SyncCatalog catalog,
+) => _combineTables(
+  outcomes,
+  catalog,
+  (outcome) => outcome.inScope ? outcome.mergedTables : outcome.remoteTables,
+);
+
+Map<String, Map<String, SyncRow>> _combineEnabled(
+  List<AggregateMergeOutcome> outcomes,
+  SyncCatalog catalog,
+) => _combineTables(
+  outcomes.where((outcome) => outcome.inScope),
+  catalog,
+  (outcome) => outcome.mergedTables,
+);
+
+Map<String, Map<String, SyncRow>> _combineTables(
+  Iterable<AggregateMergeOutcome> outcomes,
+  SyncCatalog catalog,
+  Map<String, Map<String, SyncRow>> Function(AggregateMergeOutcome) selector,
 ) {
   final merged = <String, Map<String, SyncRow>>{
     for (final table in catalog.tables.keys) table: <String, SyncRow>{},
   };
   for (final outcome in outcomes) {
-    for (final entry in outcome.mergedTables.entries) {
+    for (final entry in selector(outcome).entries) {
       final table = merged.putIfAbsent(entry.key, () => {});
       for (final row in entry.value.entries) {
         table[row.key] = Map<String, Object?>.of(row.value);
@@ -435,22 +521,52 @@ Map<String, Object?> _sortedRow(SyncRow row) => {
   for (final key in row.keys.toList()..sort()) key: row[key],
 };
 
-/// 整个数据集聚合摘要的稳定摘要值，用于快速判断本机是否有改动。
-String datasetAggregateDigest(SyncCatalog catalog, SyncDataset dataset) {
+/// 仅保留指定同步范围内的聚合行（用于过滤历史基线与按范围增量对比）。
+SyncDataset filterDatasetByScope(
+  SyncCatalog catalog,
+  SyncDataset dataset,
+  SyncScope scope,
+) {
+  if (scope.isAll) return dataset.retainCatalog(catalog);
+  final groups = groupAggregates(catalog, dataset.retainCatalog(catalog));
+  final tables = <String, Map<String, SyncRow>>{
+    for (final table in catalog.tables.keys) table: <String, SyncRow>{},
+  };
+  for (final group in groups.values) {
+    if (!scope.contains(catalog.categoryOfKind(group.kind))) continue;
+    for (final entry in group.tables.entries) {
+      final map = tables[entry.key]!;
+      for (final row in entry.value.entries) {
+        map[row.key] = Map<String, Object?>.of(row.value);
+      }
+    }
+  }
+  return SyncDataset(tables);
+}
+
+/// 整个数据集聚合摘要的稳定摘要值，用于快速判断指定同步范围内本机是否有改动。
+String datasetAggregateDigest(
+  SyncCatalog catalog,
+  SyncDataset dataset, {
+  SyncScope scope = SyncScope.all,
+}) {
   final groups = groupAggregates(catalog, dataset.retainCatalog(catalog));
   final digests = <String, String>{
     for (final entry in groups.entries)
-      entry.key: aggregateDigest(entry.value),
+      if (scope.contains(catalog.categoryOfKind(entry.value.kind)))
+        entry.key: aggregateDigest(entry.value),
   };
   return sha256String(canonicalJson(digests));
 }
 
-/// 纯 Dart 三方合并：以聚合为单位校验、以行与字段为单位合并。
+/// 纯 Dart 三方合并：以聚合为单位校验、以行与字段为单位合并；
+/// 不在 [scope] 内的类别在本机保留原样、在云端保留原样且不产生冲突。
 MergeResult threeWayMerge({
   required SyncCatalog catalog,
   required SyncDataset base,
   required SyncDataset local,
   required SyncDataset remote,
+  SyncScope scope = SyncScope.all,
   Map<String, SyncChoiceSide> choices = const {},
 }) {
   final baseGroups = groupAggregates(catalog, base);
@@ -468,6 +584,19 @@ MergeResult threeWayMerge({
         remoteGroups[aggregateId] ??
         baseGroups[aggregateId];
     if (sample == null) continue;
+    if (!scope.contains(catalog.categoryOfKind(sample.kind))) {
+      outcomes.add(
+        _outOfScopeOutcome(
+          kind: sample.kind,
+          groupKey: sample.groupKey,
+          aggregateId: aggregateId,
+          b: baseGroups[aggregateId],
+          l: localGroups[aggregateId],
+          r: remoteGroups[aggregateId],
+        ),
+      );
+      continue;
+    }
     outcomes.addAll(
       _mergeAggregate(
         catalog: catalog,
@@ -486,6 +615,7 @@ MergeResult threeWayMerge({
     local: local,
     remote: remote,
     aggregates: _dedupeOutcomes(outcomes),
+    scope: scope,
   );
 }
 

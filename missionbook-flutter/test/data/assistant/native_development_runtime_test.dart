@@ -47,6 +47,27 @@ class _StubProcess implements NativeManagedProcess {
 }
 
 void main() {
+  test('按当前 DSH 声明检查 Node，正确处理跨大版本范围和不支持的 25.x', () {
+    String? warning(String version) =>
+        DevelopmentRuntimeStatus(
+          nodeEngines: '^24.22.3 || >=26.13.1',
+          dshVersion: '0.4.0-rc.1',
+          nodeVersion: version,
+        ).runtimeWarning;
+    expect(warning('24.21.0'), contains('DSH 0.4.0-rc.1'));
+    expect(warning('24.22.3'), isNull);
+    expect(warning('25.0.0'), isNotNull);
+    expect(warning('26.13.0'), isNotNull);
+    expect(warning('26.13.1'), isNull);
+    expect(
+      DevelopmentRuntimeStatus(
+        nodeEngines: '>=27.1.0',
+        dshVersion: '0.5.0',
+        nodeVersion: '26.13.1',
+      ).runtimeWarning,
+      contains('>=27.1.0'),
+    );
+  });
   test('status 优先探测应用托管目录的 bin.js 并报告已安装', () async {
     final runtimeDir =
         r'C:\Users\Tester\AppData\Local\MissionBook\development_runtime';
@@ -220,6 +241,12 @@ void main() {
       startProcess: (exe, args, {environment, workingDirectory}) async {
         expect(exe, 'cmd.exe');
         expect(args.last, startsWith('@deepseek-ai/dsh@'));
+        expect(args, contains('--loglevel=http'));
+        installProc.emitStderr(
+          'npm http fetch GET 200 https://example.invalid/meta 90ms\n'
+          'npm http fetch GET 503 https://example.invalid/retry 91ms\n'
+          'npm http fetch GET 200 https://example.invalid/dsh.tgz 92ms\n',
+        );
         Future<void>.delayed(const Duration(milliseconds: 10), () {
           installedOnDisk = true;
           installProc.complete(0);
@@ -228,14 +255,27 @@ void main() {
       },
     );
 
-    final sub = runtime.progress.listen((event) => phases.add(event.phase));
+    final counts = <int>[];
+    final sub = runtime.progress.listen((event) {
+      phases.add(event.phase);
+      if (event.npmRequests > 0) counts.add(event.npmRequests);
+    });
     addTearDown(sub.cancel);
 
     final status = await runtime.install();
     await Future<void>.delayed(Duration.zero);
     expect(status.installed, isTrue);
-    expect(phases, ['preparing', 'downloading', 'installed']);
+    expect(phases, [
+      'preparing',
+      'resolving',
+      'installing_npm',
+      'npm_metadata',
+      'npm_archives',
+      'verifying',
+      'installed',
+    ]);
 
+    expect(counts, [1, 2]);
     // 验证 cancelInstall 会中止安装进程并抛出 runtime_install_cancelled
     final cancelProc = _StubProcess(pid: 8802);
     final taskkillCalls = <List<String>>[];
@@ -828,6 +868,7 @@ void main() {
         expect(exe, '/usr/local/bin/npm');
         expect(args, [
           'install',
+          '--loglevel=http',
           '--prefix',
           tempDir.path,
           '--no-audit',
@@ -849,6 +890,12 @@ void main() {
     final status = await runtime.install();
     await Future<void>.delayed(Duration.zero);
     expect(status.installed, isTrue);
-    expect(phases, ['preparing', 'downloading', 'installed']);
+    expect(phases, [
+      'preparing',
+      'resolving',
+      'installing_npm',
+      'verifying',
+      'installed',
+    ]);
   });
 }

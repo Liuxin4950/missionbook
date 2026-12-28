@@ -9,6 +9,7 @@
 #include "windows_assistant_overlay.h"
 #include "windows_desktop_input.h"
 #include "windows_system_tray.h"
+#include "windows_tts_audio.h"
 #include "windows_usage_monitor.h"
 #include "win32_window.h"
 
@@ -38,6 +39,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<WindowsAssistantOverlay> assistant_overlay_;
   std::unique_ptr<WindowsDesktopInput> desktop_input_;
   std::unique_ptr<WindowsSystemTray> system_tray_;
+  std::unique_ptr<WindowsTtsAudio> tts_audio_;
   std::unique_ptr<WindowsUsageMonitor> usage_monitor_;
 };
 

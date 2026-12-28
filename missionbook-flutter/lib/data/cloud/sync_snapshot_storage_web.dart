@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../application/cloud/snapshot_sync_ports.dart';
+import '../../application/cloud/data_management.dart';
 import '../../application/cloud/sync_snapshot.dart';
 import 'sync_snapshot_storage_base.dart';
 
@@ -86,6 +87,21 @@ class WebSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
       _preSync.remove(old.name);
     }
     return savedName;
+  }
+
+  @override
+  Future<LocalDiskUsage> diskUsage() async {
+    final baseline = _baseline;
+    return (total: null,
+        historyBytes: _preSync.values.fold<int>(0,(n,b) => n+b.length) +
+            (baseline == null ? 0 : encodeBaselineFile(baseline).length),
+        historyCount: _preSync.length + (baseline == null ? 0 : 1));
+  }
+
+  @override
+  Future<void> clearHistory() async {
+    _preSync.clear();
+    await clearBaseline();
   }
 
   @override

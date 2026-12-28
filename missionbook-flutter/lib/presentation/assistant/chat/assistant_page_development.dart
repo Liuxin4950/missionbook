@@ -97,10 +97,8 @@ extension _AssistantPageDevelopment on _AssistantPageState {
             focusNode: _inputFocus,
             onSend: _sendDevelopment,
             onStop: () => unawaited(_development.stop()),
-            // 已连接时输入区的设置入口用于打开模型目录，未连接时回到开发环境设置。
-            onOpenSettings: _development.connected
-                ? _openModelSettings
-                : _openSettings,
+            // 仅在目录为空且用户明确选择配置模型时跳转。
+            onOpenSettings: _openModelSettings,
             attachments: _developmentAttachments,
             onRemoveAttachment: (_development.isRunning || _development.sending)
                 ? null
@@ -435,7 +433,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
       await _development.activate(config: widget.controller.providerCatalog);
       return;
     }
-    if (_development.isCurrentSessionBlank) {
+    if (_development.canReuseBlankSession) {
       _inputFocus.requestFocus();
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -625,6 +623,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
         _development.syncingModels) {
       return;
     }
+    final sessionId = _development.currentSessionId;
     final attachments = List<DevelopmentPendingAttachment>.of(
       _developmentAttachments,
     );
@@ -635,7 +634,7 @@ extension _AssistantPageDevelopment on _AssistantPageState {
     try {
       await _development.send(text, attachments: attachments);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || sessionId != _development.currentSessionId) return;
       if (_input.text.isEmpty) {
         _input.value = TextEditingValue(
           text: text,

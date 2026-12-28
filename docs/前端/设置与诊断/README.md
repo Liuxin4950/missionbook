@@ -10,8 +10,9 @@
 
 ## 模块职责
 
-- **设置域（`application/settings`）**：定义外观、动效、界面比例等本机偏好模型（`ChangeNotifier`），保存成功后才切换、读取失败保持默认并记录 `error`；首次体验与资料是应用偏好，不是账号。不负责任务/目标状态机，不写业务数据库。
-- **诊断（`core/diagnostics`）**：全局捕获同步/异步错误并写入脱敏日志；只记录时间、来源、类型/文本与堆栈，绝不因写日志失败打断启动或业务。不提供 UI 查看/导出入口，日志仅落盘（native）或 console（web）。
+- **全局配置与安全存储（`core/config`）**：通过 `AppRuntimeConfig`、`AppStorageKeys` 与 `defaultAppSecureStorage` 统一收口编译期环境变量、超时/体积上限、安全端点校验及全项目 SQLite/安全存储/偏好文件/Web 键命名空间，消除平行硬编码并隔离非聊天模型凭据（转写、搜索、TTS）。
+- **设置域（`application/settings`）**：定义外观、动效、界面比例等本机偏好模型（`ChangeNotifier`），保存成功后才切换、读取失败保持默认并记录 `error`；通过 `appSettingsCatalog` / `searchAppSettings` 提供覆盖全局与 AI 助手子页的统一设置搜索索引；首次体验与资料是应用偏好，不是账号。不负责任务/目标状态机，不写业务数据库。
+- **诊断（`core/diagnostics`）**：全局捕获同步/异步错误并写入脱敏日志（覆盖 PEM 私钥、云商与代码托管密钥、JWT、URL 账号密码/查询密钥、Bearer/键值与数据库绑定参数）；只记录时间、来源、类型/文本与堆栈，绝不因写日志失败打断启动或业务。不提供 UI 查看/导出入口，日志仅落盘（native）或 console（web）。
 - **用户错误提示（`application/errors`）**：把异常映射为可展示文案——仅保留业务拒绝的中文原因，其余一律用操作级 `fallback`；不泄露路径、URL、响应正文与凭据。
 - **平台/Web 适配（`application/platform`、`data/platform`、`application/web`、`data/web`）**：把设备信息、文件选择、备份保存、联网搜索/抓取封装为端口；native 走文件/MethodChannel，web 走 localStorage/浏览器下载或明确降级为 `UnsupportedError`。
 - **边界**：`application/platform/*` 只定义抽象端口与纯类型，绝不 `import`/`export` 任何 `lib/data/**`；具体实现在 data 层按平台条件导入，只由 `lib/app_services.dart` 构造为 `PlatformPorts` 并经 `PlatformPortsScope` 下发，presentation 不直接引用 data。
@@ -27,6 +28,9 @@
 
 | 文件 | 职责 |
 |---|---|
+| **全局配置与设置索引** | |
+| [app_config.dart](../../../missionbook-flutter/lib/core/config/app_config.dart) / [app_secure_storage.dart](../../../missionbook-flutter/lib/core/config/app_secure_storage.dart) | `AppRuntimeConfig`（环境变量、超时/上限、安全端点校验）、`AppStorageKeys`（跨存储层键命名空间与凭据隔离）与统一 `defaultAppSecureStorage` |
+| [app_settings_index.dart](../../../missionbook-flutter/lib/application/settings/app_settings_index.dart) | 全项目设置单一搜索索引（支持全角半角归一化、中英文与同义词模糊匹配及平台/能力过滤） |
 | **设置模型与存储** | |
 | [appearance_settings.dart](../../../missionbook-flutter/lib/application/settings/appearance_settings.dart) | `ThemeSettings`/`UiScaleSettings`/`MotionSettings` 及枚举；读写注入、generation 防竞态；动效以 JSON 线格式兼容旧版单枚举值 |
 | [local_settings_stores.dart](../../../missionbook-flutter/lib/data/settings/local_settings_stores.dart) | 条件导出 native/web 工厂（`createThemeSettings` 等） |
@@ -67,7 +71,7 @@
 | [public_http_client_io.dart](../../../missionbook-flutter/lib/data/web/public_http_client_io.dart) / [public_http_client_stub.dart](../../../missionbook-flutter/lib/data/web/public_http_client_stub.dart) | 自定义 `connectionFactory`：DNS 校验公网地址（排除私网/保留/Fake-IP）并与实际连接同 IP，防 SSRF；Web stub 抛 `UnsupportedError` |
 | [web_settings_store.dart](../../../missionbook-flutter/lib/data/web/web_settings_store.dart) | `SecureWebSettings`：Tavily Key 存安全存储、月度上限 0~1000；`DriftSearchQuota`：`search_usage(month,credits)` 原子 reserve/exhaust/used |
 
-表现层入口（仅入口关系）：[settings_page.dart](../../../missionbook-flutter/lib/presentation/me/settings_page.dart) 聚合外观、动效、界面比例、两个小组件外观、系统权限、数据备份与关于；[app_settings_scopes.dart](../../../missionbook-flutter/lib/presentation/theme/app_settings_scopes.dart) 经 `ThemeSettingsScope`/`UiScaleSettingsScope` 把偏好下发整棵导航树；备份细节见数据备份与恢复模块。
+表现层入口（仅入口关系）：[settings_page.dart](../../../missionbook-flutter/lib/presentation/me/settings_page.dart) 提供顶部全局设置搜索（直达应用设置、云端同步、数据备份与 AI 助手各子页），并聚合外观、动效、界面比例、两个小组件外观、系统权限、数据备份与关于；[app_settings_scopes.dart](../../../missionbook-flutter/lib/presentation/theme/app_settings_scopes.dart) 经 `ThemeSettingsScope`/`UiScaleSettingsScope` 把偏好下发整棵导航树；备份细节见数据备份与恢复模块。
 
 ## 数据流概览
 

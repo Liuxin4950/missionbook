@@ -521,6 +521,59 @@ extension AssistantConfiguration on AssistantController {
         await _reloadSettings();
       });
 
+  Future<void> saveTtsSettings(
+    AssistantTtsSettings settings, {
+    String? credentialRef,
+    String? credentialValue,
+    bool clearCredential = false,
+    String? customHeaders,
+    bool clearCustomHeaders = false,
+  }) => _updateConfiguration(() async {
+    settings.validate();
+    final ref = credentialRef ?? settings.activeCredentialRef;
+    if (ref != null && ref.startsWith(AppStorageKeys.ttsCredentialPrefix)) {
+      if (clearCredential) {
+        await _settingsStore.saveCredential(ref, '');
+      } else if (credentialValue != null && credentialValue.trim().isNotEmpty) {
+        await _settingsStore.saveCredential(ref, credentialValue.trim());
+      }
+    }
+    if (clearCustomHeaders) {
+      await _settingsStore.saveCredential(
+        AppStorageKeys.ttsCustomHeadersRef,
+        '',
+      );
+    } else if (customHeaders != null && customHeaders.trim().isNotEmpty) {
+      await _settingsStore.saveCredential(
+        AppStorageKeys.ttsCustomHeadersRef,
+        customHeaders.trim(),
+      );
+    }
+    await _settingsStore.saveTtsSettings(settings);
+    await _reloadSettings();
+  });
+
+  /// 仅供语音输出引擎读取 TTS 独立凭据（严禁越权读取聊天模型凭据）。
+  Future<String?> resolveTtsCredential(String ref) async {
+    if (!ref.startsWith(AppStorageKeys.ttsCredentialPrefix)) return null;
+    return _settingsStore.resolveCredential(ref);
+  }
+
+  /// 仅当用户显式开启 DeepSeek 语音复用模型 Key 时，返回已配置的 DeepSeek 服务商 Key。
+  Future<String?> resolveDeepSeekModelKeyForTts() async {
+    for (final provider in _settings.catalog.providers) {
+      if (provider.archived) continue;
+      if (provider.modelProvider == 'deepseek' ||
+          provider.providerId.startsWith('deepseek')) {
+        final key = await _settingsStore.resolveCredential(
+          provider.credentialRef,
+        );
+        if (key != null && key.trim().isNotEmpty) return key.trim();
+      }
+    }
+    return null;
+  }
+
   Future<T> _updateConfiguration<T>(Future<T> Function() update) async {
     if (!_initialized && _runtime == null) {
       await (_initializeFuture ??= _initialize());

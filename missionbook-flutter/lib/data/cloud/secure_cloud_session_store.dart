@@ -7,29 +7,27 @@ import 'package:uuid/uuid.dart';
 
 import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/cloud_account_ports.dart';
+import '../../core/config/app_config.dart';
+import '../../core/config/app_secure_storage.dart';
 
 /// 基于 FlutterSecureStorage 的云端会话与稳定设备标识存储（按服务地址隔离，独立于备份数据库）。
 class SecureCloudSessionStore implements CloudSessionStore {
   SecureCloudSessionStore({
     required Uri serverBaseUrl,
     FlutterSecureStorage? storage,
-  }) : _storage =
-           storage ??
-           const FlutterSecureStorage(
-             aOptions: AndroidOptions(encryptedSharedPreferences: true),
-           ),
+  }) : _storage = storage ?? defaultAppSecureStorage,
        _scope = sha256
            .convert(utf8.encode(serverBaseUrl.toString()))
            .toString()
            .substring(0, 16);
 
   static const _uuid = Uuid();
-  static const _deviceIdKey = 'missionbook.cloud.device_id.v1';
+  static const _deviceIdKey = AppStorageKeys.cloudDeviceId;
 
   final FlutterSecureStorage _storage;
   final String _scope;
 
-  String get _sessionKey => 'missionbook.cloud.session.v1.$_scope';
+  String get _sessionKey => '${AppStorageKeys.cloudSessionPrefix}$_scope';
 
   @override
   Future<CloudAuthSession?> readSession() async {

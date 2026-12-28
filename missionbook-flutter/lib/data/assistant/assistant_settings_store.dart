@@ -6,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../application/assistant/assistant_provider_catalog.dart';
 import '../../application/assistant/assistant_settings.dart';
+import '../../core/config/app_config.dart';
+import '../../core/config/app_secure_storage.dart';
 
 export '../../application/assistant/assistant_provider_catalog.dart';
 export '../../application/assistant/assistant_settings.dart';
@@ -17,27 +19,28 @@ export '../../application/assistant/assistant_settings.dart';
 class SecureAssistantSettingsStore
     implements AssistantSettingsStore, AssistantPersonaHistoryStore {
   const SecureAssistantSettingsStore({
-    FlutterSecureStorage storage = const FlutterSecureStorage(
-      aOptions: AndroidOptions(encryptedSharedPreferences: true),
-    ),
+    FlutterSecureStorage storage = defaultAppSecureStorage,
   }) : _storage = storage;
 
-  static const _apiKeyPrefix = assistantCredentialStoragePrefix;
-  static const _catalogKey = 'assistant_provider_catalog';
-  static const _catalogBackupKey = 'assistant_provider_catalog_corrupt_backup';
+  static const _apiKeyPrefix = AppStorageKeys.credentialPrefix;
+  static const _catalogKey = AppStorageKeys.assistantCatalog;
+  static const _catalogBackupKey = AppStorageKeys.assistantCatalogBackup;
   // 迁移输入；成功写入目录后不再读写。
-  static const _legacyModelProfileKey = 'assistant_model_profile';
-  static const _legacyCustomProfileKey = 'assistant_custom_profile';
-  static const _permissionKey = 'assistant_permission_mode';
-  static const _speechKey = 'assistant_speech_settings';
-  static const _callSettingsKey = 'assistant_call_settings';
-  static const _personaKey = 'assistant_persona';
-  static const _reasoningKey = 'assistant_reasoning_efforts';
-  static const _recentSummariesKey = 'assistant_recent_conversation_summaries';
-  static const _planningStrategyKey = 'assistant_planning_strategy';
-  static const _planningMessageModeKey = 'assistant_planning_message_mode';
-  static const _planningAuthorizationKey = 'assistant_planning_authorization';
-  static const _executionPolicyKey = 'assistant_execution_policy';
+  static const _legacyModelProfileKey = AppStorageKeys.legacyModelProfile;
+  static const _legacyCustomProfileKey = AppStorageKeys.legacyCustomProfile;
+  static const _permissionKey = AppStorageKeys.assistantPermissionMode;
+  static const _speechKey = AppStorageKeys.assistantSpeechSettings;
+  static const _callSettingsKey = AppStorageKeys.assistantCallSettings;
+  static const _ttsSettingsKey = AppStorageKeys.assistantTtsSettings;
+  static const _personaKey = AppStorageKeys.assistantPersona;
+  static const _reasoningKey = AppStorageKeys.assistantReasoningEfforts;
+  static const _recentSummariesKey = AppStorageKeys.assistantRecentSummaries;
+  static const _planningStrategyKey = AppStorageKeys.assistantPlanningStrategy;
+  static const _planningMessageModeKey =
+      AppStorageKeys.assistantPlanningMessageMode;
+  static const _planningAuthorizationKey =
+      AppStorageKeys.assistantPlanningAuthorization;
+  static const _executionPolicyKey = AppStorageKeys.assistantExecutionPolicy;
   final FlutterSecureStorage _storage;
 
   @override
@@ -88,6 +91,16 @@ class SecureAssistantSettingsStore
       }
     }
     await syncAssistantOverlayPersona(persona);
+    final configuredTts = <String>{};
+    for (final ref in <String>[
+      AppStorageKeys.ttsDeepSeekApiKeyRef,
+      AppStorageKeys.ttsOpenAiApiKeyRef,
+      AppStorageKeys.ttsCustomHeadersRef,
+      for (final preset in assistantTtsPresets) preset.credentialRef,
+    ]) {
+      if (await resolveCredential(ref) != null) configuredTts.add(ref);
+    }
+
     final permission = await _storage.read(key: _permissionKey);
     return AssistantSettings(
       catalog: catalog,
@@ -97,7 +110,8 @@ class SecureAssistantSettingsStore
           await _storage.read(key: _recentSummariesKey) == 'true',
       persona: persona,
       hasTranscriptionCredential:
-          await resolveCredential('MISSIONBOOK_TRANSCRIPTION_API_KEY') != null,
+          await resolveCredential(AppStorageKeys.transcriptionApiKeyRef) !=
+          null,
       speech: AssistantSpeechSettings(
         useTranscription: speech['useTranscription'] == true,
         endpoint: speech['endpoint'] as String? ?? '',
@@ -106,6 +120,10 @@ class SecureAssistantSettingsStore
       callSettings: _decodeCallSettings(
         await _storage.read(key: _callSettingsKey),
       ),
+      ttsSettings: _decodeTtsSettings(
+        await _storage.read(key: _ttsSettingsKey),
+      ),
+      configuredTtsCredentials: Set.unmodifiable(configuredTts),
       permissionMode: switch (permission) {
         // 首装没有配置时沿用当前完整权限策略；已保存的损坏值不得静默变成完整权限。
         null => AssistantPermissionMode.full,
@@ -288,6 +306,24 @@ class SecureAssistantSettingsStore
           'speechRate': settings.speechRate.name,
         }),
       );
+
+  AssistantTtsSettings _decodeTtsSettings(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const AssistantTtsSettings();
+    try {
+      return AssistantTtsSettings.fromJson(jsonDecode(raw));
+    } on Object {
+      return const AssistantTtsSettings();
+    }
+  }
+
+  @override
+  Future<void> saveTtsSettings(AssistantTtsSettings settings) async {
+    settings.validate();
+    await _storage.write(
+      key: _ttsSettingsKey,
+      value: jsonEncode(settings.toJson()),
+    );
+  }
 
   static const int maxPersonaHistory = 30;
 

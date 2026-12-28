@@ -157,6 +157,7 @@ void main() {
     expect(controller.syncModelsToDsh, isTrue);
     final switchFinder = find.byKey(const Key('development-sync-models-switch'));
     await tester.ensureVisible(switchFinder);
+    await tester.pumpAndSettle();
     await tester.tap(switchFinder);
     await tester.pumpAndSettle();
 
@@ -165,6 +166,7 @@ void main() {
 
     final webModeRow = find.byKey(const Key('development-view-mode-web'));
     await tester.ensureVisible(webModeRow);
+    await tester.pumpAndSettle();
     await tester.tap(webModeRow);
     await tester.pumpAndSettle();
 

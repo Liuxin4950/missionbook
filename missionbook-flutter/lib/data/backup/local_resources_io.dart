@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
+import '../../core/config/app_config.dart';
+import '../../core/config/app_secure_storage.dart';
 import '../speech/speech_model_store.dart';
 import 'backup_manifest.dart';
 import 'local_resources_base.dart';
@@ -21,11 +23,7 @@ class IoLocalResourceStore implements LocalResourceStore {
     FlutterSecureStorage? storage,
     SpeechModelStore? speech,
   }) : _directory = directory ?? getApplicationSupportDirectory,
-       _storage =
-           storage ??
-           const FlutterSecureStorage(
-             aOptions: AndroidOptions(encryptedSharedPreferences: true),
-           ),
+       _storage = storage ?? defaultAppSecureStorage,
        _speech = speech ?? createSpeechModelStore();
 
   final Future<Directory> Function() _directory;
@@ -33,9 +31,9 @@ class IoLocalResourceStore implements LocalResourceStore {
   final SpeechModelStore _speech;
 
   static const _preferenceFiles = {
-    'localProfile': 'local_profile.json',
-    'motion': 'page_motion.txt',
-    'reminders': 'reminders.json',
+    'localProfile': AppStorageKeys.localProfileFile,
+    'motion': AppStorageKeys.motionFile,
+    'reminders': AppStorageKeys.remindersFile,
   };
 
   @override

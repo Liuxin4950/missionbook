@@ -4,6 +4,7 @@ import 'package:agent_core/agent_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../application/assistant/assistant_provider_catalog.dart' show ProviderCatalog;
 import '../../../core/layout/app_layout.dart';
 import '../../../core/layout/ui_scale_scope.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -99,6 +100,20 @@ int chatComposerMaxLines(BuildContext context) {
   }
   return MediaQuery.textScalerOf(context).scale(1) >= 1.5 ? 2 : 5;
 }
+
+/// 规划与开发模式共用厂商分组、搜索副标题和档案编号。
+List<ChatModelOption> chatModelOptions(ProviderCatalog? catalog) {
+    if (catalog == null) return const [];
+    return [
+      for (final (:model, :provider) in catalog.choices)
+        (
+          profileId: model.profileId,
+          label: model.label,
+          subtitle: model.label == model.modelId ? null : model.modelId,
+          groupName: provider.displayName,
+        ),
+    ];
+  }
 
 typedef ChatModelOption = ({
   String profileId,

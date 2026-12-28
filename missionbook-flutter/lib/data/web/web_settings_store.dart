@@ -1,21 +1,20 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:drift/drift.dart';
 import '../../application/web/web_service.dart';
+import '../../core/config/app_config.dart';
+import '../../core/config/app_secure_storage.dart';
 import '../assistant/assistant_settings_store.dart';
 import '../local/app_database.dart';
 
 class SecureWebSettings implements WebSettingsStore {
   const SecureWebSettings();
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
+  static const _storage = defaultAppSecureStorage;
   @override
   Future<String?> key() => const SecureAssistantSettingsStore()
-      .resolveCredential('MISSIONBOOK_TAVILY_API_KEY');
+      .resolveCredential(AppStorageKeys.tavilyApiKeyRef);
   @override
   Future<int> limit() async =>
       (int.tryParse(
-                await _storage.read(key: 'assistant_search_monthly_limit') ??
+                await _storage.read(key: AppStorageKeys.searchMonthlyLimit) ??
                     '1000',
               ) ??
               1000)
@@ -25,12 +24,12 @@ class SecureWebSettings implements WebSettingsStore {
     if (limit < 0 || limit > 1000) throw ArgumentError('本地月度上限为0～1000');
     if (key != null) {
       await const SecureAssistantSettingsStore().saveCredential(
-        'MISSIONBOOK_TAVILY_API_KEY',
+        AppStorageKeys.tavilyApiKeyRef,
         key,
       );
     }
     await _storage.write(
-      key: 'assistant_search_monthly_limit',
+      key: AppStorageKeys.searchMonthlyLimit,
       value: '$limit',
     );
   }

@@ -10,6 +10,7 @@ import '../../application/assistant/pending_request_service.dart';
 import '../../application/backup/backup_service.dart';
 import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
+import '../../application/cloud/data_management.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/goals/goal_service.dart';
 import '../../application/missions/mission_service.dart';
@@ -55,6 +56,7 @@ class AppShell extends StatefulWidget {
     this.releaseChecker,
     this.cloudAccount,
     this.snapshotSync,
+    this.dataManagement,
     this.proactiveOpenRequests = const Stream.empty(),
     this.pendingRequests,
     this.requestDelivery,
@@ -74,6 +76,7 @@ class AppShell extends StatefulWidget {
   final ReleaseChecker? releaseChecker;
   final CloudAccountController? cloudAccount;
   final SnapshotSyncService? snapshotSync;
+  final DataManagementService? dataManagement;
 
   final Stream<String> proactiveOpenRequests;
 
@@ -696,6 +699,7 @@ class _AppShellState extends State<AppShell> {
           releaseChecker: widget.releaseChecker,
           cloudAccount: widget.cloudAccount,
           snapshotSync: widget.snapshotSync,
+          dataManagement: widget.dataManagement,
           clock: widget.clock,
           active: _selectedIndex == 3,
         )

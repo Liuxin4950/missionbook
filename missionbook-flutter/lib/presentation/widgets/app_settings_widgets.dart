@@ -46,6 +46,7 @@ class AppSettingsRow extends StatelessWidget {
     required this.title,
     this.help,
     this.value,
+    this.wrapValue = false,
     this.trailing,
     this.onTap,
     this.enabled = true,
@@ -55,6 +56,9 @@ class AppSettingsRow extends StatelessWidget {
   final String title;
   final String? help;
   final String? value;
+
+  /// 完整显示版本、路径等不可截断的信息。窄屏或大字号时移到标题下方。
+  final bool wrapValue;
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool enabled;
@@ -92,6 +96,27 @@ class AppSettingsRow extends StatelessWidget {
             80.0,
             240.0,
           );
+          final stacked =
+              wrapValue &&
+              hasValue &&
+              constraints.maxWidth <
+                  MediaQuery.textScalerOf(context).scale(360);
+          final valueStyle = text.bodyMedium?.copyWith(
+            color: enabled ? colors.textSecondary : colors.onDisabled,
+          );
+          final heading = hasHelp
+              ? AppHelpLabel(
+                  label: title,
+                  message: trimmedHelp,
+                  enabled: enabled,
+                  style: titleStyle,
+                )
+              : Text(
+                  title,
+                  maxLines: wrapValue ? null : 2,
+                  overflow: wrapValue ? null : TextOverflow.ellipsis,
+                  style: titleStyle,
+                );
           return Row(
             children: [
               Icon(
@@ -104,33 +129,33 @@ class AppSettingsRow extends StatelessWidget {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   heightFactor: 1,
-                  child: hasHelp
-                      ? AppHelpLabel(
-                          label: title,
-                          message: trimmedHelp,
-                          enabled: enabled,
-                          style: titleStyle,
+                  child: stacked
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            heading,
+                            const SizedBox(height: AppMetrics.spaceXs),
+                            Text(trimmedValue, style: valueStyle),
+                          ],
                         )
-                      : Text(
-                          title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: titleStyle,
-                        ),
+                      : heading,
                 ),
               ),
-              if (hasValue) ...[
+              if (hasValue && !stacked) ...[
                 SizedBox(width: AppMetrics.spaceSm * factor),
                 ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: maxValueWidth),
+                  constraints: BoxConstraints(
+                    maxWidth: wrapValue
+                        ? constraints.maxWidth * 0.56
+                        : maxValueWidth,
+                  ),
                   child: Text(
                     trimmedValue,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: wrapValue ? null : 1,
+                    overflow: wrapValue ? null : TextOverflow.ellipsis,
                     textAlign: TextAlign.end,
-                    style: text.bodyMedium?.copyWith(
-                      color: enabled ? colors.textSecondary : colors.onDisabled,
-                    ),
+                    style: valueStyle,
                   ),
                 ),
               ],

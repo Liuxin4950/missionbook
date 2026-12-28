@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import '../../core/config/app_config.dart';
+import 'sync_preferences.dart';
+
 /// 同步聚合类型：合并、校验与冲突选择都以聚合为单位。
 enum SyncAggregateKind {
   mission,
@@ -14,7 +17,7 @@ enum SyncAggregateKind {
 }
 
 /// 会话文件夹设置键前缀；这些键按会话聚合随会话元数据一起同步。
-const sessionFolderSettingPrefix = 'assistant.sessionFolder.';
+const sessionFolderSettingPrefix = AppStorageKeys.sessionFolderPrefix;
 
 /// 单张表在同步聚合中的元信息（唯一映射由数据层 `SyncAggregateCatalog` 提供）。
 class SyncTableSpec {
@@ -51,19 +54,34 @@ class SyncCatalog {
   Iterable<SyncTableSpec> tablesOf(SyncAggregateKind kind) =>
       tables.values.where((spec) => spec.kind == kind);
 
+  /// 聚合类型到可细分云端同步类别的唯一映射。
+  ///
+  /// 会话文件夹键在分组阶段已归入 [SyncAggregateKind.session]，
+  /// 其余业务设置键（如 `goal.archive.*`）随 [SyncScopeCategory.goals] 同步。
+  SyncScopeCategory categoryOfKind(SyncAggregateKind kind) => switch (kind) {
+    SyncAggregateKind.goal || SyncAggregateKind.setting =>
+      SyncScopeCategory.goals,
+    SyncAggregateKind.mission || SyncAggregateKind.receipt =>
+      SyncScopeCategory.tasks,
+    SyncAggregateKind.record => SyncScopeCategory.records,
+    SyncAggregateKind.session => SyncScopeCategory.sessions,
+    SyncAggregateKind.memoryItem || SyncAggregateKind.memoryTopic =>
+      SyncScopeCategory.memory,
+    SyncAggregateKind.analysis => SyncScopeCategory.analysis,
+  };
+
   /// 业务设置与会话文件夹键之外的行不属于同步范围。
   SettingKeyClassification classifySettingKey(Object? key) {
     if (key is! String) return SettingKeyClassification.excluded;
     if (key.startsWith(sessionFolderSettingPrefix)) {
       return SettingKeyClassification.sessionFolder;
     }
-    if (key.startsWith('assistant_') ||
-        key.startsWith('assistant.recentBrief.') ||
-        key.startsWith('assistant_device:') ||
-        key.startsWith('assistant_development_') ||
-        key == 'pending_requests_v1' ||
-        key.startsWith('cloud.missionSync.v1.') ||
-        key.startsWith('cloud.snapshotSync.')) {
+    if (key.startsWith(AppStorageKeys.assistantPrefix) ||
+        key.startsWith(AppStorageKeys.recentBriefPrefix) ||
+        key.startsWith(AppStorageKeys.deviceStatePrefix) ||
+        key.startsWith(AppStorageKeys.developmentPrefix) ||
+        key == AppStorageKeys.pendingRequests ||
+        AppStorageKeys.isCloudSyncLocalSetting(key)) {
       return SettingKeyClassification.excluded;
     }
     return SettingKeyClassification.business;

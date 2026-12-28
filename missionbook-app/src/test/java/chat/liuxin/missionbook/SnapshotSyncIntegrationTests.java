@@ -271,6 +271,49 @@ class SnapshotSyncIntegrationTests {
     }
 
     @Test
+    void cleanupRequiresCurrentVersionAndPrunesOnlyThisAccountsHistory() throws Exception {
+        String device = "snap-dev-" + UUID.randomUUID();
+        String email = "cleanup-" + UUID.randomUUID() + "@example.com";
+        register(email, "Password123");
+        String token = login(email, "Password123", device, "Android Phone", "android");
+        String endpoint = "/api/v1/sync/storage";
+        mockMvc.perform(get(endpoint).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isForbidden());
+        setSyncEnabled(token, device, true);
+        byte[] file = "obsolete".getBytes(StandardCharsets.UTF_8);
+        String hash = sha256(file);
+        mockMvc.perform(putFile(token, hash, file)).andExpect(status().isOk());
+        byte[] original = snapshotBytes(List.of(attachment(hash, file.length)), 21, SCHEMA_FINGERPRINT, device);
+        mockMvc.perform(uploadSnapshot(token, 0, "first", original, 21, SCHEMA_FINGERPRINT, device))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(endpoint).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(jsonPath("$.snapshotBytes").value(original.length))
+                .andExpect(jsonPath("$.fileBytes").value(file.length));
+        String other = "other-" + UUID.randomUUID() + "@example.com";
+        register(other, "Password123");
+        String otherDevice = "other-dev-" + UUID.randomUUID();
+        String otherToken = login(other, "Password123", otherDevice, "Other", "android");
+        setSyncEnabled(otherToken, otherDevice, true);
+        mockMvc.perform(putFile(otherToken, hash, file)).andExpect(status().isOk());
+        mockMvc.perform(get(endpoint).header(HttpHeaders.AUTHORIZATION, "Bearer " + otherToken))
+                .andExpect(jsonPath("$.snapshots").value(0));
+        byte[] clean = snapshotBytes(List.of(), 21, SCHEMA_FINGERPRINT, device);
+        mockMvc.perform(uploadSnapshot(token, 2, "stale", clean, 21, SCHEMA_FINGERPRINT, device, true))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/v1/sync/snapshots/1").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
+        mockMvc.perform(uploadSnapshot(token, 1, "clean", clean, 21, SCHEMA_FINGERPRINT, device, true))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
+        mockMvc.perform(get(endpoint).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(jsonPath("$.version").value(2)).andExpect(jsonPath("$.snapshots").value(1))
+                .andExpect(jsonPath("$.fileBytes").value(0));
+        mockMvc.perform(get("/api/v1/sync/snapshots/1").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get(endpoint).header(HttpHeaders.AUTHORIZATION, "Bearer " + otherToken))
+                .andExpect(jsonPath("$.fileBytes").value(file.length));
+    }
+
+    @Test
     void retainsTwentyVersionsAndPrunesUnreferencedFiles() throws Exception {
         String email = "snap-retain-" + UUID.randomUUID() + "@example.com";
         String device = "snap-dev-" + UUID.randomUUID();
@@ -387,7 +430,13 @@ class SnapshotSyncIntegrationTests {
     private MockHttpServletRequestBuilder uploadSnapshot(
             String token, long baseVersion, String uploadId, byte[] bytes, int schemaVersion,
             String fingerprint, String deviceId) {
-        return put("/api/v1/sync/snapshots")
+        return uploadSnapshot(token, baseVersion, uploadId, bytes, schemaVersion, fingerprint, deviceId, false);
+    }
+
+    private MockHttpServletRequestBuilder uploadSnapshot(
+            String token, long baseVersion, String uploadId, byte[] bytes, int schemaVersion,
+            String fingerprint, String deviceId, boolean cleanup) {
+        return put(cleanup ? "/api/v1/sync/snapshots/cleanup" : "/api/v1/sync/snapshots")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .header("X-Base-Version", Long.toString(baseVersion))
                 .header("X-Upload-Id", uploadId)

@@ -290,15 +290,20 @@ class _WidgetFakeSyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   Future<CapturedLocalSnapshot> captureLocalSnapshot() =>
       throw UnimplementedError();
   @override
-  Future<bool> hasLocalChanges(SyncSnapshot baseline) async => false;
+  Future<bool> hasLocalChanges(
+    SyncSnapshot baseline, {
+    SyncScope scope = SyncScope.all,
+  }) async => false;
   @override
-  Future<String> localContentDigest() async => 'digest';
+  Future<String> localContentDigest({SyncScope scope = SyncScope.all}) async =>
+      'digest';
   @override
   Future<String> localFingerprint() async => 'fingerprint';
   @override
   Future<MergeResult> validateMerge(
     MergeResult merge, {
     required List<SnapshotAttachment> attachments,
+    List<SnapshotAttachment>? remoteAttachments,
   }) => throw UnimplementedError();
   @override
   Future<ApplySyncResult> applyMerged(

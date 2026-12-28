@@ -3,14 +3,15 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
-import 'package:archive/archive.dart';
 import 'package:dsh_client/dsh_client.dart' show DshLaunchUrl;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:pub_semver/pub_semver.dart';
 
 import '../../application/assistant/development_runtime.dart';
+import 'portable_windows_node.dart';
 
 /// 桌面原生开发模式运行时的宿主平台。
 enum NativeDevelopmentHost { windows, linux }
@@ -146,6 +147,7 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
   String? _launchUrl;
   NativeManagedProcess? _installProcess;
   bool _installCancelled = false;
+  http.Client? _nodeDownload;
 
   @override
   DevelopmentRuntimeHostKind get hostKind => switch (_host) {
@@ -353,10 +355,6 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
         ? '${_host.name}-dsh$dshVersion'
               '${nodeVersion == null || nodeVersion.isEmpty ? '' : '-node$nodeVersion'}'
         : null;
-    final runtimeWarning = _nodeCompatibilityWarning(
-      dshVersion: dshVersion,
-      nodeVersion: nodeVersion,
-    );
     return DevelopmentRuntimeStatus(
       abi: abi,
       backend: DevelopmentBackend.proot,
@@ -366,7 +364,8 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
       dshVersion: dshVersion,
       nodeVersion: nodeVersion,
       toolchain: Map.unmodifiable(toolchain),
-      runtimeWarning: runtimeWarning,
+      nodeEngines: await _readNodeEngines(dsh?.binJsPath),
+      isolatedNode: _isWindows && nodePath == _joinWindowsPath([runtimeDir, 'node', 'node.exe']),
       running: running,
       launchUrl: running ? _launchUrl : null,
       bundledAvailable: true,
@@ -374,26 +373,23 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     );
   }
 
-  /// 检查 DSH 0.3.0+ 是否运行在低于官方 engines 要求（^24.22.3 || >=26.13.1）的 Node 上。
-  static String? _nodeCompatibilityWarning({
-    required String? dshVersion,
-    required String? nodeVersion,
-  }) {
-    if (dshVersion == null ||
-        dshVersion.isEmpty ||
-        nodeVersion == null ||
-        nodeVersion.isEmpty) {
+  Future<String?> _readNodeEngines(String? binJsPath) async {
+    if (binJsPath == null) return null;
+    final manifest = File(binJsPath).parent.parent.uri.resolve('package.json');
+    try {
+      final json = jsonDecode(await File.fromUri(manifest).readAsString());
+      if (json case {
+        'name': '@deepseek-ai/dsh',
+        'engines': {'node': final String range},
+      }) {
+        return range.trim();
+      }
+    } on FileSystemException {
+      return null;
+    } on FormatException {
       return null;
     }
-    if (_compareSemverLike(dshVersion, '0.3.0-alpha.0') < 0) return null;
-    final major = int.tryParse(nodeVersion.split('.').firstOrNull ?? '');
-    if (major == null) return null;
-    final ok = major >= 26
-        ? _compareSemverLike(nodeVersion, '26.13.1') >= 0
-        : major == 25 ||
-              (major == 24 && _compareSemverLike(nodeVersion, '24.22.3') >= 0);
-    if (ok) return null;
-    return '当前 Node $nodeVersion 低于 DSH 0.3.0 推荐版本（24.22.3+ 或 26.13.1+），建议升级 Node.js。';
+    return null;
   }
 
   @override
@@ -407,6 +403,7 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
   @override
   Future<DevelopmentRuntimeStatus> install() async {
     _installCancelled = false;
+    _emitProgress(phase: 'preparing', received: 0, total: 0);
     final runtimeDir = await _runtimeDirResolver();
     await Directory(runtimeDir).create(recursive: true);
     var nodePath = await _locateNode(runtimeDir: runtimeDir);
@@ -415,7 +412,8 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
         _isWindows &&
         _autoInstallPortableNode) {
       _throwIfInstallCancelled();
-      final provisioner = _portableNodeProvisioner ?? _installPortableWindowsNode;
+      final provisioner =
+          _portableNodeProvisioner ?? _installPortableWindowsNode;
       final provisioned = await provisioner(
         runtimeDir: runtimeDir,
         onProgress: (phase, received, total) =>
@@ -433,9 +431,7 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     }
 
     _throwIfInstallCancelled();
-    _emitProgress(phase: 'preparing', received: 0, total: 0);
-    _throwIfInstallCancelled();
-    _emitProgress(phase: 'downloading', received: 0, total: 0);
+    _emitProgress(phase: 'resolving', received: 0, total: 0);
 
     var packageSpec = '@deepseek-ai/dsh@next';
     try {
@@ -450,8 +446,11 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
       // 无法提前解析 dist-tags 时回退到 next，确保拉取最新 3.0 通道。
     }
 
+    _throwIfInstallCancelled();
+    _emitProgress(phase: 'installing_npm', received: 0, total: 0);
     final command = _buildCommandInvocation(npmPath, [
       'install',
+      '--loglevel=http',
       '--prefix',
       runtimeDir,
       '--no-audit',
@@ -472,6 +471,11 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     }
 
     final stderrTail = <String>[];
+    // npm 没有可靠的总量。只统计已返回的请求，不把地址或响应内容传给界面。
+    final reportInterval = Stopwatch()..start();
+    var fetches = 0;
+    var fetchingArchives = false;
+    final successfulFetch = RegExp(r'^npm http fetch GET (?:2\d\d|304) ');
     final stdoutSub = process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -481,6 +485,26 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
         .transform(const LineSplitter())
         .listen((line) {
           final trimmed = line.trim();
+          if (trimmed.startsWith('npm http ')) {
+            if (successfulFetch.hasMatch(trimmed)) {
+              fetches++;
+              final firstArchive =
+                  !fetchingArchives && trimmed.contains('.tgz');
+              fetchingArchives |= firstArchive;
+              if (fetches == 1 ||
+                  firstArchive ||
+                  reportInterval.elapsedMilliseconds >= 250) {
+                reportInterval.reset();
+                _emitProgress(
+                  phase: fetchingArchives ? 'npm_archives' : 'npm_metadata',
+                  received: 0,
+                  total: 0,
+                  npmRequests: fetches,
+                );
+              }
+            }
+            return;
+          }
           if (trimmed.isNotEmpty) {
             stderrTail.add(trimmed);
             if (stderrTail.length > 8) stderrTail.removeAt(0);
@@ -504,8 +528,16 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
               : '安装 @deepseek-ai/dsh 失败：$detail',
         );
       }
+      _emitProgress(phase: 'verifying', received: 0, total: 0);
+      final result = await status();
+      if (!result.installed) {
+        throw PlatformException(
+          code: 'runtime_install_failed',
+          message: 'npm 已结束，但未检测到可用的 DSH，请检查 Node.js 和安装目录。',
+        );
+      }
       _emitProgress(phase: 'installed', received: 1, total: 1);
-      return await status();
+      return result;
     } finally {
       _installProcess = null;
       await stdoutSub.cancel();
@@ -516,6 +548,7 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
   @override
   Future<void> cancelInstall() async {
     _installCancelled = true;
+    _nodeDownload?.close();
     final process = _installProcess;
     if (process != null) {
       await _terminateProcessTree(process);
@@ -542,17 +575,16 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
       );
     }
     final remote = await _resolveRemoteDshTarget(npmPath, nodePath: nodePath);
+    if (remote == null || remote.isEmpty) {
+      throw PlatformException(code: 'runtime_update_check_failed', message: '未获取到 DSH 发布版本，请检查 npm 网络后重试。');
+    }
     final installed = current.dshVersion?.trim();
-    final updateAvailable =
-        remote != null &&
-        remote.isNotEmpty &&
-        (installed == null ||
-            installed.isEmpty ||
-            _compareSemverLike(remote, installed) > 0);
+    final updateAvailable = installed == null ||
+        installed.isEmpty || _compareSemverLike(remote, installed) > 0;
     return DevelopmentRuntimeUpdate(
       abi: current.abi,
       installedVersion: installed,
-      remoteVersion: remote == null || remote.isEmpty ? null : remote,
+      remoteVersion: remote,
       updateAvailable: updateAvailable,
     );
   }
@@ -881,11 +913,13 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     required String phase,
     required int received,
     required int total,
+    int npmRequests = 0,
   }) {
     if (_progressController.isClosed) return;
     _progressController.add(
       DevelopmentRuntimeProgress(
         phase: phase,
+        npmRequests: npmRequests,
         received: received,
         total: total,
       ),
@@ -924,7 +958,16 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
 
   Map<String, String> _childEnvironment({String? nodePath}) {
     final env = Map<String, String>.from(_environment);
-    if (!_isWindows && nodePath != null) {
+    if (_isWindows && nodePath != null) {
+      final dir = _windowsDirname(nodePath);
+      if (dir != null) {
+        // 只改变 DSH 及其子进程的 PATH，保证 npm 脚本和终端使用同一份 Node。
+        final key = env.keys.where((key) => key.toUpperCase() == 'PATH').firstOrNull ?? 'PATH';
+        final path = env[key] ?? Platform.environment['PATH'] ?? '';
+        env[key] = [dir, ...path.split(';').where((part) =>
+            part.isNotEmpty && part.toLowerCase() != dir.toLowerCase())].join(';');
+      }
+    } else if (nodePath != null) {
       final binDir = _posixDirname(nodePath);
       if (binDir != null) {
         final inheritedPath = env['PATH'] ?? Platform.environment['PATH'] ?? '';
@@ -946,7 +989,6 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     final pythonNames = _isWindows
         ? const ['python.exe', 'python3.exe', 'py.exe']
         : const ['python3', 'python'];
-    final npmNames = _isWindows ? const ['npm.cmd', 'npm'] : const ['npm'];
     final pnpmNames = _isWindows ? const ['pnpm.cmd', 'pnpm'] : const ['pnpm'];
     final curlNames = _isWindows ? const ['curl.exe', 'curl'] : const ['curl'];
     final rgNames = _isWindows ? const ['rg.exe', 'rg'] : const ['rg'];
@@ -968,7 +1010,9 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
       ),
       _probeToolVersion(
         key: 'npm',
-        names: npmNames,
+        names: const [],
+        executable: _locateNpm(),
+        nodePath: nodePath,
         args: const ['--version'],
         parser: (out) => RegExp(
           r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)',
@@ -977,6 +1021,7 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
       _probeToolVersion(
         key: 'pnpm',
         names: pnpmNames,
+        nodePath: nodePath,
         args: const ['--version'],
         parser: (out) => RegExp(
           r'([0-9]+\.[0-9]+\.[0-9A-Za-z._-]+)',
@@ -1006,17 +1051,19 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
   Future<MapEntry<String, String>?> _probeToolVersion({
     required String key,
     required List<String> names,
+    Future<String?>? executable,
+    String? nodePath,
     required List<String> args,
     required String? Function(String output) parser,
   }) async {
     try {
-      final path = await _whereFirst(names);
+      final path = await (executable ?? _whereFirst(names));
       if (path == null) return null;
       final cmd = _buildCommandInvocation(path, args);
       final result = await _runProcess(
         cmd.executable,
         cmd.arguments,
-        environment: _childEnvironment(),
+        environment: _childEnvironment(nodePath: nodePath),
       ).timeout(const Duration(seconds: 2));
       if (result.exitCode != 0) return null;
       final combined = '${result.stdout}\n${result.stderr}'.trim();
@@ -1088,116 +1135,81 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
     }
   }
 
-  static const _portableNodeVersion = '24.13.0';
+  @override
+  Future<DevelopmentRuntimeStatus> repairNode() async {
+    if (!_isWindows) return super.repairNode();
+    if (_process != null || _starting != null || _installProcess != null ||
+        _nodeDownload != null) {
+      throw PlatformException(code: 'runtime_busy', message: '请等待环境停止后再升级 Node.js。');
+    }
+    _installCancelled = false;
+    final previous = await status();
+    _throwIfInstallCancelled();
+    if (!previous.installed || previous.nodeCompatible != false) {
+      throw PlatformException(code: 'runtime_node_changed', message: '环境状态已变化，请重新检测。');
+    }
+    final dir = await _runtimeDirResolver();
+    await Directory(dir).create(recursive: true);
+    await _installPortableWindowsNode(
+      runtimeDir: dir,
+      previous: previous,
+      onProgress: (phase, received, total) =>
+          _emitProgress(phase: phase, received: received, total: total),
+      isCancelled: () => _installCancelled,
+    );
+    final result = await status();
+    if (!result.installed || !result.isolatedNode || result.nodeCompatible != true) {
+      throw PlatformException(code: 'runtime_node_verification_failed',
+          message: '独立 Node.js 已安装，但未通过 DSH 复查。请重新检测工具版本。');
+    }
+    return result;
+  }
 
-  /// 下载并解压官方便携版 Windows Node.js 到应用独立目录 `<runtimeDir>/node/`，
-  /// 不修改系统全局环境变量、不污染用户既有开发环境，也无需管理员权限。
   Future<({String nodePath, String npmPath})> _installPortableWindowsNode({
     required String runtimeDir,
     required void Function(String phase, int received, int total) onProgress,
     required bool Function() isCancelled,
+    DevelopmentRuntimeStatus? previous,
   }) async {
-    final arch = Abi.current() == Abi.windowsArm64 ? 'arm64' : 'x64';
-    final baseName = 'node-v$_portableNodeVersion-win-$arch';
-    final mirrorBase =
-        (_environment['MISSIONBOOK_NODE_DIST_BASE_URL'] ??
-                'https://nodejs.org/dist')
-            .replaceFirst(RegExp(r'/+$'), '');
-    final url = Uri.parse('$mirrorBase/v$_portableNodeVersion/$baseName.zip');
-
-    onProgress('downloading_node', 0, 0);
-    final client = http.Client();
-    final stagingDir = Directory(_joinWindowsPath([runtimeDir, 'node-staging']));
-    final targetDir = Directory(_joinWindowsPath([runtimeDir, 'node']));
-    final zipFile = File(_joinWindowsPath([runtimeDir, '$baseName.zip.part']));
+    final source = _environment['MISSIONBOOK_NODE_DIST_BASE_URL'] ?? 'https://nodejs.org/dist';
+    final base = Uri.parse('${source.replaceFirst(RegExp(r'/+$'), '')}/');
+    if (!base.isScheme('https')) {
+      throw PlatformException(code: 'runtime_node_source_invalid', message: 'Node.js 下载地址必须使用 HTTPS。');
+    }
+    final client = _nodeDownload = http.Client();
     try {
-      final request = http.Request('GET', url);
-      final response = await client
-          .send(request)
-          .timeout(const Duration(seconds: 45));
-      if (response.statusCode != 200) {
-        throw PlatformException(
-          code: 'runtime_node_download_failed',
-          message: '下载独立 Node.js 失败（HTTP ${response.statusCode}），可检查网络后重试。',
-        );
-      }
-      final total = response.contentLength ?? 0;
-      var received = 0;
-      final sink = zipFile.openWrite();
-      try {
-        await for (final chunk in response.stream) {
-          if (isCancelled()) {
-            throw PlatformException(
-              code: 'runtime_install_cancelled',
-              message: '已取消下载独立 Node.js。',
-            );
-          }
-          sink.add(chunk);
-          received += chunk.length;
-          onProgress('downloading_node', received, total);
-        }
-        await sink.flush();
-      } finally {
-        await sink.close();
-      }
-      if (isCancelled()) {
-        throw PlatformException(
-          code: 'runtime_install_cancelled',
-          message: '已取消安装独立 Node.js。',
-        );
-      }
-      onProgress('extracting_node', received, total);
-      if (await stagingDir.exists()) {
-        await stagingDir.delete(recursive: true);
-      }
-      await stagingDir.create(recursive: true);
-      final bytes = await zipFile.readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
-      final prefix = '$baseName/';
-      for (final file in archive) {
-        if (isCancelled()) {
-          throw PlatformException(
-            code: 'runtime_install_cancelled',
-            message: '已取消解压独立 Node.js。',
-          );
-        }
-        var rel = file.name.replaceAll('\\', '/');
-        if (rel.startsWith(prefix)) rel = rel.substring(prefix.length);
-        if (rel.isEmpty || rel.contains('..')) continue;
-        final outPath = _joinWindowsPath([stagingDir.path, ...rel.split('/')]);
-        if (file.isFile) {
-          final outFile = File(outPath);
-          await outFile.parent.create(recursive: true);
-          await outFile.writeAsBytes(file.content as List<int>);
-        } else {
-          await Directory(outPath).create(recursive: true);
-        }
-      }
-      if (await targetDir.exists()) {
-        await targetDir.delete(recursive: true);
-      }
-      await stagingDir.rename(targetDir.path);
-      final nodePath = _joinWindowsPath([targetDir.path, 'node.exe']);
-      final npmPath = _joinWindowsPath([targetDir.path, 'npm.cmd']);
-      if (!File(nodePath).existsSync() || !File(npmPath).existsSync()) {
-        throw PlatformException(
-          code: 'runtime_node_extract_invalid',
-          message: '独立 Node.js 解压不完整，请重试。',
-        );
-      }
-      return (nodePath: nodePath, npmPath: npmPath);
+      return await installWindowsNode(
+        runtimeDir: runtimeDir,
+        arch: _detectAbi() == 'arm64' ? 'arm64' : 'x64',
+        base: base,
+        client: client,
+        constraint: previous?.nodeConstraint,
+        current: previous == null ? null : Version.parse(previous.nodeVersion!),
+        onProgress: onProgress,
+        checkCancelled: _throwIfInstallCancelled,
+        validate: (node, npm, version) async {
+          if (await _readNodeVersion(node) != version.toString()) return false;
+          final probe = _buildCommandInvocation(npm, ['--version']);
+          final result = await _runProcess(probe.executable, probe.arguments,
+              environment: _childEnvironment(nodePath: node)).timeout(const Duration(seconds: 10));
+          if (result.exitCode != 0 || '${result.stdout}'.trim().isEmpty) return false;
+          if (previous == null) return true;
+          final dsh = await _locateDsh(runtimeDir: runtimeDir, nodePath: node);
+          return dsh != null && await _readDshVersion(dsh, nodePath: node) == previous.dshVersion;
+        },
+      );
+    } on PlatformException {
+      rethrow;
+    } catch (error) {
+      if (isCancelled()) _throwIfInstallCancelled();
+      throw PlatformException(code: 'runtime_node_install_failed', message: switch (error) {
+        FileSystemException() => '无法写入独立 Node.js。请检查磁盘空间及目录是否被占用。',
+        FormatException() => 'Node.js 发布信息或安装包格式无效，请稍后重试。',
+        _ => '下载或验证独立 Node.js 失败，请检查网络后重试。',
+      });
     } finally {
       client.close();
-      if (await zipFile.exists()) {
-        try {
-          await zipFile.delete();
-        } catch (_) {}
-      }
-      if (await stagingDir.exists()) {
-        try {
-          await stagingDir.delete(recursive: true);
-        } catch (_) {}
-      }
+      _nodeDownload = null;
     }
   }
 
@@ -1474,7 +1486,9 @@ class NativeDevelopmentRuntime extends LocalDevelopmentRuntime {
   /// 落盘 helper 的路径拼接：Windows 上保持反斜杠语义，
   /// 其他平台（Linux/macOS 单测）按平台分隔符拼接，保证返回值与真实目录一致。
   static String _joinDiskPath(List<String> segments) {
-    return Platform.isWindows ? _joinWindowsPath(segments) : _joinPosixPath(segments);
+    return Platform.isWindows
+        ? _joinWindowsPath(segments)
+        : _joinPosixPath(segments);
   }
 
   static String _joinPosixPath(List<String> segments) {

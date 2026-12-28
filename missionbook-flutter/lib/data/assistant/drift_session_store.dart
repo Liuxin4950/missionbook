@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../local/app_database.dart';
 
 import '../../application/assistant/assistant_ports.dart';
+import '../../core/config/app_config.dart';
 
 /// 把基座原始日志存入 AppDatabase；列表索引与记录在同一事务更新。
 ///
@@ -45,8 +46,8 @@ class DriftSessionStore implements AssistantConversationStore {
 
   final _uuid = const Uuid();
 
-  static const _folderPrefix = 'assistant.sessionFolder.';
-  static const _briefPrefix = 'assistant.recentBrief.';
+  static const _folderPrefix = AppStorageKeys.sessionFolderPrefix;
+  static const _briefPrefix = AppStorageKeys.recentBriefPrefix;
   static bool isDerivedSetting(Object? key) =>
       key is String && key.startsWith(_briefPrefix);
 

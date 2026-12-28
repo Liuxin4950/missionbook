@@ -2,9 +2,9 @@ import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import '../../application/assistant/assistant_provider_catalog.dart';
 import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
+import '../../core/config/app_config.dart';
 import 'development_backup.dart';
 
 /// 备份包内本机资源的固定入口名；归档白名单与恢复共用同一份常量。
@@ -28,9 +28,7 @@ abstract interface class LocalResourceStore {
 }
 
 bool _assistantSetting(String key) =>
-    key.startsWith('assistant_') &&
-    !key.startsWith('assistant_development_') &&
-    !isAssistantCredentialStorageKey(key);
+    AppStorageKeys.isBackupableAssistantSettingKey(key);
 
 /// IO 与 Web 共用的安全存储备份采集：只带走非敏感助手设置与开发偏好白名单。
 Future<Map<String, Object?>> collectSecureStorageSections(

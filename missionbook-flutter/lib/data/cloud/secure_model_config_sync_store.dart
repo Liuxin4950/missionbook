@@ -4,6 +4,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../application/assistant/assistant_provider_catalog.dart';
 import '../../application/cloud/model_config_sync_service.dart';
+import '../../core/config/app_config.dart';
+import '../../core/config/app_secure_storage.dart';
 import '../assistant/assistant_settings_store.dart'
     show SecureAssistantSettingsStore;
 
@@ -13,18 +15,10 @@ class SecureModelConfigSyncStore implements ModelConfigLocalStore {
     SecureAssistantSettingsStore? settings,
     FlutterSecureStorage? storage,
   }) : _settings = settings ?? const SecureAssistantSettingsStore(),
-       _storage =
-           storage ??
-           const FlutterSecureStorage(
-             aOptions: AndroidOptions(encryptedSharedPreferences: true),
-           );
+       _storage = storage ?? defaultAppSecureStorage;
 
   final SecureAssistantSettingsStore _settings;
   final FlutterSecureStorage _storage;
-  static const _nonModelRefs = {
-    'MISSIONBOOK_TRANSCRIPTION_API_KEY',
-    'MISSIONBOOK_TAVILY_API_KEY',
-  };
 
   @override
   Future<Map<String, Object?>> capture() async {
@@ -34,8 +28,8 @@ class SecureModelConfigSyncStore implements ModelConfigLocalStore {
     final refs = {
       for (final provider in catalog.providers) provider.credentialRef,
     }.toList()..sort();
-    if (refs.any(_nonModelRefs.contains)) {
-      throw StateError('模型服务不能复用语音或搜索的独立凭据');
+    if (refs.any(AppStorageKeys.isNonModelCredentialRef)) {
+      throw StateError('模型服务不能复用语音、朗读或搜索的独立凭据');
     }
     final credentials = <String, String>{};
     for (final ref in refs) {
@@ -69,7 +63,7 @@ class SecureModelConfigSyncStore implements ModelConfigLocalStore {
     final refs = {
       for (final provider in catalog.providers) provider.credentialRef,
     };
-    if (refs.any(_nonModelRefs.contains)) {
+    if (refs.any(AppStorageKeys.isNonModelCredentialRef)) {
       throw const FormatException('模型服务引用了其他用途的凭据');
     }
     final credentials = <String, String>{};
@@ -123,7 +117,8 @@ class SecureModelConfigSyncStore implements ModelConfigLocalStore {
     }
   }
 
-  String _key(String binding) => 'cloud_model_config_baseline_$binding';
+  String _key(String binding) =>
+      '${AppStorageKeys.cloudModelConfigBaselinePrefix}$binding';
 
   @override
   Future<String?> readBaseline(String binding) =>

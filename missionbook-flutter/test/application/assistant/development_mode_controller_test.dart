@@ -5,6 +5,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:mission_book/application/assistant/assistant_provider_catalog.dart'
     as shared;
 import 'package:mission_book/application/assistant/development_model_sync.dart';
+import 'package:mission_book/application/assistant/development_session_features.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
@@ -247,16 +248,20 @@ class _FakeClient extends DshClient {
 }
 
 /// 订阅永不发快照的客户端：用于验证会话恢复超时后模型门闩会被解除。
-class _SilentClient extends _FakeClient {
+class _SilentClient extends _ConflictClient {
   _SilentClient({super.carrier});
-
-  final List<String> prompts = [];
 
   @override
   Stream<DshEvent> watch(
     String sessionId, {
     WatchOptions options = const WatchOptions(),
   }) => const Stream<DshEvent>.empty();
+}
+
+class _ConflictClient extends _FakeClient {
+  _ConflictClient({super.carrier});
+  DshRemoteException? failure;
+  final List<String> prompts = [];
 
   @override
   Future<String> prompt(
@@ -269,6 +274,7 @@ class _SilentClient extends _FakeClient {
     String? timeZone,
   }) async {
     prompts.add(text);
+    if (failure case final error?) throw error;
     return 'request-${prompts.length}';
   }
 }
@@ -278,6 +284,7 @@ class _ModelCarrier extends _FakeCarrier {
   final shared.ProviderCatalog config;
   final selections = <Map<String, Object?>>[];
   bool failSelection = false;
+  DshRemoteException? selectionError;
   Completer<void>? selectionGate;
 
   @override
@@ -333,6 +340,7 @@ class _ModelCarrier extends _FakeCarrier {
         final request = args['request']! as Map<String, Object?>;
         selections.add(request);
         await selectionGate?.future;
+        if (selectionError case final error?) throw error;
         if (failSelection) throw StateError('fixture RPC failed');
         return RpcOk({'selected': request});
       default:
@@ -644,8 +652,10 @@ void main() {
       model: 'shared-api',
       reasoningEffort: 'max',
     );
+    final writesBeforeOpen = carrier.selections.length;
     await controller.openSession('old');
-    check('old', 'shared-api', 'max');
+    expect(carrier.selections, hasLength(writesBeforeOpen));
+    expect(controller.selectedProfileId, 'shared');
     expect(controller.selectedReasoningEffort, 'max');
     expect(settings.value.modelProfileId, 'plain');
     await controller.startNewSession();
@@ -701,16 +711,19 @@ void main() {
         agentAvailable: true,
       ),
     );
+    final writesBeforeRestore = carrier.selections.length;
     final restored = await launch();
     addTearDown(restored.dispose);
-    check('old', 'shared-api', 'low');
+    expect(carrier.selections, hasLength(writesBeforeRestore));
+    expect(restored.selectedProfileId, 'shared');
     expect(restored.selectedReasoningEffort, 'low');
     client.snapshots['host-default'] = const ModelSelection(
       provider: 'mb-fixture',
       model: 'shared-api',
     );
     await restored.openSession('host-default');
-    check('host-default', 'shared-api', null);
+    expect(carrier.selections, hasLength(writesBeforeRestore));
+    expect(restored.selectedProfileId, 'shared');
     expect(restored.selectedReasoningEffort, isNull);
     await restored.startNewSession();
     check('s1', 'shared-api', 'max');
@@ -724,6 +737,57 @@ void main() {
     expect(settings.value.reasoningEffort, 'max');
     expect(restored.selectedProfileId, 'shared');
   });
+  test('恢复历史不抢写入权，模型一致时跳过写入，冲突后保留草稿且不自动发消息', () async {
+    final config = _sharedConfig();
+    final carrier = _ModelCarrier(config);
+    final client = _ConflictClient(carrier: carrier);
+    client.sessionSummaries.add(SessionSummary(
+      sessionId: 'history', updatedAt: DateTime.utc(2026), running: false, blank: false, agentAvailable: true,
+    ));
+    client.snapshots['history'] = const ModelSelection(
+      provider: 'mb-fixture', model: 'shared-api', reasoningEffort: 'low',
+    );
+    final controller = DevelopmentModeController(
+      runtime: _FakeRuntime()..statusValue = const DevelopmentRuntimeStatus(installed: true),
+      settingsStore: _FakeSettingsStore(),
+      connectClient: (_) async => client,
+      resolveCredential: (_) async => 'fictional-local-fixture',
+      supported: true,
+    );
+    addTearDown(controller.dispose);
+    await controller.activate(config: config);
+    expect(controller.currentSessionId, 'history');
+    await controller.openSession('history', resubscribe: true);
+    expect(carrier.selections, isEmpty);
+    controller.saveDraft('草稿');
+    const conflict = DshRemoteException('session/writer-held',
+        'session "secret" is already owned by an active write handle');
+    carrier.selectionError = conflict;
+    await expectLater(controller.selectModel('plain'), throwsStateError);
+    expect(controller.sessionIssue, DevelopmentSessionIssue.writerHeld);
+    expect(controller.modelWarning, isNull);
+    expect(controller.selectedProfileId, 'shared');
+    expect(controller.describeError(conflict), isNot(contains('secret')));
+    expect(controller.describeError(const DshRemoteException('session/agent-busy', 'busy')), contains('正在执行'));
+    expect(controller.draft, '草稿');
+    expect(client.prompts, isEmpty);
+    client.failure = conflict;
+    await expectLater(controller.send('草稿'), throwsA(isA<DshRemoteException>()));
+    expect(controller.sessionIssue, DevelopmentSessionIssue.writerHeld);
+    expect(carrier.selections, hasLength(1));
+    await _flushMicrotasks();
+    expect(client.prompts, ['草稿']);
+    client.failure = null;
+    await controller.send('重新提交');
+    expect(controller.sessionIssue, isNull);
+    expect(client.prompts, ['草稿', '重新提交']);
+    await controller.openSession('other');
+    expect(controller.sessionIssue, isNull);
+    expect(controller.draft, isEmpty);
+    await controller.openSession('history');
+    expect(controller.draft, '草稿');
+  });
+
   test('首次权限优先 DSH 默认值，绝不自动选择完全访问', () {
     expect(
       chooseInitialPermissionPreset(
@@ -2128,7 +2192,7 @@ void main() {
     expect(find.text('本机 DSH 运行环境'), findsOneWidget);
     expect(find.text('Ubuntu'), findsNothing);
     expect(find.text('桥接版本'), findsNothing);
-    expect(find.text('Node'), findsOneWidget);
+    expect(find.text('Node.js'), findsOneWidget);
 
     final unsupportedController = DevelopmentModeController(
       runtime: _FakeRuntime(),

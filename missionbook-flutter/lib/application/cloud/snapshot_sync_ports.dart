@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'sync_preferences.dart';
 import 'three_way_merge.dart';
 import 'sync_snapshot.dart';
 
@@ -58,9 +59,32 @@ class SyncBinding {
 }
 
 class StoredBaseline {
-  const StoredBaseline({required this.version, required this.snapshot});
+  StoredBaseline({
+    required this.version,
+    required this.snapshot,
+    Set<SyncScopeCategory>? syncedScopes,
+  }) : syncedScopes = Set.unmodifiable(
+         syncedScopes ?? SyncScope.all.categories,
+       );
+
   final int version;
+
+  /// 记录对应版本上的完整云端快照（含本机未勾选类别的云端原样，供未变更时免下载复用）。
   final SyncSnapshot snapshot;
+
+  /// 上次完成同步且仍在持续跟踪的业务类别；取消勾选后重新勾选的类别不在此集合中，
+  /// 下次合并时按无基线安全并集合并，避免把离线改动误判为删除。
+  final Set<SyncScopeCategory> syncedScopes;
+
+  StoredBaseline copyWith({
+    int? version,
+    SyncSnapshot? snapshot,
+    Set<SyncScopeCategory>? syncedScopes,
+  }) => StoredBaseline(
+    version: version ?? this.version,
+    snapshot: snapshot ?? this.snapshot,
+    syncedScopes: syncedScopes ?? this.syncedScopes,
+  );
 }
 
 class PreSyncSnapshotInfo {
@@ -182,10 +206,13 @@ abstract interface class SnapshotSyncStore {
 
   Future<CapturedLocalSnapshot> captureLocalSnapshot();
 
-  Future<bool> hasLocalChanges(SyncSnapshot baseline);
+  Future<bool> hasLocalChanges(
+    SyncSnapshot baseline, {
+    SyncScope scope = SyncScope.all,
+  });
 
-  /// 当前本机同步表的聚合摘要（不读取附件字节），用于检测静默改动。
-  Future<String> localContentDigest();
+  /// 当前本机同步表的聚合摘要（不读取附件字节），仅覆盖 [scope] 内的类别。
+  Future<String> localContentDigest({SyncScope scope = SyncScope.all});
 
   Stream<void> get localChanges;
 
@@ -194,6 +221,7 @@ abstract interface class SnapshotSyncStore {
   Future<MergeResult> validateMerge(
     MergeResult merge, {
     required List<SnapshotAttachment> attachments,
+    List<SnapshotAttachment>? remoteAttachments,
   });
 
   Future<ApplySyncResult> applyMerged(

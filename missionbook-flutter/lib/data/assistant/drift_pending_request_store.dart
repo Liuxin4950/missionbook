@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 
+import '../../core/config/app_config.dart';
 import '../../domain/entities/pending_request.dart';
 import '../local/app_database.dart';
 
@@ -13,7 +14,7 @@ final class DriftPendingRequestStore implements PendingRequestStore {
 
   final AppDatabase database;
 
-  static const storageKey = 'pending_requests_v1';
+  static const storageKey = AppStorageKeys.pendingRequests;
 
   /// 容量上限：超出时按 `updatedAt` 保留最新，避免设置表无限膨胀。
   static const _maxEntries = 100;

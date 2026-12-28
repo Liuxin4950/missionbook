@@ -110,6 +110,45 @@ class DevelopmentModeController extends ChangeNotifier {
     await _interop.setEnabled(enabled);
   }
 
+  /// 仅供用户确认重启后调用。旧进程停止前不注入授权，保留原来的连接方式。
+  Future<void> restartWithScheduleBridge() async {
+    if (_conn.disposed ||
+        bridge == null ||
+        bridgeEnabled ||
+        environmentBusy ||
+        activating ||
+        sending ||
+        isRunning ||
+        !runtimeStatus.running) {
+      return;
+    }
+    final reconnect = connected;
+    _conn.configuringBridge = true;
+    _conn.error = null;
+    _notify();
+    try {
+      await disconnect();
+      if (_conn.disposed) return;
+      if (runtimeStatus.running || !runtimeStatus.installed) {
+        _conn.error = '未能确认旧环境已停止，日程互通未开启。请检查环境状态后重试。';
+        return;
+      }
+      await _interop.setEnabled(true);
+      if (_conn.disposed || !bridgeEnabled) return;
+      if (reconnect) {
+        await activate(config: _models.modelConfig);
+      } else {
+        await startRuntimeOnly();
+      }
+    } catch (error) {
+      _conn.error = describeError(error);
+      await setBridgeEnabled(false);
+    } finally {
+      _conn.configuringBridge = false;
+      _notify();
+    }
+  }
+
   final DevelopmentModeSettingsStore _settingsStore;
   final DevelopmentCredentialResolver _resolveCredential;
   final DevelopmentClientConnector _connectClient;
@@ -154,6 +193,14 @@ class DevelopmentModeController extends ChangeNotifier {
   bool get loading => _conn.loading;
   bool get activating => _conn.activating;
   bool get installing => _conn.installing;
+  bool get repairingNode => _conn.repairingNode;
+  bool get refreshingTools => _conn.refreshingTools;
+  bool get hasActiveTask => sending || isRunning || runningCommand || sessions.any((s) => s.running);
+  bool get maintenanceBusy => environmentBusy || checkingUpdate || activating || loading ||
+      refreshingTools || openingSession || syncingModels || _models.changingModel;
+  Duration get installElapsed => _conn.installTimer.elapsed;
+  String? get installTarget => _conn.installTarget;
+  Duration get installQuietTime => installElapsed - _conn.lastProgressAt;
   bool get cancelling => _conn.cancelling;
   bool get checkingUpdate => _conn.checkingUpdate;
   bool get starting => _conn.starting;
@@ -164,7 +211,8 @@ class DevelopmentModeController extends ChangeNotifier {
   bool get connected => _conn.client != null;
   bool get isRunning => _sess.transcript.running;
   bool get syncingModels => _models.syncingModels;
-  bool get environmentBusy => installing || starting || connecting;
+  bool get environmentBusy =>
+      installing || starting || connecting || _conn.configuringBridge;
   DevelopmentRuntimeStatus get runtimeStatus => _conn.runtimeStatus;
   DevelopmentRuntimeProgress? get progress => _conn.progress;
   DevelopmentRuntimeUpdate? get update => _conn.update;
@@ -222,6 +270,9 @@ class DevelopmentModeController extends ChangeNotifier {
       'runtimeVersion: ${_orUnknown(status.runtimeVersion)}',
       'dshVersion: ${_orUnknown(status.dshVersion)}',
       'nodeVersion: ${_orUnknown(status.nodeVersion)}',
+      if (isNativeDesktop) 'nodeSource: ${status.isolatedNode ? 'isolated' : 'system'}',
+      if (status.requiredNodeRange case final range?) 'nodeEngines: $range',
+      if (sessionIssue case final issue?) 'sessionIssue: ${issue.name}',
       'ubuntuVersion: ${_orUnknown(status.ubuntuVersion)}',
       'bridgeVersion: ${_orUnknown(status.bridgeVersion)}',
       'platform: ${_orUnknown(_conn.runtimePlatform)}',
@@ -253,6 +304,7 @@ class DevelopmentModeController extends ChangeNotifier {
   String? get currentSessionId => _sess.currentSessionId;
   bool get openingSession => _sess.openingSession;
   bool get isCurrentSessionBlank => currentSession?.blank == true;
+  bool get canReuseBlankSession => isCurrentSessionBlank && sessionIssue == null;
   ChatTranscript get transcript => _sess.transcript;
   List<ApprovalRequest> get pendingApprovals =>
       _sess.transcript.pendingApprovals.values.toList(growable: false);
@@ -260,6 +312,13 @@ class DevelopmentModeController extends ChangeNotifier {
   List<UserQuestionRequest> get pendingQuestions =>
       _sess.transcript.pendingQuestions.values.toList(growable: false);
   List<QueuedPrompt> get queuedPrompts => _sess.transcript.inbox;
+  DevelopmentSessionIssue? get sessionIssue => _sess.issue;
+
+  void _recordSessionError(Object error) {
+    _sess.issue = DevelopmentSessionIssue.fromError(error);
+    _conn.error = _sess.issue == null ? describeError(error) : null;
+  }
+
   bool get sessionReconnecting => _sess.sessionReconnecting;
   List<({String value, String name, String? description})>
   get permissionOptions => _sess.permissionOptions;
@@ -323,7 +382,9 @@ class DevelopmentModeController extends ChangeNotifier {
     return _selectedModel?.label ?? '未选择模型';
   }
 
-  String? get selectedProfileId => _selectedModel?.profileId;
+  ProviderCatalog? get selectableModelCatalog =>
+      syncModelsToDsh ? _models.modelConfig : null;
+  String? get selectedProfileId => syncModelsToDsh ? _selectedModel?.profileId : null;
   bool get supportsImages {
     if (_st.settings.syncModelsToDsh) {
       return _selectedModel?.supportsImages ?? false;
@@ -341,6 +402,7 @@ class DevelopmentModeController extends ChangeNotifier {
       routeDefault: profile.defaultInput ?? const ['text'],
     );
   }
+
   bool get canChangeModel =>
       connected &&
       !_conn.disposed &&
@@ -361,6 +423,7 @@ class DevelopmentModeController extends ChangeNotifier {
         effort.name,
   ];
   List<String> get offeredReasoningEfforts {
+    if (!syncModelsToDsh) return const [];
     final model = _selectedModel;
     final catalog = _models.hostModels;
     if (model == null || catalog == null) return const [];
@@ -486,6 +549,7 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   void _onProgress(DevelopmentRuntimeProgress progress) {
+    _conn.lastProgressAt = installElapsed;
     _conn.progress = progress;
     _notify();
   }
@@ -549,31 +613,81 @@ class DevelopmentModeController extends ChangeNotifier {
     }
   }
 
-  Future<void> install({bool connect = true}) async {
-    if (_conn.disposed || _conn.installing || _conn.starting || !supported) {
+  Future<void> refreshTools() async {
+    if (!supported || _conn.disposed || maintenanceBusy) return;
+    _conn.refreshingTools = true;
+    _conn.error = null;
+    _notify();
+    try {
+      final generation = _conn.connectionGeneration;
+      final status = await _runtime.status(backend: backend).timeout(const Duration(seconds: 15));
+      if (_conn.disposed || generation != _conn.connectionGeneration) return;
+      if (status.runtimeVersion != runtimeStatus.runtimeVersion) _conn.update = null;
+      _applyRuntimeStatus(status);
+    } catch (error) {
+      _conn.error = describeError(error);
+    } finally {
+      _conn.refreshingTools = false;
+      _notify();
+    }
+  }
+
+  Future<void> install({bool connect = true}) =>
+      _install(connect: connect, nodeOnly: false);
+
+  Future<void> repairNode() async {
+    if (!isWindowsNative || !runtimeStatus.installed || runtimeStatus.nodeCompatible != false) return;
+    await _install(connect: connected, nodeOnly: true);
+  }
+
+  Future<void> _install({required bool connect, required bool nodeOnly}) async {
+    if (_conn.disposed || _conn.installing || _conn.starting || !supported ||
+        checkingUpdate || refreshingTools || (nodeOnly && maintenanceBusy)) {
       return;
     }
+    if (hasActiveTask) {
+      _conn.error = '请先等待开发任务结束，再更新环境。';
+      _notify();
+      return;
+    }
+    final restartOnly = nodeOnly && !connect && runtimeStatus.running;
+    var success = false;
+    _conn.repairingNode = nodeOnly;
     _conn.installing = true;
+    _conn.installTimer
+      ..reset()
+      ..start();
+    _conn.lastProgressAt = Duration.zero;
+    _conn.installTarget = !nodeOnly && _conn.update?.updateAvailable == true
+        ? _conn.update?.remoteVersion
+        : null;
     _invalidateConnectionOperations();
-    if (bridge?.active == true) await setBridgeEnabled(false);
     _conn.cancelling = false;
     _conn.error = null;
     _conn.progress = null;
-    _conn.update = null;
+    if (!nodeOnly) _conn.update = null;
     _notify();
     try {
+      if (bridge?.active == true) await setBridgeEnabled(false);
       if (_conn.client != null) await _closeClientOnly();
-      if (_conn.runtimeStatus.running) {
-        try {
-          await _runtime.stop();
-        } catch (_) {}
-      }
+      if (_conn.runtimeStatus.running) await _runtime.stop();
       _conn.wantsConnection = false;
       _conn.runtimeStartedByController = false;
       await _refreshStatusQuiet();
-      _conn.runtimeStatus = await _runtime.install();
+      if (_conn.cancelling || _conn.disposed) return;
+      if (runtimeStatus.running) {
+        throw StateError('未能确认环境已停止，未执行更新。请稍后重试。');
+      }
+      _conn.runtimeStatus = nodeOnly ? await _runtime.repairNode() : await _runtime.install();
+      if (_conn.disposed) return;
+      success = true;
       _conn.statusLoaded = true;
-      _conn.progress = null;
+      _conn.progress = const DevelopmentRuntimeProgress(
+        phase: 'installed',
+        received: 1,
+        total: 1,
+      );
+      _notify();
       if (connect) {
         await _connect(allowWhileInstalling: true);
       } else {
@@ -583,10 +697,15 @@ class DevelopmentModeController extends ChangeNotifier {
       _conn.error = describeError(error);
       await _refreshStatusQuiet();
     } finally {
+      _conn.installTimer.stop();
+      _conn.repairingNode = false;
+      _conn.installTarget = null;
+      _conn.progress = null;
       _conn.installing = false;
       _conn.cancelling = false;
       _notify();
     }
+    if (success && restartOnly) await startRuntimeOnly();
   }
 
   Future<void> cancelInstall() async {
@@ -607,6 +726,7 @@ class DevelopmentModeController extends ChangeNotifier {
       return _conn.update;
     }
     _conn.checkingUpdate = true;
+    _conn.update = null;
     _conn.error = null;
     _notify();
     try {
@@ -1074,6 +1194,8 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   void _resetSessionView() {
+    _sess.issue = null;
+    _models.modelWarning = null;
     _sess.answeringQuestions.clear();
     _sess.answeringApprovals.clear();
     _sess.runningCommand = false;
@@ -1138,10 +1260,10 @@ class DevelopmentModeController extends ChangeNotifier {
         agentAvailable: true,
       ),
     );
-    await Future.wait([
-      _applySavedPermission(client, created.sessionId),
-      _subscribeToSession(created.sessionId, restoreSelection: false),
-    ]);
+    // 新会话的权限和模型都是写操作，按顺序提交给同一个 DSH 会话。
+    await _applySavedPermission(client, created.sessionId);
+    if (!identical(client, _conn.client) || _conn.disposed) return;
+    await _subscribeToSession(created.sessionId, restoreSelection: false);
     if (!identical(client, _conn.client) || _conn.disposed) return;
     unawaited(refreshSessions());
   }
@@ -1267,6 +1389,7 @@ class DevelopmentModeController extends ChangeNotifier {
       _sess.sessionReconnecting = false;
     }
     _sess.currentSessionId = sessionId;
+    _conn.error = null;
     _models.modelSyncGeneration++;
     final generation = ++_sess.sessionGeneration;
     _resetSessionView();
@@ -1309,7 +1432,8 @@ class DevelopmentModeController extends ChangeNotifier {
     _st.settings = _st.settings.copyWith(lastSessionId: sessionId);
     unawaited(_saveSettingsQuiet());
     if (resubscribe && snapshotArrived) _conn.error = null;
-    await _syncModels();
+    // 浏览历史或重新订阅只读快照，直到主动发送或切换模型才需要写入权。
+    await _syncModels(applyToSession: !restoreSelection);
     if (generation != _sess.sessionGeneration || _conn.disposed) return;
     unawaited(_refreshSessionCommandsAndSkills());
     unawaited(_seedSessionUsage(client, sessionId, generation));
@@ -1334,6 +1458,9 @@ class DevelopmentModeController extends ChangeNotifier {
       _sess.livePermissionPreset = event.preset;
     }
     if (!_sess.transcript.apply(event)) return;
+    if (event is ModelSelectedEvent && !_models.changingModel) {
+      _models.activeModelSelection = event.selection;
+    }
     if (event case ConnectionStateEvent(:final state)) {
       final wasReconnecting = _sess.sessionReconnecting;
       _sess.sessionReconnecting = state == DshConnectionState.reconnecting;
@@ -1398,6 +1525,13 @@ class DevelopmentModeController extends ChangeNotifier {
     if (_sess.sessionReady case final ready? when !ready.isCompleted) {
       ready.complete();
     }
+    _sess.issue = DevelopmentSessionIssue.fromError(error);
+    if (_sess.issue != null) {
+      _sess.sessionReconnecting = false;
+      _conn.error = null;
+      _notify();
+      return;
+    }
     _conn.error = '开发会话连接已断开（$detail），请重新打开会话或重启开发环境。';
     _notify();
     if (_sess.sessionNeedsResubscribe && !_sess.sessionReconnecting) {
@@ -1456,8 +1590,7 @@ class DevelopmentModeController extends ChangeNotifier {
       await activate(config: _models.modelConfig);
       return;
     }
-    final current = currentSession;
-    if (current != null && current.blank) {
+    if (canReuseBlankSession) {
       _notify();
       return;
     }
@@ -1512,15 +1645,17 @@ class DevelopmentModeController extends ChangeNotifier {
       if (!current()) throw StateError('开发会话已切换，请重新发送这条消息');
     }
 
+    var syncRejected = false;
     if (normal) _sess.sending = true;
     _conn.error = null;
     _notify();
     try {
-      final ready = await _syncModels();
-      if (!ready) {
-        throw StateError(_models.modelWarning ?? '开发环境没有可用的模型');
-      }
+      final ready = await _syncModels(applyToSession: normal);
       requireSession();
+      if (!ready) {
+        syncRejected = true;
+        throw StateError(sessionIssue?.message ?? _models.modelWarning ?? '开发环境没有可用的模型');
+      }
       if (attachments.any((attachment) => attachment.isImage) &&
           !supportsImages) {
         throw StateError('当前模型未开启图片输入，请在「AI 模型」中开启「图片」输入类型或切换支持图片的模型');
@@ -1549,10 +1684,15 @@ class DevelopmentModeController extends ChangeNotifier {
         fileReceiptIds: receiptIds,
         mode: duringRun ?? PromptMode.queue,
       );
-      if (current()) _scheduleRefreshSessions();
+      if (current()) {
+        _sess.issue = null;
+        _scheduleRefreshSessions();
+      }
     } catch (error) {
       if (current()) {
-        _conn.error = describeError(error);
+        if (!syncRejected) {
+          _recordSessionError(error);
+        }
         if (!normal) _notify();
       }
       rethrow;
@@ -1738,7 +1878,7 @@ class DevelopmentModeController extends ChangeNotifier {
       _scheduleRefreshSessions();
       return result;
     } catch (error) {
-      if (session == _activeSession) _conn.error = describeError(error);
+      if (session == _activeSession) _recordSessionError(error);
       rethrow;
     } finally {
       if (session == _activeSession) {
@@ -1815,7 +1955,7 @@ class DevelopmentModeController extends ChangeNotifier {
     try {
       await action(client, sessionId);
     } catch (error) {
-      if (session == _activeSession) _conn.error = describeError(error);
+      if (session == _activeSession) _recordSessionError(error);
       rethrow;
     } finally {
       if (session == _activeSession) {
@@ -1840,7 +1980,7 @@ class DevelopmentModeController extends ChangeNotifier {
       await client.cancel(sessionId);
     } catch (error) {
       if (session != _activeSession) return;
-      _conn.error = describeError(error);
+      _recordSessionError(error);
       _notify();
     }
   }
@@ -1916,7 +2056,7 @@ class DevelopmentModeController extends ChangeNotifier {
       return const DshRespondResult(DshRespondStatus.submitted);
     } catch (error) {
       final message = describeError(error);
-      if (session == _activeSession) _conn.error = message;
+      if (session == _activeSession) _recordSessionError(error);
       return DshRespondResult(DshRespondStatus.failed, message: message);
     } finally {
       if (session == _activeSession) {
@@ -1947,7 +2087,7 @@ class DevelopmentModeController extends ChangeNotifier {
       );
     } catch (error) {
       if (session != _activeSession) return;
-      _conn.error = describeError(error);
+      _recordSessionError(error);
       _notify();
     }
   }
@@ -1971,6 +2111,11 @@ class DevelopmentModeController extends ChangeNotifier {
       } catch (error) {
         if (!current()) return;
         _sess.livePermissionPreset = null;
+        if (DevelopmentSessionIssue.fromError(error) != null) {
+          _recordSessionError(error);
+          _notify();
+          return;
+        }
         final detail = describeError(error).trim();
         _conn.error = detail.isEmpty
             ? 'DSH 未接受权限预设「$value」，当前仍使用原预设。'
@@ -2025,7 +2170,7 @@ class DevelopmentModeController extends ChangeNotifier {
     _notify();
     try {
       final ready = await _performSyncModels(requested: model, effort: effort);
-      if (!ready) throw StateError(_models.modelWarning ?? '开发会话模型切换失败');
+      if (!ready) throw StateError(sessionIssue?.message ?? _models.modelWarning ?? '开发会话模型切换失败');
       final selectedEffort = _models.activeModelSelection?.reasoningEffort;
       try {
         await _enqueueSettingsWrite(() async {
@@ -2241,6 +2386,8 @@ class DevelopmentModeController extends ChangeNotifier {
   }
 
   String describeError(Object error) {
+    if (DevelopmentSessionIssue.fromError(error) case final issue?) return issue.message;
+    if (error is StateError) return _sanitize(error.message);
     if (error is MissingPluginException) {
       return '当前构建没有接入本机开发环境，请使用 Android、Windows 或 Linux 安装包。';
     }
@@ -2295,6 +2442,10 @@ class DevelopmentModeController extends ChangeNotifier {
       return '本地 DSH 请求失败（HTTP ${error.statusCode}），请重试。';
     }
     if (error is DshRemoteException) {
+      if (error.code == 'session/model-unavailable' ||
+          error.code == 'session/provider-models-unavailable') {
+        return '当前模型不可用，请切换模型或检查服务配置。';
+      }
       if (error.message.contains('does not support image input') ||
           (error.code == 'session/attachment-invalid' &&
               error.message.contains('MODEL_DOES_NOT_SUPPORT_IMAGES'))) {
@@ -2383,10 +2534,14 @@ class _DevConnection {
   DevelopmentFeatureSupport featureSupport = const DevelopmentFeatureSupport();
   String runtimePlatform = '', runtimeArch = '';
   String? launchUrl, error, settingsError;
+  final installTimer = Stopwatch();
+  Duration lastProgressAt = Duration.zero;
+  String? installTarget;
   DevelopmentRuntimeProgress? progress;
   DevelopmentRuntimeUpdate? update;
   Future<void>? rootProbeOperation;
   bool sandboxUnavailable = false, statusLoaded = false, loading = true;
+  bool configuringBridge = false, repairingNode = false, refreshingTools = false;
   bool activating = false, installing = false, cancelling = false;
   bool checkingUpdate = false, starting = false, connecting = false;
   bool probingRoot = false, runtimeStartedByController = false;
@@ -2476,6 +2631,7 @@ class _DevSession {
   int sessionSequence = -1, sandboxNoticeAfterSequence = -1;
   int usageSeedTicket = 0, commandsGeneration = 0;
   bool openingSession = false, awaitingRestoredModel = false;
+  DevelopmentSessionIssue? issue;
   bool sessionNeedsResubscribe = false, sessionReconnecting = false;
   bool runningCommand = false;
   bool planModeActive = false, updatingGoal = false, hasUsageControlCut = false;
@@ -2491,6 +2647,7 @@ class _DevModelSync {
   String? modelWarning;
   Future<bool>? syncOperation;
   final Map<String, String> lastResolvedKeys = {};
+  bool applyingSelection = false;
   bool changingModel = false, syncingModels = false, modelsDirty = true;
   bool providersSynced = false;
   int modelSyncGeneration = 0;

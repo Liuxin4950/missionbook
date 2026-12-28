@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../application/backup/backup_models.dart';
 import '../../application/backup/backup_service.dart';
+import '../../core/config/app_secure_storage.dart';
 import 'backup_manifest.dart';
 import 'local_resources_base.dart';
 
@@ -13,7 +14,7 @@ LocalResourceStore createLocalResourceStore() => WebLocalResourceStore();
 /// 浏览器没有应用支持目录，仅同步安全存储中的助手设置与开发偏好。
 class WebLocalResourceStore implements LocalResourceStore {
   WebLocalResourceStore({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? defaultAppSecureStorage;
 
   final FlutterSecureStorage _storage;
 

@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/attachments/attachment_file_service.dart';
+import 'package:mission_book/application/cloud/data_management.dart';
+import 'package:mission_book/data/assistant/drift_session_store.dart';
 import 'package:mission_book/application/cloud/cloud_account_models.dart';
 import 'package:mission_book/application/cloud/snapshot_sync_ports.dart';
 import 'package:mission_book/application/cloud/snapshot_sync_service.dart';
@@ -61,8 +63,11 @@ class _HookedSnapshotStore extends DriftSnapshotSyncStore {
   Future<void> Function()? afterHasLocalChanges;
 
   @override
-  Future<bool> hasLocalChanges(SyncSnapshot baseline) async {
-    final result = await super.hasLocalChanges(baseline);
+  Future<bool> hasLocalChanges(
+    SyncSnapshot baseline, {
+    SyncScope scope = SyncScope.all,
+  }) async {
+    final result = await super.hasLocalChanges(baseline, scope: scope);
     final hook = afterHasLocalChanges;
     if (hook != null) {
       afterHasLocalChanges = null;
@@ -79,7 +84,24 @@ class _StoredSnapshot {
   final SyncSnapshot snapshot;
 }
 
-class _TestServer implements SnapshotSyncRemote {
+class _TestServer implements StorageRemote {
+  @override
+  Future<CloudDiskUsage> storageUsage(String token) async => (
+    version:version, snapshots:snapshots.length,
+    snapshotBytes:snapshots.fold<int>(0,(n,s)=>n+s.bytes.length),
+    fileBytes:files.values.fold<int>(0,(n,s)=>n+s.length),
+  );
+
+  @override
+  Future<RemoteSnapshotHead?> replaceAndPrune(String token, {
+      required int baseVersion, required String uploadId, required Uint8List bytes,
+      required SyncSnapshot snapshot}) async {
+    final result = await uploadSnapshot(token,baseVersion:baseVersion,uploadId:uploadId,
+        deviceId:snapshot.deviceId,bytes:bytes,snapshot:snapshot);
+    if (result != null) snapshots.removeRange(0,snapshots.length-1);
+    return result;
+  }
+
   _TestServer(this.now);
   final DateTime now;
   final List<_StoredSnapshot> snapshots = [];
@@ -353,6 +375,96 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026, 12, 21, 8);
   final imageBytes = Uint8List.fromList(utf8.encode('image-bytes'));
+
+  DataManagementService management(_Device device) => DataManagementService(
+      local:device.store, catalog:syncAggregateCatalog, sync:device.service,
+      applyGuard:<T>(Future<T> Function() run)=>run(), onReload:device.reloadNotices.add);
+
+  Future<void> seedSession(_Device device) async {
+    final handle = await DriftSessionStore(device.database).create('session-1');
+    await handle.append('session_created', {'id':'session-1','title':'测试会话'});
+    await handle.append('message_added', {'message':{'role':'user','content':'保留草稿'}});
+    await handle.close();
+    await device.database.customStatement(
+        "INSERT INTO app_settings (key,value,updated_at) VALUES ('assistant.recentBrief.session-1','{}',2)");
+  }
+
+  test('数据管理只删除本机会话和相关缓存，保留任务、云端版本，关闭自动同步', () async {
+    final server = _TestServer(now);
+    final device = await _Device.open(server,'device-clean',now);
+    addTearDown(device.close);
+    await device.seedMission('重要任务',now:now);
+    await seedSession(device);
+    await device.service.syncNow(manual:true);
+    final version = server.version;
+    final data = management(device);
+    final report = await data.inspect(DataLocation.local);
+    expect(report.usage[DataCategory.sessions]?.count,1);
+    expect(report.usage[DataCategory.tasks]?.count,1);
+    expect(report.usage[DataCategory.history]?.bytes,greaterThan(0));
+    await data.delete(report,{DataCategory.sessions});
+    final current = (await device.store.captureLocalSnapshot()).snapshot;
+    expect(current.tables['assistant_sessions'],isEmpty);
+    expect(current.tables['assistant_session_records'],isEmpty);
+    expect(current.tables['missions'],hasLength(1));
+    expect(await device.database.customSelect("SELECT * FROM app_settings WHERE key LIKE 'assistant.recentBrief.%'").get(),isEmpty);
+    expect(await device.store.readBaseline(),isNull);
+    expect((await device.store.readSyncPreferences()).automatic,isFalse);
+    expect(server.version,version);
+    expect(server.snapshots.last.snapshot.tables['assistant_sessions'],hasLength(1));
+    expect(device.reloadNotices.last,contains('本机'));
+  });
+
+  test('数据管理本机预览过期拒绝删除，新预览可清理任务和无引用附件', () async {
+    final device = await _Device.open(_TestServer(now),'local-change',now);
+    addTearDown(device.close);
+    final id = await device.seedMission('带附件',now:now);
+    await device.seedAttachment(id,imageBytes,now:now);
+    final data = management(device);
+    final report = await data.inspect(DataLocation.local);
+    await device.seedMission('稍后新增',now:now);
+    await expectLater(data.delete(report,{DataCategory.tasks}),throwsA(isA<SnapshotSyncLocalChangedException>()));
+    expect(await device.attachments.listKeys(),hasLength(1));
+    await seedSession(device);
+    final updated = await data.inspect(DataLocation.local);
+    expect(updated.usage[DataCategory.tasks]?.count,2);
+    await device.store.savePreSyncSnapshot((await device.store.captureLocalSnapshot()).snapshot);
+    await data.delete(await data.inspect(DataLocation.local),{DataCategory.tasks});
+    expect(await device.store.listPreSyncSnapshots(),isEmpty);
+    expect(await device.attachments.listKeys(),isEmpty);
+    expect(await device.database.select(device.database.missions).get(),isEmpty);
+    expect(await device.database.select(device.database.assistantSessions).get(),hasLength(1));
+    expect(await device.database.customSelect('PRAGMA foreign_key_check').get(),isEmpty);
+  });
+
+  test('云端按类别清理只使用云端快照，拒绝跨账号和旧版本，保留本地内容', () async {
+    final server = _TestServer(now);
+    final a = await _Device.open(server,'device-a',now);
+    final other = await _Device.open(server,'device-b',now,accountId:'different');
+    addTearDown(a.close);
+    addTearDown(other.close);
+    await a.seedMission('云上任务',now:now);
+    await seedSession(a);
+    await a.service.syncNow(manual:true);
+    final data = management(a);
+    final old = await data.inspect(DataLocation.cloud);
+    await expectLater(management(other).delete(old,{DataCategory.tasks}), throwsA(isA<SnapshotSyncException>()));
+    await a.seedMission('后续任务',now:now);
+    await a.service.syncNow(manual:true);
+    await expectLater(data.delete(old,{DataCategory.tasks}), throwsA(isA<SnapshotSyncException>()));
+    expect(server.snapshots.last.snapshot.tables['missions'],hasLength(2));
+    await a.seedMission('仅本机',now:now);
+    final report = await data.inspect(DataLocation.cloud);
+    expect(report.usage[DataCategory.tasks]?.count,2);
+    await data.delete(report,{DataCategory.sessions});
+    expect(server.snapshots,hasLength(1));
+    expect(server.snapshots.single.snapshot.tables['missions'],hasLength(2));
+    expect(server.snapshots.single.snapshot.tables['assistant_sessions'],isEmpty);
+    final local = (await a.store.captureLocalSnapshot()).snapshot;
+    expect(local.tables['missions'],hasLength(3));
+    expect(local.tables['assistant_sessions'],hasLength(1));
+    expect(a.service.preferences.automatic,isFalse);
+  });
 
   test('关闭自动同步后启动、前后台和本机变动不触发同步，手动仍可同步', () async {
     final server = _TestServer(now);

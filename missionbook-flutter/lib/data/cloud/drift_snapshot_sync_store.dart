@@ -5,11 +5,13 @@ import 'package:drift/drift.dart';
 
 import '../../application/attachments/attachment_file_service.dart';
 import '../../application/cloud/snapshot_sync_ports.dart';
+import '../../application/cloud/data_management.dart';
 import '../../application/cloud/sync_catalog.dart';
 import '../../application/cloud/sync_preferences.dart';
 import '../../application/cloud/sync_snapshot.dart';
 import '../../application/cloud/three_way_merge.dart';
 import '../../domain/entities/mission_entities.dart';
+import '../assistant/drift_session_store.dart';
 import '../backup/backup_archive_v3.dart' show restoreSnapshot;
 import '../backup/backup_schema.dart' show replaceBackupRows, schemaFingerprint;
 import '../backup/backup_writer.dart' show openBackupValidationDatabase;
@@ -22,12 +24,13 @@ import 'sync_snapshot_storage.dart';
 
 /// Drift 本机存储：快照采集、基线/同步前快照文件、隔离校验、按聚合增量应用与附件稳定键存储。
 class DriftSnapshotSyncStore
-    implements SnapshotSyncStore, SyncPreferencesStore {
+    implements SnapshotSyncStore, SyncPreferencesStore, StorageLocal {
   DriftSnapshotSyncStore({
     required this.database,
     required this.attachmentStore,
     required this.fileStorage,
     required this.deviceId,
+    this.removeDeletedReferences,
     Future<T> Function<T>(Future<T> Function())? attachmentGuard,
     DateTime Function()? clock,
   }) : _attachmentGuard = attachmentGuard,
@@ -37,6 +40,7 @@ class DriftSnapshotSyncStore
   final AttachmentStore attachmentStore;
   final SnapshotSyncFileStorage fileStorage;
   final String Function() deviceId;
+  final Future<void> Function(Set<String> candidates)? removeDeletedReferences;
   final Future<T> Function<T>(Future<T> Function())? _attachmentGuard;
   final DateTime Function() _clock;
   final Set<String> _pendingAttachmentKeys = {};
@@ -55,14 +59,29 @@ class DriftSnapshotSyncStore
   static const _conflictCountKey =
       '${snapshotSyncSettingPrefix}pendingConflicts';
   static const _automaticKey = '${snapshotSyncSettingPrefix}automatic';
+  static const _scopeKey = '${snapshotSyncSettingPrefix}scope';
 
   @override
-  Future<SyncPreferences> readSyncPreferences() async =>
-      SyncPreferences(automatic: await _readSetting(_automaticKey) != 'false');
+  Future<SyncPreferences> readSyncPreferences() async {
+    final automatic = await _readSetting(_automaticKey) != 'false';
+    final rawScope = await _readSetting(_scopeKey);
+    SyncScope scope = SyncScope.all;
+    if (rawScope != null && rawScope.trim().isNotEmpty) {
+      try {
+        scope = SyncScope.fromJson(jsonDecode(rawScope));
+      } catch (_) {
+        scope = SyncScope.all;
+      }
+    }
+    return SyncPreferences(automatic: automatic, scope: scope);
+  }
 
   @override
   Future<void> writeSyncPreferences(SyncPreferences preferences) =>
-      _writeSetting(_automaticKey, preferences.automatic.toString());
+      database.transaction(() async {
+        await _writeSetting(_automaticKey, preferences.automatic.toString());
+        await _writeSetting(_scopeKey, jsonEncode(preferences.scope.toJson()));
+      });
 
   late final Stream<void> _localChanges = database
       .tableUpdates(
@@ -123,7 +142,8 @@ class DriftSnapshotSyncStore
       await (database.delete(database.appSettings)..where(
             (table) =>
                 table.key.like('$snapshotSyncSettingPrefix%') &
-                table.key.isNotValue(_automaticKey),
+                table.key.isNotValue(_automaticKey) &
+                table.key.isNotValue(_scopeKey),
           ))
           .go();
     });
@@ -211,21 +231,30 @@ class DriftSnapshotSyncStore
   }
 
   @override
-  Future<bool> hasLocalChanges(SyncSnapshot baseline) async {
-    final current = await localContentDigest();
+  Future<bool> hasLocalChanges(
+    SyncSnapshot baseline, {
+    SyncScope scope = SyncScope.all,
+  }) async {
+    if (scope.isEmpty) return false;
+    final current = await localContentDigest(scope: scope);
     final baselineData = SyncDataset.fromSnapshot(
       syncAggregateCatalog,
       baseline,
     );
     return current !=
-        datasetAggregateDigest(syncAggregateCatalog, baselineData);
+        datasetAggregateDigest(
+          syncAggregateCatalog,
+          baselineData,
+          scope: scope,
+        );
   }
 
   @override
-  Future<String> localContentDigest() async {
+  Future<String> localContentDigest({SyncScope scope = SyncScope.all}) async {
+    if (scope.isEmpty) return '';
     final rows = await database.transaction(_readSyncTables);
     final current = SyncDataset.fromRows(syncAggregateCatalog, rows);
-    return datasetAggregateDigest(syncAggregateCatalog, current);
+    return datasetAggregateDigest(syncAggregateCatalog, current, scope: scope);
   }
 
   @override
@@ -236,24 +265,47 @@ class DriftSnapshotSyncStore
   Future<MergeResult> validateMerge(
     MergeResult merge, {
     required List<SnapshotAttachment> attachments,
+    List<SnapshotAttachment>? remoteAttachments,
   }) async {
     final attachmentKeys = attachments.map((a) => a.key).toSet();
-    final changed = merge.aggregates
-        .where(
-          (outcome) =>
-              !outcome.hasConflict &&
-              (outcome.synthetic ||
-                  aggregateDigestFromTables(outcome.mergedTables) !=
-                      aggregateDigestFromTables(outcome.localTables)),
-        )
-        .toList();
+    final checkRemoteSeparately = !merge.scope.isAll;
+    final remoteAttachmentKeys =
+        (remoteAttachments ?? attachments).map((a) => a.key).toSet();
+
+    Future<bool> validatePair(
+      SyncDataset localCandidate,
+      SyncDataset? remoteCandidate,
+    ) async {
+      if (!await _validateDataset(localCandidate, attachmentKeys)) {
+        return false;
+      }
+      if (remoteCandidate != null &&
+          !await _validateDataset(remoteCandidate, remoteAttachmentKeys)) {
+        return false;
+      }
+      return true;
+    }
+
+    final changed = merge.aggregates.where((outcome) {
+      if (!outcome.inScope || outcome.hasConflict) return false;
+      if (outcome.synthetic) return true;
+      final mergedDigest = aggregateDigestFromTables(outcome.mergedTables);
+      if (mergedDigest != aggregateDigestFromTables(outcome.localTables)) {
+        return true;
+      }
+      return checkRemoteSeparately &&
+          mergedDigest != aggregateDigestFromTables(outcome.remoteTables);
+    }).toList();
     if (changed.isEmpty) {
       if (!merge.hasConflicts &&
-          !await _validateDataset(_copyDataset(merge.merged), attachmentKeys)) {
+          !await validatePair(
+            _copyDataset(merge.merged),
+            checkRemoteSeparately ? _copyDataset(merge.remoteMerged) : null,
+          )) {
         // 没有任何可归因的变更却校验失败：把由合并产生的会话另存标记为冲突。
         var result = merge;
         for (final outcome in merge.aggregates) {
-          if (!outcome.hasConflict && outcome.synthetic) {
+          if (outcome.inScope && !outcome.hasConflict && outcome.synthetic) {
             result = result.markAggregateConflict(
               outcome.originAggregateId ?? outcome.aggregateId,
               reason: 'validation',
@@ -265,10 +317,13 @@ class DriftSnapshotSyncStore
       return merge;
     }
 
-    // 常规路径一次全量校验；通过则直接返回。
+    // 常规路径一次全量校验（细分同步时同时校验本机与云端视图）；通过则直接返回。
     if (!merge.hasConflicts) {
-      final candidate = _copyDataset(merge.merged);
-      if (await _validateDataset(candidate, attachmentKeys)) return merge;
+      final localCandidate = _copyDataset(merge.merged);
+      final remoteCandidate = checkRemoteSeparately
+          ? _copyDataset(merge.remoteMerged)
+          : null;
+      if (await validatePair(localCandidate, remoteCandidate)) return merge;
     }
 
     // 失败定位：把会参与合并的变更按“主聚合 + 其合成另存会话”分组，
@@ -305,17 +360,27 @@ class DriftSnapshotSyncStore
     }
 
     Future<bool> validWhenReverting(Set<int> revertIndices) async {
-      final candidate = _copyDataset(merge.merged);
+      final localCandidate = _copyDataset(merge.merged);
+      final remoteCandidate = checkRemoteSeparately
+          ? _copyDataset(merge.remoteMerged)
+          : null;
       for (final index in revertIndices) {
         for (final outcome in units[index].outcomes) {
           _replaceAggregate(
-            candidate,
+            localCandidate,
             outcome.mergedTables,
             outcome.localTables,
           );
+          if (remoteCandidate != null) {
+            _replaceAggregate(
+              remoteCandidate,
+              outcome.mergedTables,
+              outcome.remoteTables,
+            );
+          }
         }
       }
-      return _validateDataset(candidate, attachmentKeys);
+      return validatePair(localCandidate, remoteCandidate);
     }
 
     final all = {for (var index = 0; index < units.length; index++) index};
@@ -360,6 +425,55 @@ class DriftSnapshotSyncStore
   }) => _withAttachmentGuard(() async {
     await fileStorage.savePreSyncSnapshot(preSyncSnapshot);
     var changedRows = 0;
+    await _applyChanges(expectedLocalFingerprint, () async {
+      for (final outcome in merge.aggregates) {
+        if (!outcome.inScope || outcome.hasConflict) continue;
+        if (aggregateDigestFromTables(outcome.mergedTables) ==
+            aggregateDigestFromTables(outcome.localTables)) {
+          continue;
+        }
+        changedRows += await _writeDelta(outcome.localTables, outcome.mergedTables);
+      }
+    });
+    _pendingAttachmentKeys.clear();
+    return ApplySyncResult(changedRows: changedRows);
+  });
+
+  Future<int> _writeDelta(Map<String,Map<String,SyncRow>> local,
+      Map<String,Map<String,SyncRow>> merged) async {
+    var changedRows = 0;
+        final tables = <String>{
+          ...local.keys,
+          ...merged.keys,
+        };
+        for (final table in tables) {
+          final spec = syncAggregateCatalog.tables[table];
+          if (spec == null) continue;
+          final localRows =
+              local[table] ?? const <String, SyncRow>{};
+          final mergedRows =
+              merged[table] ?? const <String, SyncRow>{};
+          final keys = <String>{...localRows.keys, ...mergedRows.keys};
+          for (final key in keys) {
+            final oldRow = localRows[key];
+            final newRow = mergedRows[key];
+            if (jsonValuesEqual(oldRow, newRow)) continue;
+            if (newRow == null && oldRow != null) {
+              await _deleteRow(spec, oldRow);
+              changedRows++;
+            } else if (newRow != null) {
+              if (oldRow != null) {
+                await _deleteRow(spec, oldRow);
+              }
+              await _insertRow(spec, newRow);
+              changedRows++;
+            }
+          }
+        }
+    return changedRows;
+  }
+
+  Future<void> _applyChanges(String expectedLocalFingerprint, Future<void> Function() apply) async {
     await database.transaction(() async {
       await database.customStatement(
         'UPDATE missions SET updated_at=updated_at WHERE 0',
@@ -378,41 +492,7 @@ class DriftSnapshotSyncStore
         final name = trigger.read<String>('name').replaceAll('"', '""');
         await database.customStatement('DROP TRIGGER "$name"');
       }
-      for (final outcome in merge.aggregates) {
-        if (outcome.hasConflict) continue;
-        if (aggregateDigestFromTables(outcome.mergedTables) ==
-            aggregateDigestFromTables(outcome.localTables)) {
-          continue;
-        }
-        final tables = <String>{
-          ...outcome.localTables.keys,
-          ...outcome.mergedTables.keys,
-        };
-        for (final table in tables) {
-          final spec = syncAggregateCatalog.tables[table];
-          if (spec == null) continue;
-          final localRows =
-              outcome.localTables[table] ?? const <String, SyncRow>{};
-          final mergedRows =
-              outcome.mergedTables[table] ?? const <String, SyncRow>{};
-          final keys = <String>{...localRows.keys, ...mergedRows.keys};
-          for (final key in keys) {
-            final oldRow = localRows[key];
-            final newRow = mergedRows[key];
-            if (jsonValuesEqual(oldRow, newRow)) continue;
-            if (newRow == null && oldRow != null) {
-              await _deleteRow(spec, oldRow);
-              changedRows++;
-            } else if (newRow != null) {
-              if (oldRow != null) {
-                await _deleteRow(spec, oldRow);
-              }
-              await _insertRow(spec, newRow);
-              changedRows++;
-            }
-          }
-        }
-      }
+      await apply();
       // 记忆使用计数不参与同步；同步删除记忆条目时清理指向已删除条目的本机计数行。
       await database.customStatement(
         'DELETE FROM memory_usage WHERE item_id NOT IN (SELECT id FROM memory_items)',
@@ -425,8 +505,71 @@ class DriftSnapshotSyncStore
         throw const FormatException('同步数据关联损坏，应用已回滚');
       }
     });
-    _pendingAttachmentKeys.clear();
-    return ApplySyncResult(changedRows: changedRows);
+  }
+
+  @override
+  String get cleanupDeviceId => deviceId();
+
+  @override
+  Future<LocalDiskUsage> localDiskUsage() => fileStorage.diskUsage();
+
+  @override
+  Future<void> validateCleanup(SyncSnapshot snapshot) async {
+    if (snapshot.schemaVersion != database.schemaVersion ||
+        snapshot.schemaFingerprint != await schemaFingerprint(database) ||
+        snapshot.tables.keys.toSet().difference(syncAggregateCatalog.tables.keys.toSet()).isNotEmpty ||
+        !snapshot.tables.keys.toSet().containsAll(syncAggregateCatalog.tables.keys)) {
+      throw const SnapshotSyncSchemaMismatchException('数据结构与当前应用不一致，请更新应用后重试。');
+    }
+    final dataset = SyncDataset.fromSnapshot(syncAggregateCatalog, snapshot);
+    final keys = snapshot.attachments.map((a) => a.key).toSet();
+    if (!keys.containsAll(referencedAttachmentKeys(dataset)) || !await _validateDataset(dataset, keys)) {
+      throw const SnapshotSyncException('数据关联校验失败，未执行删除。');
+    }
+  }
+
+  @override
+  Future<void> applyCleanup(SyncSnapshot snapshot, String fingerprint, Set<DataCategory> selected) =>
+      _withAttachmentGuard(() async {
+    final retained = SyncDataset.fromSnapshot(syncAggregateCatalog, snapshot);
+    final removed = {...await fileStorage.preSyncAttachmentKeys()};
+    await _applyChanges(fingerprint, () async {
+      final current = SyncDataset.fromRows(syncAggregateCatalog, await _readSyncTables());
+      removed.addAll(referencedAttachmentKeys(current));
+      await _writeDelta(current.tables, retained.tables);
+      if (selected.contains(DataCategory.sessions)) {
+        final settings = await database.select(database.appSettings).get();
+        final caches = settings.where((row) => DriftSessionStore.isDerivedSetting(row.key) ||
+            row.key.startsWith(sessionFolderSettingPrefix));
+        for (final cache in caches) {
+          await (database.delete(database.appSettings)..where((t) => t.key.equals(cache.key))).go();
+        }
+      }
+      if (selected.contains(DataCategory.tasks)) {
+        await database.customStatement('DELETE FROM proactive_inbox');
+        await database.customStatement("DELETE FROM analysis_jobs WHERE scope='mission'");
+      }
+      if (selected.contains(DataCategory.goals)) {
+        await database.customStatement('UPDATE proactive_inbox SET goal_id=NULL');
+        await database.customStatement("DELETE FROM analysis_jobs WHERE scope IN ('goal','node')");
+      }
+      if (selected.contains(DataCategory.analysis)) {
+        await database.customStatement('DELETE FROM analysis_jobs');
+      }
+      await savePendingUpload(null);
+      await writePendingConflictCount(0);
+    });
+    await fileStorage.clearHistory();
+    removed.removeAll(referencedAttachmentKeys(retained));
+    removed.removeAll(_pendingAttachmentKeys);
+    if (removeDeletedReferences case final cleanup?) {
+      await cleanup(removed);
+    } else {
+      for (final key in removed) {
+        validateAttachmentKey(key);
+        await attachmentStore.delete(key);
+      }
+    }
   });
 
   @override

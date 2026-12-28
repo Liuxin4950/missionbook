@@ -34,8 +34,8 @@ extension DevelopmentCompatibilityStateText on DevelopmentCompatibilityState {
   };
   String get description => switch (this) {
     DevelopmentCompatibilityState.verified => 'DSH 版本在已验证范围（0.2.x–0.3.x）内。',
-    DevelopmentCompatibilityState.newer => 'DSH 版本高于已验证范围，功能按实际能力降级，基本聊天仍可使用。',
-    DevelopmentCompatibilityState.older => 'DSH 版本低于已验证范围，部分功能可能缺失。',
+    DevelopmentCompatibilityState.newer => '当前 DSH 高于已验证范围，部分功能可能不可用。',
+    DevelopmentCompatibilityState.older => '当前 DSH 版本较旧，可在下方检查更新。',
     DevelopmentCompatibilityState.unknown => '无法解析 DSH 版本，功能按实际能力降级。',
   };
 }

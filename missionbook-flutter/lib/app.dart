@@ -71,6 +71,7 @@ import 'data/repositories/drift_mission_repository.dart';
 import 'presentation/shell/app_shell.dart';
 import 'application/assistant/assistant_controller.dart';
 import 'application/assistant/assistant_chat_read_aloud.dart';
+import 'application/assistant/assistant_tts_engine.dart';
 import 'application/assistant/assistant_pending_adapters.dart';
 import 'application/assistant/development_mode_controller.dart';
 import 'application/assistant/development_pending_adapters.dart';
@@ -98,6 +99,7 @@ import 'data/goal_import/goal_file_picker.dart' as goal_file_platform;
 import 'application/backup/backup_service.dart';
 import 'application/backup/backup_models.dart' hide AssistantScope;
 import 'application/cloud/cloud_account_controller.dart';
+import 'application/cloud/data_management.dart';
 import 'application/cloud/model_config_sync_service.dart';
 import 'application/cloud/snapshot_sync_ports.dart';
 import 'application/cloud/snapshot_sync_service.dart';
@@ -1318,6 +1320,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                       development: _development,
                       voice: _assistantVoice,
                       readAloud: widget.services._readAloud,
+                      voiceOutput: widget.services._voiceOutput,
                       missions: _missionService,
                       goals: _goalService,
                       backup: _backupService,
@@ -1437,6 +1440,7 @@ class _AppState extends State<_AppWorkspace> with WidgetsBindingObserver {
                     releaseChecker: widget.services._releases,
                     cloudAccount: widget.services._cloudAccount,
                     snapshotSync: widget.services._snapshotSync,
+                    dataManagement: widget.services._dataManagement,
                     proactiveOpenRequests:
                         widget.services.proactiveOpenRequests,
                     pendingRequests: widget.services.pendingRequests,

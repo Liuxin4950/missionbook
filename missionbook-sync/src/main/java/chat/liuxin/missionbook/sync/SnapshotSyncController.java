@@ -7,6 +7,7 @@ import chat.liuxin.missionbook.user.security.CurrentUser;
 import chat.liuxin.missionbook.user.service.UserDeviceService;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.TransactionException;
@@ -100,6 +101,25 @@ public class SnapshotSyncController {
         }
     }
 
+    @GetMapping("/storage")
+    public ResponseEntity<SnapshotSyncStore.StorageUsage> storage(@CurrentUser AuthenticatedUser currentUser) {
+        try {
+            String account = userDeviceService.requireSyncAuthorizedAccountId(currentUser);
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(store.storageUsage(account));
+        } catch (DataAccessException | TransactionException exception) {
+            throw new ApiException(ApiErrorCode.SERVICE_UNAVAILABLE);
+        }
+    }
+
+    /** 独立路径避免旧服务端误将清理当作普通上传并保留被删数据。 */
+    @PutMapping("/snapshots/cleanup")
+    public ResponseEntity<HeadResponse> cleanup(@CurrentUser AuthenticatedUser currentUser,
+            @RequestHeader HttpHeaders headers, InputStream input) {
+        return save(currentUser, headers.getFirst("X-Base-Version"), headers.getFirst("X-Upload-Id"),
+                headers.getFirst("X-Device-Id"), headers.getFirst("X-Schema-Version"),
+                headers.getFirst("X-Schema-Fingerprint"), headers.getFirst("X-Snapshot-Sha256"), input, true);
+    }
+
     @PutMapping("/snapshots")
     public ResponseEntity<HeadResponse> upload(
             @CurrentUser AuthenticatedUser currentUser,
@@ -110,10 +130,18 @@ public class SnapshotSyncController {
             @RequestHeader(value = "X-Schema-Fingerprint", required = false) String fingerprint,
             @RequestHeader(value = "X-Snapshot-Sha256", required = false) String snapshotSha256,
             InputStream input) {
+        return save(currentUser, baseVersionHeader, uploadId, deviceId, schemaVersionHeader,
+                fingerprint, snapshotSha256, input, false);
+    }
+
+    private ResponseEntity<HeadResponse> save(AuthenticatedUser currentUser, String baseVersionHeader,
+            String uploadId, String deviceId, String schemaVersionHeader, String fingerprint,
+            String snapshotSha256, InputStream input, boolean cleanup) {
         try {
             String account = userDeviceService.requireSyncAuthorizedAccountId(currentUser);
             long baseVersion = parseBaseVersion(baseVersionHeader);
-            if (!validIdentifier(uploadId)
+            if ((cleanup && baseVersion == 0)
+                    || !validIdentifier(uploadId)
                     || !validIdentifier(deviceId)
                     || fingerprint == null
                     || !FINGERPRINT.matcher(fingerprint).matches()
@@ -129,8 +157,11 @@ public class SnapshotSyncController {
             }
             Map<String, Long> attachmentSizes = validateSnapshot(
                     bytes, schemaVersion, fingerprint, deviceId);
-            SnapshotSyncStore.Upload uploaded = store.upload(account, baseVersion, uploadId,
-                    deviceId, schemaVersion, fingerprint, digest, bytes, attachmentSizes);
+            SnapshotSyncStore.Upload uploaded = cleanup
+                    ? store.save(account, baseVersion, uploadId, deviceId, schemaVersion, fingerprint,
+                            digest, bytes, attachmentSizes, true)
+                    : store.upload(account, baseVersion, uploadId, deviceId, schemaVersion, fingerprint,
+                            digest, bytes, attachmentSizes);
             return ResponseEntity.ok()
                     .cacheControl(CacheControl.noStore())
                     .body(HeadResponse.from(uploaded.head()));

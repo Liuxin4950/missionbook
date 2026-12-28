@@ -10,6 +10,7 @@ import '../../../application/assistant/development_mode_controller.dart';
 import '../../../application/assistant/development_session_features.dart';
 import '../../../application/assistant/assistant_speech.dart';
 import '../../../core/layout/app_layout.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/colors.dart';
 import 'assistant_chat_helpers.dart';
@@ -17,6 +18,7 @@ import '../../widgets/app_chrome.dart';
 import 'chat_composer_controls.dart';
 import 'chat_composer_tools.dart';
 import '../shared/assistant_display_widgets.dart';
+import '../shared/development_install_progress.dart';
 import '../shared/assistant_session_list.dart';
 import 'assistant_context_sheet.dart';
 import 'development_composer_overlays.dart';
@@ -129,7 +131,32 @@ class _DevelopmentConversation extends StatelessWidget {
           noticeBar(
             const _DevelopmentNotice(text: '正在重连开发会话…', isError: false),
           ),
-        if (showError || controller.modelWarning != null)
+        if (controller.sessionIssue case final issue?)
+          noticeBar(
+            _DevelopmentNotice(
+              text: issue.message,
+              isError: false,
+              action: issue == DevelopmentSessionIssue.busy
+                  ? null
+                  : TextButton(
+                      key: const Key('development-conflict-new-session'),
+                      onPressed: !controller.canChangeModel
+                          ? null
+                          : () async {
+                              try {
+                                await controller.startNewSession();
+                              } catch (error) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(controller.describeError(error))),
+                                );
+                              }
+                            },
+                      child: const Text('新建会话'),
+                    ),
+            ),
+          )
+        else if (showError || controller.modelWarning != null)
           noticeBar(
             _DevelopmentNotice(
               text: showError ? controller.error! : controller.modelWarning!,
@@ -295,19 +322,16 @@ class _EnvironmentSetup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progress = controller.progress;
     final status = controller.runtimeStatus;
     final installed = status.installed;
     final corrupt = status.corrupt;
+    final actionStyle = AppTheme.actionGroupStyle(context);
     final nativeDesktop = controller.isNativeDesktop;
     final busy = controller.environmentBusy;
     final runtimeVersion = status.runtimeVersion ?? '';
     final dshVersion = status.dshVersion ?? '';
     final updateAvailable =
         installed && controller.update?.updateAvailable == true;
-    final totalMiB = progress == null || progress.total <= 0
-        ? 233
-        : (progress.total / 1048576).round();
     final versions = [
       if (dshVersion.isNotEmpty) 'DSH $dshVersion',
       if (status.nodeVersion case final node? when node.isNotEmpty)
@@ -318,7 +342,9 @@ class _EnvironmentSetup extends StatelessWidget {
         : versions.join(' · ');
     final colors = context.appColors;
     final textTheme = Theme.of(context).textTheme;
-    final title = nativeDesktop
+    final title = controller.installing
+        ? (installed ? '正在更新开发环境' : '正在安装开发环境')
+        : nativeDesktop
         ? (corrupt
               ? '本机 DSH 环境不完整'
               : installed
@@ -329,7 +355,9 @@ class _EnvironmentSetup extends StatelessWidget {
               : installed
               ? '本机 Linux 环境已安装'
               : '首次使用开发模式');
-    final description = nativeDesktop
+    final description = controller.installing
+        ? '可以离开此页面，安装会在应用内继续。'
+        : nativeDesktop
         ? (corrupt
               ? '本机 DSH 安装不完整。重新安装不会影响你的本机项目目录。'
               : installed
@@ -339,7 +367,7 @@ class _EnvironmentSetup extends StatelessWidget {
               ? '运行环境缺少 DSH 或 Node.js。重新安装会保留 /root 下的项目与会话。'
               : installed
               ? '启动后将在本机独立 Linux 环境中运行 DSH。'
-              : '将在应用私有目录下载安装 Linux、Node.js、Python、Git 与 DSH（约 $totalMiB MiB）。');
+              : '将在应用私有目录下载安装 Linux、Node.js、Python、Git 与 DSH。');
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -404,55 +432,7 @@ class _EnvironmentSetup extends StatelessWidget {
               children: [
                 if (controller.installing)
                   AppSectionCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        LinearProgressIndicator(
-                          value:
-                              nativeDesktop ||
-                                  progress == null ||
-                                  progress.total <= 0 ||
-                                  progress.received <= 0
-                              ? null
-                              : (progress.received / progress.total).clamp(
-                                  0.0,
-                                  1.0,
-                                ),
-                        ),
-                        const SizedBox(height: AppMetrics.spaceSm),
-                        Text(
-                          nativeDesktop
-                              ? (progress == null ||
-                                        progress.phase == 'preparing'
-                                    ? '正在检查本机 Node.js 与 npm…'
-                                    : progress.phase == 'installed'
-                                    ? '安装完成，正在启动…'
-                                    : '正在通过 npm 安装 @deepseek-ai/dsh…')
-                              : (progress == null ||
-                                        progress.phase == 'preparing'
-                                    ? '正在获取运行环境清单…'
-                                    : progress.extracting
-                                    ? (progress.phase == 'installed'
-                                          ? '安装完成，正在启动…'
-                                          : '下载完成，正在解压安装…')
-                                    : '已下载 ${(progress.received / 1048576).toStringAsFixed(0)} / ${(progress.total / 1048576).toStringAsFixed(0)} MiB'),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: AppMetrics.spaceXs),
-                        Center(
-                          child: TextButton.icon(
-                            key: const Key('development-cancel-install'),
-                            onPressed: controller.cancelling
-                                ? null
-                                : () => unawaited(controller.cancelInstall()),
-                            icon: const Icon(Icons.close_rounded),
-                            label: Text(
-                              controller.cancelling ? '正在取消' : '取消安装',
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: DevelopmentInstallProgress(controller: controller),
                   ),
                 if (controller.update case final update?
                     when updateAvailable) ...[
@@ -482,6 +462,7 @@ class _EnvironmentSetup extends StatelessWidget {
           runSpacing: AppMetrics.spaceSm,
           children: [
             FilledButton.icon(
+              style: actionStyle,
               key: const Key('assistant-development-primary'),
               onPressed: busy
                   ? null
@@ -522,19 +503,22 @@ class _EnvironmentSetup extends StatelessWidget {
             ),
             if (updateAvailable)
               FilledButton.tonalIcon(
+                style: actionStyle,
                 key: const Key('development-upgrade'),
                 onPressed: busy ? null : () => unawaited(controller.upgrade()),
                 icon: const Icon(Icons.upgrade_rounded),
-                label: const Text('升级环境'),
+                label: Text(nativeDesktop ? '升级 DSH' : '升级环境'),
               ),
             if (installed)
               OutlinedButton.icon(
+                style: actionStyle,
                 onPressed: busy ? null : onPickWorkspace,
                 icon: const Icon(Icons.folder_open_rounded),
                 label: const Text('选择项目目录'),
               ),
             if (installed)
               TextButton.icon(
+                style: actionStyle,
                 key: const Key('development-check-update'),
                 onPressed: busy
                     ? null
@@ -548,6 +532,7 @@ class _EnvironmentSetup extends StatelessWidget {
                 label: Text(controller.checkingUpdate ? '检查中' : '检查更新'),
               ),
             TextButton.icon(
+              style: actionStyle,
               onPressed: onOpenSettings,
               icon: const Icon(Icons.tune_outlined),
               label: const Text('环境设置'),
@@ -1249,11 +1234,38 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
   }
 
   void _openModelSelector() {
-    if (_reasoningEfforts().length > 1) {
+    if (!_controller.canChangeModel) return;
+    if (_reasoningEfforts().length > 1 ||
+        chatModelOptions(_controller.selectableModelCatalog).isNotEmpty) {
       _modelMenu.currentState?.toggleMenu();
     } else {
-      widget.onOpenSettings();
+      _showModelHelp();
     }
+  }
+
+  Future<void> _showModelHelp() async {
+    final shared = _controller.syncModelsToDsh;
+    final configure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(shared ? '暂无可选模型' : '模型由 DSH 管理'),
+        content: Text(shared
+            ? '在助手中添加可用模型后，就能在这里切换。'
+            : '请在完整 DSH 中切换模型，或在开发模式设置里开启自动同步。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(shared ? '取消' : '知道了'),
+          ),
+          if (shared)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('配置模型'),
+            ),
+        ],
+      ),
+    );
+    if (mounted && configure == true) widget.onOpenSettings();
   }
 
   List<ReasoningEffort> _reasoningEfforts() => [
@@ -1754,11 +1766,11 @@ class _DevelopmentComposerState extends State<DevelopmentComposer> {
               modelName: _controller.modelDisplayName,
               efforts: _reasoningEfforts(),
               current: _reasoningEffort(),
-              modelOptions: const [],
+              modelOptions: chatModelOptions(_controller.selectableModelCatalog),
               selectedProfileId: _controller.selectedProfileId,
               onSelectModel: _controller.canChangeModel ? _selectModel : null,
               onPickModel: _controller.canChangeModel
-                  ? widget.onOpenSettings
+                  ? _showModelHelp
                   : null,
               onSelect: _controller.canChangeModel
                   ? _selectReasoningEffort

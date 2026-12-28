@@ -95,6 +95,8 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
       setState(() {
         if (result.conflicts > 0) {
           _message = '有 ${result.conflicts} 项需要你选择';
+        } else if (widget.service.preferences.scope.isEmpty) {
+          _message = '未勾选业务同步范围，已跳过业务数据同步';
         } else {
           _message = '已同步（新增 ${result.added} / 更新 ${result.updated}）';
         }
@@ -260,8 +262,9 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                   title: widget.service.signedIn ? '本机云端同步' : '尚未登录云端账号',
                   subtitle: account != null && account.isSignedIn
                       ? '账号：${account.currentUser?.email ?? ''} · 设备：${account.currentDevice?.deviceName ?? '当前设备'}'
+                            '\n同步范围：${preferences.scope.summaryLabel}'
                             '${account.syncEnabledForCurrentDevice ? '' : '\n请先在「云端账号与设备」开启本机同步授权'}'
-                      : '请先在「云端账号与设备」登录并开启本机同步授权，登录不会自动上传本机数据。',
+                      : '当前范围：${preferences.scope.summaryLabel}\n请先在「云端账号与设备」登录并开启本机同步授权，登录不会自动上传本机数据。',
                 ),
                 const SizedBox(height: AppMetrics.spaceLg),
                 AppSettingsSection(
@@ -362,9 +365,17 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                   children: [
                     FilledButton.icon(
                       key: const Key('sync-center-now'),
-                      onPressed: busy ? null : _syncNow,
+                      onPressed: busy || preferences.scope.isEmpty
+                          ? null
+                          : _syncNow,
                       icon: const Icon(Icons.sync_rounded),
-                      label: Text(busy ? '正在同步…' : '立即同步'),
+                      label: Text(
+                        busy
+                            ? '正在同步…'
+                            : preferences.scope.isEmpty
+                            ? '已暂停业务同步'
+                            : '立即同步',
+                      ),
                     ),
                     OutlinedButton.icon(
                       key: const Key('sync-center-unbind'),
@@ -373,6 +384,12 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                       label: const Text('解除绑定'),
                     ),
                   ],
+                ),
+                const SizedBox(height: AppMetrics.spaceXxl),
+                _buildScopeSection(
+                  context,
+                  preferences: preferences,
+                  enabled: !busy && widget.service.initialized,
                 ),
                 const SizedBox(height: AppMetrics.spaceXxl),
                 const AppSectionHeader('同步前快照（最近 5 份）'),
@@ -444,6 +461,152 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
         );
       },
     );
+  }
+
+  Widget _buildScopeSection(
+    BuildContext context, {
+    required SyncPreferences preferences,
+    required bool enabled,
+  }) {
+    final scope = preferences.scope;
+    final colors = context.appColors;
+    final text = Theme.of(context).textTheme;
+    final hasDependents =
+        scope.contains(SyncScopeCategory.tasks) ||
+        scope.contains(SyncScopeCategory.records) ||
+        scope.contains(SyncScopeCategory.memory);
+
+    void applyScope(SyncScope next) {
+      if (next == scope) return;
+      unawaited(_savePreferences(preferences.copyWith(scope: next)));
+    }
+
+    return AppSettingsSection(
+      title: '同步范围（仅影响本设备）',
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppMetrics.spaceLg,
+              AppMetrics.spaceMd,
+              AppMetrics.spaceLg,
+              AppMetrics.spaceMd,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '当前同步：${scope.summaryLabel}',
+                  key: const Key('sync-center-scope-summary'),
+                  style: text.titleSmall,
+                ),
+                const SizedBox(height: AppMetrics.spaceXs),
+                Text(
+                  '未勾选的类别不会拉取或上传，也不会影响其他设备已保存在云端的数据。',
+                  style: text.bodySmall?.copyWith(color: colors.textSecondary),
+                ),
+                const SizedBox(height: AppMetrics.spaceMd),
+                Wrap(
+                  spacing: AppMetrics.spaceSm,
+                  runSpacing: AppMetrics.spaceSm,
+                  children: [
+                    ChoiceChip(
+                      key: const Key('sync-scope-preset-all'),
+                      label: const Text('全部同步'),
+                      selected: scope == SyncScope.all,
+                      onSelected: enabled
+                          ? (_) => applyScope(SyncScope.all)
+                          : null,
+                    ),
+                    ChoiceChip(
+                      key: const Key('sync-scope-preset-tasks'),
+                      label: const Text('仅任务与目标'),
+                      selected: scope == SyncScope.tasksAndGoals,
+                      onSelected: enabled
+                          ? (_) => applyScope(SyncScope.tasksAndGoals)
+                          : null,
+                    ),
+                    ChoiceChip(
+                      key: const Key('sync-scope-preset-sessions'),
+                      label: const Text('仅 AI 会话'),
+                      selected: scope == SyncScope.sessionsOnly,
+                      onSelected: enabled
+                          ? (_) => applyScope(SyncScope.sessionsOnly)
+                          : null,
+                    ),
+                    ChoiceChip(
+                      key: const Key('sync-scope-preset-none'),
+                      label: const Text('暂不同步业务'),
+                      selected: scope.isEmpty,
+                      onSelected: enabled
+                          ? (_) => applyScope(SyncScope.none)
+                          : null,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          appSettingsRowDivider,
+          AppSettingsCardColumn(
+            children: [
+              for (final category in SyncScopeCategory.values)
+                AppSettingsRow(
+                  icon: _scopeCategoryIcon(category),
+                  title: category.label,
+                  help: _scopeCategoryHelp(
+                    category,
+                    scope: scope,
+                    hasDependents: hasDependents,
+                  ),
+                  enabled: enabled,
+                  onTap: enabled
+                      ? () => applyScope(
+                          scope.withCategory(
+                            category,
+                            !scope.contains(category),
+                          ),
+                        )
+                      : null,
+                  trailing: Switch(
+                    key: Key('sync-scope-switch-${category.name}'),
+                    value: scope.contains(category),
+                    onChanged: enabled
+                        ? (value) =>
+                              applyScope(scope.withCategory(category, value))
+                        : null,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  IconData _scopeCategoryIcon(SyncScopeCategory category) => switch (category) {
+    SyncScopeCategory.goals => Icons.flag_outlined,
+    SyncScopeCategory.tasks => Icons.checklist_rounded,
+    SyncScopeCategory.records => Icons.edit_note_rounded,
+    SyncScopeCategory.sessions => Icons.forum_outlined,
+    SyncScopeCategory.memory => Icons.psychology_outlined,
+    SyncScopeCategory.analysis => Icons.insights_outlined,
+  };
+
+  String _scopeCategoryHelp(
+    SyncScopeCategory category, {
+    required SyncScope scope,
+    required bool hasDependents,
+  }) {
+    if (category == SyncScopeCategory.goals && hasDependents) {
+      return '${category.description}；关闭时会一并关闭任务、记录与 AI 记忆。';
+    }
+    if (category.dependsOnGoals && !scope.contains(SyncScopeCategory.goals)) {
+      return '${category.description}；开启时会自动包含目标与大纲。';
+    }
+    return category.description;
   }
 }
 

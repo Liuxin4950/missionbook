@@ -3,7 +3,11 @@ import 'dart:convert';
 import 'package:agent_core/agent_core.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../core/config/app_config.dart';
 import 'assistant_provider_catalog.dart';
+import 'assistant_tts_settings.dart';
+
+export 'assistant_tts_settings.dart';
 
 /// 宿主决定哪些操作等用户确认；模型和附件都不能改变这一选择。
 enum AssistantPermissionMode {
@@ -288,7 +292,7 @@ class AssistantSpeechSettings {
   final String model;
 
   static bool isLoopbackHost(String host) =>
-      const {'localhost', '127.0.0.1', '::1'}.contains(host.toLowerCase());
+      AppRuntimeConfig.isLoopbackHost(host);
 
   /// 本机回环服务（localhost / 127.0.0.1 / ::1）允许免认证；公网服务需独立 API Key。
   bool get allowsAnonymousCredential {
@@ -299,13 +303,7 @@ class AssistantSpeechSettings {
   void validate() {
     if (!useTranscription) return;
     final uri = Uri.tryParse(endpoint.trim());
-    if (uri == null ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        (uri.scheme != 'https' &&
-            !(uri.scheme == 'http' && isLoopbackHost(uri.host)))) {
+    if (!AppRuntimeConfig.isSecureEndpointUri(uri)) {
       throw ArgumentError('转写地址需为完整 HTTPS 地址（本机服务允许 HTTP），不能包含账号、查询参数或片段');
     }
     if (model.trim().isEmpty) throw ArgumentError('请填写转写模型名称');
@@ -872,6 +870,8 @@ class AssistantSettings {
     this.permissionMode = AssistantPermissionMode.relaxed,
     this.speech = const AssistantSpeechSettings(),
     this.callSettings = const AssistantCallSettings(),
+    this.ttsSettings = const AssistantTtsSettings(),
+    this.configuredTtsCredentials = const {},
     this.hasTranscriptionCredential = false,
     this.persona = const AssistantPersona(),
     this.reasoningEfforts = const {},
@@ -890,6 +890,10 @@ class AssistantSettings {
   final Set<String> configuredCredentials;
   final AssistantSpeechSettings speech;
   final AssistantCallSettings callSettings;
+  final AssistantTtsSettings ttsSettings;
+
+  /// 已在安全存储中配置值的 TTS 独立凭据引用（仅引用名，不含明文）。
+  final Set<String> configuredTtsCredentials;
   final bool hasTranscriptionCredential;
   final AssistantPermissionMode permissionMode;
   final AssistantPersona persona;
@@ -906,6 +910,8 @@ class AssistantSettings {
   AssistantSettings copyWith({
     AssistantPermissionMode? permissionMode,
     AssistantCallSettings? callSettings,
+    AssistantTtsSettings? ttsSettings,
+    Set<String>? configuredTtsCredentials,
     AssistantPlanningStrategy? planningStrategy,
     PlanningMessageMode? planningMessageMode,
     AssistantPlanningAuthorization? planningAuthorization,
@@ -917,6 +923,9 @@ class AssistantSettings {
     permissionMode: permissionMode ?? this.permissionMode,
     speech: speech,
     callSettings: callSettings ?? this.callSettings,
+    ttsSettings: ttsSettings ?? this.ttsSettings,
+    configuredTtsCredentials:
+        configuredTtsCredentials ?? this.configuredTtsCredentials,
     hasTranscriptionCredential: hasTranscriptionCredential,
     persona: persona,
     reasoningEfforts: reasoningEfforts,
@@ -929,6 +938,8 @@ class AssistantSettings {
         : planningAuthorization ?? this.planningAuthorization,
     executionPolicy: executionPolicy ?? this.executionPolicy,
   );
+
+  bool hasTtsCredential(String ref) => configuredTtsCredentials.contains(ref);
 
   String? get defaultProfileId => catalog.selection.defaultProfileId;
 
@@ -968,6 +979,7 @@ abstract interface class AssistantSettingsStore {
   Future<void> saveRecentConversationSummaries(bool enabled);
   Future<void> saveSpeechSettings(AssistantSpeechSettings settings);
   Future<void> saveCallSettings(AssistantCallSettings settings);
+  Future<void> saveTtsSettings(AssistantTtsSettings settings);
   Future<void> savePersona(AssistantPersona persona, {String source = 'user'});
   Future<void> savePlanningStrategy(AssistantPlanningStrategy strategy);
   Future<void> savePlanningMessageMode(PlanningMessageMode mode);
