@@ -216,18 +216,24 @@ class _WidgetFakeAuthRemote implements CloudAuthRemote {
 
 class _WidgetFakeSnapshotRemote implements SnapshotSyncRemote {
   @override
-  Future<RemoteSnapshotHead?> headSnapshot(String accessToken) async => null;
+  Future<RemoteSyncHead> headDomains(String accessToken) async =>
+      RemoteSyncHead.empty;
   @override
-  Future<Uint8List> downloadSnapshot(String accessToken, int version) =>
-      throw UnimplementedError();
+  Future<Uint8List> downloadDomainSnapshot(
+    String accessToken,
+    SyncScopeCategory domain,
+    int version,
+  ) => throw UnimplementedError();
   @override
-  Future<RemoteSnapshotHead?> uploadSnapshot(
+  Future<DomainCommitResult?> commitDomains(
     String accessToken, {
-    required int baseVersion,
-    required String uploadId,
+    required String commitId,
     required String deviceId,
-    required Uint8List bytes,
-    required SyncSnapshot snapshot,
+    required int schemaVersion,
+    required String schemaFingerprint,
+    Map<SyncScopeCategory, DomainCommitPayload> domains = const {},
+    Map<SyncScopeCategory, int> pruneDomains = const {},
+    bool cleanup = false,
   }) => throw UnimplementedError();
   @override
   Future<bool> hasFile(String accessToken, String sha256) async => false;
@@ -273,11 +279,14 @@ class _WidgetFakeSyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   @override
   Future<void> writePendingConflictCount(int count) async {}
   @override
-  Future<StoredBaseline?> readBaseline() async => null;
+  Future<Map<SyncScopeCategory, StoredDomainBaseline>>
+  readDomainBaselines() async => const {};
   @override
-  Future<void> saveBaseline(StoredBaseline baseline) async {}
+  Future<void> saveDomainBaseline(StoredDomainBaseline baseline) async {}
   @override
-  Future<void> clearBaseline() async {}
+  Future<void> clearDomainBaseline(SyncScopeCategory domain) async {}
+  @override
+  Future<void> clearAllBaselines() async {}
   @override
   Future<List<PreSyncSnapshotInfo>> listPreSyncSnapshots() async => const [];
   @override
@@ -290,9 +299,9 @@ class _WidgetFakeSyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   Future<CapturedLocalSnapshot> captureLocalSnapshot() =>
       throw UnimplementedError();
   @override
-  Future<bool> hasLocalChanges(
-    SyncSnapshot baseline, {
-    SyncScope scope = SyncScope.all,
+  Future<bool> hasLocalDomainChanges(
+    Map<SyncScopeCategory, StoredDomainBaseline> baselines, {
+    required SyncScope scope,
   }) async => false;
   @override
   Future<String> localContentDigest({SyncScope scope = SyncScope.all}) async =>
@@ -303,7 +312,6 @@ class _WidgetFakeSyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   Future<MergeResult> validateMerge(
     MergeResult merge, {
     required List<SnapshotAttachment> attachments,
-    List<SnapshotAttachment>? remoteAttachments,
   }) => throw UnimplementedError();
   @override
   Future<ApplySyncResult> applyMerged(
@@ -325,7 +333,7 @@ class _WidgetFakeSyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   @override
   Future<Set<String>> preservedAttachmentKeys() async => const {};
   @override
-  Future<PendingUpload?> readPendingUpload() async => null;
+  Future<PendingDomainCommit?> readPendingCommit() async => null;
   @override
-  Future<void> savePendingUpload(PendingUpload? upload) async {}
+  Future<void> savePendingCommit(PendingDomainCommit? commit) async {}
 }

@@ -42,50 +42,43 @@ class _MergeAttempt {
   const _MergeAttempt({
     required this.scope,
     required this.remoteHead,
-    required this.remoteSnapshot,
-    required this.baseline,
+    required this.remoteDomainSnapshots,
+    required this.remoteDomainDatasets,
     required this.localCaptured,
     required this.localDataset,
-    required this.remoteDataset,
     required this.mergeResult,
     required this.localAttachments,
-    required this.remoteAttachments,
-    required this.enabledAttachments,
+    required this.attachmentManifests,
   });
 
   final SyncScope scope;
-  final RemoteSnapshotHead? remoteHead;
-  final SyncSnapshot? remoteSnapshot;
-  final StoredBaseline? baseline;
+  final RemoteSyncHead remoteHead;
+  final Map<SyncScopeCategory, SyncSnapshot?> remoteDomainSnapshots;
+  final Map<SyncScopeCategory, SyncDataset> remoteDomainDatasets;
   final CapturedLocalSnapshot localCaptured;
   final SyncDataset localDataset;
-  final SyncDataset remoteDataset;
   final MergeResult mergeResult;
   final List<SnapshotAttachment> localAttachments;
-  final List<SnapshotAttachment> remoteAttachments;
-  final List<SnapshotAttachment> enabledAttachments;
+  final List<List<SnapshotAttachment>> attachmentManifests;
 
   _MergeAttempt copyWith({
     MergeResult? mergeResult,
     List<SnapshotAttachment>? localAttachments,
-    List<SnapshotAttachment>? remoteAttachments,
-    List<SnapshotAttachment>? enabledAttachments,
   }) => _MergeAttempt(
     scope: scope,
     remoteHead: remoteHead,
-    remoteSnapshot: remoteSnapshot,
-    baseline: baseline,
+    remoteDomainSnapshots: remoteDomainSnapshots,
+    remoteDomainDatasets: remoteDomainDatasets,
     localCaptured: localCaptured,
     localDataset: localDataset,
-    remoteDataset: remoteDataset,
     mergeResult: mergeResult ?? this.mergeResult,
     localAttachments: localAttachments ?? this.localAttachments,
-    remoteAttachments: remoteAttachments ?? this.remoteAttachments,
-    enabledAttachments: enabledAttachments ?? this.enabledAttachments,
+    attachmentManifests: attachmentManifests,
   );
 }
 
-/// 整库快照同步编排：触发、拉取、三方合并、隔离校验、应用、上传、409 重试与冲突会话。
+/// 分域快照同步编排（对应 `/api/v2/sync`）：
+/// 仅拉取/合并/提交本机勾选且发生变化的业务域，正交域互不冲突，有依赖的域单事务原子提交。
 class SnapshotSyncService extends ChangeNotifier {
   SnapshotSyncService({
     required this.remote,
@@ -133,6 +126,7 @@ class SnapshotSyncService extends ChangeNotifier {
   Timer? _pollTimer;
   String? _lastLocalDigest;
   _MergeAttempt? _pendingConflictAttempt;
+  RemoteSyncHead? _lastRemoteHead;
   bool _initialized = false;
   SyncPreferences _preferences = const SyncPreferences();
   bool _updatingPreferences = false;
@@ -155,6 +149,29 @@ class SnapshotSyncService extends ChangeNotifier {
   String? get lastError => _lastError;
   bool get signedIn => _accountId != null;
   SyncPreferences get preferences => _preferences;
+  RemoteSyncHead? get lastRemoteHead => _lastRemoteHead;
+
+  /// 更新缓存的云端头视图（供数据管理清理完成后即时同步展示）。
+  void updateCachedRemoteHead(RemoteSyncHead? head) {
+    _lastRemoteHead = head;
+    _notify();
+  }
+
+  /// 轻量刷新云端各域版本与占用摘要，不下载任何分域快照字节。
+  Future<RemoteSyncHead?> refreshHead() async {
+    if (_closed || _accountId == null || _runAuthorized == null) return null;
+    try {
+      await initialize();
+      final head = await _remoteCall(remote.headDomains);
+      if (!_closed) {
+        _lastRemoteHead = head;
+        _notify();
+      }
+      return head;
+    } catch (_) {
+      return _lastRemoteHead;
+    }
+  }
 
   Future<void> updatePreferences(SyncPreferences value) async {
     await initialize();
@@ -175,21 +192,14 @@ class SnapshotSyncService extends ChangeNotifier {
       _preferences = value;
       final scopeChanged = previous.scope != value.scope;
       if (scopeChanged) {
-        // 取消勾选某类数据时立刻缩减基线跟踪范围：后续重新勾选将走无基线安全并集合并，
-        // 避免把未跟踪期间的本地删除误同步到云端。
-        final baseline = await store.readBaseline();
-        if (baseline != null) {
-          final narrowed = baseline.syncedScopes.intersection(
-            value.scope.categories,
-          );
-          if (narrowed.length != baseline.syncedScopes.length) {
-            await store.saveBaseline(
-              baseline.copyWith(syncedScopes: narrowed),
-            );
-          }
+        // 取消勾选某类数据时立即清除该域本地基线：后续重新勾选将走无基线安全并集合并，
+        // 避免把未跟踪期间的本地删除误传到云端，也不在本地留存不需要的域数据。
+        for (final removed
+            in previous.scope.categories.difference(value.scope.categories)) {
+          await store.clearDomainBaseline(removed);
         }
         _pendingConflictAttempt = null;
-        if (_conflictCount > 0 && value.scope.isEmpty) {
+        if (_conflictCount > 0) {
           await store.writePendingConflictCount(0);
           _conflictCount = 0;
         }
@@ -301,12 +311,16 @@ class SnapshotSyncService extends ChangeNotifier {
     }
   }
 
-  Future<T> storageCall<T>(String account, Future<T> Function(String) action) async {
+  Future<T> storageCall<T>(
+    String account,
+    Future<T> Function(String) action,
+  ) async {
     void checkAccount() {
       if (_closed || _accountId != account) {
         throw const SnapshotSyncException('当前账号已切换，请重新查看云端数据。');
       }
     }
+
     checkAccount();
     final result = await _remoteCall((token) {
       checkAccount();
@@ -319,7 +333,11 @@ class SnapshotSyncService extends ChangeNotifier {
   /// 单端清理期间不允许同步。保持本机自动同步关闭，保留用户的同步范围选择，避免下一次前台恢复立刻反向覆盖。
   Future<void> runStorageCleanup(Future<void> Function() action) async {
     await updatePreferences(_preferences.copyWith(automatic: false));
-    if (_closed || _busy || _active != null || _updatingPreferences || _preferences.automatic) {
+    if (_closed ||
+        _busy ||
+        _active != null ||
+        _updatingPreferences ||
+        _preferences.automatic) {
       throw const SnapshotSyncException('正在同步，请稍后重新检查数据。');
     }
     _busy = true;
@@ -362,113 +380,167 @@ class SnapshotSyncService extends ChangeNotifier {
   Future<_MergeAttempt> _computeMerge() async {
     final accountId = _accountId!;
     final scope = _preferences.scope;
-    final remoteHead = await _remoteCall(remote.headSnapshot);
+    final remoteHead = await _remoteCall(remote.headDomains);
+    _lastRemoteHead = remoteHead;
     if (await store.readBinding() == null) {
       await store.bind(serverUrl, accountId);
     }
     final localCaptured = await store.captureLocalSnapshot();
     final localSnapshot = localCaptured.snapshot;
-    if (remoteHead != null &&
-        (remoteHead.schemaVersion != localSnapshot.schemaVersion ||
-            remoteHead.schemaFingerprint != localSnapshot.schemaFingerprint)) {
-      throw const SnapshotSyncSchemaMismatchException(
-        '两台设备应用版本不一致，请先把两台设备升级到同一版本',
-      );
-    }
-    final storedBaseline = await store.readBaseline();
-    final baselineSchemaMatches =
-        storedBaseline != null &&
-        storedBaseline.snapshot.schemaVersion == localSnapshot.schemaVersion &&
-        storedBaseline.snapshot.schemaFingerprint ==
-            localSnapshot.schemaFingerprint;
-    final fullBaselineDataset = baselineSchemaMatches
-        ? SyncDataset.fromSnapshot(
-            catalog,
-            storedBaseline.snapshot,
-          ).retainCatalog(catalog)
-        : SyncDataset.empty();
-    final trackedBaseScope = baselineSchemaMatches
-        ? SyncScope(storedBaseline.syncedScopes.intersection(scope.categories))
-        : SyncScope.none;
-    final baseDataset = baselineSchemaMatches && trackedBaseScope.isNotEmpty
-        ? filterDatasetByScope(catalog, fullBaselineDataset, trackedBaseScope)
-        : SyncDataset.empty();
-    final localDataset = SyncDataset.fromSnapshot(
-      catalog,
-      localSnapshot,
-    ).retainCatalog(catalog);
-    SyncSnapshot? remoteSnapshot;
-    SyncDataset remoteDataset;
-    if (remoteHead == null) {
-      remoteDataset = SyncDataset.empty();
-    } else if (baselineSchemaMatches &&
-        storedBaseline.version == remoteHead.version) {
-      // 版本没变：跳过下载，云端完整快照可直接复用基线中的远端副本（含未勾选类别的云端原样）。
-      remoteSnapshot = storedBaseline.snapshot;
-      remoteDataset = fullBaselineDataset;
-    } else {
-      final bytes = await _remoteCall(
-        (token) => remote.downloadSnapshot(token, remoteHead.version),
-      );
-      if (bytes.length != remoteHead.size ||
-          sha256Hex(bytes) != remoteHead.sha256) {
-        throw const SnapshotSyncException('下载的云端快照校验不一致');
-      }
-      try {
-        remoteSnapshot = SyncSnapshot.decodeGzip(bytes);
-      } on FormatException {
-        throw const SnapshotSyncException('云端快照格式无效');
-      }
-      if (remoteSnapshot.schemaVersion != localSnapshot.schemaVersion ||
-          remoteSnapshot.schemaFingerprint != localSnapshot.schemaFingerprint) {
+    for (final domain in scope.categories) {
+      final head = remoteHead.domains[domain];
+      if (head != null &&
+          (head.schemaVersion != localSnapshot.schemaVersion ||
+              head.schemaFingerprint != localSnapshot.schemaFingerprint)) {
         throw const SnapshotSyncSchemaMismatchException(
           '两台设备应用版本不一致，请先把两台设备升级到同一版本',
         );
       }
-      remoteDataset = SyncDataset.fromSnapshot(
-        catalog,
-        remoteSnapshot,
-      ).retainCatalog(catalog);
     }
-    final baseForMerge = remoteHead == null ? SyncDataset.empty() : baseDataset;
+    final storedBaselines = await store.readDomainBaselines();
+    final baseDomainDatasets = <SyncScopeCategory, SyncDataset>{};
+    final remoteDomainSnapshots = <SyncScopeCategory, SyncSnapshot?>{};
+    final remoteDomainDatasets = <SyncScopeCategory, SyncDataset>{};
+
+    for (final domain in SyncScopeCategory.values) {
+      if (!scope.contains(domain)) continue;
+      final rHead = remoteHead.domains[domain];
+      final stored = storedBaselines[domain];
+      final baseValid =
+          stored != null &&
+          stored.snapshot.schemaVersion == localSnapshot.schemaVersion &&
+          stored.snapshot.schemaFingerprint == localSnapshot.schemaFingerprint;
+      if (rHead == null) {
+        remoteDomainSnapshots[domain] = null;
+        remoteDomainDatasets[domain] = extractDomainDataset(
+          catalog,
+          const SyncDataset.empty(),
+          domain,
+        );
+        baseDomainDatasets[domain] = extractDomainDataset(
+          catalog,
+          const SyncDataset.empty(),
+          domain,
+        );
+      } else if (baseValid && stored.version == rHead.version) {
+        // 本域云端版本未变：零下载直接复用本地分域基线。
+        final baseDataset = extractDomainDataset(
+          catalog,
+          SyncDataset.fromSnapshot(catalog, stored.snapshot),
+          domain,
+        );
+        remoteDomainSnapshots[domain] = stored.snapshot;
+        remoteDomainDatasets[domain] = baseDataset;
+        baseDomainDatasets[domain] = baseDataset;
+      } else {
+        final bytes = await _remoteCall(
+          (token) => remote.downloadDomainSnapshot(token, domain, rHead.version),
+        );
+        if (bytes.length != rHead.size || sha256Hex(bytes) != rHead.sha256) {
+          throw SnapshotSyncException('下载的云端「${domain.label}」快照校验不一致');
+        }
+        SyncSnapshot downloaded;
+        try {
+          downloaded = SyncSnapshot.decodeGzip(bytes);
+        } on FormatException {
+          throw SnapshotSyncException('云端「${domain.label}」快照格式无效');
+        }
+        if (downloaded.domain != domain.name) {
+          throw SnapshotSyncException('云端「${domain.label}」快照域标识不匹配');
+        }
+        if (downloaded.schemaVersion != localSnapshot.schemaVersion ||
+            downloaded.schemaFingerprint != localSnapshot.schemaFingerprint) {
+          throw const SnapshotSyncSchemaMismatchException(
+            '两台设备应用版本不一致，请先把两台设备升级到同一版本',
+          );
+        }
+        remoteDomainSnapshots[domain] = downloaded;
+        remoteDomainDatasets[domain] = extractDomainDataset(
+          catalog,
+          SyncDataset.fromSnapshot(catalog, downloaded),
+          domain,
+        );
+        baseDomainDatasets[domain] = baseValid
+            ? extractDomainDataset(
+                catalog,
+                SyncDataset.fromSnapshot(catalog, stored.snapshot),
+                domain,
+              )
+            : extractDomainDataset(catalog, const SyncDataset.empty(), domain);
+      }
+    }
+
+    final baseDataset = SyncDataset.unionAll(
+      catalog,
+      baseDomainDatasets.values,
+    );
+    final remoteDataset = SyncDataset.unionAll(
+      catalog,
+      remoteDomainDatasets.values,
+    );
+    final localDataset = SyncDataset.fromSnapshot(
+      catalog,
+      localSnapshot,
+    ).retainCatalog(catalog);
+
     final merged = threeWayMerge(
       catalog: catalog,
-      base: baseForMerge,
+      base: baseDataset,
       local: localDataset,
       remote: remoteDataset,
       scope: scope,
     );
     final manifests = [
       localSnapshot.attachments,
-      if (remoteSnapshot != null) remoteSnapshot.attachments,
+      for (final snapshot in remoteDomainSnapshots.values)
+        if (snapshot != null) snapshot.attachments,
     ];
     final localAttachments = _attachmentsForDataset(merged.merged, manifests);
-    final remoteAttachments = _attachmentsForDataset(
-      merged.remoteMerged,
-      manifests,
-    );
-    final enabledAttachments = _attachmentsForDataset(
-      merged.enabledMerged,
-      manifests,
-    );
     final validated = await store.validateMerge(
       merged,
       attachments: localAttachments,
-      remoteAttachments: remoteAttachments,
     );
     return _MergeAttempt(
       scope: scope,
       remoteHead: remoteHead,
-      remoteSnapshot: remoteSnapshot,
-      baseline: baselineSchemaMatches ? storedBaseline : null,
+      remoteDomainSnapshots: remoteDomainSnapshots,
+      remoteDomainDatasets: remoteDomainDatasets,
       localCaptured: localCaptured,
       localDataset: localDataset,
-      remoteDataset: remoteDataset,
       mergeResult: validated,
       localAttachments: localAttachments,
-      remoteAttachments: remoteAttachments,
-      enabledAttachments: enabledAttachments,
+      attachmentManifests: manifests,
     );
+  }
+
+  Map<SyncScopeCategory, SyncSnapshot> _buildDirtyDomainSnapshots(
+    _MergeAttempt attempt,
+    MergeResult validated,
+  ) {
+    final dirty = <SyncScopeCategory, SyncSnapshot>{};
+    final now = _clock().toUtc();
+    for (final domain in SyncScopeCategory.values) {
+      if (!attempt.scope.contains(domain)) continue;
+      final mergedDomain = validated.mergedForDomain(domain);
+      final remoteDomain =
+          attempt.remoteDomainDatasets[domain] ??
+          extractDomainDataset(catalog, const SyncDataset.empty(), domain);
+      if (_datasetsEqual(mergedDomain, remoteDomain)) continue;
+      final attachments = _attachmentsForDataset(
+        mergedDomain,
+        attempt.attachmentManifests,
+      );
+      dirty[domain] = SyncSnapshot(
+        domain: domain.name,
+        schemaVersion: attempt.localCaptured.snapshot.schemaVersion,
+        schemaFingerprint: attempt.localCaptured.snapshot.schemaFingerprint,
+        deviceId: attempt.localCaptured.snapshot.deviceId,
+        createdAt: now,
+        tables: mergedDomain.toRows(),
+        attachments: attachments,
+      );
+    }
+    return dirty;
   }
 
   List<SnapshotAttachment> _attachmentsForDataset(
@@ -520,8 +592,8 @@ class SnapshotSyncService extends ChangeNotifier {
     if (!upload) return;
     final serverHas = <String, bool>{};
     for (final attachment in uploadAttachments) {
-      var local = await store.hasAttachment(attachment.key);
-      if (!local) {
+      final hasLocal = await store.hasAttachment(attachment.key);
+      if (!hasLocal) {
         throw SnapshotSyncException('本机缺少待上传附件：${attachment.key}');
       }
       var exists = serverHas[attachment.sha256];
@@ -551,6 +623,38 @@ class SnapshotSyncService extends ChangeNotifier {
     return guard == null ? action() : guard(action);
   }
 
+  Future<void> _saveBaselinesAfterSync({
+    required _MergeAttempt attempt,
+    required Map<SyncScopeCategory, DomainCommitPayload> committedPayloads,
+    required Map<SyncScopeCategory, RemoteDomainHead> committedHeads,
+  }) async {
+    for (final domain in attempt.scope.categories) {
+      final committedHead = committedHeads[domain];
+      final committedPayload = committedPayloads[domain];
+      if (committedHead != null && committedPayload != null) {
+        await store.saveDomainBaseline(
+          StoredDomainBaseline(
+            domain: domain,
+            version: committedHead.version,
+            snapshot: committedPayload.snapshot,
+          ),
+        );
+        continue;
+      }
+      final existingHead = attempt.remoteHead.domains[domain];
+      final existingSnapshot = attempt.remoteDomainSnapshots[domain];
+      if (existingHead != null && existingSnapshot != null) {
+        await store.saveDomainBaseline(
+          StoredDomainBaseline(
+            domain: domain,
+            version: existingHead.version,
+            snapshot: existingSnapshot,
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _markSuccess() async {
     final now = _clock().toUtc();
     await store.writeLastSuccessAt(now);
@@ -560,15 +664,12 @@ class SnapshotSyncService extends ChangeNotifier {
     _lastError = null;
     _pendingConflictAttempt = null;
     try {
-      // 先记录观察摘要，再比较基线。若两次读取之间有本机修改，
-      // 基线比较会安排上传；若修改更晚发生，后续摘要检查会发现它。
       final scope = _preferences.scope;
       _lastLocalDigest = await store.localContentDigest(scope: scope);
-      final baseline = await store.readBaseline();
+      final baselines = await store.readDomainBaselines();
       final hasChangesAfterCapture =
-          baseline != null &&
           scope.isNotEmpty &&
-          await store.hasLocalChanges(baseline.snapshot, scope: scope);
+          await store.hasLocalDomainChanges(baselines, scope: scope);
       if (hasChangesAfterCapture) _scheduleQuietUpload();
     } catch (_) {
       _lastLocalDigest = null;
@@ -654,7 +755,7 @@ class SnapshotSyncService extends ChangeNotifier {
       _lastError = translated.message;
       if (_shouldRetry(translated.message)) _scheduleRetry();
       throw translated;
-    } catch (error) {
+    } catch (_) {
       _lastError = '同步失败，请稍后重试';
       rethrow;
     } finally {
@@ -708,29 +809,18 @@ class SnapshotSyncService extends ChangeNotifier {
           mergeResult.merged,
           mergeAttempt.localDataset,
         );
-        final needsUpload =
-            mergeAttempt.remoteHead == null ||
-            !_datasetsEqual(mergeResult.remoteMerged, mergeAttempt.remoteDataset);
-        final remoteSnapshotTarget = SyncSnapshot(
-          schemaVersion: mergeAttempt.localCaptured.snapshot.schemaVersion,
-          schemaFingerprint:
-              mergeAttempt.localCaptured.snapshot.schemaFingerprint,
-          deviceId: mergeAttempt.localCaptured.snapshot.deviceId,
-          createdAt: _clock().toUtc(),
-          tables: mergeResult.remoteMerged.toRows(),
-          attachments: mergeAttempt.remoteAttachments,
+        final dirtySnapshots = _buildDirtyDomainSnapshots(
+          mergeAttempt,
+          mergeResult,
         );
+        final needsUpload = dirtySnapshots.isNotEmpty;
         if (!needsApply && !needsUpload) {
-          if (mergeAttempt.remoteHead != null) {
-            await store.saveBaseline(
-              StoredBaseline(
-                version: mergeAttempt.remoteHead!.version,
-                snapshot: mergeAttempt.remoteSnapshot ?? remoteSnapshotTarget,
-                syncedScopes: mergeAttempt.scope.categories,
-              ),
-            );
-            await store.savePendingUpload(null);
-          }
+          await _saveBaselinesAfterSync(
+            attempt: mergeAttempt,
+            committedPayloads: const {},
+            committedHeads: const {},
+          );
+          await store.savePendingCommit(null);
           await _markSuccess();
           if (appliedLocal) {
             reloadNotice = _notice(
@@ -747,14 +837,15 @@ class SnapshotSyncService extends ChangeNotifier {
             changed: appliedLocal,
           );
         }
-        if (needsApply || needsUpload) {
-          await _ensureAttachments(
-            localAttachments: mergeAttempt.localAttachments,
-            uploadAttachments: mergeAttempt.enabledAttachments,
-            download: needsApply,
-            upload: needsUpload,
-          );
-        }
+        final uploadAttachments = _uniqueAttachments([
+          for (final snapshot in dirtySnapshots.values) snapshot.attachments,
+        ]);
+        await _ensureAttachments(
+          localAttachments: mergeAttempt.localAttachments,
+          uploadAttachments: uploadAttachments,
+          download: needsApply,
+          upload: needsUpload,
+        );
         if (needsApply) {
           applyAttempted = true;
           try {
@@ -775,48 +866,43 @@ class SnapshotSyncService extends ChangeNotifier {
           }
           appliedLocal = true;
         }
-        int savedVersion;
         var uploaded = false;
-        SyncSnapshot savedBaselineSnapshot;
+        var committedPayloads = const <SyncScopeCategory, DomainCommitPayload>{};
+        var committedHeads = const <SyncScopeCategory, RemoteDomainHead>{};
         if (needsUpload) {
-          final baseVersion = mergeAttempt.remoteHead?.version ?? 0;
-          final payload = await _prepareUploadPayload(
-            baseSnapshot: remoteSnapshotTarget,
-            baseVersion: baseVersion,
+          final prepared = await _prepareCommitPayloads(
+            dirtySnapshots: dirtySnapshots,
+            remoteHead: mergeAttempt.remoteHead,
           );
-          final head = await _remoteCall(
-            (token) => remote.uploadSnapshot(
+          final result = await _remoteCall(
+            (token) => remote.commitDomains(
               token,
-              baseVersion: baseVersion,
-              uploadId: payload.uploadId,
-              deviceId: payload.snapshot.deviceId,
-              bytes: payload.bytes,
-              snapshot: payload.snapshot,
+              commitId: prepared.commitId,
+              deviceId: mergeAttempt.localCaptured.snapshot.deviceId,
+              schemaVersion: mergeAttempt.localCaptured.snapshot.schemaVersion,
+              schemaFingerprint:
+                  mergeAttempt.localCaptured.snapshot.schemaFingerprint,
+              domains: prepared.payloads,
             ),
           );
-          if (head == null) {
-            await store.savePendingUpload(null);
+          if (result == null) {
+            await store.savePendingCommit(null);
             if (attempt >= _maxUploadAttempts) {
               throw const SnapshotSyncException('云端持续出现新版本，请稍后重试同步');
             }
             continue;
           }
-          savedVersion = head.version;
-          savedBaselineSnapshot = payload.snapshot;
+          _lastRemoteHead = result.head;
+          committedPayloads = prepared.payloads;
+          committedHeads = result.committed;
           uploaded = true;
-        } else {
-          savedVersion = mergeAttempt.remoteHead!.version;
-          savedBaselineSnapshot =
-              mergeAttempt.remoteSnapshot ?? remoteSnapshotTarget;
         }
-        await store.saveBaseline(
-          StoredBaseline(
-            version: savedVersion,
-            snapshot: savedBaselineSnapshot,
-            syncedScopes: mergeAttempt.scope.categories,
-          ),
+        await _saveBaselinesAfterSync(
+          attempt: mergeAttempt,
+          committedPayloads: committedPayloads,
+          committedHeads: committedHeads,
         );
-        await store.savePendingUpload(null);
+        await store.savePendingCommit(null);
         await _markSuccess();
         reloadNotice = _notice(
           mergeResult.addedCount,
@@ -843,6 +929,19 @@ class SnapshotSyncService extends ChangeNotifier {
     }
   }
 
+  List<SnapshotAttachment> _uniqueAttachments(
+    List<List<SnapshotAttachment>> lists,
+  ) {
+    final byKey = <String, SnapshotAttachment>{};
+    for (final list in lists) {
+      for (final item in list) {
+        byKey.putIfAbsent(item.key, () => item);
+      }
+    }
+    final keys = byKey.keys.toList()..sort();
+    return [for (final key in keys) byKey[key]!];
+  }
+
   Future<SyncConflictView> prepareConflictView() async {
     if (_closed) throw const SnapshotSyncException('工作区已关闭');
     if (_busy) throw const SnapshotSyncException('正在同步中，请稍候');
@@ -854,7 +953,6 @@ class SnapshotSyncService extends ChangeNotifier {
       final attempt = await _computeMerge();
       final result = attempt.mergeResult;
       if (!result.hasConflicts) {
-        // 冲突可能已被另一端或本机最新状态消解：清零计数并执行完整同步补上应用/上传。
         _pendingConflictAttempt = null;
         await store.writePendingConflictCount(0);
         _conflictCount = 0;
@@ -879,42 +977,82 @@ class SnapshotSyncService extends ChangeNotifier {
     return const SyncConflictView(groups: [], autoMergedCount: 0);
   }
 
-  Future<({String uploadId, Uint8List bytes, SyncSnapshot snapshot})>
-  _prepareUploadPayload({
-    required SyncSnapshot baseSnapshot,
-    required int baseVersion,
+  Future<({String commitId, Map<SyncScopeCategory, DomainCommitPayload> payloads})>
+  _prepareCommitPayloads({
+    required Map<SyncScopeCategory, SyncSnapshot> dirtySnapshots,
+    required RemoteSyncHead remoteHead,
   }) async {
-    final pending = await store.readPendingUpload();
+    final baseVersions = <SyncScopeCategory, int>{
+      for (final domain in dirtySnapshots.keys)
+        domain: remoteHead.domains[domain]?.version ?? 0,
+    };
+    final pending = await store.readPendingCommit();
     if (pending != null &&
-        pending.baseVersion == baseVersion &&
-        pending.createdAtMillis != null) {
-      final candidate = baseSnapshot.copyWith(
-        createdAt: DateTime.fromMillisecondsSinceEpoch(
-          pending.createdAtMillis!,
-          isUtc: true,
-        ),
+        _sameDomainVersions(pending.domainBaseVersions, baseVersions)) {
+      final createdAt = DateTime.fromMillisecondsSinceEpoch(
+        pending.createdAtMillis,
+        isUtc: true,
       );
-      final candidateBytes = candidate.encodeGzip();
-      if (sha256Hex(candidateBytes) == pending.sha256) {
-        return (
-          uploadId: pending.uploadId,
-          bytes: candidateBytes,
+      final candidatePayloads = <SyncScopeCategory, DomainCommitPayload>{};
+      var allMatch = true;
+      for (final entry in dirtySnapshots.entries) {
+        final candidate = entry.value.copyWith(createdAt: createdAt);
+        final bytes = candidate.encodeGzip();
+        final digest = sha256Hex(bytes);
+        if (pending.domainDigests[entry.key] != digest) {
+          allMatch = false;
+          break;
+        }
+        candidatePayloads[entry.key] = DomainCommitPayload(
+          domain: entry.key,
+          baseVersion: baseVersions[entry.key]!,
+          sha256: digest,
+          bytes: bytes,
           snapshot: candidate,
         );
       }
+      if (allMatch) {
+        return (commitId: pending.commitId, payloads: candidatePayloads);
+      }
     }
-    final bytes = baseSnapshot.encodeGzip();
-    final digest = sha256Hex(bytes);
-    final uploadId = const Uuid().v4();
-    await store.savePendingUpload(
-      PendingUpload(
-        uploadId: uploadId,
-        baseVersion: baseVersion,
+
+    final createdAt = _clock().toUtc();
+    final payloads = <SyncScopeCategory, DomainCommitPayload>{};
+    final digests = <SyncScopeCategory, String>{};
+    for (final entry in dirtySnapshots.entries) {
+      final snapshot = entry.value.copyWith(createdAt: createdAt);
+      final bytes = snapshot.encodeGzip();
+      final digest = sha256Hex(bytes);
+      digests[entry.key] = digest;
+      payloads[entry.key] = DomainCommitPayload(
+        domain: entry.key,
+        baseVersion: baseVersions[entry.key]!,
         sha256: digest,
-        createdAtMillis: baseSnapshot.createdAt.toUtc().millisecondsSinceEpoch,
+        bytes: bytes,
+        snapshot: snapshot,
+      );
+    }
+    final commitId = const Uuid().v4();
+    await store.savePendingCommit(
+      PendingDomainCommit(
+        commitId: commitId,
+        domainBaseVersions: baseVersions,
+        domainDigests: digests,
+        createdAtMillis: createdAt.millisecondsSinceEpoch,
       ),
     );
-    return (uploadId: uploadId, bytes: bytes, snapshot: baseSnapshot);
+    return (commitId: commitId, payloads: payloads);
+  }
+
+  static bool _sameDomainVersions(
+    Map<SyncScopeCategory, int> a,
+    Map<SyncScopeCategory, int> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   Future<SyncRunResult> applyConflictChoices(
@@ -955,33 +1093,18 @@ class SnapshotSyncService extends ChangeNotifier {
         _pendingConflictAttempt = attempt.copyWith(mergeResult: resolved);
         throw const SnapshotSyncException('还有冲突未选择完成，请继续选择');
       }
-      final manifests = [
-        attempt.localCaptured.snapshot.attachments,
-        if (attempt.remoteSnapshot != null) attempt.remoteSnapshot!.attachments,
-      ];
       final localAttachments = _attachmentsForDataset(
         resolved.merged,
-        manifests,
-      );
-      final remoteAttachments = _attachmentsForDataset(
-        resolved.remoteMerged,
-        manifests,
-      );
-      final enabledAttachments = _attachmentsForDataset(
-        resolved.enabledMerged,
-        manifests,
+        attempt.attachmentManifests,
       );
       final validated = await store.validateMerge(
         resolved,
         attachments: localAttachments,
-        remoteAttachments: remoteAttachments,
       );
       if (validated.hasConflicts) {
         _pendingConflictAttempt = attempt.copyWith(
           mergeResult: validated,
           localAttachments: localAttachments,
-          remoteAttachments: remoteAttachments,
-          enabledAttachments: enabledAttachments,
         );
         await _setConflictCount(validated.conflicts.length);
         throw const SnapshotSyncException('选择后校验不成立，请对该项改为整体保留本机或云端');
@@ -995,21 +1118,15 @@ class SnapshotSyncService extends ChangeNotifier {
         validated.merged,
         attempt.localDataset,
       );
-      final needsUpload =
-          attempt.remoteHead == null ||
-          !_datasetsEqual(validated.remoteMerged, attempt.remoteDataset);
-      final remoteSnapshotTarget = SyncSnapshot(
-        schemaVersion: attempt.localCaptured.snapshot.schemaVersion,
-        schemaFingerprint: attempt.localCaptured.snapshot.schemaFingerprint,
-        deviceId: attempt.localCaptured.snapshot.deviceId,
-        createdAt: _clock().toUtc(),
-        tables: validated.remoteMerged.toRows(),
-        attachments: remoteAttachments,
-      );
+      final dirtySnapshots = _buildDirtyDomainSnapshots(attempt, validated);
+      final needsUpload = dirtySnapshots.isNotEmpty;
       if (needsApply || needsUpload) {
+        final uploadAttachments = _uniqueAttachments([
+          for (final snapshot in dirtySnapshots.values) snapshot.attachments,
+        ]);
         await _ensureAttachments(
           localAttachments: localAttachments,
-          uploadAttachments: enabledAttachments,
+          uploadAttachments: uploadAttachments,
           download: needsApply,
           upload: needsUpload,
         );
@@ -1030,49 +1147,43 @@ class SnapshotSyncService extends ChangeNotifier {
         }
         appliedLocal = true;
       }
-      // 选择已确定并应用/即将上传：持久化冲突计数清零，上传失败后重载也不会被旧计数卡住。
       _pendingConflictAttempt = null;
       _conflictCount = 0;
       await store.writePendingConflictCount(0);
       _notify();
-      int savedVersion;
       var uploaded = false;
-      SyncSnapshot savedBaselineSnapshot;
+      var committedPayloads = const <SyncScopeCategory, DomainCommitPayload>{};
+      var committedHeads = const <SyncScopeCategory, RemoteDomainHead>{};
       if (needsUpload) {
-        final baseVersion = attempt.remoteHead?.version ?? 0;
-        final payload = await _prepareUploadPayload(
-          baseSnapshot: remoteSnapshotTarget,
-          baseVersion: baseVersion,
+        final prepared = await _prepareCommitPayloads(
+          dirtySnapshots: dirtySnapshots,
+          remoteHead: attempt.remoteHead,
         );
-        final head = await _remoteCall(
-          (token) => remote.uploadSnapshot(
+        final commitResult = await _remoteCall(
+          (token) => remote.commitDomains(
             token,
-            baseVersion: baseVersion,
-            uploadId: payload.uploadId,
-            deviceId: payload.snapshot.deviceId,
-            bytes: payload.bytes,
-            snapshot: payload.snapshot,
+            commitId: prepared.commitId,
+            deviceId: attempt.localCaptured.snapshot.deviceId,
+            schemaVersion: attempt.localCaptured.snapshot.schemaVersion,
+            schemaFingerprint: attempt.localCaptured.snapshot.schemaFingerprint,
+            domains: prepared.payloads,
           ),
         );
-        if (head == null) {
-          await store.savePendingUpload(null);
+        if (commitResult == null) {
+          await store.savePendingCommit(null);
           throw const SnapshotSyncException('云端已有新版本，请重新同步');
         }
-        savedVersion = head.version;
-        savedBaselineSnapshot = payload.snapshot;
+        _lastRemoteHead = commitResult.head;
+        committedPayloads = prepared.payloads;
+        committedHeads = commitResult.committed;
         uploaded = true;
-      } else {
-        savedVersion = attempt.remoteHead!.version;
-        savedBaselineSnapshot = attempt.remoteSnapshot ?? remoteSnapshotTarget;
       }
-      await store.saveBaseline(
-        StoredBaseline(
-          version: savedVersion,
-          snapshot: savedBaselineSnapshot,
-          syncedScopes: attempt.scope.categories,
-        ),
+      await _saveBaselinesAfterSync(
+        attempt: attempt,
+        committedPayloads: committedPayloads,
+        committedHeads: committedHeads,
       );
-      await store.savePendingUpload(null);
+      await store.savePendingCommit(null);
       await _markSuccess();
       reloadNotice = _notice(validated.addedCount, validated.updatedCount);
       return SyncRunResult(
@@ -1141,6 +1252,7 @@ class SnapshotSyncService extends ChangeNotifier {
     await initialize();
     await store.unbind();
     _pendingConflictAttempt = null;
+    _lastRemoteHead = null;
     _conflictCount = 0;
     _lastSuccessAt = null;
     _lastError = null;
@@ -1148,7 +1260,6 @@ class SnapshotSyncService extends ChangeNotifier {
     _notify();
   }
 
-  /// 启动拉取（由应用装配在启动/登录态恢复后按当前前后台状态调用）。
   void onAppStarted({bool foreground = true}) {
     _foreground = foreground;
     if (!foreground) {
@@ -1167,7 +1278,6 @@ class SnapshotSyncService extends ChangeNotifier {
     unawaited(_pull());
   }
 
-  /// 回到前台触发拉取。
   void onAppResumed() {
     _foreground = true;
     if (_initialized &&
@@ -1178,7 +1288,6 @@ class SnapshotSyncService extends ChangeNotifier {
     unawaited(_pull());
   }
 
-  /// 切到后台尽力上传一次，不阻塞退出。
   void onAppBackgrounded() {
     final wasForeground = _foreground;
     _foreground = false;
@@ -1227,7 +1336,7 @@ class SnapshotSyncService extends ChangeNotifier {
     unawaited(_checkLocalChanges());
   }
 
-  /// 不埋点：用当前聚合摘要与上次观察值比较，静默 90 秒后再上传。
+  /// 用当前同步范围的聚合摘要与上次观察值比较，静默 90 秒后再上传。
   Future<void> _checkLocalChanges() async {
     final scope = _preferences.scope;
     if (!_initialized ||
@@ -1252,7 +1361,6 @@ class SnapshotSyncService extends ChangeNotifier {
         return;
       }
       if (_busy) {
-        // 摘要读取期间同步开始：等同步结束后再比较，避免并发事务竞争。
         _localChangeRecheckPending = true;
         return;
       }
@@ -1289,9 +1397,8 @@ class SnapshotSyncService extends ChangeNotifier {
         _quietUploadPending = true;
         return;
       }
-      final baseline = await store.readBaseline();
-      if (baseline != null &&
-          !await store.hasLocalChanges(baseline.snapshot, scope: scope)) {
+      final baselines = await store.readDomainBaselines();
+      if (!await store.hasLocalDomainChanges(baselines, scope: scope)) {
         return;
       }
       await _pull();

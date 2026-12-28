@@ -13,21 +13,30 @@ import 'package:mission_book/data/cloud/sync_aggregate_catalog.dart';
 import 'package:mission_book/presentation/me/sync_center_page.dart';
 
 class _IdleRemote implements SnapshotSyncRemote {
-  @override
-  Future<RemoteSnapshotHead?> headSnapshot(String accessToken) async => null;
+  _IdleRemote({RemoteSyncHead? head}) : _head = head ?? RemoteSyncHead.empty;
+
+  final RemoteSyncHead _head;
 
   @override
-  Future<Uint8List> downloadSnapshot(String accessToken, int version) =>
-      throw UnimplementedError();
+  Future<RemoteSyncHead> headDomains(String accessToken) async => _head;
 
   @override
-  Future<RemoteSnapshotHead?> uploadSnapshot(
+  Future<Uint8List> downloadDomainSnapshot(
+    String accessToken,
+    SyncScopeCategory domain,
+    int version,
+  ) => throw UnimplementedError();
+
+  @override
+  Future<DomainCommitResult?> commitDomains(
     String accessToken, {
-    required int baseVersion,
-    required String uploadId,
+    required String commitId,
     required String deviceId,
-    required Uint8List bytes,
-    required SyncSnapshot snapshot,
+    required int schemaVersion,
+    required String schemaFingerprint,
+    Map<SyncScopeCategory, DomainCommitPayload> domains = const {},
+    Map<SyncScopeCategory, int> pruneDomains = const {},
+    bool cleanup = false,
   }) => throw UnimplementedError();
 
   @override
@@ -75,11 +84,14 @@ class _MemorySyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   @override
   Future<void> writePendingConflictCount(int count) async {}
   @override
-  Future<StoredBaseline?> readBaseline() async => null;
+  Future<Map<SyncScopeCategory, StoredDomainBaseline>>
+  readDomainBaselines() async => const {};
   @override
-  Future<void> saveBaseline(StoredBaseline baseline) async {}
+  Future<void> saveDomainBaseline(StoredDomainBaseline baseline) async {}
   @override
-  Future<void> clearBaseline() async {}
+  Future<void> clearDomainBaseline(SyncScopeCategory domain) async {}
+  @override
+  Future<void> clearAllBaselines() async {}
   @override
   Future<List<PreSyncSnapshotInfo>> listPreSyncSnapshots() async => const [];
   @override
@@ -92,9 +104,9 @@ class _MemorySyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   Future<CapturedLocalSnapshot> captureLocalSnapshot() =>
       throw UnimplementedError();
   @override
-  Future<bool> hasLocalChanges(
-    SyncSnapshot baseline, {
-    SyncScope scope = SyncScope.all,
+  Future<bool> hasLocalDomainChanges(
+    Map<SyncScopeCategory, StoredDomainBaseline> baselines, {
+    required SyncScope scope,
   }) async => false;
   @override
   Future<String> localContentDigest({SyncScope scope = SyncScope.all}) async =>
@@ -105,7 +117,6 @@ class _MemorySyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   Future<MergeResult> validateMerge(
     MergeResult merge, {
     required List<SnapshotAttachment> attachments,
-    List<SnapshotAttachment>? remoteAttachments,
   }) => throw UnimplementedError();
   @override
   Future<ApplySyncResult> applyMerged(
@@ -127,20 +138,35 @@ class _MemorySyncStore implements SnapshotSyncStore, SyncPreferencesStore {
   @override
   Future<Set<String>> preservedAttachmentKeys() async => const {};
   @override
-  Future<PendingUpload?> readPendingUpload() async => null;
+  Future<PendingDomainCommit?> readPendingCommit() async => null;
   @override
-  Future<void> savePendingUpload(PendingUpload? upload) async {}
+  Future<void> savePendingCommit(PendingDomainCommit? commit) async {}
 }
 
 void main() {
-  testWidgets('同步中心支持预设范围切换与单类别联动开关', (tester) async {
+  testWidgets('同步中心支持预设范围切换、单类别联动开关并展示各域云端版本', (tester) async {
     final store = _MemorySyncStore();
+    final remoteHead = RemoteSyncHead(
+      domains: {
+        SyncScopeCategory.tasks: RemoteDomainHead(
+          domain: SyncScopeCategory.tasks,
+          version: 4,
+          sha256: 'a' * 64,
+          size: 2048,
+          schemaVersion: 21,
+          schemaFingerprint: 'fp',
+          deviceId: 'dev-1',
+          createdAt: DateTime.utc(2026, 12, 28),
+        ),
+      },
+    );
     final service = SnapshotSyncService(
-      remote: _IdleRemote(),
+      remote: _IdleRemote(head: remoteHead),
       store: store,
       catalog: syncAggregateCatalog,
       serverUrl: 'https://sync.example.test',
       currentAccountId: () => 'account-1',
+      runAuthorized: <T>(action) => action('token'),
     );
     addTearDown(() => unawaited(service.close()));
 
@@ -172,6 +198,17 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('当前同步：全部业务数据'), findsOneWidget);
+
+    await tester.dragUntilVisible(
+      find.byKey(const Key('sync-scope-switch-tasks')),
+      find.byType(ListView),
+      const Offset(0, -240),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('云端 v4'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, 320));
+    await tester.pumpAndSettle();
 
     await scrollToAndTap(const Key('sync-scope-preset-tasks'));
     expect(service.preferences.scope, SyncScope.tasksAndGoals);

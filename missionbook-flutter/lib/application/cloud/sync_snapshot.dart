@@ -8,6 +8,8 @@ import 'sync_catalog.dart';
 
 const snapshotFormatName = 'mission-book-snapshot';
 const snapshotFormatVersion = 1;
+const domainSnapshotFormatName = 'mission-book-domain-snapshot';
+const domainSnapshotFormatVersion = 2;
 const maxSnapshotCompressedBytes = 64 * 1024 * 1024;
 const maxSnapshotUncompressedBytes = 256 * 1024 * 1024;
 
@@ -45,18 +47,28 @@ class SnapshotAttachment {
   }
 }
 
-/// 整库快照：复用备份导出的行快照格式（行表 + 附件清单），gzip 后传输。
+/// 快照：既支持本机整库同步前快照（v1，`domain == null`），
+/// 也支持云端分域快照（v2，`domain != null`），gzip 后传输与落盘。
 class SyncSnapshot {
   SyncSnapshot({
-    this.format = snapshotFormatName,
-    this.formatVersion = snapshotFormatVersion,
+    String? format,
+    int? formatVersion,
+    this.domain,
     required this.schemaVersion,
     required this.schemaFingerprint,
     required this.deviceId,
     required this.createdAt,
     required Map<String, List<Map<String, Object?>>> tables,
     required List<SnapshotAttachment> attachments,
-  }) : tables = {
+  }) : format =
+           format ??
+           (domain == null ? snapshotFormatName : domainSnapshotFormatName),
+       formatVersion =
+           formatVersion ??
+           (domain == null
+               ? snapshotFormatVersion
+               : domainSnapshotFormatVersion),
+       tables = {
          for (final entry in tables.entries)
            entry.key: [
              for (final row in entry.value) Map<String, Object?>.of(row),
@@ -66,6 +78,9 @@ class SyncSnapshot {
 
   final String format;
   final int formatVersion;
+
+  /// 云端分域快照对应的域标识（如 `tasks`/`sessions`）；整库同步前快照为 `null`。
+  final String? domain;
   final int schemaVersion;
   final String schemaFingerprint;
   final String deviceId;
@@ -73,9 +88,12 @@ class SyncSnapshot {
   final Map<String, List<Map<String, Object?>>> tables;
   final List<SnapshotAttachment> attachments;
 
+  bool get isDomainSnapshot => domain != null;
+
   Map<String, Object?> toJson() => {
     'format': format,
     'formatVersion': formatVersion,
+    if (domain != null) 'domain': domain,
     'schemaVersion': schemaVersion,
     'schemaFingerprint': schemaFingerprint,
     'deviceId': deviceId,
@@ -92,10 +110,24 @@ class SyncSnapshot {
   };
 
   factory SyncSnapshot.fromJson(Map<String, Object?> json) {
-    if (json['format'] != snapshotFormatName ||
-        json['formatVersion'] != snapshotFormatVersion) {
+    final format = json['format'];
+    final formatVersion = json['formatVersion'];
+    final rawDomain = json['domain'];
+    final bool isFull =
+        format == snapshotFormatName && formatVersion == snapshotFormatVersion;
+    final bool isDomain =
+        format == domainSnapshotFormatName &&
+        formatVersion == domainSnapshotFormatVersion;
+    if (!isFull && !isDomain) {
       throw const FormatException('快照格式不受支持');
     }
+    if (isFull && rawDomain != null) {
+      throw const FormatException('整库快照不应包含 domain 字段');
+    }
+    if (isDomain && (rawDomain is! String || rawDomain.isEmpty)) {
+      throw const FormatException('分域快照缺少有效的 domain 字段');
+    }
+    final domain = isDomain ? rawDomain as String : null;
     final schemaVersion = json['schemaVersion'];
     final schemaFingerprint = json['schemaFingerprint'];
     final deviceId = json['deviceId'];
@@ -152,6 +184,9 @@ class SyncSnapshot {
       attachments.add(attachment);
     }
     return SyncSnapshot(
+      format: format as String,
+      formatVersion: formatVersion as int,
+      domain: domain,
       schemaVersion: schemaVersion,
       schemaFingerprint: schemaFingerprint,
       deviceId: deviceId,
@@ -186,6 +221,7 @@ class SyncSnapshot {
   }
 
   SyncSnapshot copyWith({
+    String? domain,
     int? schemaVersion,
     String? schemaFingerprint,
     String? deviceId,
@@ -193,6 +229,7 @@ class SyncSnapshot {
     Map<String, List<Map<String, Object?>>>? tables,
     List<SnapshotAttachment>? attachments,
   }) => SyncSnapshot(
+    domain: domain ?? this.domain,
     schemaVersion: schemaVersion ?? this.schemaVersion,
     schemaFingerprint: schemaFingerprint ?? this.schemaFingerprint,
     deviceId: deviceId ?? this.deviceId,
@@ -287,6 +324,26 @@ class SyncDataset {
     for (final table in catalog.tables.keys)
       table: tables[table] ?? const {},
   });
+
+  /// 把多个互不重叠的分域数据集拼合为一份完整目录数据集。
+  factory SyncDataset.unionAll(
+    SyncCatalog catalog,
+    Iterable<SyncDataset> datasets,
+  ) {
+    final combined = <String, Map<String, Map<String, Object?>>>{
+      for (final table in catalog.tables.keys) table: {},
+    };
+    for (final dataset in datasets) {
+      for (final entry in dataset.tables.entries) {
+        final target = combined[entry.key];
+        if (target == null) continue;
+        for (final row in entry.value.entries) {
+          target[row.key] = Map<String, Object?>.of(row.value);
+        }
+      }
+    }
+    return SyncDataset(combined);
+  }
 }
 
 /// 从行快照中提取正式引用的附件键（与备份/恢复的附件闭包口径一致）。

@@ -1,20 +1,21 @@
 import 'dart:typed_data';
 
-import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/data_management.dart';
+import '../../application/cloud/snapshot_sync_ports.dart';
+import '../../application/cloud/sync_preferences.dart';
 import '../../application/cloud/sync_snapshot.dart';
 import 'sync_snapshot_storage_base.dart';
 
 SnapshotSyncFileStorage createSnapshotSyncFileStorage() =>
     WebSnapshotSyncFileStorage();
 
-/// 浏览器端无应用支持目录，暂时在内存中保存基线与同步前快照（刷新后需重新同步）。
+/// 浏览器端无应用支持目录，在内存中按域保存基线与同步前快照（刷新后需重新同步）。
 class WebSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
   WebSnapshotSyncFileStorage({DateTime Function()? clock})
     : _clock = clock ?? (() => DateTime.now().toUtc());
 
   final DateTime Function() _clock;
-  StoredBaseline? _baseline;
+  final Map<SyncScopeCategory, StoredDomainBaseline> _baselines = {};
   final Map<String, Uint8List> _preSync = {};
   int _sequence = 0;
   static final _preSyncName = RegExp(
@@ -22,16 +23,22 @@ class WebSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
   );
 
   @override
-  Future<StoredBaseline?> readBaseline() async => _baseline;
+  Future<Map<SyncScopeCategory, StoredDomainBaseline>>
+  readDomainBaselines() async => Map.unmodifiable(_baselines);
 
   @override
-  Future<void> saveBaseline(StoredBaseline baseline) async {
-    _baseline = baseline;
+  Future<void> saveDomainBaseline(StoredDomainBaseline baseline) async {
+    _baselines[baseline.domain] = baseline;
   }
 
   @override
-  Future<void> clearBaseline() async {
-    _baseline = null;
+  Future<void> clearDomainBaseline(SyncScopeCategory domain) async {
+    _baselines.remove(domain);
+  }
+
+  @override
+  Future<void> clearAllBaselines() async {
+    _baselines.clear();
   }
 
   @override
@@ -42,15 +49,13 @@ class WebSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
       if (match == null) continue;
       final millis = int.tryParse(match.group(1)!);
       if (millis == null) continue;
-      entries.add(
-        (
-          info: PreSyncSnapshotInfo(
-            name: name,
-            savedAt: DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
-          ),
-          sequence: int.tryParse(match.group(2) ?? '0') ?? 0,
+      entries.add((
+        info: PreSyncSnapshotInfo(
+          name: name,
+          savedAt: DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true),
         ),
-      );
+        sequence: int.tryParse(match.group(2) ?? '0') ?? 0,
+      ));
     }
     entries.sort((a, b) {
       final byTime = b.info.savedAt.compareTo(a.info.savedAt);
@@ -91,17 +96,22 @@ class WebSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
 
   @override
   Future<LocalDiskUsage> diskUsage() async {
-    final baseline = _baseline;
-    return (total: null,
-        historyBytes: _preSync.values.fold<int>(0,(n,b) => n+b.length) +
-            (baseline == null ? 0 : encodeBaselineFile(baseline).length),
-        historyCount: _preSync.length + (baseline == null ? 0 : 1));
+    var baselineBytes = 0;
+    for (final baseline in _baselines.values) {
+      baselineBytes += encodeDomainBaselineFile(baseline).length;
+    }
+    return (
+      total: null,
+      historyBytes:
+          _preSync.values.fold<int>(0, (n, b) => n + b.length) + baselineBytes,
+      historyCount: _preSync.length + _baselines.length,
+    );
   }
 
   @override
   Future<void> clearHistory() async {
     _preSync.clear();
-    await clearBaseline();
+    await clearAllBaselines();
   }
 
   @override

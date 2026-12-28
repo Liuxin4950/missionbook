@@ -69,7 +69,9 @@ class _DataManagementPageState extends State<DataManagementPage> {
         content: Text([
           '将永久删除$_place的$names。',
           if (report.usage.containsKey(DataCategory.history) && !selection.contains(DataCategory.history))
-            '历史快照中也可能包含这些数据，因此会一并清除$_place的全部同步历史。',
+            _cloud
+                ? '所选业务域的历史快照将同步清除，避免保留旧副本；未选类别的云端历史版本不受影响。'
+                : '历史快照中也可能包含这些数据，因此会一并清除本机的全部同步历史。',
           if (_cloud)
             '本机数据保留。其他设备继续同步时可能应用这些删除，或重新上传本地副本。'
           else
@@ -195,7 +197,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
 
   Widget _categoryRow(BuildContext context, DataCategory category, CategoryUsage usage) {
     final history = category == DataCategory.history;
-    final forced = history && _selected.any((c) => c != DataCategory.history);
+    final forced = !_cloud && history && _selected.any((c) => c != DataCategory.history);
     return CheckboxListTile(
       key: ValueKey('storage-${category.name}'),
       controlAffinity: ListTileControlAffinity.leading,

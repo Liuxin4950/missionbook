@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mission_book/application/cloud/cloud_account_models.dart';
+import 'package:mission_book/application/cloud/snapshot_sync_ports.dart';
+import 'package:mission_book/application/cloud/sync_preferences.dart';
 import 'package:mission_book/application/cloud/sync_snapshot.dart';
 import 'package:mission_book/application/settings/device_settings_ports.dart';
 import 'package:mission_book/data/cloud/missionbook_api.dart';
@@ -131,24 +133,35 @@ void main() {
     expect(session.device.syncEnabled, isFalse);
   });
 
-  test('MissionBookApi 快照接口 403 保留结构化 CloudApiException，409 返回 null，空 head 返回 null', () async {
+  test('MissionBookApi v2 分域同步接口：空 head、409 返回 null、404 附件返回 false、403 保留异常', () async {
     final api = MissionBookApi(
       baseUri,
       channel: 'stable',
       client: () => MockClient((request) async {
-        if (request.url.path == '/api/v1/sync/snapshots/head' &&
+        if (request.url.path == '/api/v2/sync/head' &&
             request.method == 'GET') {
-          return http.Response('', 204);
+          return http.Response(
+            jsonEncode({
+              'domains': <String, Object?>{},
+              'fileBytes': 0,
+              'modelConfig': {'enabled': false, 'version': 0},
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
         }
-        if (request.url.path == '/api/v1/sync/snapshots' &&
+        if (request.url.path == '/api/v2/sync/commit' &&
             request.method == 'PUT') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['commitId'], 'commit-1');
+          expect((body['domains'] as Map).keys, contains('tasks'));
           return http.Response(
             jsonEncode({'code': 'CONFLICT', 'message': '冲突'}),
             409,
             headers: {'content-type': 'application/json'},
           );
         }
-        if (request.url.path.startsWith('/api/v1/sync/files/') &&
+        if (request.url.path.startsWith('/api/v2/sync/files/') &&
             request.method == 'HEAD') {
           return http.Response('', 404);
         }
@@ -160,8 +173,13 @@ void main() {
       }),
     );
 
-    expect(await api.headSnapshot('jwt.access.token'), isNull);
+    final head = await api.headDomains('jwt.access.token');
+    expect(head.isEmpty, isTrue);
+    expect(head.fileBytes, 0);
+    expect(head.modelConfig.enabled, isFalse);
+
     final snapshot = SyncSnapshot(
+      domain: 'tasks',
       schemaVersion: 21,
       schemaFingerprint: 'a' * 64,
       deviceId: 'dev-1',
@@ -169,21 +187,36 @@ void main() {
       tables: const {},
       attachments: const [],
     );
+    final payloadBytes = Uint8List.fromList([1, 2, 3]);
     expect(
-      await api.uploadSnapshot(
+      await api.commitDomains(
         'jwt.access.token',
-        baseVersion: 0,
-        uploadId: 'upload-1',
+        commitId: 'commit-1',
         deviceId: 'dev-1',
-        bytes: Uint8List.fromList([1, 2, 3]),
-        snapshot: snapshot,
+        schemaVersion: 21,
+        schemaFingerprint: 'a' * 64,
+        domains: {
+          SyncScopeCategory.tasks: DomainCommitPayload(
+            domain: SyncScopeCategory.tasks,
+            baseVersion: 0,
+            sha256: sha256Hex(payloadBytes),
+            bytes: payloadBytes,
+            snapshot: snapshot,
+          ),
+        },
       ),
       isNull,
     );
     expect(await api.hasFile('jwt.access.token', 'a' * 64), isFalse);
     await expectLater(
-      api.downloadSnapshot('jwt.access.token', 1),
-      throwsA(isA<CloudApiException>().having((e) => e.isForbidden, '403', isTrue)),
+      api.downloadDomainSnapshot(
+        'jwt.access.token',
+        SyncScopeCategory.tasks,
+        1,
+      ),
+      throwsA(
+        isA<CloudApiException>().having((e) => e.isForbidden, '403', isTrue),
+      ),
     );
   });
 
@@ -257,20 +290,25 @@ void main() {
     );
   });
 
-  test('MissionBookApi 快照 head 字段类型错误时抛出 FormatException 而非 TypeError', () async {
+  test('MissionBookApi 分域 head 字段类型错误时抛出 FormatException 而非 TypeError', () async {
     final api = MissionBookApi(
       baseUri,
       channel: 'stable',
       client: () => MockClient(
         (request) async => http.Response(
           jsonEncode({
-            'version': '1',
-            'sha256': 'a' * 64,
-            'size': 100,
-            'schemaVersion': 21,
-            'schemaFingerprint': 'a' * 64,
-            'deviceId': 'dev-1',
-            'createdAt': '2026-12-20T10:00:00Z',
+            'domains': {
+              'tasks': {
+                'version': '1',
+                'sha256': 'a' * 64,
+                'size': 100,
+                'schemaVersion': 21,
+                'schemaFingerprint': 'a' * 64,
+                'deviceId': 'dev-1',
+                'createdAt': '2026-12-20T10:00:00Z',
+              },
+            },
+            'fileBytes': 0,
           }),
           200,
           headers: {'content-type': 'application/json'},
@@ -279,7 +317,7 @@ void main() {
     );
 
     await expectLater(
-      api.headSnapshot('jwt.access.token'),
+      api.headDomains('jwt.access.token'),
       throwsA(isA<FormatException>()),
     );
   });

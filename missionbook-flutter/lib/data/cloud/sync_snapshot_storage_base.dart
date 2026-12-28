@@ -3,56 +3,51 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
-import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/data_management.dart';
+import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/sync_preferences.dart';
 import '../../application/cloud/sync_snapshot.dart';
 
-const _baselineFormat = 'mission-book-sync-baseline';
-const _baselineFormatVersion = 1;
+const _domainBaselineFormat = 'mission-book-domain-baseline';
+const _domainBaselineFormatVersion = 2;
 
-Uint8List encodeBaselineFile(StoredBaseline baseline) {
-  final scopes = [
-    for (final category in SyncScopeCategory.values)
-      if (baseline.syncedScopes.contains(category)) category.name,
-  ];
+Uint8List encodeDomainBaselineFile(StoredDomainBaseline baseline) {
   final json = {
-    'format': _baselineFormat,
-    'formatVersion': _baselineFormatVersion,
+    'format': _domainBaselineFormat,
+    'formatVersion': _domainBaselineFormatVersion,
+    'domain': baseline.domain.name,
     'version': baseline.version,
-    'syncedScopes': scopes,
     'snapshot': baseline.snapshot.toJson(),
   };
   return GZipEncoder().encodeBytes(utf8.encode(canonicalJson(json)));
 }
 
-StoredBaseline decodeBaselineFile(Uint8List bytes) {
+StoredDomainBaseline decodeDomainBaselineFile(Uint8List bytes) {
   final decoded = jsonDecode(
     utf8.decode(GZipDecoder().decodeBytes(bytes)),
   );
   if (decoded is! Map ||
-      decoded['format'] != _baselineFormat ||
-      decoded['formatVersion'] != _baselineFormatVersion ||
+      decoded['format'] != _domainBaselineFormat ||
+      decoded['formatVersion'] != _domainBaselineFormatVersion ||
       decoded['version'] is! int ||
       decoded['snapshot'] is! Map) {
-    throw const FormatException('本机同步基线文件格式无效');
+    throw const FormatException('本机分域同步基线文件格式无效');
   }
-  final rawScopes = decoded['syncedScopes'];
-  final Set<SyncScopeCategory> syncedScopes;
-  if (rawScopes is List) {
-    syncedScopes = {
-      for (final item in rawScopes) ?SyncScopeCategory.tryParse(item),
-    };
-  } else {
-    // 兼容旧版未写入 syncedScopes 的基线文件：视为全量跟踪。
-    syncedScopes = SyncScope.all.categories;
+  final domain = SyncScopeCategory.tryParse(decoded['domain']);
+  final version = decoded['version'] as int;
+  if (domain == null || version < 1) {
+    throw const FormatException('本机分域同步基线域或版本号无效');
   }
-  return StoredBaseline(
-    version: decoded['version'] as int,
-    syncedScopes: syncedScopes,
-    snapshot: SyncSnapshot.fromJson(
-      Map<String, Object?>.from(decoded['snapshot'] as Map),
-    ),
+  final snapshot = SyncSnapshot.fromJson(
+    Map<String, Object?>.from(decoded['snapshot'] as Map),
+  );
+  if (snapshot.domain != domain.name) {
+    throw const FormatException('本机分域基线快照域标识不一致');
+  }
+  return StoredDomainBaseline(
+    domain: domain,
+    version: version,
+    snapshot: snapshot,
   );
 }
 
@@ -62,14 +57,18 @@ Uint8List encodePreSyncFile(SyncSnapshot snapshot) =>
 SyncSnapshot decodePreSyncFile(Uint8List bytes) =>
     SyncSnapshot.decodeGzip(bytes);
 
-/// 基线（base.json.gz）与同步前快照（保留 5 份）的本机文件存储。
+/// 按业务域分区的本机同步基线（`domains/<domain>.json.gz`）与同步前快照（保留 5 份）。
 abstract interface class SnapshotSyncFileStorage {
-  Future<StoredBaseline?> readBaseline();
+  Future<Map<SyncScopeCategory, StoredDomainBaseline>> readDomainBaselines();
 
-  Future<void> saveBaseline(StoredBaseline baseline);
+  Future<void> saveDomainBaseline(StoredDomainBaseline baseline);
 
-  Future<void> clearBaseline();
+  Future<void> clearDomainBaseline(SyncScopeCategory domain);
+
+  Future<void> clearAllBaselines();
+
   Future<LocalDiskUsage> diskUsage();
+
   Future<void> clearHistory();
 
   Future<List<PreSyncSnapshotInfo>> listPreSyncSnapshots();

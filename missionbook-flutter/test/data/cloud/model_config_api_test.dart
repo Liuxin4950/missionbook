@@ -40,9 +40,9 @@ void main() {
     final disabled = await api.setModelConfigEnabled('token', false);
     expect(uploaded.version, 2);
     expect(uploaded.payload, payload);
-    expect(requests[0].url.path, '/api/v1/sync/model-config/settings');
+    expect(requests[0].url.path, '/api/v2/sync/model-config/settings');
     expect(jsonDecode(requests[0].body), {'enabled': true});
-    expect(requests[1].url.path, '/api/v1/sync/model-config');
+    expect(requests[1].url.path, '/api/v2/sync/model-config');
     expect(jsonDecode(requests[1].body), {
       'baseVersion': 1,
       'payload': payload,

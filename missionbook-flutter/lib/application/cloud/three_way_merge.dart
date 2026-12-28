@@ -155,9 +155,7 @@ class MergeResult {
          for (final outcome in aggregates)
            if (outcome.inScope && outcome.hasConflict) outcome.toConflict(),
        ],
-       mergedTables = _combineLocal(aggregates, catalog),
-       remoteMergedTables = _combineRemote(aggregates, catalog),
-       enabledMergedTables = _combineEnabled(aggregates, catalog);
+       mergedTables = _combineLocal(aggregates, catalog);
 
   final SyncCatalog catalog;
   final SyncDataset base;
@@ -169,12 +167,6 @@ class MergeResult {
 
   /// 本机目标数据集（`M_en ∪ L_dis`）：范围内取合并结果，范围外保持本机原样。
   final Map<String, Map<String, SyncRow>> mergedTables;
-
-  /// 云端目标数据集（`M_en ∪ R_dis`）：范围内取合并结果，范围外保留云端原样。
-  final Map<String, Map<String, SyncRow>> remoteMergedTables;
-
-  /// 仅含本次范围内聚合的合并数据集（`M_en`），用于精准计算待上传附件。
-  final Map<String, Map<String, SyncRow>> enabledMergedTables;
 
   bool get hasConflicts => conflicts.isNotEmpty;
 
@@ -204,8 +196,10 @@ class MergeResult {
   }
 
   SyncDataset get merged => SyncDataset(mergedTables);
-  SyncDataset get remoteMerged => SyncDataset(remoteMergedTables);
-  SyncDataset get enabledMerged => SyncDataset(enabledMergedTables);
+
+  /// 提取单个同步域的合并结果数据集（仅包含该域所属表与聚合行）。
+  SyncDataset mergedForDomain(SyncScopeCategory domain) =>
+      extractDomainDataset(catalog, merged, domain);
 
   /// 应用用户选择后重新合并；仍缺少选择或校验未通过时保留冲突。
   MergeResult resolve(Map<String, SyncChoiceSide> choices) {
@@ -416,24 +410,6 @@ Map<String, Map<String, SyncRow>> _combineLocal(
   (outcome) => outcome.mergedTables,
 );
 
-Map<String, Map<String, SyncRow>> _combineRemote(
-  List<AggregateMergeOutcome> outcomes,
-  SyncCatalog catalog,
-) => _combineTables(
-  outcomes,
-  catalog,
-  (outcome) => outcome.inScope ? outcome.mergedTables : outcome.remoteTables,
-);
-
-Map<String, Map<String, SyncRow>> _combineEnabled(
-  List<AggregateMergeOutcome> outcomes,
-  SyncCatalog catalog,
-) => _combineTables(
-  outcomes.where((outcome) => outcome.inScope),
-  catalog,
-  (outcome) => outcome.mergedTables,
-);
-
 Map<String, Map<String, SyncRow>> _combineTables(
   Iterable<AggregateMergeOutcome> outcomes,
   SyncCatalog catalog,
@@ -521,6 +497,30 @@ Map<String, Object?> _sortedRow(SyncRow row) => {
   for (final key in row.keys.toList()..sort()) key: row[key],
 };
 
+/// 提取单个业务域的数据集（仅保留该域的表键与归属该域的聚合行）。
+SyncDataset extractDomainDataset(
+  SyncCatalog catalog,
+  SyncDataset dataset,
+  SyncScopeCategory domain,
+) {
+  final domainTables = catalog.tablesForCategory(domain);
+  final groups = groupAggregates(catalog, dataset.retainCatalog(catalog));
+  final tables = <String, Map<String, SyncRow>>{
+    for (final table in domainTables) table: <String, SyncRow>{},
+  };
+  for (final group in groups.values) {
+    if (catalog.categoryOfKind(group.kind) != domain) continue;
+    for (final entry in group.tables.entries) {
+      final map = tables[entry.key];
+      if (map == null) continue;
+      for (final row in entry.value.entries) {
+        map[row.key] = Map<String, Object?>.of(row.value);
+      }
+    }
+  }
+  return SyncDataset(tables);
+}
+
 /// 仅保留指定同步范围内的聚合行（用于过滤历史基线与按范围增量对比）。
 SyncDataset filterDatasetByScope(
   SyncCatalog catalog,
@@ -542,6 +542,21 @@ SyncDataset filterDatasetByScope(
     }
   }
   return SyncDataset(tables);
+}
+
+/// 单个同步域内聚合的稳定摘要值（不触发跨域依赖归一化）。
+String domainAggregateDigest(
+  SyncCatalog catalog,
+  SyncDataset dataset,
+  SyncScopeCategory domain,
+) {
+  final groups = groupAggregates(catalog, dataset.retainCatalog(catalog));
+  final digests = <String, String>{
+    for (final entry in groups.entries)
+      if (catalog.categoryOfKind(entry.value.kind) == domain)
+        entry.key: aggregateDigest(entry.value),
+  };
+  return sha256String(canonicalJson(digests));
 }
 
 /// 整个数据集聚合摘要的稳定摘要值，用于快速判断指定同步范围内本机是否有改动。

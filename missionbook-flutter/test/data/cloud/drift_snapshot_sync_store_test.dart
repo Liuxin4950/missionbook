@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mission_book/application/attachments/attachment_file_service.dart';
 import 'package:mission_book/application/cloud/snapshot_sync_ports.dart';
 import 'package:mission_book/application/cloud/sync_catalog.dart';
+import 'package:mission_book/application/cloud/sync_preferences.dart';
 import 'package:mission_book/application/cloud/sync_snapshot.dart';
 import 'package:mission_book/application/cloud/three_way_merge.dart';
 import 'package:mission_book/application/missions/mission_service.dart';
@@ -193,19 +194,77 @@ void main() {
       isNull,
     );
 
-    // 基线文件往返。
-    await store.saveBaseline(StoredBaseline(version: 7, snapshot: snapshot));
-    final baseline = await store.readBaseline();
-    expect(baseline!.version, 7);
-    expect(baseline.snapshot.toJson(), snapshot.toJson());
+    // 分域基线文件往返。
+    final fullDataset = SyncDataset.fromSnapshot(syncAggregateCatalog, snapshot);
+    final tasksDataset = extractDomainDataset(
+      syncAggregateCatalog,
+      fullDataset,
+      SyncScopeCategory.tasks,
+    );
+    final tasksDomainSnapshot = SyncSnapshot(
+      domain: SyncScopeCategory.tasks.name,
+      schemaVersion: snapshot.schemaVersion,
+      schemaFingerprint: snapshot.schemaFingerprint,
+      deviceId: snapshot.deviceId,
+      createdAt: snapshot.createdAt,
+      tables: tasksDataset.toRows(),
+      attachments: snapshot.attachments,
+    );
+    final goalsDataset = extractDomainDataset(
+      syncAggregateCatalog,
+      fullDataset,
+      SyncScopeCategory.goals,
+    );
+    final goalsDomainSnapshot = SyncSnapshot(
+      domain: SyncScopeCategory.goals.name,
+      schemaVersion: snapshot.schemaVersion,
+      schemaFingerprint: snapshot.schemaFingerprint,
+      deviceId: snapshot.deviceId,
+      createdAt: snapshot.createdAt,
+      tables: goalsDataset.toRows(),
+      attachments: const [],
+    );
+    await store.saveDomainBaseline(
+      StoredDomainBaseline(
+        domain: SyncScopeCategory.goals,
+        version: 4,
+        snapshot: goalsDomainSnapshot,
+      ),
+    );
+    await store.saveDomainBaseline(
+      StoredDomainBaseline(
+        domain: SyncScopeCategory.tasks,
+        version: 7,
+        snapshot: tasksDomainSnapshot,
+      ),
+    );
+    final baselines = await store.readDomainBaselines();
+    expect(baselines[SyncScopeCategory.goals]!.version, 4);
+    expect(baselines[SyncScopeCategory.tasks]!.version, 7);
+    expect(
+      baselines[SyncScopeCategory.tasks]!.snapshot.toJson(),
+      tasksDomainSnapshot.toJson(),
+    );
 
-    // 本机改动检测基于聚合摘要。
-    expect(await store.hasLocalChanges(snapshot), isFalse);
+    // 本机改动检测基于分域聚合摘要。
+    expect(
+      await store.hasLocalDomainChanges(
+        baselines,
+        scope: SyncScope.tasksAndGoals,
+      ),
+      isFalse,
+    );
     await database.customStatement(
       'UPDATE missions SET title=? WHERE id=?',
       ['改过的标题', detail.mission.id],
     );
-    expect(await store.hasLocalChanges(snapshot), isTrue);
+    expect(
+      await store.hasLocalDomainChanges(
+        baselines,
+        scope: SyncScope.tasksAndGoals,
+      ),
+      isTrue,
+    );
 
     // 同步前快照保留最近 5 份。
     for (var index = 0; index < 6; index++) {
@@ -368,10 +427,29 @@ void main() {
     expect(await store.listPreSyncSnapshots(), hasLength(1));
 
     // 还原同步前快照：恢复任务标题并清空基线。
-    await store.saveBaseline(StoredBaseline(version: 2, snapshot: localSnapshot));
+    final tasksBaselineSnap = SyncSnapshot(
+      domain: SyncScopeCategory.tasks.name,
+      schemaVersion: localSnapshot.schemaVersion,
+      schemaFingerprint: localSnapshot.schemaFingerprint,
+      deviceId: localSnapshot.deviceId,
+      createdAt: localSnapshot.createdAt,
+      tables: extractDomainDataset(
+        syncAggregateCatalog,
+        localDataset,
+        SyncScopeCategory.tasks,
+      ).toRows(),
+      attachments: localSnapshot.attachments,
+    );
+    await store.saveDomainBaseline(
+      StoredDomainBaseline(
+        domain: SyncScopeCategory.tasks,
+        version: 2,
+        snapshot: tasksBaselineSnap,
+      ),
+    );
     await store.restorePreSyncSnapshot(localSnapshot);
     expect(await missionTitle(detail.mission.id), '原任务');
-    expect(await store.readBaseline(), isNull);
+    expect(await store.readDomainBaselines(), isEmpty);
     expect(await store.readPendingConflictCount(), 0);
   });
 
@@ -461,17 +539,41 @@ void main() {
     );
     final captured = await store.captureLocalSnapshot();
     await store.writePendingConflictCount(3);
-    await store.savePendingUpload(
-      const PendingUpload(
-        uploadId: 'upload-1',
-        baseVersion: 1,
-        sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    await store.savePendingCommit(
+      PendingDomainCommit(
+        commitId: 'commit-1',
+        domainBaseVersions: const {SyncScopeCategory.tasks: 1},
+        domainDigests: {SyncScopeCategory.tasks: 'a' * 64},
         createdAtMillis: 123,
       ),
     );
     await store.writeLastSuccessAt(now.add(const Duration(minutes: 5)));
     expect(await store.localFingerprint(), captured.fingerprint);
-    expect(await store.hasLocalChanges(captured.snapshot), isFalse);
+    final tasksDataset = extractDomainDataset(
+      syncAggregateCatalog,
+      SyncDataset.fromSnapshot(syncAggregateCatalog, captured.snapshot),
+      SyncScopeCategory.tasks,
+    );
+    final tasksBaseline = StoredDomainBaseline(
+      domain: SyncScopeCategory.tasks,
+      version: 1,
+      snapshot: SyncSnapshot(
+        domain: SyncScopeCategory.tasks.name,
+        schemaVersion: captured.snapshot.schemaVersion,
+        schemaFingerprint: captured.snapshot.schemaFingerprint,
+        deviceId: captured.snapshot.deviceId,
+        createdAt: captured.snapshot.createdAt,
+        tables: tasksDataset.toRows(),
+        attachments: captured.snapshot.attachments,
+      ),
+    );
+    expect(
+      await store.hasLocalDomainChanges(
+        {SyncScopeCategory.tasks: tasksBaseline},
+        scope: SyncScope.tasksAndGoals,
+      ),
+      isFalse,
+    );
   });
 
   test('隔离校验拒绝记录归属与节点目标不一致的字段选择', () async {

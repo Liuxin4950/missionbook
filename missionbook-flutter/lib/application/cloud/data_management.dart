@@ -6,7 +6,9 @@ import 'package:uuid/uuid.dart';
 import 'snapshot_sync_ports.dart';
 import 'snapshot_sync_service.dart';
 import 'sync_catalog.dart';
+import 'sync_preferences.dart';
 import 'sync_snapshot.dart';
+import 'three_way_merge.dart';
 
 enum DataLocation { local, cloud }
 
@@ -25,29 +27,34 @@ enum DataCategory {
   final String label, detail;
 }
 
-typedef CloudDiskUsage = ({int version, int snapshots, int snapshotBytes, int fileBytes});
 typedef LocalDiskUsage = ({int? total, int historyBytes, int historyCount});
 typedef CategoryUsage = ({int count, int bytes});
-
-abstract interface class StorageRemote implements SnapshotSyncRemote {
-  Future<CloudDiskUsage> storageUsage(String token);
-  Future<RemoteSnapshotHead?> replaceAndPrune(
-    String token, {required int baseVersion, required String uploadId,
-      required Uint8List bytes, required SyncSnapshot snapshot});
-}
 
 abstract interface class StorageLocal {
   Future<CapturedLocalSnapshot> captureLocalSnapshot();
   Future<LocalDiskUsage> localDiskUsage();
   Future<void> validateCleanup(SyncSnapshot snapshot);
-  Future<void> applyCleanup(SyncSnapshot snapshot, String fingerprint, Set<DataCategory> selected);
+  Future<void> applyCleanup(
+    SyncSnapshot snapshot,
+    String fingerprint,
+    Set<DataCategory> selected,
+  );
   String get cleanupDeviceId;
 }
 
-/// 预览和执行持有同一份数据。清理前校验本机指纹或云端版本，禁止跨账号套用。
+/// 预览和执行持有同一份数据。清理前校验本机指纹或云端各域版本，禁止跨账号套用。
 class StorageReport {
-  const StorageReport._(this.location, this.total, this.usage, this._snapshot, this._revision,
-      {this.account, this.estimated = false});
+  const StorageReport._(
+    this.location,
+    this.total,
+    this.usage,
+    this._snapshot,
+    this._revision, {
+    this.account,
+    this.estimated = false,
+    Map<SyncScopeCategory, RemoteDomainHead> domainHeads = const {},
+  }) : _domainHeads = domainHeads;
+
   final DataLocation location;
   final int total;
   final bool estimated;
@@ -55,9 +62,14 @@ class StorageReport {
   final String? account;
   final SyncSnapshot? _snapshot;
   final String _revision;
+  final Map<SyncScopeCategory, RemoteDomainHead> _domainHeads;
 }
 
-DataCategory _category(SyncCatalog catalog, String table, Map<String,Object?> row) {
+DataCategory _category(
+  SyncCatalog catalog,
+  String table,
+  Map<String, Object?> row,
+) {
   final spec = catalog.tables[table];
   if (spec == null) throw const FormatException('数据表版本不匹配，请更新应用');
   return switch (spec.kind) {
@@ -65,12 +77,18 @@ DataCategory _category(SyncCatalog catalog, String table, Map<String,Object?> ro
     SyncAggregateKind.goal => DataCategory.goals,
     SyncAggregateKind.record => DataCategory.records,
     SyncAggregateKind.session => DataCategory.sessions,
-    SyncAggregateKind.memoryItem || SyncAggregateKind.memoryTopic => DataCategory.memory,
+    SyncAggregateKind.memoryItem ||
+    SyncAggregateKind.memoryTopic => DataCategory.memory,
     SyncAggregateKind.analysis => DataCategory.analysis,
-    SyncAggregateKind.receipt => row['kind'] == 'missionExecutionArchive'
-        ? DataCategory.tasks : DataCategory.receipts,
-    SyncAggregateKind.setting => catalog.classifySettingKey(row['key']) == SettingKeyClassification.sessionFolder
-        ? DataCategory.sessions : DataCategory.settings,
+    SyncAggregateKind.receipt =>
+      row['kind'] == 'missionExecutionArchive'
+          ? DataCategory.tasks
+          : DataCategory.receipts,
+    SyncAggregateKind.setting =>
+      catalog.classifySettingKey(row['key']) ==
+              SettingKeyClassification.sessionFolder
+          ? DataCategory.sessions
+          : DataCategory.settings,
   };
 }
 
@@ -78,14 +96,22 @@ Map<DataCategory, CategoryUsage> _measure((SyncCatalog, SyncSnapshot) input) {
   final (catalog, snapshot) = input;
   final sizes = <DataCategory, int>{};
   final counts = <DataCategory, int>{};
-  final fileSizes = {for (final file in snapshot.attachments) file.key: file.bytes};
+  final fileSizes = {
+    for (final file in snapshot.attachments) file.key: file.bytes,
+  };
   final seen = <String>{};
   for (final entry in snapshot.tables.entries) {
     for (final row in entry.value) {
       final section = _category(catalog, entry.key, row);
       var bytes = utf8.encode(jsonEncode(row)).length;
-      if (entry.key == 'assistant_session_records' || row['attachment_storage_key'] != null || row['kind'] == 'missionExecutionArchive') {
-        final keys = referencedAttachmentKeys(SyncDataset({entry.key: {'row': row}}));
+      if (entry.key == 'assistant_session_records' ||
+          row['attachment_storage_key'] != null ||
+          row['kind'] == 'missionExecutionArchive') {
+        final keys = referencedAttachmentKeys(
+          SyncDataset({
+            entry.key: {'row': row},
+          }),
+        );
         for (final key in keys) {
           if (seen.add(key)) bytes += fileSizes[key] ?? 0;
         }
@@ -95,18 +121,26 @@ Map<DataCategory, CategoryUsage> _measure((SyncCatalog, SyncSnapshot) input) {
     }
   }
   for (final (section, table) in const [
-    (DataCategory.tasks,'missions'), (DataCategory.sessions,'assistant_sessions'),
-    (DataCategory.goals,'goals'), (DataCategory.memory,'memory_items'),
+    (DataCategory.tasks, 'missions'),
+    (DataCategory.sessions, 'assistant_sessions'),
+    (DataCategory.goals, 'goals'),
+    (DataCategory.memory, 'memory_items'),
   ]) {
     final count = snapshot.tables[table]?.length ?? 0;
     if (count > 0) counts[section] = count;
   }
-  return {for (final key in sizes.keys) key: (count: counts[key]!, bytes: sizes[key]!)};
+  return {
+    for (final key in sizes.keys) key: (count: counts[key]!, bytes: sizes[key]!),
+  };
 }
 
 /// 只变更选中的聚合以及保留行上失效的外键，按剩余引用重新建立附件清单。
-SyncSnapshot cleanedSnapshot(SyncCatalog catalog, SyncSnapshot original,
-    Set<DataCategory> categories, String deviceId) {
+SyncSnapshot cleanedSnapshot(
+  SyncCatalog catalog,
+  SyncSnapshot original,
+  Set<DataCategory> categories,
+  String deviceId,
+) {
   final tables = <String, List<Map<String, Object?>>>{};
   for (final entry in original.tables.entries) {
     final kept = tables[entry.key] = [];
@@ -119,19 +153,35 @@ SyncSnapshot cleanedSnapshot(SyncCatalog catalog, SyncSnapshot original,
           if (row.containsKey('goal_node_id')) 'goal_node_id': null,
           if (entry.key == 'assistant_sessions') 'node_id': null,
         },
-        if (categories.contains(DataCategory.tasks) && entry.key == 'assistant_sessions') 'mission_id': null,
+        if (categories.contains(DataCategory.tasks) &&
+            entry.key == 'assistant_sessions')
+          'mission_id': null,
       });
     }
   }
   final keys = referencedAttachmentKeys(SyncDataset.fromRows(catalog, tables));
-  return SyncSnapshot(schemaVersion: original.schemaVersion, schemaFingerprint: original.schemaFingerprint,
-    deviceId: deviceId, createdAt: DateTime.now().toUtc(), tables: tables,
-    attachments: [for (final file in original.attachments) if (keys.contains(file.key)) file]);
+  return SyncSnapshot(
+    schemaVersion: original.schemaVersion,
+    schemaFingerprint: original.schemaFingerprint,
+    deviceId: deviceId,
+    createdAt: DateTime.now().toUtc(),
+    tables: tables,
+    attachments: [
+      for (final file in original.attachments)
+        if (keys.contains(file.key)) file,
+    ],
+  );
 }
 
 class DataManagementService {
-  DataManagementService({required this.local, required this.catalog, this.sync,
-      required this.applyGuard, required this.onReload});
+  DataManagementService({
+    required this.local,
+    required this.catalog,
+    this.sync,
+    required this.applyGuard,
+    required this.onReload,
+  });
+
   final StorageLocal local;
   final SyncCatalog catalog;
   final SnapshotSyncService? sync;
@@ -143,43 +193,139 @@ class DataManagementService {
     if (location == DataLocation.local) {
       final captured = await local.captureLocalSnapshot();
       final disk = await local.localDiskUsage();
-      final usage = await compute(_measure, (catalog,captured.snapshot));
+      final usage = await compute(_measure, (catalog, captured.snapshot));
       if (disk.historyCount > 0) {
-        usage[DataCategory.history] = (count: disk.historyCount, bytes: disk.historyBytes);
+        usage[DataCategory.history] = (
+          count: disk.historyCount,
+          bytes: disk.historyBytes,
+        );
       }
-      return StorageReport._(location, disk.total ?? usage.values.fold<int>(0,(n,e)=>n+e.bytes),
-          Map.unmodifiable(usage), captured.snapshot, captured.fingerprint, estimated: disk.total == null);
+      return StorageReport._(
+        location,
+        disk.total ?? usage.values.fold<int>(0, (n, e) => n + e.bytes),
+        Map.unmodifiable(usage),
+        captured.snapshot,
+        captured.fingerprint,
+        estimated: disk.total == null,
+      );
     }
     final service = sync;
     if (service == null) throw const SnapshotSyncException('当前构建没有配置云端服务。');
     final account = service.currentAccountId();
-    if (account == null) throw const SnapshotSyncException('请先登录云端账号并授权本机同步。');
-    final remote = service.remote as StorageRemote;
-    final disk = await service.storageCall(account, remote.storageUsage);
-    final total = disk.snapshotBytes + disk.fileBytes;
-    if (disk.version == 0) {
-      return StorageReport._(location, total, const {}, null, '0', account: account);
+    if (account == null) {
+      throw const SnapshotSyncException('请先登录云端账号并授权本机同步。');
     }
-    final head = await service.storageCall(account, remote.headSnapshot);
-    if (head == null || head.version != disk.version) throw const SnapshotSyncException('云端已变化，请刷新后重试。');
-    final bytes = await service.storageCall(account, (token) => remote.downloadSnapshot(token,head.version));
-    if (sha256Hex(bytes) != head.sha256 || bytes.length != head.size) {
-      throw const SnapshotSyncException('云端快照校验失败，未执行清理。');
+    final remote = service.remote;
+    final head = await service.storageCall(account, remote.headDomains);
+    service.updateCachedRemoteHead(head);
+    final total = head.totalDiskBytes;
+    if (head.isEmpty) {
+      return StorageReport._(
+        location,
+        total,
+        const {},
+        null,
+        '0',
+        account: account,
+      );
     }
-    final snapshot = await compute(SyncSnapshot.decodeGzip, bytes);
-    await local.validateCleanup(snapshot);
-    final usage = await compute(_measure, (catalog,snapshot));
-    if (disk.snapshots > 1) {
-      usage[DataCategory.history] = (count: disk.snapshots - 1, bytes: disk.snapshotBytes - head.size);
+
+    final domainDatasets = <SyncDataset>[];
+    final attachmentsByKey = <String, SnapshotAttachment>{};
+    int? schemaVersion;
+    String? schemaFingerprint;
+    String? deviceId;
+    DateTime? latestCreatedAt;
+
+    for (final entry in head.domains.entries) {
+      final domain = entry.key;
+      final dHead = entry.value;
+      final bytes = await service.storageCall(
+        account,
+        (token) => remote.downloadDomainSnapshot(token, domain, dHead.version),
+      );
+      if (sha256Hex(bytes) != dHead.sha256 || bytes.length != dHead.size) {
+        throw const SnapshotSyncException('云端快照校验失败，未执行清理。');
+      }
+      final snap = await compute(SyncSnapshot.decodeGzip, bytes);
+      if (snap.domain != domain.name) {
+        throw const SnapshotSyncException('云端分域快照标识不一致，未执行清理。');
+      }
+      schemaVersion ??= snap.schemaVersion;
+      schemaFingerprint ??= snap.schemaFingerprint;
+      if (snap.schemaVersion != schemaVersion ||
+          snap.schemaFingerprint != schemaFingerprint) {
+        throw const SnapshotSyncSchemaMismatchException(
+          '云端各域数据结构版本不一致，请更新应用后重试。',
+        );
+      }
+      deviceId ??= snap.deviceId;
+      if (latestCreatedAt == null || snap.createdAt.isAfter(latestCreatedAt)) {
+        latestCreatedAt = snap.createdAt;
+      }
+      domainDatasets.add(
+        extractDomainDataset(
+          catalog,
+          SyncDataset.fromSnapshot(catalog, snap),
+          domain,
+        ),
+      );
+      for (final file in snap.attachments) {
+        final existing = attachmentsByKey[file.key];
+        if (existing != null &&
+            (existing.sha256 != file.sha256 || existing.bytes != file.bytes)) {
+          throw const SnapshotSyncException('云端附件校验冲突，未执行清理。');
+        }
+        attachmentsByKey[file.key] = file;
+      }
     }
-    return StorageReport._(location, total, Map.unmodifiable(usage), snapshot,
-        head.version.toString(), account: account);
+
+    final assembledDataset = SyncDataset.unionAll(catalog, domainDatasets);
+    final assembledAttachments = [
+      for (final key in attachmentsByKey.keys.toList()..sort())
+        attachmentsByKey[key]!,
+    ];
+    final assembled = SyncSnapshot(
+      schemaVersion: schemaVersion!,
+      schemaFingerprint: schemaFingerprint!,
+      deviceId: deviceId!,
+      createdAt: latestCreatedAt!,
+      tables: assembledDataset.toRows(),
+      attachments: assembledAttachments,
+    );
+    await local.validateCleanup(assembled);
+    final usage = await compute(_measure, (catalog, assembled));
+    var historyCount = 0;
+    var historyBytes = 0;
+    for (final dHead in head.domains.values) {
+      if (dHead.historyCount > 1) {
+        historyCount += dHead.historyCount - 1;
+        historyBytes += dHead.historyBytes - dHead.size;
+      }
+    }
+    if (historyCount > 0) {
+      usage[DataCategory.history] = (count: historyCount, bytes: historyBytes);
+    }
+    return StorageReport._(
+      location,
+      total,
+      Map.unmodifiable(usage),
+      assembled,
+      'v2',
+      account: account,
+      domainHeads: Map.unmodifiable(head.domains),
+    );
   }
 
-  Future<void> delete(StorageReport report, Set<DataCategory> selection) async {
+  Future<void> delete(
+    StorageReport report,
+    Set<DataCategory> selection,
+  ) async {
     final selected = Set<DataCategory>.unmodifiable(selection);
     final original = report._snapshot;
-    if (_deleting || original == null || selected.isEmpty ||
+    if (_deleting ||
+        original == null ||
+        selected.isEmpty ||
         !report.usage.keys.toSet().containsAll(selected)) {
       throw const SnapshotSyncException('请重新检查要删除的数据。');
     }
@@ -187,19 +333,95 @@ class DataManagementService {
     var stopped = false;
     var applied = false;
     try {
-      final cleaned = cleanedSnapshot(catalog,original,selected,local.cleanupDeviceId);
+      final cleaned = cleanedSnapshot(
+        catalog,
+        original,
+        selected,
+        local.cleanupDeviceId,
+      );
       await local.validateCleanup(cleaned);
       Future<void> action() async {
         if (report.location == DataLocation.cloud) {
           final service = sync!;
-          final remote = service.remote as StorageRemote;
-          final encoded = await compute(_encode, cleaned);
-          final uploadId = const Uuid().v4();
-          final saved = await service.storageCall(report.account!, (token) =>
-              remote.replaceAndPrune(token, baseVersion: int.parse(report._revision),
-                uploadId: uploadId, bytes: encoded, snapshot: cleaned));
-          if (saved == null) throw const SnapshotSyncException('其他设备已更新云端，未删除。请刷新后重新选择。');
-          if (saved.sha256 != sha256Hex(encoded)) throw const SnapshotSyncException('无法确认云端结果，请刷新核对。');
+          final remote = service.remote;
+          final originalDataset = SyncDataset.fromSnapshot(catalog, original);
+          final cleanedDataset = SyncDataset.fromSnapshot(catalog, cleaned);
+          final uploads = <SyncScopeCategory, DomainCommitPayload>{};
+          final pruneDomains = <SyncScopeCategory, int>{};
+          final attachmentByKey = {
+            for (final file in cleaned.attachments) file.key: file,
+          };
+
+          for (final entry in report._domainHeads.entries) {
+            final domain = entry.key;
+            final dHead = entry.value;
+            final beforeDom = extractDomainDataset(
+              catalog,
+              originalDataset,
+              domain,
+            );
+            final afterDom = extractDomainDataset(
+              catalog,
+              cleanedDataset,
+              domain,
+            );
+            if (canonicalJson(beforeDom.toRows()) !=
+                canonicalJson(afterDom.toRows())) {
+              final refKeys = referencedAttachmentKeys(afterDom);
+              final domSnapshot = SyncSnapshot(
+                domain: domain.name,
+                schemaVersion: cleaned.schemaVersion,
+                schemaFingerprint: cleaned.schemaFingerprint,
+                deviceId: cleaned.deviceId,
+                createdAt: cleaned.createdAt,
+                tables: afterDom.toRows(),
+                attachments: [
+                  for (final key in refKeys.toList()..sort())
+                    ?attachmentByKey[key],
+                ],
+              );
+              final encoded = await compute(_encode, domSnapshot);
+              uploads[domain] = DomainCommitPayload(
+                domain: domain,
+                baseVersion: dHead.version,
+                sha256: sha256Hex(encoded),
+                bytes: encoded,
+                snapshot: domSnapshot,
+              );
+            } else if (selected.contains(DataCategory.history) &&
+                dHead.historyCount > 1) {
+              pruneDomains[domain] = dHead.version;
+            }
+          }
+
+          if (uploads.isEmpty && pruneDomains.isEmpty) {
+            throw const SnapshotSyncException('所选云端数据已为空，无需清理。');
+          }
+
+          final saved = await service.storageCall(
+            report.account!,
+            (token) => remote.commitDomains(
+              token,
+              commitId: const Uuid().v4(),
+              deviceId: cleaned.deviceId,
+              schemaVersion: cleaned.schemaVersion,
+              schemaFingerprint: cleaned.schemaFingerprint,
+              domains: uploads,
+              pruneDomains: pruneDomains,
+              cleanup: true,
+            ),
+          );
+          if (saved == null) {
+            throw const SnapshotSyncException('其他设备已更新云端，未删除。请刷新后重新选择。');
+          }
+          for (final entry in uploads.entries) {
+            final committedHead = saved.committed[entry.key];
+            if (committedHead == null ||
+                committedHead.sha256 != entry.value.sha256) {
+              throw const SnapshotSyncException('无法确认云端结果，请刷新核对。');
+            }
+          }
+          service.updateCachedRemoteHead(saved.head);
         } else {
           await applyGuard(() async {
             stopped = true;
@@ -208,6 +430,7 @@ class DataManagementService {
           });
         }
       }
+
       if (sync case final service?) {
         await service.runStorageCleanup(action);
       } else {
@@ -215,7 +438,9 @@ class DataManagementService {
       }
     } finally {
       _deleting = false;
-      if (stopped) onReload(applied ? '本机所选数据已删除' : '清理未全部完成，请重新检查数据');
+      if (stopped) {
+        onReload(applied ? '本机所选数据已删除' : '清理未全部完成，请重新检查数据');
+      }
     }
   }
 

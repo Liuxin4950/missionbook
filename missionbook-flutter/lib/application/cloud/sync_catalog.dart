@@ -70,6 +70,15 @@ class SyncCatalog {
     SyncAggregateKind.analysis => SyncScopeCategory.analysis,
   };
 
+  /// 单个同步域所包含的表名集合（`app_settings` 按键前缀在 `goals` 与 `sessions` 间严格互斥拆分）。
+  Set<String> tablesForCategory(SyncScopeCategory category) => {
+    for (final spec in tables.values)
+      if (categoryOfKind(spec.kind) == category) spec.table,
+    if (category == SyncScopeCategory.sessions &&
+        tables.containsKey('app_settings'))
+      'app_settings',
+  };
+
   /// 业务设置与会话文件夹键之外的行不属于同步范围。
   SettingKeyClassification classifySettingKey(Object? key) {
     if (key is! String) return SettingKeyClassification.excluded;

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../application/assistant/planning_library.dart' show formatPlanningBytes;
 import '../../application/cloud/cloud_account_controller.dart';
 import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/snapshot_sync_service.dart';
@@ -65,6 +66,10 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
       await widget.account!.initialize();
     }
     _accountChanged();
+    if (widget.service.signedIn &&
+        (widget.account == null || widget.account!.syncEnabledForCurrentDevice)) {
+      unawaited(widget.service.refreshHead());
+    }
     await _loadSnapshots();
   }
 
@@ -504,7 +509,7 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                 ),
                 const SizedBox(height: AppMetrics.spaceXs),
                 Text(
-                  '未勾选的类别不会拉取或上传，也不会影响其他设备已保存在云端的数据。',
+                  '各业务域在云端独立存储版本链：未勾选的类别不会拉取、解析或上传，也不与其他设备同步的其他类别冲突。',
                   style: text.bodySmall?.copyWith(color: colors.textSecondary),
                 ),
                 const SizedBox(height: AppMetrics.spaceMd),
@@ -556,6 +561,12 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
                 AppSettingsRow(
                   icon: _scopeCategoryIcon(category),
                   title: category.label,
+                  value: _scopeCategoryStatus(
+                    category,
+                    enabledInScope: scope.contains(category),
+                    remoteHead: widget.service.lastRemoteHead,
+                  ),
+                  wrapValue: true,
                   help: _scopeCategoryHelp(
                     category,
                     scope: scope,
@@ -594,6 +605,21 @@ class _SyncCenterPageState extends State<SyncCenterPage> {
     SyncScopeCategory.memory => Icons.psychology_outlined,
     SyncScopeCategory.analysis => Icons.insights_outlined,
   };
+
+  String? _scopeCategoryStatus(
+    SyncScopeCategory category, {
+    required bool enabledInScope,
+    required RemoteSyncHead? remoteHead,
+  }) {
+    final domainHead = remoteHead?.domains[category];
+    if (!enabledInScope) {
+      if (domainHead == null) return '本机不同步';
+      return '本机不同步 · 云端 v${domainHead.version} (${formatPlanningBytes(domainHead.size)})';
+    }
+    if (remoteHead == null) return null;
+    if (domainHead == null) return '云端暂无数据';
+    return '云端 v${domainHead.version} · ${formatPlanningBytes(domainHead.size)}';
+  }
 
   String _scopeCategoryHelp(
     SyncScopeCategory category, {

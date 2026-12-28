@@ -2,26 +2,24 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../application/cloud/cloud_account_models.dart';
 import '../../application/cloud/cloud_account_ports.dart';
-import '../../application/cloud/data_management.dart';
 import '../../application/cloud/model_config_sync_ports.dart';
 import '../../application/cloud/release_check.dart';
 import '../../application/cloud/snapshot_sync_ports.dart';
-import '../../application/cloud/sync_snapshot.dart';
+import '../../application/cloud/sync_preferences.dart';
 import '../../application/settings/device_settings_ports.dart';
 import '../../core/config/app_config.dart';
 
-/// MissionBook 远端服务统一 HTTP 客户端：同时实现更新检查、账号认证/设备管理与整库快照同步。
+/// MissionBook 远端服务统一 HTTP 客户端：实现更新检查、账号认证/设备管理与统一分域同步（`/api/v2/sync`）。
 class MissionBookApi
     implements
         ReleaseSource,
         CloudAuthRemote,
-        StorageRemote,
+        SnapshotSyncRemote,
         ModelConfigRemote {
   static final _validChannel = RegExp(r'^[a-z0-9][a-z0-9_-]{0,31}$');
   static const _timeout = AppRuntimeConfig.apiTimeout;
@@ -64,6 +62,16 @@ class MissionBookApi
       ...baseUrl.pathSegments.where((part) => part.isNotEmpty),
       'api',
       'v1',
+      ...path,
+    ],
+    queryParameters: query,
+  );
+
+  Uri _v2Uri(List<String> path, [Map<String, String>? query]) => baseUrl.replace(
+    pathSegments: [
+      ...baseUrl.pathSegments.where((part) => part.isNotEmpty),
+      'api',
+      'v2',
       ...path,
     ],
     queryParameters: query,
@@ -327,114 +335,112 @@ class MissionBookApi
       );
 
   // ---------------------------------------------------------------------------
-  // 3. 整库快照与内容寻址附件（SnapshotSyncRemote）
+  // 3. 统一分域同步与内容寻址附件（/api/v2/sync）
   // ---------------------------------------------------------------------------
 
   static const _binaryTimeout = AppRuntimeConfig.binaryTransferTimeout;
-  static const _maxSnapshotBytes = 64 * 1024 * 1024;
+  static const _maxDomainSnapshotBytes = 32 * 1024 * 1024;
   static const _maxFileBytes = 20 * 1024 * 1024;
 
   @override
-  Future<RemoteSnapshotHead?> headSnapshot(String accessToken) async {
+  Future<RemoteSyncHead> headDomains(String accessToken) async {
     final bytes = await _binaryRequest(
       'GET',
-      _uri(['sync', 'snapshots', 'head']),
+      _v2Uri(['sync', 'head']),
       token: accessToken,
-      emptyOn204: true,
       maxBytes: 256 * 1024,
     );
-    if (bytes == null || bytes.isEmpty) return null;
+    if (bytes == null || bytes.isEmpty) {
+      throw const FormatException('同步头视图响应为空');
+    }
     final decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('快照元数据格式无效');
+      throw const FormatException('同步头视图格式无效');
     }
-    return _parseSnapshotHead(decoded);
+    return _parseSyncHead(decoded);
   }
 
   @override
-  Future<Uint8List> downloadSnapshot(String accessToken, int version) async {
+  Future<Uint8List> downloadDomainSnapshot(
+    String accessToken,
+    SyncScopeCategory domain,
+    int version,
+  ) async {
     final bytes = await _binaryRequest(
       'GET',
-      _uri(['sync', 'snapshots', '$version']),
+      _v2Uri(['sync', 'domains', domain.name, 'snapshots', '$version']),
       token: accessToken,
-      maxBytes: _maxSnapshotBytes,
+      maxBytes: _maxDomainSnapshotBytes,
       timeout: _binaryTimeout,
     );
-    if (bytes == null) throw const FormatException('快照响应为空');
+    if (bytes == null) throw const FormatException('分域快照响应为空');
     return bytes;
   }
 
   @override
-  Future<CloudDiskUsage> storageUsage(String token) async {
-    final bytes = await _binaryRequest('GET', _uri(['sync','storage']),
-        token: token, maxBytes: 256 * 1024);
-    if (bytes == null) throw const FormatException('云端用量信息为空');
-    if (jsonDecode(utf8.decode(bytes)) case {
-      'version':final int version,'snapshots':final int count,
-      'snapshotBytes':final int snapshots,'fileBytes': final int files,
-    }) {
-      if (version >= 0 && count >= 0 && snapshots >= 0 && files >= 0) {
-        return (version: version, snapshots: count, snapshotBytes:snapshots,fileBytes:files);
-      }
-    }
-    throw const FormatException('云端用量信息格式无效');
-  }
-
-  @override
-  Future<RemoteSnapshotHead?> replaceAndPrune(
-    String token, {required int baseVersion, required String uploadId,
-      required Uint8List bytes, required SyncSnapshot snapshot}) =>
-    _saveSnapshot(token, baseVersion: baseVersion, uploadId: uploadId,
-        deviceId: snapshot.deviceId, bytes: bytes, snapshot: snapshot, cleanup: true);
-
-  @override
-  Future<RemoteSnapshotHead?> uploadSnapshot(
+  Future<DomainCommitResult?> commitDomains(
     String accessToken, {
-    required int baseVersion,
-    required String uploadId,
+    required String commitId,
     required String deviceId,
-    required Uint8List bytes,
-    required SyncSnapshot snapshot,
-  }) => _saveSnapshot(accessToken, baseVersion: baseVersion, uploadId: uploadId,
-        deviceId: deviceId, bytes: bytes, snapshot: snapshot, cleanup: false);
-
-  Future<RemoteSnapshotHead?> _saveSnapshot(String accessToken, {
-    required int baseVersion, required String uploadId, required String deviceId,
-    required Uint8List bytes, required SyncSnapshot snapshot, required bool cleanup,
+    required int schemaVersion,
+    required String schemaFingerprint,
+    Map<SyncScopeCategory, DomainCommitPayload> domains = const {},
+    Map<SyncScopeCategory, int> pruneDomains = const {},
+    bool cleanup = false,
   }) async {
-    final digest = sha256.convert(bytes).toString();
+    final payload = <String, Object?>{
+      'commitId': commitId,
+      'deviceId': deviceId,
+      'schemaVersion': schemaVersion,
+      'schemaFingerprint': schemaFingerprint,
+      'cleanup': cleanup,
+      if (domains.isNotEmpty)
+        'domains': {
+          for (final entry in domains.entries)
+            entry.key.name: {
+              'baseVersion': entry.value.baseVersion,
+              'sha256': entry.value.sha256,
+              'gzipBase64': base64Encode(entry.value.bytes),
+            },
+        },
+      if (pruneDomains.isNotEmpty)
+        'pruneDomains': {
+          for (final entry in pruneDomains.entries) entry.key.name: entry.value,
+        },
+    };
     final response = await _binaryRequest(
       'PUT',
-      _uri(['sync', 'snapshots', if (cleanup) 'cleanup']),
+      _v2Uri(['sync', 'commit']),
       token: accessToken,
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        'X-Base-Version': '$baseVersion',
-        'X-Upload-Id': uploadId,
-        'X-Device-Id': deviceId,
-        'X-Schema-Version': '${snapshot.schemaVersion}',
-        'X-Schema-Fingerprint': snapshot.schemaFingerprint,
-        'X-Snapshot-Sha256': digest,
-      },
-      body: bytes,
+      headers: {'Content-Type': 'application/json; charset=utf-8'},
+      body: utf8.encode(jsonEncode(payload)),
       conflictAsNull: true,
-      maxBytes: 256 * 1024,
+      maxBytes: 512 * 1024,
       timeout: _binaryTimeout,
     );
     if (response == null) return null;
-    if (response.isEmpty) throw const FormatException('快照上传响应为空');
+    if (response.isEmpty) throw const FormatException('分域提交回执为空');
     final decoded = jsonDecode(utf8.decode(response));
     if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('快照上传回执格式无效');
+      throw const FormatException('分域提交回执格式无效');
     }
-    return _parseSnapshotHead(decoded);
+    final rawCommitted = decoded['committed'];
+    final rawHead = decoded['head'];
+    if (rawCommitted is! Map<String, dynamic> ||
+        rawHead is! Map<String, dynamic>) {
+      throw const FormatException('分域提交回执字段无效');
+    }
+    return DomainCommitResult(
+      committed: _parseDomainMap(rawCommitted),
+      head: _parseSyncHead(rawHead),
+    );
   }
 
   @override
   Future<bool> hasFile(String accessToken, String sha256) async {
     final bytes = await _binaryRequest(
       'HEAD',
-      _uri(['sync', 'files', sha256]),
+      _v2Uri(['sync', 'files', sha256]),
       token: accessToken,
       notFoundAsNull: true,
       maxBytes: 1024,
@@ -446,7 +452,7 @@ class MissionBookApi
   Future<Uint8List> downloadFile(String accessToken, String sha256) async {
     final bytes = await _binaryRequest(
       'GET',
-      _uri(['sync', 'files', sha256]),
+      _v2Uri(['sync', 'files', sha256]),
       token: accessToken,
       maxBytes: _maxFileBytes,
       timeout: _binaryTimeout,
@@ -463,7 +469,7 @@ class MissionBookApi
   ) async {
     await _binaryRequest(
       'PUT',
-      _uri(['sync', 'files', sha256]),
+      _v2Uri(['sync', 'files', sha256]),
       token: accessToken,
       headers: {'Content-Type': 'application/octet-stream'},
       body: bytes,
@@ -472,7 +478,54 @@ class MissionBookApi
     );
   }
 
-  RemoteSnapshotHead _parseSnapshotHead(Map<String, dynamic> json) {
+  RemoteSyncHead _parseSyncHead(Map<String, dynamic> json) {
+    final rawDomains = json['domains'];
+    final fileBytes = json['fileBytes'];
+    final rawModel = json['modelConfig'];
+    if (rawDomains is! Map<String, dynamic> ||
+        fileBytes is! int ||
+        fileBytes < 0) {
+      throw const FormatException('同步头视图字段无效');
+    }
+    var modelConfig = RemoteModelConfigSummary.empty;
+    if (rawModel != null) {
+      if (rawModel is! Map<String, dynamic> ||
+          rawModel['enabled'] is! bool ||
+          rawModel['version'] is! int ||
+          (rawModel['version'] as int) < 0) {
+        throw const FormatException('模型配置摘要字段无效');
+      }
+      modelConfig = RemoteModelConfigSummary(
+        enabled: rawModel['enabled'] as bool,
+        version: rawModel['version'] as int,
+      );
+    }
+    return RemoteSyncHead(
+      domains: _parseDomainMap(rawDomains),
+      fileBytes: fileBytes,
+      modelConfig: modelConfig,
+    );
+  }
+
+  Map<SyncScopeCategory, RemoteDomainHead> _parseDomainMap(
+    Map<String, dynamic> raw,
+  ) {
+    final result = <SyncScopeCategory, RemoteDomainHead>{};
+    for (final entry in raw.entries) {
+      final domain = SyncScopeCategory.tryParse(entry.key);
+      final value = entry.value;
+      if (domain == null || value is! Map<String, dynamic>) {
+        throw const FormatException('分域元数据格式无效');
+      }
+      result[domain] = _parseDomainHead(domain, value);
+    }
+    return result;
+  }
+
+  RemoteDomainHead _parseDomainHead(
+    SyncScopeCategory domain,
+    Map<String, dynamic> json,
+  ) {
     final version = json['version'];
     final sha = json['sha256'];
     final size = json['size'];
@@ -480,6 +533,8 @@ class MissionBookApi
     final schemaFingerprint = json['schemaFingerprint'];
     final deviceId = json['deviceId'];
     final createdAtRaw = json['createdAt'];
+    final historyCount = json['historyCount'];
+    final historyBytes = json['historyBytes'];
     final createdAt = createdAtRaw is String
         ? DateTime.tryParse(createdAtRaw)?.toUtc()
         : null;
@@ -495,10 +550,13 @@ class MissionBookApi
         schemaFingerprint.isEmpty ||
         deviceId is! String ||
         deviceId.isEmpty ||
-        createdAt == null) {
-      throw const FormatException('快照元数据字段无效');
+        createdAt == null ||
+        (historyCount != null && (historyCount is! int || historyCount < 1)) ||
+        (historyBytes != null && (historyBytes is! int || historyBytes < size))) {
+      throw const FormatException('分域快照元数据字段无效');
     }
-    return RemoteSnapshotHead(
+    return RemoteDomainHead(
+      domain: domain,
       version: version,
       sha256: sha,
       size: size,
@@ -506,6 +564,8 @@ class MissionBookApi
       schemaFingerprint: schemaFingerprint,
       deviceId: deviceId,
       createdAt: createdAt,
+      historyCount: (historyCount as int?) ?? 1,
+      historyBytes: (historyBytes as int?) ?? size,
     );
   }
 
@@ -545,7 +605,7 @@ class MissionBookApi
     try {
       final json = await _requestJsonObject(
         method,
-        _uri(path),
+        _v2Uri(path),
         token: token,
         body: body,
         maxBytes: 2 * 1024 * 1024,

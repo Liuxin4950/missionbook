@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:agent_core/agent_core.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mission_book/application/assistant/assistant_provider_catalog.dart';
 import 'package:mission_book/application/cloud/model_config_sync_service.dart';
 import 'package:mission_book/data/assistant/assistant_settings_store.dart';
 import 'package:mission_book/data/cloud/secure_model_config_sync_store.dart';

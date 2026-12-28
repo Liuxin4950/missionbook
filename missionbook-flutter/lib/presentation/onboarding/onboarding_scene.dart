@@ -11,7 +11,6 @@ class OnboardingScene extends StatelessWidget {
     required this.progress,
     this.expanded = false,
   });
-
   final double progress;
 
   /// 平板画布横向展开归属关系，手机保留已确认的紧凑纵向示意。

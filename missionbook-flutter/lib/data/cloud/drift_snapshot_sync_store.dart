@@ -147,7 +147,7 @@ class DriftSnapshotSyncStore
           ))
           .go();
     });
-    await fileStorage.clearBaseline();
+    await fileStorage.clearAllBaselines();
   }
 
   @override
@@ -167,14 +167,19 @@ class DriftSnapshotSyncStore
       _writeSetting(_conflictCountKey, '$count');
 
   @override
-  Future<StoredBaseline?> readBaseline() => fileStorage.readBaseline();
+  Future<Map<SyncScopeCategory, StoredDomainBaseline>> readDomainBaselines() =>
+      fileStorage.readDomainBaselines();
 
   @override
-  Future<void> saveBaseline(StoredBaseline baseline) =>
-      fileStorage.saveBaseline(baseline);
+  Future<void> saveDomainBaseline(StoredDomainBaseline baseline) =>
+      fileStorage.saveDomainBaseline(baseline);
 
   @override
-  Future<void> clearBaseline() => fileStorage.clearBaseline();
+  Future<void> clearDomainBaseline(SyncScopeCategory domain) =>
+      fileStorage.clearDomainBaseline(domain);
+
+  @override
+  Future<void> clearAllBaselines() => fileStorage.clearAllBaselines();
 
   @override
   Future<List<PreSyncSnapshotInfo>> listPreSyncSnapshots() =>
@@ -231,22 +236,31 @@ class DriftSnapshotSyncStore
   }
 
   @override
-  Future<bool> hasLocalChanges(
-    SyncSnapshot baseline, {
-    SyncScope scope = SyncScope.all,
+  Future<bool> hasLocalDomainChanges(
+    Map<SyncScopeCategory, StoredDomainBaseline> baselines, {
+    required SyncScope scope,
   }) async {
     if (scope.isEmpty) return false;
-    final current = await localContentDigest(scope: scope);
-    final baselineData = SyncDataset.fromSnapshot(
-      syncAggregateCatalog,
-      baseline,
-    );
-    return current !=
-        datasetAggregateDigest(
-          syncAggregateCatalog,
-          baselineData,
-          scope: scope,
-        );
+    final rows = await database.transaction(_readSyncTables);
+    final current = SyncDataset.fromRows(syncAggregateCatalog, rows);
+    for (final domain in scope.categories) {
+      final localDigest = domainAggregateDigest(
+        syncAggregateCatalog,
+        current,
+        domain,
+      );
+      final baseline = baselines[domain];
+      final baseData = baseline == null
+          ? const SyncDataset.empty()
+          : SyncDataset.fromSnapshot(syncAggregateCatalog, baseline.snapshot);
+      final baseDigest = domainAggregateDigest(
+        syncAggregateCatalog,
+        baseData,
+        domain,
+      );
+      if (localDigest != baseDigest) return true;
+    }
+    return false;
   }
 
   @override
@@ -265,43 +279,17 @@ class DriftSnapshotSyncStore
   Future<MergeResult> validateMerge(
     MergeResult merge, {
     required List<SnapshotAttachment> attachments,
-    List<SnapshotAttachment>? remoteAttachments,
   }) async {
     final attachmentKeys = attachments.map((a) => a.key).toSet();
-    final checkRemoteSeparately = !merge.scope.isAll;
-    final remoteAttachmentKeys =
-        (remoteAttachments ?? attachments).map((a) => a.key).toSet();
-
-    Future<bool> validatePair(
-      SyncDataset localCandidate,
-      SyncDataset? remoteCandidate,
-    ) async {
-      if (!await _validateDataset(localCandidate, attachmentKeys)) {
-        return false;
-      }
-      if (remoteCandidate != null &&
-          !await _validateDataset(remoteCandidate, remoteAttachmentKeys)) {
-        return false;
-      }
-      return true;
-    }
-
     final changed = merge.aggregates.where((outcome) {
       if (!outcome.inScope || outcome.hasConflict) return false;
       if (outcome.synthetic) return true;
-      final mergedDigest = aggregateDigestFromTables(outcome.mergedTables);
-      if (mergedDigest != aggregateDigestFromTables(outcome.localTables)) {
-        return true;
-      }
-      return checkRemoteSeparately &&
-          mergedDigest != aggregateDigestFromTables(outcome.remoteTables);
+      return aggregateDigestFromTables(outcome.mergedTables) !=
+          aggregateDigestFromTables(outcome.localTables);
     }).toList();
     if (changed.isEmpty) {
       if (!merge.hasConflicts &&
-          !await validatePair(
-            _copyDataset(merge.merged),
-            checkRemoteSeparately ? _copyDataset(merge.remoteMerged) : null,
-          )) {
+          !await _validateDataset(_copyDataset(merge.merged), attachmentKeys)) {
         // 没有任何可归因的变更却校验失败：把由合并产生的会话另存标记为冲突。
         var result = merge;
         for (final outcome in merge.aggregates) {
@@ -317,17 +305,15 @@ class DriftSnapshotSyncStore
       return merge;
     }
 
-    // 常规路径一次全量校验（细分同步时同时校验本机与云端视图）；通过则直接返回。
+    // 常规路径一次本机隔离校验；通过则直接返回。
     if (!merge.hasConflicts) {
-      final localCandidate = _copyDataset(merge.merged);
-      final remoteCandidate = checkRemoteSeparately
-          ? _copyDataset(merge.remoteMerged)
-          : null;
-      if (await validatePair(localCandidate, remoteCandidate)) return merge;
+      if (await _validateDataset(_copyDataset(merge.merged), attachmentKeys)) {
+        return merge;
+      }
     }
 
     // 失败定位：把会参与合并的变更按“主聚合 + 其合成另存会话”分组，
-    // 从全量合并结果出发，贪心求最小回退集合，避免跨聚合外键依赖因顺序被误判。
+    // 从合并结果出发，贪心求最小回退集合，避免跨聚合外键依赖因顺序被误判。
     final units = <_ChangeUnit>[];
     final syntheticByOrigin = <String, List<AggregateMergeOutcome>>{};
     for (final outcome in changed.where((outcome) => outcome.synthetic)) {
@@ -360,27 +346,17 @@ class DriftSnapshotSyncStore
     }
 
     Future<bool> validWhenReverting(Set<int> revertIndices) async {
-      final localCandidate = _copyDataset(merge.merged);
-      final remoteCandidate = checkRemoteSeparately
-          ? _copyDataset(merge.remoteMerged)
-          : null;
+      final candidate = _copyDataset(merge.merged);
       for (final index in revertIndices) {
         for (final outcome in units[index].outcomes) {
           _replaceAggregate(
-            localCandidate,
+            candidate,
             outcome.mergedTables,
             outcome.localTables,
           );
-          if (remoteCandidate != null) {
-            _replaceAggregate(
-              remoteCandidate,
-              outcome.mergedTables,
-              outcome.remoteTables,
-            );
-          }
         }
       }
-      return validatePair(localCandidate, remoteCandidate);
+      return _validateDataset(candidate, attachmentKeys);
     }
 
     final all = {for (var index = 0; index < units.length; index++) index};
@@ -556,7 +532,7 @@ class DriftSnapshotSyncStore
       if (selected.contains(DataCategory.analysis)) {
         await database.customStatement('DELETE FROM analysis_jobs');
       }
-      await savePendingUpload(null);
+      await savePendingCommit(null);
       await writePendingConflictCount(0);
     });
     await fileStorage.clearHistory();
@@ -648,7 +624,7 @@ class DriftSnapshotSyncStore
         throw const FormatException('同步前快照关联损坏，还原已回滚');
       }
     });
-    await fileStorage.clearBaseline();
+    await fileStorage.clearAllBaselines();
     await writePendingConflictCount(0);
   });
 
@@ -691,22 +667,23 @@ class DriftSnapshotSyncStore
       fileStorage.preSyncAttachmentKeys();
 
   @override
-  Future<PendingUpload?> readPendingUpload() async => PendingUpload.tryFromJson(
-    await _readSetting('${snapshotSyncSettingPrefix}pendingUpload'),
-  );
+  Future<PendingDomainCommit?> readPendingCommit() async =>
+      PendingDomainCommit.tryFromJson(
+        await _readSetting('${snapshotSyncSettingPrefix}pendingCommit'),
+      );
 
   @override
-  Future<void> savePendingUpload(PendingUpload? upload) async {
-    if (upload == null) {
+  Future<void> savePendingCommit(PendingDomainCommit? commit) async {
+    if (commit == null) {
       await (database.delete(database.appSettings)..where(
             (table) =>
-                table.key.equals('${snapshotSyncSettingPrefix}pendingUpload'),
+                table.key.equals('${snapshotSyncSettingPrefix}pendingCommit'),
           ))
           .go();
     } else {
       await _writeSetting(
-        '${snapshotSyncSettingPrefix}pendingUpload',
-        jsonEncode(upload.toJson()),
+        '${snapshotSyncSettingPrefix}pendingCommit',
+        jsonEncode(commit.toJson()),
       );
     }
   }

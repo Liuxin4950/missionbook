@@ -5,15 +5,16 @@ import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../application/cloud/snapshot_sync_ports.dart';
 import '../../application/cloud/data_management.dart';
+import '../../application/cloud/snapshot_sync_ports.dart';
+import '../../application/cloud/sync_preferences.dart';
 import '../../application/cloud/sync_snapshot.dart';
 import 'sync_snapshot_storage_base.dart';
 
 SnapshotSyncFileStorage createSnapshotSyncFileStorage() =>
     IoSnapshotSyncFileStorage();
 
-/// 原生平台把基线与同步前快照放在应用支持目录的 cloud_sync 下。
+/// 原生平台把按域基线与同步前快照放在应用支持目录的 `cloud_sync/` 下。
 class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
   IoSnapshotSyncFileStorage({
     Future<Directory> Function()? directory,
@@ -24,7 +25,8 @@ class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
   final Future<Directory> Function() _directory;
   final DateTime Function() _clock;
 
-  static const _baselineName = 'base.json.gz';
+  static const _legacyBaselineName = 'base.json.gz';
+  static const _domainsDirectory = 'domains';
   static const _preSyncDirectory = 'pre-sync';
   static const _retainedPreSync = 5;
   static final _preSyncName = RegExp(r'^presync-(\d+)(?:-\d+)?\.json\.gz$');
@@ -38,9 +40,26 @@ class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
     return root;
   }
 
-  Future<File> _baselineFile({bool create = false}) async {
+  Future<Directory> _domainsDir({bool create = false}) async {
     final root = await _root(create: create);
-    return File('${root.path}${Platform.pathSeparator}$_baselineName');
+    final dir = Directory(
+      '${root.path}${Platform.pathSeparator}$_domainsDirectory',
+    );
+    if (create) await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<File> _domainBaselineFile(
+    SyncScopeCategory domain, {
+    bool create = false,
+  }) async {
+    final dir = await _domainsDir(create: create);
+    return File('${dir.path}${Platform.pathSeparator}${domain.name}.json.gz');
+  }
+
+  Future<File> _legacyBaselineFile() async {
+    final root = await _root();
+    return File('${root.path}${Platform.pathSeparator}$_legacyBaselineName');
   }
 
   Future<Directory> _preSyncDirectoryPath({bool create = false}) async {
@@ -53,28 +72,53 @@ class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
   }
 
   @override
-  Future<StoredBaseline?> readBaseline() async {
-    final file = await _baselineFile();
-    if (!await file.exists()) return null;
-    try {
-      return decodeBaselineFile(await file.readAsBytes());
-    } on FormatException {
-      rethrow;
-    } catch (_) {
-      throw const FormatException('本机同步基线文件损坏或无法读取');
+  Future<Map<SyncScopeCategory, StoredDomainBaseline>>
+  readDomainBaselines() async {
+    final dir = await _domainsDir();
+    if (!await dir.exists()) return const {};
+    final baselines = <SyncScopeCategory, StoredDomainBaseline>{};
+    for (final domain in SyncScopeCategory.values) {
+      final file = File(
+        '${dir.path}${Platform.pathSeparator}${domain.name}.json.gz',
+      );
+      if (!await file.exists()) continue;
+      try {
+        final decoded = decodeDomainBaselineFile(await file.readAsBytes());
+        if (decoded.domain != domain) {
+          throw const FormatException('本机分域基线文件名与内容域不一致');
+        }
+        baselines[domain] = decoded;
+      } on FormatException {
+        rethrow;
+      } catch (_) {
+        throw const FormatException('本机同步基线文件损坏或无法读取');
+      }
     }
+    return baselines;
   }
 
   @override
-  Future<void> saveBaseline(StoredBaseline baseline) async {
-    final file = await _baselineFile(create: true);
-    await _writeAtomic(file, encodeBaselineFile(baseline));
+  Future<void> saveDomainBaseline(StoredDomainBaseline baseline) async {
+    final file = await _domainBaselineFile(baseline.domain, create: true);
+    await _writeAtomic(file, encodeDomainBaselineFile(baseline));
   }
 
   @override
-  Future<void> clearBaseline() async {
-    final file = await _baselineFile();
+  Future<void> clearDomainBaseline(SyncScopeCategory domain) async {
+    final file = await _domainBaselineFile(domain);
     if (await file.exists()) await file.delete();
+  }
+
+  @override
+  Future<void> clearAllBaselines() async {
+    final dir = await _domainsDir();
+    if (await dir.exists()) {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) await entity.delete();
+      }
+    }
+    final legacy = await _legacyBaselineFile();
+    if (await legacy.exists()) await legacy.delete();
   }
 
   @override
@@ -152,10 +196,15 @@ class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
   @override
   Future<LocalDiskUsage> diskUsage() async {
     final dir = await _preSyncDirectoryPath();
-    final baseline = await _baselineFile();
-    final files = [
-      if (await baseline.exists()) baseline,
-      for (final item in await listPreSyncSnapshots()) File.fromUri(dir.uri.resolve(item.name)),
+    final domainsDir = await _domainsDir();
+    final legacy = await _legacyBaselineFile();
+    final files = <File>[
+      if (await legacy.exists()) legacy,
+      if (await domainsDir.exists())
+        await for (final entity in domainsDir.list(followLinks: false))
+          if (entity is File) entity,
+      for (final item in await listPreSyncSnapshots())
+        File.fromUri(dir.uri.resolve(item.name)),
     ];
     var bytes = 0;
     for (final file in files) {
@@ -172,7 +221,7 @@ class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
     for (final item in await listPreSyncSnapshots()) {
       await File.fromUri(dir.uri.resolve(item.name)).delete();
     }
-    await clearBaseline();
+    await clearAllBaselines();
   }
 
   @override
@@ -218,7 +267,8 @@ class IoSnapshotSyncFileStorage implements SnapshotSyncFileStorage {
 Future<int?> _measureDirectory(String path) => Isolate.run(() {
   var bytes = 0;
   try {
-    for (final entity in Directory(path).listSync(recursive: true, followLinks: false)) {
+    for (final entity
+        in Directory(path).listSync(recursive: true, followLinks: false)) {
       if (entity is File) bytes += entity.lengthSync();
     }
     return bytes;

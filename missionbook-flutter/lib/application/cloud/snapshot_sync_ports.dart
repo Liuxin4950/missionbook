@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'sync_preferences.dart';
-import 'three_way_merge.dart';
 import 'sync_snapshot.dart';
+import 'three_way_merge.dart';
 
 class SnapshotSyncException implements Exception {
   const SnapshotSyncException(this.message);
@@ -30,8 +30,10 @@ class SnapshotSyncDeferredException extends SnapshotSyncException {
   const SnapshotSyncDeferredException(super.message);
 }
 
-class RemoteSnapshotHead {
-  const RemoteSnapshotHead({
+/// 单个业务域的云端最新版本与历史占用元数据。
+class RemoteDomainHead {
+  const RemoteDomainHead({
+    required this.domain,
     required this.version,
     required this.sha256,
     required this.size,
@@ -39,8 +41,11 @@ class RemoteSnapshotHead {
     required this.schemaFingerprint,
     required this.deviceId,
     required this.createdAt,
-  });
+    this.historyCount = 1,
+    int? historyBytes,
+  }) : historyBytes = historyBytes ?? size;
 
+  final SyncScopeCategory domain;
   final int version;
   final String sha256;
   final int size;
@@ -48,6 +53,76 @@ class RemoteSnapshotHead {
   final String schemaFingerprint;
   final String deviceId;
   final DateTime createdAt;
+  final int historyCount;
+  final int historyBytes;
+}
+
+/// 云端模型配置域状态摘要（仅元数据，绝不含密钥载荷）。
+class RemoteModelConfigSummary {
+  const RemoteModelConfigSummary({
+    required this.enabled,
+    required this.version,
+  });
+
+  static const empty = RemoteModelConfigSummary(enabled: false, version: 0);
+
+  final bool enabled;
+  final int version;
+}
+
+/// 云端统一同步头视图：一次请求获取 6 个业务域最新状态、去重附件占用与模型配置摘要。
+class RemoteSyncHead {
+  RemoteSyncHead({
+    required Map<SyncScopeCategory, RemoteDomainHead> domains,
+    this.fileBytes = 0,
+    this.modelConfig = RemoteModelConfigSummary.empty,
+  }) : domains = Map.unmodifiable(domains);
+
+  static const empty = RemoteSyncHead._empty();
+
+  const RemoteSyncHead._empty()
+    : domains = const {},
+      fileBytes = 0,
+      modelConfig = RemoteModelConfigSummary.empty;
+
+  final Map<SyncScopeCategory, RemoteDomainHead> domains;
+  final int fileBytes;
+  final RemoteModelConfigSummary modelConfig;
+
+  bool get isEmpty => domains.isEmpty;
+
+  int get totalSnapshotBytes =>
+      domains.values.fold<int>(0, (sum, head) => sum + head.historyBytes);
+
+  int get totalDiskBytes => totalSnapshotBytes + fileBytes;
+}
+
+/// 单次多域原子提交中单个业务域的上传负载。
+class DomainCommitPayload {
+  const DomainCommitPayload({
+    required this.domain,
+    required this.baseVersion,
+    required this.sha256,
+    required this.bytes,
+    required this.snapshot,
+  });
+
+  final SyncScopeCategory domain;
+  final int baseVersion;
+  final String sha256;
+  final Uint8List bytes;
+  final SyncSnapshot snapshot;
+}
+
+/// 单事务多域原子提交响应。
+class DomainCommitResult {
+  DomainCommitResult({
+    required Map<SyncScopeCategory, RemoteDomainHead> committed,
+    required this.head,
+  }) : committed = Map.unmodifiable(committed);
+
+  final Map<SyncScopeCategory, RemoteDomainHead> committed;
+  final RemoteSyncHead head;
 }
 
 class SyncBinding {
@@ -58,33 +133,17 @@ class SyncBinding {
   String encode() => '$server\u0000$account';
 }
 
-class StoredBaseline {
-  StoredBaseline({
+/// 单个业务域的本机同步基线（未勾选的域不保留基线，零磁盘占用）。
+class StoredDomainBaseline {
+  const StoredDomainBaseline({
+    required this.domain,
     required this.version,
     required this.snapshot,
-    Set<SyncScopeCategory>? syncedScopes,
-  }) : syncedScopes = Set.unmodifiable(
-         syncedScopes ?? SyncScope.all.categories,
-       );
+  });
 
+  final SyncScopeCategory domain;
   final int version;
-
-  /// 记录对应版本上的完整云端快照（含本机未勾选类别的云端原样，供未变更时免下载复用）。
   final SyncSnapshot snapshot;
-
-  /// 上次完成同步且仍在持续跟踪的业务类别；取消勾选后重新勾选的类别不在此集合中，
-  /// 下次合并时按无基线安全并集合并，避免把离线改动误判为删除。
-  final Set<SyncScopeCategory> syncedScopes;
-
-  StoredBaseline copyWith({
-    int? version,
-    SyncSnapshot? snapshot,
-    Set<SyncScopeCategory>? syncedScopes,
-  }) => StoredBaseline(
-    version: version ?? this.version,
-    snapshot: snapshot ?? this.snapshot,
-    syncedScopes: syncedScopes ?? this.syncedScopes,
-  );
 }
 
 class PreSyncSnapshotInfo {
@@ -107,64 +166,96 @@ class ApplySyncResult {
   final int changedRows;
 }
 
-class PendingUpload {
-  const PendingUpload({
-    required this.uploadId,
-    required this.baseVersion,
-    required this.sha256,
-    this.createdAtMillis,
-  });
+/// 待确认的多域原子提交元数据，用于在响应丢失后复用同一 `commitId` 幂等重试。
+class PendingDomainCommit {
+  PendingDomainCommit({
+    required this.commitId,
+    required Map<SyncScopeCategory, int> domainBaseVersions,
+    required Map<SyncScopeCategory, String> domainDigests,
+    required this.createdAtMillis,
+  }) : domainBaseVersions = Map.unmodifiable(domainBaseVersions),
+       domainDigests = Map.unmodifiable(domainDigests);
 
-  final String uploadId;
-  final int baseVersion;
-  final String sha256;
-  final int? createdAtMillis;
+  final String commitId;
+  final Map<SyncScopeCategory, int> domainBaseVersions;
+  final Map<SyncScopeCategory, String> domainDigests;
+  final int createdAtMillis;
 
   Map<String, Object?> toJson() => {
-    'uploadId': uploadId,
-    'baseVersion': baseVersion,
-    'sha256': sha256,
-    if (createdAtMillis != null) 'createdAtMillis': createdAtMillis,
+    'commitId': commitId,
+    'domainBaseVersions': {
+      for (final entry in domainBaseVersions.entries)
+        entry.key.name: entry.value,
+    },
+    'domainDigests': {
+      for (final entry in domainDigests.entries) entry.key.name: entry.value,
+    },
+    'createdAtMillis': createdAtMillis,
   };
 
-  static PendingUpload? tryFromJson(String? raw) {
+  static PendingDomainCommit? tryFromJson(String? raw) {
     if (raw == null) return null;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map &&
-          decoded['uploadId'] is String &&
-          decoded['baseVersion'] is int &&
-          decoded['sha256'] is String) {
-        return PendingUpload(
-          uploadId: decoded['uploadId'] as String,
-          baseVersion: decoded['baseVersion'] as int,
-          sha256: decoded['sha256'] as String,
-          createdAtMillis: decoded['createdAtMillis'] is int
-              ? decoded['createdAtMillis'] as int
-              : null,
-        );
+      if (decoded is! Map) return null;
+      final commitId = decoded['commitId'];
+      final rawVersions = decoded['domainBaseVersions'];
+      final rawDigests = decoded['domainDigests'];
+      final createdAtMillis = decoded['createdAtMillis'];
+      if (commitId is! String ||
+          commitId.isEmpty ||
+          rawVersions is! Map ||
+          rawDigests is! Map ||
+          createdAtMillis is! int) {
+        return null;
       }
+      final versions = <SyncScopeCategory, int>{};
+      for (final entry in rawVersions.entries) {
+        final domain = SyncScopeCategory.tryParse(entry.key);
+        final version = entry.value;
+        if (domain == null || version is! int || version < 0) return null;
+        versions[domain] = version;
+      }
+      final digests = <SyncScopeCategory, String>{};
+      for (final entry in rawDigests.entries) {
+        final domain = SyncScopeCategory.tryParse(entry.key);
+        final digest = entry.value;
+        if (domain == null || digest is! String || digest.isEmpty) return null;
+        digests[domain] = digest;
+      }
+      if (versions.isEmpty || versions.length != digests.length) return null;
+      return PendingDomainCommit(
+        commitId: commitId,
+        domainBaseVersions: versions,
+        domainDigests: digests,
+        createdAtMillis: createdAtMillis,
+      );
     } catch (_) {
-      // 无效待确认上传元数据直接忽略。
+      return null;
     }
-    return null;
   }
 }
 
-/// 云端快照与附件接口（HTTP 实现位于 data 层）。
+/// 统一云端分域同步与附件接口（HTTP 实现位于 data 层，对应 `/api/v2/sync`）。
 abstract interface class SnapshotSyncRemote {
-  Future<RemoteSnapshotHead?> headSnapshot(String accessToken);
+  Future<RemoteSyncHead> headDomains(String accessToken);
 
-  Future<Uint8List> downloadSnapshot(String accessToken, int version);
+  Future<Uint8List> downloadDomainSnapshot(
+    String accessToken,
+    SyncScopeCategory domain,
+    int version,
+  );
 
-  /// 返回 null 表示 baseVersion 落后（409），由调用方重新拉取合并。
-  Future<RemoteSnapshotHead?> uploadSnapshot(
+  /// 单事务多域原子提交；返回 `null` 表示至少一个目标域版本落后（409），由调用方重新拉取合并。
+  Future<DomainCommitResult?> commitDomains(
     String accessToken, {
-    required int baseVersion,
-    required String uploadId,
+    required String commitId,
     required String deviceId,
-    required Uint8List bytes,
-    required SyncSnapshot snapshot,
+    required int schemaVersion,
+    required String schemaFingerprint,
+    Map<SyncScopeCategory, DomainCommitPayload> domains = const {},
+    Map<SyncScopeCategory, int> pruneDomains = const {},
+    bool cleanup = false,
   });
 
   Future<bool> hasFile(String accessToken, String sha256);
@@ -174,7 +265,7 @@ abstract interface class SnapshotSyncRemote {
   Future<void> uploadFile(String accessToken, String sha256, Uint8List bytes);
 }
 
-/// 本机快照采集、基线/同步前快照、隔离校验、增量应用与附件存储。
+/// 本机快照采集、按域基线/同步前快照、单侧隔离校验、增量应用与附件存储。
 abstract interface class SnapshotSyncStore {
   Future<void> initialize();
 
@@ -192,11 +283,13 @@ abstract interface class SnapshotSyncStore {
 
   Future<void> writePendingConflictCount(int count);
 
-  Future<StoredBaseline?> readBaseline();
+  Future<Map<SyncScopeCategory, StoredDomainBaseline>> readDomainBaselines();
 
-  Future<void> saveBaseline(StoredBaseline baseline);
+  Future<void> saveDomainBaseline(StoredDomainBaseline baseline);
 
-  Future<void> clearBaseline();
+  Future<void> clearDomainBaseline(SyncScopeCategory domain);
+
+  Future<void> clearAllBaselines();
 
   Future<List<PreSyncSnapshotInfo>> listPreSyncSnapshots();
 
@@ -206,9 +299,9 @@ abstract interface class SnapshotSyncStore {
 
   Future<CapturedLocalSnapshot> captureLocalSnapshot();
 
-  Future<bool> hasLocalChanges(
-    SyncSnapshot baseline, {
-    SyncScope scope = SyncScope.all,
+  Future<bool> hasLocalDomainChanges(
+    Map<SyncScopeCategory, StoredDomainBaseline> baselines, {
+    required SyncScope scope,
   });
 
   /// 当前本机同步表的聚合摘要（不读取附件字节），仅覆盖 [scope] 内的类别。
@@ -221,7 +314,6 @@ abstract interface class SnapshotSyncStore {
   Future<MergeResult> validateMerge(
     MergeResult merge, {
     required List<SnapshotAttachment> attachments,
-    List<SnapshotAttachment>? remoteAttachments,
   });
 
   Future<ApplySyncResult> applyMerged(
@@ -240,7 +332,7 @@ abstract interface class SnapshotSyncStore {
 
   Future<Set<String>> preservedAttachmentKeys();
 
-  Future<PendingUpload?> readPendingUpload();
+  Future<PendingDomainCommit?> readPendingCommit();
 
-  Future<void> savePendingUpload(PendingUpload? upload);
+  Future<void> savePendingCommit(PendingDomainCommit? commit);
 }
